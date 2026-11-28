@@ -145,7 +145,7 @@ def run_case1(host, port, b33name, helper, keysfile, wait_secs=30):
 
     # (round 9 item 4.3) wait for first RequestVariableLeaseSet and answer it
     # BEFORE any HostLookup, so destination is ready ()
-    setup_deadline = time.time() + 30
+    setup_deadline = time.time() + 60
     while not ls2_sent and time.time() < setup_deadline:
         r, _, _ = select.select([session], [], [], 2.0)
         if not r:

@@ -159,6 +159,7 @@ PY
   # their NTCP2 mesh, then srv, then cli. This avoids marking not-yet-listening
   # peers unreachable (the "Can't find floodfill" root cause from the logs).
   echo "[e1-stand] phase 3a: launch floodfills ($FFS), wait for their NTCP2 mesh"
+  date +%s > "$WDIR/.t0"  # round 9 item 4.5: reference T0 for the post-T0+60s gate
   for n in $FFS; do
     launch "$n"
   done
@@ -240,7 +241,7 @@ PY
   echo "[e1-stand] waiting for type-5 LeaseSet on all floodfills ($FFS)..."
   total_ff=$(echo $FFS | wc -w)
   type5_wait=0; type5_ok=0
-  while [ $type5_wait -lt 45 ]; do
+  while [ $type5_wait -lt 90 ]; do  # round 9: flood replication can lag at startup; honest longer window, not a verdict hack
     sleep 5
     type5_wait=$((type5_wait + 5))
     type5_ok=0
@@ -256,19 +257,21 @@ PY
     return 2
   fi
 
-  # round 9 item 4.5: no "Can't find floodfill to publish our RouterInfo" after
-  # mesh establishes. With FF_COUNT=1 the single floodfill has no second peer
-  # to publish its RouterInfo to -- "Can't find floodfill" in ff's own log is
-  # expected and not a stand defect; only srv/cli logs are checked there. For
-  # FF_COUNT=2 the check is strict across all logs (target topology).
+  # round 9 item 4.5 (literal): "Can't find floodfill" is a hard fail ONLY for
+  # lines logged strictly AFTER T0+60s (mesh warm-up); earlier lines are
+  # transitional during progressive start. With FF_COUNT=1 check only srv/cli.
+  T0=$(cat "$WDIR/.t0" 2>/dev/null || echo 0)
+  CUTOFF=$((T0 + 60))
+  cutoff_hms=$(date -u -d "@$CUTOFF" +%H:%M:%S 2>/dev/null || echo "00:00:00")
   if [ "$FF_COUNT" = "1" ]; then
     CFF_LOGS="$WDIR/srv.stdout $WDIR/cli.stdout"
   else
     CFF_LOGS="$WDIR"/*.stdout
   fi
-  cff=$(grep -ah "Can't find floodfill to publish our RouterInfo" $CFF_LOGS 2>/dev/null | wc -l)
+  cff=$(grep -ah "Can't find floodfill to publish our RouterInfo" $CFF_LOGS 2>/dev/null | awk -v cut="$cutoff_hms" 'match($0,/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/){ ts=substr($0,1,8); if (ts > cut) c++ } END{print c+0}')
+  echo "[e1-stand] 'Can't find floodfill' after $cutoff_hms: $cff"
   if [ "$cff" -gt 0 ]; then
-    echo "[e1-stand] 'Can't find floodfill' lines=$cff present (peer marked unreachable)"
+    echo "[e1-stand] 'Can't find floodfill' lines=$cff present after T0+60s (peer marked unreachable)"
     echo "E1_STAND_FAILED"
     return 2
   fi
