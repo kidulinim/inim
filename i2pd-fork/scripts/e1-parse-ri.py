@@ -4,7 +4,11 @@
 # NetDb floodfill eligibility check (RouterInfo::IsEligibleFloodfill / OID
 # parsing) would see: identity, caps, version, published transports.
 # Usage: python3 e1-parse-ri.py /tmp/e1-stand/ff1/data/router.info
-import struct, sys, zlib, base64
+import struct, sys, zlib, base64, hashlib
+
+# I2P base32: RFC 4648 lowercase, no padding
+def b32(data: bytes) -> str:
+    return base64.b32encode(data).decode('ascii').lower().rstrip('=')
 
 def be16(b, o): return struct.unpack('>H', b[o:o+2])[0]
 def be32(b, o): return struct.unpack('>I', b[o:o+4])[0]
@@ -28,6 +32,10 @@ def main(path):
     ts = be64(buf, 0)
     num = buf[8]
     print('timestamp:', ts, 'numAddresses:', num)
+    # IdentHash = SHA256 over the identity buffer (incl. 3-byte ext-length decl)
+    ident_hash = hashlib.sha256(data[:ident_len]).digest()
+    print('ident_b32=%s' % b32(ident_hash))
+    print('ident_b64_4=%s' % base64.b64encode(ident_hash).decode('ascii')[:4])
     o = 9
     for i in range(num):
         # cost + date

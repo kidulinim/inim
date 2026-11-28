@@ -16,13 +16,20 @@ LOGDIR="$E1MAT/e1-logs"
 
 mkdir -p "$E1MAT" "$LOGDIR"
 echo "[e1-run] building e1-keyhelper"
-g++ -std=c++20 -I"$I2PD_SRC/libi2pd" -Wl,--unresolved-symbols=ignore-in-object-files \
+# No -Wl,--unresolved-symbols: helper must link cleanly against libi2pd.a
+# (review round 9 item 4.7 -- verified: links without the escape hatch).
+g++ -std=c++20 -I"$I2PD_SRC/libi2pd" \
     "$HERE/e1-keyhelper.cpp" "$I2PD_SRC/libi2pd.a" \
     -lssl -lcrypto -lz -lboost_program_options -lpthread -o "$HELPER" || {
   echo "helper build FAILED"; exit 1; }
 
 echo "[e1-run] generating server keys"
 "$HELPER" gen "$E1MAT/srv.keys" > /dev/null || { echo "srv keygen FAILED"; exit 1; }
+echo "[e1-run] generating probe keys (independent identity)"
+"$HELPER" gen "$E1MAT/cli.keys" > /dev/null || { echo "cli keygen FAILED"; exit 1; }
+CLI_RAW=$("$HELPER" derive "$E1MAT/cli.keys")
+IFS=';' read -r CLI_K64 CLI_PUB CLI_A_PUB CLI_A_PRIV CLI_B33 CLI_BLINDED <<< "$CLI_RAW"
+echo "[e1-run] probe ident=${CLI_B33}"
 SRV_RAW=$("$HELPER" derive "$E1MAT/srv.keys")
 IFS=';' read -r SRV_K64 SRV_PUB SRV_AUTH_PUB SRV_AUTH_PRIV SRV_B33 SRV_BLINDED <<< "$SRV_RAW"
 echo "[e1-run] srv b33=$SRV_B33 blinded_ident=$SRV_BLINDED"
@@ -78,8 +85,9 @@ while [ $pub_wait -lt 60 ]; do
     break
   fi
   if grep -aq "Can't publish LeaseSet" "$WDIR/srv.stdout" 2>/dev/null; then
-    echo "[e1-run] srv reports publish failure, continuing anyway (${pub_wait}s)"
-    break
+    echo "[e1-run] srv reports publish failure — fail hard (round 9 item 4.6)"
+    echo "E1_CASE_${CASE^^}_RC=2"
+    exit 2
   fi
   sleep 5
   pub_wait=$((pub_wait + 5))
@@ -91,9 +99,19 @@ echo "[e1-run] run probe: $CASE"
 # HostLookup name form: <b33>.b32.i2p — AddressBook::GetAddress strips the
 # suffix and parses the rest as a blinded address (B33_ADDRESS_THRESHOLD=52
 # chars; base32 b33 is 56 chars, so it takes the blinded path).
-python3 "$HERE/e1-probe.py" "$CASE" 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/srv.keys" \
+python3 "$HERE/e1-probe.py" "$CASE" 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
+
+# round 9 item 8: identity mapping + type-5 replication evidence
+cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
+{
+  echo "probe_ident=$CLI_B33"
+  echo "srv_b33=$SRV_B33"
+} >> "$LOGDIR/mapping.txt"
+for n in ff1 ff2; do
+  grep -ah "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
+done
 
 echo "[e1-run] stop stand"
 bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"

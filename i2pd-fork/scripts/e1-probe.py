@@ -17,7 +17,7 @@ Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
   frame: [4B big-endian payload-len][1B type][payload]
 """
-import socket, struct, subprocess, sys, time
+import select, socket, struct, subprocess, sys, time
 
 PROTO_BYTE = 0x2A
 T_GET_DATE = 32
@@ -75,13 +75,19 @@ def build_ls2_payload(helper: str, keysfile: str) -> bytes:
 def run_case1(host, port, b33name, helper, keysfile, wait_secs=30):
     """Test case 1: correct key registered -> HostLookup resolves.
 
-    The I2CP destination is not "ready" (no tunnels) the instant the session
-    is created, so RequestDestinationWithEncryptedLeaseSet fails closed and
-    returns a null HostReply immediately. This probe therefore RE-issues
-    HostLookup every few seconds until the lease-set lookup succeeds or the
-    budget runs out -- matching a real client that retries on NoLeaseSet.
+    round 9 fixes (items 4.1-4.3):
+      * dontPublishLeaseSet=true -- probe never publishes its own LS
+      * read/select loop answers RequestVariableLeaseSet (type 37) with
+        CreateLeaseSet2 (type 41) BEFORE the first HostLookup, and stays
+        responsive in-between (select, not sleep with unread socket).
     """
     print(f"E-1 case 1: host={host} port={port} b33={b33name} budget={wait_secs}s")
+    # round 9 item 4.1/5: print the probe's own identity into case1.txt
+    try:
+        _k, _pub, _ap, _apr, probe_b33, _bl = fields_from_derive(helper, keysfile)
+        print(f"probe_identity={probe_b33}")
+    except Exception as e:
+        print(f"probe_identity=(derive failed: {e})")
     session = socket.create_connection((host, port), timeout=5)
     session.sendall(bytes([PROTO_BYTE]))
 
@@ -90,22 +96,75 @@ def run_case1(host, port, b33name, helper, keysfile, wait_secs=30):
     mtype, payload = read_frame(session)
     print(f"  <- SetDate type={mtype} len={len(payload) if payload else 0}")
 
-    # CreateSession
-    opts = "i2cp.leaseSetType=5"
+    # CreateSession -- do NOT publish our LS, do NOT advertise LS type 5
+    opts = "i2cp.dontPublishLeaseSet=true"
     cs_payload = build_create_session(helper, keysfile, opts)
     session.sendall(frame(T_CREATE_SESSION, cs_payload))
-    mtype, payload = read_frame(session)
-    status = payload[2] if payload and len(payload) >= 3 and mtype == T_SESSION_STATUS else None
-    session_id = struct.unpack(">H", payload[:2])[0] if payload and len(payload) >= 2 else 0xFFFF
-    print(f"  <- SessionStatus type={mtype} status={status} (/ {SESSION_CREATED}) sessionID={session_id}")
-    if status != SESSION_CREATED:
-        print("  FAIL: session not created")
-        return 1
 
     # minimal unpublished LS2 (store type 3) to answer RequestVariableLeaseSet
     ls2_payload = build_ls2_payload(helper, keysfile)
     print(f"  built minimal LS2 payload len={len(ls2_payload)} (store type 3, unpublished)")
 
+    session_id = None
+    ls2_sent = False
+
+    def pump(until_fn, budget_s):
+        """Read/select frames until until_fn() returns True or budget expires.
+        Answers RequestVariableLeaseSet inline. No bare sleeps."""
+        end = time.time() + budget_s
+        while time.time() < end:
+            r, _, _ = select.select([session], [], [], min(2.0, end - time.time()))
+            if not r:
+                continue
+            mtype, payload = read_frame(session, timeout=2)
+            if mtype is None:
+                return None
+            if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+                st = payload[2]
+                sid = struct.unpack(">H", payload[:2])[0]
+                return ("session_status", st, sid)
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                cl2 = struct.pack(">H", session_id if session_id is not None else 0) + ls2_payload
+                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                print(f"  -> CreateLeaseSet2 (type 41) len={len(cl2)} in reply to RequestVariableLeaseSet")
+                continue
+            if mtype == T_HOST_REPLY and payload:
+                result_code = payload[6] if len(payload) >= 7 else -1
+                ident = payload[7:] if len(payload) > 7 else b""
+                print(f"  <- HostReply result={result_code} ident_len={len(ident)}")
+                return ("host_reply", result_code, ident)
+        return None
+
+    # wait for SessionStatus (setup already in flight)
+    res = pump(None, 10)
+    if not res or res[0] != "session_status" or res[1] != SESSION_CREATED:
+        print("  FAIL: session not created")
+        return 1
+    session_id = res[2]
+    print(f"  <- SessionStatus type={T_SESSION_STATUS} status={res[1]} (/ {SESSION_CREATED}) sessionID={session_id}")
+
+    # (round 9 item 4.3) wait for first RequestVariableLeaseSet and answer it
+    # BEFORE any HostLookup, so destination is ready ()
+    setup_deadline = time.time() + 30
+    while not ls2_sent and time.time() < setup_deadline:
+        r, _, _ = select.select([session], [], [], 2.0)
+        if not r:
+            continue
+        mtype, payload = read_frame(session, timeout=2)
+        if mtype == T_REQUEST_VARIABLE_LEASESET:
+            cl2 = struct.pack(">H", session_id) + ls2_payload
+            session.sendall(frame(T_CREATE_LEASESET2, cl2))
+            ls2_sent = True
+            print(f"  -> CreateLeaseSet2 (type 41) len={len(cl2)} in reply to initial RequestVariableLeaseSet")
+        elif mtype == T_SESSION_STATUS:
+            print(f"  (session status ok) status={payload[2] if payload and len(payload)>=3 else -1}")
+        else:
+            print(f"  (pre-setup saw type={mtype} len={len(payload) if payload else 0})")
+    if not ls2_sent:
+        print("  FAIL: no RequestVariableLeaseSet within setup budget")
+        return 1
+
+    # now issue HostLookups, answering any further RequestVariableLeaseSet
     name_bytes = b33name.encode()
     deadline = time.time() + wait_secs
     attempt = 0
@@ -122,18 +181,20 @@ def run_case1(host, port, b33name, helper, keysfile, wait_secs=30):
         hl += name_bytes
         print(f"  -> HostLookup #{attempt} (reqId={request_id})")
         session.sendall(frame(T_HOST_LOOKUP, bytes(hl)))
+
+        # pump frames until HostReply or this attempt's inner budget (5s),
+        # answering RequestVariableLeaseSet along the way
+        attempt_end = time.time() + 5
         got_reply = False
-        while not got_reply and time.time() < deadline:
-            try:
-                mtype, payload = read_frame(session, timeout=10)
-            except socket.timeout:
-                break
+        while not got_reply and time.time() < attempt_end and time.time() < deadline:
+            r, _, _ = select.select([session], [], [], 1.5)
+            if not r:
+                continue
+            mtype, payload = read_frame(session, timeout=2)
             if mtype == T_REQUEST_VARIABLE_LEASESET:
-                # router asks this session's destination for its LeaseSet --
-                # answer with the minimal unpublished LS2 (store type 3)
                 cl2 = struct.pack(">H", session_id) + ls2_payload
                 session.sendall(frame(T_CREATE_LEASESET2, cl2))
-                print(f"  -> CreateLeaseSet2 (type 41) len={len(cl2)} in reply to RequestVariableLeaseSet")
+                print(f"  -> CreateLeaseSet2 (type 41) len={len(cl2)} (retry)")
                 continue
             if mtype == T_HOST_REPLY and payload:
                 got_reply = True
@@ -143,10 +204,9 @@ def run_case1(host, port, b33name, helper, keysfile, wait_secs=30):
                 if result_code == HOST_REPLY_OK and len(ident) > 0:
                     print("  PASS: HostReply returned identity")
                     return 0
-        if got_reply:
-            time.sleep(5)  # destination may still be building tunnels; retry
-        else:
-            time.sleep(3)
+        # no bare sleep -- select-based pause before re-issuing
+        select.select([session], [], [], 1.0)
+
     print("  FAIL: no successful HostReply within budget")
     return 1
 

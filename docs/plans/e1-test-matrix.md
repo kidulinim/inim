@@ -1,8 +1,10 @@
 # E-1 test matrix — Secret LeaseSet with DH auth (two independent routers)
-
-Status: **planned** (run not started). Companion to `docs/experiments-phase1.md` E-1.
+Status: **case 1 executed PASS** (both `FF_COUNT=1` bisection and `FF_COUNT=2`
+target topology); cases 2-7 **planned, not yet run**. Companion to
+`docs/experiments-phase1.md` E-1. Results per case in `e1-results.md`.
 Separates experiment status from implementation status: the fork patches (F-1,
-F-11) are in place, but living evidence comes only from an actual two-router run.
+F-11) are in place, and live evidence for case 1 comes from an actual
+loopback run (round 9, `runs/<sha>/e1/`).
 
 ## Setup
 

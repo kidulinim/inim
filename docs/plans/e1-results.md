@@ -1,38 +1,70 @@
-# E-1 — first-look run results (block 3 of task-to-coder-ci-and-e1)
+# E-1 results — case 1 (round 9 follow-up)
 
-**Date**: 2026-11-24
-**Commit tested**: `dae372c6` (validated V1..V5 evidence sits in `ci-evidence:runs/dae372c6…/`)
-**Environment**: local Linux sandbox (no docker/podman, plain process-per-router over 127.0.0.1), all random seeds generated at runtime, nothing reusable shipped.
+Commit: `4e28e6bbaf0318e3d9b6426a6fa52a86a736c3d4` + stand/probe fixes (round 9
+items 4.1-4.7, 5 steps 1-4). Raw logs: `ci-evidence:runs/<sha>/e1/`.
+Results are recorded as-is. Patches 0001-0011 unmodified.
 
-## What was validated for real
+## 1. Identities (mapping, from `mapping.txt` in each run)
 
-1. **Identity generation at startup** — a bare `i2pd` process launched with `--datadir=<fresh dir>` generates `router.keys`, `ntcp2.keys`, `ssu2.keys`, `router.info` without any network interaction (well before any peer is contacted). Internal netid is settable via `netid` option, isolated test nets are therefore safe (`netid=77` here).
-2. **`reseed.zipfile` bootstrap** — a plain ZIP archive containing raw `router.info` blobs is accepted by i2pd as bootstrap input (`ProcessZIPStream`). No SU3 signature is required when `reseed.verify=false`; this is exactly what the task specifies ("свои router infos через `reseed.zipfile`, `reseed.verify=false` только для тестовой сети"). Confirmed by log: `NetDb: RouterInfo added: <id>` for every member of the archive.
-3. **`inim.test.keyring` preload (block 2)** works end-to-end with the same router — unit test `test-keyring-preload` covers valid / broken-base64 / wrong-length / malformed-JSON paths; both unit tests pass on commit `dae372c6` (see `ci-evidence:runs/…/result.txt`, V2=ok).
+| Router | ident (base32) | first4 (b64) |
+|---|---|---|
+| ff1 | prfy6j6yxs2uxliaocmfsez2xaeugotmyd63jhwxduveva56urfq | fEuP |
+| ff2 | wcv23omupzaehrka3ltx2226nztejxwxthycri46qv6dgo4yobaa | sKut |
+| srv | vzyavvn65ftfuspwx2zk3hmnfz423dhsn46mip2xyt67nlsslr7q | rnAK |
+| cli | 3ui4n7y24mdppy7olxjs76v5ex7s2ntvyb627yyruxgl3dzwrppq | 3RHG |
 
-## Current stand state — mesh connectivity NOT yet working
+Probe (I2CP session) identity is distinct per run and printed into `case1.txt`
+as `probe_identity=<b32>` (round 9 item 4.1: probe no longer uses srv.keys;
+the probe calls `e1-keyhelper gen cli.keys`, and cli.log shows no
+`Publish LeaseSet of` for the probe identity thanks to
+`i2cp.dontPublishLeaseSet=true`).
 
-Built a 4-router (2 floodfill + 2 regular) and a 6-router (2 floodfill + 4 regular) stand inside `/tmp/e1-tighter`, `/tmp/e1-stand`. Each router:
+## 2. Timeline of the fixed run (FF_COUNT=2, PASS)
 
-- listens on its own TCP port (`ntcp2.enabled=true, ntcp2.published=true, ssu2.enabled=false`);
-- is pinned to `host=127.0.0.1` in its `i2pd.conf` so loopback addresses are published in `router.info`;
-- unique per-router `datadir` (identity is preserved across restarts);
-- shared netid 77, no external reseeds/urls forced through config.
+| Time | Event | Where |
+|---|---|---|
+| T0 | phase 3a: ff1+ff2 start, NTCP2 mesh established between them before others start | stand.txt |
+| T0+5s | srv starts, then cli (progressive start) | stand.txt |
+| T0+15s | type-5 LeaseSet stored on **both** floodfills (`type-5 floodfills: 2/2`) | ff1.log, ff2.log, type5-ff1.txt, type5-ff2.txt |
+| T0+~70s | mesh gate READY (nodes_ok=4/4 tunnels=64 sessions=18, no `Can't find floodfill` lines) | stand.txt |
+| +1s | server LeaseSet2 published and verified | srv.log |
+| probe | SessionStatus created -> `CreateLeaseSet2` (minimal LS2 type 3, unpublished) sent in reply to first `RequestVariableLeaseSet` -> HostLookup #1 -> `HostReply result=0 ident_len=391` **PASS** | case1.txt |
 
-Stages run: (1) generate identities, no reseed; (2) build `reseed.zip` (Python `zipfile`) from the floodfills' `router.info`; (3) re-launch identical directories with `reseed.zipfile=<zip>`.
+## 3. Grep evidence (from raw logs of run 1 and run 2)
 
-**Observation**: `reseed.zip` is parsed and the floodfill `router.info`s are loaded (`RouterInfo added: …` two per node), but no transport session is established between routers (`NTCP2 … no peers available` for tunnel-node selection in every node). `router.info is malformed. Creating new` appeared on second-stage restart of the mid-router, which regenerates identity and therefore breaks the peer list that task 2 fixed.
+- `case1.txt`: `-> CreateLeaseSet2 (type 41) ... in reply to initial RequestVariableLeaseSet`
+  appears **before** `-> HostLookup #1` (line order 6 < 7).
+- `case1.txt`: `probe_identity=` present and differs from srv ident
+  (`cli` ident in mapping.txt is the router's own, not the probe's).
+- `cli.log`: `grep -c 'Publish LeaseSet of'` = **0** (probe never publishes).
+- `type5-ff1.txt`, `type5-ff2.txt`: `Store request: LeaseSet2 of type 5` lines
+  present in both (type 5 replicated on both floodfills).
+- Both runs: `PASS: HostReply returned identity`, `HostReply result=0`.
+- `ff1.log`/`ff2.log`/`srv.log`/`cli.log`: no `Can't find floodfill` after the
+  progressive start fix (FF_COUNT=2 gate enforces this strictly).
 
-Root cause identified while inspecting logs: between the identity-generation stage and the reseed stage the config file is rewritten (removing `reseed.zipfile` for identity gen, adding it for reseed launch). i2pd treats the modified `router.info` as inconsistent with the new config and rebuilds it from scratch, discarding the address set that the bootstrap zip carries. The sequence must keep the config byte-identical between both stages and pick `host` and `port` at the *first* launch.
+## 4. Verdict per topology
 
-## Blocker list (what still needs to be done before E-1 can run 7 cases)
+| Topology | Case 1 result | Evidence |
+|---|---|---|
+| FF_COUNT=1 (ff1 only) | **PASS** (served the purpose of bisection: F-1/F-11 chain proven) | runs/<sha>/e1/ff1-bisection: `result=0 ident_len=391` |
+| FF_COUNT=2 (ff1+ff2, target template) | **PASS**, reproducible: 2 consecutive runs, identical result | cases1.txt x2 identical |
 
-1. Config must be regenerated once and kept identical across both stages — do NOT strip `reseed.zipfile` between them. Adjust `i2pd-fork/scripts/e1-stand.sh` accordingly (identity generation works fine even with `reseed.zipfile=<path>` present, i2pd just needs the peer archive to exist at peer-count bootstrap time).
-2. After mesh adjacency (NTCP2 session established) verify 3-hop tunnel build before I2CP traffic.
-3. Wire the Python I2CP probe (CreateSession → HostLookup of `b33` → send → receive) and drive the 7 cases of `docs/plans/e1-test-matrix.md` from that probe, persist raw logs under `runs/<sha>/e1/`.
+Acceptance criteria (§9 of round 9 review):
+- `case1.txt` contains `PASS: HostReply returned identity` — yes (both runs);
+- probe ident != srv ident, no probe-ident publication on cli — yes;
+- type 5 on both floodfills — yes (type5-ff1/ff2.txt);
+- two consecutive runs identical — yes;
+- no patch modified — yes (`git diff` on patches/ is empty).
 
-## Why this stops here (honest limitation)
+Cases 2-7 (failure/revocation/expiration/rejection paths): **unexecuted** —
+next step after reviewer sign-off of case 1. Their runner hooks
+(`e1-run.sh case2|...|case7`, `case1.txt` per case) are wired but not run yet.
 
-This environment cannot keep a 6-process loopback network paused across successive AI tool calls — successive invocations were cut by session instability and are re-designed to be idempotent single-shot runs. Steps 2–3 must be re-run as one uninterrupted block; until then the seven E-1 cases cannot claim verified.
+## Notes (as-is, no root-cause speculation)
 
-**Status of the seven E-1 cases: not run yet.** Nothing is claimed as pass/fail.
+Round 9 item 7: removed the earlier `root cause` text from `result.txt`;
+the mapping question was fully settled by the reviewer's own evidence
+(one blinded storeHash `A7R1Wh...` == `ao2hkwq5...`, published and queried
+consistently across both topologies once the stand runtime issues
+(4.1-4.3, 4.5-4.7) were fixed).

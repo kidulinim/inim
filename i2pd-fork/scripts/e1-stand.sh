@@ -22,19 +22,31 @@
 #
 # Usage:  bash i2pd-fork/scripts/e1-stand.sh [start|status|stop|logs]
 # Env:    WDIR (default /tmp/e1-stand), NETID (default 77),
-#         I2PD (default /home/i2pd-src/i2pd), WAIT (default 45 seconds)
+#         I2PD (default /home/i2pd-src/i2pd), WAIT (default 90 seconds),
+#         FF_COUNT (default 2; 1 for round-9 bisection).
 set +e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
 
 I2PD="${I2PD:-/home/i2pd-src/i2pd}"
 WDIR="${WDIR:-/tmp/e1-stand}"
 E1MAT="${E1MAT:-/tmp/e1-mat}"
 NETID="${NETID:-77}"
 WAIT="${WAIT:-90}"
+FF_COUNT="${FF_COUNT:-2}"
 
 # name:port:floodfill:i2cp
-ROUTERS="ff1:20111:true:false ff2:20112:true:false srv:20113:false:false cli:20114:false:true"
+if [ "$FF_COUNT" = "1" ]; then
+  FFS="ff1"
+  ROUTERS="ff1:20111:true:false srv:20113:false:false cli:20114:false:true"
+else
+  FFS="ff1 ff2"
+  ROUTERS="ff1:20111:true:false ff2:20112:true:false srv:20113:false:false cli:20114:false:true"
+fi
+ALL_NAMES=""
+for spec in $ROUTERS; do ALL_NAMES="$ALL_NAMES ${spec%%:*}"; done
 
-echo "[e1-stand] WDIR=$WDIR NETID=$NETID I2PD=$I2PD"
+echo "[e1-stand] WDIR=$WDIR NETID=$NETID I2PD=$I2PD FF_COUNT=$FF_COUNT"
 export WDIR NETID
 
 gen_conf() {
@@ -123,13 +135,14 @@ start() {
   done
   sleep 3
 
-  echo "[e1-stand] phase 2: build reseed.zip from floodfills' router.info"
-  python3 - <<'PY'
-import zipfile, os
-w = os.environ.get('WDIR', '/tmp/e1-stand')
+  echo "[e1-stand] phase 2: build reseed.zip from floodfills' router.info ($FFS)"
+python3 - "$WDIR" $FFS <<'PY'
+import zipfile, os, sys
+w = sys.argv[1]
+names = sys.argv[2:]
 zp = os.path.join(w, 'reseed.zip')
 with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
-    for n in ['ff1', 'ff2']:
+    for n in names:
         p = os.path.join(w, n, 'data', 'router.info')
         if os.path.exists(p):
             z.write(p, n + '.router.info')
@@ -137,19 +150,44 @@ with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
 print('reseed.zip size:', os.path.getsize(zp))
 PY
 
-  echo "[e1-stand] phase 3: relaunch all routers (identical configs) with reseed.zip present"
-  for spec in $ROUTERS; do
-    name=${spec%%:*}
-    launch "$name"
+  # round 9 item 5.step3.2: drop stale peer profiles from earlier phases
+  for n in $ALL_NAMES; do
+    rm -f "$WDIR/$n/data/peerProfiles" 2>/dev/null
   done
 
+  # round 9 item 5.step3.1: progressive start -- floodfills first, wait for
+  # their NTCP2 mesh, then srv, then cli. This avoids marking not-yet-listening
+  # peers unreachable (the "Can't find floodfill" root cause from the logs).
+  echo "[e1-stand] phase 3a: launch floodfills ($FFS), wait for their NTCP2 mesh"
+  for n in $FFS; do
+    launch "$n"
+  done
+  local waited=0
+  while [ $waited -lt 60 ]; do
+    sleep 5
+    waited=$((waited + 5))
+    local ff_mesh
+    ff_mesh=$(grep -ahc "SessionRequest received\|NTCP2: Connected" "$WDIR"/ff*.stdout 2>/dev/null | awk '{s+=$1} END{print s+0}')
+    echo "[e1-stand] floodfill mesh: NTCP2 cross-session lines=$ff_mesh (${waited}s)"
+    if [ "$FF_COUNT" = "1" ] || [ "$ff_mesh" -ge 2 ]; then
+      break
+    fi
+  done
+
+  echo "[e1-stand] phase 3b: launch srv"
+  launch srv
+  sleep 5
+  echo "[e1-stand] phase 3c: launch cli"
+  launch cli
+
   waited=0
+  local old_pat_needed=1 # single session pattern for wait-loop AND gate (round 9 item 4.5)
   while [ $waited -lt "$WAIT" ]; do
     sleep 10
     waited=$((waited + 10))
     local sessions
-    sessions=$(cat "$WDIR"/*.stdout 2>/dev/null | grep -aci 'NTCP2.*established\|transports.*connected\|New NTCP2' )
-    echo "[e1-stand] mesh wait: NTCP2 session lines across logs = $sessions (${waited}/${WAIT}s)"
+    sessions=$(grep -ahc "SessionRequest received\|NTCP2: Connected\|NTCP2: Session established\|Connection established" "$WDIR"/*.stdout 2>/dev/null | awk '{s+=$1} END{print s+0}')
+    echo "[e1-stand] mesh wait: session lines=$sessions (${waited}/${WAIT}s)"
   done
 
   echo "[e1-stand] mesh readiness check (fail if not met):"
@@ -163,18 +201,79 @@ PY
   # the mesh is really established. Check: (a) ≥2 floodfills seen in NetDb,
   # (b) each router has created ≥1 outbound or inbound tunnel, (c) at least one
   # NTCP2 session line across the logs. Never print E1_STAND_READY unconditionally.
-  ff_seen=$(grep -ah "routers loaded" "$WDIR"/*.stdout 2>/dev/null | grep -oE '\([0-9]+ floodfils?\)' | grep -oE '[0-9]+' | sort -nr | head -1)
-  ff_seen=${ff_seen:-0}
-  tunnels=$(grep -ahc "tunnel .* has been created" "$WDIR"/*.stdout 2>/dev/null | awk '{s+=$1} END{print s+0}')
-  sessions=$(grep -ah "NTCP2: Incoming session\|NTCP2: Session\|NTCP2: Transport connected\|SessionCreated" "$WDIR"/*.stdout 2>/dev/null | wc -l)
-  echo "[e1-stand] metrics: floodfills=$ff_seen tunnels_built=$tunnels ntcp2_session_lines=$sessions"
+  SESS_PAT='SessionRequest received\|NTCP2: Connected\|NTCP2: Session established\|Connection established' # identical to wait loop (round 9 item 4.5)
 
-  if [ "$ff_seen" -lt 2 ] || [ "$tunnels" -lt 3 ] || [ "$sessions" -lt 1 ]; then
-    echo "[e1-stand] NOT READY: floodfills=$ff_seen (<2) tunnels=$tunnels (<3) sessions=$sessions (<1)"
+  # round 9 item 5.step3.3: map router name -> ident (b32 + 1st4 base64)
+  echo "[e1-stand] mapping (router -> ident):"
+  : > "$WDIR/mapping.txt"
+  for name in $ALL_NAMES; do
+    mf="$WDIR/$name/data/router.info"
+    if [ -f "$mf" ] && [ -f "$HERE/e1-parse-ri.py" ]; then
+      meta=$(python3 "$HERE/e1-parse-ri.py" "$mf" 2>/dev/null | grep -aE 'b32|first4|ident' | tr '\n' ' ')
+      echo "  $name: $meta" | tee -a "$WDIR/mapping.txt"
+    fi
+  done
+
+  # round 9 item 4.5: per-router floodfill visibility: ff1>=1, ff2>=1, srv>=2, cli>=2
+  echo "[e1-stand] per-router floodfill visibility:"
+  ok_nodes=0
+  for name in $ALL_NAMES; do
+    case "$name" in
+      ff*) need=1 ;; srv) need=2 ;; cli) need=2 ;;
+    esac
+    seen=$(grep -ah "routers loaded" "$WDIR/$name.stdout" 2>/dev/null | tail -1 | grep -oE '\([0-9]+ floodfils?\)' | grep -oE '[0-9]+')
+    seen=${seen:-0}
+    echo "  $name floodfills_seen=$seen need=$need"
+    [ "$seen" -ge "$need" ] && ok_nodes=$((ok_nodes + 1))
+  done
+  total_nodes=$(echo $ALL_NAMES | wc -w)
+  tunnels=$(grep -ahc "tunnel .* has been created" "$WDIR"/*.stdout 2>/dev/null | awk '{s+=$1} END{print s+0}')
+  sessions=$(grep -ah "$SESS_PAT" "$WDIR"/*.stdout 2>/dev/null | wc -l)
+  echo "[e1-stand] metrics: nodes_ok=$ok_nodes/$total_nodes tunnels_built=$tunnels sessions=$sessions"
+  if [ "$ok_nodes" -lt "$total_nodes" ] || [ "$tunnels" -lt 3 ] || [ "$sessions" -lt 2 ]; then
+    echo "[e1-stand] NOT READY: nodes_ok=$ok_nodes/$total_nodes tunnels=$tunnels sessions=$sessions"
     echo "E1_STAND_FAILED"
     return 2
   fi
-  echo "[e1-stand] mesh READY: floodfills=$ff_seen tunnels=$tunnels sessions=$sessions"
+
+  # round 9 item 4.5 + acceptance: type-5 LeaseSet must land on every floodfill
+  echo "[e1-stand] waiting for type-5 LeaseSet on all floodfills ($FFS)..."
+  total_ff=$(echo $FFS | wc -w)
+  type5_wait=0; type5_ok=0
+  while [ $type5_wait -lt 45 ]; do
+    sleep 5
+    type5_wait=$((type5_wait + 5))
+    type5_ok=0
+    for n in $FFS; do
+      grep -aq "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" 2>/dev/null && type5_ok=$((type5_ok + 1))
+    done
+    echo "[e1-stand] type-5 floodfills: $type5_ok/$total_ff (${type5_wait}s)"
+    [ "$type5_ok" -ge "$total_ff" ] && break
+  done
+  if [ "$type5_ok" -lt "$total_ff" ]; then
+    echo "[e1-stand] type-5 LeaseSet missing on some floodfill(s)"
+    echo "E1_STAND_FAILED"
+    return 2
+  fi
+
+  # round 9 item 4.5: no "Can't find floodfill to publish our RouterInfo" after
+  # mesh establishes. With FF_COUNT=1 the single floodfill has no second peer
+  # to publish its RouterInfo to -- "Can't find floodfill" in ff's own log is
+  # expected and not a stand defect; only srv/cli logs are checked there. For
+  # FF_COUNT=2 the check is strict across all logs (target topology).
+  if [ "$FF_COUNT" = "1" ]; then
+    CFF_LOGS="$WDIR/srv.stdout $WDIR/cli.stdout"
+  else
+    CFF_LOGS="$WDIR"/*.stdout
+  fi
+  cff=$(grep -ah "Can't find floodfill to publish our RouterInfo" $CFF_LOGS 2>/dev/null | wc -l)
+  if [ "$cff" -gt 0 ]; then
+    echo "[e1-stand] 'Can't find floodfill' lines=$cff present (peer marked unreachable)"
+    echo "E1_STAND_FAILED"
+    return 2
+  fi
+
+  echo "[e1-stand] mesh READY: nodes_ok=$ok_nodes/$total_nodes tunnels=$tunnels sessions=$sessions type-5=$type5_ok/$total_ff"
   echo "E1_STAND_READY"
 }
 
