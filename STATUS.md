@@ -16,3 +16,4 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 965bf5910d48162f750557a691c43348fd8a302a | 2026-11-24T00:58:05Z | success (REVOKED round 7 -- false: patches not applied) | success | https://github.com/kidulinim/inim/actions/runs/45300879619 |
 | 61c41e817149318b8eef269584a8da8194225d60 | 2026-11-24T00:10:31Z | success (REVOKED round 7 -- false: patches not applied) | success | https://github.com/kidulinim/inim/actions/runs/45294540158 |
 | 4e28e6bbaf0318e3d9b6426a6fa52a86a736c3d4 | 2026-11-28T13:25:04Z | e1 | fail | F-4  is on hold until E-1 verified (as-is results) | manual e1-run.sh case1 |
+| 8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f | 2026-11-28T21:19:21Z | e1/case1 | success | PASS FF_COUNT=1, PASS x2 FF_COUNT=2 (as-is); cases 2-7 unexecuted | manual e1-run.sh (see runs/8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f/e1/) |

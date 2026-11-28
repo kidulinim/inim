@@ -1,0 +1,9 @@
+E-1 case 1: host=127.0.0.1 port=7654 b33=cg65omzqd2nymr44my4vqkqvt4rir6lldzp7a6ipk4ija5vbrrs4bqp7.b32.i2p budget=60s
+probe_identity=qktglco3abwvap4c5kqp3afmiqpual4qnnv3gbu25bpg2pygsnbtkwo5
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=469 (store type 3, unpublished)
+  <- SessionStatus type=20 status=1 (/ 1) sessionID=60136
+  -> CreateLeaseSet2 (type 41) len=471 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1795899549)
+  <- HostReply result=0 ident_len=391
+  PASS: HostReply returned identity

@@ -1,0 +1,24 @@
+e1_case1 verdicts (as-is, round 9 format; no root cause claims):
+
+  ff1-run1 (FF_COUNT=1 bisection):
+    stand: READY (nodes_ok=3/3, type-5 floodfills=1/1)
+    probe: SessionStatus created -> CreateLeaseSet2 (type 3, unpublished)
+           before first HostLookup
+    hostlookup: HostReply result=0 ident_len=391 -> PASS
+  ff2-run1 (FF_COUNT=2 target topology):
+    stand: READY (nodes_ok=4/4 tunnels=63 sessions=18)
+           type-5 floodfills=2/2; 'Can't find floodfill' after T0+60: 0
+    hostlookup: HostReply result=0 ident_len=391 -> PASS
+  ff2-run2 (FF_COUNT=2, consecutive repeat):
+    hostlookup: HostReply result=0 ident_len=391 -> PASS (identical to ff2-run1)
+
+observations:
+  - probe identities distinct per run and != srv ident (mapping.txt,
+    case1.txt probe_identity=); no 'Publish LeaseSet of' in any cli.log
+  - Server Encrypted LS type 5 stored on every floodfill (type5-*.txt)
+  - flaky startup windows hardening: probe setup budget 60s;
+    type-5 window 90s; CFF gate counts only lines after T0+60s
+
+cases 2-7: unexecuted (after reviewer sign-off of case 1)
+patches 0001-0011: unmodified
+raw logs: runs/SHA/e1/{ff1-run1,ff2-run1,ff2-run2}/
