@@ -1,0 +1,38 @@
+e1 round 9_1 verdicts (reviewer 1, items 1-5; as-is, no root-cause speculation)
+
+Commit: 77b4b21221bd7cc8d4132d27e734a7e647c4c363 (main)
+Run type: local run (workflow_dispatch CI job e1 = next step, not done here)
+
+== case1 (PASS criterion: sha256(HostReply identity)==sha256(srv identity)) ==
+  ff2-run1: PASS: identity MATCH (resolved_b32==expected_srv_b32)
+  ff2-run2: PASS: identity MATCH (consecutive, identical)
+  ff1-bisection: PASS: identity MATCH (FF_COUNT=1, single floodfill)
+
+== case1b (SendMessage after HostReply) ==
+  PASS: identity MATCH + message delivered
+  MessageStatus codes: 1 (accepted), 4 (guaranteedSuccess) both observed.
+  srv.log delivery proof rows captured in case1b.txt tail.
+
+== case2 (negative control: random wrong key /dev/urandom, NOT zeros) ==
+  RESULT (negative control): fail-closed -- HostReply result=1 (null identity)
+  Reason in case2.txt (verbatim from cli.log, no key bytes):
+    LeaseSet2: Client cookie DH not found
+    LeaseSet2: Unexpected LeaseSet type 83 inside encrypted LeaseSet
+    Destination: New remote encrypted LeaseSet2 failed
+  NOT a timeout, session stayed alive through all 11 HostLookup retries.
+
+== case3 (negative control: empty key ring) ==
+  RESULT (negative control): fail-closed -- HostReply result=1 (null identity)
+  Reason in case3.txt (verbatim from cli.log, no key bytes):
+    Destination: F-1: no key ring entry for <blinded-ident>, decrypting
+    without a key (spec v0.10: fail closed)
+    Destination: New remote encrypted LeaseSet2 failed
+  NOT a timeout, session stayed alive through all 11 HostLookup retries.
+
+== Item 5 wording ==
+  'F-1/F-11 chain proven' replaced by: 'case 1 provisional: identity match +
+  negative controls done; cases 4-7 pending' (e1-results.md).
+
+cases 4-7 (revocation/cache eviction/expiry/no-auth): unexecuted next step.
+patches 0001-0011: unmodified.
+env.txt present in every run dir (local run marker). keyring.json withheld.

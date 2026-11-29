@@ -1,0 +1,33 @@
+E-1 case: host=127.0.0.1 port=7654 b33=4hftucdfpubiscsuoehbu7kt4j3ilirtqdt5fqlk2hanxmwvhu7vzkbb.b32.i2p budget=60s expect=fail
+probe_identity=7vbvh2qs37ynbcriqvrb7mxj5a3redc7wm43qarccpl657src7wq
+srv_identity=nhxh72vkjwknjhqoqndcc7fzodlvqxqoekoddlzzl6o4b5sgcncq
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=469 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=17912
+  -> CreateLeaseSet2 (type 41) len=471 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1795958386)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1795958392)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1795958399)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1795958406)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1795958413)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1795958419)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1795958426)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1795958433)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1795958440)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1795958447)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #11 (reqId=1795958454)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason (grep of cli.log, no key bytes) ----
+  13:17:10@968/[1;34mdebug[0m - TransitTunnel: Failed to send reply for transit tunnel 159354909

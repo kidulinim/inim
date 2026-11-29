@@ -1,0 +1,13 @@
+E-1 case: host=127.0.0.1 port=7654 b33=spgec5bxhiqmsurdakdd3bpxolzkkaqqwqv2lhnaufpjzp5mcoznqldx.b32.i2p budget=60s expect=pass
+probe_identity=hy6q5bnoelbdmpk6xwpd376zgf2or7v3iyydrlhwi55k4kezijtq
+srv_identity=wx7sg3aiapirnogb7bl6laavpmn2msivwk5sscfxpqigp257zahq
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=469 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=7577
+  -> CreateLeaseSet2 (type 41) len=471 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1795950745)
+  <- HostReply result=0 ident_len=391
+resolved_identity_sha256=b5ff236c0803d116b8c1f857e580157b1ba64915b2bb2908b77c1067ebbfc80f
+resolved_identity_b32=wx7sg3aiapirnogb7bl6laavpmn2msivwk5sscfxpqigp257zahq
+expected_srv_identity_b32=wx7sg3aiapirnogb7bl6laavpmn2msivwk5sscfxpqigp257zahq
+PASS: identity MATCH (sha256 of HostReply identity == srv identity)

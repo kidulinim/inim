@@ -1,0 +1,50 @@
+E-1 case: host=127.0.0.1 port=7654 b33=t4xtpl76b6txrqphbwxgw25aln3cmbhwbnb3eagh2lrcpjk6rubm7sc6.b32.i2p budget=60s expect=fail
+probe_identity=y2bhpxi72ub5feny2yew6dmiw2hyzlprj4nclz6if566rjh4ihjq
+srv_identity=2osco7ryxoy7ouhvsebnvrs5wkqkca2zf63bu3tpd56r6jcl7o7a
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=469 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=53104
+  -> CreateLeaseSet2 (type 41) len=471 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1795971035)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1795971042)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1795971049)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1795971056)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1795971063)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1795971070)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1795971077)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1795971084)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1795971091)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1795971098)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason (grep of cli.log, no key bytes) ----
+  16:50:34@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:50:34@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:50:40@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:50:40@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:50:46@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:50:46@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:50:52@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:50:52@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:50:59@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:50:59@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:51:04@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:51:04@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:51:11@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:51:11@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:51:16@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:51:16@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:51:22@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:51:22@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  16:51:28@88/[1;33mwarn[0m - Destination: F-1: no key ring entry for hDZM5ITKfDKGI3ipPB1ZaVGQlp8c~iIG-e-ZCH-N9A4=, decrypting without a key (spec v0.10: fail closed)
+  16:51:28@88/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed

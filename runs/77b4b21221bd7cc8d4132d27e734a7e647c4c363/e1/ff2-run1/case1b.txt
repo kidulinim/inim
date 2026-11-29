@@ -1,0 +1,34 @@
+E-1 case: host=127.0.0.1 port=7654 b33=yz7odgql4o22cgzbwhnuiffrnczw2gwty2nm7atb6iws44eekfplw5hv.b32.i2p budget=60s expect=pass
+probe_identity=e4m75dlh6aronnm3w7ordrkwbnufjkjxg5zcghjyk4rgx3e6krda
+srv_identity=qbxfqsb7juutrhhcqv4hkwmbji4ov7ii73iazc2nwbv3ycefioqa
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=469 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=18367
+  -> CreateLeaseSet2 (type 41) len=471 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1795955568)
+  <- HostReply result=0 ident_len=391
+resolved_identity_sha256=806e58483f4d29389ce285787559814a38eafd08fed00c8b4db06bbc088543a0
+resolved_identity_b32=qbxfqsb7juutrhhcqv4hkwmbji4ov7ii73iazc2nwbv3ycefioqa
+expected_srv_identity_b32=qbxfqsb7juutrhhcqv4hkwmbji4ov7ii73iazc2nwbv3ycefioqa
+PASS: identity MATCH (sha256 of HostReply identity == srv identity)
+  -> SendMessage (type 5) paylen=14 to resolved identity
+  <- MessageStatus status=1 (ok=(1, 4))
+  <- MessageStatus status=4 (ok=(1, 4))
+PASS: identity MATCH + message delivered (MessageStatus accepted)
+
+---- delivery proof (srv.log) ----
+  12:32:47@697/[1;31merror[0m - Garlic: Can't handle ECIES-X25519-AEAD-Ratchet message
+  12:32:52@619/[1;34mdebug[0m - Garlic: Type local
+  12:32:52@619/[1;34mdebug[0m - Garlic: Type local
+  12:32:52@619/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@886/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@886/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@886/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@697/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@697/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@697/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@697/[1;34mdebug[0m - Garlic: Type local
+  12:33:02@697/[1;34mdebug[0m - Garlic: Type local
+  12:33:07@619/[1;34mdebug[0m - Garlic: Type local
+  12:33:07@619/[1;34mdebug[0m - Garlic: Type local
+  12:33:07@619/[1;34mdebug[0m - Garlic: Type local
