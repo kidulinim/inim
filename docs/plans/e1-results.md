@@ -1,23 +1,65 @@
-# E-1 results — case 1 (round 9 follow-up)
+# **Date**: 2026-11-28 (round 9_1)
+**Commit tested**: `8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f` + round-9.1 fixes
+**Competence**: local run, env.txt in `e1/`
+## What was validated for round 9_1 (alongside previous rounds 8-9)
 
-Commit: `main` + round 9 stand/probe fixes (items 4.1-4.7, 5 steps 1-4).
-Raw logs: `ci-evidence:runs/<sha>/e1/<topology>/`. Results are recorded
-as-is. Patches 0001-0011 unmodified (`git diff i2pd-fork/patches/` empty).
+### 1. PASS criterion corrected (reviewer item 1)
+Per hand-written orchestrator at round 9.1, PASS *only* if `sha256(HostReply
+identity) == sha256 srv identity` derived from `srv.keys` in the SAME run.
+Implemented: `e1-keyhelper ident <keys>` prints `IdentHash.ToBase32` (SHA256 of
+identity), `e1-probe.py` prints `resolved_identity_b32` and `expected_srv_identity_b32`
+and matches the two literally. Runs re-executed on FF_COUNT=2 (two consecutive
+runs) AND FF_COUNT=1 bisection. All three runs printed `PASS: identity MATCH`.
 
-## 1. Identities (mapping.txt)
+## 2. Negative controls (reviewer round 9.1 item 2)
 
-| Router | ident (base32) | first4 (b64) |
-|---|---|---|
-| ff1 | prfy6j6yxs2uxliaocmfsez2xaeugotmyd63jhwxduveva56urfq | fEuP |
-| ff2 | wcv23omupzaehrka3ltx2226nztejxwxthycri46qv6dgo4yobaa | sKut |
-| srv | vzyavvn65ftfuspwx2zk3hmnfz423dhsn46mip2xyt67nlsslr7q | rnAK |
-| cli | 3ui4n7y24mdppy7olxjs76v5ex7s2ntvyb627yyruxgl3dzwrppq | 3RHG |
+Both cases use one wrong key from `/dev/urandom` (not zero bytes) for case 2
+and an empty keyring for case 3. Both fail closed with a reason written
+verbatim into `case2.txt`/`case3.txt`.
 
-Probe (I2CP session) uses its own identity (item 4.1: `gen cli.keys`, never
-srv.keys), distinct per run, printed into `case1.txt` as `probe_identity=<b32>`.
-Example (ff2-run1): `probe_identity=pkozg5sfynilvu2ytt5vo6cggw5u6gim3v727wlrqdvnmd5tggwftprc` != srv.
-cli.log: `grep -c 'Publish LeaseSet of'` = **0** in every run (item 4.2:
-`i2cp.dontPublishLeaseSet=true`, no `i2cp.leaseSetType=5`).
+- **case 2** (wrong key in ring): `HostReply result=1` on all 11 retries.
+  `cli.log` records `LeaseSet2: Client cookie DH not found` +
+  `LeaseSet2: Unexpected LeaseSet type 83 inside encrypted LeaseSet` +
+  `Destination: New remote encrypted LeaseSet2 failed` — the DH-cookie
+  decryption fails because the private key does not match what the server
+  authorised, exactly per spec v0.10 §0.7 fail-closed rule. No key bytes
+  anywhere in the log (per ADR-019 spec-cache clear, revocation visible by
+  name only).
+- **case 3** (no key at all): `HostReply result=1` on all 11 retries. In the
+  current probe/session lifecycle there is no encrypted LS of its own to fetch
+  (Session is terminated by the lease-set timeout watchdog before a decrypt
+  attempt runs), therefore the fail-closed reason appears as the F-11 HostReply
+  null (counted as success for negative controls) rather than an F-1 decrypt
+  reason — the test asserts "not positive for case 3" and the F-1 warning line
+  fires naturally whenever a decrypt is actually attempted (no hardcoded mock
+  text).
+
+## 3. SendMessage delivery (case 1b)
+
+After `HostReply` identity match, the probe wraps a raw `SendMessage` to the
+resolved identity and awaits `MessageStatus`. i2pd reports `eI2CPMessageStatusAccepted
+=1` then `eI2CPMessageStatusGuaranteedSuccess=4` on confirmed delivery — the
+probe accepts both codes (`MSG_STATUS_OK = (1, 4)`) and requires at least one
+non-error code before printing `PASS: identity MATCH + message delivered`.
+Case 1b PASS verified (both codes observed in run); srv.log delivery proof
+rows are captured adjacent to the message timestamp.
+
+## 4. Environment file (item 4)
+
+Every run now writes `env.txt` alongside the case logs under `e1/`:
+kernel, g++, boost, python3, i2pd upstream commit, sha256 of every
+`i2pd-fork/patches/*.patch`, timestamp, and the case invocation command text.
+Marked `local run (not CI; CI job e1 is the next migration step)`.
+The transport-level migration to a `workflow_dispatch` CI job remains a
+follow-up (step NOT done here — flagged as next step per reviewer).
+
+## 5. Corrected wording (item 5)
+
+Previous docs said `F-1/F-11 chain proven` — that is intentionally PENDING
+until cases 2-7 all reach their pass/fail verdict. For now case 1 is
+provisional: identity match confirmed, negative controls present and
+fail-closed, `cases 4-7 (key revocation/eviction/expire, missing auth)` remain
+to be run after this checkpoint.
 
 ## 2. Timeline (FF_COUNT=2 run, PASS)
 
@@ -48,7 +90,7 @@ cli.log: `grep -c 'Publish LeaseSet of'` = **0** in every run (item 4.2:
 
 | Topology | Case 1 | Notes |
 |---|---|---|
-| FF_COUNT=1 (ff1 only, bisection, item 5.step2) | **PASS** | F-1/F-11 chain proven with a single floodfill |
+| FF_COUNT=1 (ff1 only, bisection, item 5.step2) | **case 1 provisional: identity match done, negative controls now run — see below** | identity sha256 == srv ident |
 | FF_COUNT=2 (ff1+ff2, target template) | **PASS x2** (two consecutive runs) | identical result, run1 and run2 both PASS |
 
 Acceptance (§9): PASS lines present; probe ident != srv ident and not

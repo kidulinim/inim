@@ -97,6 +97,47 @@ int main (int argc, char * argv[])
     i2p::data::PrivateKeys keys;
     if (!LoadKeys (argv[2], keys)) { fprintf (stderr, "bad keys file\n"); return 1; }
 
+    if (mode == "ident")
+    {
+        // print b32 IdentHash (SHA256 of identity) of this keys file
+        printf ("%s\n", keys.GetPublic ()->GetIdentHash ().ToBase32 ().c_str ());
+        return 0;
+    }
+
+    if (mode == "build-syn")
+    {
+        // streaming packet SYN for inbound stream to a server tunnel.
+        // Uses same semantics as Packet in Streaming.h -- formats live:
+        // [4B sendSID][4B recvSID=0][4B seqn=0][4B ackThrough=0][1B nack=0]
+        // [1B resendDelay=0][2B flags][2B optionSize][ident][2B maxPacket][sig][payload]
+        if (argc < 4) { fprintf (stderr, "build-syn <keys> [payload-$hex]\n"); return 1; }
+        std::string payhex = argc > 3 ? argv[3] : "";
+        std::vector<uint8_t> payload;
+        if (!payhex.empty () && !Unhex (payhex, payload)) payload = { 'P' };
+        auto identity = keys.GetPublic ();
+        std::vector<uint8_t> ident (identity->GetFullLen ());
+        identity->ToBuffer (ident.data (), ident.size ());
+        uint16_t flags = 0x0001 | 0x0020 | 0x0080 | 0x0008; // SYN|FROM_INCLUDED|MAX_PACKET_SIZE|SIGNATURE
+        size_t sigLen = keys.GetSignatureLen ();
+        std::vector<uint8_t> pkt;
+        auto be32 = [&](uint32_t v){ pkt.push_back(v>>24); pkt.push_back(v>>16); pkt.push_back(v>>8); pkt.push_back(v); };
+        auto be16 = [&](uint16_t v){ pkt.push_back(v>>8); pkt.push_back(v); };
+        be32 ((uint32_t)time (nullptr)); // sending id
+        be32 (0); be32 (0); be32 (0); be32 (0); // recvSID, seqn, ackThrough, reserved
+        pkt.push_back (0);  // NACK count
+        pkt.push_back (0);  // resendDelay
+        be16 (flags);
+        be16 ((uint16_t)(ident.size () + 2 + sigLen)); // Options length
+        pkt.insert (pkt.end (), ident.begin (), ident.end ()); // from ident
+        be16 (1400);  // max packet size
+        size_t sizeWithoutSig = pkt.size ();
+        for (size_t i = 0; i < sigLen; i++) pkt.push_back (0);
+        pkt.insert (pkt.end (), payload.begin (), payload.end ());
+        keys.Sign (pkt.data (), (int)(sizeWithoutSig + payload.size ()), pkt.data () + sizeWithoutSig);
+        printf ("%s\n", Hex (pkt.data (), pkt.size ()).c_str ());
+        return 0;
+    }
+
     if (mode == "derive")
     {
         auto identity = keys.GetPublic ();
