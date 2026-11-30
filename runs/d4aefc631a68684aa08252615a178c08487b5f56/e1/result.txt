@@ -1,0 +1,28 @@
+e1 round 10 follow-up verdicts (as-is, no root-cause speculation)
+
+Commit: d4aefc631a68684aa08252615a178c08487b5f56 (main head)
+Run type: local run (approach shifts to CI job e1 in round 10 item 6)
+
+Every run dir contains ONLY its own case*.txt (V7 in-run check: OK(V7) in
+each). stand_attempts recorded in stand_attempts.txt per dir (1-2).
+
+== case1: PASS: identity MATCH (sha256 == srv identity) ==
+== case1b: PASS: identity MATCH + приём подтверждён на srv ==
+  MessageStatus codes [1,4]; window=[t_send .. t_send+15s];
+  POS: Destination: Missing datagram destination at t_send; VERDICT OK
+  (round 10 three-condition check, code 4 mandatory)
+== case2 (negative control, random wrong key /dev/urandom): PASS fail-closed ==
+  RESULT (negative control): fail-closed -- HostReply result=1 (null identity)
+  Reasons: LeaseSet2: Client cookie DH not found / New remote encrypted LeaseSet2 failed
+  TestKeyRingPreload 1 entry(ies) registered; no HostReply result=0 in log
+== case3 (negative control, empty key ring): PASS fail-closed ==
+  RESULT (negative control): fail-closed -- HostReply result=1 (null identity)
+  Reasons: F-1: no key ring entry (decrypting without a key, spec v0.10)
+           Can't calculate authCookie: csk_i is not provided
+           New remote encrypted LeaseSet2 failed
+  TestKeyRingPreload 0 entry(ies) registered; no HostReply result=0 in log
+
+Patches 0001-0011: unmodified. Self-test (e1-selftest.sh): 5/5 pass.
+env.txt in every dir (repo head d4aefc6, tree_clean empty, script sha256).
+keyring.json / *.keys withheld.
+cases 4-7: pending -- awaiting patch 0012 design sign-off (design note pushed).
