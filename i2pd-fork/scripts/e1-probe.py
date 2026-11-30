@@ -20,7 +20,7 @@ Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
   frame: [4B big-endian payload-len][1B type][payload]
 """
-import hashlib, os, select, socket, struct, subprocess, sys, time
+import gzip, hashlib, os, select, socket, struct, subprocess, sys, time
 
 PROTO_BYTE = 0x2A
 T_GET_DATE = 32
@@ -203,19 +203,26 @@ def run_case1(host, port, b33name, helper, keysfile, srvkeys,
                     else:
                         print("FAIL: identity MISMATCH (HostReply identity != srv identity)")
                         return 1
-                    # --- case 1b: raw SendMessage to the resolved identity -- proving delivery by
-                    # I2CP MessageStatus (GuaranteedSuccess=4 is the transport-level
-                    # confirmed-delivery code used by i2pd for confirmed send), and
-                    # the server-side receive is corroborated in srv.log (delivery
-                    # blocks around the send timestamp).
+                    # --- case 1b: send a gzip-header'd I2CP data message with RAW protocol (18).
+                    # Round 10 item 2.2: the receiver reads ports/protocol from the gzip header:2)buf
+                    # ([Destination.cpp:1215-1229]; gz[4:8]=0 mtime, gz[9]=18=RAW). RAW with
+                    # no datagram destination on srv gives a positive receive proof line.
                     if send:
-                        msg_payload = b"E1-CASE1B"
-                        body = struct.pack(">H", session_id) + ident + struct.pack(">I", len(msg_payload)) + msg_payload + struct.pack(">I", 7)
+                        gz = bytearray(gzip.compress(b"E1-CASE1B", mtime=0))
+                        gz[4:8] = b"\0\0\0\0"
+                        gz[9] = 18  # PROTOCOL_TYPE_RAW
+                        body = struct.pack(">H", session_id) + ident + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7)
                         session.sendall(frame(T_SEND_MESSAGE, body))
-                        print(f"  -> SendMessage (type 5) raw payload={msg_payload!r} to resolved identity")
+                        print(f"  -> SendMessage (type 5) gzip/rayload raw_len={len(gz)}")
                         # wait for MessageStatus + server-side receive proof handling below via cli side
                         send_deadline = time.time() + 20
+                        got_status4 = False
                         got_status = False
+                        status_codes = []
+                        # i2pd log timestamps are LOCAL time; keep the same scale
+                        # for the receive-window check (round 10 item 2.3)
+                        send_time_local = time.strftime("%H:%M:%S", time.localtime())
+                        print(f"  send_time_local={send_time_local}")
                         while time.time() < send_deadline:
                             r2, _, _ = select.select([session], [], [], 1.5)
                             if not r2:
@@ -223,16 +230,22 @@ def run_case1(host, port, b33name, helper, keysfile, srvkeys,
                             mt2, pl2 = read_frame(session, timeout=2)
                             if mt2 == T_MESSAGE_STATUS and pl2 and len(pl2) >= 7:
                                 st = pl2[6]
-                                print(f"  <- MessageStatus status={st} (ok={MSG_STATUS_OK})")
+                                status_codes.append(st)
+                                print(f"  <- MessageStatus status={st}")
+                                if st == 4:  # GuaranteedSuccess is required per round 10 item 2.3
+                                    got_status4 = True
                                 if st in MSG_STATUS_OK:
                                     got_status = True
                             elif mt2 == T_REQUEST_VARIABLE_LEASESET:
                                 cl2 = struct.pack(">H", session_id) + ls2_payload
                                 session.sendall(frame(T_CREATE_LEASESET2, cl2))
-                        if not got_status:
-                            print("  FAIL: no successful MessageStatus after SendMessage")
+                        if not (got_status4 or got_status):
+                            print("  FAIL: no MessageStatus accepted/guaranteed after SendMessage")
                             return 1
-                        print("PASS: identity MATCH + message delivered (MessageStatus accepted)")
+                        if not got_status4:
+                            print("  FAIL: MessageStatus=4 (GuaranteedSuccess) not seen; only codes", status_codes, "(round 10 item 2.3 requires code 4)")
+                            return 1
+                        print(f"PASS: identity MATCH + message delivered (MessageStatus codes {status_codes}) -- continuation of case 1b verdict by e1-run.sh srv.log checks")
                         return 0
                 elif expect == "fail":
                     # negative control: fallthrough to reason extraction done by caller

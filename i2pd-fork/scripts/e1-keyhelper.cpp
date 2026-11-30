@@ -171,13 +171,22 @@ int main (int argc, char * argv[])
 
     if (mode == "build-ls2")
     {
-        // Minimal unpublished standard LS2 (store type 3): 0 key sections,
-        // 0 leases. Layout per LeaseSet2::ReadFromBuffer:
-        //   [identity][published 4B][expires 2B][flags 2B][propsLen 2B=0]
-        //   [numKeySections 1B=0][numLeases 1B=0] / signature covers 0x03||body
+        // Standard LS2 (store type 3) for the E-1 probe session. Round 10 (item
+        // 2.1): includes an ECIES-X25519 encryption key section (type 4, 32 B)
+        // so the probe's destination advertises compatible crypto (otherwise
+        // the router downgrades routing to ElGamal and the ECIES-only server
+        // rejects the garlic message). Wheels: [identity][published 4B]
+        // [expires 2B][flags 2B=0x0002 unpublished][propsLen 2B=0]
+        // [numKeySections 1B=1][2B keyType=4][2B keyLen=32][pub 32B]
+        // [numLeases 1B=0]; signature covers 0x03||body.
+        // CreateLeaseSet2 tail after the LS2 blob: [numPrivateKeys=1]
+        // [2B keyType=4][2B keyLen=32][priv 32B] (I2CP.cpp:880-905).
+        i2p::crypto::X25519Keys dh;
+        dh.GenerateKeys ();
+        uint8_t dhPriv[32]; dh.GetPrivateKey (dhPriv);
         auto identity = keys.GetPublic ();
         uint32_t published = (uint32_t)time (nullptr);
-        uint16_t expires = 600; // must stay under LeaseSet2 future-time threshold
+        uint16_t expires = 600;
         uint16_t flags = 0x0002; // LEASESET2_FLAG_UNPUBLISHED_LEASESET
         std::vector<uint8_t> body (identity->GetFullLen ());
         identity->ToBuffer (body.data (), body.size ());
@@ -190,9 +199,11 @@ int main (int argc, char * argv[])
         body.push_back ((uint8_t)(flags >> 8));
         body.push_back ((uint8_t)flags);
         body.push_back (0); body.push_back (0); // properties len
-        body.push_back (0); // num key sections
+        body.push_back (1);                      // num key sections
+        body.push_back (0); body.push_back (4);  // key type ECIES-X25519=4
+        body.push_back (0); body.push_back (32); // key len
+        body.insert (body.end (), dh.GetPublicKey (), dh.GetPublicKey () + 32);
         body.push_back (0); // num leases
-        // signature covers storeType || body (LeaseSet2::VerifySignature)
         std::vector<uint8_t> signbuf;
         signbuf.push_back (0x03);
         signbuf.insert (signbuf.end (), body.begin (), body.end ());
@@ -202,7 +213,10 @@ int main (int argc, char * argv[])
         msg.push_back (0x03); // storeType field of CreateLeaseSet2 payload
         msg.insert (msg.end (), body.begin (), body.end ());
         msg.insert (msg.end (), sig.begin (), sig.end ());
-        msg.push_back (0); // numPrivateKeys = 0
+        msg.push_back (1);                       // numPrivateKeys
+        msg.push_back (0); msg.push_back (4);    // keyType ECIES-X25519
+        msg.push_back (0); msg.push_back (32);   // keyLen
+        msg.insert (msg.end (), dhPriv, dhPriv + 32);
         printf ("%s\n", Hex (msg.data (), msg.size ()).c_str ());
         return 0;
     }
