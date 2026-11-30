@@ -113,13 +113,44 @@ else
   if [ "$v6" = ok ]; then
     echo "V6 INIM_TEST_HOOKS build markers both present -- ok"
   fi
-
-  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ]; then
+  # V7 (round 10 item 4): e1 evidence isolation -- for every copied case*.txt,
+  # srv_identity must match 'Local address' in the SAME run dir's srv.log.
+  # E1_DIR defaults to './e1'; pass via env if laid out differently.
+  v7=ok
+  E1_DIR="${E1_DIR:-e1}"
+  if [ -d "$E1_DIR" ]; then
+    for d in "$E1_DIR"/*/; do
+      [ -d "$d" ] || continue
+      for c in "$d"case*.txt; do
+        [ -f "$c" ] || continue
+        sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
+        sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//')
+        if [ -n "$sid_case" ] && [ -n "$sid_log" ] && [ "$sid_case" != "$sid_log" ]; then
+          v7=FAIL
+          echo "V7 $c srv_identity=$sid_case != srv.log Local address=$sid_log -- FAIL" >&2
+        fi
+      done
+      # foreign case files: none allowed (round 10 item 3)
+      for c in "$d"case*.txt; do
+        [ -f "$c" ] || continue
+        case "$c" in
+          "$d"case1.txt|"$d"case1b.txt|"$d"case2.txt|"$d"case3.txt) : ;;
+          *) v7=FAIL; echo "V7 unexpected file $c -- FAIL" >&2 ;;
+        esac
+      done
+    done
+    if [ "$v7" = ok ]; then
+      echo "V7 e1 evidence identity/foreign-file check -- ok"
+    fi
+  else
+    v7=skipped
+  fi
+  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ]; then
     overall="invalid"
-    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6"
+    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7"
     echo "evidence validation FAILED -- record marked invalid (job status was: $JOB_OVERALL)" >&2
   else
-    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok"
+    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7"
     echo "evidence validation PASS"
   fi
 fi

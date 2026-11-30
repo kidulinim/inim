@@ -78,9 +78,11 @@ echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
 # but the case verdict (probe + checks) always runs normally on the started
 # stand -- retries never change a case result.
 STAND_STARTED=0
+STAND_ATTEMPTS=0
 for attempt in 1 2 3; do
   for f in /tmp/e1-stand/*.pid; do kill -9 $(cat $f 2>/dev/null) 2>/dev/null; done
   echo "[e1-run] stand start attempt $attempt/3"
+  STAND_ATTEMPTS=$attempt
   FF_COUNT=$FF_COUNT bash "$HERE/e1-stand.sh" start 2>&1 | tee "$LOGDIR/stand-attempt$attempt.txt"
   STAND_RC=${PIPESTATUS[0]}
   if [ "$STAND_RC" = "0" ]; then
@@ -91,16 +93,18 @@ for attempt in 1 2 3; do
   echo "[e1-run] stand attempt $attempt failed (rc=$STAND_RC), retrying"
 done
 if [ "$STAND_STARTED" != "1" ]; then
-  cp "$LOGDIR"/stand-attempt3.txt "$LOGDIR/stand.txt" 2>/dev/null
-  echo "[e1-run] E1_STAND_FAILED after 3 attempts -- aborting $CASE."
+  cp "$LOGDIR/stand-attempt3.txt" "$LOGDIR/stand.txt" 2>/dev/null
+  echo "[e1-run] E1_STAND_FAILED after $STAND_ATTEMPTS attempts -- aborting $CASE."
   for r in ff1 ff2 srv cli; do
     cp "$WDIR/$r.stdout" "$LOGDIR/$r-standfail.log" 2>/dev/null
   done
-  rm -f "$LOGDIR"/stand-attempt*.txt
+  echo "stand_attempts=$STAND_ATTEMPTS" > "$LOGDIR/stand_attempts.txt"
   echo "E1_CASE_${CASE^^}_RC=2"
   exit 2
 fi
-rm -f "$LOGDIR"/stand-attempt*.txt
+# round 10 (3): every attempt kept in evidence; count recorded; no retries
+# after the probe starts.
+echo "stand_attempts=$STAND_ATTEMPTS" | tee -a "$LOGDIR/stand.txt" | tee "$LOGDIR/stand_attempts.txt"
 
 echo "[e1-run] waiting for server destination to publish encrypted LeaseSet2 ..."
 # e1-stand already waited for the mesh; here we additionally wait until the
@@ -182,13 +186,13 @@ if [ "$CASE" = "case1b" ] && [ "$PROBE_RC" = "0" ]; then
   [ -z "$SEND_TS" ] && SEND_TS=$(grep -aoE 'send_time_utc=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   {
     echo "---- case 1b srv-side checks (round 10 item 2.3) ----"
-    echo "  send_time_local=$SEND_TS window=[t-5s .. t+15s] (same scale as i2pd log timestamps)"
+    echo "  send_time_local=$SEND_TS window=[t_send .. t_send+15s] (same scale as i2pd log timestamps)"
   } >> "$LOGDIR/$CASE.txt"
   python3 - "$WDIR/srv.stdout" "$SEND_TS" >> "$LOGDIR/$CASE.txt" << 'PYEOF'
 import sys, re, datetime
 log, ts0 = open(sys.argv[1], errors='replace').read().splitlines(), sys.argv[2]
 t = datetime.datetime.strptime(ts0, "%H:%M:%S")
-ws = (t - datetime.timedelta(seconds=5)).strftime("%H:%M:%S")
+ws = t.strftime("%H:%M:%S")   # round 10 (1): window starts at t_send, not before
 we = (t + datetime.timedelta(seconds=15)).strftime("%H:%M:%S")
 pos_line = re.compile(r'(Missing datagram destination|Missing streaming destination|Data: Unexpected protocol|HandleDataMessage|handle message payload)')
 neg_line = re.compile(r"(Can't handle ECIES|AEAD verification failed)")

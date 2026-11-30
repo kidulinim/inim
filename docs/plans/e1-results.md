@@ -8,7 +8,7 @@ run logs of the current commit; older claim text that disagreed with logs
 
 ## Status summary
 
-**case 1 provisional: identity match confirmed + negative controls 2/3 done; case 1b delivery verified (three-condition check); cases 4-7 pending.**
+**case 1 provisional: identity match confirmed + negative controls 2/3 done; case 1b «приём подтверждён на srv» (three-condition check); cases 4-7 pending.**
 
 ## case 1 (identity match, two topologies)
 
