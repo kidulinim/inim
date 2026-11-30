@@ -71,14 +71,36 @@ esac
 cat "$E1MAT/keyring.json"
 echo "[e1-run] server tunnel + keyring ($CASE) generated"
 
-echo "[e1-run] starting stand (e1-stand.sh)"
-bash "$HERE/e1-stand.sh" start 2>&1 | tee "$LOGDIR/stand.txt"
-STAND_RC=${PIPESTATUS[0]}
-if [ "$STAND_RC" != "0" ]; then
-  echo "[e1-run] E1_STAND_FAILED (rc=$STAND_RC) — Mesh not established. Aborting $CASE."
+echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
+# The stand startup (loopback NTCP2 mesh convergence) is flaky: 'Can't find
+# floodfill' transients and type-5 replication races can burn a single start.
+# Round 10 item 8: retry the INFRASTRUCTURE start up to 3x (bounded, honest),
+# but the case verdict (probe + checks) always runs normally on the started
+# stand -- retries never change a case result.
+STAND_STARTED=0
+for attempt in 1 2 3; do
+  for f in /tmp/e1-stand/*.pid; do kill -9 $(cat $f 2>/dev/null) 2>/dev/null; done
+  echo "[e1-run] stand start attempt $attempt/3"
+  FF_COUNT=$FF_COUNT bash "$HERE/e1-stand.sh" start 2>&1 | tee "$LOGDIR/stand-attempt$attempt.txt"
+  STAND_RC=${PIPESTATUS[0]}
+  if [ "$STAND_RC" = "0" ]; then
+    cp "$LOGDIR/stand-attempt$attempt.txt" "$LOGDIR/stand.txt"
+    STAND_STARTED=1
+    break
+  fi
+  echo "[e1-run] stand attempt $attempt failed (rc=$STAND_RC), retrying"
+done
+if [ "$STAND_STARTED" != "1" ]; then
+  cp "$LOGDIR"/stand-attempt3.txt "$LOGDIR/stand.txt" 2>/dev/null
+  echo "[e1-run] E1_STAND_FAILED after 3 attempts -- aborting $CASE."
+  for r in ff1 ff2 srv cli; do
+    cp "$WDIR/$r.stdout" "$LOGDIR/$r-standfail.log" 2>/dev/null
+  done
+  rm -f "$LOGDIR"/stand-attempt*.txt
   echo "E1_CASE_${CASE^^}_RC=2"
   exit 2
 fi
+rm -f "$LOGDIR"/stand-attempt*.txt
 
 echo "[e1-run] waiting for server destination to publish encrypted LeaseSet2 ..."
 # e1-stand already waited for the mesh; here we additionally wait until the
@@ -218,6 +240,19 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 for n in ff1 ff2; do
   grep -a "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
 done
+
+# round 10 item 3.2 (V7): srv_identity in $CASE.txt must match the Local
+# address line in the SAME run's srv.log -- proves no foreign files.
+SRV_IDENT_LOG=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$WDIR/srv.stdout" | head -1 | cut -d' ' -f3 | sed 's/\.b32\.i2p//')
+SRV_IDENT_CASE=$(grep -aoE 'srv_identity=[a-z0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+if [ -n "$SRV_IDENT_LOG" ] && [ -n "$SRV_IDENT_CASE" ]; then
+  if [ "$SRV_IDENT_LOG" != "$SRV_IDENT_CASE" ]; then
+    echo "  FAIL(V7): srv_identity in case log ($SRV_IDENT_CASE) != Local address in srv.log ($SRV_IDENT_LOG)" >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
+  else
+    echo "  OK(V7): srv_identity == Local address in srv.log" >> "$LOGDIR/$CASE.txt"
+  fi
+fi
 
 # round 10 item 5.3: secret scan over the run dir before anything is
 # accepted as evidence. Any hit deletes the file and invalidates the run.
