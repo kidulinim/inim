@@ -61,7 +61,29 @@ NOT evict anything (otherwise the test proves nothing).
 3. What I2CP returns to the client (MessageStatus 1/4) is recorded as-is but is
    NOT a criterion: code 4 means "in outbound tunnel", not delivery.
 
-## Pass criteria (from spec Appendix C, E-1)
+## Cases 6/7 implementation scope (confirmed BEFORE work starts, round 11 item 4.5)
+
+- **Case 7**: partially confirmed. The "LS without per-client auth" IS produced
+  without any router hook -- by srv-tunnels.conf: the same `i2cp.leaseSetType
+  = 5` but WITHOUT `i2cp.leaseSetAuthType`/`i2cp.leaseSetClient.dh.*` (server
+  side emits an encrypted LS2 with layer1Flags=0). The client's rejection comes
+  from patch 0004 (`no per-client auth`), already in place. It is NOT a
+  e1-keyhelper matter on the probe side; only assertion code in e1-run.sh is
+  new. No patch, no hook required.
+- **Case 6**: not entirely a keyhelper matter. What must expire is the SERVER's
+  LS as cached by the client (`SendMessage` -> NoLeaseSet -> fresh HostLookup).
+  The expiry date of the encrypted LS is bound to the srv tunnel leases
+  (~10 min tunnels) and capped at next midnight (`LocalEncryptedLeaseSet2`),
+  so a short `expires` in `build-ls2` (session LS of the probe) does NOT drive
+  it. Achievable in the harness without any router patch: stop the srv tunnel
+  (or kill srv and relaunch) after case 1 PASS -- its leases go stale, cached
+  LS becomes expired, probe re-resolves via HostLookup. Accelerating inside one
+  process would require a router-side test hook (out of scope for cases 6/7).
+  So: stand orchestration in e1-run.sh + probe retry logic, no keyhelper
+  change for the expiry itself; keyhelper only helps if we want a custom
+  short-life fixture, which we do not need.
+
+Both claims are provisional until run logs verify them (as-is rule).
 
 Authorized connects; unauthorized fails. In addition: no secrets in logs,
 fail-closed behavior in per-contact mode (ADR-019), and a repeatable run
