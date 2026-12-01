@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | run |
 |---|---|---|---|---|
+| 3e14d9c8c4ef9f5d035a7a56fceb05f2c334c68a | 2026-12-01T01:26:42Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped | https://github.com/kidulinim/inim/actions/runs/46552738718 |
 | d4aefc631a68684aa08252615a178c08487b5f56 | 2026-11-30T22:24:37Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped | https://github.com/kidulinim/inim/actions/runs/46526034792 |
 | 77b4b21221bd7cc8d4132d27e734a7e647c4c363 | 2026-11-29T17:26:58Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok | https://github.com/kidulinim/inim/actions/runs/46289101984 | [REVOKED: evidence isolation broken, foreign case files, see d4aefc6 r10]
 | 8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f | 2026-11-28T21:24:20Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok | https://github.com/kidulinim/inim/actions/runs/46191068561 |
