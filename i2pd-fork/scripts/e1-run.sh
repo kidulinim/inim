@@ -195,6 +195,9 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
   echo "probe_ident=$CLI_B33"
   echo "srv_b33=$SRV_B33"
 } >> "$LOGDIR/mapping.txt"
+# round 12 item D1.1: ONE type5 extraction here (before stop), while $WDIR
+# still exists. The former post-stop re-extraction was removed: with per-run
+# WDIR it re-read already deleted files and re-wrote type5-*.txt EMPTY.
 for n in ff1 ff2; do
   grep -ah "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
 done
@@ -207,24 +210,14 @@ for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
 cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
-# round 11 item R1.1: wdir contains router keys in data/ -- remove it once the
-# stdout logs are copied (failed attempts are already in stand-attemptN-logs)
-rm -rf "$LOGDIR/wdir"
-for n in ff1 ff2; do
-  grep -a "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
-done
 
 # round 10 item 3.2 (V7): srv_identity in $CASE.txt must match the Local
 # address line in the SAME run's srv.log -- proves no foreign files.
-SRV_IDENT_LOG=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$WDIR/srv.stdout" | head -1 | cut -d' ' -f3 | sed 's/\.b32\.i2p//')
-SRV_IDENT_CASE=$(grep -aoE 'srv_identity=[a-z0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-if [ -n "$SRV_IDENT_LOG" ] && [ -n "$SRV_IDENT_CASE" ]; then
-  if [ "$SRV_IDENT_LOG" != "$SRV_IDENT_CASE" ]; then
-    echo "  FAIL(V7): srv_identity in case log ($SRV_IDENT_CASE) != Local address in srv.log ($SRV_IDENT_LOG)" >> "$LOGDIR/$CASE.txt"
-    PROBE_RC=1
-  else
-    echo "  OK(V7): srv_identity == Local address in srv.log" >> "$LOGDIR/$CASE.txt"
-  fi
+# Round 12 item D1.2/D1.3: shared v7_identity_check (e1-lib.sh, selftested).
+# Never skips silently: if an identifier is missing the check is
+# FAIL(V7: not evaluated) and PROBE_RC=1.
+if ! v7_identity_check "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
+  PROBE_RC=1
 fi
 
 # round 10 item 5.3 + round 11 item R4: secret scan (I2P base64, hex,
@@ -279,6 +272,11 @@ echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
   done
   echo "command: bash i2pd-fork/scripts/e1-run.sh $CASE (FF_COUNT=$FF_COUNT)"
 } > "$LOGDIR/env.txt" 2>/dev/null
+
+# round 11 item R1.1 / round 12 item D1.1: wdir contains router keys in
+# data/ -- remove it at the very END, after V7 and all log reads. Failed
+# stand attempts were already copied to stand-attemptN-logs/.
+rm -rf "$LOGDIR/wdir"
 
 echo "[e1-run] case $CASE done rc=$PROBE_RC"
 echo "E1_CASE_${CASE^^}_RC=$PROBE_RC"

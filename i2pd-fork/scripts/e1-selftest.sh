@@ -89,6 +89,63 @@ cat > "$D" << 'EOF'
 EOF
 case1b_window_check "23:59:55" "$D" >/dev/null; t "T9 midnight wrap works -> rc=0" 0 $?
 
+echo "[selftest] === case1b_window_check boundaries (round 12 D2: exact window edges) ==="
+# The case-1b window is [t_send .. t_send+15s] INCLUSIVE on both ends
+# (round 10 item 1: start moved to t_send). These tests pin the exact
+# boundaries so ANY window shift (e.g. starting 5s before t_send) breaks
+# selftest -- the mutation that round 12 D2 requires to be caught.
+# T16: positive line at t_send-1s -> outside window -> FAIL
+D="$TMP/srv16.log"
+cat > "$D" << 'EOF'
+12:00:29@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T16 positive at t_send-1s ignored -> rc!=0" 1 $?
+
+# T17: positive line at t_send-5s -> outside window -> FAIL
+D="$TMP/srv17.log"
+cat > "$D" << 'EOF'
+12:00:25@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T17 positive at t_send-5s ignored -> rc!=0" 1 $?
+
+# T18: positive line exactly at t_send -> inside window -> PASS
+D="$TMP/srv18.log"
+cat > "$D" << 'EOF'
+12:00:30@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T18 positive at exact t_send counted -> rc=0" 0 $?
+
+# T19: positive line at t_send+15s -> inside window (inclusive end) -> PASS
+D="$TMP/srv19.log"
+cat > "$D" << 'EOF'
+12:00:45@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T19 positive at t_send+15s counted -> rc=0" 0 $?
+
+# T20: positive line at t_send+16s -> outside window -> FAIL
+D="$TMP/srv20.log"
+cat > "$D" << 'EOF'
+12:00:46@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T20 positive at t_send+16s ignored -> rc!=0" 1 $?
+
+echo "[selftest] === v7_identity_check (round 12 D1.3: match/mismatch/missing) ==="
+V7L="$TMP/v7srv.log"; cat > "$V7L" << 'EOF'
+12:00:01@1 info - NetDb: Local address ab32cdef01234567.b32.i2p published
+EOF
+# T21: identifiers match -> rc=0
+V7C="$TMP/v7case-ok.txt"; echo "srv_identity=ab32cdef01234567" > "$V7C"
+v7_identity_check "$V7C" "$V7L" >/dev/null; t "T21 V7 matching identity -> rc=0" 0 $?
+# T22: identifiers differ -> rc=1
+V7C="$TMP/v7case-bad.txt"; echo "srv_identity=ffff000011112222" > "$V7C"
+v7_identity_check "$V7C" "$V7L" >/dev/null; t "T22 V7 mismatching identity -> rc=1" 1 $?
+# T23: case log without srv_identity -> not evaluated -> rc=1
+V7C="$TMP/v7case-none.txt"; echo "probe_identity=zzz" > "$V7C"
+v7_identity_check "$V7C" "$V7L" >/dev/null; t "T23 V7 missing srv_identity -> rc=1" 1 $?
+# T24: srv log without Local address -> not evaluated -> rc=1
+V7C="$TMP/v7case-ok2.txt"; echo "srv_identity=ab32cdef01234567" > "$V7C"
+v7_identity_check "$V7C" "$TMP/v7case-none.txt" >/dev/null; t "T24 V7 missing Local address -> rc=1" 1 $?
+
 echo "[selftest] === secret_scan (round 11 R4: I2P alphabet, hex, .keys lines) ==="
 SECRET="sK2hO9m4pQ1rT5uV8wX3yZ6aB7cD0eF+g/A=="
 HIDE="$TMP/clean.log"; echo "nothing secret here" > "$HIDE"
@@ -121,7 +178,7 @@ E1_SECRET_ITEMS="" E1_SECRET_KEYSFILE="$KF" secret_scan "$D" >/dev/null; t "T14 
 E1_SECRET_ITEMS="$SECRET" secret_scan "$HIDE" >/dev/null; t "T15 clean file -> rc=0" 0 $?
 
 if [ "$FAIL" = "0" ]; then
-  echo "[selftest] ALL PASS (15)"
+  echo "[selftest] ALL PASS (24)"
   exit 0
 else
   echo "[selftest] SOME FAILURES"

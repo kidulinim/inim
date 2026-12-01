@@ -62,6 +62,29 @@ print("  VERDICT(1b): OK -- positive receive line in window, no errors")
 PYEOF
 }
 
+# V7 identity check (round 12 item D1.3): srv_identity in the case log must
+# match the Local address line in the SAME run's srv.log -- proves no foreign
+# files. Never skips silently: an empty identifier is a FAIL, not a pass.
+# $1=case log file (contains srv_identity=...) $2=srv log (contains 'Local
+# address <b32>.b32.i2p'). Returns 0 = match, 1 = mismatch/missing data.
+# Emits one verdict line to stdout.
+v7_identity_check() {
+  local CASE_LOG="$1" SRV_LOG="$2"
+  local SRV_IDENT_LOG SRV_IDENT_CASE
+  SRV_IDENT_LOG=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$SRV_LOG" 2>/dev/null | head -1 | cut -d' ' -f3 | sed 's/\.b32\.i2p//')
+  SRV_IDENT_CASE=$(grep -aoE 'srv_identity=[a-z0-9]+' "$CASE_LOG" 2>/dev/null | head -1 | cut -d= -f2)
+  if [ -z "$SRV_IDENT_LOG" ] || [ -z "$SRV_IDENT_CASE" ]; then
+    echo "  FAIL(V7: not evaluated): missing identifier (srv.log='$SRV_IDENT_LOG' case='$SRV_IDENT_CASE')"
+    return 1
+  fi
+  if [ "$SRV_IDENT_LOG" != "$SRV_IDENT_CASE" ]; then
+    echo "  FAIL(V7): srv_identity in case log ($SRV_IDENT_CASE) != Local address in srv.log ($SRV_IDENT_LOG)"
+    return 1
+  fi
+  echo "  OK(V7): srv_identity == Local address in srv.log"
+  return 0
+}
+
 # Secret scan (round 10 item 5.3 + round 11 item R4).
 # Scans all given files for any of: raw base64 secret, I2P base64 alphabet
 # variant (-/. <-> +/), with/without '=' padding, hex variant, and every
