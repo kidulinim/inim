@@ -6,7 +6,9 @@
 set +e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-WDIR="${WDIR:-/tmp/e1-stand}"
+# Shared check logic (round 11 item R2) -- selftest exercises the same code
+. "$HERE/e1-lib.sh"
+WDIR="${WDIR:-}"   # set below after LOGDIR is known (per-run, round 11 item R1.1)
 E1MAT="${E1MAT:-/tmp/e1-mat}"   # materials (keys/tunnels) survive e1-stand's rm -rf
 I2PD_SRC="${I2PD_SRC:-/home/i2pd-src}"
 I2PD="${I2PD:-$I2PD_SRC/i2pd}"
@@ -16,6 +18,9 @@ FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
 mkdir -p "$E1MAT" "$LOGDIR"
+# per-run WDIR, retained after a failed stand start for diagnostics (round 11 item R1.1)
+[ -z "$WDIR" ] && WDIR="$LOGDIR/wdir"
+export WDIR
 echo "[e1-run] run-id=$RUN_ID"
 echo "[e1-run] building e1-keyhelper"
 # No -Wl,--unresolved-symbols: helper must link cleanly against libi2pd.a
@@ -79,8 +84,9 @@ echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
 # stand -- retries never change a case result.
 STAND_STARTED=0
 STAND_ATTEMPTS=0
+FAILED_ATTEMPTS=0
 for attempt in 1 2 3; do
-  for f in /tmp/e1-stand/*.pid; do kill -9 $(cat $f 2>/dev/null) 2>/dev/null; done
+  for f in "$WDIR"/*.pid; do kill -9 $(cat $f 2>/dev/null) 2>/dev/null; done
   echo "[e1-run] stand start attempt $attempt/3"
   STAND_ATTEMPTS=$attempt
   FF_COUNT=$FF_COUNT bash "$HERE/e1-stand.sh" start 2>&1 | tee "$LOGDIR/stand-attempt$attempt.txt"
@@ -90,7 +96,14 @@ for attempt in 1 2 3; do
     STAND_STARTED=1
     break
   fi
-  echo "[e1-run] stand attempt $attempt failed (rc=$STAND_RC), retrying"
+  # round 11 item R1.1: keep FULL logs of the failed attempt before the next
+  # start wipes WDIR
+  FAILED_ATTEMPTS=$attempt
+  mkdir -p "$LOGDIR/stand-attempt$attempt-logs"
+  for r in ff1 ff2 srv cli; do
+    cp "$WDIR/$r.stdout" "$LOGDIR/stand-attempt$attempt-logs/$r.log" 2>/dev/null
+  done
+  echo "[e1-run] stand attempt $attempt failed (rc=$STAND_RC), logs kept in stand-attempt$attempt-logs/, retrying"
 done
 if [ "$STAND_STARTED" != "1" ]; then
   cp "$LOGDIR/stand-attempt3.txt" "$LOGDIR/stand.txt" 2>/dev/null
@@ -140,46 +153,29 @@ python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HE
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
-# round 10 item 5.1: negative controls must FAIL if the expected reason
-# lines are missing from cli.log (fail the run loudly, not just report).
+# round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
+# expected reason lines are missing (shared logic in e1-lib.sh, selftested).
 if [ "$CASE" = "case2" ] || [ "$CASE" = "case3" ]; then
   {
     echo ""
     echo "---- fail-closed reason extraction (round 10 item 5.1) ----"
   } >> "$LOGDIR/$CASE.txt"
   if [ "$CASE" = "case2" ]; then
-    R1=$(grep -ac "LeaseSet2: Client cookie DH not found" "$WDIR/cli.stdout")
-    R2=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
-    R3=$(grep -ac "1 entry(ies) registered" "$WDIR/cli.stdout")
     grep -a "LeaseSet2: Client cookie DH not found\|New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout" | head -8 >> "$LOGDIR/$CASE.txt"
-    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ]; then
-      echo "  FAIL(NC): expected reason lines missing (cookie:$R1 newremote:$R2 keyring1:$R3)" >> "$LOGDIR/$CASE.txt"
-      PROBE_RC=1
-    fi
-    if grep -aq "HostReply result=0" "$LOGDIR/$CASE.txt"; then
-      echo "  FAIL(NC): HostReply result=0 seen -- negative control must never resolve" >> "$LOGDIR/$CASE.txt"
-      PROBE_RC=1
-    fi
   else
-    R1=$(grep -ac "F-1: no key ring entry" "$WDIR/cli.stdout")
-    R2=$(grep -ac "csk_i is not provided" "$WDIR/cli.stdout")
-    R3=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
-    R4=$(grep -ac "0 entry(ies) registered" "$WDIR/cli.stdout")
     grep -a "F-1: no key ring entry\|csk_i is not provided\|New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout" | head -12 >> "$LOGDIR/$CASE.txt"
-    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ] || [ "$R4" -lt 1 ]; then
-      echo "  FAIL(NC): expected reason lines missing (noring:$R1 csk:$R2 newremote:$R3 keyring0:$R4)" >> "$LOGDIR/$CASE.txt"
-      PROBE_RC=1
-    fi
-    if grep -aq "HostReply result=0" "$LOGDIR/$CASE.txt"; then
-      echo "  FAIL(NC): HostReply result=0 seen -- negative control must never resolve" >> "$LOGDIR/$CASE.txt"
-      PROBE_RC=1
-    fi
+  fi
+  if ! nc_reason_check "$CASE" "$WDIR"; then
+    echo "  FAIL(NC): expected reason lines missing (see e1-lib.sh nc_reason_check)" >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
+  else
+    echo "  OK(NC): fail-closed reason lines present" >> "$LOGDIR/$CASE.txt"
   fi
 fi
 
-# round 10 item 2.3: case 1b PASS requires ALL THREE:
+# round 10 item 2.3 / round 11 item R3: case 1b PASS requires ALL THREE:
 #  (a) MessageStatus=4 seen (enforced in e1-probe.py),
-#  (b) positive receive line in srv.log within [send_time-5s, send_time+15s],
+#  (b) positive receive line in srv.log within [t_send .. t_send+15s],
 #  (c) NO AEAD verification failed / Can't handle ECIES errors in that window.
 if [ "$CASE" = "case1b" ] && [ "$PROBE_RC" = "0" ]; then
   SEND_TS=$(grep -aoE 'send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
@@ -188,37 +184,7 @@ if [ "$CASE" = "case1b" ] && [ "$PROBE_RC" = "0" ]; then
     echo "---- case 1b srv-side checks (round 10 item 2.3) ----"
     echo "  send_time_local=$SEND_TS window=[t_send .. t_send+15s] (same scale as i2pd log timestamps)"
   } >> "$LOGDIR/$CASE.txt"
-  python3 - "$WDIR/srv.stdout" "$SEND_TS" >> "$LOGDIR/$CASE.txt" << 'PYEOF'
-import sys, re, datetime
-log, ts0 = open(sys.argv[1], errors='replace').read().splitlines(), sys.argv[2]
-t = datetime.datetime.strptime(ts0, "%H:%M:%S")
-ws = t.strftime("%H:%M:%S")   # round 10 (1): window starts at t_send, not before
-we = (t + datetime.timedelta(seconds=15)).strftime("%H:%M:%S")
-pos_line = re.compile(r'(Missing datagram destination|Missing streaming destination|Data: Unexpected protocol|HandleDataMessage|handle message payload)')
-neg_line = re.compile(r"(Can't handle ECIES|AEAD verification failed)")
-pos = []; neg = []
-for line in log:
-    m = re.match(r'^(\d\d:\d\d:\d\d)', line)
-    if not m: continue
-    ts = m.group(1)
-    if ws > we:   # midnight wrap: accept either side
-        inwin = (ts >= ws) or (ts <= we)
-    else:
-        inwin = (ws <= ts <= we)
-    if not inwin: continue
-    if pos_line.search(line): pos.append(line)
-    if neg_line.search(line): neg.append(line)
-for line in neg: print(f"  ERR: {line}")
-for line in pos: print(f"  POS: {line}")
-if neg:
-    print("  VERDICT(1b): FAIL -- AEAD/ratchet errors in delivery window")
-    sys.exit(1)
-if not pos:
-    print("  VERDICT(1b): FAIL -- no positive receive line in window")
-    sys.exit(1)
-print("  VERDICT(1b): OK -- positive receive line in window, no errors")
-PYEOF
-  if [ $? -ne 0 ]; then
+  if ! case1b_window_check "$SEND_TS" "$WDIR/srv.stdout" >> "$LOGDIR/$CASE.txt"; then
     PROBE_RC=1
   fi
 fi
@@ -241,6 +207,9 @@ for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
 cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
+# round 11 item R1.1: wdir contains router keys in data/ -- remove it once the
+# stdout logs are copied (failed attempts are already in stand-attemptN-logs)
+rm -rf "$LOGDIR/wdir"
 for n in ff1 ff2; do
   grep -a "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
 done
@@ -258,33 +227,37 @@ if [ -n "$SRV_IDENT_LOG" ] && [ -n "$SRV_IDENT_CASE" ]; then
   fi
 fi
 
-# round 10 item 5.3: secret scan over the run dir before anything is
+# round 10 item 5.3 + round 11 item R4: secret scan (I2P base64, hex,
+# all .keys file content) over the full run dir before anything is
 # accepted as evidence. Any hit deletes the file and invalidates the run.
-echo "[e1-run] secret scan (round 10 item 5.3)"
-SECRET_ITEMS=("$SRV_K64" "$SRV_AUTH_PRIV" "$CLI_K64" "$WRONG_KEY_B64")
-LEAK_FOUND=0
+echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
+export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV"
+export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
+SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
-  [ -f "$f" ] || continue
-  for s in "${SECRET_ITEMS[@]}"; do
-    [ -n "$s" ] && [ "${#s}" -gt 20 ] || continue
-    if grep -qF "$s" "$f" 2>/dev/null; then
-      echo "  LEAK: $(basename "$f") contains a secret value -- NOT for evidence" >> "$LOGDIR/$CASE.txt" 2>/dev/null
-      rm -f "$f"
-      LEAK_FOUND=1
-    fi
-  done
+  [ -f "$f" ] && SCANNED_FILES+=("$f")
 done
-if [ "$LEAK_FOUND" != "0" ]; then
+for d in "$LOGDIR"/stand-attempt*-logs; do
+  [ -d "$d" ] && for f in "$d"/*; do SCANNED_FILES+=("$f"); done
+done
+if secret_scan "${SCANNED_FILES[@]}"; then
+  echo "  OK: no secret variants in run dir" >> "$LOGDIR/$CASE.txt" 2>/dev/null
+else
+  echo "  E1_SECRET_SCAN_INVALID -- some file contains secret variant" >> "$LOGDIR/$CASE.txt" 2>/dev/null
+  for f in "${SCANNED_FILES[@]}"; do
+    if ! secret_scan "$f" >/dev/null 2>&1; then rm -f "$f"; fi
+  done
   echo "E1_SECRET_SCAN_INVALID"
   PROBE_RC=1
 fi
 
 # round 10 item 3: env.txt -- full reproducibility record
 {
-  echo "type: local run (not CI; CI job e1 to follow per round 10 item 6)"
-  echo "run_id: $RUN_ID"
-  echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "case: $CASE (FF_COUNT=$FF_COUNT)"
+  echo "type: local run (CI job e1 = next step)"
+echo "run_id: $RUN_ID"
+echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "case: $CASE (FF_COUNT=$FF_COUNT)"
+echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
   echo "kernel: $(uname -srmo 2>/dev/null || uname -a)"
   echo "g++: $(g++ --version 2>/dev/null | head -1)"
   echo "boost_libs: $(ldd "$HELPER" 2>/dev/null | grep -i boost | head -2)"

@@ -245,7 +245,7 @@ def run_case1(host, port, b33name, helper, keysfile, srvkeys,
                         if not got_status4:
                             print("  FAIL: MessageStatus=4 (GuaranteedSuccess) not seen; only codes", status_codes, "(round 10 item 2.3 requires code 4)")
                             return 1
-                        print(f"PASS: identity MATCH + message delivered (MessageStatus codes {status_codes}) -- continuation of case 1b verdict by e1-run.sh srv.log checks")
+                        print(f"OK: identity MATCH, MessageStatus accepted (srv-side receipt is checked by e1-run.sh)")
                         return 0
                 elif expect == "fail":
                     # negative control: fallthrough to reason extraction done by caller

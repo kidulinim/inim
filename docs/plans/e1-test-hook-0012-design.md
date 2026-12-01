@@ -31,6 +31,29 @@ the running destination without F-8, its event is unambiguous (file presence +
 content), and it composes with the existing `inim.test.keyring` preload knob
 (patch 0011 precedent: config-key-gated test hook).
 
+## Implementation conditions (round 11 section 3, from the reviewer)
+
+1. **Macro**: `INIM_TEST_HOOKS` (same as patch 0011) -- NOT any other spelling.
+   The hook is compiled only under this; regular builds must not see any of it.
+2. **Only calls existing function**: the trigger invokes `RemoveKeyRingKey(ident)`
+   and nothing else -- cache eviction and ratchet-session termination already
+   live there (patch 0004/0009). No duplicated cleanup logic.
+3. **Thread**: `RemoveKeyRingKey` runs in the io_service thread that owns the
+   destination (same `io_service` as the watcher timer). No separate
+   `std::thread` for the watcher.
+4. **Atomicity**: test writes the trigger file via `tmp` + `mv` in the same dir;
+   the hook reads the file whole, then unlinks (or renames to `.done`) after
+   handling. One file = one trigger. Repeated reads are not possible.
+5. **Config**: `inim.test.keyremove=<path>` is read only under
+   `#ifdef INIM_TEST_HOOKS`. In a regular build the key is not read at all
+   (same guard style as `inim.test.keyring` in patch 0011).
+6. **V6 (extended)**: `ci-evidence.sh` V6 must additionally assert that the
+   watcher symbol is ABSENT in regular builds (nm-based marker). If V6 is not
+   extended, the patch will not be accepted.
+7. **Log line on trigger**: one per trigger event:
+   `INIM test hook: key removal triggered for <blinded ident base64, first 8 chars>, result=<removed|not found>`.
+   Never print the secret itself.
+
 ## Behaviour for the two cases
 
 - **case 4** (revocation of established session): run case 1 up to PASS; write

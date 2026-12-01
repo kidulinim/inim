@@ -16,10 +16,10 @@ PASS criterion: `sha256(HostReply identity) == sha256(srv identity)` (same-run
 `srv.keys`), printed as `resolved_identity_b32` / `expected_srv_identity_b32`.
 Observed in all case-1 runs: `PASS: identity MATCH`, b32 values equal.
 
-## case 1b (verified delivery)
+## case 1b (приём подтверждён на srv)
 
 Three conditions, checked by the runner around the probe's `send_time_local`
-window `[t-5s .. t+15s]` (local clock, same scale as i2pd log timestamps):
+window `[t_send .. t_send+15s]` (local clock, same scale as i2pd log timestamps):
 1. probe side: `MessageStatus` code **4** (GuaranteedSuccess) observed, code 1
    (Accepted) alone is insufficient;
 2. srv side: a positive receive line in the window -- for the RAW-gzip message
@@ -68,3 +68,38 @@ fallback), per spec v0.10 §0.7 and ADR-019.
 - case 2: `Unexpected LeaseSet type N inside encrypted LeaseSet` -- the byte N
   is random per run (random key produces garbage in the decrypted layer):
   not hard-coded anywhere in assertions.
+
+## R1 (round 11): stand-start instability -- known limitation, measured
+
+Status: NOT eliminated; cause partially identified; frequency measured.
+Kriterium closure (5 clean runs in a row without a failed first attempt) is
+NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
+
+- Failed first attempts: 6 of 10 starts; every run eventually passed
+  (`stand_attempts` = 2,3,3,2; all case verdicts PASS once the stand started).
+- Breakdown of the 6 failed starts, from `stand-attemptN.txt` of each:
+  - 4x: `metrics: nodes_ok=0/4 tunnels_built=65..69 sessions=18..35` ->
+    every router's `NetDb: N routers loaded (N floodfils)` line says
+    `0 routers loaded (0 floodfils)` in that attempt (example:
+    `case2-20261201T003919Z/stand-attempt1-logs/ff1.log` -- the only such
+    line is at 00:39:55, `0 routers loaded (0 floodfils)`). The visibility
+    gate reads `tail -1` of that single startup line; when reseed/NetDb
+    boot prints only the zero line before the gate runs, the gate fails even
+    though tunnels still build (`tunnels_built=65..69`).
+  - 2x: `type-5 floodfills: 1/2` for 90 s -> `type-5 LeaseSet missing` (list
+    per failed attempt: ff1=0 Store-request lines, ff2=2..3). srv publishes
+    its encrypted LS to ONE `GetClosestFloodfill` pick per publish event
+    (`Destination.cpp` Publish path, `NetDb.cpp ~1296`); in these attempts
+    every publish landed on ff2 and the flood-out to ff1 did not complete
+    within 90 s. In the 4 passing starts both ff1 and ff2 show
+    `Store request: LeaseSet2 of type 5`, so replication does happen --
+    it just is not bounded within the gate window.
+- Both failure modes are consistent with progressive-start timing (phase 3a/3b
+  launches srv early; routers loaded/reseed races), NOT with F-1/F-11 code.
+  No evidence of a code bug in the patches has been found.
+- All failed attempt logs are preserved in `stand-attemptN-logs/` of each run
+  (round 11 item R1.1), `stand_attempts` recorded per run (R1.2).
+
+Cleanup (R1.4 variant a) would be: gate on *late* `routers loaded` lines or on
+NetDb floodfill count from a later check increment; and allow the type-5 gate
+to observe a re-publish. Not done in this commit (kept honest, per R1).

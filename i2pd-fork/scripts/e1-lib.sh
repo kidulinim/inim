@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# e1-lib.sh -- shared E-1 check logic (round 11 item R2).
+# Sourced by BOTH e1-run.sh and e1-selftest.sh, so the selftest exercises the
+# very same code the runner uses. Never executes anything on source; all
+# functions are pure.
+
+# Negative-control reason check (case2/case3). Returns 0 = reason OK,
+# 1 = missing expectation. $1=case $2=dir containing cli.stdout
+nc_reason_check() {
+  local CASE="$1" WDIR="$2" PROBE_RC=0
+  if [ "$CASE" = "case2" ]; then
+    R1=$(grep -ac "LeaseSet2: Client cookie DH not found" "$WDIR/cli.stdout")
+    R2=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
+    R3=$(grep -ac "1 entry(ies) registered" "$WDIR/cli.stdout")
+    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ]; then PROBE_RC=1; fi
+    if grep -aq "HostReply result=0" "$WDIR/cli.stdout"; then PROBE_RC=1; fi
+  else
+    R1=$(grep -ac "F-1: no key ring entry" "$WDIR/cli.stdout")
+    R2=$(grep -ac "csk_i is not provided" "$WDIR/cli.stdout")
+    R3=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
+    R4=$(grep -ac "0 entry(ies) registered" "$WDIR/cli.stdout")
+    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ] || [ "$R4" -lt 1 ]; then PROBE_RC=1; fi
+    if grep -aq "HostReply result=0" "$WDIR/cli.stdout"; then PROBE_RC=1; fi
+  fi
+  return $PROBE_RC
+}
+
+# case 1b window check (round 11 item R2 tests 1-4).
+# $1=send_time HH:MM:SS (local) $2=log file to scan
+# Emits: VERDICT line + POS/ERR lines; returns 0=OK 1=FAIL.
+case1b_window_check() {
+  python3 - "$1" "$2" << 'PYEOF'
+import sys, re, datetime
+ts0, path = sys.argv[1], sys.argv[2]
+log = open(path, errors='replace').read().splitlines()
+t = datetime.datetime.strptime(ts0, "%H:%M:%S")
+ws = t.strftime("%H:%M:%S")   # window starts at t_send (round 10 item 1)
+we = (t + datetime.timedelta(seconds=15)).strftime("%H:%M:%S")
+pos_line = re.compile(r'(Missing datagram destination|Missing streaming destination|Data: Unexpected protocol|HandleDataMessage|handle message payload)')
+neg_line = re.compile(r"(Can't handle ECIES|AEAD verification failed)")
+pos = []; neg = []
+for line in log:
+    m = re.match(r'^(\d\d:\d\d:\d\d)', line)
+    if not m: continue
+    ts = m.group(1)
+    if ws > we:   # midnight wrap
+        inwin = (ts >= ws) or (ts <= we)
+    else:
+        inwin = (ws <= ts <= we)
+    if not inwin: continue
+    if pos_line.search(line): pos.append(line)
+    if neg_line.search(line): neg.append(line)
+for line in neg: print(f"  ERR: {line}")
+for line in pos: print(f"  POS: {line}")
+if neg:
+    print("  VERDICT(1b): FAIL -- AEAD/ratchet errors in delivery window")
+    sys.exit(1)
+if not pos:
+    print("  VERDICT(1b): FAIL -- no positive receive line in window")
+    sys.exit(1)
+print("  VERDICT(1b): OK -- positive receive line in window, no errors")
+PYEOF
+}
+
+# Secret scan (round 10 item 5.3 + round 11 item R4).
+# Scans all given files for any of: raw base64 secret, I2P base64 alphabet
+# variant (-/. <-> +/), with/without '=' padding, hex variant, and every
+# base64-ish line of any secret .keys file listed in E1_SECRET_KEYSFILE.
+# $@=files to scan. Uses env: E1_SECRET_ITEMS (space-separated list of secret
+# strings), E1_SECRET_KEYSFILE (optional path to a raw .keys file, lines
+# included as extra secrets).
+secret_scan() {
+  local leak=0
+  python3 - "$@" << 'PYEOF'
+import os, sys, base64, binascii
+secrets = os.environ.get("E1_SECRET_ITEMS", "").split()
+kf = os.environ.get("E1_SECRET_KEYSFILE", "")
+if kf and os.path.isfile(kf):
+    for line in open(kf, errors="replace"):
+        s = line.strip()
+        if len(s) > 20: secrets.append(s)
+def variants(s):
+    out = {s}
+    # I2P base64 alphabet: '-'->'+', '~'->'/'; also try inverse mapping
+    out.add(s.replace('-', '+').replace('~', '/'))
+    out.add(s.replace('+', '-').replace('/', '~'))
+    # with and without '=' padding
+    for v in list(out):
+        out.add(v.rstrip('='))
+    # hex variant
+    for v in list(out):
+        try:
+            raw = base64.b64decode(v + '=' * (-len(v) % 4))
+            out.add(binascii.hexlify(raw).decode())
+            out.add(binascii.hexlify(raw).decode().upper())
+        except Exception:
+            pass
+    return out
+allvars = set()
+for s in secrets:
+    if len(s) > 6:
+        allvars |= variants(s)
+leak = False
+for f in sys.argv[1:]:
+    if not os.path.isfile(f): continue
+    try: data = open(f, errors="replace").read()
+    except Exception: continue
+    for v in allvars:
+        if v in data:
+            print(f"LEAK:{f}:contains-secret-variant")
+            leak = True
+            break
+sys.exit(1 if leak else 0)
+PYEOF
+  return $?
+}

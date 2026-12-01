@@ -143,7 +143,14 @@ else
       echo "V7 e1 evidence identity/foreign-file check -- ok"
     fi
   else
-    v7=skipped
+    # round 11 item R5: if the e1 job actually ran (E1_EXPECTED=1 set by the
+    # workflow when e1 steps executed), a missing e1/ dir must FAIL, not skip.
+    if [ "${E1_EXPECTED:-0}" = "1" ]; then
+      v7=FAIL
+      echo "V7 e1 job ran but $E1_DIR missing -- FAIL" >&2
+    else
+      v7=skipped
+    fi
   fi
   if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ]; then
     overall="invalid"

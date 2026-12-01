@@ -1,48 +1,35 @@
 #!/usr/bin/env bash
-# e1-selftest.sh -- self-check for negative-control logic in e1-run.sh
-# (round 10 item 6). Uses synthetic cli.stdout files: a negative-control
-# reason check MUST fail (non-zero) when expected reason lines are missing,
-# and pass when they are present. No stand, no network, no keys.
+# e1-selftest.sh -- self-check of the SHARED E-1 logic in e1-lib.sh
+# (round 11 item R2). Sources e1-lib.sh -- the very code e1-run.sh uses,
+# so changing check logic breaks these tests too. No stand, no network.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/e1-lib.sh"
 TMP=$(mktemp -d /tmp/e1-selftest-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 FAIL=0
-
-run_nc_check() {  # $1=case $2=dir with cli.stdout -- mimics e1-run.sh block
-  local CASE="$1" WDIR="$2" PROBE_RC=0
-  if [ "$CASE" = "case2" ]; then
-    R1=$(grep -ac "LeaseSet2: Client cookie DH not found" "$WDIR/cli.stdout")
-    R2=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
-    R3=$(grep -ac "1 entry(ies) registered" "$WDIR/cli.stdout")
-    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ]; then PROBE_RC=1; fi
-    if grep -aq "HostReply result=0" "$WDIR/cli.stdout"; then PROBE_RC=1; fi
+t() {  # $1=description $2=expected_rc $3=actual_rc
+  if [ "$2" = "$3" ]; then
+    echo "  OK: $1"
   else
-    R1=$(grep -ac "F-1: no key ring entry" "$WDIR/cli.stdout")
-    R2=$(grep -ac "csk_i is not provided" "$WDIR/cli.stdout")
-    R3=$(grep -ac "Destination: New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout")
-    R4=$(grep -ac "0 entry(ies) registered" "$WDIR/cli.stdout")
-    if [ "$R1" -lt 1 ] || [ "$R2" -lt 1 ] || [ "$R3" -lt 1 ] || [ "$R4" -lt 1 ]; then PROBE_RC=1; fi
-    if grep -aq "HostReply result=0" "$WDIR/cli.stdout"; then PROBE_RC=1; fi
+    echo "  FAIL: $1 (expected rc=$2, got $3)"
+    FAIL=1
   fi
-  return $PROBE_RC
 }
 
-echo "[selftest] T1: case2 with complete reason lines -> expect PASS (rc=0)"
+echo "[selftest] === nc_reason_check (shared code from e1-lib.sh) ==="
 D="$TMP/t1"; mkdir -p "$D"
 cat > "$D/cli.stdout" << 'EOF'
 TestKeyRingPreload: keyring.json: 1 entry(ies) registered, 0 rejected
 LeaseSet2: Client cookie DH not found
 Destination: New remote encrypted LeaseSet2 failed
 EOF
-run_nc_check case2 "$D"; [ $? -eq 0 ] && echo "  OK" || { echo "  FAIL: should pass"; FAIL=1; }
+nc_reason_check case2 "$D"; t "T1 case2 complete reason lines -> rc=0" 0 $?
 
-echo "[selftest] T2: case2 MISSING reason lines -> expect FAIL (rc!=0)"
 D="$TMP/t2"; mkdir -p "$D"
 printf 'TestKeyRingPreload: 1 entry(ies) registered, 0 rejected\n' > "$D/cli.stdout"
-run_nc_check case2 "$D"; [ $? -ne 0 ] && echo "  OK" || { echo "  FAIL: must fail when lines missing"; FAIL=1; }
+nc_reason_check case2 "$D"; t "T2 case2 missing reason lines -> rc!=0" 1 $?
 
-echo "[selftest] T3: case3 with complete reason lines -> expect PASS (rc=0)"
 D="$TMP/t3"; mkdir -p "$D"
 cat > "$D/cli.stdout" << 'EOF'
 TestKeyRingPreload: keyring.json: 0 entry(ies) registered, 0 rejected
@@ -50,18 +37,16 @@ Destination: F-1: no key ring entry for abcdef=, decrypting without a key (spec 
 LeaseSet2: Can't calculate authCookie: csk_i is not provided
 Destination: New remote encrypted LeaseSet2 failed
 EOF
-run_nc_check case3 "$D"; [ $? -eq 0 ] && echo "  OK" || { echo "  FAIL: should pass"; FAIL=1; }
+nc_reason_check case3 "$D"; t "T3 case3 complete reason lines -> rc=0" 0 $?
 
-echo "[selftest] T4: case3 MISSING csk_i line -> expect FAIL (rc!=0)"
 D="$TMP/t4"; mkdir -p "$D"
 cat > "$D/cli.stdout" << 'EOF'
 TestKeyRingPreload: keyring.json: 0 entry(ies) registered, 0 rejected
 Destination: F-1: no key ring entry for abcdef=, decrypting without a key (spec v0.10: fail closed)
 Destination: New remote encrypted LeaseSet2 failed
 EOF
-run_nc_check case3 "$D"; [ $? -ne 0 ] && echo "  OK" || { echo "  FAIL: must fail when csk_i missing"; FAIL=1; }
+nc_reason_check case3 "$D"; t "T4 case3 missing csk_i line -> rc!=0" 1 $?
 
-echo "[selftest] T5: case2 with HostReply result=0 (forbidden for NC) -> expect FAIL"
 D="$TMP/t5"; mkdir -p "$D"
 cat > "$D/cli.stdout" << 'EOF'
 TestKeyRingPreload: 1 entry(ies) registered, 0 rejected
@@ -69,10 +54,74 @@ LeaseSet2: Client cookie DH not found
 Destination: New remote encrypted LeaseSet2 failed
 HostReply result=0
 EOF
-run_nc_check case2 "$D"; [ $? -ne 0 ] && echo "  OK" || { echo "  FAIL: result=0 must fail NC"; FAIL=1; }
+nc_reason_check case2 "$D"; t "T5 case2 with forbidden HostReply result=0 -> rc!=0" 1 $?
+
+echo "[selftest] === case1b_window_check (round 11 R2 tests 1-4) ==="
+# T6: positive line inside window -> PASS
+D="$TMP/srv6.log"
+cat > "$D" << 'EOF'
+12:00:00@1 warn noise before window
+12:00:35@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T6 positive line in window -> rc=0" 0 $?
+
+# T7: same positive line BEFORE send_time -> must NOT count -> FAIL
+D="$TMP/srv7.log"
+cat > "$D" << 'EOF'
+12:00:10@1 debug - Destination: Missing datagram destination
+12:02:00@1 debug - Destination: Missing datagram destination
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T7 positive before send_time ignored -> rc!=0" 1 $?
+
+# T8: AEAD error inside window -> FAIL even with a positive line
+D="$TMP/srv8.log"
+cat > "$D" << 'EOF'
+12:00:35@1 debug - Destination: Missing datagram destination
+12:00:36@1 error - Garlic: Flags/static section AEAD verification failed
+EOF
+case1b_window_check "12:00:30" "$D" >/dev/null; t "T8 AEAD error in window -> rc!=0" 1 $?
+
+# T9: midnight wrap (send 23:59:55, positive at 00:00:02)
+D="$TMP/srv9.log"
+cat > "$D" << 'EOF'
+23:59:58@1 debug - Destination: Missing datagram destination
+00:00:02@1 debug - Destination: Data: Unexpected protocol 60
+EOF
+case1b_window_check "23:59:55" "$D" >/dev/null; t "T9 midnight wrap works -> rc=0" 0 $?
+
+echo "[selftest] === secret_scan (round 11 R4: I2P alphabet, hex, .keys lines) ==="
+SECRET="sK2hO9m4pQ1rT5uV8wX3yZ6aB7cD0eF+g/A=="
+HIDE="$TMP/clean.log"; echo "nothing secret here" > "$HIDE"
+
+# T10: raw base64 -> detected
+D="$TMP/plant_b64.log"; echo "log line $SECRET tail" > "$D"
+E1_SECRET_ITEMS="$SECRET" secret_scan "$D" >/dev/null; t "T10 raw base64 variant -> rc!=0" 1 $?
+
+# T11: I2P alphabet variant (- ~ instead of + /) -> detected
+I2PV=$(printf '%s' "$SECRET" | tr '+/' '-~')
+D="$TMP/plant_i2p.log"; echo "log line $I2PV tail" > "$D"
+E1_SECRET_ITEMS="$SECRET" secret_scan "$D" >/dev/null; t "T11 I2P base64 variant -> rc!=0" 1 $?
+
+# T12: unpadded variant -> detected
+NOPAD=${SECRET%%=*}
+D="$TMP/plant_nopad.log"; echo "line $NOPAD end" > "$D"
+E1_SECRET_ITEMS="$SECRET" secret_scan "$D" >/dev/null; t "T12 unpadded variant -> rc!=0" 1 $?
+
+# T13: hex variant -> detected (python computes hex of decoded bytes)
+HEX=$(python3 -c "import base64,binascii;print(binascii.hexlify(base64.b64decode('$SECRET')).decode())")
+D="$TMP/plant_hex.log"; echo "hex inside $HEX ok" > "$D"
+E1_SECRET_ITEMS="$SECRET" secret_scan "$D" >/dev/null; t "T13 hex variant -> rc!=0" 1 $?
+
+# T14: secret embedded in a .keys file -> detected via E1_SECRET_KEYSFILE
+KF="$TMP/plant.keys"; printf 'public-part\n%s\n' "$SECRET" > "$KF"
+D="$TMP/plant_keys.log"; echo "some matching $SECRET text" > "$D"
+E1_SECRET_ITEMS="" E1_SECRET_KEYSFILE="$KF" secret_scan "$D" >/dev/null; t "T14 .keys file-derived secret -> rc!=0" 1 $?
+
+# T15: clean file -> rc=0
+E1_SECRET_ITEMS="$SECRET" secret_scan "$HIDE" >/dev/null; t "T15 clean file -> rc=0" 0 $?
 
 if [ "$FAIL" = "0" ]; then
-  echo "[selftest] ALL PASS"
+  echo "[selftest] ALL PASS (15)"
   exit 0
 else
   echo "[selftest] SOME FAILURES"

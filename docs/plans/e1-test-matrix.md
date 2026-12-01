@@ -1,6 +1,6 @@
 # E-1 test matrix — Secret LeaseSet with DH auth (two independent routers)
-Status: **cases 2/3 PASS (negative controls) + case 1b PASS (verified delivery,
-round 10 three-condition check)**; cases 4-7 **planned, not yet run** (after CI
+Status: **cases 2/3 PASS (negative controls) + case 1b PASS (srv-side receipt
+verified, local run)**; cases 4-7 **planned, not yet run** (after CI
 job e1, per round 10 ordering). Companion to `docs/experiments-phase1.md` E-1.
 Results per case in `e1-results.md`.
 Separates experiment status from implementation status: the fork patches (F-1,
@@ -33,6 +33,33 @@ Notes:
   (spec-cache clear; only ident/b33, never the raw key).
 - Case 4 depends on the future F-8 control channel for live key removal; until
   then run it as a restart with the key absent (approximation, documented here).
+
+## Expected results for cases 4 and 5 (round 11, frozen BEFORE patch 0012)
+
+These criteria are fixed now and will not be retrofitted after a first run.
+The trigger mechanism is the test-only file watcher (patch 0012, design note
+`e1-test-hook-0012-design.md`, approved variant 2 — trigger-file).
+Negative control in both cases: the same scenario WITHOUT the trigger file must
+NOT evict anything (otherwise the test proves nothing).
+
+### Case 5 (cached LS, then key removed)
+
+1. Before removal — cache-hit proof: a second resolve of the same b33 within the
+   window does NOT produce a new DatabaseLookup in `cli.log`, or there is an
+   explicit cache-hit line.
+2. After removal: `LeaseSet cache evicted` line from `RemoveKeyRingKey` (patch
+   0004/0009), and `FindLeaseSet` by ident AND by store hash both miss.
+3. New resolve: fail-closed, `HostReply result=1`, `no key ring entry` in
+   `cli.log` — exactly like case 3.
+
+### Case 4 (session established, key removed)
+
+1. Before removal — srv-side receipt, same criterion as case 1b (positive line
+   in `[t_send .. t_send+15s]`, no AEAD errors).
+2. After removal: NO new receipt on srv in the window after `removal_time`;
+   in `cli.log` the cache-evict line AND ratchet-session termination lines.
+3. What I2CP returns to the client (MessageStatus 1/4) is recorded as-is but is
+   NOT a criterion: code 4 means "in outbound tunnel", not delivery.
 
 ## Pass criteria (from spec Appendix C, E-1)
 
