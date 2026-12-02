@@ -18,16 +18,11 @@ name: build-i2pd-fork
 # `git log --oneline 635b013a..HEAD` for patch ids, no bare "success" printed
 # without verification (run outcome only signals what the action returned).
 on:
-  push:
-    paths:
-      - 'i2pd-fork/patches/**'
-      - 'i2pd-fork/scripts/**'
-      - '.github/workflows/build-i2pd-fork.yml'
-  pull_request:
-    paths:
-      - 'i2pd-fork/patches/**'
-      - 'i2pd-fork/scripts/**'
-      - '.github/workflows/build-i2pd-fork.yml'
+  # Round 15 (review item 1): push/pull_request auto-triggers run both jobs
+  # at once, and two workflow runs on the same SHA overwrite each other's
+  # runs/<sha>/result.txt (build record). Run ONE workflow_dispatch per SHA
+  # instead -- the trigger is manual anyway (review rounds dispatch it).
+  # workflow_dispatch only.
   workflow_dispatch:
 
 permissions:

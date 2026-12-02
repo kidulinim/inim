@@ -90,15 +90,24 @@ fallback), per spec v0.10 §0.7 and ADR-019.
   is random per run (random key produces garbage in the decrypted layer):
   not hard-coded anywhere in assertions.
 
-## R1 (round 11): stand-start instability -- cause FOUND and A/B-confirmed
+## R1 (round 11): stand-start instability -- CLOSED (by CI `dc7b0b3`)
 
-Status (round 12): **cause of the failed starts identified and confirmed** by
-the WDIR A/B test (round 12 D3.3) with logs -- see "R1 cause FOUND" below.
-Diagnostic logs (round 12 D3.1) published in `docs/round-12-evidence/`
-(`ab/`, `r1-failed-starts/`, `cff-mode-r1-second-type5/`). The literal
-round-11 closure criterion ("5 clean runs in a row without a failed first
-attempt") is NOT claimed here -- cause resolution is by root-cause proof, not
-by a streak count. Historical facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
+Status (round 15): **R1 closed, both modes.** CI runs `46969611413` and
+`46969732316` on commit `dc7b0b3` (evidence in `ci-evidence` branch,
+`runs/dc7b0b3…/e1/<run id>-1/`): all 8 case runs (case 1, 1b, 2, 3 x 2) had
+`stand_attempts: 1`, `ff pair visibility: ff1->ff2=1 ff2->ff1=1` in 10 s, 0
+`Can't find floodfill` lines on floodfills, type-5 on both floodfills. The
+race condition itself is gone: ff1 called ff2 in 8/8 starts on `bda9d6b` and
+in 0/8 on `dc7b0b3` (the two `already exists. Replaced` lines in the new logs
+belong to srv and cli, not to the floodfill pair). The deterministic
+reproduction + A/B of the root cause (mode 2: blind floodfill from
+peer-profile `lastunreachabletime` + cross-call race) is in the `ci-evidence`
+branch under `reviewer/round-13/`. The `ff_pair_gate` stays: if the defect
+returns, the stand fails within 60s with logs. Historical frequency note
+(round 11/12 measurement, now superseded): 6 failed first attempts of 10
+starts on 2026-12-01; the cause was the two modes now fixed (gate reading a
+pre-reseed `routers loaded` line in a fresh WDIR -- fixed in `9322c25`; and
+the blind-floodfill/profile race -- fixed in `29aaecc`).
 
 - Failed first attempts: 6 of 10 starts; every run eventually passed
   (`stand_attempts` = 2,3,3,2; all case verdicts PASS once the stand started).

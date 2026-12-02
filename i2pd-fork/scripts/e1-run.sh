@@ -273,7 +273,7 @@ fi
   echo "i2pd_tree_head: $(git -C "$I2PD_SRC" log --oneline -1 2>/dev/null || echo '(patched tree, no .git)')"
   echo "inim_repo_head: $(git -C "$HERE/../.." rev-parse HEAD 2>/dev/null || echo '?')"
   echo "inim_tree_status:"
-  git -C "$HERE/../.." status --porcelain 2>/dev/null | head -5 | sed 's/^/  /'
+  git -C "$HERE/../.." status --porcelain --untracked-files=no 2>/dev/null | sed 's/^/  /'
   echo "script_sha256:"
   for s in e1-run.sh e1-stand.sh e1-probe.py e1-keyhelper.cpp; do
     echo "  $s $(sha256sum "$HERE/$s" 2>/dev/null | cut -d' ' -f1)"
