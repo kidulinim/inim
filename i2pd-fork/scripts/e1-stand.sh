@@ -216,14 +216,34 @@ PY
   done
 
   # round 9 item 4.5: per-router floodfill visibility: ff1>=1, ff2>=1, srv>=2, cli>=2
-  echo "[e1-stand] per-router floodfill visibility:"
+  # Round 12 (R1 fix): the OLD gate parsed the `routers loaded (N floodfils)`
+  # line which i2pd prints exactly ONCE at NetDb::Load(), BEFORE reseed adds
+  # RouterInfos -- so in a fresh per-run WDIR it is always "0 routers loaded",
+  # which is a lie (Reseed::ProcessFile and NetDb::AddRouterInfo add the
+  # floodfills shortly after that line). We now count distinct floodfill
+  # identities that the router has actually added to its own NetDb via
+  # "RouterInfo added: <b64>" lines (printed by NetDb::AddRouterInfo), i.e.
+  # set intersection of FFS minus self against each router's log.
+  ff_b64_map=""
+  for name in $FFS; do
+    mf="$WDIR/$name/data/router.info"
+    if [ -f "$mf" ] && [ -f "$HERE/e1-parse-ri.py" ]; then
+      b64=$(python3 "$HERE/e1-parse-ri.py" "$mf" 2>/dev/null | sed -n 's/^ident_b64_full=//p')
+      [ -n "$b64" ] && ff_b64_map="$ff_b64_map $name=$b64"
+    fi
+  done
+  echo "[e1-stand] per-router floodfill visibility (RouterInfo-added identities):"
   ok_nodes=0
   for name in $ALL_NAMES; do
     case "$name" in
       ff*) need=1 ;; srv) need=2 ;; cli) need=2 ;;
     esac
-    seen=$(grep -ah "routers loaded" "$WDIR/$name.stdout" 2>/dev/null | tail -1 | grep -oE '\([0-9]+ floodfils?\)' | grep -oE '[0-9]+')
-    seen=${seen:-0}
+    seen=0
+    for pair in $ff_b64_map; do
+      pair_name=${pair%%=*}; pair_b64=${pair#*=}
+      [ "$pair_name" = "$name" ] && continue
+      grep -aq "RouterInfo added: $pair_b64" "$WDIR/$name.stdout" 2>/dev/null && seen=$((seen + 1))
+    done
     echo "  $name floodfills_seen=$seen need=$need"
     [ "$seen" -ge "$need" ] && ok_nodes=$((ok_nodes + 1))
   done
@@ -241,9 +261,15 @@ PY
   echo "[e1-stand] waiting for type-5 LeaseSet on all floodfills ($FFS)..."
   total_ff=$(echo $FFS | wc -w)
   type5_wait=0; type5_ok=0
-  while [ $type5_wait -lt 90 ]; do  # round 9: flood replication can lag at startup; honest longer window, not a verdict hack
-    sleep 5
-    type5_wait=$((type5_wait + 5))
+  # Round 12 (R1 fix, second failure mode): srv publishes its encrypted LS to
+  # ONE GetClosestFloodfill per publish event; flood-out to the second
+  # floodfill can exceed the old 90s window (2 of 10 measured starts). Per
+  # R1.4 variant a the gate now allows time for a RE-PUBLISH / flood-out:
+  # 240s window, progress every 10s. Not a verdict hack: the criterion
+  # (Store request on every floodfill) is unchanged.
+  while [ $type5_wait -lt 240 ]; do
+    sleep 10
+    type5_wait=$((type5_wait + 10))
     type5_ok=0
     for n in $FFS; do
       grep -aq "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" 2>/dev/null && type5_ok=$((type5_ok + 1))

@@ -36,6 +36,7 @@ def main(path):
     ident_hash = hashlib.sha256(data[:ident_len]).digest()
     print('ident_b32=%s' % b32(ident_hash))
     print('ident_b64_4=%s' % base64.b64encode(ident_hash).decode('ascii')[:4])
+    print('ident_b64_full=%s' % base64.b64encode(ident_hash).decode('ascii').replace('+', '-').replace('/', '~'))
     o = 9
     for i in range(num):
         # cost + date

@@ -49,6 +49,14 @@ NOT evict anything (otherwise the test proves nothing).
    explicit cache-hit line.
 2. After removal: `LeaseSet cache evicted` line from `RemoveKeyRingKey` (patch
    0004/0009), and `FindLeaseSet` by ident AND by store hash both miss.
+   **amendment до первого прогона (round 12 item 6):** the "miss by ident AND
+   by store hash" wording is not directly observable from logs (no log line
+   prints per-lookup cache misses for both key spaces). Either (a) hook 0012
+   additionally logs the number of evicted cache entries by ident and by hash,
+   in which case both counts > 0 becomes the criterion, or (b) if (a) is not
+   implemented, the criterion for #2 is only the repeated-resolve outcome of
+   #3: fail-closed, `HostReply result=1`, `no key ring entry`. Recorded BEFORE
+   the first case-5 run, not revised after.
 3. New resolve: fail-closed, `HostReply result=1`, `no key ring entry` in
    `cli.log` — exactly like case 3.
 
@@ -75,13 +83,18 @@ NOT evict anything (otherwise the test proves nothing).
   The expiry date of the encrypted LS is bound to the srv tunnel leases
   (~10 min tunnels) and capped at next midnight (`LocalEncryptedLeaseSet2`),
   so a short `expires` in `build-ls2` (session LS of the probe) does NOT drive
-  it. Achievable in the harness without any router patch: stop the srv tunnel
-  (or kill srv and relaunch) after case 1 PASS -- its leases go stale, cached
-  LS becomes expired, probe re-resolves via HostLookup. Accelerating inside one
-  process would require a router-side test hook (out of scope for cases 6/7).
-  So: stand orchestration in e1-run.sh + probe retry logic, no keyhelper
-  change for the expiry itself; keyhelper only helps if we want a custom
-  short-life fixture, which we do not need.
+  it. Achievable in the harness without any router patch: after case 1 PASS, let the
+  srv LS cached by the client expire (tunnel leases ~10 min, capped at next
+  midnight), then RESTART the srv router with the SAME `destkeys` (round 12
+  item 7) -- NOT stop it: stopping lets floodfill serve `NotFound` for the
+  expired LS and the test would prove only fail-closed, not a fresh resolve
+  with a NEW LS. After the restart the probe sends again; the expected order:
+  `NoLeaseSet` -> fresh `HostLookup` (b33) -> new LS received -> delivery.
+  Expected runtime per case-6 run: ~10 minutes (tunnel leases dominate) --
+  fixed in the matrix so nobody shortens it into a false FAIL. So: stand
+  orchestration in e1-run.sh + probe retry logic, no keyhelper change for the
+  expiry itself; keyhelper only helps if we want a custom short-life fixture,
+  which we do not need.
 
 Both claims are provisional until run logs verify them (as-is rule).
 

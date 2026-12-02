@@ -69,9 +69,11 @@ fallback), per spec v0.10 §0.7 and ADR-019.
   is random per run (random key produces garbage in the decrypted layer):
   not hard-coded anywhere in assertions.
 
-## R1 (round 11): stand-start instability -- known limitation, measured
+## R1 (round 11): stand-start instability -- OPEN, cause NOT established
 
-Status: NOT eliminated; cause partially identified; frequency measured.
+Status (round 12): **R1 open, cause not established.** Frequency measured;
+published diagnostic logs in `runs/<sha>/e1-diag/` (round 12 D3.1). No cause
+claim before the WDIR A/B (round 12 D3.3) confirms it with logs.
 Kriterium closure (5 clean runs in a row without a failed first attempt) is
 NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
 
@@ -94,9 +96,31 @@ NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
     within 90 s. In the 4 passing starts both ff1 and ff2 show
     `Store request: LeaseSet2 of type 5`, so replication does happen --
     it just is not bounded within the gate window.
-- Both failure modes are consistent with progressive-start timing (phase 3a/3b
-  launches srv early; routers loaded/reseed races), NOT with F-1/F-11 code.
-  No evidence of a code bug in the patches has been found.
+- **R1 cause FOUND and confirmed by A/B (round 12 D3.3)**: the `routers loaded
+  (N floodfils)` line the visibility gate reads is printed **exactly once** at
+  `NetDb::Load()`, i.e. *before* `Reseed::ProcessFile` runs and adds floodfill
+  RouterInfos. In a **fresh per-run WDIR** there is no persisted NetDb state,
+  so the line is always `0 routers loaded (0 floodfils)` -- even though the
+  same log, a few lines later, shows `Reseed: Processing file ff1.router.info`
+  + `NetDb: RouterInfo added` twice (floodfills ARE known), tunnels build
+  normally (`tunnels_built=67..69`), and the mesh is functional. The gate
+  (`tail -1` of that single startup line) reads a pre-reseed snapshot and
+  calls `NOT READY` on a perfectly working stand. In a shared/fixed WDIR
+  (`WDIR=/tmp/e1-stand`) stale `data/router.info` files survive between runs,
+  so `NetDb::Load()` sometimes reports non-zero (`3 routers loaded`) and the
+  gate passes by accident. A/B results (same code, only WDIR differs):
+  - Arm A, fixed `WDIR=/tmp/e1-stand`, 5 starts: **4/5 READY** (1 fail at
+    start1 with `nodes_ok=0/4` same root cause), tunnels=`63..69`.
+  - Arm B, per-run fresh `WDIR=$LOGDIR/wdir`, 5 starts: **0/5 READY, all 5
+    FAIL with `nodes_ok=0/4`**, identical `0 routers loaded` pattern in every
+    attempt log, tunnels still `67..69` in all five.
+  This is NOT "timing, not code" -- it is a deterministic gate defect (reads a
+  log line printed before reseed populates the router list) plus a data-layout
+  accident (shared WDIR masking the defect via stale persisted state). Fixing
+  the gate (per R1.4 variant a: scan *late*/any `routers loaded` line, or count
+  `NetDb: RouterInfo added` events / current floodfill table after reseed)
+  should make both arms reliably READY. Filed as the pre-req for CI job `e1`
+  (round 12 item 4).
 - All failed attempt logs are preserved in `stand-attemptN-logs/` of each run
   (round 11 item R1.1), `stand_attempts` recorded per run (R1.2).
 
