@@ -1,24 +1,30 @@
 # E-1 results — round 10 revisions (as-is from run logs)
 
 Commit tested: single sha recorded in `env.txt` (`inim_repo_head:` line) of each
-run; runs are local (run type marker in `env.txt`; CI job `e1` is the planned
-next step per round 10 item 6). All claim texts below are taken from the actual
-run logs of the current commit; older claim text that disagreed with logs
-(round 10 items 4.1-4.3) is removed.
+run; runs are local (run type marker in `env.txt`). CI job `e1` is now WIRED to
+the shared evidence core (commit `c074ec1`, round 12 item 4): `needs: build`,
+reuses the build job's `build.log` (V1-V6), runs `ci-e1-cases.sh` (cases
+1/1b/2/3 under the `-DINIM_TEST_HOOKS` image) and calls the SAME
+`ci-evidence.sh` with `E1_EXPECTED='1'` literal, so V7 goes RED -- never
+skips -- when `e1/` evidence is missing (round 11 item R5). All claim texts
+below are taken from the actual run logs of the current commit; older claim
+text that disagreed with logs (round 10 items 4.1-4.3) is removed.
 ## Status summary
 
 **case 1 PASS + case 1b PASS + case 2 / case 3 PASS (negative controls), all four re-verified under round 12 code (D1+D2+R1 gates), 2026-12-02 runs. Cases 4-7 pending (after patch 0012 -- R1 closed, ordering honored).**
 
 ## Round 12 e2e re-run (fresh set, NOT layered over `d4aefc6`)
 
-Commits: `f285856` (D1+D2), `d47d26d` + follow-up (R1 gate fix + type-5 re-publish). Runs `case1/1b/2/3-20261202T*Z`, local. Round-12 acceptance per case: `type5-ff1.txt` and `type5-ff2.txt` non-empty, `OK(V7)` in `case*.txt`, `stand_attempts.txt` written, secret scan clean. Observed:
+Commits: `f285856` (D1+D2), `d47d26d` + `9322c25` (R1 gate fix + type-5 re-publish). Runs `case1/1b/2/3-20261202T*Z`, local. Round-12 acceptance per case: `type5-ff1.txt` and `type5-ff2.txt` non-empty, `OK(V7)` in `case*.txt`, `stand_attempts.txt` written, secret scan clean. Observed (final run under the restored hook binary `d480147f`, 2026-12-02):
 
 | case | rc | type5-ff1 / ff2 (bytes) | V7 | stand_attempts | secret |
 |---|---|---|---|---|---|
-| 1  | 0 | 262 / 393 | OK(V7) | 1 | OK |
-| 1b | 0 | 393 / 393 | OK(V7) | 3 | OK |
-| 2  | 0 | 262 / 262 | OK(V7) | 1 | OK |
-| 3  | 0 | 262 / 393 | OK(V7) | 3 | OK |
+| 1  | 0 | 262 / 262 | OK(V7) | 1 | OK |
+| 1b | 0 | 262 / 262 | OK(V7) | 2 | OK |
+| 2  | 0 | 262 / 393 | OK(V7) | 1 | OK |
+| 3  | 0 | 262 / 262 | OK(V7) | 1 | OK |
+
+Incident note (honest record): one intermediate re-run produced 4x RC=2 (`E1_STAND_FAILED`, `cli.log` = single line `unrecognised option 'inim.test.keyring'`). Cause: the run used the just-rebuilt REGULAR binary (built minutes earlier to verify 0012 design condition 6, symbols absent), which does not know the `inim.test.*` config keys the cases set. Restoring the hook binary (sha `d480147f`, both hook symbols verified) gave the table above. Not a code regression; `ci-e1-cases.sh` now fail-fasts on this exact pitfall (nm guard before any case runs), which is why the CI job cannot repeat it.
 
 `type5-ffN.txt` was EMPTY under round-11 code (D1: `rm -rf $LOGDIR/wdir` ran before a duplicated, post-stop type5 re-extraction which re-read deleted files). Now extracted once, before `stop`, non-empty as required. `OK(V7)` is enforced by `v7_identity_check` (e1-lib.sh), which reports `V7: not evaluated` and sets `PROBE_RC=1` on an empty identifier instead of silently skipping (D1.2).
 
@@ -132,8 +138,10 @@ NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
   accident (shared WDIR masking the defect via stale persisted state). Fixing
   the gate (per R1.4 variant a: scan *late*/any `routers loaded` line, or count
   `NetDb: RouterInfo added` events / current floodfill table after reseed)
-  should make both arms reliably READY. Filed as the pre-req for CI job `e1`
-  (round 12 item 4).
+  should make both arms reliably READY. This gate defect WAS the pre-req for
+  CI job `e1` (round 12 item 4); the fix landed in `9322c25`, and the CI job
+  (`c074ec1`) now hardwires `E1_EXPECTED='1'` so V7 goes red -- never
+  skipped -- whenever `e1/` evidence is missing.
 - All failed attempt logs are preserved in `stand-attemptN-logs/` of each run
   (round 11 item R1.1), `stand_attempts` recorded per run (R1.2).
 
