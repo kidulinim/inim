@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | run |
 |---|---|---|---|---|
+| bda9d6b2bd7afd8591a87e8e99aa24363b231add | 2026-12-02T19:36:56Z | success | not_run |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok | https://github.com/kidulinim/inim/actions/runs/46949696945 |
 | bda9d6b2bd7afd8591a87e8e99aa24363b231add | 2026-12-02T19:21:15Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped | https://github.com/kidulinim/inim/actions/runs/46949696945 |
 | bda9d6b2bd7afd8591a87e8e99aa24363b231add | 2026-12-02T19:20:34Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped | https://github.com/kidulinim/inim/actions/runs/46949657394 |
 | 3e14d9c8c4ef9f5d035a7a56fceb05f2c334c68a | 2026-12-01T01:26:42Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped | https://github.com/kidulinim/inim/actions/runs/46552738718 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 4e28e6bbaf0318e3d9b6426a6fa52a86a736c3d4 | 2026-11-28T13:25:04Z | e1 | fail | F-4  is on hold until E-1 verified (as-is results) | manual e1-run.sh case1 |
 | 8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f | 2026-11-28T21:19:21Z | e1/case1 | success | PASS FF_COUNT=1, PASS x2 FF_COUNT=2 (as-is); cases 2-7 unexecuted | manual e1-run.sh (see runs/8cc3295d0605139fadcd5bd88ff8eb73f02a2d1f/e1/) |
 | 77b4b21221bd7cc8d4132d27e734a7e647c4c363 | 2026-11-29T17:18:44Z | e1/case1+1b PASS, case2+3 fail-closed (round 9_1) | local run | 2/2 topology runs PASS + positive/negative controls matched expectations | manual (env.txt in e1/) | [REVOKED: evidence isolation broken, foreign case files, see d4aefc6 r10]
-| d4aefc631a68684aa08252615a178c08487b5f56 | 2026-11-30T22:46:49Z | e1 cases 1/1b/2/3 PASS (r10 follow-up) | local run | identity match + приём подтверждён на srv + negative controls fail-closed; V7 ok all dirs | manual e1-run.sh (runs/d4aefc631a68684aa08252615a178c08487b5f56/e1/) |
