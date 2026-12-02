@@ -1,0 +1,41 @@
+E-1 case: host=127.0.0.1 port=7654 b33=t6fevlctpamyudnvn6et3mxm374j5b733bmqp5rrlck6ur6z2lwuwtvq.b32.i2p budget=60s expect=fail
+probe_identity=mxzarbfgfsixvwetuxghnmdn2pydzrmel7pmhzo2vesoqo7oeiyq
+srv_identity=jdtmvkxqq5ods2iz62vx5kfs5bg4cf3dmcqtu7xhzhnzp42akfja
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=27898
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796246351)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796246358)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796246365)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796246372)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796246379)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796246386)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796246393)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796246400)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796246407)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796246414)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason extraction (round 10 item 5.1) ----
+21:19:10@198/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+21:19:10@198/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+21:19:16@198/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+21:19:16@198/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+21:19:22@198/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+21:19:22@198/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+21:19:28@198/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+21:19:28@198/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  OK(NC): fail-closed reason lines present
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
