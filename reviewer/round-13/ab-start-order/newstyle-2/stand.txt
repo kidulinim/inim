@@ -1,0 +1,21 @@
+[e1-stand] WDIR=/home/claude/ab/w/newstyle-2 NETID=77 I2PD=/home/claude/build/i2pd/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 4069)
+[e1-stand]   launched ff2 (pid 4071)
+[e1-stand]   launched srv (pid 4073)
+[e1-stand]   launched cli (pid 4082)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/claude/ab/w/newstyle-2/ff1/data/router.info
+  added /home/claude/ab/w/newstyle-2/ff2/data/router.info
+reseed.zip size: 1032
+reseed-ff1.zip size: 526 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 4173)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 4195)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+EXPERIMENT_PAIR_OK

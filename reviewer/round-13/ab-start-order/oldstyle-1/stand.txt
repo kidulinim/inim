@@ -1,0 +1,43 @@
+[e1-stand] WDIR=/home/claude/ab/w/oldstyle-1 NETID=77 I2PD=/home/claude/build/i2pd/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 2214)
+[e1-stand]   launched ff2 (pid 2216)
+[e1-stand]   launched srv (pid 2218)
+[e1-stand]   launched cli (pid 2220)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/claude/ab/w/oldstyle-1/ff1/data/router.info
+  added /home/claude/ab/w/oldstyle-1/ff2/data/router.info
+reseed.zip size: 1035
+reseed-ff1.zip size: 530 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 2346)
+[e1-stand]   launched ff2 (pid 2348)
+[e1-stand] ff1 listening after 1s
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (10s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (15s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (20s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (25s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (30s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (35s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (40s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (45s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (50s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (55s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=0 (60s)
+[e1-stand] ff pair gate FAILED: a floodfill does not see the other one as usable
+--- ff1: connection events ---
+03:01:22@23/[1;33mwarn[0m - NTCP2: Session with bl2jZLTyj2eYOkRmQ7iSsg0xIdr39dtZHy4IbQ8OL8g= already exists. Replaced
+--- ff2: connection events ---
+03:01:22@27/[1;33mwarn[0m - NTCP2: Session with 7LVxwB99eHCsZ3zcCN11gDL1pjhNS6SGoFt31kfeEY8= already exists. Replaced
+03:01:22@27/[1;33mwarn[0m - NTCP2: Session with 7LVxwB99eHCsZ3zcCN11gDL1pjhNS6SGoFt31kfeEY8= already exists. Replaced
+03:01:22@436/[1;36minfo[0m - Transports: No compatible addresses available
+03:01:30@876/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+03:01:31@876/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+03:01:33@876/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+03:01:35@876/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+03:01:36@876/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+E1_STAND_FAILED

@@ -1,0 +1,28 @@
+[e1-stand] WDIR=/home/claude/ab/m2/w-new NETID=77 I2PD=/home/claude/build/i2pd/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 11524)
+[e1-stand]   launched ff2 (pid 11526)
+[e1-stand]   launched srv (pid 11528)
+[e1-stand]   launched cli (pid 11537)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/claude/ab/m2/w-new/ff1/data/router.info
+  added /home/claude/ab/m2/w-new/ff2/data/router.info
+reseed.zip size: 1035
+reseed-ff1.zip size: 528 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 11693)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 11717)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 11772)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 11796)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=15 (30/90s)
+[e1-stand] mesh wait: session lines=19 (40/90s)
