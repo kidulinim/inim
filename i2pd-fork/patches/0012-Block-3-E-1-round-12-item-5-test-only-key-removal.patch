@@ -1,4 +1,4 @@
-From 5464de33e94824f664929180fa94aa43c964235b Mon Sep 17 00:00:00 2001
+From 2bc74af109eb4a3ab919ec429d3dbb7c18da740d Mon Sep 17 00:00:00 2001
 From: INIM Fork <inim-dev@local>
 Date: Wed, 2 Dec 2026 13:20:22 +0000
 Subject: [PATCH] E-1 patch 0012 (round 12 item 5): test-only key-removal
@@ -23,12 +23,18 @@ io_service as well (it ran on the I2CP server thread from
 I2CPDestination::Start before), the poll closure keeps only a weak_ptr to
 itself (no shared_ptr cycle keeping the destination alive), and the key
 copied by GetKeyRingKey is zeroized right after use.
+
+Round 15 (reviewer): the trigger log line also reports the destination's
+ECIES-X25519 session count before and after RemoveKeyRingKey
+("ecies_sessions=N->M"). RemoveKeyRingKey's own "+ sessions terminated"
+text only means that peer static keys were configured; it does not show
+that a live session matched them (RevokeECIESx25519Session logs nothing).
 ---
  libi2pd/Config.cpp             |  1 +
- libi2pd/TestKeyRingPreload.cpp | 87 ++++++++++++++++++++++++++++++++++
- libi2pd/TestKeyRingPreload.h   | 14 ++++++
+ libi2pd/TestKeyRingPreload.cpp | 97 ++++++++++++++++++++++++++++++++++
+ libi2pd/TestKeyRingPreload.h   | 14 +++++
  libi2pd_client/I2CP.cpp        |  4 ++
- 4 files changed, 106 insertions(+)
+ 4 files changed, 116 insertions(+)
 
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
 index 78cd07d0..9090eb67 100644
@@ -43,7 +49,7 @@ index 78cd07d0..9090eb67 100644
  #endif
  
 diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
-index 1b85e159..665139c6 100644
+index 1b85e159..4f701bd9 100644
 --- a/libi2pd/TestKeyRingPreload.cpp
 +++ b/libi2pd/TestKeyRingPreload.cpp
 @@ -4,6 +4,10 @@
@@ -57,7 +63,7 @@ index 1b85e159..665139c6 100644
  #include <sstream>
  #include <fstream>
  #include <iostream>
-@@ -102,6 +106,89 @@ namespace client
+@@ -102,6 +106,99 @@ namespace client
  				" entry(ies) registered, ", rejected, " rejected");
  		});
  	}
@@ -115,14 +121,24 @@ index 1b85e159..665139c6 100644
 +						// there (patch 0004/0009).
 +						bool was = w->dest->GetKeyRingKey (blinded, dummy);
 +						dummy.Fill (0); // zeroize the copied key (F-1 stack-buffer rule)
++						// Round 15: observable proof of session termination.
++						// RemoveKeyRingKey's own "+ sessions terminated" text is
++						// printed whenever peer static keys are CONFIGURED, even
++						// if no live session matched them; RevokeECIESx25519Session
++						// logs nothing. Count the destination's ECIES-X25519
++						// sessions before/after (we run on its own io_service
++						// thread, the same thread that mutates the map).
++						size_t sessBefore = w->dest->GetECIESx25519Sessions ().size ();
 +						w->dest->RemoveKeyRingKey (blinded);
++						size_t sessAfter = w->dest->GetECIESx25519Sessions ().size ();
 +						// Design condition 4: unlink AFTER handling; one file
 +						// = one trigger, repeated reads impossible.
 +						std::remove (w->path.c_str ());
 +						// Design condition 7: ONE line per trigger; only the
 +						// first 8 chars of the ident, never the secret itself.
 +						LogPrint (eLogInfo, "INIM test hook: key removal triggered for ",
-+							b64.substr (0, 8), ", result=", was ? "removed" : "not found");
++							b64.substr (0, 8), ", result=", was ? "removed" : "not found",
++							", ecies_sessions=", sessBefore, "->", sessAfter);
 +					}
 +					else
 +					{
