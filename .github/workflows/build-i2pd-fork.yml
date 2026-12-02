@@ -119,6 +119,11 @@ jobs:
             exit 1
           fi
           echo "OK: MaybeLoadTestKeyRing absent in regular build" | tee -a ../build.log
+          if nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove; then
+            echo "FAIL: MaybeStartTestKeyRingRemove present in regular build" | tee -a ../build.log
+            exit 1
+          fi
+          echo "OK: MaybeStartTestKeyRingRemove absent in regular build" | tee -a ../build.log
 
       - name: Build with -DINIM_TEST_HOOKS, rerun tests (V6b)
         id: hookbuild
@@ -131,6 +136,9 @@ jobs:
           nm -C ./i2pd | grep MaybeLoadTestKeyRing | tee -a ../build.log
           nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "FAIL: hook symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
           echo "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build" | tee -a ../build.log
+          nm -C ./i2pd | grep MaybeStartTestKeyRingRemove | tee -a ../build.log
+          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "FAIL: watcher symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          echo "OK: MaybeStartTestKeyRingRemove present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
           make test-keyring-revocation test-keyring-preload NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log

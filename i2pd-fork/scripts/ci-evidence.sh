@@ -101,6 +101,8 @@ else
 
   # V6 (round 8 item 2): INIM_TEST_HOOKS code compiled BOTH ways -- hook
   # symbol absent in the regular build and present in the hook build.
+  # Round 12 item 5 (0012 design condition 6): same for the watcher symbol
+  # MaybeStartTestKeyRingRemove -- the patch is not accepted without it.
   v6=ok
   if ! grep -q 'OK: MaybeLoadTestKeyRing absent in regular build' "$LOG_FILE"; then
     v6=FAIL
@@ -110,8 +112,16 @@ else
     v6=FAIL
     echo "V6 INIM_TEST_HOOKS 'hook present' marker missing -- FAIL" >&2
   fi
+  if ! grep -q 'OK: MaybeStartTestKeyRingRemove absent in regular build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 regular-build 'watcher absent' marker missing (0012) -- FAIL" >&2
+  fi
+  if ! grep -q 'OK: MaybeStartTestKeyRingRemove present in INIM_TEST_HOOKS build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 INIM_TEST_HOOKS 'watcher present' marker missing (0012) -- FAIL" >&2
+  fi
   if [ "$v6" = ok ]; then
-    echo "V6 INIM_TEST_HOOKS build markers both present -- ok"
+    echo "V6 INIM_TEST_HOOKS build markers all present -- ok"
   fi
   # V7 (round 10 item 4): e1 evidence isolation -- for every copied case*.txt,
   # srv_identity must match 'Local address' in the SAME run dir's srv.log.
