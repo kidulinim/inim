@@ -74,6 +74,17 @@ gen_conf() {
   if [ "$name" = srv ] && [ -f "$E1MAT/srv-tunnels.conf" ]; then
     cp "$E1MAT/srv-tunnels.conf" "$WDIR/$name/tunnels.conf"
     [ -f "$E1MAT/srv.destkeys" ] && cp "$E1MAT/srv.destkeys" "$WDIR/$name/data/srv.destkeys"
+    # Round 15 trap 1 (cases 4/5): plant the PRE-GENERATED temporary LeaseSet
+    # X25519 key (e1-keyhelper gen-lskey, b32 from srv-ls.4.b32) so srv loads
+    # it instead of generating a random one -- RemoveKeyRingKey's ratchet
+    # revocation must know this exact static key. Verification: srv.log must
+    # NOT contain "Creating new temporary keys of type 4". Never scrape the
+    # key from a running router or its logs (round 15 section 3).
+    if [ -f "$E1MAT/srv-ls.4.dat" ] && [ -f "$E1MAT/srv-ls.4.b32" ]; then
+      mkdir -p "$WDIR/$name/data/destinations"
+      cp "$E1MAT/srv-ls.4.dat" \
+        "$WDIR/$name/data/destinations/$(head -1 "$E1MAT/srv-ls.4.b32").4.dat"
+    fi
   else
     touch "$WDIR/$name/tunnels.conf"
   fi
@@ -110,6 +121,15 @@ CONF
   # E-1 test-only key-ring preload for the client (INIM_TEST_HOOKS builds only)
   if [ "$name" = cli ] && [ -f "$E1MAT/keyring.json" ]; then
     echo "inim.test.keyring = $E1MAT/keyring.json" >> "$WDIR/$name/i2pd.conf"
+  fi
+  # Round 15 (cases 4/5 probe): test-only key-removal trigger watcher
+  # (patch 0012, INIM_TEST_HOOKS builds only), same principle as the preload
+  # line above -- enabled only when e1-run.sh creates the marker file (probe
+  # will write the trigger path, negative controls never do). The trigger
+  # file itself is per-attempt (probe writes/rename), so the path is fixed
+  # but the trigger may never appear -- that is the control regime.
+  if [ "$name" = cli ] && [ -f "$E1MAT/keyremove.enable" ]; then
+    echo "inim.test.keyremove = $E1MAT/keyremove.trigger" >> "$WDIR/$name/i2pd.conf"
   fi
 }
 

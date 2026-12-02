@@ -256,7 +256,160 @@ def run_case1(host, port, b33name, helper, keysfile, srvkeys,
     print("  FAIL (case 1): no successful HostReply with identity match within budget")
     return 1
 
-if __name__ == "__main__":
+# ---- round 15: cases 4/5 (+ negative controls) ----
+def run_case45(host, port, b33name, helper, keysfile, srvkeys,
+               trigger_path, cli_log_path, srv_b33, blinded_for_trigger,
+               with_trigger: bool, with_send: bool, wait_secs=90):
+    """case4:  resolve -> send -> [trigger] -> send -> resolve
+       case5:  resolve -> resolve -> [trigger] -> resolve
+    with_trigger=False -> negative controls case4nc/case5nc (no trigger file,
+    nothing removed). Prints round-15 timestamp markers at the exact step."""
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    print(f"E-1 case4/5: host={host} port={port} b33={b33name} budget={wait_secs}s "
+          f"with_trigger={with_trigger} with_send={with_send}")
+    print(f"srv_identity={srv_ident_b32}")
+    session = socket.create_connection((host, port), timeout=5)
+    session.sendall(bytes([PROTO_BYTE]))
+    session.sendall(frame(T_GET_DATE, b""))
+    mtype, payload = read_frame(session)
+    print(f"  <- SetDate type={mtype}")
+    opts = "i2cp.dontPublishLeaseSet=true"
+    session.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
+    ls2_payload = build_ls2_payload(helper, keysfile)
+    session_id = None
+    ls2_sent = False
+
+    def pump_until_session_and_ls2():
+        nonlocal session_id, ls2_sent
+        deadline = time.time() + 60
+        while time.time() < deadline and (not ls2_sent):
+            r, _, _ = select.select([session], [], [], 1.0)
+            if not r:
+                continue
+            mtype, payload = read_frame(session, timeout=2)
+            if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+                session_id = struct.unpack(">H", payload[:2])[0]
+                status = payload[2]
+                print(f"  <- SessionStatus status={status} sessionID={session_id}")
+                if status != SESSION_CREATED:
+                    return False
+            elif mtype == T_REQUEST_VARIABLE_LEASESET:
+                cl2 = struct.pack(">H", session_id or 0) + ls2_payload
+                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                ls2_sent = True
+                print("  -> CreateLeaseSet2 (type 41) in reply to RequestVariableLeaseSet")
+        return ls2_sent
+
+    def host_lookup_once(req_id):
+        name_bytes = b33name.encode()
+        hl = bytearray()
+        hl += struct.pack(">H", 0xFFFF)
+        hl += struct.pack(">I", req_id)
+        hl += struct.pack(">I", 8000)
+        hl.append(1)
+        hl.append(len(name_bytes))
+        hl += name_bytes
+        session.sendall(frame(T_HOST_LOOKUP, bytes(hl)))
+
+    def wait_host_reply(budget=20):
+        """returns (result_code, ident_bytes, reply_time_local) or (-1, b'', '')"""
+        end = time.time() + budget
+        while time.time() < end:
+            try:
+                r, _, _ = select.select([session], [], [], 1.0)
+                if not r:
+                    continue
+                mtype, payload = read_frame(session, timeout=2)
+            except (socket.timeout, OSError):
+                continue
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                cl2 = struct.pack(">H", session_id) + ls2_payload
+                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                continue
+            if mtype == T_HOST_REPLY and payload:
+                result_code = payload[6] if len(payload) >= 7 else -1
+                ident = payload[7:] if len(payload) > 7 else b""
+                reply_time = time.strftime("%H:%M:%S", time.localtime())
+                return result_code, ident, reply_time
+        return -1, b"", ""
+
+    def send_raw(ident):
+        """case-1b-style raw delivery to ident; returns
+        (send_time_local, status_codes). MessageStatus is recorded only,
+        never judged (round 15 section 2)."""
+        gz = bytearray(gzip.compress(b"E1-CASE4", mtime=0))
+        gz[4:8] = b"\0\0\0\0"
+        gz[9] = 18  # PROTOCOL_TYPE_RAW
+        body = (struct.pack(">H", session_id) + ident
+                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7))
+        session.sendall(frame(T_SEND_MESSAGE, body))
+        t_send = time.strftime("%H:%M:%S", time.localtime())
+        print(f"  -> SendMessage raw_len={len(gz)}")
+        statuses = []
+        end = time.time() + 30
+        while time.time() < end:
+            try:
+                r, _, _ = select.select([session], [], [], 1.5)
+                if not r:
+                    continue
+                mtype, payload = read_frame(session, timeout=2)
+            except (socket.timeout, OSError):
+                continue
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                cl2 = struct.pack(">H", session_id) + ls2_payload
+                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                continue
+            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
+                statuses.append(payload[6])
+                print(f"  <- MessageStatus status={payload[6]}")
+        return t_send, statuses
+
+    def resolve(tag):
+        req_id = (int(time.time()) + 7) & 0xFFFFFFFF
+        host_lookup_once(req_id)
+        print(f"  -> HostLookup {tag} (reqId={req_id})")
+        rc, ident, t_reply = wait_host_reply()
+        print(f"  <- HostReply result={rc} ident_len={len(ident)} ({tag})")
+        return rc, ident, t_reply
+
+    if not pump_until_session_and_ls2():
+        print("  FAIL: no CreateSession/LS2 exchange in budget")
+        return 1
+    rc1, ident1, _ = resolve("resolve1")
+    if rc1 != HOST_REPLY_OK or not ident1:
+        print("  FAIL: resolve1 did not return an identity")
+        return 1
+
+def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeout=10):
+    """Write the key-removal trigger file the patch-0012 watcher polls for
+    (tmp + os.rename in the same dir -- the watcher unlinks after handling, a
+    bare create could race its read), then wait for the hook's one log line in
+    cli.log containing 'key removal triggered for' and 'result=' -- deadline
+    `timeout` seconds (round 15, section 2: 10s). Returns
+    (hook_line_found, removal_time_local, result_word): `result_word` is
+    'removed'/'not found'/... exactly as printed, never a passed-in
+    assumption. The trigger body must be the srv blinded-ident base64 (the
+    same value keyring.json was built with), so the hook's
+    'for <first8>' prefix is verifiable independently.
+    """
+    tmp = trigger_path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(trigger_body)
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(tmp, trigger_path)
+    removal_time_local = time.strftime("%H:%M:%S", time.localtime())
+    deadline = time.time() + timeout
+    with open(cli_log_path, errors="replace") as logf:
+        while time.time() < deadline:
+            line = logf.readline()
+            if not line:
+                time.sleep(0.5)
+                continue
+            if "INIM test hook: key removal triggered for" in line and "result=" in line:
+                result_word = line.split("result=", 1)[1].split()[0].rstrip(",)")
+                return True, removal_time_local, result_word
+    return False, removal_time_local, ""
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode.startswith("case1"):
         send = (mode == "case1b")

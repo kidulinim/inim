@@ -158,3 +158,75 @@ cff_count_after() {
   grep -ah "Can't find floodfill to publish our RouterInfo" "$1" 2>/dev/null \
     | awk -v cut="$2" 'match($0,/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/){ ts=substr($0,1,8); if (ts > cut) c++ } END{print c+0}'
 }
+# ---- round 15, cases 4/5 evidence helpers (all pure, selftested) ----
+# rx_in_window <log> <HH:MM:SS> <plus-seconds>:
+#   count of positive receive lines (same pattern as case1b_window_check) in
+#   [t, t+plus]. Emits the count; rc always 0. Used as: case4 arrival proof
+#   (>0 in [send1, send1+15]); case4 negative window (==0 in [removal,
+#   removal+30]); case4nc positive follow-up receive (>0 in [removal,
+#   removal+30]) -- the 2nd half of the check suite.
+rx_in_window() {
+  python3 - "$1" "$2" "$3" << 'PYEOF'
+import sys, re, datetime
+path, t0, plus = sys.argv[1], sys.argv[2], int(sys.argv[3])
+log = open(path, errors="replace").read().splitlines()
+t = datetime.datetime.strptime(t0, "%H:%M:%S")
+ws = t.strftime("%H:%M:%S")
+we = (t + datetime.timedelta(seconds=plus)).strftime("%H:%M:%S")
+pat = re.compile(r'(Missing datagram destination|Missing streaming destination|Data: Unexpected protocol|HandleDataMessage|handle message payload)')
+n = 0
+for line in log:
+    m = re.match(r'^(\d\d:\d\d:\d\d)', line)
+    if not m: continue
+    ts = m.group(1)
+    inwin = (ts >= ws) or (ts <= we) if ws > we else (ws <= ts <= we)
+    if inwin and pat.search(line): n += 1
+print(n)
+PYEOF
+}
+# ls_cache_evicted <cli.log>: rc 0 if a LeaseSet cache eviction by ident was
+# logged (substring match, never the exact parentheses -- the backwards
+# compatibility note in round 15 item 2 says do not rely on parentheses).
+ls_cache_evicted() {
+  grep -aq 'Key ring entry removed' "$1" 2>/dev/null && \
+    grep -aq 'LeaseSet cache evicted' "$1" 2>/dev/null
+}
+# sessions_terminated_logged <cli.log>: rc 0 if ratchet-session termination
+# was flushed by RemoveKeyRingKey (only fires with a static key in
+# peer_static_keys_b64 -- evidence of trap 1 being wired).
+sessions_terminated_logged() {
+  grep -aq 'sessions terminated' "$1" 2>/dev/null
+}
+# no_key_ring_result1 <cli.log>: rc 0 if the post-removal resolve went
+# fail-closed (NoKeyRing) -- substring checks only (round 15 section 2).
+no_key_ring_result1() {
+  grep -aq 'no key ring entry' "$1" 2>/dev/null
+}
+# dblookup_growth <ff1.log> <ff2.log> <storehash_b32> <t1> <t2>:
+#   number of "NetDb: DatabaseLookup for <store hash, base64> received" lines
+#   across the two logs during [t1, t2]. Store hashes i2pd prints in base32
+#   for Store requests and in base64 for DatabaseLookup -- convert before
+#   comparing (round 15, section 2). Emits the count; rc always 0.
+dblookup_growth() {
+  python3 - "$1" "$2" "$3" "$4" "$5" << 'PYEOF'
+import sys, re, datetime, base64
+fa, fb, hash_b32, t1, t2 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+raw = base64.b32decode(hash_b32.upper().rstrip('=') + '=' * (-len(hash_b32.rstrip('=')) % 8))
+b64 = base64.b64encode(raw).decode().rstrip('=')
+w1, w2 = t1, t2
+pat = re.compile(r'NetDb: DatabaseLookup for ' + re.escape(b64) + r'.* received')
+n = 0
+for path in (fa, fb):
+    try:
+        lines = open(path, errors='replace').read().splitlines()
+    except OSError:
+        continue
+    for line in lines:
+        m = re.match(r'^(\d\d:\d\d:\d\d)', line)
+        if not m: continue
+        ts = m.group(1)
+        inwin = (ts >= w1) and (ts <= w2) if w1 <= w2 else (ts >= w1) or (ts <= w2)
+        if inwin and pat.search(line): n += 1
+print(n)
+PYEOF
+}

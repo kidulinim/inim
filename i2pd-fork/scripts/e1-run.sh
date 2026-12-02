@@ -57,7 +57,27 @@ i2cp.leaseSetAuthType = 1
 i2cp.leaseSetClient.dh.000 = 0:$SRV_AUTH_PUB
 TUN
 cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
-
+# Round 15 trap 1 (cases 4/5 + negative controls): Ratchet-session revocation
+# in RemoveKeyRingKey only fires for peer_static_keys_b64 entries of the srv
+# record in keyring.json (m_KeyRingSessionKeys). That static key is NOT the
+# key in srv.destkeys -- it is the temporary X25519 LeaseSet key i2pd
+# generates on first start and persists as srv/data/destinations/<b32>.4.dat.
+# Since the stand is wiped per start, generate it deterministically BEFORE
+# the stand via e1-keyhelper gen-lskey, bake the public half into keyring.json
+# here, and have e1-stand.sh plant the file so srv loads it instead of
+# creating a new one (verify: srv.log must NOT contain
+# "Creating new temporary keys of type 4").
+SRV_LS_PUB_B64=""
+SRV_LS_PRIV_B64=""
+case "$CASE" in
+  case4|case5|case4nc|case5nc)
+    "$HELPER" gen-lskey "$E1MAT/srv-ls.4.dat" | \
+      sed -n 's/^pub_b64=//p' > "$E1MAT/srv-ls.pub_b64"
+    SRV_LS_PUB_B64=$(cat "$E1MAT/srv-ls.pub_b64")
+    SRV_LS_PRIV_B64=$(head -c 64 "$E1MAT/srv-ls.4.dat" | tail -c 32 | base64 -w0)
+    printf '%s\n' "$SRV_B33" > "$E1MAT/srv-ls.4.b32"
+    echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)";;
+esac
 # Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
 # key = the exact X25519 private key whose public half the server authorises.
 case "$CASE" in
@@ -68,6 +88,11 @@ case "$CASE" in
     WRONG_KEY_B64=$(head -c 32 /dev/urandom | base64 -w0)
     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$WRONG_KEY_B64\", \"peer_static_keys_b64\": [] }]";;
   case3) KEYRING_BODY="[]";;
+  case4|case5|case4nc|case5nc)
+    # round 15 trap 1: same entry as case 1 but ALSO register the srv
+    # temporary LeaseSet X25519 static key so RemoveKeyRingKey can
+    # revoke the ratchet session (satisfies case 4 criteria).
+    KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [\"$SRV_LS_PUB_B64\"] }]";;
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 {
@@ -224,7 +249,7 @@ fi
 # all .keys file content) over the full run dir before anything is
 # accepted as evidence. Any hit deletes the file and invalidates the run.
 echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
-export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV"
+export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64"
 export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do

@@ -17,6 +17,7 @@
 #include "Identity.h"
 #include "Blinding.h"
 #include "Crypto.h"
+#include <openssl/crypto.h>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -78,6 +79,28 @@ int main (int argc, char * argv[])
     if (argc < 2) { fprintf (stderr, "usage: e1-keyhelper <mode> [...]\n"); return 1; }
     std::string mode = argv[1];
 
+    if (mode == "gen-lskey")
+    {
+        // Round 15 trap 1: temporary X25519 LeaseSet key for the srv
+        // destination (i2pd stores it as <b32>.4.dat: 32B public + 32B
+        // private; ClientDestination::PersistTemporaryKeys format). The
+        // stand is wiped per start, so this key must be generated BEFORE
+        // start and copied into the stand -- never scraped from a running
+        // router or its logs. Prints the public half as I2P base64 so the
+        // caller can put it into peer_static_keys_b64 of keyring.json.
+        std::string out = argc > 2 ? argv[2] : "/tmp/e1-keyhelper.lsd";
+        i2p::crypto::X25519Keys k;
+        k.GenerateKeys ();
+        uint8_t priv[32];
+        k.GetPrivateKey (priv);
+        std::ofstream f (out, std::ios::binary);
+        f.write ((const char *)k.GetPublicKey (), 32);
+        f.write ((const char *)priv, 32);
+        f.close ();
+        printf ("pub_b64=%s\n", B64 (k.GetPublicKey (), 32).c_str ());
+        OPENSSL_cleanse (priv, sizeof (priv)); // scrub stack copy
+        return 0;
+    }
     if (mode == "gen")
     {
         std::string out = argc > 2 ? argv[2] : "/tmp/e1-keyhelper.keys";
