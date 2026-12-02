@@ -1,4 +1,4 @@
-From ca93d325e09ae625c8f765d7f958c5ce257c9f5f Mon Sep 17 00:00:00 2001
+From 5464de33e94824f664929180fa94aa43c964235b Mon Sep 17 00:00:00 2001
 From: INIM Fork <inim-dev@local>
 Date: Wed, 2 Dec 2026 13:20:22 +0000
 Subject: [PATCH] E-1 patch 0012 (round 12 item 5): test-only key-removal
@@ -17,15 +17,21 @@ tmp+mv write, waiter never races -- single poll 'at_event'). Exactly one
 log line per trigger: 'INIM test hook: key removal triggered for <first 8
 ident chars>, result=<removed|not found>' -- the secret itself is never
 logged (design condition 7).
+
+Round 13 (reviewer fix): the FIRST poll is posted to the destination's
+io_service as well (it ran on the I2CP server thread from
+I2CPDestination::Start before), the poll closure keeps only a weak_ptr to
+itself (no shared_ptr cycle keeping the destination alive), and the key
+copied by GetKeyRingKey is zeroized right after use.
 ---
  libi2pd/Config.cpp             |  1 +
- libi2pd/TestKeyRingPreload.cpp | 74 ++++++++++++++++++++++++++++++++++
- libi2pd/TestKeyRingPreload.h   | 14 +++++++
+ libi2pd/TestKeyRingPreload.cpp | 87 ++++++++++++++++++++++++++++++++++
+ libi2pd/TestKeyRingPreload.h   | 14 ++++++
  libi2pd_client/I2CP.cpp        |  4 ++
- 4 files changed, 93 insertions(+)
+ 4 files changed, 106 insertions(+)
 
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index 78cd07d..9090eb6 100644
+index 78cd07d0..9090eb67 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
 @@ -229,6 +229,7 @@ namespace config {
@@ -37,20 +43,21 @@ index 78cd07d..9090eb6 100644
  #endif
  
 diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
-index 1b85e15..07a557a 100644
+index 1b85e159..665139c6 100644
 --- a/libi2pd/TestKeyRingPreload.cpp
 +++ b/libi2pd/TestKeyRingPreload.cpp
-@@ -4,6 +4,9 @@
+@@ -4,6 +4,10 @@
  #include "Log.h"
  #include <boost/property_tree/ptree.hpp>
  #include <boost/property_tree/json_parser.hpp>
 +#include <boost/asio/deadline_timer.hpp>
++#include <boost/asio/post.hpp>
 +#include <algorithm>
 +#include <cstdio>
  #include <sstream>
  #include <fstream>
  #include <iostream>
-@@ -102,6 +105,77 @@ namespace client
+@@ -102,6 +106,89 @@ namespace client
  				" entry(ies) registered, ", rejected, " rejected");
  		});
  	}
@@ -80,10 +87,14 @@ index 1b85e15..07a557a 100644
 +		w->timer = std::make_shared<boost::asio::deadline_timer> (dest->GetService ());
 +		w->path = path;
 +		LogPrint (eLogDebug, "TestKeyRingRemove: watching ", path, " (poll every 1s)");
-+		// recursive poll body: chained through shared_ptr<std::function> so the
-+		// closure owns its own re-arm and outlives this function safely.
++		// Recursive poll body. The closure holds only a weak_ptr to itself; the
++		// pending timer handler (or the initial post) holds the strong
++		// reference. So there is no shared_ptr cycle: when the destination's
++		// io_service stops, the pending handler is destroyed, which frees the
++		// closure and the watcher (and with it the destination reference).
 +		auto poll = std::make_shared<std::function<void ()> > ();
-+		*poll = [w, poll] ()
++		std::weak_ptr<std::function<void ()> > wpoll = poll;
++		*poll = [w, wpoll] ()
 +			{
 +				std::ifstream f (w->path, std::ios::binary);
 +				if (f)
@@ -103,6 +114,7 @@ index 1b85e15..07a557a 100644
 +						// eviction + ratchet-session termination already live
 +						// there (patch 0004/0009).
 +						bool was = w->dest->GetKeyRingKey (blinded, dummy);
++						dummy.Fill (0); // zeroize the copied key (F-1 stack-buffer rule)
 +						w->dest->RemoveKeyRingKey (blinded);
 +						// Design condition 4: unlink AFTER handling; one file
 +						// = one trigger, repeated reads impossible.
@@ -119,17 +131,24 @@ index 1b85e15..07a557a 100644
 +							" has no valid 32-byte base64 blinded ident -- ignored, file removed");
 +					}
 +				}
++				auto self = wpoll.lock ();
++				if (!self) return;
 +				w->timer->expires_from_now (boost::posix_time::seconds (1));
-+				w->timer->async_wait ([poll] (const boost::system::error_code& ec)
-+					{ if (!ec) (*poll) (); });
++				w->timer->async_wait ([self] (const boost::system::error_code& ec)
++					{ if (!ec) (*self) (); });
 +			};
-+		(*poll) ();
++		// Design condition 3: the FIRST poll must also run on the destination's
++		// own io_service thread. A direct (*poll) () here would run it on the
++		// caller's thread (I2CPDestination::Start runs on the I2CP server
++		// thread), i.e. RemoveKeyRingKey off-thread if the trigger file already
++		// exists at start.
++		boost::asio::post (dest->GetService (), [poll] () { (*poll) (); });
 +	}
  #endif
  
  }
 diff --git a/libi2pd/TestKeyRingPreload.h b/libi2pd/TestKeyRingPreload.h
-index 5e9169c..11fc065 100644
+index 5e9169c8..11fc065b 100644
 --- a/libi2pd/TestKeyRingPreload.h
 +++ b/libi2pd/TestKeyRingPreload.h
 @@ -53,6 +53,20 @@ namespace client
@@ -154,7 +173,7 @@ index 5e9169c..11fc065 100644
  
  }
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 6f5fd0a..7da7904 100644
+index 6f5fd0af..7da7904d 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -44,6 +44,10 @@ namespace client
