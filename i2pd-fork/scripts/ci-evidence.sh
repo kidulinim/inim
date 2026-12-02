@@ -35,6 +35,9 @@ S_FETCH="${S_FETCH:-not_run}"
 S_PATCHES="${S_PATCHES:-not_run}"
 S_BUILD="${S_BUILD:-not_run}"
 S_TESTS="${S_TESTS:-not_run}"
+S_SELFTEST="${S_SELFTEST:-}"
+S_CASES="${S_CASES:-}"
+JOB_NAME="${JOB_NAME:-build}"
 PUSH="${PUSH:-1}"
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LOG_FILE="build.log"
@@ -175,6 +178,7 @@ fi
 # ---------- write result.txt ----------
 {
   echo "workflow: $WF_NAME"
+  echo "job: $JOB_NAME"
   echo "run: $RUN_URL"
   echo "commit: $SHA"
   echo "date_utc: $DATE_UTC"
@@ -185,6 +189,12 @@ fi
   echo "  apply_patches: $S_PATCHES"
   echo "  build: $S_BUILD"
   echo "  unit_tests: $S_TESTS"
+  if [ -n "$S_SELFTEST" ]; then
+    echo "  e1_selftest: $S_SELFTEST"
+  fi
+  if [ -n "$S_CASES" ]; then
+    echo "  e1_cases: $S_CASES"
+  fi
   echo "evidence_validation:$evidence_notes"
   echo "overall: $overall"
 } > result.txt
@@ -212,6 +222,17 @@ fi
 
 mkdir -p "runs/$SHA"
 cp ../result.txt ../build.log ../patches.sha256 "runs/$SHA/"
+# E-1 case evidence (V7 layout): copy the run dirs verified above into
+# runs/$SHA/e1/ so the ci-evidence branch carries exactly what V7 checked
+# (case*.txt + srv.log owned by the same run). Any file named by the case
+# runs is copied; the run id stays the directory name.
+if [ -d "../$E1_DIR" ]; then
+  mkdir -p "runs/$SHA/e1"
+  for d in ../"$E1_DIR"/*/; do
+    [ -d "$d" ] || continue
+    cp -r "$d" "runs/$SHA/e1/" 2>/dev/null
+  done
+fi
 
 # STATUS.md: newest first, table of the latest 20 runs, filled by CI.
 # Existing rows keep any "REVOKED" annotations verbatim (round 7 item 2): a row

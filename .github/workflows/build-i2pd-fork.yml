@@ -169,3 +169,92 @@ jobs:
           set -o pipefail
           chmod +x i2pd-fork/scripts/ci-evidence.sh
           i2pd-fork/scripts/ci-evidence.sh
+
+  # E-1 case runner (e1-test-matrix.md, round 12 item 4). Contract with the
+  # shared evidence core (ci-evidence.sh): this job reuses the build job's
+  # build.log artifact (V1-V6 -- patch application, unit tests, hook symbols
+  # in both images) and is responsible for V7 evidence only: e1/<run-id>/
+  # laid out by ci-e1-cases.sh and handed to the SAME ci-evidence.sh, so the
+  # e1 runs land in runs/<sha>/e1/ of the ci-evidence branch next to the
+  # build record. E1_EXPECTED=1 is set unconditionally once this job runs:
+  # V7 must go RED -- never skip -- whenever the e1/ evidence is missing
+  # (round 11 item R5; this is the wiring the round-12 review asked for).
+  e1:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build.log from the build job (V1-V6 evidence)
+        uses: actions/download-artifact@v4
+        with:
+          name: build-log
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev \
+            libssl-dev zlib1g-dev netcat-openbsd
+      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+        id: fetch
+        env:
+          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+      - name: Apply patch series and build (test-hook image)
+        id: build
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          chmod +x ../i2pd-fork/scripts/apply-patches.sh
+          bash ../i2pd-fork/scripts/apply-patches.sh | tee ../e1-build.log
+          make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../e1-build.log
+          test -x ./i2pd
+          nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
+          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
+      - name: Selftest (24 rule checks)
+        id: selftest
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/e1-selftest.sh
+          bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
+      - name: Run E-1 cases 1, 1b, 2, 3
+        id: cases
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/e1-stand.sh i2pd-fork/scripts/e1-run.sh \
+                   i2pd-fork/scripts/e1-lib.sh i2pd-fork/scripts/e1-parse-ri.py
+          E1MAT="$PWD/e1-mat" I2PD_SRC="$PWD/i2pd-src" bash i2pd-fork/scripts/ci-e1-cases.sh 2>&1 | tee e1-cases.log
+      - name: Record evidence (E1_EXPECTED=1, cases under runs/<sha>/e1/)
+        if: always()
+        env:
+          WF_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          OVERALL: ${{ job.status }}
+          JOB_NAME: e1
+          # round 12 item 4: literal 1 (same job, same code as the build job's
+          # Record step). Whenever the e1 job ran, V7 MUST fail -- never
+          # skip -- if the e1/ evidence is missing (round 11 item R5).
+          E1_EXPECTED: '1'
+          S_DEPS: ${{ steps.deps.outcome }}
+          S_FETCH: ${{ steps.fetch.outcome }}
+          S_BUILD: ${{ steps.build.outcome }}
+          S_SELFTEST: ${{ steps.selftest.outcome }}
+          S_CASES: ${{ steps.cases.outcome }}
+          CLONE_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/ci-evidence.sh
+          # Same shared core as the build job: it validates build.log (V1-V6,
+          # downloaded from the build job so 'Applying:' is counted exactly
+          # once), checks e1/ isolation (V7) and commits runs/<sha>/e1/.
+          i2pd-fork/scripts/ci-evidence.sh
