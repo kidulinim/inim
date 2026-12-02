@@ -88,13 +88,15 @@ fallback), per spec v0.10 §0.7 and ADR-019.
   is random per run (random key produces garbage in the decrypted layer):
   not hard-coded anywhere in assertions.
 
-## R1 (round 11): stand-start instability -- OPEN, cause NOT established
+## R1 (round 11): stand-start instability -- cause FOUND and A/B-confirmed
 
-Status (round 12): **R1 open, cause not established.** Frequency measured;
-published diagnostic logs in `runs/<sha>/e1-diag/` (round 12 D3.1). No cause
-claim before the WDIR A/B (round 12 D3.3) confirms it with logs.
-Kriterium closure (5 clean runs in a row without a failed first attempt) is
-NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
+Status (round 12): **cause of the failed starts identified and confirmed** by
+the WDIR A/B test (round 12 D3.3) with logs -- see "R1 cause FOUND" below.
+Diagnostic logs (round 12 D3.1) published in `docs/round-12-evidence/`
+(`ab/`, `r1-failed-starts/`, `cff-mode-r1-second-type5/`). The literal
+round-11 closure criterion ("5 clean runs in a row without a failed first
+attempt") is NOT claimed here -- cause resolution is by root-cause proof, not
+by a streak count. Historical facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
 
 - Failed first attempts: 6 of 10 starts; every run eventually passed
   (`stand_attempts` = 2,3,3,2; all case verdicts PASS once the stand started).
@@ -145,6 +147,9 @@ NOT claimed. Facts from runs of 2026-12-01 (all case2, 4 runs, 10 stand starts):
 - All failed attempt logs are preserved in `stand-attemptN-logs/` of each run
   (round 11 item R1.1), `stand_attempts` recorded per run (R1.2).
 
-Cleanup (R1.4 variant a) would be: gate on *late* `routers loaded` lines or on
-NetDb floodfill count from a later check increment; and allow the type-5 gate
-to observe a re-publish. Not done in this commit (kept honest, per R1).
+Cleanup (R1.4 variant a) WAS: gate on any `RouterInfo added` count (done:
+`9322c25` counts `RouterInfo added: <b64>` per floodfill identity, fallback to
+MAX `routers loaded` for reused WDIR); CFF (`Can't find floodfill`) became a
+hard fail only when corroborated by >1 router; type-5 gate observes one forced
+re-publish after 60s stall. All three failure paths stop routers + sleep 3
+before returning (orphaned routers were holding ports 20111-20114).

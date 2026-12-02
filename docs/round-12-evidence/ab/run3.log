@@ -1,0 +1,178 @@
+[e1-run] run-id=case2-20261201T040730Z
+[e1-run] building e1-keyhelper
+[e1-run] generating server keys
+[e1-run] generating probe keys (independent identity)
+[e1-run] probe ident=wceqf3aax3z7nb5cju2afv5pzi2ndpwzje7cdsxjzp4xmkatjp4a5fl2
+[e1-run] srv b33=g7hzgje2ygk5svcpmfyvcx3cnbqha576piggrw5wqq5abbapjmkb7b5w blinded_ident=inm1vd7f9NU9OQYCBsHvTMAkRo5YxVs0F3UKcYEA2eo=
+[{ "blinded_ident_b64": "inm1vd7f9NU9OQYCBsHvTMAkRo5YxVs0F3UKcYEA2eo=", "key_b64": "DZeLdS7YaS4pRtpiwZZzlu1xdxgWjiHuL8udOmTz0vk=", "peer_static_keys_b64": [] }]
+[e1-run] server tunnel + keyring (case2) generated
+[e1-run] starting stand (e1-stand.sh, FF_COUNT=2)
+[e1-run] stand start attempt 1/3
+[e1-stand] WDIR=/tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir NETID=77 I2PD=/home/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 21192)
+[e1-stand]   launched ff2 (pid 21194)
+[e1-stand]   launched srv (pid 21196)
+[e1-stand]   launched cli (pid 21204)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir/ff1/data/router.info
+  added /tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir/ff2/data/router.info
+reseed.zip size: 1021
+[e1-stand] phase 3a: launch floodfills (ff1 ff2), wait for their NTCP2 mesh
+[e1-stand]   launched ff1 (pid 21563)
+[e1-stand]   launched ff2 (pid 21565)
+[e1-stand] floodfill mesh: NTCP2 cross-session lines=3 (5s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 21616)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 21643)
+[e1-stand] mesh wait: session lines=15 (10/90s)
+[e1-stand] mesh wait: session lines=18 (20/90s)
+[e1-stand] mesh wait: session lines=18 (30/90s)
+[e1-stand] mesh wait: session lines=18 (40/90s)
+[e1-stand] mesh wait: session lines=18 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+04:09:44@526/[1;34mdebug[0m - NTCP2: Padding
+04:09:44@526/[1;34mdebug[0m - NTCP2: Sent length 1066
+04:09:44@526/[1;34mdebug[0m - NTCP2: Next frame sent 1068
+--- ff2 ---
+04:09:44@407/[1;34mdebug[0m - NTCP2: Padding
+04:09:44@407/[1;34mdebug[0m - NTCP2: Sent length 1099
+04:09:44@407/[1;34mdebug[0m - NTCP2: Next frame sent 1101
+--- srv ---
+04:09:39@893/[1;34mdebug[0m - NTCP2: Next frame sent 1067
+04:09:39@893/[1;34mdebug[0m - NTCP2: Sent length 1059
+04:09:39@893/[1;34mdebug[0m - NTCP2: Next frame sent 1061
+--- cli ---
+04:09:44@377/[1;34mdebug[0m - NTCP2: I2NP
+04:09:44@377/[1;34mdebug[0m - NTCP2: Block type 254 of size 40
+04:09:44@377/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=ocz63axoocsxlgpi2ppudlblddfvgyh7evthjfr7oq5lbzib7sua ident_b64_4=cLPt 
+  ff2: identity full length: 391 ident_b32=55e5xyguia25wlb4hqrgit55cgdp3qqetrsyplrsvpshxc45v2ga ident_b64_4=70nb 
+  srv: identity full length: 391 ident_b32=5mfzfksocmraer3i3xdo4nqaq5kynq2xdz2z6atxlldc7kulzrka ident_b64_4=6wuS 
+  cli: identity full length: 391 ident_b32=jadknf6g37emvvijpvldnff23rve6nmvtywoabcqxovzstwxfaqa ident_b64_4=SAam 
+[e1-stand] per-router floodfill visibility:
+  ff1 floodfills_seen=0 need=1
+  ff2 floodfills_seen=0 need=1
+  srv floodfills_seen=0 need=2
+  cli floodfills_seen=0 need=2
+[e1-stand] metrics: nodes_ok=0/4 tunnels_built=67 sessions=18
+[e1-stand] NOT READY: nodes_ok=0/4 tunnels=67 sessions=18
+E1_STAND_FAILED
+[e1-run] stand attempt 1 failed (rc=2), logs kept in stand-attempt1-logs/, retrying
+[e1-run] stand start attempt 2/3
+[e1-stand] WDIR=/tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir NETID=77 I2PD=/home/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 21976)
+[e1-stand]   launched ff2 (pid 21978)
+[e1-stand]   launched srv (pid 21980)
+[e1-stand]   launched cli (pid 21994)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir/ff1/data/router.info
+  added /tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir/ff2/data/router.info
+reseed.zip size: 1022
+[e1-stand] phase 3a: launch floodfills (ff1 ff2), wait for their NTCP2 mesh
+[e1-stand]   launched ff1 (pid 22130)
+[e1-stand]   launched ff2 (pid 22132)
+[e1-stand] floodfill mesh: NTCP2 cross-session lines=3 (5s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 22189)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 22221)
+[e1-stand] mesh wait: session lines=18 (10/90s)
+[e1-stand] mesh wait: session lines=18 (20/90s)
+[e1-stand] mesh wait: session lines=18 (30/90s)
+[e1-stand] mesh wait: session lines=18 (40/90s)
+[e1-stand] mesh wait: session lines=18 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+04:11:58@247/[1;34mdebug[0m - NTCP2: I2NP
+04:11:58@247/[1;34mdebug[0m - NTCP2: Block type 254 of size 10
+04:11:58@247/[1;34mdebug[0m - NTCP2: Padding
+--- ff2 ---
+04:11:58@564/[1;34mdebug[0m - NTCP2: Padding
+04:11:58@564/[1;34mdebug[0m - NTCP2: Sent length 1062
+04:11:58@564/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+--- srv ---
+04:11:58@873/[1;34mdebug[0m - NTCP2: Padding
+04:11:58@873/[1;34mdebug[0m - NTCP2: Sent length 1084
+04:11:58@873/[1;34mdebug[0m - NTCP2: Next frame sent 1086
+--- cli ---
+04:11:58@169/[1;34mdebug[0m - NTCP2: Padding
+04:11:58@169/[1;34mdebug[0m - NTCP2: Sent length 1069
+04:11:58@169/[1;34mdebug[0m - NTCP2: Next frame sent 1071
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=ocz63axoocsxlgpi2ppudlblddfvgyh7evthjfr7oq5lbzib7sua ident_b64_4=cLPt 
+  ff2: identity full length: 391 ident_b32=55e5xyguia25wlb4hqrgit55cgdp3qqetrsyplrsvpshxc45v2ga ident_b64_4=70nb 
+  srv: identity full length: 391 ident_b32=5mfzfksocmraer3i3xdo4nqaq5kynq2xdz2z6atxlldc7kulzrka ident_b64_4=6wuS 
+  cli: identity full length: 391 ident_b32=jadknf6g37emvvijpvldnff23rve6nmvtywoabcqxovzstwxfaqa ident_b64_4=SAam 
+[e1-stand] per-router floodfill visibility:
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=61 sessions=18
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 04:11:21: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=61 sessions=18 type-5=2/2
+E1_STAND_READY
+stand_attempts=2
+[e1-run] waiting for server destination to publish encrypted LeaseSet2 ...
+[e1-run] LeaseSet2 published and verified (0s)
+
+[e1-run] run probe: case2
+E-1 case: host=127.0.0.1 port=7654 b33=g7hzgje2ygk5svcpmfyvcx3cnbqha576piggrw5wqq5abbapjmkb7b5w.b32.i2p budget=60s expect=fail
+probe_identity=gx3qymo72tgifnyee4m2fmpwjqzvtipm6kekd2k465xk3uy6osqa
+srv_identity=zvqc7vblpvx2l4jryx3gbnfgg2jplyug5lbsjlwaskcmbwa6be5q
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=65465
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796098334)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796098341)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796098348)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796098355)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796098363)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796098370)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796098377)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796098384)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796098391)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796098398)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+[e1-run] stop stand
+[e1-stand] WDIR=/tmp/e1-ab/B-m3/e1-logs/case2-20261201T040730Z/wdir NETID=77 I2PD=/home/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] stopped ff1
+[e1-stand] stopped ff2
+[e1-stand] stopped srv
+[e1-stand] stopped cli
+[e1-run] collect logs (run-isolated, this run only)
+[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)
+[e1-run] case case2 done rc=0
+E1_CASE_CASE2_RC=0

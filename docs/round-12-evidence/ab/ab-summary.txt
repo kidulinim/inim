@@ -1,0 +1,35 @@
+nohup: ignoring input
+########## ARM A: fixed WDIR=/tmp/e1-stand (5 starts) ##########
+=== A start1 WDIR=/tmp/e1-stand 20:13:46 ===
+RESULT arm=A start=1 rc=2 FAILED
+=== A start2 WDIR=/tmp/e1-stand 20:16:10 ===
+RESULT arm=A start=2 rc=0 READY
+=== A start3 WDIR=/tmp/e1-stand 20:18:40 ===
+RESULT arm=A start=3 rc=0 READY
+=== A start4 WDIR=/tmp/e1-stand 20:21:09 ===
+RESULT arm=A start=4 rc=0 READY
+=== A start5 WDIR=/tmp/e1-stand 20:23:39 ===
+RESULT arm=A start=5 rc=0 READY
+########## ARM B: per-run fresh WDIR (5 starts) ##########
+=== B start1 WDIR=/tmp/e1-ab/wdirs/start1 20:26:09 ===
+RESULT arm=B start=1 rc=2 FAILED
+=== B start2 WDIR=/tmp/e1-ab/wdirs/start2 20:28:33 ===
+RESULT arm=B start=2 rc=2 FAILED
+=== B start3 WDIR=/tmp/e1-ab/wdirs/start3 20:30:57 ===
+RESULT arm=B start=3 rc=2 FAILED
+=== B start4 WDIR=/tmp/e1-ab/wdirs/start4 20:33:22 ===
+RESULT arm=B start=4 rc=2 FAILED
+=== B start5 WDIR=/tmp/e1-ab/wdirs/start5 20:35:46 ===
+RESULT arm=B start=5 rc=2 FAILED
+########## A/B SUMMARY ##########
+arm=A start=1 : RESULT arm=A start=1 rc=2 FAILED
+arm=A start=2 : RESULT arm=A start=2 rc=0 READY
+arm=A start=3 : RESULT arm=A start=3 rc=0 READY
+arm=A start=4 : RESULT arm=A start=4 rc=0 READY
+arm=A start=5 : RESULT arm=A start=5 rc=0 READY
+arm=B start=1 : RESULT arm=B start=1 rc=2 FAILED
+arm=B start=2 : RESULT arm=B start=2 rc=2 FAILED
+arm=B start=3 : RESULT arm=B start=3 rc=2 FAILED
+arm=B start=4 : RESULT arm=B start=4 rc=2 FAILED
+arm=B start=5 : RESULT arm=B start=5 rc=2 FAILED
+AB_DONE

@@ -1,0 +1,40 @@
+E-1 case: host=127.0.0.1 port=7654 b33=g4uufg34gfxxuuwiiepcolsl67azycl4mlpzqifv63tytqmrufgupcdn.b32.i2p budget=60s expect=fail
+probe_identity=6a4b74itbmuak2mh566suquzyobznarm7usa73ff66u264yxfhmq
+srv_identity=bh54aiix6k656hbpqfqz7zxsgfa46matyth7l5jiw2f2ggb6guqq
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=29678
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796086635)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796086642)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796086649)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796086656)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796086663)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796086670)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796086677)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796086684)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796086691)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796086698)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason extraction (round 10 item 5.1) ----
+00:57:14@93/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:57:14@93/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:57:20@93/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:57:20@93/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:57:26@93/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:57:26@93/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:57:32@93/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:57:32@93/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  OK(NC): fail-closed reason lines present
+  OK: no secret variants in run dir

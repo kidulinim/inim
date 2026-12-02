@@ -1,0 +1,30 @@
+[selftest] === nc_reason_check (shared code from e1-lib.sh) ===
+  OK: T1 case2 complete reason lines -> rc=0
+  OK: T2 case2 missing reason lines -> rc!=0
+  OK: T3 case3 complete reason lines -> rc=0
+  OK: T4 case3 missing csk_i line -> rc!=0
+  OK: T5 case2 with forbidden HostReply result=0 -> rc!=0
+[selftest] === case1b_window_check (round 11 R2 tests 1-4) ===
+  OK: T6 positive line in window -> rc=0
+  OK: T7 positive before send_time ignored -> rc!=0
+  OK: T8 AEAD error in window -> rc!=0
+  OK: T9 midnight wrap works -> rc=0
+[selftest] === case1b_window_check boundaries (round 12 D2: exact window edges) ===
+  OK: T16 positive at t_send-1s ignored -> rc!=0
+  OK: T17 positive at t_send-5s ignored -> rc!=0
+  OK: T18 positive at exact t_send counted -> rc=0
+  OK: T19 positive at t_send+15s counted -> rc=0
+  OK: T20 positive at t_send+16s ignored -> rc!=0
+[selftest] === v7_identity_check (round 12 D1.3: match/mismatch/missing) ===
+  OK: T21 V7 matching identity -> rc=0
+  OK: T22 V7 mismatching identity -> rc=1
+  OK: T23 V7 missing srv_identity -> rc=1
+  OK: T24 V7 missing Local address -> rc=1
+[selftest] === secret_scan (round 11 R4: I2P alphabet, hex, .keys lines) ===
+  OK: T10 raw base64 variant -> rc!=0
+  OK: T11 I2P base64 variant -> rc!=0
+  OK: T12 unpadded variant -> rc!=0
+  OK: T13 hex variant -> rc!=0
+  OK: T14 .keys file-derived secret -> rc!=0
+  OK: T15 clean file -> rc=0
+[selftest] ALL PASS (24)

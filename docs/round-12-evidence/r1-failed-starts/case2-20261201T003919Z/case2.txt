@@ -1,0 +1,40 @@
+E-1 case: host=127.0.0.1 port=7654 b33=if7yxebkmfz72zqypfye4em77hlcpfhfxxa4njuclu6stijux7bptkql.b32.i2p budget=60s expect=fail
+probe_identity=4telrp24swvx7cv4oocssbuxim5yvxviur74xe5zxj5ph3vqoeoq
+srv_identity=ptucizs2q5x2zwwnzbsnujlidrtw4vatwohgwy35hypbqq4hyhza
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=22639
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796086067)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796086074)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796086081)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796086088)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796086095)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796086102)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796086109)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796086116)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796086123)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796086130)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason extraction (round 10 item 5.1) ----
+00:47:46@931/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:47:46@931/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:47:52@931/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:47:52@931/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:47:58@931/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:47:58@931/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+00:48:04@931/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+00:48:04@931/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  OK(NC): fail-closed reason lines present
+  OK: no secret variants in run dir
