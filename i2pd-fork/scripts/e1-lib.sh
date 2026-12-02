@@ -137,3 +137,24 @@ sys.exit(1 if leak else 0)
 PYEOF
   return $?
 }
+# ---- round 13: floodfill pair visibility (R1 mode 2) ----
+# ff_sees_other <floodfill log> <other floodfill 4-char ident abbreviation>
+# rc 0: this floodfill published its RouterInfo TO the other floodfill.
+#       i2pd prints "Router: Publishing our RouterInfo to <abbr>. reply
+#       token=..." only after NetDb::GetClosestFloodfill picked that
+#       floodfill, i.e. it is known, eligible and not marked unreachable --
+#       the same filter the LeaseSet flood (NetDb::Flood) uses.
+# rc 1: it never did (unknown, or marked unreachable -> "blind" floodfill:
+#       it would not flood srv's encrypted LeaseSet to the other floodfill).
+ff_sees_other() {
+  [ -n "$2" ] || return 1
+  grep -aqF "Publishing our RouterInfo to $2." "$1" 2>/dev/null
+}
+
+# cff_count_after <log> <HH:MM:SS>: number of
+# "Can't find floodfill to publish our RouterInfo" lines strictly after the
+# given log time (i2pd prints local HH:MM:SS at the start of each line).
+cff_count_after() {
+  grep -ah "Can't find floodfill to publish our RouterInfo" "$1" 2>/dev/null \
+    | awk -v cut="$2" 'match($0,/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/){ ts=substr($0,1,8); if (ts > cut) c++ } END{print c+0}'
+}

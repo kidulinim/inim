@@ -8,7 +8,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d /tmp/e1-selftest-XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 FAIL=0
+NT=0
 t() {  # $1=description $2=expected_rc $3=actual_rc
+  NT=$((NT + 1))
   if [ "$2" = "$3" ]; then
     echo "  OK: $1"
   else
@@ -177,8 +179,30 @@ E1_SECRET_ITEMS="" E1_SECRET_KEYSFILE="$KF" secret_scan "$D" >/dev/null; t "T14 
 # T15: clean file -> rc=0
 E1_SECRET_ITEMS="$SECRET" secret_scan "$HIDE" >/dev/null; t "T15 clean file -> rc=0" 0 $?
 
+echo "[selftest] === ff_sees_other / cff_count_after (round 13: R1 mode 2, blind floodfill) ==="
+# Fixture lines are copied from real stand logs (i2pd prints ANSI colours).
+E=$'\033'
+D="$TMP/ff_healthy.log"
+cat > "$D" << EOF
+00:51:47@311/${E}[1;36minfo${E}[0m - Router: Publishing our RouterInfo to 2tWe. reply token=3442492758
+00:51:47@311/${E}[1;36minfo${E}[0m - Router: Publishing confirmed. reply token=3442492758
+EOF
+ff_sees_other "$D" 2tWe; t "T25 floodfill published RI to the other floodfill -> sees it (rc=0)" 0 $?
+ff_sees_other "$D" eFdF; t "T26 published to a DIFFERENT ident only -> rc=1" 1 $?
+D="$TMP/ff_blind.log"
+cat > "$D" << EOF
+00:51:39@803/${E}[1;36minfo${E}[0m - Transports: No compatible addresses available
+00:51:47@846/${E}[1;36minfo${E}[0m - Router: Can't find floodfill to publish our RouterInfo
+00:52:49@846/${E}[1;36minfo${E}[0m - Router: Can't find floodfill to publish our RouterInfo
+00:53:01@846/${E}[1;36minfo${E}[0m - Router: Can't find floodfill to publish our RouterInfo
+EOF
+ff_sees_other "$D" eFdF; t "T27 blind floodfill (only 'Can't find floodfill') -> rc=1" 1 $?
+ff_sees_other "$D" ""; t "T28 empty ident abbreviation -> rc=1 (never a silent pass)" 1 $?
+n=$(cff_count_after "$D" 00:52:00); [ "$n" = 2 ]; t "T29 cff_count_after counts only lines after the cutoff (2)" 0 $?
+n=$(cff_count_after "$TMP/ff_healthy.log" 00:00:00); [ "$n" = 0 ]; t "T30 healthy floodfill -> 0 'Can't find floodfill' lines" 0 $?
+
 if [ "$FAIL" = "0" ]; then
-  echo "[selftest] ALL PASS (24)"
+  echo "[selftest] ALL PASS ($NT)"
   exit 0
 else
   echo "[selftest] SOME FAILURES"

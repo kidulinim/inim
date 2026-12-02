@@ -27,6 +27,8 @@
 set +e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# round 13: shared, selftested checks (ff_sees_other, cff_count_after)
+. "$HERE/e1-lib.sh"
 
 I2PD="${I2PD:-/home/i2pd-src/i2pd}"
 WDIR="${WDIR:-/tmp/e1-stand}"
@@ -52,6 +54,22 @@ export WDIR NETID
 gen_conf() {
   local name="$1" port="$2" floodfill="$3" i2cp="$4"
   mkdir -p "$WDIR/$name/data"
+  # Round 13 (R1 mode 2 root cause): ff1 must NOT know ff2 when it starts, so
+  # that it never dials ff2 itself. Only ff2 dials ff1 (ff1 is already
+  # listening), and ff1 learns ff2 from that incoming session. A simultaneous
+  # ff1<->ff2 dial (crossed NTCP2 sessions, "already exists. Replaced") or a
+  # dial to a not-yet-listening ff ("Connection refused") makes i2pd call
+  # NetDb::SetUnreachable for the other floodfill (Transports.cpp
+  # "No compatible addresses available"); RouterProfile then stays unreachable
+  # for PEER_PROFILE_UNREACHABLE_INTERVAL = 480 s, GetClosestFloodfill skips it,
+  # and that floodfill neither publishes its RouterInfo to the other one
+  # ("Can't find floodfill to publish our RouterInfo") nor floods LeaseSets
+  # to it. If srv's encrypted LS lands on the blind floodfill, the second
+  # floodfill never receives it (type-5 1/2 for the whole window).
+  local reseed_zip="$WDIR/reseed.zip"
+  if [ "$name" = ff1 ] && [ "$FF_COUNT" != "1" ]; then
+    reseed_zip="$WDIR/reseed-ff1.zip"
+  fi
   # tunnel config: use the E-1 server tunnel if prepared (e1-run.sh), else empty
   if [ "$name" = srv ] && [ -f "$E1MAT/srv-tunnels.conf" ]; then
     cp "$E1MAT/srv-tunnels.conf" "$WDIR/$name/tunnels.conf"
@@ -73,7 +91,8 @@ exploratory.inbound.length = 1
 exploratory.outbound.length = 1
 reseed.verify = false
 reseed.urls =
-reseed.zipfile = $WDIR/reseed.zip
+reseed.zipfile = $reseed_zip
+persist.profiles = false
 ntcp2.enabled = true
 ntcp2.published = true
 ssu2.enabled = false
@@ -102,7 +121,50 @@ launch() {
   echo "[e1-stand]   launched $name (pid $(cat "$WDIR/$name.pid"))"
 }
 
+# Round 13: floodfill pair visibility. Each floodfill must publish its
+# RouterInfo TO THE OTHER floodfill ("Router: Publishing our RouterInfo to
+# <4-char ident>"). That line is printed only after GetClosestFloodfill picked
+# the other floodfill, i.e. it is known, eligible and NOT marked unreachable --
+# exactly the condition the LeaseSet flood needs. Fail fast (60 s) instead of
+# discovering it as "type-5 1/2" later.
+ff_abbr() {
+  python3 "$HERE/e1-parse-ri.py" "$WDIR/$1/data/router.info" 2>/dev/null \
+    | sed -n 's/^ident_b64_full=//p' | cut -c1-4
+}
+ff_pair_gate() {
+  local a1 a2 w=0 v12=0 v21=0
+  a1=$(ff_abbr ff1); a2=$(ff_abbr ff2)
+  if [ -z "$a1" ] || [ -z "$a2" ]; then
+    echo "[e1-stand] ff pair gate: cannot read floodfill identities"; return 1
+  fi
+  while [ $w -lt 60 ]; do
+    sleep 5; w=$((w + 5))
+    v12=0; v21=0
+    ff_sees_other "$WDIR/ff1.stdout" "$a2" && v12=1
+    ff_sees_other "$WDIR/ff2.stdout" "$a1" && v21=1
+    echo "[e1-stand] ff pair visibility: ff1->ff2=$v12 ff2->ff1=$v21 (${w}s)"
+    [ $v12 = 1 ] && [ $v21 = 1 ] && return 0
+  done
+  echo "[e1-stand] ff pair gate FAILED: a floodfill does not see the other one as usable"
+  for n in ff1 ff2; do
+    echo "--- $n: connection events ---"
+    grep -aE "Connect error|No compatible addresses|already exists|Can't find floodfill to publish" \
+      "$WDIR/$n.stdout" 2>/dev/null | head -8
+  done
+  return 1
+}
+
 start() {
+  # Round 13: every start begins from an EMPTY stand directory. A reused WDIR
+  # carried netDb and peerProfiles of the previous attempt, including
+  # "last unreachable" marks for the other floodfill (profiles persist that
+  # timestamp; the old `rm -f .../peerProfiles` never removed it -- it is a
+  # directory). Guard against an empty or root WDIR before deleting.
+  case "$WDIR" in
+    ""|"/"|"/tmp"|"/tmp/") echo "[e1-stand] refusing to wipe WDIR='$WDIR'"; return 2 ;;
+  esac
+  for n in ff1 ff2 srv cli; do rm -rf "${WDIR:?}/$n"; rm -f "$WDIR/$n.stdout" "$WDIR/$n.pid"; done
+  rm -f "$WDIR/reseed.zip" "$WDIR/reseed-ff1.zip" "$WDIR/.t0" "$WDIR/mapping.txt"
   mkdir -p "$WDIR"
 
   for spec in $ROUTERS; do
@@ -148,32 +210,40 @@ with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
             z.write(p, n + '.router.info')
             print('  added', p)
 print('reseed.zip size:', os.path.getsize(zp))
+# Round 13: ff1's own bootstrap file contains ONLY ff1 (see gen_conf comment).
+if len(names) > 1:
+    zp1 = os.path.join(w, 'reseed-ff1.zip')
+    with zipfile.ZipFile(zp1, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.write(os.path.join(w, 'ff1', 'data', 'router.info'), 'ff1.router.info')
+    print('reseed-ff1.zip size:', os.path.getsize(zp1), '(ff1 only)')
 PY
 
   # round 9 item 5.step3.2: drop stale peer profiles from earlier phases
   for n in $ALL_NAMES; do
-    rm -f "$WDIR/$n/data/peerProfiles" 2>/dev/null
+    rm -rf "$WDIR/$n/data/peerProfiles" 2>/dev/null   # a directory (HashedStorage), rm -f never removed it
   done
 
   # round 9 item 5.step3.1: progressive start -- floodfills first, wait for
   # their NTCP2 mesh, then srv, then cli. This avoids marking not-yet-listening
   # peers unreachable (the "Can't find floodfill" root cause from the logs).
-  echo "[e1-stand] phase 3a: launch floodfills ($FFS), wait for their NTCP2 mesh"
+  echo "[e1-stand] phase 3a: launch floodfills one after another ($FFS)"
   date +%s > "$WDIR/.t0"  # round 9 item 4.5: reference T0 for the post-T0+60s gate
-  for n in $FFS; do
-    launch "$n"
-  done
+  launch ff1
   local waited=0
-  while [ $waited -lt 60 ]; do
-    sleep 5
-    waited=$((waited + 5))
-    local ff_mesh
-    ff_mesh=$(grep -ahc "SessionRequest received\|NTCP2: Connected" "$WDIR"/ff*.stdout 2>/dev/null | awk '{s+=$1} END{print s+0}')
-    echo "[e1-stand] floodfill mesh: NTCP2 cross-session lines=$ff_mesh (${waited}s)"
-    if [ "$FF_COUNT" = "1" ] || [ "$ff_mesh" -ge 2 ]; then
-      break
+  until grep -aq "Accepting incoming connections at port 20111" "$WDIR/ff1.stdout" 2>/dev/null; do
+    sleep 1; waited=$((waited + 1))
+    if [ $waited -ge 30 ]; then
+      echo "[e1-stand] ff1 is not listening after 30s"
+      echo "E1_STAND_FAILED"; stop; sleep 3; return 2
     fi
   done
+  echo "[e1-stand] ff1 listening after ${waited}s"
+  if [ "$FF_COUNT" != "1" ]; then
+    launch ff2
+    if ! ff_pair_gate; then
+      echo "E1_STAND_FAILED"; stop; sleep 3; return 2
+    fi
+  fi
 
   echo "[e1-stand] phase 3b: launch srv"
   launch srv
@@ -274,41 +344,30 @@ PY
     return 2
   fi
 
-  # round 9 item 4.5 + acceptance: type-5 LeaseSet must land on every floodfill
+  # round 9 item 4.5 + acceptance: type-5 LeaseSet must land on every floodfill.
+  # Round 13: the round-12 "srv re-publish after 60 s" is removed -- in both
+  # runs where it fired (local e2e case1b, CI case1b-20261202T192543Z) it did
+  # not help: srv re-publishes to the SAME closest floodfill, and that one was
+  # blind to the other floodfill (root cause, see gen_conf / ff_pair_gate).
   echo "[e1-stand] waiting for type-5 LeaseSet on all floodfills ($FFS)..."
   total_ff=$(echo $FFS | wc -w)
   type5_wait=0; type5_ok=0
-  # Round 12 (R1 fix, second failure mode): srv publishes its encrypted LS to
-  # ONE GetClosestFloodfill per publish event; flood-out to the second
-  # floodfill can exceed the old 90s window (2 of 10 measured starts) and was
-  # still failing after 240s in a later e2e run (1/2 the whole window). Per
-  # R1.4 variant a ("allow the type-5 gate to observe a re-publish"): after
-  # 60s of stall, force ONE re-publish by restarting srv with the SAME
-  # destkeys (identical destination, fresh publish event), then keep waiting.
-  # Not a verdict hack: the criterion (Store request on every floodfill) is
-  # unchanged; we make the system PRODUCE the second event honestly.
-  srv_republish=0
-  while [ $type5_wait -lt 240 ]; do
-    sleep 10
-    type5_wait=$((type5_wait + 10))
+  while [ $type5_wait -lt 90 ]; do
+    sleep 5
+    type5_wait=$((type5_wait + 5))
     type5_ok=0
     for n in $FFS; do
       grep -aq "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" 2>/dev/null && type5_ok=$((type5_ok + 1))
     done
     echo "[e1-stand] type-5 floodfills: $type5_ok/$total_ff (${type5_wait}s)"
     [ "$type5_ok" -ge "$total_ff" ] && break
-    if [ "$type5_wait" = "60" ] && [ "$srv_republish" = "0" ]; then
-      echo "[e1-stand] type-5 stalled at 60s -- forcing srv re-publish (same destkeys)"
-      srv_republish=1
-      srv_pid=$(cat "$WDIR/srv.pid" 2>/dev/null)
-      [ -n "$srv_pid" ] && kill "$srv_pid" 2>/dev/null
-      sleep 3
-      kill -9 "$srv_pid" 2>/dev/null
-      launch srv
-    fi
   done
   if [ "$type5_ok" -lt "$total_ff" ]; then
-    echo "[e1-stand] type-5 LeaseSet missing on some floodfill(s)"
+    echo "[e1-stand] type-5 LeaseSet missing on some floodfill(s):"
+    for n in $FFS; do
+      echo "  $n: type-5 stores=$(grep -ac 'Store request: LeaseSet2 of type 5' "$WDIR/$n.stdout" 2>/dev/null)" \
+           "cant_find_floodfill=$(grep -ac "Can't find floodfill to publish our RouterInfo" "$WDIR/$n.stdout" 2>/dev/null)"
+    done
     echo "E1_STAND_FAILED"
     stop
     sleep 3
@@ -320,7 +379,9 @@ PY
   # transitional during progressive start. With FF_COUNT=1 check only srv/cli.
   T0=$(cat "$WDIR/.t0" 2>/dev/null || echo 0)
   CUTOFF=$((T0 + 60))
-  cutoff_hms=$(date -u -d "@$CUTOFF" +%H:%M:%S 2>/dev/null || echo "00:00:00")
+  # round 13: i2pd log timestamps are LOCAL time (Log.cpp, localtime_r), so the
+  # cutoff must be local too (it was `date -u`: wrong whenever TZ != UTC).
+  cutoff_hms=$(date -d "@$CUTOFF" +%H:%M:%S 2>/dev/null || echo "00:00:00")
   if [ "$FF_COUNT" = "1" ]; then
     CFF_LOGS="$WDIR/srv.stdout $WDIR/cli.stdout"
   else
@@ -329,26 +390,30 @@ PY
   cff=$(grep -ah "Can't find floodfill to publish our RouterInfo" $CFF_LOGS 2>/dev/null | awk -v cut="$cutoff_hms" 'match($0,/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/){ ts=substr($0,1,8); if (ts > cut) c++ } END{print c+0}')
   echo "[e1-stand] 'Can't find floodfill' after $cutoff_hms: $cff"
   if [ "$cff" -gt 0 ]; then
-    # Round 12 fact correction: a single floodfill CAN print
-    # "Can't find floodfill to publish our RouterInfo" repeatedly for its own
-    # RouterInfo publication while the stand is HEALTHY overall (observed:
-    # ff2 x64 lines, yet nodes_ok=4/4, tunnels_built=71, type-5 2/2). So this
-    # gate is a hard fail ONLY if it is corroborated: either the type-5 gate
-    # above already failed (we return earlier in that case), OR more than one
-    # router logs the error. Otherwise record it as an honest warning line.
-    cff_majors=0
-    for name in $ALL_NAMES; do
-      n=$(grep -ac "Can't find floodfill" "$WDIR/$name.stdout" 2>/dev/null)
-      [ "${n:-0}" -gt 0 ] && cff_majors=$((cff_majors + 1))
+    # Round 13: per router, only lines after the cutoff count. On a FLOODFILL
+    # this line means it has no usable floodfill to publish to, i.e. it is
+    # blind to the other floodfill (all 7 such cases in the round-12/CI logs
+    # were blind floodfills; healthy floodfills never print it after their
+    # first publish). That is the R1 mode-2 defect -> hard fail. On srv/cli
+    # it is recorded as a warning.
+    cff_ff=0
+    # FF_COUNT=1: a single floodfill has no other floodfill to publish to and
+    # always prints the line -- only srv/cli are checked then (round 9 rule).
+    cff_names="$ALL_NAMES"
+    [ "$FF_COUNT" = "1" ] && cff_names="srv cli"
+    for name in $cff_names; do
+      n=$(cff_count_after "$WDIR/$name.stdout" "$cutoff_hms")
+      echo "  $name: 'Can't find floodfill' after $cutoff_hms: $n"
+      case "$name" in ff*) [ "$n" -gt 0 ] && cff_ff=$((cff_ff + 1)) ;; esac
     done
-    if [ "$cff_majors" -gt 1 ]; then
-      echo "[e1-stand] 'Can't find floodfill' on $cff_majors/$total_nodes routers after $cutoff_hms -- peers marked unreachable (hard fail)"
+    if [ "$cff_ff" -gt 0 ]; then
+      echo "[e1-stand] a floodfill cannot see the other floodfill after $cutoff_hms (hard fail)"
       echo "E1_STAND_FAILED"
       stop
       sleep 3
       return 2
     fi
-    echo "[e1-stand] 'Can't find floodfill' lines=$cff after $cutoff_hms, but on only 1/$total_nodes router and type-5 gate passed -- recorded as warning, stand stays up"
+    echo "[e1-stand] 'Can't find floodfill' only on non-floodfill routers -- warning, stand stays up"
   fi
 
   echo "[e1-stand] mesh READY: nodes_ok=$ok_nodes/$total_nodes tunnels=$tunnels sessions=$sessions type-5=$type5_ok/$total_ff"
