@@ -33,33 +33,33 @@ Applying: Block 2 (E-1 key-ring preload): inim.test.keyring=<path> JSON loader (
 Applying: Block 2 (E-1 review round 8, items 1-4): key-ring preload hardening
 == git am 0012-Block-3-E-1-round-12-item-5-test-only-key-removal.patch
 Applying: E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
-OK: 12 patch(es) applied on b3838d8f E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
+OK: 12 patch(es) applied on b617f921 E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
 === applied patch ids (635b013a612ff47278ef02acf8580a28e10e26c5..HEAD) ===
-b3838d8f E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
-75e63ad3 Block 2 (E-1 review round 8, items 1-4): key-ring preload hardening
-8f778074 Block 2 (E-1 key-ring preload): inim.test.keyring=<path> JSON loader (SetKeyRingKey/SetKeyRingSessionKeys, strict base64+length, INIM_TEST_HOOKS only); unit test test-keyring-preload (valid/broken-base64/wrong-length)
-106d1d0a Round 5 (Reviewer 1): restore upstream RemoveECIESx25519Session + new RevokeECIESx25519Session (tag-map scan only on revoke); thread-safety rule comment (Destination.h) + ADR-008; RemoveKeyRingKey uses Revoke per-key; test hook InsertRemoteLeaseSetForTest + cache-eviction tests; brace indentation in cache-write block; matrix cases 5/7 documented as left to E-1
-c5ee4923 Tests: key-ring revocation unit test (SetKeyRingKey round trip + tag eviction on RemoveKeyRingKey, round 4 items 1/6); fix tests/Makefile for header-only Boost.System
-effa1a6e Garlic round 4: RemoveECIESx25519Session now drops the terminated sessions session tags from m_ECIESx25519Tags (Terminate() alone only sets a flag; tag sets stayed usable until periodic expire cleanup)
-1a99a95d I2CP round 4: refuse session creation on i2cp.leaseSetPrivKey (rejected at parse time per ADR-019, not just a log line); fix indentation in F-11 blinded branch (one level too little)
-9c246723 F-1 key ring round 4: restore SetKeyRingKey definition (scrub base64 copy incl. decode failure); write m_KeyRingCacheKeys under m_KeyRingMutex (data race fix, locking order documented)
-145373f9 F-1/F-11 v0.10 (Reviewer 1 round 3, items 1-5): reject i2cp.leaseSetPrivKey (no legacy mode); require per-client auth (DH) on remote LS2; F-11 immediate nullptr reply + session-destination only; RemoveKeyRingKey evicts LeaseSet cache (ident+store hash) and terminates peer sessions
-b7254975 F-1 v3: no silent shared-key fallback per ADR-019 (fail closed in per-contact mode); scrub base64 also on decode failure
-0756cc25 F-11: I2CP HostLookup case 1 resolves blinded (b33) addresses via RequestDestinationWithEncryptedLeaseSet + key ring
-ce517e51 F-1: key ring by blinded ident (SHA256(stA || A)), safe copies, zeroize stack buffers
+b617f921 E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
+d1e27e51 Block 2 (E-1 review round 8, items 1-4): key-ring preload hardening
+b46a625c Block 2 (E-1 key-ring preload): inim.test.keyring=<path> JSON loader (SetKeyRingKey/SetKeyRingSessionKeys, strict base64+length, INIM_TEST_HOOKS only); unit test test-keyring-preload (valid/broken-base64/wrong-length)
+6ba97f06 Round 5 (Reviewer 1): restore upstream RemoveECIESx25519Session + new RevokeECIESx25519Session (tag-map scan only on revoke); thread-safety rule comment (Destination.h) + ADR-008; RemoveKeyRingKey uses Revoke per-key; test hook InsertRemoteLeaseSetForTest + cache-eviction tests; brace indentation in cache-write block; matrix cases 5/7 documented as left to E-1
+211290de Tests: key-ring revocation unit test (SetKeyRingKey round trip + tag eviction on RemoveKeyRingKey, round 4 items 1/6); fix tests/Makefile for header-only Boost.System
+bf709fde Garlic round 4: RemoveECIESx25519Session now drops the terminated sessions session tags from m_ECIESx25519Tags (Terminate() alone only sets a flag; tag sets stayed usable until periodic expire cleanup)
+ae60ba19 I2CP round 4: refuse session creation on i2cp.leaseSetPrivKey (rejected at parse time per ADR-019, not just a log line); fix indentation in F-11 blinded branch (one level too little)
+8c1efed5 F-1 key ring round 4: restore SetKeyRingKey definition (scrub base64 copy incl. decode failure); write m_KeyRingCacheKeys under m_KeyRingMutex (data race fix, locking order documented)
+8fcd955e F-1/F-11 v0.10 (Reviewer 1 round 3, items 1-5): reject i2cp.leaseSetPrivKey (no legacy mode); require per-client auth (DH) on remote LS2; F-11 immediate nullptr reply + session-destination only; RemoveKeyRingKey evicts LeaseSet cache (ident+store hash) and terminates peer sessions
+3bd89630 F-1 v3: no silent shared-key fallback per ADR-019 (fail closed in per-contact mode); scrub base64 also on decode failure
+a2aa4bcd F-11: I2CP HostLookup case 1 resolves blinded (b33) addresses via RequestDestinationWithEncryptedLeaseSet + key ring
+3c30bc51 F-1: key ring by blinded ident (SHA256(stA || A)), safe copies, zeroize stack buffers
 === applied patch ids (635b013a..HEAD) ===
-b3838d8f E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
-75e63ad3 Block 2 (E-1 review round 8, items 1-4): key-ring preload hardening
-8f778074 Block 2 (E-1 key-ring preload): inim.test.keyring=<path> JSON loader (SetKeyRingKey/SetKeyRingSessionKeys, strict base64+length, INIM_TEST_HOOKS only); unit test test-keyring-preload (valid/broken-base64/wrong-length)
-106d1d0a Round 5 (Reviewer 1): restore upstream RemoveECIESx25519Session + new RevokeECIESx25519Session (tag-map scan only on revoke); thread-safety rule comment (Destination.h) + ADR-008; RemoveKeyRingKey uses Revoke per-key; test hook InsertRemoteLeaseSetForTest + cache-eviction tests; brace indentation in cache-write block; matrix cases 5/7 documented as left to E-1
-c5ee4923 Tests: key-ring revocation unit test (SetKeyRingKey round trip + tag eviction on RemoveKeyRingKey, round 4 items 1/6); fix tests/Makefile for header-only Boost.System
-effa1a6e Garlic round 4: RemoveECIESx25519Session now drops the terminated sessions session tags from m_ECIESx25519Tags (Terminate() alone only sets a flag; tag sets stayed usable until periodic expire cleanup)
-1a99a95d I2CP round 4: refuse session creation on i2cp.leaseSetPrivKey (rejected at parse time per ADR-019, not just a log line); fix indentation in F-11 blinded branch (one level too little)
-9c246723 F-1 key ring round 4: restore SetKeyRingKey definition (scrub base64 copy incl. decode failure); write m_KeyRingCacheKeys under m_KeyRingMutex (data race fix, locking order documented)
-145373f9 F-1/F-11 v0.10 (Reviewer 1 round 3, items 1-5): reject i2cp.leaseSetPrivKey (no legacy mode); require per-client auth (DH) on remote LS2; F-11 immediate nullptr reply + session-destination only; RemoveKeyRingKey evicts LeaseSet cache (ident+store hash) and terminates peer sessions
-b7254975 F-1 v3: no silent shared-key fallback per ADR-019 (fail closed in per-contact mode); scrub base64 also on decode failure
-0756cc25 F-11: I2CP HostLookup case 1 resolves blinded (b33) addresses via RequestDestinationWithEncryptedLeaseSet + key ring
-ce517e51 F-1: key ring by blinded ident (SHA256(stA || A)), safe copies, zeroize stack buffers
+b617f921 E-1 patch 0012 (round 12 item 5): test-only key-removal trigger watcher
+d1e27e51 Block 2 (E-1 review round 8, items 1-4): key-ring preload hardening
+b46a625c Block 2 (E-1 key-ring preload): inim.test.keyring=<path> JSON loader (SetKeyRingKey/SetKeyRingSessionKeys, strict base64+length, INIM_TEST_HOOKS only); unit test test-keyring-preload (valid/broken-base64/wrong-length)
+6ba97f06 Round 5 (Reviewer 1): restore upstream RemoveECIESx25519Session + new RevokeECIESx25519Session (tag-map scan only on revoke); thread-safety rule comment (Destination.h) + ADR-008; RemoveKeyRingKey uses Revoke per-key; test hook InsertRemoteLeaseSetForTest + cache-eviction tests; brace indentation in cache-write block; matrix cases 5/7 documented as left to E-1
+211290de Tests: key-ring revocation unit test (SetKeyRingKey round trip + tag eviction on RemoveKeyRingKey, round 4 items 1/6); fix tests/Makefile for header-only Boost.System
+bf709fde Garlic round 4: RemoveECIESx25519Session now drops the terminated sessions session tags from m_ECIESx25519Tags (Terminate() alone only sets a flag; tag sets stayed usable until periodic expire cleanup)
+ae60ba19 I2CP round 4: refuse session creation on i2cp.leaseSetPrivKey (rejected at parse time per ADR-019, not just a log line); fix indentation in F-11 blinded branch (one level too little)
+8c1efed5 F-1 key ring round 4: restore SetKeyRingKey definition (scrub base64 copy incl. decode failure); write m_KeyRingCacheKeys under m_KeyRingMutex (data race fix, locking order documented)
+8fcd955e F-1/F-11 v0.10 (Reviewer 1 round 3, items 1-5): reject i2cp.leaseSetPrivKey (no legacy mode); require per-client auth (DH) on remote LS2; F-11 immediate nullptr reply + session-destination only; RemoveKeyRingKey evicts LeaseSet cache (ident+store hash) and terminates peer sessions
+3bd89630 F-1 v3: no silent shared-key fallback per ADR-019 (fail closed in per-contact mode); scrub base64 also on decode failure
+a2aa4bcd F-11: I2CP HostLookup case 1 resolves blinded (b33) addresses via RequestDestinationWithEncryptedLeaseSet + key ring
+3c30bc51 F-1: key ring by blinded ident (SHA256(stA || A)), safe copies, zeroize stack buffers
 g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++20 -Wno-bidi-chars -fPIC -MMD -MP  -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Base.o libi2pd/Base.cpp
 g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++20 -Wno-bidi-chars -fPIC -MMD -MP  -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Blinding.o libi2pd/Blinding.cpp
 g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++20 -Wno-bidi-chars -fPIC -MMD -MP  -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Config.o libi2pd/Config.cpp
