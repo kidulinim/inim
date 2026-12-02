@@ -246,16 +246,30 @@ fi
 
 # round 10 item 3: env.txt -- full reproducibility record
 {
-  echo "type: local run (CI job e1 = next step)"
-echo "run_id: $RUN_ID"
-echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "case: $CASE (FF_COUNT=$FF_COUNT)"
-echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
+  # round 13 (review item B): run type is set by the caller (ci-e1-cases.sh
+  # exports E1_RUN_TYPE in CI); default is a local run.
+  echo "type: ${E1_RUN_TYPE:-local run}"
+  echo "run_id: $RUN_ID"
+  echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "case: $CASE (FF_COUNT=$FF_COUNT)"
+  echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
   echo "kernel: $(uname -srmo 2>/dev/null || uname -a)"
   echo "g++: $(g++ --version 2>/dev/null | head -1)"
   echo "boost_libs: $(ldd "$HELPER" 2>/dev/null | grep -i boost | head -2)"
   echo "python3: $(python3 --version 2>&1)"
-  echo "i2pd_base_upstream: 635b013a4cd61e0d35c0a189e3d6f42c9c09f2b4"
+  # round 13 (review item B): MEASURED, not a constant. The pinned base is read
+  # from apply-patches.sh (single source of truth) and must be an ancestor of
+  # the tree the binary was built from; the patch count on top of it must
+  # equal the number of patch files. (Until round 12 this line was a
+  # hard-coded, wrong hash: 635b013a4cd6... instead of 635b013a612f....)
+  base_pinned=$(sed -n 's/^BASE_COMMIT="${BASE_COMMIT:-\([0-9a-f]\{40\}\)}"$/\1/p' "$HERE/apply-patches.sh")
+  patches_expected=$(ls "$HERE"/../patches/*.patch 2>/dev/null | wc -l)
+  if [ -n "$base_pinned" ] && git -C "$I2PD_SRC" merge-base --is-ancestor "$base_pinned" HEAD 2>/dev/null; then
+    echo "i2pd_base_upstream: $base_pinned (pinned; verified ancestor of the build tree HEAD)"
+    echo "i2pd_patches_on_base: $(git -C "$I2PD_SRC" rev-list --count "$base_pinned..HEAD") (expected $patches_expected)"
+  else
+    echo "i2pd_base_upstream: UNKNOWN (pinned ${base_pinned:-?} is not an ancestor of $I2PD_SRC HEAD)"
+  fi
   echo "i2pd_tree_head: $(git -C "$I2PD_SRC" log --oneline -1 2>/dev/null || echo '(patched tree, no .git)')"
   echo "inim_repo_head: $(git -C "$HERE/../.." rev-parse HEAD 2>/dev/null || echo '?')"
   echo "inim_tree_status:"

@@ -41,6 +41,13 @@ if ! nm -C "$I2PD" | grep -q 'MaybeStartTestKeyRingRemove'; then
   exit 2
 fi
 
+# Round 13: env.txt of every case records that it is a CI run (not "local").
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  export E1_RUN_TYPE="ci (workflow job e1, run ${GITHUB_RUN_ID:-?}, attempt ${GITHUB_RUN_ATTEMPT:-?})"
+else
+  export E1_RUN_TYPE="local run (ci-e1-cases.sh)"
+fi
+
 overall=0
 for c in $CASES; do
   date -u +"[ci-e1] $c start %Y-%m-%dT%H:%M:%SZ"
@@ -64,6 +71,18 @@ for c in ${CASES}; do
     for f in "$run"/*; do
       [ -f "$f" ] || continue
       cp "$f" "e1/$name/" 2>/dev/null
+    done
+    # Round 13 (review item C): logs of FAILED stand attempts are evidence too
+    # (they are the only record of an intermittent stand failure). Copy the
+    # stand-attemptN-logs/ directories -- router stdout logs only. wdir/
+    # (router keys, netDb, destkeys) is never copied; ci-evidence.sh V8 fails
+    # the record if any key material shows up under e1/ anyway.
+    for d in "$run"/stand-attempt*-logs; do
+      [ -d "$d" ] || continue
+      mkdir -p "e1/$name/$(basename "$d")"
+      for f in "$d"/*.log; do
+        [ -f "$f" ] && cp "$f" "e1/$name/$(basename "$d")/"
+      done
     done
     echo "[ci-e1] evidence copied: e1/$name"
   fi

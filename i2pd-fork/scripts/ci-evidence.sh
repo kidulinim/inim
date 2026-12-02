@@ -14,6 +14,12 @@
 #   V6  round 8 item 2: INIM_TEST_HOOKS build markers both present --
 #       "OK: MaybeLoadTestKeyRing absent in regular build" and
 #       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
+#   V7  e1 evidence isolation: srv_identity in each case*.txt == 'Local
+#       address' of the SAME run dir's srv.log; a missing identifier is FAIL
+#   V8  round 13: e1 completeness + no key material -- exactly one run dir
+#       per expected case, each case*.txt carries its PASS markers and no
+#       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
+#       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/
 # If any check fails the record is written as overall: invalid regardless of
 # what the actions runner reports. Default status is "unconfirmed", not
 # "success". This is called *even on red runs* (if: always()).
@@ -138,7 +144,12 @@ else
         [ -f "$c" ] || continue
         sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
         sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//')
-        if [ -n "$sid_case" ] && [ -n "$sid_log" ] && [ "$sid_case" != "$sid_log" ]; then
+        # round 13: an identifier that cannot be read is FAIL, never a silent
+        # pass (same rule as e1-lib.sh v7_identity_check, round 12 D1).
+        if [ -z "$sid_case" ] || [ -z "$sid_log" ]; then
+          v7=FAIL
+          echo "V7 $c identity not evaluated (case='$sid_case' srv.log='$sid_log') -- FAIL" >&2
+        elif [ "$sid_case" != "$sid_log" ]; then
           v7=FAIL
           echo "V7 $c srv_identity=$sid_case != srv.log Local address=$sid_log -- FAIL" >&2
         fi
@@ -165,12 +176,55 @@ else
       v7=skipped
     fi
   fi
-  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ]; then
+  # V8 (round 13): completeness of the e1 case set + no key material.
+  v8=skipped
+  if [ -d "$E1_DIR" ]; then
+    v8=ok
+    for c in ${E1_CASES:-case1 case1b case2 case3}; do
+      n=0; cdir=""
+      for d in "$E1_DIR/$c"-*/; do
+        [ -d "$d" ] || continue
+        n=$((n + 1)); cdir="$d"
+      done
+      if [ "$n" -ne 1 ]; then
+        v8=FAIL; echo "V8 $c: expected exactly 1 run dir under $E1_DIR, found $n -- FAIL" >&2
+        continue
+      fi
+      f="$cdir$c.txt"
+      if [ ! -f "$f" ]; then
+        v8=FAIL; echo "V8 $c: $f missing -- FAIL" >&2; continue
+      fi
+      if grep -aqE '^ *FAIL|E1_SECRET_SCAN_INVALID' "$f"; then
+        v8=FAIL; echo "V8 $c: FAIL line in $f -- FAIL" >&2
+      fi
+      case "$c" in
+        case1)  need="OK(V7)|PASS: identity MATCH" ;;
+        case1b) need="OK(V7)|PASS: identity MATCH|VERDICT(1b): OK" ;;
+        case2|case3) need="OK(V7)|OK(NC)|HostReply result=1" ;;
+        *)      need="OK(V7)" ;;
+      esac
+      old_ifs=$IFS; IFS='|'
+      for m in $need; do
+        grep -aqF "$m" "$f" || { v8=FAIL; echo "V8 $c: marker '$m' missing in $f -- FAIL" >&2; }
+      done
+      IFS=$old_ifs
+    done
+    bad=$(find "$E1_DIR" \( -name '*.keys' -o -name '*.destkeys' -o -name 'router.info' \
+            -o -name 'keyring*.json' -o -name 'routerInfo-*.dat' \) -print 2>/dev/null | head -5)
+    badd=$(find "$E1_DIR" -type d \( -name data -o -name wdir -o -name netDb -o -name peerProfiles \) -print 2>/dev/null | head -5)
+    if [ -n "$bad$badd" ]; then
+      v8=FAIL; echo "V8 key material / router state under $E1_DIR: $bad $badd -- FAIL" >&2
+    fi
+    [ "$v8" = ok ] && echo "V8 e1 case set complete, markers present, no key material -- ok"
+  elif [ "${E1_EXPECTED:-0}" = "1" ]; then
+    v8=FAIL
+  fi
+  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ] || [ "$v8" = "FAIL" ]; then
     overall="invalid"
-    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7"
+    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7 V8=$v8"
     echo "evidence validation FAILED -- record marked invalid (job status was: $JOB_OVERALL)" >&2
   else
-    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7"
+    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7 V8=$v8"
     echo "evidence validation PASS"
   fi
 fi
@@ -202,63 +256,94 @@ fi
 # receipt of the exact patch contents committed in this repo at $SHA
 ( cd i2pd-fork/patches && sha256sum ./*.patch ) > patches.sha256
 
-# ---------- get/create ci-evidence branch in scratch checkout ----------
+# ---------- publish to the ci-evidence branch ----------
+# Round 13 (review item E): the build job keeps runs/<sha>/{result.txt,
+# build.log,patches.sha256}. Any other job (e1) writes ONLY into
+# runs/<sha>/<job>/<run id>-<attempt>/ -- it never overwrites the build job's
+# record, and two workflow runs on the same commit never mix their case dirs.
+# The push is retried on a concurrent update of the branch (two dispatches).
+RUN_ID="${GITHUB_RUN_ID:-${RUN_URL##*/}}"
+RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
+if [ "$JOB_NAME" = build ]; then
+  DEST="runs/$SHA"
+else
+  DEST="runs/$SHA/$JOB_NAME/${RUN_ID:-local}-$RUN_ATTEMPT"
+fi
+if [ "$JOB_NAME" = build ]; then
+  tests_cell="$S_TESTS"
+else
+  tests_cell="$JOB_NAME:${S_CASES:-not_run}"
+fi
+row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_NAME$evidence_notes | $RUN_URL |"
+
+publish_once() {
+  rm -rf .evidence-workdir
+  git init -q .evidence-workdir
+  cd .evidence-workdir
+  git config user.name "inim-ci"
+  git config user.email "ci@inim.local"
+  if [ -n "${CLONE_URL:-}" ]; then
+    git remote add origin "$CLONE_URL"
+  else
+    git remote add origin "$(git -C .. remote get-url origin)"
+  fi
+  if git fetch -q origin ci-evidence; then
+    git checkout -q -b ci-evidence FETCH_HEAD
+  else
+    git checkout -q --orphan ci-evidence
+    echo "# CI evidence index" > STATUS.md
+  fi
+
+  mkdir -p "$DEST"
+  if [ "$JOB_NAME" = build ]; then
+    cp ../result.txt ../build.log ../patches.sha256 "$DEST/"
+  else
+    cp ../result.txt ../patches.sha256 "$DEST/"
+  fi
+  # E-1 case evidence (V7/V8 layout): the run dirs verified above.
+  if [ -d "../$E1_DIR" ]; then
+    for d in ../"$E1_DIR"/*/; do
+      [ -d "$d" ] || continue
+      cp -r "$d" "$DEST/"
+    done
+  fi
+
+  # STATUS.md: newest first, table of the latest 20 runs, filled by CI.
+  # Existing rows keep any "REVOKED" annotations verbatim (round 7 item 2).
+  if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
+    {
+      echo '# CI evidence index'
+      echo ''
+      echo 'Generated by the `build-i2pd-fork` workflow (Record evidence step). To verify any'
+      echo 'build/test claim for a commit: read `runs/<sha>/` in this branch.'
+      echo ''
+      echo '| commit | date_utc | overall | unit_tests | validation | run |'
+      echo '|---|---|---|---|---|---|'
+    } > STATUS.md
+  fi
+  { sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
+  mv STATUS.md.tmp STATUS.md
+
+  git add -A
+  git commit -q -m "evidence: $SHA $JOB_NAME $overall ($DATE_UTC)"
+  if [ "$PUSH" = 1 ]; then
+    git push -q origin HEAD:ci-evidence
+  fi
+}
+
+pushed=0
+for try in 1 2 3 4; do
+  if ( publish_once ); then pushed=1; break; fi
+  echo "evidence push attempt $try failed (concurrent update?) -- retrying" >&2
+  sleep $((try * 7))
+done
 rm -rf .evidence-workdir
-git init -q .evidence-workdir
-cd .evidence-workdir
-git config user.name "inim-ci"
-git config user.email "ci@inim.local"
-if [ -n "${CLONE_URL:-}" ]; then
-  git remote add origin "$CLONE_URL"
-else
-  git remote add origin "$(git -C .. remote get-url origin)"
+if [ "$pushed" != 1 ]; then
+  echo "evidence for $SHA NOT published after 4 attempts" >&2
+  exit 1
 fi
-if git fetch -q origin ci-evidence; then
-  git checkout -q -b ci-evidence FETCH_HEAD
-else
-  git checkout -q --orphan ci-evidence
-  echo "# CI evidence index" > STATUS.md
-fi
-
-mkdir -p "runs/$SHA"
-cp ../result.txt ../build.log ../patches.sha256 "runs/$SHA/"
-# E-1 case evidence (V7 layout): copy the run dirs verified above into
-# runs/$SHA/e1/ so the ci-evidence branch carries exactly what V7 checked
-# (case*.txt + srv.log owned by the same run). Any file named by the case
-# runs is copied; the run id stays the directory name.
-if [ -d "../$E1_DIR" ]; then
-  mkdir -p "runs/$SHA/e1"
-  for d in ../"$E1_DIR"/*/; do
-    [ -d "$d" ] || continue
-    cp -r "$d" "runs/$SHA/e1/" 2>/dev/null
-  done
-fi
-
-# STATUS.md: newest first, table of the latest 20 runs, filled by CI.
-# Existing rows keep any "REVOKED" annotations verbatim (round 7 item 2): a row
-# is only ever trimmed after 20 entries, never rewritten or reclassified here.
-if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
-  {
-    echo '# CI evidence index'
-    echo ''
-    echo 'Generated by the `build-i2pd-fork` workflow (Record evidence step). To verify any'
-    echo 'build/test claim for a commit: read `runs/<sha>/` in this branch.'
-    echo ''
-    echo '| commit | date_utc | overall | unit_tests | validation | run |'
-    echo '|---|---|---|---|---|---|'
-  } > STATUS.md
-fi
-row="| $SHA | $DATE_UTC | $overall | $S_TESTS | $evidence_notes | $RUN_URL |"
-{ sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
-mv STATUS.md.tmp STATUS.md
-
-git add -A
-git commit -q -m "evidence: $SHA $overall ($DATE_UTC)"
 if [ "$PUSH" = 1 ]; then
-  git push -q origin HEAD:ci-evidence
-  echo "evidence for $SHA pushed to ci-evidence (overall: $overall)"
+  echo "evidence for $SHA ($JOB_NAME) pushed to ci-evidence: $DEST (overall: $overall)"
 else
-  echo "evidence for $SHA recorded locally (PUSH=0, overall: $overall)"
+  echo "evidence for $SHA ($JOB_NAME) recorded locally (PUSH=0): $DEST (overall: $overall)"
 fi
-cd ..
-rm -rf .evidence-workdir

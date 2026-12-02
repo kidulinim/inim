@@ -247,6 +247,8 @@ jobs:
           E1_EXPECTED: '1'
           S_DEPS: ${{ steps.deps.outcome }}
           S_FETCH: ${{ steps.fetch.outcome }}
+          # round 13: patches are applied inside the e1 build step
+          S_PATCHES: ${{ steps.build.outcome }}
           S_BUILD: ${{ steps.build.outcome }}
           S_SELFTEST: ${{ steps.selftest.outcome }}
           S_CASES: ${{ steps.cases.outcome }}
