@@ -11,7 +11,9 @@ below are taken from the actual run logs of the current commit; older claim
 text that disagreed with logs (round 10 items 4.1-4.3) is removed.
 ## Status summary
 
-**case 1 PASS + case 1b PASS + case 2 / case 3 PASS (negative controls), all four re-verified under round 12 code (D1+D2+R1 gates), 2026-12-02 runs. Cases 4-7 pending (after patch 0012 -- R1 closed, ordering honored).**
+**case 1 PASS + case 1b PASS + case 2 / case 3 PASS (negative controls), re-verified under round 12 code (local, 2026-12-02) and in CI job `e1` on `bda9d6b` (two workflow runs, 8/8 case runs PASS). Cases 4-7 pending.**
+
+**R1 status (round 13):** mode 1 (`nodes_ok=0/4`, gate read a pre-reseed log line) -- closed in round 12. Mode 2 (`type-5 1/2` for the whole window) -- root cause found in round 13 (see "R1 mode 2" below), fixed in `e1-stand.sh`; closed only after CI job `e1` runs on the fixed commit without a failed stand attempt.
 
 ## Round 12 e2e re-run (fresh set, NOT layered over `d4aefc6`)
 
@@ -153,3 +155,87 @@ MAX `routers loaded` for reused WDIR); CFF (`Can't find floodfill`) became a
 hard fail only when corroborated by >1 router; type-5 gate observes one forced
 re-publish after 60s stall. All three failure paths stop routers + sleep 3
 before returning (orphaned routers were holding ports 20111-20114).
+
+## R1 mode 2 (round 13): "type-5 1/2" -- root cause and fix
+
+**Symptom.** srv's encrypted LeaseSet (store type 5) reaches only one of the
+two floodfills and stays so for the whole gate window (90 s in round 11, 240 s
+in round 12). Observed in `case2-20261201T003919Z/stand-attempt2`,
+`case2-20261201T004847Z/stand-attempt2`, the round-12 local e2e `case1b`
+attempt 1 and CI `case1b-20261202T192543Z` attempt 1.
+
+**Root cause (from the logs, confirmed in the i2pd source).** One floodfill is
+*blind* to the other: it never publishes its RouterInfo to it and logs
+`Router: Can't find floodfill to publish our RouterInfo` every ~2 s from its
+very first publish attempt. In every failing attempt the floodfill that
+received srv's LeaseSet was the blind one (ff2: 114 such lines, 0 publishes to
+ff1; ff1: 0 type-5 stores). The other failures are the same mechanism with
+srv's LeaseSet landing on the non-blind floodfill (then it floods to the blind
+one and the stand passes): 7 of 19 starts in the round-12/CI logs had a blind
+floodfill; type-5 failed exactly when srv published to it.
+
+How a floodfill becomes blind, in i2pd 2.61.0:
+1. Both floodfills were launched together and knew each other from
+   `reseed.zip`. Within ~2 s both dial each other: crossed NTCP2 sessions
+   (`Session with <ff> already exists. Replaced`, `Couldn't send
+   SessionConfirmed message: Broken pipe`) or a dial to a floodfill that is
+   not listening yet (`Connect error Connection refused`).
+2. The losing outgoing attempt ends in `Transports: No compatible addresses
+   available` -> `NetDb::SetUnreachable (ident, true)` (Transports.cpp) ->
+   `RouterProfile::Unreachable` for `PEER_PROFILE_UNREACHABLE_INTERVAL = 480 s`
+   (Profiling.h).
+3. `NetDb::GetClosestFloodfill` skips routers whose profile is unreachable.
+   That filter is used both for the RouterInfo publish and for
+   `NetDb::Flood`, so the blind floodfill floods srv's LeaseSet to nobody.
+4. A second path to the same state: the stand directory was reused between
+   attempts, and peer profiles (with `lastunreachable`) are persisted on
+   disk. The round-9 cleanup `rm -f .../data/peerProfiles` never worked --
+   `peerProfiles` is a directory.
+
+Why the round-12 "srv re-publish after 60 s" could not help: srv re-publishes
+to the same closest floodfill (the LeaseSet store key does not change), which
+is still blind for the rest of the 480 s.
+
+**Fix (round 13, `e1-stand.sh`).**
+- Every stand start begins from an empty directory (no netDb, no profiles,
+  new router identities); `persist.profiles = false` for all routers.
+- Floodfills start one after another: ff1 boots from `reseed-ff1.zip`
+  (its own RouterInfo only), so it does not know ff2 and never dials it;
+  ff2 is launched once ff1 is listening and dials ff1; ff1 learns ff2 from
+  that incoming session. A crossed session or a dial to a non-listening
+  floodfill is no longer possible.
+- New fail-fast gate (`ff_pair_gate`, ≤60 s): each floodfill must log
+  `Publishing our RouterInfo to <other floodfill>` -- printed only after
+  `GetClosestFloodfill` selected the other floodfill, i.e. the same filter
+  the LeaseSet flood uses (`ff_sees_other` in `e1-lib.sh`, selftest
+  T25-T28).
+- `Can't find floodfill` after T0+60 s on a floodfill is a hard fail again
+  (it means a blind floodfill); on srv/cli it is a warning
+  (`cff_count_after`, selftest T29-T30).
+- The srv restart ("re-publish") is removed; the type-5 window is back to
+  90 s.
+
+**Local verification (reviewer, round 13; hook binary built from the pinned
+base + the 12 patches of this commit).**
+- Reused-directory path, deterministic: the round-12 `e1-stand.sh`
+  (`bda9d6b`) started 4 times in the same directory -- start 1 clean,
+  starts 2-4: ff2 blind every time (26 `Can't find floodfill` lines, 0
+  publishes to ff1, ff2 does not even dial ff1); ff2's
+  `peerProfiles/.../profile-<ff1>.txt` holds `lastunreachabletime`. The
+  round-13 script in the same sequence: 3/3 clean.
+- Start-order A/B, 12 pairs, same binary, fresh directory and
+  `persist.profiles = false` in both arms: old order (both floodfills
+  together) -- ff1 dialed ff2 in 10/12, crossed ff sessions 3/12, blind
+  floodfill 1/12; round-13 order -- 0/12, 0/12, 0/12. 1/12 vs 0/12 alone is
+  not statistically strong; the point is that the precondition (ff1 dialing
+  ff2) no longer occurs at all.
+- End-to-end through `ci-e1-cases.sh` (clean clone of this commit): cases 1,
+  1b, 2, 3 RC=0, `stand_attempts: 1` in all four, `ff1->ff2=1 ff2->ff1=1`
+  after 10 s, no `Can't find floodfill` on either floodfill, `ci-evidence.sh`
+  (PUSH=0) V1-V8 ok.
+- Raw material: reviewer round-13 package (to be stored in the `ci-evidence`
+  branch under `reviewer/round-13/`, not in `main`).
+
+R1 mode 2 is closed only when CI job `e1` on this commit shows all four cases
+with `stand_attempts: 1`.
+
