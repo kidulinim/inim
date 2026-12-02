@@ -1,0 +1,173 @@
+From ca93d325e09ae625c8f765d7f958c5ce257c9f5f Mon Sep 17 00:00:00 2001
+From: INIM Fork <inim-dev@local>
+Date: Wed, 2 Dec 2026 13:20:22 +0000
+Subject: [PATCH] E-1 patch 0012 (round 12 item 5): test-only key-removal
+ trigger watcher
+
+Design note e1-test-hook-0012-design.md, approved option 2 (trigger file).
+
+MaybeStartTestKeyRingRemove (INIM_TEST_HOOKS only, same macro as patch 0011):
+a 1s deadline_timer polls the path from inim.test.keyremove=<path> on the
+destination's OWN io_service thread (no std::thread). On trigger file
+presence, contents (32B blinded ident, I2P base64) are read whole via
+GetKeyRingKey for result=<removed|not found>, then ONLY RemoveKeyRingKey
+(ident) is called (cache eviction + ratchet-session termination already
+live there, patch 0004/0009). The file is unlinked AFTER handling (busy
+tmp+mv write, waiter never races -- single poll 'at_event'). Exactly one
+log line per trigger: 'INIM test hook: key removal triggered for <first 8
+ident chars>, result=<removed|not found>' -- the secret itself is never
+logged (design condition 7).
+---
+ libi2pd/Config.cpp             |  1 +
+ libi2pd/TestKeyRingPreload.cpp | 74 ++++++++++++++++++++++++++++++++++
+ libi2pd/TestKeyRingPreload.h   | 14 +++++++
+ libi2pd_client/I2CP.cpp        |  4 ++
+ 4 files changed, 93 insertions(+)
+
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index 78cd07d..9090eb6 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -229,6 +229,7 @@ namespace config {
+ 		options_description inimtest("INIM test-only options");
+ 		inimtest.add_options()
+ 			("inim.test.keyring", value<std::string>()->default_value(""),     "TEST ONLY: path to a key-ring preload file applied at destination start (E-1)")
++			("inim.test.keyremove", value<std::string>()->default_value(""),  "TEST ONLY (patch 0012): trigger-file path polled by the test-only key-removal watcher (E-1 cases 4/5)")
+ 		;
+ #endif
+ 
+diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
+index 1b85e15..07a557a 100644
+--- a/libi2pd/TestKeyRingPreload.cpp
++++ b/libi2pd/TestKeyRingPreload.cpp
+@@ -4,6 +4,9 @@
+ #include "Log.h"
+ #include <boost/property_tree/ptree.hpp>
+ #include <boost/property_tree/json_parser.hpp>
++#include <boost/asio/deadline_timer.hpp>
++#include <algorithm>
++#include <cstdio>
+ #include <sstream>
+ #include <fstream>
+ #include <iostream>
+@@ -102,6 +105,77 @@ namespace client
+ 				" entry(ies) registered, ", rejected, " rejected");
+ 		});
+ 	}
++
++	// ---- patch 0012: trigger-file watcher (E-1 cases 4/5) ----
++	void MaybeStartTestKeyRingRemove (std::shared_ptr<LeaseSetDestination> dest)
++	{
++		std::string path;
++		i2p::config::GetOption ("inim.test.keyremove", path);
++		if (path.empty ())
++		{
++			// One line even when disabled (same rule as the preload hook):
++			// an E-1 log must show the watcher hook ran.
++			LogPrint (eLogDebug, "TestKeyRingRemove: inim.test.keyremove not set, no watcher");
++			return;
++		}
++		// Design condition 3: deadline_timer on the destination's own
++		// io_service (same thread as RemoveKeyRingKey) -- no std::thread.
++		struct Watcher
++		{
++			std::shared_ptr<LeaseSetDestination> dest;
++			std::shared_ptr<boost::asio::deadline_timer> timer;
++			std::string path;
++		};
++		auto w = std::make_shared<Watcher> ();
++		w->dest = dest;
++		w->timer = std::make_shared<boost::asio::deadline_timer> (dest->GetService ());
++		w->path = path;
++		LogPrint (eLogDebug, "TestKeyRingRemove: watching ", path, " (poll every 1s)");
++		// recursive poll body: chained through shared_ptr<std::function> so the
++		// closure owns its own re-arm and outlives this function safely.
++		auto poll = std::make_shared<std::function<void ()> > ();
++		*poll = [w, poll] ()
++			{
++				std::ifstream f (w->path, std::ios::binary);
++				if (f)
++				{
++					std::stringstream ss;
++					ss << f.rdbuf ();
++					std::string b64 = ss.str ();
++					while (!b64.empty () && (b64.back () == '\n' || b64.back () == '\r'
++						|| b64.back () == ' ' || b64.back () == '\t'))
++						b64.pop_back ();
++					f.close ();
++					i2p::data::Tag<32> blinded;
++					if (blinded.FromBase64 (b64) == 32)
++					{
++						i2p::data::Tag<32> dummy;
++						// Design condition 2: ONLY RemoveKeyRingKey -- cache
++						// eviction + ratchet-session termination already live
++						// there (patch 0004/0009).
++						bool was = w->dest->GetKeyRingKey (blinded, dummy);
++						w->dest->RemoveKeyRingKey (blinded);
++						// Design condition 4: unlink AFTER handling; one file
++						// = one trigger, repeated reads impossible.
++						std::remove (w->path.c_str ());
++						// Design condition 7: ONE line per trigger; only the
++						// first 8 chars of the ident, never the secret itself.
++						LogPrint (eLogInfo, "INIM test hook: key removal triggered for ",
++							b64.substr (0, 8), ", result=", was ? "removed" : "not found");
++					}
++					else
++					{
++						std::remove (w->path.c_str ());
++						LogPrint (eLogWarning, "INIM test hook: key removal trigger file",
++							" has no valid 32-byte base64 blinded ident -- ignored, file removed");
++					}
++				}
++				w->timer->expires_from_now (boost::posix_time::seconds (1));
++				w->timer->async_wait ([poll] (const boost::system::error_code& ec)
++					{ if (!ec) (*poll) (); });
++			};
++		(*poll) ();
++	}
+ #endif
+ 
+ }
+diff --git a/libi2pd/TestKeyRingPreload.h b/libi2pd/TestKeyRingPreload.h
+index 5e9169c..11fc065 100644
+--- a/libi2pd/TestKeyRingPreload.h
++++ b/libi2pd/TestKeyRingPreload.h
+@@ -53,6 +53,20 @@ namespace client
+ 	// Startup hook: read the `inim.test.keyring=<path>` option, if present, and
+ 	// post ApplyTestKeyRingPreload into the destination's thread.
+ 	void MaybeLoadTestKeyRing (std::shared_ptr<LeaseSetDestination> dest);
++
++	// Patch 0012 (E-1 cases 4/5, design note e1-test-hook-0012-design.md,
++	// approved option 2 -- trigger file). A 1s-deadline_timer watcher on the
++	// destination's OWN io_service (no separate std::thread): when the config
++	// key `inim.test.keyremove=<path>` is set and the file appears, the hook
++	// reads it whole (contents: 32-byte blinded ident, base64), calls ONLY
++	// RemoveKeyRingKey(ident) (cache eviction + ratchet-session termination
++	// already live there, patch 0004/0009), unlinks the file after handling
++	// (one file = one trigger), and logs ONE line with the first 8 chars of
++	// the ident and result=<removed|not found>. Never logs the secret itself.
++	// Implemented here (not a separate TU) so the symbol is linked wherever
++	// MaybeLoadTestKeyRing is; the symbol is nm-asserted absent in regular
++	// builds by ci-evidence.sh V6 (design condition 6).
++	void MaybeStartTestKeyRingRemove (std::shared_ptr<LeaseSetDestination> dest);
+ #endif
+ 
+ }
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 6f5fd0a..7da7904 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -44,6 +44,10 @@ namespace client
+ 		// this; the loader posts per-destination work keyed by blinded ident,
+ 		// so concurrent loads merge safely in each destination's own thread.
+ 		MaybeLoadTestKeyRing (GetSharedFromThis ());
++		// Round 12 item 5, patch 0012 (design note e1-test-hook-0012-design.md,
++		// approved option 2): test-only trigger-file watcher for live key
++		// removal (E-1 cases 4/5). No-op in regular builds (symbol absent).
++		MaybeStartTestKeyRingRemove (GetSharedFromThis ());
+ #endif
+ 	}
+ 	void I2CPDestination::Stop ()
+-- 
+2.43.0
+

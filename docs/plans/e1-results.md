@@ -5,10 +5,23 @@ run; runs are local (run type marker in `env.txt`; CI job `e1` is the planned
 next step per round 10 item 6). All claim texts below are taken from the actual
 run logs of the current commit; older claim text that disagreed with logs
 (round 10 items 4.1-4.3) is removed.
-
 ## Status summary
 
-**case 1 provisional: identity match confirmed + negative controls 2/3 done; case 1b «приём подтверждён на srv» (three-condition check); cases 4-7 pending.**
+**case 1 PASS + case 1b PASS + case 2 / case 3 PASS (negative controls), all four re-verified under round 12 code (D1+D2+R1 gates), 2026-12-02 runs. Cases 4-7 pending (after patch 0012 -- R1 closed, ordering honored).**
+
+## Round 12 e2e re-run (fresh set, NOT layered over `d4aefc6`)
+
+Commits: `f285856` (D1+D2), `d47d26d` + follow-up (R1 gate fix + type-5 re-publish). Runs `case1/1b/2/3-20261202T*Z`, local. Round-12 acceptance per case: `type5-ff1.txt` and `type5-ff2.txt` non-empty, `OK(V7)` in `case*.txt`, `stand_attempts.txt` written, secret scan clean. Observed:
+
+| case | rc | type5-ff1 / ff2 (bytes) | V7 | stand_attempts | secret |
+|---|---|---|---|---|---|
+| 1  | 0 | 262 / 393 | OK(V7) | 1 | OK |
+| 1b | 0 | 393 / 393 | OK(V7) | 3 | OK |
+| 2  | 0 | 262 / 262 | OK(V7) | 1 | OK |
+| 3  | 0 | 262 / 393 | OK(V7) | 3 | OK |
+
+`type5-ffN.txt` was EMPTY under round-11 code (D1: `rm -rf $LOGDIR/wdir` ran before a duplicated, post-stop type5 re-extraction which re-read deleted files). Now extracted once, before `stop`, non-empty as required. `OK(V7)` is enforced by `v7_identity_check` (e1-lib.sh), which reports `V7: not evaluated` and sets `PROBE_RC=1` on an empty identifier instead of silently skipping (D1.2).
+
 
 ## case 1 (identity match, two topologies)
 
