@@ -523,6 +523,216 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
     return 0
 
+def run_case6(host, port, b33name, helper, keysfile, srvkeys,
+              cli_log_path, srv_ident_b64, wait_secs=90):
+    """case6 (round 18; procedure supersedes round 11 -- srv is NOT restarted).
+    resolve1 -> send1 (delivered) -> ACTIVE wait for the LAS expiry marker in
+    cli.log (`Destination: Remote LeaseSet <ident b64> expired`) -> send2 (21
+    expected) -> send3 (21 again -- router must NOT self-heal) -> resolve2
+    (HostLookup b33 re-networked) -> send4 (delivered again). Active socket
+    pump throughout (answer_rvl), no blind sleeps. The expiry marker is a
+    REQUIRED positive proof: without it FAIL even if the rest 'passes'."""
+    import re as _re
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    print(f"E-1 case6: host={host} port={port} b33={b33name}")
+    print(f"srv_identity={srv_ident_b32}")
+    session = socket.create_connection((host, port), timeout=5)
+    session.sendall(bytes([PROTO_BYTE]))
+    session.sendall(frame(T_GET_DATE, b""))
+    mtype, payload = read_frame(session)
+    print(f"  <- SetDate type={mtype}")
+    opts = "i2cp.dontPublishLeaseSet=true"
+    session.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
+    dh_priv_hex = os.urandom(32).hex()
+    session_id = None
+
+    def answer_rvl(rvl_payload):
+        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
+        leases = rvl_payload[3:3 + 44 * n]
+        ls2 = build_ls2_payload(helper, keysfile, dh_priv_hex, leases.hex())
+        session.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", session_id or 0) + ls2))
+        return n
+
+    ls2_sent = False
+    deadline_setup = time.time() + 60
+    while time.time() < deadline_setup and (not ls2_sent):
+        r, _, _ = select.select([session], [], [], 1.0)
+        if not r:
+            continue
+        try:
+            mtype, payload = read_frame(session, timeout=2)
+        except (socket.timeout, OSError):
+            continue
+        if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+            session_id = struct.unpack(">H", payload[:2])[0]
+            status = payload[2]
+            print(f"  <- SessionStatus status={status} sessionID={session_id}")
+            if status != SESSION_CREATED:
+                print("  FAIL: session not created")
+                return 1
+        elif mtype == T_REQUEST_VARIABLE_LEASESET:
+            n = answer_rvl(payload)
+            ls2_sent = True
+            print(f"  -> CreateLeaseSet2 (type 41, {n} leases) in reply to RequestVariableLeaseSet")
+    if not ls2_sent:
+        print("  FAIL: no CreateSession/LS2 exchange in budget")
+        return 1
+
+    def host_lookup_once(req_id):
+        name_bytes = b33name.encode()
+        hl = bytearray()
+        hl += struct.pack(">H", 0xFFFF)
+        hl += struct.pack(">I", req_id)
+        hl += struct.pack(">I", 8000)
+        hl.append(1)
+        hl.append(len(name_bytes))
+        hl += name_bytes
+        session.sendall(frame(T_HOST_LOOKUP, bytes(hl)))
+
+    def wait_host_reply(budget=20):
+        end = time.time() + budget
+        while time.time() < end:
+            try:
+                r, _, _ = select.select([session], [], [], 1.0)
+                if not r:
+                    continue
+                mtype, payload = read_frame(session, timeout=2)
+            except (socket.timeout, OSError):
+                continue
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                answer_rvl(payload)
+                continue
+            if mtype == T_HOST_REPLY and payload:
+                result_code = payload[6] if len(payload) >= 7 else -1
+                ident = payload[7:] if len(payload) > 7 else b""
+                reply_time = time.strftime("%H:%M:%S", time.localtime())
+                return result_code, ident, reply_time
+        return -1, b"", ""
+
+    def resolve(tag):
+        req_id = (int(time.time()) + 7) & 0xFFFFFFFF
+        host_lookup_once(req_id)
+        print(f"  -> HostLookup {tag} (reqId={req_id})")
+        rc, ident, t_reply = wait_host_reply()
+        print(f"  <- HostReply result={rc} ident_len={len(ident)} ({tag})")
+        return rc, ident, t_reply
+
+    def send_raw(ident, tag):
+        gz = bytearray(gzip.compress(b"E1-CASE6", mtime=0))
+        gz[4:8] = b"\0\0\0\0"
+        gz[9] = 18
+        body = (struct.pack(">H", session_id) + ident
+                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7))
+        session.sendall(frame(T_SEND_MESSAGE, body))
+        t_send = time.strftime("%H:%M:%S", time.localtime())
+        print(f"  -> SendMessage raw_len={len(gz)} ({tag})")
+        statuses = []
+        end = time.time() + 60
+        while time.time() < end:
+            try:
+                r, _, _ = select.select([session], [], [], 1.5)
+                if not r:
+                    continue
+                mtype, payload = read_frame(session, timeout=2)
+            except (socket.timeout, OSError):
+                continue
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                answer_rvl(payload)
+                continue
+            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
+                statuses.append(payload[6])
+                print(f"  <- MessageStatus status={payload[6]} ({tag})")
+        return t_send, statuses
+
+    # ---- step 1: resolve1 + send1 (before any expiry) ----
+    rc1, ident1, t_r1 = resolve("resolve1")
+    print(f"resolve1_time_local={t_r1}")
+    if rc1 != HOST_REPLY_OK or not ident1:
+        print("  FAIL: resolve1 did not return an identity")
+        return 1
+    t_send1, st1 = send_raw(ident1, "send1")
+    print(f"send1_time_local={t_send1} statuses={st1}")
+
+    # ---- step 2: ACTIVE wait for the LAS expiry marker in cli.log ----
+    # The marker is `Destination: Remote LeaseSet <ident b64> expired`
+    # (Destination.cpp cleanup sweep). It is the REQUIRED positive proof the
+    # condition was created (round 18 item 3). The wait pumps the socket the
+    # whole time (answer_rvl keeps the session LS fresh).
+    import re as _re
+    expiry_re = _re.compile(r"Destination: Remote LeaseSet "
+                            + _re.escape(srv_ident_b64) + r" expired")
+    ls_expired_time = ""
+    fpos = 0
+    dot_print = 0
+    deadline = time.time() + 16 * 60
+    while time.time() < deadline and not ls_expired_time:
+        try:
+            r, _, _ = select.select([session], [], [], 5.0)
+            if r:
+                mtype, payload = read_frame(session, timeout=1)
+                if mtype == T_REQUEST_VARIABLE_LEASESET:
+                    answer_rvl(payload)
+        except (socket.timeout, OSError):
+            pass
+        try:
+            with open(cli_log_path, errors="replace") as lf:
+                lf.seek(fpos)
+                for line in lf:
+                    m = expiry_re.search(line)
+                    if m:
+                        ts = line.split("@", 1)[0].strip()
+                        ls_expired_time = ts
+                        print(f"  [expiry] LAS {srv_ident_b64[:8]}.. expired at {ts}")
+                        break
+                fpos = lf.tell()
+        except OSError:
+            pass
+        if not ls_expired_time:
+            now = time.time()
+            if now - dot_print > 60:
+                elapsed = int(now - deadline + 16 * 60)
+                print(f"  [wait] expiry marker not yet, elapsed={elapsed}s", flush=True)
+                dot_print = now
+    if ls_expired_time:
+        print(f"ls_expired_time_local={ls_expired_time}")
+
+    failures = []
+    if not ls_expired_time:
+        failures.append("no LAS expiry marker within 16 min -- test condition never created")
+
+    # ---- step 3: send2, no re-resolve. Expect 21 (NoLeaseSet) ----
+    t_send2, st2 = send_raw(ident1, "send2")
+    print(f"send2_time_local={t_send2} statuses={st2}")
+    if 21 not in st2:
+        if 4 in st2:
+            failures.append("send2 got MessageStatus 4 -- cache did NOT expire, "
+                            "test condition not created (result not re-interpreted)")
+        else:
+            failures.append(f"send2 statuses={st2}, expected 21 (NoLeaseSet)")
+
+    # ---- step 4: send3, again 21 -- router must not self-heal ----
+    t_send3, st3 = send_raw(ident1, "send3")
+    print(f"send3_time_local={t_send3} statuses={st3}")
+    if 21 not in st3:
+        failures.append(f"send3 statuses={st3}, expected 21 (router self-healed or odd)")
+
+    # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
+    rc2, ident2, t_r2 = resolve("resolve2")
+    print(f"resolve2_time_local={t_r2}")
+    if rc2 != HOST_REPLY_OK or not ident2:
+        failures.append(f"resolve2 result={rc2}, expected 0 (b33 lookup must restore the LS)")
+
+    # ---- step 6: send4, delivery restored (srv receipt checked in e1-run.sh) ----
+    t_send4, st4 = send_raw(ident1, "send4")
+    print(f"send4_time_local={t_send4} statuses={st4}")
+    if failures:
+        for f in failures:
+            print(f"  FAIL: {f}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeout=10):
     """Write the key-removal trigger file the patch-0012 watcher polls for
     (tmp + os.rename in the same dir -- the watcher unlinks after handling, a
@@ -578,6 +788,13 @@ if __name__ == "__main__":
                         p4["trigger_path"], p4["cli_log_path"],
                         p4["srv_b33"], p4["blinded_for_trigger"],
                         with_trigger, with_send)
+    elif mode == "case6":
+        # round 18 item 3: expired LeaseSet -> re-resolve via HostLookup (b33).
+        # Positional args: host port b33name helper keysfile srvkeys
+        #   <cli_log_path> <srv_ident_b64>
+        rc = run_case6(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                       sys.argv[5], sys.argv[6], sys.argv[7],
+                       sys.argv[8], sys.argv[9])
     elif mode.startswith("case2") or mode.startswith("case3") or mode == "fail":
         # fail = expect fail-closed (case7 sends PROBE_MODE=fail directly)
         rc = run_case1(sys.argv[2], int(sys.argv[3]), sys.argv[4],

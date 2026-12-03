@@ -214,10 +214,15 @@ esac
 # positional #8: wait budget for case1* modes, scenario params file for
 # case4/5 modes (e1-probe.py parses its own format per mode)
 PROBE_LAST=60
+PROBE_EXTRA=""
 case "$CASE" in
   case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
+  case6)
+    PROBE_LAST="$WDIR/cli.stdout"
+    PROBE_EXTRA=$(grep -a 'srv: ' "$WDIR/mapping.txt" 2>/dev/null | head -1 \
+      | sed -n 's/.*ident_b64_full=\([^ ]*\).*/\1/p');;
 esac
-python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
+python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" $PROBE_EXTRA \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -411,7 +416,7 @@ if [ "$CASE" = "case7" ]; then
   else
     c7_fail "gate: srv did not publish the encrypted LS (no 'type-5=2/2' in stand.txt)"
   fi
-  if grep -aq 'New remote encrypted LeaseSet2 failed: no per-client auth' "$WDIR/cli.stdout" 2>/dev/null; then
+  if no_per_client_auth_log "$WDIR/cli.stdout"; then
     c7_ok "rejection with 'no per-client auth' suffix (patch 0004 path taken)"
   else
     if grep -aq 'New remote encrypted LeaseSet2 failed' "$WDIR/cli.stdout" 2>/dev/null; then
@@ -428,6 +433,49 @@ if [ "$CASE" = "case7" ]; then
     c7_fail "authCookie calculation attempted -- the LS must be rejected on format first"
   grep -aq 'no key ring entry\|Can.t calculate authCookie' "$WDIR/cli.stdout" 2>/dev/null || \
     c7_ok "no 'no key ring entry' and no 'Can't calculate authCookie' (rejection reason is LS format)"
+fi
+
+# round 18 item 3: case6 log criteria (frozen matrix, round 18 section).
+# Positive/negative ordering per the process rule: the expiry line is the
+# POSITIVE proof the test condition was created; only then are the negative
+# checks (send2/send3 giving status 21 = NoLeaseSet) evidence of correct
+# behaviour. A status of 4 (success) on send2 means the cache did not expire
+# -- FAIL with that explanation, no reinterpretation.
+if [ "$CASE" = "case6" ]; then
+  {
+    echo ""
+    echo "---- case 6 log criteria (round 18 item 3) ----"
+  } >> "$LOGDIR/$CASE.txt"
+  c6_fail() { echo "  FAIL(case6): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+  c6_ok()   { echo "  OK(case6): $1" >> "$LOGDIR/$CASE.txt"; }
+  SRV_IDENT_B64=$(grep -a 'srv:' "$WDIR/mapping.txt" 2>/dev/null | head -1 | sed -n 's/.*ident_b64_full=\([^ ]*\).*/\1/p')
+  echo "  srv_ident_b64=$SRV_IDENT_B64" >> "$LOGDIR/$CASE.txt"
+  if ls_expired_logged "$WDIR/cli.stdout" "$SRV_IDENT_B64"; then
+    c6_ok "LAS expiry marker in cli.log -- test condition created"
+  else
+    c6_fail "no 'Remote LeaseSet $SRV_IDENT_B64 expired' line -- the cache never expired, test condition was NOT created"
+  fi
+  SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  SEND3_TS=$(grep -aoE 'send3_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  SEND4_TS=$(grep -aoE 'send4_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  RESOLVE2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  echo "  send2=$SEND2_TS send3=$SEND3_TS resolve2=$RESOLVE2_TS send4=$SEND4_TS" >> "$LOGDIR/$CASE.txt"
+  st=$(msg_status_count "$LOGDIR/$CASE.txt" 21)
+  if [ "$st" -ge 2 ]; then
+    c6_ok "send2+send3: both gave MessageStatus 21 (NoLeaseSet) -- router does not self-heal"
+  else
+    if grep -aq 'MessageStatus status=4' "$LOGDIR/$CASE.txt" 2>/dev/null; then
+      c6_fail "DECODE send2 got MessageStatus 4 -- the cache did not expire, the test condition was NOT created. Result is not re-interpreted."
+    else
+      c6_fail "send2/send3: fewer than 2x MessageStatus 21 (found $st)"
+    fi
+  fi
+  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
+  echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
+  [ "$n" -eq 0 ] || c6_fail "srv received message in [send2 .. send2+5min] -- must NOT be delivered after expiry"
+  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND4_TS" 15)
+  echo "  rx_in_window[send4..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+  [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send4 .. +15s] -- delivery must be restored after resolve2"
 fi
 
 # round 9 item 8: identity mapping + type-5 replication evidence

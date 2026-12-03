@@ -266,6 +266,29 @@ srv_no_temp_keys_type4() {
 no_key_hook_line() {
   ! grep -aq 'INIM test hook: key removal triggered' "$1" 2>/dev/null
 }
+# ---- round 18, cases 6/7 criteria (all pure, selftested incl. mutations) ----
+# no_per_client_auth_log <cli.log>: rc 0 iff the exact patch-0004 rejection
+# line is present -- 'New remote encrypted LeaseSet2 failed: no per-client
+# auth'. Positive marker proving the HasClientAuth gate ran (case 7 item 2);
+# only with it are the negative checks of case 7 items admissible.
+no_per_client_auth_log() {
+  grep -aq 'New remote encrypted LeaseSet2 failed: no per-client auth' "$1" 2>/dev/null
+}
+# ls_expired_logged <cli.log> <ident_b64>: rc 0 iff the LAS-expiry marker
+# 'Destination: Remote LeaseSet <ident b64> expired' is present (case 6 item
+# 2). REQUIRED positive proof the test condition was created -- absent line
+# means FAIL even if the scenario around it "passes", per the process rule
+# (round 18 item 4: negative checks never stand alone).
+ls_expired_logged() {
+  [ -n "$2" ] || return 1
+  grep -aq "Destination: Remote LeaseSet $2 expired" "$1" 2>/dev/null
+}
+# msg_status_count <case.txt> <status>: number of '<- MessageStatus status=<n>'
+# lines seen by the probe in that run (case 6 uses 21=NoLeaseSet twice: send2
+# and send3; 4 on send2 means the cache did not expire -- FAIL, not "ok").
+msg_status_count() {
+  grep -ac "MessageStatus status=$2" "$1" 2>/dev/null || true
+}
 
 # seeded_ls_key_used <file srv used> <seed file>: rc 0 if srv's
 # destinations/<ident b32>.4.dat exists and is byte-identical to the seed.

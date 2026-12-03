@@ -262,6 +262,26 @@ seeded_ls_key_used "$TMP/used_other.dat" "$TMP/seed.dat"; t "T49 srv generated i
 seeded_ls_key_used "$TMP/missing.dat" "$TMP/seed.dat"; t "T50 srv key file missing -> rc=1 (never a silent pass)" 1 $?
 seeded_ls_key_used "$TMP/empty.dat" "$TMP/empty.dat"; t "T51 both empty -> rc=1" 1 $?
 
+echo "[selftest] === round 18 cases 6/7 criteria fns ==="
+D="$TMP/c7pos.log"
+printf '12:00:01@1 error - Destination: New remote encrypted LeaseSet2 failed: no per-client auth (spec v0.10: required)\n' > "$D"
+no_per_client_auth_log "$D"; t "T52 case7: exact 'no per-client auth' rejection line -> rc=0" 0 $?
+D="$TMP/c7generic.log"
+printf '12:00:01@1 error - Destination: New remote encrypted LeaseSet2 failed\n' > "$D"
+no_per_client_auth_log "$D"; t "T53 MUTATION generic 'failed' without suffix -> rc!=0 (FAIL, rejected for another reason)" 1 $?
+D="$TMP/c6exp.log"
+printf '12:11:02@1/debug - Destination: Remote LeaseSet aOtH99-U5XUeUjuYlL0PTicMCWOj0MKLHDRh9Oy1jHw= expired\n' > "$D"
+ls_expired_logged "$D" "aOtH99-U5XUeUjuYlL0PTicMCWOj0MKLHDRh9Oy1jHw="; t "T54 case6: expiry marker for the right ident -> rc=0" 0 $?
+ls_expired_logged "$D" "GIU18nIE~S70~indavcAq2raXx9I0h~FLzaOug79qGk="; t "T55 MUTATION: expiry of another ident -> rc!=0 (per-ident check)" 1 $?
+ls_expired_logged "$D" ""; t "T56 empty ident never passes -> rc!=0 (silence is not a pass)" 1 $?
+D="$TMP/c6noexp.log"
+printf '12:11:02@1/debug - Destination: something else\n' > "$D"
+ls_expired_logged "$D" "aOtH99-U5XUeUjuYlL0PTicMCWOj0MKLHDRh9Oy1jHw="; t "T57 MUTATION: no expiry marker at all -> rc!=0 (condition never created)" 1 $?
+D="$TMP/c6st.log"
+printf '<- MessageStatus status=1 (send1)\n<- MessageStatus status=4 (send1)\n<- MessageStatus status=21 (send2)\n<- MessageStatus status=21 (send3)\n<- MessageStatus status=1 (send4)\n' > "$D"
+n=$(msg_status_count "$D" 21); [ "$n" = 2 ]; t "T58 msg_status_count 21 counts send2+send3 (2)" 0 $?
+n=$(msg_status_count "$D" 4); [ "$n" = 1 ]; t "T59 msg_status_count 4 counts send1 only (1)" 0 $?
+n=$(msg_status_count "$D" 42); [ "$n" = 0 ]; t "T60 MUTATION absent status -> 0 (not a pass, an exact count)" 0 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0
