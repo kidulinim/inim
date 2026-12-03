@@ -154,6 +154,78 @@ were right, the test did not create the conditions it claims to check:
 
 Both claims are provisional until run logs verify them (as-is rule).
 
+## Protocol correction and final criteria for cases 6/7 (round 18, recorded BEFORE first run)
+
+Trigger: reviewer round 18 item 3–4 (per the process rule, final criteria go
+into the matrix before any case-6/case-7 run; case 6 procedure supersedes the
+round-11 provisional procedure above; the case-7 criteria above remain
+historically frozen as written, and this section is the operative one).
+
+**Case 7 (final criteria, operative).** srv publishes an Encrypted LeaseSet
+(type 5) WITHOUT per-client auth; client (patch 0004) must reject it. All of:
+
+1. gate line `type-5=2/2` in the stand log — positive proof the srv LS kind
+   is what the case claims (encrypted LS, without per-client auth);
+2. a line in `cli.log` —
+   `New remote encrypted LeaseSet2 failed: no per-client auth`;
+   the suffix `no per-client auth` is mandatory; a generic `...failed`,
+   without the suffix, is a FAIL (rejection happened for a different reason);
+3. `HostReply result=1` (fail closed) from the probe (mode `fail`);
+4. this run's `cli.log` contains no `no key ring entry` and no
+   `Can't calculate authCookie` — negativity lines allowed here only because
+   item 2 is a positive marker proving the required code path ran (per the
+   process rule recorded below; without item 2 these absence checks cannot
+   stand alone);
+5. `no secrets in log` self-test (per the protocol rule below).
+
+**Case 6 (final criteria, operative; procedure supersedes round 11).**
+srv is **not** restarted (change record: the round-11 restart of srv was a
+provisional decision; the round-18 measure is the real-world scenario — the
+peer stays online, its LS is renewed on tunnel rotation ~10 mins, restart adds
+no test value and risk). Router mechanics (verified earlier in i2pd sources):
+`TUNNEL_EXPIRATION_TIMEOUT = 660` (LS expires ~11 min after receipt);
+cleanup sweep every 44–74 s writes `Destination: Remote LeaseSet <ident b64>
+expired` (debug); a plain ident-hash lookup cannot find an encrypted LS which
+is stored under blinded store hash, therefore post-expiry `SendMsgTo` fails
+with `MessageStatus 21` (NoLeaseSet) — usually within 30–60 s — and only a
+fresh HostLookup by b33 restores delivery. That is what the case must prove.
+
+Procedure (one I2CP session, ~15 min):
+
+1. resolve1 → send1 (RAW). Positive delivery proof on srv: `rx_in_window
+   [send1..+15s] >= 1`.
+2. **Active wait loop (~16 min budget), not `sleep` for the whole period.**
+   Probe keeps reading sockets and answering `RequestVariableLeaseSet` with
+   fresh leases (`answer_rvl`). Expiry marker appears in `cli.log` —
+   `Remote LeaseSet <ident srv in I2P base64> expired`. Probe emits
+   `ls_expired_time_local=`. **Without the expiry line the case FAILs even if
+   everything downstream "passes"** — the test never created the condition.
+3. send2 without re-resolving; wait for the status up to 60 s; `21` expected.
+4. send3, same way, `21`: the router does not recover on its own. This is a
+   built-in negative control.
+5. resolve2 (HostLookup b33): `result=0`, ident == srv's.
+   Store hash for this window is **re-derived**, not reused from earlier: a
+   run that crosses 00:00 UTC sees a blinded-key rotation.
+   The floodfill logs must show `DatabaseLookup for <store hash>` in the
+   seconds of resolve2 — positive proof the resolve went to the network, not
+   to cache; a missing lookup here (without positive reproduction) is not a
+   valid "string left in the log" check under the new process rule.
+6. send4. Positive delivery on srv: `rx_in_window [send4..+15s] >= 1`.
+7. `send2` receiving `4` instead of `21` is a FAIL with the explanation
+   "cache did not expire, the test condition was never created" — the result
+   is not re-interpreted.
+
+**Process rule (from now on, applies to all cases).** A check of the form
+"string X is absent from the log" is allowed **only** together with a
+positive marker that the code path being checked was executed (as in case-7
+item 2/4 above). Without such a marker, absence of a line cannot be the
+sole argument; the declared path must be affirmatively observed.
+
+**Runtime and CI budget.** A single case-6 run takes ~17 min. The `e1` job in
+the CI workflow gets its `timeout-minutes` raised from 45 to 90 so that the
+full 10-mode suite fits. Marker strings `case6`, `case7` are added to the
+V8 evidence lineage (round 18 item 3).
+
 Authorized connects; unauthorized fails. In addition: no secrets in logs,
 fail-closed behavior in per-contact mode (ADR-019), and a repeatable run
 artifact (chronological log excerpts of the two routers, minus secrets).
