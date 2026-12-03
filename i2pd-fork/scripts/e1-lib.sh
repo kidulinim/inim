@@ -230,3 +230,38 @@ for path in (fa, fb):
 print(n)
 PYEOF
 }
+# hook_ecies_regressed <cli.log>: rc 0 if the patch-0012 hook line reports a
+# revoked live session: 'INIM test hook: key removal triggered for <8 chars>,
+# result=removed, ecies_sessions=N->M' with N >= 1 and M < N (expected 1->0).
+# The result word is taken as the token before the first comma, so the new
+# ', ecies_sessions=...' tail does not break the parse. Mere presence of
+# 'sessions terminated' proves nothing (round 16 item 3): this function is
+# the case-4 criterion instead.
+hook_ecies_regressed() {
+  python3 - "$1" << 'PYEOF'
+import sys, re
+pat = re.compile(r'INIM test hook: key removal triggered for [^,]+, '
+                 r'result=(\w+), ecies_sessions=(\d+)->(\d+)')
+ok = False
+for line in open(sys.argv[1], errors='replace'):
+    m = pat.search(line)
+    if m and m.group(1) == 'removed':
+        n, m_after = int(m.group(2)), int(m.group(3))
+        if n >= 1 and m_after < n:
+            ok = True
+print('ok' if ok else 'fail')
+sys.exit(0 if ok else 1)
+PYEOF
+}
+# srv_no_temp_keys_type4 <srv.log> <srv_b32>: rc 0 if srv never logged
+# 'Creating new temporary keys of type 4 for address <srv_b32>.b32.i2p' --
+# i.e. it loaded the seeded static LeaseSet key (`srv-ls.4.dat`) instead of
+# generating its own (round 16 amendment, case 4 criterion).
+srv_no_temp_keys_type4() {
+  ! grep -aq "Creating new temporary keys of type 4 for address $2\\.b32\\.i2p" "$1" 2>/dev/null
+}
+# no_key_hook_line <cli.log>: rc 0 if NO patch-0012 hook line is present --
+# the case4nc negative control must never trigger key removal at all.
+no_key_hook_line() {
+  ! grep -aq 'INIM test hook: key removal triggered' "$1" 2>/dev/null
+}

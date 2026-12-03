@@ -65,7 +65,27 @@ NOT evict anything (otherwise the test proves nothing).
 1. Before removal — srv-side receipt, same criterion as case 1b (positive line
    in `[t_send .. t_send+15s]`, no AEAD errors).
 2. After removal: NO new receipt on srv in the window after `removal_time`;
-   in `cli.log` the cache-evict line AND ratchet-session termination lines.
+   in `cli.log` the cache-evict line AND the hook line
+   `INIM test hook: key removal triggered for <8 chars>, result=removed,
+   ecies_sessions=N->M` with **N >= 1 and M < N** (expected `1->0`), and in
+   `srv.log` **no** line `Creating new temporary keys of type 4 for address
+   <srv b32>.b32.i2p` (that line would mean srv did not load the seeded
+   static key and generated its own). Both are criteria; the second is
+   checked by a function in `e1-lib.sh` with a selftest.
+
+   **Amendment before first run, round 16** (reviewer round 16 item 3).
+   Was: `in cli.log the cache-evict line AND ratchet-session termination
+   lines`. Replaced because `+ sessions terminated` in `RemoveKeyRingKey` is
+   printed whenever static keys are configured in the key ring -- it does not
+   prove a live session was found and revoked (`RevokeECIESx25519Session`
+   logs nothing). The hook line now reports the destination's ECIES-X25519
+   session count before/after removal (patch 0012,
+   `reviewer-round15-0012-session-count.patch`): `1->0` proves a live
+   session existed and was revoked; `1->1` means the seeded key was not in
+   use and case 4 must FAIL. Frozen after this edit: not to be revised after
+   the first run. For `case4nc` no hook line must exist (key never removed).
+   For case 5 no messages are sent, so `ecies_sessions` is recorded as-is
+   and is NOT a criterion.
 3. What I2CP returns to the client (MessageStatus 1/4) is recorded as-is but is
    NOT a criterion: code 4 means "in outbound tunnel", not delivery.
 
