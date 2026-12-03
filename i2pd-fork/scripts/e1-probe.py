@@ -20,7 +20,7 @@ Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
   frame: [4B big-endian payload-len][1B type][payload]
 """
-import gzip, hashlib, os, select, socket, struct, subprocess, sys, time
+import base64, gzip, hashlib, os, select, socket, struct, subprocess, sys, time
 
 PROTO_BYTE = 0x2A
 T_GET_DATE = 32
