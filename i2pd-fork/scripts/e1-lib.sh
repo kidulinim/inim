@@ -266,3 +266,13 @@ srv_no_temp_keys_type4() {
 no_key_hook_line() {
   ! grep -aq 'INIM test hook: key removal triggered' "$1" 2>/dev/null
 }
+
+# seeded_ls_key_used <file srv used> <seed file>: rc 0 if srv's
+# destinations/<ident b32>.4.dat exists and is byte-identical to the seed.
+# i2pd rewrites that file only when it generates a new key
+# (ClientDestination::PersistTemporaryKeys), so identity = the seed was
+# loaded. Compares bytes only; prints nothing (key material).
+seeded_ls_key_used() {
+  [ -s "$1" ] && [ -s "$2" ] && cmp -s "$1" "$2"
+}
+

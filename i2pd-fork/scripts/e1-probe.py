@@ -33,6 +33,7 @@ T_SEND_MESSAGE = 5
 T_MESSAGE_STATUS = 22
 T_REQUEST_VARIABLE_LEASESET = 37
 T_CREATE_LEASESET2 = 41
+T_MESSAGE_PAYLOAD = 31   # router -> client: incoming message (fast receive)
 
 SESSION_REFUSED = 4
 SESSION_CREATED = 1
@@ -66,16 +67,28 @@ def derive_ident(helper, keysfile):
     """b32 IdentHash of a keys file via e1-keyhelper ident<SHA256 identity>."""
     return subprocess.check_output([helper, "ident", keysfile]).decode().strip()
 
-def build_ls2_payload(helper, keysfile):
-    out = subprocess.check_output([helper, "build-ls2", keysfile])
+def build_ls2_payload(helper, keysfile, dh_priv_hex: str = "", leases_hex: str = ""):
+    """CreateLeaseSet2 payload. Round 16: with dh_priv_hex the LS key is
+    stable across refreshes; with leases_hex (from RequestVariableLeaseSet)
+    the LS is routable, i.e. srv can answer."""
+    args = [helper, "build-ls2", keysfile]
+    if dh_priv_hex:
+        args.append(dh_priv_hex)
+        if leases_hex:
+            args.append(leases_hex)
+    out = subprocess.check_output(args)
     return hex2bytes(out.decode().strip())
 
 def build_create_session(helper, keysfile, opts):
     out = subprocess.check_output([helper, "build-session", keysfile, opts])
     return hex2bytes(out.decode().strip())
 
-def build_syn_payload(helper, keysfile, payload_hex: str) -> bytes:
-    out = subprocess.check_output([helper, "build-syn", keysfile, payload_hex])
+def build_syn_payload(helper, keysfile, recv_id: int, payload_hex: str = "") -> bytes:
+    """Streaming SYN for a new stream (e1-keyhelper build-syn, round 16)."""
+    args = [helper, "build-syn", keysfile, "%08x" % recv_id]
+    if payload_hex:
+        args.append(payload_hex)
+    out = subprocess.check_output(args)
     return hex2bytes(out.decode().strip())
 
 def run_case1(host, port, b33name, helper, keysfile, srvkeys,
@@ -276,6 +289,16 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     opts = "i2cp.dontPublishLeaseSet=true"
     session.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
     ls2_payload = build_ls2_payload(helper, keysfile)
+    # Round 16: one X25519 key for this probe destination for the whole run,
+    # and the router's leases in every LS2 -- srv must be able to answer.
+    dh_priv_hex = os.urandom(32).hex()
+
+    def answer_rvl(rvl_payload):
+        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
+        leases = rvl_payload[3:3 + 44 * n]
+        ls2 = build_ls2_payload(helper, keysfile, dh_priv_hex, leases.hex())
+        session.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", session_id or 0) + ls2))
+        return n
     session_id = None
     ls2_sent = False
 
@@ -294,10 +317,9 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
                 if status != SESSION_CREATED:
                     return False
             elif mtype == T_REQUEST_VARIABLE_LEASESET:
-                cl2 = struct.pack(">H", session_id or 0) + ls2_payload
-                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                n = answer_rvl(payload)
                 ls2_sent = True
-                print("  -> CreateLeaseSet2 (type 41) in reply to RequestVariableLeaseSet")
+                print(f"  -> CreateLeaseSet2 (type 41, {n} leases) in reply to RequestVariableLeaseSet")
         return ls2_sent
 
     def host_lookup_once(req_id):
@@ -323,8 +345,7 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
             except (socket.timeout, OSError):
                 continue
             if mtype == T_REQUEST_VARIABLE_LEASESET:
-                cl2 = struct.pack(">H", session_id) + ls2_payload
-                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                answer_rvl(payload)
                 continue
             if mtype == T_HOST_REPLY and payload:
                 result_code = payload[6] if len(payload) >= 7 else -1
@@ -356,8 +377,7 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
             except (socket.timeout, OSError):
                 continue
             if mtype == T_REQUEST_VARIABLE_LEASESET:
-                cl2 = struct.pack(">H", session_id) + ls2_payload
-                session.sendall(frame(T_CREATE_LEASESET2, cl2))
+                answer_rvl(payload)
                 continue
             if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
                 statuses.append(payload[6])
@@ -372,6 +392,50 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
         print(f"  <- HostReply result={rc} ident_len={len(ident)} ({tag})")
         return rc, ident, t_reply
 
+    def establish_session(ident, budget=45):
+        """Round 16: make cli's ECIES-X25519 ratchet session to srv ESTABLISHED.
+        A one-way message only creates an outbound session in state
+        NewSessionSent; i2pd adds it to GarlicDestination::m_ECIESx25519Sessions
+        (what RemoveKeyRingKey revokes and the hook counts) only when srv's
+        NewSessionReply arrives (ECIESX25519AEADRatchetSession.cpp). srv answers
+        a streaming SYN to its server tunnel at once (Stream::HandleNextPacket:
+        "we have to send SYN back"), and that answer travels as the NSR. Proof
+        of establishment = a streaming message (protocol 6) from srv delivered
+        to this I2CP session. Returns (ok, syn_send_time, reply_time)."""
+        recv_id = (int(time.time() * 1000) & 0x7FFFFFFF) or 1
+        pkt = build_syn_payload(helper, keysfile, recv_id)
+        gz = bytearray(gzip.compress(pkt, mtime=0))
+        gz[4:8] = b"\0\0\0\0"   # source / destination port 0
+        gz[9] = 6                   # PROTOCOL_TYPE_STREAMING
+        body = (struct.pack(">H", session_id) + ident
+                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 11))
+        session.sendall(frame(T_SEND_MESSAGE, body))
+        t_syn = time.strftime("%H:%M:%S", time.localtime())
+        print(f"  -> SendMessage streaming SYN (recvStreamID={recv_id:#x}, {len(pkt)} bytes)")
+        end = time.time() + budget
+        while time.time() < end:
+            try:
+                r, _, _ = select.select([session], [], [], 1.0)
+                if not r:
+                    continue
+                mtype, payload = read_frame(session, timeout=2)
+            except (socket.timeout, OSError):
+                continue
+            if mtype == T_REQUEST_VARIABLE_LEASESET:
+                answer_rvl(payload)
+                continue
+            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
+                print(f"  <- MessageStatus status={payload[6]} (SYN)")
+                continue
+            if mtype == T_MESSAGE_PAYLOAD and payload and len(payload) >= 10 + 10:
+                data = payload[10:]
+                proto = data[9] if len(data) > 9 else -1
+                t_rep = time.strftime("%H:%M:%S", time.localtime())
+                print(f"  <- MessagePayload protocol={proto} len={len(data)}")
+                if proto == 6:
+                    return True, t_syn, t_rep
+        return False, t_syn, ""
+
     if not pump_until_session_and_ls2():
         print("  FAIL: no CreateSession/LS2 exchange in budget")
         return 1
@@ -384,6 +448,15 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     failures = []
     removal_time = ""
     if with_send:
+        # Round 16: establish the ratchet session first (see establish_session),
+        # otherwise there is nothing for RemoveKeyRingKey to revoke and the hook
+        # truthfully reports ecies_sessions=0->0.
+        est, t_syn, t_est = establish_session(ident1)
+        print(f"syn_send_time_local={t_syn}")
+        if est:
+            print(f"session_established_time_local={t_est}")
+        else:
+            failures.append("srv did not answer the streaming SYN -- session not established")
         # case4 / case4nc: deliver before removal (criterion: srv-side receipt
         # in [send1 .. send1+15s] -- checked in e1-run.sh, MessageStatus of
         # both sends is recorded as-is and never judged here).
@@ -396,13 +469,25 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
             print(f"resolve2_time_local={t_r2}")
     else:
         # case5 / case5nc: second resolve within the cache window (trap 2):
-        # e1-run.sh asserts dblookup_growth == 0 between the two marks.
+        # e1-run.sh asserts dblookup_growth == 0 in [resolve2 send ..
+        # resolve2 reply + 2s]. Round 16: wait 3 s first -- log timestamps have
+        # 1 s resolution and resolve1's own lookup lands in the second of its
+        # reply; the cached LeaseSet stays valid for minutes, so the gap does
+        # not weaken the check.
+        time.sleep(3)
+        print(f"resolve2_send_time_local={time.strftime('%H:%M:%S', time.localtime())}")
         rc2, ident2, t_r2 = resolve("resolve2-cache-window")
         if rc2 != HOST_REPLY_OK or not ident2:
             failures.append("resolve2-cache-window did not return an identity")
         else:
             print(f"resolve2_time_local={t_r2}")
 
+    if not with_send:
+        # Round 16: keep the cache-hit window [resolve2 send .. resolve2 + 2s]
+        # (e1-run.sh) strictly before the removal point; otherwise the
+        # post-removal resolve's own lookup lands in it (seen: growth=1 with
+        # removal in the same second as resolve2).
+        time.sleep(3)
     if with_trigger:
         hook_found, removal_time, result_word = write_trigger_and_wait_hook(
             trigger_path, cli_log_path, blinded_for_trigger)

@@ -89,6 +89,42 @@ NOT evict anything (otherwise the test proves nothing).
 3. What I2CP returns to the client (MessageStatus 1/4) is recorded as-is but is
    NOT a criterion: code 4 means "in outbound tunnel", not delivery.
 
+### Cases 4/5: procedure corrections after the first run (round 16, reviewer)
+
+The criteria above are unchanged. The first runs (`wip/e1-cases45`, rc=1 for
+case 4 and case 5) exposed three defects in the *procedure* -- the criteria
+were right, the test did not create the conditions it claims to check:
+
+- **Case 4 never had an established session.** i2pd adds an outbound
+  ECIES-X25519 ratchet session to `GarlicDestination::m_ECIESx25519Sessions`
+  only when the peer's NewSessionReply arrives
+  (`ECIESX25519AEADRatchetSession.cpp`); a one-way RAW message leaves it in
+  `NewSessionSent`, so the hook truthfully reported `ecies_sessions=0->0`.
+  Fix: before send1 the probe opens a stream to srv's server tunnel (signed
+  streaming SYN); srv answers at once, the answer travels as the NSR, and the
+  probe requires a streaming message from srv (protocol 6) before it goes on
+  (`session_established_time_local=`). For that the probe's LeaseSet must be
+  routable: it now carries the router's leases from RequestVariableLeaseSet
+  and one stable X25519 key for the whole run (before: 0 leases, new key per
+  request -- srv rejected it, "New remote LeaseSet failed").
+  `e1-keyhelper build-syn` was broken (non-zero sendStreamID, 4 extra header
+  bytes, partial signature) and is rewritten.
+- **The seeded srv LeaseSet key was never used.** The seed was planted as
+  `destinations/<b33>.4.dat` before stand phase 1; i2pd reads
+  `destinations/<srv ident b32>.4.dat`, and srv already created its own random
+  key in phase 1. The absence check passed vacuously (it looked for the b33
+  address in a line that prints the ident b32). Fix: the seed is planted in
+  stand phase 2 under the ident b32 name, and the criterion "srv used the
+  seeded key" is now positive: srv's key file is byte-identical to the seed
+  (`seeded_ls_key_used`, i2pd rewrites the file only when it creates a key)
+  AND no `Creating new temporary keys of type 4 for address <ident b32>`.
+- **Case 5 counted the wrong lookups.** Log timestamps have 1 s resolution;
+  resolve1's own lookup fell into the window that started at resolve1's reply,
+  and the post-removal resolve's lookup fell into its tail. Fix: the probe
+  waits 3 s before the second resolve and 3 s before the removal; the window
+  is `[resolve2 send .. resolve2 reply + 2 s]` and must end before the
+  removal point (an overlap is `not-evaluated` = FAIL).
+
 ## Cases 6/7 implementation scope (confirmed BEFORE work starts, round 11 item 4.5)
 
 - **Case 7**: partially confirmed. The "LS without per-client auth" IS produced

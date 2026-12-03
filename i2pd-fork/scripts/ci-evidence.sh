@@ -154,11 +154,15 @@ else
           echo "V7 $c srv_identity=$sid_case != srv.log Local address=$sid_log -- FAIL" >&2
         fi
       done
-      # foreign case files: none allowed (round 10 item 3)
+      # foreign case files: none allowed (round 10 item 3). Round 16: generic
+      # rule instead of a fixed list -- a run dir "<case>-<UTC>/" may hold
+      # only "<case>.txt" (so case4/case5/nc dirs validate, and a case file
+      # copied into another case's dir still fails).
+      own=$(basename "$d"); own="${own%%-*}.txt"
       for c in "$d"case*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
-          "$d"case1.txt|"$d"case1b.txt|"$d"case2.txt|"$d"case3.txt) : ;;
+          "$d$own") : ;;
           *) v7=FAIL; echo "V7 unexpected file $c -- FAIL" >&2 ;;
         esac
       done
@@ -180,7 +184,7 @@ else
   v8=skipped
   if [ -d "$E1_DIR" ]; then
     v8=ok
-    for c in ${E1_CASES:-case1 case1b case2 case3}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -201,6 +205,11 @@ else
         case1)  need="OK(V7)|PASS: identity MATCH" ;;
         case1b) need="OK(V7)|PASS: identity MATCH|VERDICT(1b): OK" ;;
         case2|case3) need="OK(V7)|OK(NC)|HostReply result=1" ;;
+        # round 16: cases 4/5 + negative controls (markers printed by e1-run.sh)
+        case4)  need="OK(V7)|OK(case4): ratchet session established|OK(case4): hook line result=removed|OK(case4): srv used the seeded LeaseSet key|OK(case4): LeaseSet cache evicted|OK(case4): post-removal resolve fail-closed" ;;
+        case5)  need="OK(V7)|OK(case5): cache hit|OK(case5): LeaseSet cache evicted|OK(case5): post-removal resolve fail-closed" ;;
+        case4nc) need="OK(V7)|OK(case4nc): no hook line|OK(case4nc): no LeaseSet cache evicted|OK(case4nc): delivery after the removal point" ;;
+        case5nc) need="OK(V7)|OK(case5nc): no hook line|OK(case5nc): no LeaseSet cache evicted" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

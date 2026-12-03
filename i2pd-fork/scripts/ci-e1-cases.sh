@@ -23,7 +23,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 I2PD_SRC="${I2PD_SRC:-$PWD/i2pd-src}"
 I2PD="${I2PD:-$I2PD_SRC/i2pd}"
 E1MAT="${E1MAT:-$PWD/e1-mat}"
-CASES="${CASES:-case1 case1b case2 case3}"
+# Round 16: cases 4/5 and their negative controls join the CI set. The same
+# list is exported for ci-evidence.sh V8 (E1_CASES), so the validator always
+# checks exactly the cases that were run.
+CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc}"
+export E1_CASES="$CASES"
 
 echo "[ci-e1] using binary: $I2PD"
 sha256sum "$I2PD"

@@ -25,6 +25,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 static std::string B64 (const uint8_t * p, size_t n)
 {
@@ -129,34 +130,47 @@ int main (int argc, char * argv[])
 
     if (mode == "build-syn")
     {
-        // streaming packet SYN for inbound stream to a server tunnel.
-        // Uses same semantics as Packet in Streaming.h -- formats live:
-        // [4B sendSID][4B recvSID=0][4B seqn=0][4B ackThrough=0][1B nack=0]
-        // [1B resendDelay=0][2B flags][2B optionSize][ident][2B maxPacket][sig][payload]
-        if (argc < 4) { fprintf (stderr, "build-syn <keys> [payload-$hex]\n"); return 1; }
-        std::string payhex = argc > 3 ? argv[3] : "";
+        // Streaming SYN for a NEW inbound stream to srv's server tunnel
+        // (round 16: used by case4/case4nc to make srv answer, so that cli's
+        // ECIES-X25519 ratchet session reaches "established" -- see
+        // e1-probe.py establish_session). Layout = i2p::stream::Packet
+        // (Streaming.h): [4 sendStreamID][4 receiveStreamID][4 seqn][4 ackThrough]
+        // [1 nackCount][1 resendDelay][2 flags][2 optionSize][options][payload].
+        // A new incoming stream MUST have sendStreamID == 0 and seqn == 0
+        // (StreamingDestination::HandleNextPacket); our own stream id goes into
+        // receiveStreamID. Options in i2pd order: FROM (full identity),
+        // MAX_PACKET_SIZE (2), SIGNATURE. The signature covers the WHOLE packet
+        // with the signature field zeroed (Stream::ProcessOptions verify).
+        // Fixed in round 16: the earlier version put a non-zero id into
+        // sendStreamID ("Unknown stream"), wrote 4 extra bytes after the
+        // header and signed only part of the packet.
+        if (argc < 4) { fprintf (stderr, "build-syn <keys> <recvStreamId-hex8> [payload-hex]\n"); return 1; }
+        uint32_t recvId = (uint32_t)strtoul (argv[3], nullptr, 16);
+        if (!recvId) recvId = 1;
         std::vector<uint8_t> payload;
-        if (!payhex.empty () && !Unhex (payhex, payload)) payload = { 'P' };
+        if (argc > 4 && !Unhex (argv[4], payload)) { fprintf (stderr, "bad payload hex\n"); return 1; }
         auto identity = keys.GetPublic ();
         std::vector<uint8_t> ident (identity->GetFullLen ());
         identity->ToBuffer (ident.data (), ident.size ());
-        uint16_t flags = 0x0001 | 0x0020 | 0x0080 | 0x0008; // SYN|FROM_INCLUDED|MAX_PACKET_SIZE|SIGNATURE
+        const uint16_t flags = 0x0001 | 0x0008 | 0x0020 | 0x0080; // SYN|SIGNATURE|FROM|MAX_PACKET_SIZE
         size_t sigLen = keys.GetSignatureLen ();
         std::vector<uint8_t> pkt;
         auto be32 = [&](uint32_t v){ pkt.push_back(v>>24); pkt.push_back(v>>16); pkt.push_back(v>>8); pkt.push_back(v); };
         auto be16 = [&](uint16_t v){ pkt.push_back(v>>8); pkt.push_back(v); };
-        be32 ((uint32_t)time (nullptr)); // sending id
-        be32 (0); be32 (0); be32 (0); be32 (0); // recvSID, seqn, ackThrough, reserved
-        pkt.push_back (0);  // NACK count
-        pkt.push_back (0);  // resendDelay
+        be32 (0);      // sendStreamID: 0 = new stream
+        be32 (recvId); // receiveStreamID: ours
+        be32 (0);      // seqn
+        be32 (0);      // ackThrough
+        pkt.push_back (0); // NACK count
+        pkt.push_back (0); // resendDelay
         be16 (flags);
-        be16 ((uint16_t)(ident.size () + 2 + sigLen)); // Options length
-        pkt.insert (pkt.end (), ident.begin (), ident.end ()); // from ident
-        be16 (1400);  // max packet size
-        size_t sizeWithoutSig = pkt.size ();
-        for (size_t i = 0; i < sigLen; i++) pkt.push_back (0);
+        be16 ((uint16_t)(ident.size () + 2 + sigLen)); // option size
+        pkt.insert (pkt.end (), ident.begin (), ident.end ()); // FROM
+        be16 (1730);   // MAX_PACKET_SIZE (i2pd STREAMING_MTU)
+        size_t sigOffset = pkt.size ();
+        pkt.resize (pkt.size () + sigLen, 0);
         pkt.insert (pkt.end (), payload.begin (), payload.end ());
-        keys.Sign (pkt.data (), (int)(sizeWithoutSig + payload.size ()), pkt.data () + sizeWithoutSig);
+        keys.Sign (pkt.data (), (int)pkt.size (), pkt.data () + sigOffset);
         printf ("%s\n", Hex (pkt.data (), pkt.size ()).c_str ());
         return 0;
     }
@@ -204,12 +218,46 @@ int main (int argc, char * argv[])
         // [numLeases 1B=0]; signature covers 0x03||body.
         // CreateLeaseSet2 tail after the LS2 blob: [numPrivateKeys=1]
         // [2B keyType=4][2B keyLen=32][priv 32B] (I2CP.cpp:880-905).
+        // Round 16: optional args [dhPriv-hex32 [leases-hex]] (cases 4/5).
+        // dhPriv keeps the probe's LeaseSet key STABLE across lease refreshes
+        // (a new key per RequestVariableLeaseSet would change cli's ratchet
+        // static key mid-session); leases-hex = the router's leases from
+        // RequestVariableLeaseSet (LeaseSet1 format, 44 B each: gateway 32,
+        // tunnelID 4, end ms 8), converted to Lease2 (end in seconds). Without
+        // leases the LS is unroutable: srv rejects it ("New remote LeaseSet
+        // failed") and cannot answer -- cases 1-3 never needed an answer.
         i2p::crypto::X25519Keys dh;
-        dh.GenerateKeys ();
-        uint8_t dhPriv[32]; dh.GetPrivateKey (dhPriv);
+        uint8_t dhPriv[32];
+        std::vector<uint8_t> privIn, leasesIn;
+        if (argc > 3 && Unhex (argv[3], privIn) && privIn.size () == 32)
+        {
+            memcpy (dhPriv, privIn.data (), 32);
+            OPENSSL_cleanse (privIn.data (), privIn.size ());
+            dh.SetPrivateKey (dhPriv, true);
+        }
+        else
+        {
+            dh.GenerateKeys ();
+            dh.GetPrivateKey (dhPriv);
+        }
+        if (argc > 4 && (!Unhex (argv[4], leasesIn) || leasesIn.size () % 44))
+        {
+            fprintf (stderr, "build-ls2: leases must be n*44 bytes\n"); return 1;
+        }
+        size_t numLeases = leasesIn.size () / 44;
+        if (numLeases > 16) numLeases = 16;
         auto identity = keys.GetPublic ();
         uint32_t published = (uint32_t)time (nullptr);
         uint16_t expires = 600;
+        for (size_t i = 0; i < numLeases; i++)
+        {
+            const uint8_t * l = leasesIn.data () + i*44;
+            uint64_t endMs = 0;
+            for (int k = 0; k < 8; k++) endMs = (endMs << 8) | l[36 + k];
+            uint64_t endS = endMs / 1000;
+            if (endS > published && endS - published > expires)
+                expires = (uint16_t)std::min<uint64_t> (endS - published, 65535);
+        }
         uint16_t flags = 0x0002; // LEASESET2_FLAG_UNPUBLISHED_LEASESET
         std::vector<uint8_t> body (identity->GetFullLen ());
         identity->ToBuffer (body.data (), body.size ());
@@ -226,7 +274,17 @@ int main (int argc, char * argv[])
         body.push_back (0); body.push_back (4);  // key type ECIES-X25519=4
         body.push_back (0); body.push_back (32); // key len
         body.insert (body.end (), dh.GetPublicKey (), dh.GetPublicKey () + 32);
-        body.push_back (0); // num leases
+        body.push_back ((uint8_t)numLeases); // num leases (Lease2: gw 32, tid 4, end s 4)
+        for (size_t i = 0; i < numLeases; i++)
+        {
+            const uint8_t * l = leasesIn.data () + i*44;
+            body.insert (body.end (), l, l + 36);
+            uint64_t endMs = 0;
+            for (int k = 0; k < 8; k++) endMs = (endMs << 8) | l[36 + k];
+            uint32_t endS = (uint32_t)(endMs / 1000);
+            body.push_back ((uint8_t)(endS >> 24)); body.push_back ((uint8_t)(endS >> 16));
+            body.push_back ((uint8_t)(endS >> 8));  body.push_back ((uint8_t)endS);
+        }
         std::vector<uint8_t> signbuf;
         signbuf.push_back (0x03);
         signbuf.insert (signbuf.end (), body.begin (), body.end ());
@@ -240,6 +298,7 @@ int main (int argc, char * argv[])
         msg.push_back (0); msg.push_back (4);    // keyType ECIES-X25519
         msg.push_back (0); msg.push_back (32);   // keyLen
         msg.insert (msg.end (), dhPriv, dhPriv + 32);
+        OPENSSL_cleanse (dhPriv, sizeof (dhPriv));
         printf ("%s\n", Hex (msg.data (), msg.size ()).c_str ());
         return 0;
     }

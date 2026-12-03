@@ -75,7 +75,12 @@ case "$CASE" in
       sed -n 's/^pub_b64=//p' > "$E1MAT/srv-ls.pub_b64"
     SRV_LS_PUB_B64=$(cat "$E1MAT/srv-ls.pub_b64")
     SRV_LS_PRIV_B64=$(head -c 64 "$E1MAT/srv-ls.4.dat" | tail -c 32 | base64 -w0)
-    printf '%s\n' "$SRV_B33" > "$E1MAT/srv-ls.4.b32"
+    # Round 16 fix: i2pd names the file after the destination IDENT hash
+    # (ClientDestination::PersistTemporaryKeys: GetIdentHash().ToBase32()),
+    # NOT after the blinded b33 address. With the b33 name srv never saw the
+    # seeded key and used the random one it created in stand phase 1.
+    SRV_IDENT_B32=$("$HELPER" ident "$E1MAT/srv.keys")
+    printf '%s\n' "$SRV_IDENT_B32" > "$E1MAT/srv-ls.4.b32"
     # e1-stand.sh gen_conf enables the patch-0012 key-removal watcher in cli
     # (inim.test.keyremove) when this marker exists. The trigger file itself
     # must NOT pre-exist: the probe creates it at removal time (tmp+rename).
@@ -250,6 +255,7 @@ case "$CASE" in
     SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     RES1_TS=$(grep -aoE 'resolve1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     RES2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES2S_TS=$(grep -aoE 'resolve2_send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     REML_TS=$(grep -aoE 'removal_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     STORE_HASH=$(grep -ahoE 'Store request: LeaseSet2 of type 5 for [a-z2-7]+' "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null | head -1 | awk '{print $NF}')
     echo "  store_hash=$STORE_HASH send1=$SEND1_TS send2=$SEND2_TS resolve1=$RES1_TS resolve2=$RES2_TS removal=$REML_TS" >> "$LOGDIR/$CASE.txt"
@@ -267,10 +273,25 @@ case "$CASE" in
       else
         c45_fail case4 "no hook line with result=removed and ecies_sessions=N->M (N>=1, M<N)"
       fi
-      if srv_no_temp_keys_type4 "$CSRV" "$SRV_B33"; then
-        c45_ok case4 "srv loaded seeded temp key (no 'Creating new temporary keys of type 4')"
+      if grep -aq '^session_established_time_local=' "$LOGDIR/$CASE.txt"; then
+        c45_ok case4 "ratchet session established before removal (srv answered the streaming SYN)"
       else
-        c45_fail case4 "srv generated its own type-4 temp key -- seeded srv-ls.4.dat NOT loaded"
+        c45_fail case4 "no established session before removal (no srv answer to the SYN)"
+      fi
+      # Round 16 fix: positive proof that srv used the SEEDED LeaseSet key.
+      # i2pd only writes this file when it creates a new key; byte-identical
+      # to the seed => loaded, not regenerated. (The old absence check used
+      # the b33 address, which never appears in that log line: vacuous.)
+      # The file name is taken from what srv ITSELF reports ("Destination:
+      # Local address <b32> created"), never from our own seed bookkeeping --
+      # otherwise a wrong seed name would compare the seed with itself.
+      SRV_LOCAL_B32=$(grep -aoE 'Destination: Local address [a-z2-7]{52} created' "$CSRV" | head -1 | awk '{print $4}')
+      if [ -n "$SRV_LOCAL_B32" ] \
+         && seeded_ls_key_used "$WDIR/srv/data/destinations/$SRV_LOCAL_B32.4.dat" "$E1MAT/srv-ls.4.dat" \
+         && srv_no_temp_keys_type4 "$CSRV" "$SRV_LOCAL_B32"; then
+        c45_ok case4 "srv used the seeded LeaseSet key (file byte-identical, no 'Creating new temporary keys')"
+      else
+        c45_fail case4 "srv did NOT use the seeded LeaseSet key"
       fi
       if ls_cache_evicted "$CCLI"; then
         c45_ok case4 "LeaseSet cache evicted"
@@ -284,9 +305,27 @@ case "$CASE" in
       fi
     fi
     if [ "$CASE" = "case5" ]; then
-      growth=$(dblookup_growth "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$STORE_HASH" "$RES1_TS" "$RES2_TS")
-      echo "  dblookup_growth[resolve1..resolve2]=$growth store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
-      [ "$growth" = "0" ] || c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) between the two resolves"
+      # Round 16 fix: the window starts at the SECOND resolve's send time
+      # (the probe waits 3 s after resolve1's reply), so resolve1's own lookup
+      # (same second as its reply) is never counted; it ends 2 s after the
+      # second reply (log write lag). Unset marks are a FAIL, never a pass.
+      RES2E_TS=$(date -d "$RES2_TS 2 seconds" +%H:%M:%S 2>/dev/null)
+      if [ -z "$RES2S_TS" ] || [ -z "$RES2E_TS" ] || [ -z "$STORE_HASH" ]; then
+        growth="not-evaluated"
+      elif [ -n "$REML_TS" ] && [ ! "$REML_TS" \> "$RES2E_TS" ]; then
+        # the window must end BEFORE the removal point (the post-removal
+        # resolve's own lookup would otherwise be counted); the probe sleeps
+        # 3 s to guarantee this -- an overlap is a FAIL, never a pass
+        growth="not-evaluated(window overlaps removal at $REML_TS)"
+      else
+        growth=$(dblookup_growth "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$STORE_HASH" "$RES2S_TS" "$RES2E_TS")
+      fi
+      echo "  dblookup_growth[resolve2_send..resolve2+2s]=$growth store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
+      if [ "$growth" = "0" ]; then
+        c45_ok case5 "cache hit: no DatabaseLookup for the store hash during the second resolve"
+      else
+        c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) during the second resolve"
+      fi
       if ls_cache_evicted "$CCLI"; then
         c45_ok case5 "LeaseSet cache evicted"
       else
@@ -316,7 +355,11 @@ case "$CASE" in
       fi
       n=$(rx_in_window "$CSRV" "$REML_TS" 30)
       echo "  rx_in_window[removal..+30s]=$n (expect >=1: delivery still works)" >> "$LOGDIR/$CASE.txt"
-      [ "$n" -ge 1 ] || c45_fail case4nc "no srv receipt in [removal .. +30s] -- delivery must still work"
+      if [ "$n" -ge 1 ]; then
+        c45_ok case4nc "delivery after the removal point (key never removed)"
+      else
+        c45_fail case4nc "no srv receipt in [removal .. +30s] -- delivery must still work"
+      fi
     fi
     if [ "$CASE" = "case5nc" ]; then
       if no_key_hook_line "$CCLI"; then

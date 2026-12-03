@@ -252,6 +252,16 @@ no_key_hook_line "$D"; t "T38 nc: no hook line -> rc=0" 0 $?
 D="$TMP/nckey_hook.log"
 printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=removed, ecies_sessions=1->0\n' > "$D"
 no_key_hook_line "$D"; t "T39 nc MUTATION: hook fired without trigger -> rc!=0" 1 $?
+echo "[selftest] === seeded_ls_key_used (round 16: srv must use the seeded LeaseSet key) ==="
+head -c 64 /dev/urandom > "$TMP/seed.dat"
+cp "$TMP/seed.dat" "$TMP/used_same.dat"
+head -c 64 /dev/urandom > "$TMP/used_other.dat"
+: > "$TMP/empty.dat"
+seeded_ls_key_used "$TMP/used_same.dat" "$TMP/seed.dat"; t "T48 srv file byte-identical to the seed -> rc=0" 0 $?
+seeded_ls_key_used "$TMP/used_other.dat" "$TMP/seed.dat"; t "T49 srv generated its own key (different bytes) -> rc=1" 1 $?
+seeded_ls_key_used "$TMP/missing.dat" "$TMP/seed.dat"; t "T50 srv key file missing -> rc=1 (never a silent pass)" 1 $?
+seeded_ls_key_used "$TMP/empty.dat" "$TMP/empty.dat"; t "T51 both empty -> rc=1" 1 $?
+
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0

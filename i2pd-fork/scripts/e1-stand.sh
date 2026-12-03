@@ -80,11 +80,9 @@ gen_conf() {
     # revocation must know this exact static key. Verification: srv.log must
     # NOT contain "Creating new temporary keys of type 4". Never scrape the
     # key from a running router or its logs (round 15 section 3).
-    if [ -f "$E1MAT/srv-ls.4.dat" ] && [ -f "$E1MAT/srv-ls.4.b32" ]; then
-      mkdir -p "$WDIR/$name/data/destinations"
-      cp "$E1MAT/srv-ls.4.dat" \
-        "$WDIR/$name/data/destinations/$(head -1 "$E1MAT/srv-ls.4.b32").4.dat"
-    fi
+    # Round 16: the seed is planted in phase 2 (plant_srv_ls_seed), AFTER
+    # phase 1 -- srv already runs its server tunnel in phase 1 and would
+    # create its own random key file there.
   else
     touch "$WDIR/$name/tunnels.conf"
   fi
@@ -172,6 +170,21 @@ ff_pair_gate() {
       "$WDIR/$n.stdout" 2>/dev/null | head -8
   done
   return 1
+}
+
+# Round 16 (cases 4/5): replace whatever key file srv created in phase 1 with
+# the seeded X25519 LeaseSet key, under the destination IDENT b32 name that
+# ClientDestination::PersistTemporaryKeys reads. Mode 0600; never logged.
+plant_srv_ls_seed() {
+  [ -f "$E1MAT/srv-ls.4.dat" ] && [ -f "$E1MAT/srv-ls.4.b32" ] || return 0
+  local b32 d
+  b32=$(head -1 "$E1MAT/srv-ls.4.b32")
+  d="$WDIR/srv/data/destinations"
+  case "$b32" in *[!a-z2-7]*|"") echo "[e1-stand] bad srv ident b32 '$b32'"; return 1 ;; esac
+  mkdir -p "$d"
+  rm -f "$d"/*.4.dat
+  ( umask 077; cp "$E1MAT/srv-ls.4.dat" "$d/$b32.4.dat" )
+  echo "[e1-stand] srv LeaseSet key seed planted as destinations/$b32.4.dat"
 }
 
 start() {
@@ -265,6 +278,7 @@ PY
     fi
   fi
 
+  plant_srv_ls_seed || { echo "E1_STAND_FAILED"; stop; sleep 3; return 2; }
   echo "[e1-stand] phase 3b: launch srv"
   launch srv
   sleep 5
