@@ -290,6 +290,45 @@ msg_status_count() {
   grep -ac "MessageStatus status=$2" "$1" 2>/dev/null || true
 }
 
+# send_status_list <case.txt> <tag>: prints the bracketed statuses of the
+# probe line '<tag>_time_local=HH:MM:SS statuses=[...]' (round 19 item 2.4).
+# Only THAT send's statuses are examined -- status 4 (success) is legal on
+# send1/send4, so a whole-file search for 4 would lie about send2. Empty
+# output if the tag produced no line.
+send_status_list() {
+  grep -aoE "^${2}_time_local=[0-9:]+ statuses=\[[^]]*\]" "$1" 2>/dev/null \
+    | head -1 | sed -n 's/.*statuses=\[\([^]]*\)\].*/\1/p'
+}
+# send_status_has <case.txt> <tag> <status>: rc 0 iff that exact status was
+# reported for that exact send.
+send_status_has() {
+  send_status_list "$1" "$2" | tr ',' '\n' | grep -qx "[[:space:]]*${3}[[:space:]]*"
+}
+# send_status_check <case.txt> <tag>: rc 0 iff this send reported 21
+# (NoLeaseSet) and did NOT report 4 (success = cache did not expire).
+send_status_check() {
+  send_status_has "$1" "$2" 21 || return 1
+  ! send_status_has "$1" "$2" 4 || return 1
+  return 0
+}
+# b32_to_i2p_b64 <b32>: prints the I2P base64 encoding (with '=') of the
+# IdentHash given in base32 (no padding). Round 19 item 2.1: the case 6
+# expiry marker must be matched against the DESTINATION ident of srv, and
+# e1-keyhelper ident prints it in base32 -- so this converts. Empty or
+# malformed input -> rc 1 and empty output (never a silent wrong ident).
+b32_to_i2p_b64() {
+  python3 - "$1" 2>/dev/null << 'PYEOF'
+import sys, base64
+s = sys.argv[1].strip().replace("=", "")
+try:
+    raw = base64.b32decode(s.upper() + "=" * (-len(s) % 8))
+except Exception:
+    sys.exit(1)
+if not raw:
+    sys.exit(1)
+print(base64.b64encode(raw).decode().replace("+", "-").replace("/", "~"))
+PYEOF
+}
 # seeded_ls_key_used <file srv used> <seed file>: rc 0 if srv's
 # destinations/<ident b32>.4.dat exists and is byte-identical to the seed.
 # i2pd rewrites that file only when it generates a new key

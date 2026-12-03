@@ -524,7 +524,7 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     return 0
 
 def run_case6(host, port, b33name, helper, keysfile, srvkeys,
-              cli_log_path, srv_ident_b64, wait_secs=90):
+              cli_log_path, wait_secs=90):
     """case6 (round 18; procedure supersedes round 11 -- srv is NOT restarted).
     resolve1 -> send1 (delivered) -> ACTIVE wait for the LAS expiry marker in
     cli.log (`Destination: Remote LeaseSet <ident b64> expired`) -> send2 (21
@@ -534,7 +534,12 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     REQUIRED positive proof: without it FAIL even if the rest 'passes'."""
     import re as _re
     srv_ident_b32 = derive_ident(helper, srvkeys)
+    # round 19 item 2.3: the expiry marker names the DESTINATION ident of
+    # srv (I2P base64 of the IdentHash), derived here, not passed in.
+    raw_id = base64.b32decode(srv_ident_b32.upper() + "=" * (-len(srv_ident_b32) % 8))
+    srv_dest_b64 = base64.b64encode(raw_id).decode().replace("+", "-").replace("/", "~")
     print(f"E-1 case6: host={host} port={port} b33={b33name}")
+    print(f"srv_dest_b64={srv_dest_b64}")
     print(f"srv_identity={srv_ident_b32}")
     session = socket.create_connection((host, port), timeout=5)
     session.sendall(bytes([PROTO_BYTE]))
@@ -660,7 +665,7 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     # whole time (answer_rvl keeps the session LS fresh).
     import re as _re
     expiry_re = _re.compile(r"Destination: Remote LeaseSet "
-                            + _re.escape(srv_ident_b64) + r" expired")
+                            + _re.escape(srv_dest_b64) + r" expired")
     ls_expired_time = ""
     fpos = 0
     dot_print = 0
@@ -682,7 +687,7 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
                     if m:
                         ts = line.split("@", 1)[0].strip()
                         ls_expired_time = ts
-                        print(f"  [expiry] LAS {srv_ident_b64[:8]}.. expired at {ts}")
+                        print(f"  [expiry] LAS {srv_dest_b64[:8]}.. expired at {ts}")
                         break
                 fpos = lf.tell()
         except OSError:
@@ -791,10 +796,10 @@ if __name__ == "__main__":
     elif mode == "case6":
         # round 18 item 3: expired LeaseSet -> re-resolve via HostLookup (b33).
         # Positional args: host port b33name helper keysfile srvkeys
-        #   <cli_log_path> <srv_ident_b64>
+        #   <cli_log_path>  (dest ident derived inside, round 19 item 2.3)
         rc = run_case6(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                        sys.argv[5], sys.argv[6], sys.argv[7],
-                       sys.argv[8], sys.argv[9])
+                       sys.argv[8])
     elif mode.startswith("case2") or mode.startswith("case3") or mode == "fail":
         # fail = expect fail-closed (case7 sends PROBE_MODE=fail directly)
         rc = run_case1(sys.argv[2], int(sys.argv[3]), sys.argv[4],

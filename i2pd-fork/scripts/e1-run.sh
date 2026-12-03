@@ -214,15 +214,11 @@ esac
 # positional #8: wait budget for case1* modes, scenario params file for
 # case4/5 modes (e1-probe.py parses its own format per mode)
 PROBE_LAST=60
-PROBE_EXTRA=""
 case "$CASE" in
   case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
-  case6)
-    PROBE_LAST="$WDIR/cli.stdout"
-    PROBE_EXTRA=$(grep -a 'srv: ' "$WDIR/mapping.txt" 2>/dev/null | head -1 \
-      | sed -n 's/.*ident_b64_full=\([^ ]*\).*/\1/p');;
+  case6) PROBE_LAST="$WDIR/cli.stdout";;
 esac
-python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" $PROBE_EXTRA \
+python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -448,27 +444,36 @@ if [ "$CASE" = "case6" ]; then
   } >> "$LOGDIR/$CASE.txt"
   c6_fail() { echo "  FAIL(case6): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
   c6_ok()   { echo "  OK(case6): $1" >> "$LOGDIR/$CASE.txt"; }
-  SRV_IDENT_B64=$(grep -a 'srv:' "$WDIR/mapping.txt" 2>/dev/null | head -1 | sed -n 's/.*ident_b64_full=\([^ ]*\).*/\1/p')
-  echo "  srv_ident_b64=$SRV_IDENT_B64" >> "$LOGDIR/$CASE.txt"
-  if ls_expired_logged "$WDIR/cli.stdout" "$SRV_IDENT_B64"; then
+  # round 19 item 2.2: the expiry marker names the DESTINATION ident of srv
+  # (the LS cache key), not the router ident from mapping.txt. Derive it from
+  # srv.keys via the helper (same source as derive_ident in the probe).
+  SRV_DEST_B64=$(b32_to_i2p_b64 "$("$HELPER" ident "$E1MAT/srv.keys" 2>/dev/null)")
+  echo "  srv_dest_b64=$SRV_DEST_B64" >> "$LOGDIR/$CASE.txt"
+  if [ -z "$SRV_DEST_B64" ]; then
+    c6_fail "srv_dest_b64 could not be derived from srv.keys -- criteria not evaluated"
+  elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64"; then
     c6_ok "LAS expiry marker in cli.log -- test condition created"
   else
-    c6_fail "no 'Remote LeaseSet $SRV_IDENT_B64 expired' line -- the cache never expired, test condition was NOT created"
+    c6_fail "no 'Remote LeaseSet $SRV_DEST_B64 expired' line -- the cache never expired, test condition was NOT created"
   fi
   SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   SEND3_TS=$(grep -aoE 'send3_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   SEND4_TS=$(grep -aoE 'send4_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   RESOLVE2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   echo "  send2=$SEND2_TS send3=$SEND3_TS resolve2=$RESOLVE2_TS send4=$SEND4_TS" >> "$LOGDIR/$CASE.txt"
-  st=$(msg_status_count "$LOGDIR/$CASE.txt" 21)
-  if [ "$st" -ge 2 ]; then
-    c6_ok "send2+send3: both gave MessageStatus 21 (NoLeaseSet) -- router does not self-heal"
+  # round 19 item 2.4: per-send status check. Status 4 (success) is legal on
+  # send1/send4, so only send2/send3's own lists are examined.
+  if send_status_check "$LOGDIR/$CASE.txt" send2; then
+    c6_ok "send2: MessageStatus 21 (NoLeaseSet), no 4 -- router does not self-heal"
+  elif send_status_has "$LOGDIR/$CASE.txt" send2 4; then
+    c6_fail "DECODE send2 got MessageStatus 4 -- the cache did not expire, the test condition was NOT created. Result is not re-interpreted."
   else
-    if grep -aq 'MessageStatus status=4' "$LOGDIR/$CASE.txt" 2>/dev/null; then
-      c6_fail "DECODE send2 got MessageStatus 4 -- the cache did not expire, the test condition was NOT created. Result is not re-interpreted."
-    else
-      c6_fail "send2/send3: fewer than 2x MessageStatus 21 (found $st)"
-    fi
+    c6_fail "send2: statuses=[$(send_status_list "$LOGDIR/$CASE.txt" send2)], expected 21 (NoLeaseSet) without 4"
+  fi
+  if send_status_check "$LOGDIR/$CASE.txt" send3; then
+    c6_ok "send3: MessageStatus 21 again -- router must not self-heal"
+  else
+    c6_fail "send3: statuses=[$(send_status_list "$LOGDIR/$CASE.txt" send3)], expected 21 (NoLeaseSet) without 4"
   fi
   n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
   echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
