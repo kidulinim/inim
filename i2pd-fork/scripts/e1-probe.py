@@ -375,10 +375,68 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     if not pump_until_session_and_ls2():
         print("  FAIL: no CreateSession/LS2 exchange in budget")
         return 1
-    rc1, ident1, _ = resolve("resolve1")
+    rc1, ident1, t_r1 = resolve("resolve1")
+    print(f"resolve1_time_local={t_r1}")
     if rc1 != HOST_REPLY_OK or not ident1:
         print("  FAIL: resolve1 did not return an identity")
         return 1
+    # ---- scenario (round 15 section 2, frozen criteria) ----
+    failures = []
+    removal_time = ""
+    if with_send:
+        # case4 / case4nc: deliver before removal (criterion: srv-side receipt
+        # in [send1 .. send1+15s] -- checked in e1-run.sh, MessageStatus of
+        # both sends is recorded as-is and never judged here).
+        t_send1, st1 = send_raw(ident1)
+        print(f"send1_time_local={t_send1} statuses={st1}")
+        rc2, ident2, t_r2 = resolve("resolve2-before-removal")
+        if rc2 != HOST_REPLY_OK or not ident2:
+            failures.append("resolve2-before-removal did not return an identity")
+        else:
+            print(f"resolve2_time_local={t_r2}")
+    else:
+        # case5 / case5nc: second resolve within the cache window (trap 2):
+        # e1-run.sh asserts dblookup_growth == 0 between the two marks.
+        rc2, ident2, t_r2 = resolve("resolve2-cache-window")
+        if rc2 != HOST_REPLY_OK or not ident2:
+            failures.append("resolve2-cache-window did not return an identity")
+        else:
+            print(f"resolve2_time_local={t_r2}")
+
+    if with_trigger:
+        hook_found, removal_time, result_word = write_trigger_and_wait_hook(
+            trigger_path, cli_log_path, blinded_for_trigger)
+        print(f"removal_time_local={removal_time} hook_result={result_word or 'NONE'}")
+        if not hook_found:
+            failures.append("no hook line in cli.log within 10s after trigger")
+        elif result_word != "removed":
+            failures.append(f"hook result={result_word}, expected removed")
+    else:
+        # negative control: nothing is removed; a hook line here would mean
+        # the trigger fired without a trigger file (asserted in e1-run.sh with
+        # no_key_hook_line; just note the expectation).
+        print(f"removal_time_local={time.strftime('%H:%M:%S', time.localtime())} "
+              f"(nc: no trigger file written)")
+
+    if with_send:
+        # case4 / case4nc: send AFTER the removal point.
+        t_send2, st2 = send_raw(ident1)
+        print(f"send2_time_local={t_send2} statuses={st2}")
+        rc3, ident3, t_r3 = resolve("resolve-after-removal")
+    else:
+        # case5 / case5nc: resolve after the removal point.
+        rc3, ident3, t_r3 = resolve("resolve-after-removal")
+    print(f"resolve_final_time_local={t_r3} result={rc3}")
+    expected_rc = 1 if with_trigger else 0
+    if rc3 != expected_rc:
+        failures.append(f"final resolve result={rc3}, expected {expected_rc}"
+                        f" ({'fail-closed' if with_trigger else 'cache hit'})")
+    if failures:
+        for f in failures:
+            print(f"  FAIL: {f}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
 
 def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeout=10):
     """Write the key-removal trigger file the patch-0012 watcher polls for
@@ -410,6 +468,9 @@ def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeou
                 result_word = line.split("result=", 1)[1].split()[0].rstrip(",)")
                 return True, removal_time_local, result_word
     return False, removal_time_local, ""
+
+if __name__ == "__main__":
+    import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode.startswith("case1"):
         send = (mode == "case1b")
@@ -417,6 +478,21 @@ def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeou
                        sys.argv[5], sys.argv[6], sys.argv[7],
                        int(sys.argv[8]) if len(sys.argv) > 8 else 60,
                        "pass", send)
+    elif mode in ("case4", "case5", "case4nc", "case5nc"):
+        # round 15 section 2: cases 4/5 + negative controls. One I2CP session
+        # for the whole scenario. Positional args:
+        #   host port b33name helper keysfile srvkeys <p4.json>
+        # p4.json (written by e1-run.sh) carries:
+        #   trigger_path, cli_log_path, srv_b33, blinded_for_trigger
+        with open(sys.argv[8]) as f:
+            p4 = json.load(f)
+        with_trigger = not mode.endswith("nc")
+        with_send = mode.startswith("case4")
+        rc = run_case45(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                        sys.argv[5], sys.argv[6], sys.argv[7],
+                        p4["trigger_path"], p4["cli_log_path"],
+                        p4["srv_b33"], p4["blinded_for_trigger"],
+                        with_trigger, with_send)
     elif mode.startswith("case2") or mode.startswith("case3"):
         rc = run_case1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                        sys.argv[5], sys.argv[6], sys.argv[7],

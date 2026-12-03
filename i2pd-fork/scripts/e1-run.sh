@@ -76,6 +76,20 @@ case "$CASE" in
     SRV_LS_PUB_B64=$(cat "$E1MAT/srv-ls.pub_b64")
     SRV_LS_PRIV_B64=$(head -c 64 "$E1MAT/srv-ls.4.dat" | tail -c 32 | base64 -w0)
     printf '%s\n' "$SRV_B33" > "$E1MAT/srv-ls.4.b32"
+    # e1-stand.sh gen_conf enables the patch-0012 key-removal watcher in cli
+    # (inim.test.keyremove) when this marker exists. The trigger file itself
+    # must NOT pre-exist: the probe creates it at removal time (tmp+rename).
+    touch "$E1MAT/keyremove.enable"
+    rm -f "$E1MAT/keyremove.trigger"
+    # scenario params the probe consumes (see e1-probe.py run_case45)
+    cat > "$E1MAT/p4.json" <<EOF
+{
+  "trigger_path": "$E1MAT/keyremove.trigger",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "srv_b33": "$SRV_B33",
+  "blinded_for_trigger": "$SRV_BLINDED"
+}
+EOF
     echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)";;
 esac
 # Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
@@ -174,7 +188,13 @@ case "$CASE" in
   case1b) PROBE_MODE="case1b";;
   case1)  PROBE_MODE="case1";;
 esac
-python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" 60 \
+# positional #8: wait budget for case1* modes, scenario params file for
+# case4/5 modes (e1-probe.py parses its own format per mode)
+PROBE_LAST=60
+case "$CASE" in
+  case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
+esac
+python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -213,6 +233,105 @@ if [ "$CASE" = "case1b" ] && [ "$PROBE_RC" = "0" ]; then
     PROBE_RC=1
   fi
 fi
+
+# round 15 cases 4/5 + negative controls: log criteria (frozen matrix,
+# case-4 criterion amended BEFORE first run -- round 16 item 3, trap 3).
+# All windows use the probe's own printed timestamps (same HH:MM:SS scale as
+# i2pd logs), never hard-coded clock values.
+case "$CASE" in
+  case4|case5|case4nc|case5nc)
+    {
+      echo ""
+      echo "---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----"
+    } >> "$LOGDIR/$CASE.txt"
+    CCLI="$WDIR/cli.stdout"
+    CSRV="$WDIR/srv.stdout"
+    SEND1_TS=$(grep -aoE 'send1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES1_TS=$(grep -aoE 'resolve1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    REML_TS=$(grep -aoE 'removal_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    STORE_HASH=$(grep -ahoE 'Store request: LeaseSet2 of type 5 for [a-z2-7]+' "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null | head -1 | awk '{print $NF}')
+    echo "  store_hash=$STORE_HASH send1=$SEND1_TS send2=$SEND2_TS resolve1=$RES1_TS resolve2=$RES2_TS removal=$REML_TS" >> "$LOGDIR/$CASE.txt"
+    c45_fail() { echo "  FAIL($1): $2" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    c45_ok()   { echo "  OK($1): $2" >> "$LOGDIR/$CASE.txt"; }
+    if [ "$CASE" = "case4" ]; then
+      n=$(rx_in_window "$CSRV" "$SEND1_TS" 15)
+      echo "  rx_in_window[send1..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+      [ "$n" -ge 1 ] || c45_fail case4 "no srv receipt in [send1 .. +15s]"
+      n=$(rx_in_window "$CSRV" "$REML_TS" 30)
+      echo "  rx_in_window[removal..+30s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
+      [ "$n" -eq 0 ] || c45_fail case4 "new srv receipt in [removal .. +30s]"
+      if hook_ecies_regressed "$CCLI" >> "$LOGDIR/$CASE.txt"; then
+        c45_ok case4 "hook line result=removed, ecies_sessions regressed (live session revoked)"
+      else
+        c45_fail case4 "no hook line with result=removed and ecies_sessions=N->M (N>=1, M<N)"
+      fi
+      if srv_no_temp_keys_type4 "$CSRV" "$SRV_B33"; then
+        c45_ok case4 "srv loaded seeded temp key (no 'Creating new temporary keys of type 4')"
+      else
+        c45_fail case4 "srv generated its own type-4 temp key -- seeded srv-ls.4.dat NOT loaded"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_ok case4 "LeaseSet cache evicted"
+      else
+        c45_fail case4 "no LeaseSet cache evicted line in cli.log"
+      fi
+      if no_key_ring_result1 "$CCLI"; then
+        c45_ok case4 "post-removal resolve fail-closed (no key ring entry)"
+      else
+        c45_fail case4 "post-removal resolve did not go fail-closed (missing 'no key ring entry')"
+      fi
+    fi
+    if [ "$CASE" = "case5" ]; then
+      growth=$(dblookup_growth "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$STORE_HASH" "$RES1_TS" "$RES2_TS")
+      echo "  dblookup_growth[resolve1..resolve2]=$growth store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
+      [ "$growth" = "0" ] || c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) between the two resolves"
+      if ls_cache_evicted "$CCLI"; then
+        c45_ok case5 "LeaseSet cache evicted"
+      else
+        c45_fail case5 "no LeaseSet cache evicted line in cli.log"
+      fi
+      if no_key_ring_result1 "$CCLI"; then
+        c45_ok case5 "post-removal resolve fail-closed (no key ring entry)"
+      else
+        c45_fail case5 "post-removal resolve did not go fail-closed (missing 'no key ring entry')"
+      fi
+      if hook_ecies_regressed "$CCLI" >> "$LOGDIR/$CASE.txt"; then
+        c45_ok case5 "hook line present (ecies_sessions recorded as-is, NOT a criterion here)"
+      else
+        echo "  NOTE(case5): hook line not matched -- ecies_sessions recorded as-is (not a criterion)" >> "$LOGDIR/$CASE.txt"
+      fi
+    fi
+    if [ "$CASE" = "case4nc" ]; then
+      if no_key_hook_line "$CCLI"; then
+        c45_ok case4nc "no hook line (key never removed)"
+      else
+        c45_fail case4nc "hook line present although no trigger file was ever written"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_fail case4nc "cache evicted despite no key removal"
+      else
+        c45_ok case4nc "no LeaseSet cache evicted (nothing was removed)"
+      fi
+      n=$(rx_in_window "$CSRV" "$REML_TS" 30)
+      echo "  rx_in_window[removal..+30s]=$n (expect >=1: delivery still works)" >> "$LOGDIR/$CASE.txt"
+      [ "$n" -ge 1 ] || c45_fail case4nc "no srv receipt in [removal .. +30s] -- delivery must still work"
+    fi
+    if [ "$CASE" = "case5nc" ]; then
+      if no_key_hook_line "$CCLI"; then
+        c45_ok case5nc "no hook line (key never removed)"
+      else
+        c45_fail case5nc "hook line present although no trigger file was ever written"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_fail case5nc "cache evicted despite no key removal"
+      else
+        c45_ok case5nc "no LeaseSet cache evicted (nothing was removed)"
+      fi
+    fi
+    ;;
+esac
 
 # round 9 item 8: identity mapping + type-5 replication evidence
 cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
