@@ -721,6 +721,31 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     if 21 not in st3:
         failures.append(f"send3 statuses={st3}, expected 21 (router self-healed or odd)")
 
+    # ---- round 19: HOLD resolve2 until the [send2..+300s] window is closed ----
+    # The frozen matrix requires BOTH rx_in_window[send2..+300s]=0 (no delivery
+    # right after expiry) AND rx_in_window[send4..+15s]>=1 (delivery restored
+    # after resolve2). Those two are mutually exclusive while send4 lands
+    # inside the 300s window, so resolve2 is deferred -- criteria untouched,
+    # only the step ORDER makes them satisfiable together (nothing is delivered
+    # in the window, then delivery resumes after it).
+    import datetime as _dt
+    _t_send2 = _dt.datetime.strptime(t_send2, "%H:%M:%S")
+    _hold_deadline = _t_send2 + _dt.timedelta(seconds=320)
+    _now = lambda: _dt.datetime.strptime(time.strftime("%H:%M:%S", time.localtime()), "%H:%M:%S")
+    _dots = 0
+    while _now() < _hold_deadline:
+        try:
+            r, _, _ = select.select([session], [], [], 2.0)
+            if r:
+                mtype, payload = read_frame(session, timeout=1)
+                if mtype == T_REQUEST_VARIABLE_LEASESET:
+                    answer_rvl(payload)
+        except (socket.timeout, OSError):
+            pass
+        _left = (_hold_deadline - _now()).total_seconds()
+        if _left > 0 and time.time() - _dots > 45:
+            print(f"  [window] holding resolve2 until send2..+300s closes ({int(_left)}s left)", flush=True)
+            _dots = time.time()
     # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
     rc2, ident2, t_r2 = resolve("resolve2")
     print(f"resolve2_time_local={t_r2}")
