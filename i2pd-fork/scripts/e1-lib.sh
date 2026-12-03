@@ -213,8 +213,9 @@ import sys, re, datetime, base64
 fa, fb, hash_b32, t1, t2 = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 raw = base64.b32decode(hash_b32.upper().rstrip('=') + '=' * (-len(hash_b32.rstrip('=')) % 8))
 b64 = base64.b64encode(raw).decode().rstrip('=')
+b64i = b64.replace('+', '-').replace('/', '~')  # I2P base64 alphabet variant
 w1, w2 = t1, t2
-pat = re.compile(r'NetDb: DatabaseLookup for ' + re.escape(b64) + r'.* received')
+pat = re.compile(r'NetDb: DatabaseLookup for (?:' + re.escape(b64) + '|' + re.escape(b64i) + r').* received')
 n = 0
 for path in (fa, fb):
     try:

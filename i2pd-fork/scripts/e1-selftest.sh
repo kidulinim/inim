@@ -201,6 +201,57 @@ ff_sees_other "$D" ""; t "T28 empty ident abbreviation -> rc=1 (never a silent p
 n=$(cff_count_after "$D" 00:52:00); [ "$n" = 2 ]; t "T29 cff_count_after counts only lines after the cutoff (2)" 0 $?
 n=$(cff_count_after "$TMP/ff_healthy.log" 00:00:00); [ "$n" = 0 ]; t "T30 healthy floodfill -> 0 'Can't find floodfill' lines" 0 $?
 
+echo "[selftest] === rx_in_window / dblookup_growth (round 15 traps 2: cache-hit proof) ==="
+D="$TMP/rxwin.log"
+cat > "$D" << 'EOF'
+12:00:10@1 debug - Destination: Missing datagram destination
+12:00:40@1 debug - Destination: HandleDataMessage
+12:01:10@1 debug - Destination: Missing datagram destination
+EOF
+n=$(rx_in_window "$D" 12:00:00 30); [ "$n" = 1 ]; t "T40 rx_in_window [t..+30s] counts only in-window lines (1)" 0 $?
+n=$(rx_in_window "$D" 12:00:00 70); [ "$n" = 3 ]; t "T41 rx_in_window wider window sees all 3 lines (incl. 12:00:40)" 0 $?
+n=$(rx_in_window "$D" 12:02:00 30); [ "$n" = 0 ]; t "T42 rx_in_window empty window -> 0" 0 $?
+# dblookup_growth: store hash is base32 in Store request, base64 in DatabaseLookup.
+# Fixture hash_b32 = b32encode(b64decode('AbCdEf12')) (raw byte pattern one
+# byte filler is fine, dblookup_growth only re-encodes it).
+HASH_B32=$(python3 -c "import base64; raw=base64.b64decode('AbCdEf12' + '='*(-8%4)); print(base64.b32encode(raw).decode().rstrip('=').lower())")
+HASH_B64='AbCdEf12'
+D1="$TMP/ff1_db.log"; D2="$TMP/ff2_db.log"
+echo "12:00:05@1 debug - NetDb: DatabaseLookup for $HASH_B64 received" > "$D1"
+: > "$D2"
+n=$(dblookup_growth "$D1" "$D2" "$HASH_B32" 12:00:00 12:00:30); [ "$n" = 1 ]; t "T43 dblookup_growth counts lookup in window (1)" 0 $?
+# cache-hit window: second resolve must NOT add lookups
+n=$(dblookup_growth "$D1" "$D2" "$HASH_B32" 12:01:00 12:01:30); [ "$n" = 0 ]; t "T44 dblookup_growth cache-hit window -> 0 (trap 2 PASS condition)" 0 $?
+n=$(dblookup_growth "$D1" "$D2" "$HASH_B32" 12:00:00 12:01:30); [ "$n" = 1 ]; t "T45 dblookup_growth wider window catches the lookup (1)" 0 $?
+echo "12:01:15@1 debug - NetDb: DatabaseLookup for $HASH_B64 received" >> "$D2"
+n=$(dblookup_growth "$D1" "$D2" "$HASH_B32" 12:01:00 12:01:30); [ "$n" = 1 ]; t "T46 dblookup_growth MUTATION: lookup in second-resolve window -> 1 (case5 cache-hit would FAIL)" 0 $?
+D="$TMP/hook_ok.log"
+printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=removed, ecies_sessions=1->0\n' > "$D"
+hook_ecies_regressed "$D"; t "T31 hook 1->0 (live session revoked) -> rc=0" 0 $?
+# mutation: session count did not regress (key not loaded / wrong key)
+D="$TMP/hook_1to1.log"
+printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=removed, ecies_sessions=1->1\n' > "$D"
+hook_ecies_regressed "$D"; t "T32 MUTATION 1->1 (no session revoked) -> rc!=0 (false-PASS closed)" 1 $?
+D="$TMP/hook_oldfmt.log"
+printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=removed\n12:00:01@1 info - RemoveKeyRingKey: ... + sessions terminated\n' > "$D"
+hook_ecies_regressed "$D"; t "T33 MUTATION old hook line without ecies tail (pre-round-16) -> rc!=0" 1 $?
+sessions_terminated_logged "$D"; t "T33b 'sessions terminated' IS present (old false PASS) -- not used as criterion any more" 0 $?
+D="$TMP/hook_notfound.log"
+printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=not found, ecies_sessions=1->1\n' > "$D"
+hook_ecies_regressed "$D"; t "T34 result=not found -> rc!=0" 1 $?
+D="$TMP/srv_seed.log"
+printf '12:00:01@1 info - Destination: Local address abcdefg32.b32.i2p\n' > "$D"
+srv_no_temp_keys_type4 "$D" abcdefg32; t "T35 srv loaded seeded key (no type-4 line) -> rc=0" 0 $?
+D="$TMP/srv_own.log"
+printf '12:00:01@1 info - ClientDestination: Creating new temporary keys of type 4 for address abcdefg32.b32.i2p\n' > "$D"
+srv_no_temp_keys_type4 "$D" abcdefg32; t "T36 srv generated OWN type-4 key -> rc!=0" 1 $?
+srv_no_temp_keys_type4 "$D" otherb32xx; t "T37 same line for a DIFFERENT b32 -> rc=0 (per-ident check)" 0 $?
+D="$TMP/nckey_clean.log"
+printf '12:00:01@1 info - something unrelated\n' > "$D"
+no_key_hook_line "$D"; t "T38 nc: no hook line -> rc=0" 0 $?
+D="$TMP/nckey_hook.log"
+printf '12:00:01@1 info - INIM test hook: key removal triggered for AbCdEf12, result=removed, ecies_sessions=1->0\n' > "$D"
+no_key_hook_line "$D"; t "T39 nc MUTATION: hook fired without trigger -> rc!=0" 1 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0
