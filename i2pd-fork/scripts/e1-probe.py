@@ -578,7 +578,8 @@ if __name__ == "__main__":
                         p4["trigger_path"], p4["cli_log_path"],
                         p4["srv_b33"], p4["blinded_for_trigger"],
                         with_trigger, with_send)
-    elif mode.startswith("case2") or mode.startswith("case3"):
+    elif mode.startswith("case2") or mode.startswith("case3") or mode == "fail":
+        # fail = expect fail-closed (case7 sends PROBE_MODE=fail directly)
         rc = run_case1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                        sys.argv[5], sys.argv[6], sys.argv[7],
                        int(sys.argv[8]) if len(sys.argv) > 8 else 60,

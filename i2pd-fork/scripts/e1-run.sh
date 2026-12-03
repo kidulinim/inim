@@ -14,6 +14,15 @@ I2PD_SRC="${I2PD_SRC:-/home/i2pd-src}"
 I2PD="${I2PD:-$I2PD_SRC/i2pd}"
 CASE="${1:-case1}"
 HELPER="$E1MAT/e1-keyhelper"
+# Per-mode cleanliness (round 18): ci-e1-cases.sh runs every mode with the
+# same E1MAT, so stale artifacts of the previous mode must not leak into this
+# run's stand. The srv LeaseSet-key seed and the key-removal watcher marker
+# are created ONLY by the case4/5 branch below -- for every other mode they
+# are removed here (a stale keyremove.enable would silently arm the patch-0012
+# watcher in case7, a stale srv-ls.4.dat would key srv unexpectedly).
+rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
+      "$E1MAT/srv-ls.4.dat" "$E1MAT/srv-ls.4.b32" "$E1MAT/srv-ls.pub_b64" \
+      "$E1MAT/p4.json"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -53,8 +62,14 @@ keys = srv.destkeys
 signaturetype = 7
 cryptotype = 4
 i2cp.leaseSetType = 5
-i2cp.leaseSetAuthType = 1
-i2cp.leaseSetClient.dh.000 = 0:$SRV_AUTH_PUB
+$(if [ "$CASE" = "case7" ]; then
+  # Round 18 item 2: case7 publishes an encrypted LS (type 5) WITHOUT
+  # per-client auth -- server emits an encrypted LS2 with layer1Flags=0.
+  # The client's rejection comes from patch 0004 ("no per-client auth").
+  echo "# case7: deliberately NO i2cp.leaseSetAuthType / i2cp.leaseSetClient.dh"
+else
+  printf 'i2cp.leaseSetAuthType = 1\ni2cp.leaseSetClient.dh.000 = 0:%s\n' "$SRV_AUTH_PUB"
+fi)
 TUN
 cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
 # Round 15 trap 1 (cases 4/5 + negative controls): Ratchet-session revocation
@@ -100,7 +115,9 @@ esac
 # Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
 # key = the exact X25519 private key whose public half the server authorises.
 case "$CASE" in
-  case1|case1b)
+  case1|case1b|case7)
+    # case7 (round 18 item 2): the CORRECT key -- the rejection must come
+    # from the LS lacking per-client auth (patch 0004), NOT from a missing key
     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
   case2)
     # round 9.1 item 2: a RANDOM valid 32-byte X25519 key (not zeros)
@@ -192,6 +209,7 @@ PROBE_MODE="$CASE"
 case "$CASE" in
   case1b) PROBE_MODE="case1b";;
   case1)  PROBE_MODE="case1";;
+  case7)  PROBE_MODE="fail";;   # round 18 item 2: expect HostReply result=1
 esac
 # positional #8: wait budget for case1* modes, scenario params file for
 # case4/5 modes (e1-probe.py parses its own format per mode)
@@ -375,6 +393,42 @@ case "$CASE" in
     fi
     ;;
 esac
+
+# round 18 item 2: case7 log criteria (frozen matrix, round 18 section).
+# Positive/negative ordering per the process rule: the "no per-client auth"
+# line is the POSITIVE proof the LS went through the HasClientAuth check;
+# only then are the negative checks ("no key ring entry" / "Can't calculate
+# authCookie" absent) allowed as evidence of the correct rejection reason.
+if [ "$CASE" = "case7" ]; then
+  {
+    echo ""
+    echo "---- case 7 log criteria (round 18 item 2) ----"
+  } >> "$LOGDIR/$CASE.txt"
+  c7_fail() { echo "  FAIL(case7): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+  c7_ok()   { echo "  OK(case7): $1" >> "$LOGDIR/$CASE.txt"; }
+  if grep -aq 'type-5=2/2' "$LOGDIR/stand.txt" 2>/dev/null; then
+    c7_ok "gate: type-5=2/2 (encrypted LS published by srv)"
+  else
+    c7_fail "gate: srv did not publish the encrypted LS (no 'type-5=2/2' in stand.txt)"
+  fi
+  if grep -aq 'New remote encrypted LeaseSet2 failed: no per-client auth' "$WDIR/cli.stdout" 2>/dev/null; then
+    c7_ok "rejection with 'no per-client auth' suffix (patch 0004 path taken)"
+  else
+    if grep -aq 'New remote encrypted LeaseSet2 failed' "$WDIR/cli.stdout" 2>/dev/null; then
+      c7_fail "generic 'New remote encrypted LeaseSet2 failed' WITHOUT 'no per-client auth' suffix -- rejected for a different reason"
+    else
+      c7_fail "no 'New remote encrypted LeaseSet2 failed: no per-client auth' line in cli.log"
+    fi
+  fi
+  # negative checks -- valid ONLY alongside the positive marker above
+  # (round 18, process rule; both are checked after the positive one)
+  grep -aq 'no key ring entry' "$WDIR/cli.stdout" 2>/dev/null && \
+    c7_fail "'no key ring entry' present -- rejection was a missing-key failure, not the LS format"
+  grep -aq "Can't calculate authCookie" "$WDIR/cli.stdout" 2>/dev/null && \
+    c7_fail "authCookie calculation attempted -- the LS must be rejected on format first"
+  grep -aq 'no key ring entry\|Can.t calculate authCookie' "$WDIR/cli.stdout" 2>/dev/null || \
+    c7_ok "no 'no key ring entry' and no 'Can't calculate authCookie' (rejection reason is LS format)"
+fi
 
 # round 9 item 8: identity mapping + type-5 replication evidence
 cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
