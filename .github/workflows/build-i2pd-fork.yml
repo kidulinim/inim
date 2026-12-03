@@ -177,7 +177,7 @@ jobs:
   e1:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90   # round 18: case6 alone takes ~17 min (10 modes total)
     permissions:
       contents: write
     steps:
