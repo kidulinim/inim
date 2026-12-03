@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | run |
 |---|---|---|---|---|
+| ee6d9b0eb440189dc42817607361abd3516be3f4 | 2026-12-03T08:14:05Z | success | e1:success | job=e1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok | https://github.com/kidulinim/inim/actions/runs/47060000796 |
 | ee6d9b0eb440189dc42817607361abd3516be3f4 | 2026-12-03T07:45:47Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped | https://github.com/kidulinim/inim/actions/runs/47060000796 |
 | dc7b0b368ff7e310bd7bc292cd32e59b350be275 | 2026-12-02T21:23:47Z | success | e1:success | job=e1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok | https://github.com/kidulinim/inim/actions/runs/46969732316 |
 | dc7b0b368ff7e310bd7bc292cd32e59b350be275 | 2026-12-02T21:20:16Z | success | e1:success | job=e1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok | https://github.com/kidulinim/inim/actions/runs/46969611413 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | dae372c1ee89d1ebfb57f6b46b31efc463770f1a | 2026-11-24T10:55:34Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok | https://github.com/kidulinim/inim/actions/runs/45378939369 |
 | d9ae781a7feb108bf616f5114b5ba50b48409bf1 | 2026-11-24T10:50:22Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok | https://github.com/kidulinim/inim/actions/runs/45378135400 |
 | fb669ab3273a42bcf4908490becd171b8dd156ce | 2026-11-24T10:31:03Z | success | success |  V1=ok V2=ok V3=ok V4=ok V5=ok | https://github.com/kidulinim/inim/actions/runs/45375078675 |
-| e687300c62395ba295966ecc82b1454d47a0ebfc | 2026-11-24T09:08:15Z | success | success |  V1=ok V2=ok V3=ok | https://github.com/kidulinim/inim/actions/runs/45361854919 |

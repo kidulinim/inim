@@ -1,0 +1,39 @@
+E-1 case4/5: host=127.0.0.1 port=7654 b33=l5egqm7w3zsq5ln3a4w4rsw5t2xm33oufhm4mtki7omjobktm5htivut.b32.i2p budget=90s with_trigger=False with_send=True
+srv_identity=2puxiw4iqsxznpgcepamcctcnsc6rzlk4axkd4r56ggw3vms7hdq
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=56218
+  -> CreateLeaseSet2 (type 41, 3 leases) in reply to RequestVariableLeaseSet
+  -> HostLookup resolve1 (reqId=1796285419)
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=08:10:12
+  -> SendMessage streaming SYN (recvStreamID=0x3af4353d, 479 bytes)
+  <- MessageStatus status=1 (SYN)
+  <- MessageStatus status=4 (SYN)
+  <- MessagePayload protocol=6 len=219
+syn_send_time_local=08:10:12
+session_established_time_local=08:10:12
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+send1_time_local=08:10:12 statuses=[1, 4]
+  -> HostLookup resolve2-before-removal (reqId=1796285450)
+  <- HostReply result=0 ident_len=391 (resolve2-before-removal)
+resolve2_time_local=08:10:43
+removal_time_local=08:10:43 (nc: no trigger file written)
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+send2_time_local=08:10:43 statuses=[1, 4]
+  -> HostLookup resolve-after-removal (reqId=1796285480)
+  <- HostReply result=0 ident_len=391 (resolve-after-removal)
+resolve_final_time_local=08:11:13 result=0
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----
+  store_hash=bvvajqh7l462k77b446hhtvplrjv7sc5mj7au7bdkay6ailzmm2a send1=08:10:12 send2=08:10:43 resolve1=08:10:12 resolve2=08:10:43 removal=08:10:43
+  OK(case4nc): no hook line (key never removed)
+  OK(case4nc): no LeaseSet cache evicted (nothing was removed)
+  rx_in_window[removal..+30s]=1 (expect >=1: delivery still works)
+  OK(case4nc): delivery after the removal point (key never removed)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
