@@ -1,0 +1,94 @@
+Reviewer round 16: local run of all 8 E-1 modes via ci-e1-cases.sh
+commit: ee6d9b0 = wip/e1-cases45 + reviewer commit (scripts byte-identical to the run; ci-evidence.sh V7 fix applied before validation)
+binary sha256: 2a5625919370cf432d98c07eafa2809e3b6ed87a98321b7303ea69737504922f (pinned base + 12 patches of main eae3489, -DINIM_TEST_HOOKS)
+
+=== case1-20261203T070321Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
+
+=== case1b-20261203T070600Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
+
+=== case2-20261203T070914Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+  OK(NC): fail-closed reason lines present
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
+
+=== case3-20261203T071258Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+  OK(NC): fail-closed reason lines present
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
+
+=== case4-20261203T071635Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+session_established_time_local=14:19:09
+resolve_final_time_local=14:20:11 result=1
+  rx_in_window[send1..+15s]=1 (expect >=1)
+  rx_in_window[removal..+30s]=0 (expect 0)
+  OK(V7): srv_identity == Local address in srv.log
+  OK(case4): LeaseSet cache evicted
+  OK(case4): hook line result=removed, ecies_sessions regressed (live session revoked)
+  OK(case4): post-removal resolve fail-closed (no key ring entry)
+  OK(case4): ratchet session established before removal (srv answered the streaming SYN)
+  OK(case4): srv used the seeded LeaseSet key (file byte-identical, no 'Creating new temporary keys')
+  OK: no secret variants in run dir
+14:19:41@502/info - INIM test hook: key removal triggered for sUmkAezp, result=removed, ecies_sessions=1->0
+
+=== case4nc-20261203T072301Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+session_established_time_local=14:25:54
+resolve_final_time_local=14:26:55 result=0
+  rx_in_window[removal..+30s]=1 (expect >=1: delivery still works)
+  OK(V7): srv_identity == Local address in srv.log
+  OK(case4nc): delivery after the removal point (key never removed)
+  OK(case4nc): no LeaseSet cache evicted (nothing was removed)
+  OK(case4nc): no hook line (key never removed)
+  OK: no secret variants in run dir
+
+=== case5-20261203T072016Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+resolve_final_time_local=14:22:56 result=1
+  dblookup_growth[resolve2_send..resolve2+2s]=0 store_hash=iavn5yo6vrvdj24u2xgl3bk7lo7eqzjduym6ptoniz5oz75subdq (expect 0)
+  OK(V7): srv_identity == Local address in srv.log
+  OK(case5): LeaseSet cache evicted
+  OK(case5): cache hit: no DatabaseLookup for the store hash during the second resolve
+  OK(case5): post-removal resolve fail-closed (no key ring entry)
+  OK: no secret variants in run dir
+14:22:56@864/info - INIM test hook: key removal triggered for 2ihiPREA, result=removed, ecies_sessions=0->0
+
+=== case5nc-20261203T072700Z
+stand_attempts: 1 (failed: 0)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+resolve_final_time_local=14:29:39 result=0
+  OK(V7): srv_identity == Local address in srv.log
+  OK(case5nc): no LeaseSet cache evicted (nothing was removed)
+  OK(case5nc): no hook line (key never removed)
+  OK: no secret variants in run dir
+
+=== ci-evidence.sh (PUSH=0) on these 8 dirs
+evidence_validation: V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=FAIL V8=ok
+
+=== MUTATION: case4 with the pre-round-16 seed file name (<b33>.4.dat)
+  rx_in_window[send1..+15s]=1 (expect >=1)
+  rx_in_window[removal..+30s]=1 (expect 0)
+  FAIL(case4): new srv receipt in [removal .. +30s]
+  FAIL(case4): no hook line with result=removed and ecies_sessions=N->M (N>=1, M<N)
+  OK(case4): ratchet session established before removal (srv answered the streaming SYN)
+  FAIL(case4): srv did NOT use the seeded LeaseSet key
+  OK(case4): LeaseSet cache evicted
+  OK(case4): post-removal resolve fail-closed (no key ring entry)
+  OK(V7): srv_identity == Local address in srv.log
+14:02:07@316/info - INIM test hook: key removal triggered for BRRihBK9, result=removed, ecies_sessions=1->1
+send2_time_local=14:02:08 statuses=[1, 4]
