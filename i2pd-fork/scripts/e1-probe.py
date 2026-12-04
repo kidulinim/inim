@@ -67,6 +67,22 @@ def derive_ident(helper, keysfile):
     """b32 IdentHash of a keys file via e1-keyhelper ident<SHA256 identity>."""
     return subprocess.check_output([helper, "ident", keysfile]).decode().strip()
 
+def ident_b32_to_i2p_b64(ident_b32):
+    """Convert a 32-byte I2P IdentHash in base32 to padded I2P base64.
+    Independent of any shell helper. Round 19 item 1:
+    - exactly 52 characters after stripping '=';
+    - decodes to exactly 32 bytes;
+    - translates '+'->'-' and '/'->'~'; keeps '=' padding.
+    Raises ValueError on empty, malformed or wrong-length input."""
+    s = ident_b32.strip().rstrip("=").upper()
+    if len(s) != 52:
+        raise ValueError("IdentHash base32 must be 52 characters")
+    raw = base64.b32decode(s + "=" * (-len(s) % 8), casefold=True)
+    if len(raw) != 32:
+        raise ValueError("IdentHash must decode to exactly 32 bytes")
+    return base64.b64encode(raw).decode("ascii").replace("+", "-").replace("/", "~")
+
+
 def build_ls2_payload(helper, keysfile, dh_priv_hex: str = "", leases_hex: str = ""):
     """CreateLeaseSet2 payload. Round 16: with dh_priv_hex the LS key is
     stable across refreshes; with leases_hex (from RequestVariableLeaseSet)
@@ -534,10 +550,15 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     REQUIRED positive proof: without it FAIL even if the rest 'passes'."""
     import re as _re
     srv_ident_b32 = derive_ident(helper, srvkeys)
-    # round 19 item 2.3: the expiry marker names the DESTINATION ident of
-    # srv (I2P base64 of the IdentHash), derived here, not passed in.
-    raw_id = base64.b32decode(srv_ident_b32.upper() + "=" * (-len(srv_ident_b32) % 8))
-    srv_dest_b64 = base64.b64encode(raw_id).decode().replace("+", "-").replace("/", "~")
+    # round 19 item 1: independent strict conversion; fail closed on any error.
+    try:
+        srv_dest_b64 = ident_b32_to_i2p_b64(srv_ident_b32)
+    except (ValueError, Exception) as _e:
+        print(f"FAIL: cannot derive srv dest ident from srv.keys: {_e}")
+        return 1
+    if not srv_dest_b64:
+        print("FAIL: srv dest ident b64 is empty -- fail closed")
+        return 1
     print(f"E-1 case6: host={host} port={port} b33={b33name}")
     print(f"srv_dest_b64={srv_dest_b64}")
     print(f"srv_identity={srv_ident_b32}")
@@ -747,10 +768,21 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
             print(f"  [window] holding resolve2 until send2..+300s closes ({int(_left)}s left)", flush=True)
             _dots = time.time()
     # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
+    resolve2_start_time_local = time.strftime("%H:%M:%S", time.localtime())
+    print(f"resolve2_start_time_local={resolve2_start_time_local}")
     rc2, ident2, t_r2 = resolve("resolve2")
     print(f"resolve2_time_local={t_r2}")
     if rc2 != HOST_REPLY_OK or not ident2:
         failures.append(f"resolve2 result={rc2}, expected 0 (b33 lookup must restore the LS)")
+    else:
+        # round 19 item 1: verify HostReply identity == srv destination identity
+        _got_b32s = base64.b32encode(hashlib.sha256(ident2).digest()).decode().lower().rstrip("=")
+        print(f"resolve2_identity_b32={_got_b32s}")
+        print(f"expected_srv_identity_b32={srv_ident_b32}")
+        if _got_b32s != srv_ident_b32:
+            failures.append(
+                f"resolve2 identity MISMATCH: got {_got_b32s}, expected {srv_ident_b32} "
+                f"-- HostReply returned a DIFFERENT Destination, fail closed")
 
     # ---- step 6: send4, delivery restored (srv receipt checked in e1-run.sh) ----
     t_send4, st4 = send_raw(ident1, "send4")
