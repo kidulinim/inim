@@ -311,22 +311,189 @@ send_status_check() {
   ! send_status_has "$1" "$2" 4 || return 1
   return 0
 }
-# b32_to_i2p_b64 <b32>: prints the I2P base64 encoding (with '=') of the
-# IdentHash given in base32 (no padding). Round 19 item 2.1: the case 6
-# expiry marker must be matched against the DESTINATION ident of srv, and
-# e1-keyhelper ident prints it in base32 -- so this converts. Empty or
-# malformed input -> rc 1 and empty output (never a silent wrong ident).
+# b32_to_i2p_b64 <b32>: strict 32-byte IdentHash base32 -> I2P base64.
+# One I2P base32 ident hash (52 chars, optional trailing '=' padding);
+# decodes exactly 32 bytes; prints standard base64 translated to I2P's
+# alphabet ('+' -> '-', '/' -> '~') WITH normal '=' padding. Invalid, empty,
+# wrong-length or non-alphabet input -> prints nothing, rc != 0 (round 19
+# reviewer item 1). Never base64 -d on base32 data; never strip final '='.
 b32_to_i2p_b64() {
-  python3 - "$1" 2>/dev/null << 'PYEOF'
-import sys, base64
-s = sys.argv[1].strip().replace("=", "")
+  python3 - "$1" << 'PYEOF'
+import base64
+import binascii
+import re
+import sys
+
+s = sys.argv[1].strip()
+if not s:
+    sys.exit(1)
+
+# An IdentHash is 32 bytes = 52 unpadded base32 characters.
+s = s.rstrip("=").upper()
+if not re.fullmatch(r"[A-Z2-7]{52}", s):
+    sys.exit(1)
+
 try:
-    raw = base64.b32decode(s.upper() + "=" * (-len(s) % 8))
-except Exception:
+    raw = base64.b32decode(s + "=" * (-len(s) % 8), casefold=True)
+except (binascii.Error, ValueError):
     sys.exit(1)
-if not raw:
+
+if len(raw) != 32:
     sys.exit(1)
-print(base64.b64encode(raw).decode().replace("+", "-").replace("/", "~"))
+
+out = base64.b64encode(raw).decode("ascii")
+print(out.replace("+", "-").replace("/", "~"))
+PYEOF
+}
+# case6_send_status_check <case-log>: parses the per-send summary lines
+# '<tag>_time_local=HH:MM:SS statuses=[...]' -- NOT the raw global stream.
+# Rules (round 19 reviewer item 4):
+#   - exactly one usable summary for send2 and one for send3;
+#   - send2 must contain 21 and must NOT contain 4;
+#   - send3 must contain 21 and must NOT contain 4;
+#   - if send2 contains 4: special frozen-criterion diagnosis
+#     'send2 got MessageStatus 4 -- cache did not expire; test condition was
+#     not created';
+#   - 4 on send1/send4 must NOT cause a failure;
+#   - missing, malformed, duplicate or empty send2/send3 summaries fail
+#     closed (nonzero);
+#   - prints a per-send verdict; returns nonzero on any failure.
+# No eval: the status list is parsed with regex only.
+case6_send_status_check() {
+  python3 - "$1" << 'PYEOF'
+import re, sys
+
+path = sys.argv[1]
+try:
+    lines = open(path, errors="replace").read().splitlines()
+except OSError:
+    print("case6_send_status_check: cannot read case log")
+    sys.exit(1)
+
+summary = re.compile(
+    r'^(send[1-4])_time_local=\d\d:\d\d:\d\d statuses=\[([^\]]*)\]$')
+found = {}
+for ln in lines:
+    m = summary.match(ln.strip())
+    if not m:
+        continue
+    tag, body = m.group(1), m.group(2).strip()
+    if body == '':
+        found.setdefault(tag, []).append(None)  # malformed empty list
+        continue
+    items = [x.strip() for x in body.split(',')]
+    codes = []
+    ok = True
+    for x in items:
+        if not re.fullmatch(r'\d+', x):
+            ok = False
+            break
+        codes.append(int(x))
+    found.setdefault(tag, []).append(codes if ok else None)
+
+rc = 0
+def verdict(tag, expected_ok):
+    global rc
+    lst = found.get(tag)
+    if lst is None or len(lst) != 1:
+        print(f"case6[{tag}]: FAIL -- summary count {0 if lst is None else len(lst)} (expected exactly 1), failing closed")
+        rc = 1
+        return
+    codes = lst[0]
+    if codes is None:
+        print(f"case6[{tag}]: FAIL -- malformed status list, failing closed")
+        rc = 1
+        return
+    if not expected_ok:
+        print(f"case6[{tag}]: statuses={codes} (informational)")
+        return
+    if 4 in codes:
+        if tag == 'send2':
+            print("case6[send2]: FAIL -- send2 got MessageStatus 4 -- cache did not expire; test condition was not created")
+        else:
+            print(f"case6[{tag}]: FAIL -- statuses={codes}, must not contain 4")
+        rc = 1
+    elif 21 not in codes:
+        print(f"case6[{tag}]: FAIL -- statuses={codes}, expected 21 (NoLeaseSet)")
+        rc = 1
+    else:
+        print(f"case6[{tag}]: OK -- statuses={codes}, 21 present, no 4")
+
+verdict('send1', False)
+verdict('send2', True)
+verdict('send3', True)
+verdict('send4', False)
+sys.exit(rc)
+PYEOF
+}
+# case6_time_marker_check <case-log>: strict temporal-marker audit for
+# case 6 (round 19 item 2). Each marker must appear EXACTLY once, be
+# well-formed HH:MM:SS, and the send2 no-delivery window end must be >= the
+# send2 send anchor. Missing, duplicate or malformed markers all fail
+# closed (nonzero). Verifies:
+#   send2_time_local, send3_time_local, send4_time_local,
+#   resolve2_start_time_local, resolve2_time_local,
+#   send2_no_delivery_window_end_local.
+# Anchoring: the window end is compared to send2_time_local, NOT scenario
+# start (scientific inch-worm days shift never passes silently).
+case6_time_marker_check() {
+  python3 - "$1" << 'PYEOF'
+import re, sys
+path = sys.argv[1]
+try:
+    lines = open(path, errors="replace").read().splitlines()
+except OSError:
+    print("case6_time_marker_check: cannot read case log")
+    sys.exit(1)
+
+names = ["send2_time_local", "send3_time_local", "send4_time_local",
+         "resolve2_start_time_local", "resolve2_time_local",
+         "send2_no_delivery_window_end_local"]
+# probe prints e.g. "send2_time_local=19:36:50 statuses=[1, 21]" -- the value
+# may carry a trailing summary; the LEADING time must be well-formed HH:MM:SS.
+T = re.compile(r'^(\d\d:\d\d:\d\d)(\s+.*)?$')
+found = {n: [] for n in names}
+for ln in lines:
+    ln = ln.strip()
+    for n in names:
+        if ln.startswith(n + "="):
+            raw = ln[len(n) + 1:]
+            m = T.match(raw)
+            found[n].append(m.group(1) if m else "!MALFORMED:" + raw)
+
+rc = 0
+bad = []
+for n in names:
+    vals = found[n]
+    if len(vals) != 1:
+        bad.append(f"{n}: count={len(vals)} (expected exactly 1)")
+        rc = 1
+        continue
+    if vals[0].startswith("!MALFORMED:"):
+        bad.append(f"{n}: malformed time {vals[0][11:]!r} (expected HH:MM:SS leading value)")
+        rc = 1
+
+if not rc:
+    # anchor window end to ACTUAL send2, not scenario start
+    w_end = found["send2_no_delivery_window_end_local"][0]
+    s2 = found["send2_time_local"][0]
+    if w_end < s2:
+        bad.append(f"send2_no_delivery_window_end_local={w_end} is BEFORE "
+                   f"send2_time_local={s2} -- window not anchored to send2")
+        rc = 1
+    # resolve2 must start after the window end (deferred sequence)
+    r2s = found["resolve2_start_time_local"][0]
+    if r2s < w_end:
+        bad.append(f"resolve2_start_time_local={r2s} before window end={w_end} "
+                   f"-- resolve2 may fall inside the no-delivery window")
+        rc = 1
+
+for line in bad:
+    print("case6_time_marker_check: FAIL --", line)
+if rc == 0:
+    print("case6_time_marker_check: OK -- 6 unique well-formed markers, "
+          "window anchored to send2, resolve2 after window")
+sys.exit(rc)
 PYEOF
 }
 # seeded_ls_key_used <file srv used> <seed file>: rc 0 if srv's

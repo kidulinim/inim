@@ -767,6 +767,13 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
         if _left > 0 and time.time() - _dots > 45:
             print(f"  [window] holding resolve2 until send2..+300s closes ({int(_left)}s left)", flush=True)
             _dots = time.time()
+    # round 19 item 2: explicit window-end marker, anchored to the ACTUAL
+    # send2 send time (t_send2 from send_raw), never scenario start.
+    if not t_send2:
+        print("FAIL: send2_time-local marker missing -- no-delivery window not anchored")
+        return 1
+    _window_end_local = time.strftime("%H:%M:%S", time.localtime())
+    print(f"send2_no_delivery_window_end_local={_window_end_local}")
     # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
     resolve2_start_time_local = time.strftime("%H:%M:%S", time.localtime())
     print(f"resolve2_start_time_local={resolve2_start_time_local}")
