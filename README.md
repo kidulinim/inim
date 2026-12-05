@@ -90,18 +90,22 @@ Specification reference: [Appendix C, E-1](docs/spec/I2P-Messenger-Technical-Spe
 - [ ] Record each case independently; no aggregate PASS while any required case is pending or failed.
 
 **E-1 case register**  
-The scenarios below come from v0.11 Appendix C and its change log. They are acceptance cases, not claims that existing scripts already implement them. Map each case to actual test functions and actual IDs during the audit.
+The table below maps the acceptance scenarios of v0.11 Appendix C onto the 10 actual test modes implemented in `i2pd-fork/scripts/e1-run.sh` (invoked by `ci-e1-cases.sh`): case1, case1b, case2, case3, case4, case4nc, case5, case5nc, case6, case7. Status reflects repository evidence only (CI runs + `ci-evidence` branch + `docs/plans/e1-results.md` as of 2026-12-05).
 
-| Case | Scenario | Required pass evidence | Status |
-|---|---|---|---|
-| E1-C1 | Correct DH client key | Authorized client connects and completes the intended exchange | NOT VERIFIED |
-| E1-C2 | Wrong DH client key | Unauthorized client cannot decrypt/use the Secret LeaseSet | NOT VERIFIED |
-| E1-C3 | No client key | Unauthorized client cannot decrypt/use the Secret LeaseSet | NOT VERIFIED |
-| E1-C4 | Key removed while a cached remote LeaseSet exists | Cache eviction positively shown; subsequent access fails | NOT VERIFIED |
-| E1-C5 | Key removed after an established two-way session | Prove session existed; session closes; next send fails; no further delivery | NOT VERIFIED |
-| E1-C6 | Remote LeaseSet expired | Core performs fresh HostLookup/re-resolution and uses the newly resolved Destination when authorized | NOT VERIFIED |
-| E1-C7 | LeaseSet without per-client DH authorization | Core rejects the exact tested LeaseSet | NOT VERIFIED |
-| E1-FIXTURE | Test-only key-ring preload | Exact fixture positively shown as read and used | NOT VERIFIED |
+| Spec case | Test mode(s) | Scenario | Status | Evidence |
+|---|---|---|---|---|
+| E1-C1 | case1, case1b | Correct DH client key: authorized client connects and completes exchange (incl. srv-side receipt) | COMPLETE | [CI 47060000796](https://github.com/kidulinim/inim/actions/runs/47060000796) (case1/case1b PASS) | 
+| E1-C2 | case2 | Wrong DH client key: lookup fails closed | COMPLETE | [CI 47060000796](https://github.com/kidulinim/inim/actions/runs/47060000796) (case2 PASS) |
+| E1-C3 | case3 | No client key: fail closed (ADR-019) | COMPLETE | [CI 47060000796](https://github.com/kidulinim/inim/actions/runs/47060000796) (case3 PASS) |
+| E1-C4 | case5, case5nc | Key removed while a cached remote LeaseSet exists: cache evicted, later access fails (with negative control) | COMPLETE | [CI 47060000796](https://github.com/kidulinim/inim/actions/runs/47060000796) (case5/case5nc PASS) |
+| E1-C5 | case4, case4nc | Key removed after an established two-way session: session revoked (ecies_sessions ^1to0^), no further delivery (with negative control) | COMPLETE | [CI 47060000796](https://github.com/kidulinim/inim/actions/runs/47060000796) (case4/case4nc PASS) |
+| E1-C6 | case6 | Remote LeaseSet expired: core performs fresh HostLookup/re-resolution and delivery resumes | IMPLEMENTED VERIFICATION PENDING | impl commit 3971874; no full CI run with case6 verdict recorded yet |
+| E1-C7 | case7 | LeaseSet without per-client DH authorization: core rejects it | IMPLEMENTED VERIFICATION PENDING | impl commit b4d56dd; no full CI run with case7 verdict recorded yet |
+| E1-FIXTURE | all modes (key-ring preload via inim.test.keyring) | Test-only key-ring preload positively shown as read and used; must not ship | COMPLETE | `TestKeyRingPreload ... N entry(ies) registered` lines in run logs; symbol checks in `docs/plans/e1-results.md` |
+
+Completion date for the COMPLETE rows: 2026-12-03 (CI job `e1`, commit `ee6d9b0e`; raw logs in the `ci-evidence` branch under `runs/ee6d9b0e.../e1/`). Negative controls (`case4nc`, `case5nc`) record the same scenario WITHOUT the removal trigger and must not evict anything — their PASS is part of the corresponding row.
+
+Note: earlier draft of this table used abstract slots E1-C1..E1-C7 + FIXTURE without the concrete test-mode mapping; statuses were conservatively NOT VERIFIED. This revision maps every slot to the actual run modes and status values are set from concrete CI evidence above (run IDs and commits). Rows are struck through = COMPLETE per the rules; E1-C6/E1-C7 stay unstruck until their first recorded full CI pass.
 
 **E-1 interpretation rules**
 
