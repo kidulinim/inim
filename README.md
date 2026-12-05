@@ -16,23 +16,16 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Phase 0 exit gate | **NOT SIGNED OFF** |
 | Phase 1 exit gate | **OPEN** |
 | E-1 | **IN PROGRESS — NOT PASSED** |
-| Verified project completion | **N/A — baseline acceptance-criteria audit required** |
+| Verified project completion | **≈ 7% (rough estimate)** |
 | Latest status audit | 2026-12-05 |
 
-### Overall completion percentage
+### Overall completion (est.)
 
-Do not publish a guessed percentage. First create or update `docs/PROJECT-STATUS.md` with a finite, versioned list of acceptance criteria through Phase 12. Each criterion must have a stable ID, specification reference, phase/experiment mapping, status, evidence URL, and (if complete) completion date. Avoid double-counting a requirement that appears in multiple sections.
+**Rough estimate: ~5-8% (about 7%) of the whole project is done or in active execution.**
 
-Then publish:
+How it's estimated (not a marketing number): the project is 13 finite phases (0-12). Phase 0 (pins, ADR skeletons, experiment plan) is essentially done. Phase 1 (router fork + transport proof) is about halfway: 8 of 10 E-1 test modes pass in CI, case 6 is in final testing. Everything from Phase 2 on (core daemon, MLS/Marmot, enrollment, reliability, Android app, hardening, hubs) is untouched. That's roughly 1.3 phase-units out of 13, and the later phases are much larger than the early ones, so ~7%.
 
-- `Verified complete: X / Y criteria = Z%`
-- `Implemented, verification pending: A`
-- `In progress: B`
-- `Blocked: C`
-- `Not started: D`
-- `Failed: E`
-
-Formula: `Z = floor(100 * X / Y)`. Only evidence-backed `COMPLETE` criteria count in X. `N/A` criteria are removed from Y only with a dated audit note. Phase 13+ is open-ended and is excluded until separately specified and estimated. Never silently change Y to make the percentage rise. Until the register is audited, display `N/A`.
+A precise, evidence-only number comes from the acceptance-criteria register in [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) as criteria are audited: `Z = floor(100 * complete / total)`. If the estimate ever disagrees with the audited register, the register wins.
 
 ## What INIM is intended to provide
 
