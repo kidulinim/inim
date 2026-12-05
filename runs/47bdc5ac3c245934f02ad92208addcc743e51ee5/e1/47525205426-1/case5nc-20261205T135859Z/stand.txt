@@ -1,0 +1,69 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261205T135859Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 7795)
+[e1-stand]   launched ff2 (pid 7797)
+[e1-stand]   launched srv (pid 7799)
+[e1-stand]   launched cli (pid 7801)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261205T135859Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261205T135859Z/wdir/ff2/data/router.info
+reseed.zip size: 1019
+reseed-ff1.zip size: 520 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 7894)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 7916)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] srv LeaseSet key seed planted as destinations/g6o6fv5fg64j6otd6o3cm3ajhbx4ewkpoybrtt5w3axjzfxvwdbq.4.dat
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 7955)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 7979)
+[e1-stand] mesh wait: session lines=15 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=18 (30/90s)
+[e1-stand] mesh wait: session lines=18 (40/90s)
+[e1-stand] mesh wait: session lines=18 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+14:01:17@513/[1;34mdebug[0m - NTCP2: Padding
+14:01:17@513/[1;34mdebug[0m - NTCP2: Sent length 1110
+14:01:17@513/[1;34mdebug[0m - NTCP2: Next frame sent 1112
+--- ff2 ---
+14:01:17@1/[1;34mdebug[0m - NTCP2: Padding
+14:01:17@1/[1;34mdebug[0m - NTCP2: Sent length 1060
+14:01:17@1/[1;34mdebug[0m - NTCP2: Next frame sent 1062
+--- srv ---
+14:01:17@700/[1;34mdebug[0m - NTCP2: I2NP
+14:01:17@700/[1;34mdebug[0m - NTCP2: Block type 254 of size 51
+14:01:17@700/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+14:01:17@829/[1;34mdebug[0m - NTCP2: Padding
+14:01:17@829/[1;34mdebug[0m - NTCP2: Sent length 126
+14:01:17@829/[1;34mdebug[0m - NTCP2: Next frame sent 128
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=arptutesxppge2ws6xce7jhh3lkiwfntybnphnzcd2jwgsnpidva ident_b64_4=BF86 ident_b64_full=BF86TJK73mJq0vXET6Tn2tSLFbPAWvO3Ih6TY0mvQOo= 
+  ff2: identity full length: 391 ident_b32=3tybb7zk7e7s6h5kpvisnbquzz2xijssjsbeabkapr7jbe7vpyoq ident_b64_4=3PAQ ident_b64_full=3PAQ~yr5Py8fqn1RJoYUznV0JlJMgkAFQHx-kJP1fh0= 
+  srv: identity full length: 391 ident_b32=adgjkcyjhj3sgi2vu3x3m5h5iwmk7j62xlxtqey64o6vrjb3qiva ident_b64_4=AMyV ident_b64_full=AMyVCwk6dyMjVabvtnT9RZivp9q67zgTHuO9WKQ7gio= 
+  cli: identity full length: 391 ident_b32=qlla2dlytgdbkminkq5if3qcf6o5cmlsduitcb56zv3be4fiz6ja ident_b64_4=gtYN ident_b64_full=gtYNDXiZhhUxDVQ6gu4CL53RMXIdETEHvs12EnCoz5I= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=65 sessions=18
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 14:00:34: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=65 sessions=18 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261205T135859Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
