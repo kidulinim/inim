@@ -473,19 +473,35 @@ for n in names:
         bad.append(f"{n}: malformed time {vals[0][11:]!r} (expected HH:MM:SS leading value)")
         rc = 1
 
+def tsec(hhmmss):
+    h, m, sec = (int(x) for x in hhmmss.split(":"))
+    return h * 3600 + m * 60 + sec
+
 if not rc:
-    # anchor window end to ACTUAL send2, not scenario start
-    w_end = found["send2_no_delivery_window_end_local"][0]
+    # anchor window to ACTUAL t_send2 (not scenario start) and measure the
+    # REAL duration in seconds. HH:MM:SS alone is ambiguous across midnight,
+    # so normalize: if an event's clock time is before its predecessor's, it
+    # has rolled past 00:00:00 into the next day -- add one day (86400 s).
     s2 = found["send2_time_local"][0]
-    if w_end < s2:
-        bad.append(f"send2_no_delivery_window_end_local={w_end} is BEFORE "
-                   f"send2_time_local={s2} -- window not anchored to send2")
-        rc = 1
-    # resolve2 must start after the window end (deferred sequence)
+    w_end = found["send2_no_delivery_window_end_local"][0]
     r2s = found["resolve2_start_time_local"][0]
-    if r2s < w_end:
-        bad.append(f"resolve2_start_time_local={r2s} before window end={w_end} "
-                   f"-- resolve2 may fall inside the no-delivery window")
+    t2 = tsec(s2)
+    twe = tsec(w_end)
+    tr2 = tsec(r2s)
+    if twe < t2:
+        twe += 86400  # window end crossed midnight after send2
+    if tr2 < twe:
+        tr2 += 86400  # resolve2 crossed midnight after the window end
+    # window duration must be >= 300 s counted from the real t_send2
+    if twe - t2 < 300:
+        bad.append(f"no-delivery window too short: {w_end} - {s2} = "
+                   f"{twe - t2} s, expected >= 300 s counted from send2")
+        rc = 1
+    # resolve2 must not start before the window end (deferred sequence)
+    if tr2 < twe:
+        bad.append(f"resolve2_start_time_local={r2s} is before the window "
+                   f"end={w_end} -- resolve2 may fall inside the no-delivery "
+                   f"window")
         rc = 1
 
 for line in bad:

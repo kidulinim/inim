@@ -49,6 +49,19 @@ echo "[e1-run] probe ident=${CLI_B33}"
 SRV_RAW=$("$HELPER" derive "$E1MAT/srv.keys")
 IFS=';' read -r SRV_K64 SRV_PUB SRV_AUTH_PUB SRV_AUTH_PRIV SRV_B33 SRV_BLINDED <<< "$SRV_RAW"
 echo "[e1-run] srv b33=$SRV_B33 blinded_ident=$SRV_BLINDED"
+# round 19 reviewer item 2/6: derive srv destination ident and its daily
+# store hash from srv.keys (never from mapping.txt, never scraped from logs).
+SRV_DEST_B32=$("$HELPER" ident "$E1MAT/srv.keys") || {
+  echo "[e1-run] FAIL: cannot derive srv Destination ident" >&2; exit 1; }
+SRV_DEST_B64=$(b32_to_i2p_b64 "$SRV_DEST_B32") || {
+  echo "[e1-run] FAIL: cannot convert srv Destination ident to I2P base64" >&2; exit 1; }
+[ -n "$SRV_DEST_B64" ] || {
+  echo "[e1-run] FAIL: empty srv Destination ident base64" >&2; exit 1; }
+SRV_STORE_HASH=$("$HELPER" storehash "$E1MAT/srv.keys") || {
+  echo "[e1-run] FAIL: cannot derive srv store hash" >&2; exit 1; }
+[ -n "$SRV_STORE_HASH" ] || {
+  echo "[e1-run] FAIL: empty srv store hash" >&2; exit 1; }
+echo "[e1-run] srv dest_ident=$SRV_DEST_B64 store_hash=$SRV_STORE_HASH"
 
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
@@ -444,13 +457,14 @@ if [ "$CASE" = "case6" ]; then
   } >> "$LOGDIR/$CASE.txt"
   c6_fail() { echo "  FAIL(case6): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
   c6_ok()   { echo "  OK(case6): $1" >> "$LOGDIR/$CASE.txt"; }
-  # round 19 item 2.2: the expiry marker names the DESTINATION ident of srv
-  # (the LS cache key), not the router ident from mapping.txt. Derive it from
-  # srv.keys via the helper (same source as derive_ident in the probe).
-  SRV_DEST_B64=$(b32_to_i2p_b64 "$("$HELPER" ident "$E1MAT/srv.keys" 2>/dev/null)")
+  # round 19 reviewer item 2: the expiry marker names the DESTINATION ident
+  # of srv (exactly IdentHash of srv identity), which is already derived
+  # fail-fast at the top of e1-run.sh. mapping.txt is NOT used here and the
+  # criterion is unchanged -- only which ident is authoritative is fixed.
   echo "  srv_dest_b64=$SRV_DEST_B64" >> "$LOGDIR/$CASE.txt"
+  echo "  srv_store_hash_b32=$SRV_STORE_HASH" >> "$LOGDIR/$CASE.txt"
   if [ -z "$SRV_DEST_B64" ]; then
-    c6_fail "srv_dest_b64 could not be derived from srv.keys -- criteria not evaluated"
+    c6_fail "srv_dest_b64 is empty (ident derivation failed) -- criteria not evaluated"
   elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64"; then
     c6_ok "LAS expiry marker in cli.log -- test condition created"
   else
@@ -461,19 +475,35 @@ if [ "$CASE" = "case6" ]; then
   SEND4_TS=$(grep -aoE 'send4_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   RESOLVE2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
   echo "  send2=$SEND2_TS send3=$SEND3_TS resolve2=$RESOLVE2_TS send4=$SEND4_TS" >> "$LOGDIR/$CASE.txt"
-  # round 19 item 2.4: per-send status check. Status 4 (success) is legal on
-  # send1/send4, so only send2/send3's own lists are examined.
-  if send_status_check "$LOGDIR/$CASE.txt" send2; then
-    c6_ok "send2: MessageStatus 21 (NoLeaseSet), no 4 -- router does not self-heal"
-  elif send_status_has "$LOGDIR/$CASE.txt" send2 4; then
-    c6_fail "DECODE send2 got MessageStatus 4 -- the cache did not expire, the test condition was NOT created. Result is not re-interpreted."
+  # round 19 reviewer item 4: per-send status attribution via the shared
+  # case6_send_status_check (exactly one summary per tag; 21 required and 4
+  # forbidden on send2/send3; 4 on send1/send4 is legal and never fails).
+  # round 19 midnight review item 4: strict temporal-marker audit. Broken,
+  # missing, duplicated markers, wrong window duration or wrong resolve2
+  # order all FAIL the real run (case6_time_marker_check is selftested).
+  if c6_time_out=$(case6_time_marker_check "$LOGDIR/$CASE.txt"); then
+    {
+      echo "  OK(case6): temporal markers -- all 6 unique, window >= 300s from send2, resolve2 after window"
+      echo "$c6_time_out"
+    } >> "$LOGDIR/$CASE.txt"
   else
-    c6_fail "send2: statuses=[$(send_status_list "$LOGDIR/$CASE.txt" send2)], expected 21 (NoLeaseSet) without 4"
+    {
+      echo "  FAIL(case6): temporal marker audit failed (see verdicts below)"
+      echo "$c6_time_out"
+    } >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
   fi
-  if send_status_check "$LOGDIR/$CASE.txt" send3; then
-    c6_ok "send3: MessageStatus 21 again -- router must not self-heal"
+  if c6_status_out=$(case6_send_status_check "$LOGDIR/$CASE.txt"); then
+    {
+      echo "  OK(case6): per-send status attribution -- send2 and send3 both 21, no 4 (router does not self-heal)"
+      echo "$c6_status_out"
+    } >> "$LOGDIR/$CASE.txt"
   else
-    c6_fail "send3: statuses=[$(send_status_list "$LOGDIR/$CASE.txt" send3)], expected 21 (NoLeaseSet) without 4"
+    {
+      echo "  FAIL(case6): per-send status attribution failed (see verdicts below)"
+      echo "$c6_status_out"
+    } >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
   fi
   n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
   echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"

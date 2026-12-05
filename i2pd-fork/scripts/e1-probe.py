@@ -22,6 +22,12 @@ Wire protocol (I2CP):
 """
 import base64, gzip, hashlib, os, select, socket, struct, subprocess, sys, time
 
+# case6 frozen no-delivery window parameters (round 19 midnight review).
+# HOLD_INTERVAL_SECS: how long we wait before resolve2/send4 (>
+# HOLD_MIN_SECS to leave measurement slack).
+# HOLD_MIN_SECS: frozen-criterion requirement, measured by monotonic clock.
+HOLD_MIN_SECS = 300
+HOLD_INTERVAL_SECS = 320
 PROTO_BYTE = 0x2A
 T_GET_DATE = 32
 T_SET_DATE = 33
@@ -749,12 +755,14 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     # inside the 300s window, so resolve2 is deferred -- criteria untouched,
     # only the step ORDER makes them satisfiable together (nothing is delivered
     # in the window, then delivery resumes after it).
-    import datetime as _dt
-    _t_send2 = _dt.datetime.strptime(t_send2, "%H:%M:%S")
-    _hold_deadline = _t_send2 + _dt.timedelta(seconds=320)
-    _now = lambda: _dt.datetime.strptime(time.strftime("%H:%M:%S", time.localtime()), "%H:%M:%S")
+    # round 19 midnight review item 3: measurement on monotonic clocks ONLY.
+    # HH:MM:SS is ambiguous across midnight (deadline lands on the next
+    # conditional day while _now stays on the first -> infinite loop). Wall
+    # clock is used only to PRINT markers, never to control the wait.
+    _hold_start_mono = time.monotonic()
+    _hold_deadline_mono = _hold_start_mono + HOLD_INTERVAL_SECS
     _dots = 0
-    while _now() < _hold_deadline:
+    while time.monotonic() < _hold_deadline_mono:
         try:
             r, _, _ = select.select([session], [], [], 2.0)
             if r:
@@ -763,10 +771,16 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
                     answer_rvl(payload)
         except (socket.timeout, OSError):
             pass
-        _left = (_hold_deadline - _now()).total_seconds()
-        if _left > 0 and time.time() - _dots > 45:
+        _left = _hold_deadline_mono - time.monotonic()
+        if _left > 0 and time.monotonic() - _dots > 45:
             print(f"  [window] holding resolve2 until send2..+300s closes ({int(_left)}s left)", flush=True)
-            _dots = time.time()
+            _dots = time.monotonic()
+    _held_secs = time.monotonic() - _hold_start_mono
+    print(f"send2_no_delivery_hold_measured_s={_held_secs:.1f}")
+    if _held_secs < HOLD_MIN_SECS:
+        print(f"FAIL: measured hold {_held_secs:.1f}s < required {HOLD_MIN_SECS}s -- "
+              f"window shorter than frozen criterion demands")
+        return 1
     # round 19 item 2: explicit window-end marker, anchored to the ACTUAL
     # send2 send time (t_send2 from send_raw), never scenario start.
     if not t_send2:

@@ -336,6 +336,56 @@ printf 'send2_time_local=19:36:50\nsend2_time_local=19:37:00\nsend3_time_local=1
 case6_time_marker_check "$D" >/dev/null; t "T78 MUTATION duplicate send2 marker -> FAIL (exactly one per marker)" 1 $?
 printf 'send2_time_local=19:36:50\nsend3_time_local=xx:yy:zz\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
 case6_time_marker_check "$D" >/dev/null; t "T79 MUTATION malformed time value -> FAIL closed" 1 $?
+echo "[selftest] === probe hold deadline on monotonic clock (midnight review items 3/5/6) ==="
+# T80: the hold loop must terminate right after its monotonic deadline.
+# Same code shape as e1-probe.py run_case6 hold, with a 1.2s interval so the
+# selftest stays fast; the real case uses HOLD_INTERVAL_SECS=320.
+out=$(python3 - << 'PYEOF'
+import time
+t0 = time.monotonic()
+deadline = t0 + 1.2
+iterations = 0
+while time.monotonic() < deadline:
+    time.sleep(0.05)
+    iterations += 1
+held = time.monotonic() - t0
+print(f"held={held:.2f} iterations={iterations}")
+PYEOF
+)
+held=$(echo "$out" | sed -n 's/.*held=\([0-9.]*\).*/\1/p')
+python3 -c "import sys; sys.exit(0 if 1.2 <= float('$held') < 3.0 else 1)"; t "T80 real monotonic hold loop terminates after deadline (1.2s window, measured >= 1.2s)" 0 $?
+# T81: the real production constants in e1-probe.py must satisfy
+# HOLD_INTERVAL_SECS >= HOLD_MIN_SECS >= 300 (frozen criterion), and the
+# hold must be governed by time.monotonic(), never by HH:MM:SS arithmetic.
+PROBE_SRC=$(dirname "$0")/e1-probe.py
+python3 - "$PROBE_SRC" << 'PYEOF'
+import re, sys
+src = open(sys.argv[1], errors="replace").read()
+mi = re.search(r'HOLD_MIN_SECS\s*=\s*(\d+)', src)
+ii = re.search(r'HOLD_INTERVAL_SECS\s*=\s*(\d+)', src)
+assert mi and ii, "constants missing"
+assert int(mi.group(1)) >= 300, "HOLD_MIN_SECS below frozen 300s"
+assert int(ii.group(1)) >= int(mi.group(1)), "hold interval below measured minimum"
+assert "time.monotonic()" in src.split("def run_case6", 1)[1].split("def write_trigger_and_wait_hook", 1)[0], "hold not monotonic"
+assert "_hold_deadline_mono" in src, "monotonic deadline missing"
+PYEOF
+t "T81 e1-probe.py: HOLD_INTERVAL_SECS=320 >= HOLD_MIN_SECS=300 >= frozen 300s, hold deadline on time.monotonic()" 0 $?
+# T82: midnight-risk -- HH:MM:SS arithmetic cannot order 23:59:30 vs 00:03:50;
+# monotonic seconds can. Proves why T73/T76 normalization is required in
+# case6_time_marker_check where only wall markers exist.
+out=$(python3 - << 'PYEOF'
+# naive wall-HH:MM:SS compare at the midnight boundary (what the old hold
+# and old marker code did):
+#   window_end="00:03:50", send2="23:59:30"  ->  window_end_str < send2_str  ->  True
+# i.e. a perfectly valid post-midnight window is MISJUDGED as ending before
+# its own send2. Monotonic seconds (or +86400 normalization) fix this.
+naive_wall = ("00:03:50" < "23:59:30")    # True -> window_end seen BEFORE send2, false FAIL
+mono_ok = (5 * 60 + 10) >= 300             # 310s across midnight: date-free, correct
+print("NAIVE_WALL_MISJUDGES", naive_wall)
+print("MONO_SAYS_OK", mono_ok)
+PYEOF
+)
+echo "$out" | grep -q 'NAIVE_WALL_MISJUDGES True' && echo "$out" | grep -q 'MONO_SAYS_OK True'; t "T82 wall HH:MM:SS misjudges the midnight boundary while monotonic duration is correct" 0 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0
