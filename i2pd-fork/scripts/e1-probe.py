@@ -642,12 +642,25 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
         return -1, b"", ""
 
     def resolve(tag):
+        # Case-6 markers for the DatabaseLookup proof (matrix step 5): the
+        # lookup window starts when HostLookup is sent; the UTC date at both
+        # ends selects which daily store hash e1-run.sh re-derives (the
+        # blinded key rotates at 00:00 UTC).
+        print(f"{tag}_start_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+        print(f"{tag}_start_utc_date={time.strftime('%Y%m%d', time.gmtime())}")
         req_id = (int(time.time()) + 7) & 0xFFFFFFFF
         host_lookup_once(req_id)
         print(f"  -> HostLookup {tag} (reqId={req_id})")
         rc, ident, t_reply = wait_host_reply()
+        print(f"{tag}_reply_utc_date={time.strftime('%Y%m%d', time.gmtime())}")
         print(f"  <- HostReply result={rc} ident_len={len(ident)} ({tag})")
         return rc, ident, t_reply
+
+    def ident_matches_srv(ident, tag):
+        got = base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
+        print(f"{tag}_identity_b32={got}")
+        print(f"{tag}_expected_srv_identity_b32={srv_ident_b32}")
+        return got == srv_ident_b32
 
     def send_raw(ident, tag):
         gz = bytearray(gzip.compress(b"E1-CASE6", mtime=0))
@@ -681,6 +694,9 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     print(f"resolve1_time_local={t_r1}")
     if rc1 != HOST_REPLY_OK or not ident1:
         print("  FAIL: resolve1 did not return an identity")
+        return 1
+    if not ident_matches_srv(ident1, "resolve1"):
+        print("  FAIL: resolve1 identity MISMATCH -- HostReply returned a DIFFERENT Destination")
         return 1
     t_send1, st1 = send_raw(ident1, "send1")
     print(f"send1_time_local={t_send1} statuses={st1}")
@@ -789,24 +805,21 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     _window_end_local = time.strftime("%H:%M:%S", time.localtime())
     print(f"send2_no_delivery_window_end_local={_window_end_local}")
     # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
-    resolve2_start_time_local = time.strftime("%H:%M:%S", time.localtime())
-    print(f"resolve2_start_time_local={resolve2_start_time_local}")
+    # resolve() prints resolve2_start_time_local / resolve2_start_utc_date /
+    # resolve2_reply_utc_date (one of each; the marker audit requires that).
     rc2, ident2, t_r2 = resolve("resolve2")
     print(f"resolve2_time_local={t_r2}")
     if rc2 != HOST_REPLY_OK or not ident2:
         failures.append(f"resolve2 result={rc2}, expected 0 (b33 lookup must restore the LS)")
-    else:
-        # round 19 item 1: verify HostReply identity == srv destination identity
-        _got_b32s = base64.b32encode(hashlib.sha256(ident2).digest()).decode().lower().rstrip("=")
-        print(f"resolve2_identity_b32={_got_b32s}")
-        print(f"expected_srv_identity_b32={srv_ident_b32}")
-        if _got_b32s != srv_ident_b32:
-            failures.append(
-                f"resolve2 identity MISMATCH: got {_got_b32s}, expected {srv_ident_b32} "
-                f"-- HostReply returned a DIFFERENT Destination, fail closed")
+    elif not ident_matches_srv(ident2, "resolve2"):
+        # round 19 item 1: HostReply identity must be srv's destination
+        failures.append("resolve2 identity MISMATCH -- HostReply returned a DIFFERENT "
+                        "Destination, fail closed")
 
-    # ---- step 6: send4, delivery restored (srv receipt checked in e1-run.sh) ----
-    t_send4, st4 = send_raw(ident1, "send4")
+    # ---- step 6: send4 to the destination returned by resolve2 ----
+    # (srv receipt checked in e1-run.sh). If resolve2 failed there is nothing
+    # valid to send to; send to ident1 only so the log still shows status.
+    t_send4, st4 = send_raw(ident2 if ident2 else ident1, "send4")
     print(f"send4_time_local={t_send4} statuses={st4}")
     if failures:
         for f in failures:

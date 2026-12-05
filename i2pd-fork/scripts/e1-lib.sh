@@ -435,7 +435,9 @@ PYEOF
 #   resolve2_start_time_local, resolve2_time_local,
 #   send2_no_delivery_window_end_local.
 # Anchoring: the window end is compared to send2_time_local, NOT scenario
-# start (scientific inch-worm days shift never passes silently).
+# start. Order: send2 < send3 < window end < resolve2 start < resolve2 reply
+# < send4, each step a bounded forward distance mod 24 h (midnight-safe and
+# an inversion fails; see MAX_STEP below).
 case6_time_marker_check() {
   python3 - "$1" << 'PYEOF'
 import re, sys
@@ -475,41 +477,138 @@ for n in names:
 
 def tsec(hhmmss):
     h, m, sec = (int(x) for x in hhmmss.split(":"))
+    if h > 23 or m > 59 or sec > 59:
+        raise ValueError(hhmmss)
     return h * 3600 + m * 60 + sec
 
+# Bounded forward steps instead of "earlier clock time => add a day".
+# A clock time earlier than its predecessor is ambiguous: a midnight
+# crossing, or the two events are in the wrong order. The old rule always
+# chose "midnight", so any inversion (resolve2 before the window end,
+# window end before send2, send4 before resolve2) turned into a ~24 h gap
+# and PASSED. The whole case-6 sequence runs well under an hour, so the
+# forward distance (b - a) mod 86400 of every step must stay small; an
+# inversion yields a distance close to 86400 and fails.
+MAX_STEP = 1800   # s; longest legitimate step is send3 -> window end (~6.5 min)
+chain = ["send2_time_local", "send3_time_local",
+         "send2_no_delivery_window_end_local", "resolve2_start_time_local",
+         "resolve2_time_local", "send4_time_local"]
+
 if not rc:
-    # anchor window to ACTUAL t_send2 (not scenario start) and measure the
-    # REAL duration in seconds. HH:MM:SS alone is ambiguous across midnight,
-    # so normalize: if an event's clock time is before its predecessor's, it
-    # has rolled past 00:00:00 into the next day -- add one day (86400 s).
+    try:
+        t = {n: tsec(found[n][0]) for n in names}
+    except ValueError as e:
+        bad.append(f"time out of range: {e}")
+        rc = 1
+if not rc:
+    for a, b in zip(chain, chain[1:]):
+        d = (t[b] - t[a]) % 86400
+        if d > MAX_STEP:
+            bad.append(f"order: {b}={found[b][0]} is not within {MAX_STEP} s after "
+                       f"{a}={found[a][0]} (forward distance {d} s) -- events out of order")
+            rc = 1
+    # window duration must be >= 300 s counted from the real t_send2
     s2 = found["send2_time_local"][0]
     w_end = found["send2_no_delivery_window_end_local"][0]
-    r2s = found["resolve2_start_time_local"][0]
-    t2 = tsec(s2)
-    twe = tsec(w_end)
-    tr2 = tsec(r2s)
-    if twe < t2:
-        twe += 86400  # window end crossed midnight after send2
-    if tr2 < twe:
-        tr2 += 86400  # resolve2 crossed midnight after the window end
-    # window duration must be >= 300 s counted from the real t_send2
-    if twe - t2 < 300:
+    win = (t["send2_no_delivery_window_end_local"] - t["send2_time_local"]) % 86400
+    if win < 300:
         bad.append(f"no-delivery window too short: {w_end} - {s2} = "
-                   f"{twe - t2} s, expected >= 300 s counted from send2")
-        rc = 1
-    # resolve2 must not start before the window end (deferred sequence)
-    if tr2 < twe:
-        bad.append(f"resolve2_start_time_local={r2s} is before the window "
-                   f"end={w_end} -- resolve2 may fall inside the no-delivery "
-                   f"window")
+                   f"{win} s, expected >= 300 s counted from send2")
         rc = 1
 
 for line in bad:
     print("case6_time_marker_check: FAIL --", line)
 if rc == 0:
-    print("case6_time_marker_check: OK -- 6 unique well-formed markers, "
-          "window anchored to send2, resolve2 after window")
+    print("case6_time_marker_check: OK -- 6 unique well-formed markers in order "
+          "send2<send3<window_end<resolve2_start<resolve2<send4 (each step <= "
+          f"{MAX_STEP} s), window >= 300 s from send2")
 sys.exit(rc)
+PYEOF
+}
+# dblookup_attributed <ff1.log> <ff2.log> <srv.log> <storehash_b32> <t1> <t2>:
+#   floodfill "DatabaseLookup for <store hash>" lines in [t1, t2], split into
+#   lookups made by srv itself and the rest. srv verifies its own publication
+#   with a lookup of the SAME store hash (i2pd LeaseSetDestination::
+#   HandlePublishVerificationTimer: 5-8 s after each publish, then 100 s after
+#   each verification), and the floodfill line does not say who asked.
+#   A lookup at T counts as srv's if ANY of:
+#     (a) srv.log has a verification outcome in [T, T+3 s]: 'Published
+#         LeaseSet verified' / 'LeaseSet is different than just published' /
+#         "Couldn't find published LeaseSet" / "Couldn't find request for
+#         encrypted LeaseSet2" (a reply to srv's own lookup arriving after the
+#         request was closed; only the requester receives the reply);
+#     (b) the latest srv event before T is an outcome O with T-O in [97,104] s
+#         (the 100 s re-verification, even if its reply is lost);
+#     (c) the latest srv event before T is a publish ('Publishing LeaseSet
+#         confirmed') P with T-P in [3,11] s (post-publish verification).
+#   One verification can ask more than one floodfill (seen: ff1 and ff2 in
+#   the same second, one outcome), so (a) is not one-to-one. A client lookup
+#   that coincides with srv's schedule is counted as srv's too: fail closed
+#   (repeat the run), never a false PASS.
+#   Prints 'total=N srv_verify=M other=K'; the client's lookups are 'other'.
+#   rc always 0.
+dblookup_attributed() {
+  python3 - "$@" << 'PYEOF'
+import sys, re, base64
+fa, fb, fsrv, hash_b32, t1, t2 = sys.argv[1:7]
+h = hash_b32.upper().rstrip('=')
+raw = base64.b32decode(h + '=' * (-len(h) % 8))
+b64 = base64.b64encode(raw).decode().rstrip('=')
+b64i = b64.replace('+', '-').replace('/', '~')
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+def sec(ts):
+    hh, mm, ss = (int(x) for x in ts.split(':'))
+    return hh * 3600 + mm * 60 + ss
+def inwin(ts):
+    return (t1 <= ts <= t2) if t1 <= t2 else (ts >= t1 or ts <= t2)
+def lines(p):
+    try:
+        return [ansi.sub('', l) for l in open(p, errors='replace').read().splitlines()]
+    except OSError:
+        return []
+look = re.compile(r'NetDb: DatabaseLookup for (?:' + re.escape(b64) + '|' + re.escape(b64i) + r').* received')
+lookups = []
+for p in (fa, fb):
+    for l in lines(p):
+        m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+        if m and inwin(m.group(1)) and look.search(l):
+            lookups.append(sec(m.group(1)))
+outc = re.compile(r"Destination: (Published LeaseSet verified|LeaseSet is different than just published|Couldn't find published LeaseSet|Couldn't find request for encrypted LeaseSet2)")
+pub = re.compile(r'Destination: Publishing LeaseSet confirmed')
+events = []   # (sec, 'O'|'P')
+for l in lines(fsrv):
+    m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+    if not m:
+        continue
+    if outc.search(l):
+        events.append((sec(m.group(1)), 'O'))
+    elif pub.search(l):
+        events.append((sec(m.group(1)), 'P'))
+def is_srv(t):
+    if any(k == 'O' and 0 <= (e - t) % 86400 <= 3 for e, k in events):
+        return True                                           # (a)
+    before = [((t - e) % 86400, k) for e, k in events if 0 < (t - e) % 86400 <= 200]
+    if not before:
+        return False
+    d, k = min(before)                                        # latest event before T
+    return (k == 'O' and 97 <= d <= 104) or (k == 'P' and 3 <= d <= 11)   # (b) / (c)
+mine = sum(1 for t in lookups if is_srv(t))
+print(f"total={len(lookups)} srv_verify={mine} other={len(lookups) - mine}")
+PYEOF
+}
+# hms_add <HH:MM:SS> <seconds>: clock time + seconds, wrapping at midnight
+# (window ends such as "resolve reply + 2 s"). Bad input: no output, rc 1.
+hms_add() {
+  python3 - "$1" "$2" << 'PYEOF'
+import re, sys
+m = re.fullmatch(r'(\d\d):(\d\d):(\d\d)', sys.argv[1])
+if not m or not re.fullmatch(r'-?\d+', sys.argv[2]):
+    sys.exit(1)
+h, mi, s = (int(x) for x in m.groups())
+if h > 23 or mi > 59 or s > 59:
+    sys.exit(1)
+t = (h * 3600 + mi * 60 + s + int(sys.argv[2])) % 86400
+print(f"{t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}")
 PYEOF
 }
 # seeded_ls_key_used <file srv used> <seed file>: rc 0 if srv's

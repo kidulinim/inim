@@ -215,13 +215,13 @@ jobs:
           test -x ./i2pd
           nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
           nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
-      - name: Selftest (24 rule checks)
+      - name: Selftest (e1-selftest.sh, all rule checks)
         id: selftest
         run: |
           set -o pipefail
           chmod +x i2pd-fork/scripts/e1-selftest.sh
           bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
-      - name: Run E-1 cases 1, 1b, 2, 3
+      - name: Run E-1 cases (10 modes, ci-e1-cases.sh)
         id: cases
         run: |
           set -o pipefail

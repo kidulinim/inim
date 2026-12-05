@@ -26,7 +26,10 @@ E1MAT="${E1MAT:-$PWD/e1-mat}"
 # Round 16: cases 4/5 and their negative controls join the CI set. The same
 # list is exported for ci-evidence.sh V8 (E1_CASES), so the validator always
 # checks exactly the cases that were run.
-CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc}"
+# Cases 6/7 joined after the local case-6 run (review of 213788e). Keep this
+# list identical to the V8 default in ci-evidence.sh (separate step: the
+# exported E1_CASES does not reach it).
+CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7}"
 export E1_CASES="$CASES"
 
 echo "[ci-e1] using binary: $I2PD"

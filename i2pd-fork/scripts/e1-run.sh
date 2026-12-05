@@ -49,19 +49,17 @@ echo "[e1-run] probe ident=${CLI_B33}"
 SRV_RAW=$("$HELPER" derive "$E1MAT/srv.keys")
 IFS=';' read -r SRV_K64 SRV_PUB SRV_AUTH_PUB SRV_AUTH_PRIV SRV_B33 SRV_BLINDED <<< "$SRV_RAW"
 echo "[e1-run] srv b33=$SRV_B33 blinded_ident=$SRV_BLINDED"
-# round 19 reviewer item 2/6: derive srv destination ident and its daily
-# store hash from srv.keys (never from mapping.txt, never scraped from logs).
+# round 19 reviewer item 2: derive the srv Destination ident from srv.keys
+# (never from mapping.txt, never scraped from logs). The daily store hash is
+# NOT derived here: it depends on the UTC date of the lookup being checked,
+# so case 6 derives it per lookup from the probe's *_utc_date markers.
 SRV_DEST_B32=$("$HELPER" ident "$E1MAT/srv.keys") || {
   echo "[e1-run] FAIL: cannot derive srv Destination ident" >&2; exit 1; }
 SRV_DEST_B64=$(b32_to_i2p_b64 "$SRV_DEST_B32") || {
   echo "[e1-run] FAIL: cannot convert srv Destination ident to I2P base64" >&2; exit 1; }
 [ -n "$SRV_DEST_B64" ] || {
   echo "[e1-run] FAIL: empty srv Destination ident base64" >&2; exit 1; }
-SRV_STORE_HASH=$("$HELPER" storehash "$E1MAT/srv.keys") || {
-  echo "[e1-run] FAIL: cannot derive srv store hash" >&2; exit 1; }
-[ -n "$SRV_STORE_HASH" ] || {
-  echo "[e1-run] FAIL: empty srv store hash" >&2; exit 1; }
-echo "[e1-run] srv dest_ident=$SRV_DEST_B64 store_hash=$SRV_STORE_HASH"
+echo "[e1-run] srv dest_ident=$SRV_DEST_B64"
 
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
@@ -462,7 +460,6 @@ if [ "$CASE" = "case6" ]; then
   # fail-fast at the top of e1-run.sh. mapping.txt is NOT used here and the
   # criterion is unchanged -- only which ident is authoritative is fixed.
   echo "  srv_dest_b64=$SRV_DEST_B64" >> "$LOGDIR/$CASE.txt"
-  echo "  srv_store_hash_b32=$SRV_STORE_HASH" >> "$LOGDIR/$CASE.txt"
   if [ -z "$SRV_DEST_B64" ]; then
     c6_fail "srv_dest_b64 is empty (ident derivation failed) -- criteria not evaluated"
   elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64"; then
@@ -505,12 +502,82 @@ if [ "$CASE" = "case6" ]; then
     } >> "$LOGDIR/$CASE.txt"
     PROBE_RC=1
   fi
+  # matrix step 1: positive delivery proof for send1 (before expiry)
+  SEND1_TS=$(grep -aoE '^send1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  if [ -z "$SEND1_TS" ]; then
+    c6_fail "send1_time_local missing -- send1 delivery not evaluated"
+  else
+    n=$(rx_in_window "$WDIR/srv.stdout" "$SEND1_TS" 15)
+    echo "  rx_in_window[send1..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+    [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send1 .. +15s] -- delivery before expiry not shown"
+  fi
   n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
   echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
   [ "$n" -eq 0 ] || c6_fail "srv received message in [send2 .. send2+5min] -- must NOT be delivered after expiry"
   n=$(rx_in_window "$WDIR/srv.stdout" "$SEND4_TS" 15)
   echo "  rx_in_window[send4..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
   [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send4 .. +15s] -- delivery must be restored after resolve2"
+
+  # matrix step 5: resolve2 must reach the network. The store hash is
+  # re-derived for the UTC date of each lookup (blinded key rotates at 00:00
+  # UTC) with e1-keyhelper storehash, i.e. BlindedPublicKey::GetStoreHash of
+  # the pinned i2pd -- never copied from an earlier resolution or a log.
+  # Positive controls, so a zero count cannot be an artefact of a wrong hash
+  # or of a log that never shows lookups (process rule, round 18):
+  #   (a) the derived hash equals the hash srv itself published
+  #       ('Store request: LeaseSet2 of type 5 for <hash>' on a floodfill);
+  #   (b) resolve1 (nothing cached yet) shows DatabaseLookup for it.
+  # Window per lookup: [resolve start .. resolve reply + 2 s] (case-5 rule).
+  # srv looks up its OWN store hash to verify each publication (every 100 s,
+  # and 5-8 s after a publish); those lookups are matched to srv.log's
+  # verification outcome lines and excluded (dblookup_attributed), so only
+  # lookups not made by srv count as the client's.
+  c6_lookup() {  # c6_lookup <tag>: prints the CLIENT lookup count, rc 1 if not evaluable
+    local tag=$1 ts te d1 d2 h1 h2 n1 n2 a1 a2
+    ts=$(grep -aoE "^${tag}_start_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    te=$(grep -aoE "^${tag}_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    d1=$(grep -aoE "^${tag}_start_utc_date=[0-9]{8}" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    d2=$(grep -aoE "^${tag}_reply_utc_date=[0-9]{8}" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    [ -n "$ts" ] && [ -n "$te" ] && [ -n "$d1" ] && [ -n "$d2" ] || {
+      echo "  ${tag}: markers missing (start=$ts reply=$te dates=$d1/$d2)" >> "$LOGDIR/$CASE.txt"; return 1; }
+    te=$(hms_add "$te" 2) || return 1
+    h1=$("$HELPER" storehash "$E1MAT/srv.keys" "$d1") && [ -n "$h1" ] || return 1
+    a1=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h1" "$ts" "$te")
+    n1=$(echo "$a1" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+    echo "  ${tag}: utc_date=$d1 store_hash=$h1 window=[$ts..$te] dblookup $a1" >> "$LOGDIR/$CASE.txt"
+    if [ "$d2" != "$d1" ]; then   # lookup straddled 00:00 UTC: count both hashes
+      h2=$("$HELPER" storehash "$E1MAT/srv.keys" "$d2") && [ -n "$h2" ] || return 1
+      a2=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h2" "$ts" "$te")
+      n2=$(echo "$a2" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+      echo "  ${tag}: utc_date=$d2 store_hash=$h2 window=[$ts..$te] dblookup $a2" >> "$LOGDIR/$CASE.txt"
+      n1=$((n1 + n2))
+    fi
+    echo "$n1"
+  }
+  if r1n=$(c6_lookup resolve1) && [ -n "$r1n" ]; then
+    R1_HASH=$(grep -aoE '^  resolve1: utc_date=[0-9]{8} store_hash=[a-z2-7]+' "$LOGDIR/$CASE.txt" | head -1 | sed 's/.*store_hash=//')
+    if grep -aqE "NetDb: Store request: LeaseSet2 of type 5 for ${R1_HASH}\$" "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null; then
+      c6_ok "derived store hash $R1_HASH == hash srv published (floodfill Store request) -- derivation verified"
+    else
+      c6_fail "derived store hash $R1_HASH not seen in any floodfill 'Store request: LeaseSet2 of type 5' -- derivation unverified, DatabaseLookup criterion not evaluated"
+    fi
+    if [ "$r1n" -ge 1 ]; then
+      c6_ok "resolve1: $r1n client DatabaseLookup (srv verification lookups excluded) for the store hash -- lookups are visible in floodfill logs (positive control)"
+    else
+      c6_fail "resolve1: no client DatabaseLookup for the store hash (srv verification lookups excluded) -- positive control failed, DatabaseLookup criterion not evaluated"
+    fi
+  else
+    c6_fail "resolve1 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated"
+  fi
+  if r2n=$(c6_lookup resolve2) && [ -n "$r2n" ]; then
+    if [ "$r2n" -ge 1 ]; then
+      c6_ok "resolve2: $r2n client DatabaseLookup (srv verification lookups excluded) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network"
+    else
+      c6_fail "resolve2: no client DatabaseLookup for the store hash in its window (only srv verification lookups, or none) -- not shown that resolve2 reached the network"
+    fi
+  else
+    c6_fail "resolve2 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated (fail closed)"
+  fi
 fi
 
 # round 9 item 8: identity mapping + type-5 replication evidence

@@ -195,6 +195,31 @@ int main (int argc, char * argv[])
         return 0;
     }
 
+    if (mode == "storehash")
+    {
+        // E-1 case 6 (matrix round 18, step 5): daily store hash of this
+        // destination's Encrypted LeaseSet2, i.e. the key a client looks up
+        // at the floodfills. Same code path as the router:
+        // BlindedPublicKey::GetStoreHash (date). The blinded key rotates at
+        // 00:00 UTC, so the caller passes the UTC date of the lookup it
+        // checks (argv[3], YYYYMMDD); without it the current UTC date is used.
+        // Prints the store hash in base32 (as i2pd logs Store requests).
+        const char * date = nullptr;
+        if (argc >= 4)
+        {
+            std::string d = argv[3];
+            if (d.size () != 8 || d.find_first_not_of ("0123456789") != std::string::npos)
+            {
+                fprintf (stderr, "bad date '%s' (expected YYYYMMDD, UTC)\n", argv[3]);
+                return 1;
+            }
+            date = argv[3];
+        }
+        i2p::data::BlindedPublicKey blinded (keys.GetPublic (), true /* clientAuth */);
+        printf ("%s\n", blinded.GetStoreHash (date).ToBase32 ().c_str ());
+        return 0;
+    }
+
     if (mode == "sign")
     {
         if (argc < 4) { fprintf (stderr, "missing hex\n"); return 1; }

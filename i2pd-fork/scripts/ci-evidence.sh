@@ -184,7 +184,9 @@ else
   v8=skipped
   if [ -d "$E1_DIR" ]; then
     v8=ok
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc}; do
+    # E1_CASES exported by ci-e1-cases.sh does not reach this separate
+    # workflow step, so the default must list the same modes as that script.
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -210,6 +212,10 @@ else
         case5)  need="OK(V7)|OK(case5): cache hit|OK(case5): LeaseSet cache evicted|OK(case5): post-removal resolve fail-closed" ;;
         case4nc) need="OK(V7)|OK(case4nc): no hook line|OK(case4nc): no LeaseSet cache evicted|OK(case4nc): delivery after the removal point" ;;
         case5nc) need="OK(V7)|OK(case5nc): no hook line|OK(case5nc): no LeaseSet cache evicted" ;;
+        # cases 6/7 (matrix round 18: "case6, case7 are added to the V8
+        # evidence lineage"); markers printed by e1-run.sh
+        case6)  need="OK(V7)|OK(case6): LAS expiry marker in cli.log|OK(case6): temporal markers|OK(case6): per-send status attribution|OK(case6): derived store hash|OK(case6): resolve1:|OK(case6): resolve2:|PASS (scenario expectations" ;;
+        case7)  need="OK(V7)|OK(case7): gate: type-5=2/2|OK(case7): rejection with 'no per-client auth' suffix|OK(case7): no 'no key ring entry'" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

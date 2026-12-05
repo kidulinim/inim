@@ -386,6 +386,48 @@ print("MONO_SAYS_OK", mono_ok)
 PYEOF
 )
 echo "$out" | grep -q 'NAIVE_WALL_MISJUDGES True' && echo "$out" | grep -q 'MONO_SAYS_OK True'; t "T82 wall HH:MM:SS misjudges the midnight boundary while monotonic duration is correct" 0 $?
+echo "[selftest] === case6_time_marker_check: same-day inversions must FAIL (round 19 review of 213788e) ==="
+# The 213788e normalization ("earlier clock time => +1 day") accepted every
+# inversion below as a ~24 h gap. Bounded forward steps must reject them.
+D="$TMP/c6inv.txt"
+c6t() {  # c6t send2 send3 window_end resolve2_start resolve2 send4
+  printf 'send2_time_local=%s statuses=[1, 21]\nsend3_time_local=%s statuses=[1, 21]\nsend2_no_delivery_window_end_local=%s\nresolve2_start_time_local=%s\nresolve2_time_local=%s\nsend4_time_local=%s statuses=[1, 4]\n' "$@" > "$D"
+  case6_time_marker_check "$D" >/dev/null
+}
+c6t 13:20:00 13:21:00 13:27:20 13:27:20 13:27:25 13:27:26; t "T83 control: real same-day order -> PASS" 0 $?
+c6t 13:20:00 13:21:00 13:27:20 13:26:20 13:26:25 13:26:26; t "T84 MUTATION resolve2 starts 60s BEFORE window end (same day) -> FAIL" 1 $?
+c6t 13:20:00 13:21:00 13:19:00 13:19:00 13:19:05 13:19:06; t "T85 MUTATION window end BEFORE send2 (same day) -> FAIL" 1 $?
+c6t 13:20:00 13:21:00 13:27:20 13:27:20 13:27:25 13:27:10; t "T86 MUTATION send4 BEFORE resolve2 reply -> FAIL" 1 $?
+c6t 13:20:00 13:19:00 13:27:20 13:27:20 13:27:25 13:27:26; t "T87 MUTATION send3 BEFORE send2 -> FAIL" 1 $?
+c6t 23:56:30 23:57:30 00:02:00 00:02:00 00:02:04 00:02:05; t "T88 real order across midnight (window 330s) -> PASS" 0 $?
+c6t 13:20:00 13:21:00 13:27:20 13:27:20 25:61:00 13:27:26; t "T89 MUTATION out-of-range clock value -> FAIL closed" 1 $?
+echo "[selftest] === hms_add (lookup window end = reply + 2 s) ==="
+[ "$(hms_add 13:27:25 2)" = "13:27:27" ]; t "T90 hms_add 13:27:25 +2 -> 13:27:27" 0 $?
+[ "$(hms_add 23:59:59 2)" = "00:00:01" ]; t "T91 hms_add wraps midnight 23:59:59 +2 -> 00:00:01" 0 $?
+out=$(hms_add 24:00:00 2); rc=$?; [ "$rc" != 0 ] && [ -z "$out" ]; t "T92 hms_add bad input -> rc!=0, no output" 0 $?
+echo "[selftest] === dblookup_attributed: srv's own verification lookups are not the client's ==="
+# store hash: 32 zero bytes -> b32 'a'*52, floodfill prints base64 'A'*43 (+ '=')
+HB32=$(printf 'a%.0s' $(seq 52)); HB64="$(printf 'A%.0s' $(seq 43))="
+FA="$TMP/ffA.log"; FB="$TMP/ffB.log"; FS="$TMP/srvA.log"
+printf '17:06:24@9/debug - NetDb: DatabaseLookup for %s received flags=0\n' "$HB64" > "$FA"; : > "$FB"
+printf '17:06:24@7/debug - Destination: Published LeaseSet verified for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=1 other=0" ]; t "T93 lookup in window explained by srv verification -> other=0 (would FAIL resolve2)" 0 $?
+: > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=0 other=1" ]; t "T94 lookup in window, no srv verification -> other=1" 0 $?
+printf '17:06:24@9/debug - NetDb: DatabaseLookup for %s received flags=0\n' "$HB64" > "$FB"
+printf '17:06:25@7/debug - Destination: LeaseSet is different than just published for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=2 srv_verify=2 other=0" ]; t "T95 one srv verification asking both floodfills (2 lookups, 1 outcome) -> other=0, fail closed" 0 $?
+printf '17:06:10@7/debug - Destination: Published LeaseSet verified for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=2 srv_verify=0 other=2" ]; t "T96 srv outcome BEFORE the lookup is not matched (outcome follows request)" 0 $?
+printf '17:06:24@7/warn - Destination: Couldn'"'"'t find request for encrypted LeaseSet2\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=2 srv_verify=2 other=0" ]; t "T97 late reply to srv's own lookup ('Couldn't find request for encrypted LeaseSet2') -> srv's" 0 $?
+: > "$FB"
+printf '17:04:44@7/debug - Destination: Published LeaseSet verified for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=1 other=0" ]; t "T98 lookup 100s after srv's last verification (reply lost) -> srv's by schedule" 0 $?
+printf '17:06:18@7/debug - Destination: Publishing LeaseSet confirmed for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=1 other=0" ]; t "T99 lookup 6s after srv publish (post-publish verification) -> srv's" 0 $?
+printf '17:04:44@7/debug - Destination: Published LeaseSet verified for xyz\n17:05:44@7/debug - Destination: Published LeaseSet verified for xyz\n' > "$FS"
+[ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=0 other=1" ]; t "T100 lookup 40s after srv's LATEST verification (older one 100s back) -> client's" 0 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0
