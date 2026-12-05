@@ -282,31 +282,60 @@ printf '<- MessageStatus status=1 (send1)\n<- MessageStatus status=4 (send1)\n<-
 n=$(msg_status_count "$D" 21); [ "$n" = 2 ]; t "T58 msg_status_count 21 counts send2+send3 (2)" 0 $?
 n=$(msg_status_count "$D" 4); [ "$n" = 1 ]; t "T59 msg_status_count 4 counts send1 only (1)" 0 $?
 n=$(msg_status_count "$D" 42); [ "$n" = 0 ]; t "T60 MUTATION absent status -> 0 (not a pass, an exact count)" 0 $?
-echo "[selftest] === b32_to_i2p_b64 (round 19 item 2.1: b32 -> I2P base64) ==="
-out=$(b32_to_i2p_b64 "$(printf 'a%.0s' $(seq 1 52))")
+echo "[selftest] === b32_to_i2p_b64 STRICT (round 19 item 1) ==="
+out=$(b32_to_i2p_b64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 exp="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-[ "$out" = "$exp" ]; t "T61 52 zero bits -> 43 x 'A' + '=' (exact)" 0 $?
+[ "$out" = "$exp" ]; t "T61 52 x 'a' base32 -> 43 x 'A' + '='" 0 $?
 out=$(b32_to_i2p_b64 "7p7x4aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 exp="-~9-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-[ "$out" = "$exp" ]; t "T62 alphabet vector -> '-~9-AAAA...AAA=' (checks '-' and '~')" 0 $?
+[ "$out" = "$exp" ]; t "T62 alphabet vector 7p7x4... -> exact -~9-...= (checks - and ~)" 0 $?
 out=$(b32_to_i2p_b64 "") ; rc=$?
-[ "$rc" != 0 ] && [ -z "$out" ]; t "T63 empty input -> rc!=0 and empty output" 0 $?
-out=$(b32_to_i2p_b64 "udonnmu26jx2ajg35waokgugvkkk7aizvgc2xs3q5kpy765ynxrq")
-exp="oNzWspryb6Ak2-2A5RqGqpSvgRmphavLcOqfj~u4beM="
-[ "$out" = "$exp" ]; t "T64 srv b32 from helper ident -> dest b64 (case6 marker ident)" 0 $?
-echo "[selftest] === send_status_check / ls_expired per-send and per-ident (round 19 items 2.4-2.5) ==="
+[ "$rc" != 0 ] && [ -z "$out" ]; t "T63 empty input fails, emits nothing" 0 $?
+out=$(b32_to_i2p_b64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!") ; rc=$?
+[ "$rc" != 0 ] && [ -z "$out" ]; t "T64 invalid base32 alphabet fails, emits nothing" 0 $?
+out=$(b32_to_i2p_b64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") ; rc=$?
+[ "$rc" != 0 ] && [ -z "$out" ]; t "T65 wrong-length (51 chars) fails, emits nothing" 0 $?
+echo "[selftest] === case6_send_status_check attribution (round 19 item 4) ==="
 D="$TMP/c6stat.txt"
-printf 'send2_time_local=13:30:09 statuses=[1, 21]\nsend3_time_local=13:31:09 statuses=[1, 21]\nsend4_time_local=13:32:09 statuses=[1, 4]\nsend1_time_local=13:00:00 statuses=[1, 4]\n' > "$D"
-send_status_check "$D" send2; t "T65 send2 statuses=[1,21]: check ok -> rc=0" 0 $?
-send_status_check "$D" send3; t "T66 send3 statuses=[1,21]: check ok -> rc=0" 0 $?
-send_status_check "$D" send4; t "T67 MUTATION send4 statuses=[1,4]: must NOT pass -> rc!=0" 1 $?
-send_status_check "$D" send1; t "T68 MUTATION send1 (legit 4) must NOT satisfy send2-style check -> rc!=0" 1 $?
-send_status_has "$D" send2 4; t "T69 send2 has no 4 -> not found -> rc!=0" 1 $?
-send_status_has "$D" send4 4; t "T70 send4 has 4 -> found -> rc=0 (per-send, not whole-file)" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[1, 21]\nsend3_time_local=13:23:18 statuses=[1, 21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
+case6_send_status_check "$D" >/dev/null; t "T66 send1=4 send2=21 send3=21 send4=4 -> PASS" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[1, 4]\nsend3_time_local=13:23:18 statuses=[1, 21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
+out=$(case6_send_status_check "$D"); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q 'cache did not expire'; t "T67 send2=4 FAILs with cache-not-expired diagnosis" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\nsend4_time_local=13:25:00 statuses=[1]\n' > "$D"
+case6_send_status_check "$D" >/dev/null; t "T68 send1=4 alone does not contaminate send2/send3 -> PASS" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1]\nsend2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
+case6_send_status_check "$D" >/dev/null; t "T69 send4=4 alone does not contaminate send2/send3 -> PASS" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend3_time_local=13:23:18 statuses=[21]\n' > "$D"
+rc1=0; case6_send_status_check "$D" >/dev/null || rc1=$?
+printf 'send2_time_local=13:22:17 statuses=[21]\nsend1_time_local=13:20:00 statuses=[1, 4]\n' > "$D"
+rc2=0; case6_send_status_check "$D" >/dev/null || rc2=$?
+[ "$rc1" != 0 ] && [ "$rc2" != 0 ]; t "T70 missing send2 OR missing send3 summary -> FAIL (both fail closed)" 0 $?
+printf 'send2_time_local=13:22:17 statuses=[21]\nsend2_time_local=13:22:18 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\n' > "$D"
+rc1=0; case6_send_status_check "$D" >/dev/null || rc1=$?
+printf 'send2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[bogus]\n' > "$D"
+rc2=0; case6_send_status_check "$D" >/dev/null || rc2=$?
+[ "$rc1" != 0 ] && [ "$rc2" != 0 ]; t "T71 duplicate OR malformed per-send summary -> FAIL (fails closed)" 0 $?
+echo "[selftest] === per-ident marker (round 19 item 5) ==="
 D="$TMP/c6ident.log"
-printf '12:11:02@1/debug - Destination: Remote LeaseSet 2yz6~gsI3HJOrqmFsZlgZbPKMLKU6if0iUjb95L-hrw= expired\n' > "$D"
-ls_expired_logged "$D" "oNzWspryb6Ak2-2A5RqGqpSvgRmphavLcOqfj~u4beM="; t "T71 MUTATION router-ident line + dest-ident query -> marker NOT found -> rc!=0" 1 $?
-ls_expired_logged "$D" "2yz6~gsI3HJOrqmFsZlgZbPKMLKU6if0iUjb95L-hrw="; t "T72 same-ident query does find it (confirms T71 is per-ident)" 0 $?
+printf '12:11:02@1/debug - Destination: Remote LeaseSet oNzWspryb6Ak2-2A5RqGqpSvgRmphavLcOqfj~u4beM= expired\n' > "$D"
+ls_expired_logged "$D" "2yz6~gsI3HJOrqmFsZlgZbPKMLKU6if0iUjb95L-hrw="; t "T72 expiry line for router ident does NOT match expected Destination ident -> NOT found" 1 $?
+echo "[selftest] === case6_time_marker_check midnight + duration (midnight review item 2) ==="
+D="$TMP/c6time.txt"
+printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:03:10\nsend2_no_delivery_window_end_local=00:03:05\nresolve2_start_time_local=00:03:05\nresolve2_time_local=00:03:08\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T73 midnight crossover 23:58->00:03, window 305s -> PASS" 0 $?
+printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:00:30\nsend2_no_delivery_window_end_local=00:00:30\nresolve2_start_time_local=00:00:30\nresolve2_time_local=00:00:33\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T74 MUTATION midnight window only 150s -> FAIL (must be >= 300s from send2)" 1 $?
+printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:03:10\nsend2_no_delivery_window_end_local=00:03:05\nresolve2_start_time_local=00:01:00\nresolve2_time_local=00:01:03\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T75 MUTATION resolve2 before window end across midnight -> FAIL" 1 $?
+printf 'send2_time_local=19:36:50 statuses=[1, 21]\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T76 same-day window 320s with trailing statuses= -> PASS" 0 $?
+printf 'send2_time_local=19:36:50\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:39:00\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T77 MUTATION same-day window only 130s -> FAIL (duration check)" 1 $?
+printf 'send2_time_local=19:36:50\nsend2_time_local=19:37:00\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T78 MUTATION duplicate send2 marker -> FAIL (exactly one per marker)" 1 $?
+printf 'send2_time_local=19:36:50\nsend3_time_local=xx:yy:zz\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
+case6_time_marker_check "$D" >/dev/null; t "T79 MUTATION malformed time value -> FAIL closed" 1 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0
