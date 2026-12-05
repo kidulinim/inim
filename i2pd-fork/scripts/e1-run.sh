@@ -1,0 +1,688 @@
+#!/usr/bin/env bash
+# e1-run.sh — run E-1 cases on the loopback stand (INIM, test-network ONLY).
+# Review round 8 item 7: one script runs the whole stand in one CI step, logs
+# under $WDIR/e1-logs/ (workflow copies them to runs/<sha>/e1/).
+# Usage: bash i2pd-fork/scripts/e1-run.sh [case1|case2|case3|case4|case5|case6|case7|all]
+set +e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+# Shared check logic (round 11 item R2) -- selftest exercises the same code
+. "$HERE/e1-lib.sh"
+WDIR="${WDIR:-}"   # set below after LOGDIR is known (per-run, round 11 item R1.1)
+E1MAT="${E1MAT:-/tmp/e1-mat}"   # materials (keys/tunnels) survive e1-stand's rm -rf
+I2PD_SRC="${I2PD_SRC:-/home/i2pd-src}"
+I2PD="${I2PD:-$I2PD_SRC/i2pd}"
+CASE="${1:-case1}"
+HELPER="$E1MAT/e1-keyhelper"
+# Per-mode cleanliness (round 18): ci-e1-cases.sh runs every mode with the
+# same E1MAT, so stale artifacts of the previous mode must not leak into this
+# run's stand. The srv LeaseSet-key seed and the key-removal watcher marker
+# are created ONLY by the case4/5 branch below -- for every other mode they
+# are removed here (a stale keyremove.enable would silently arm the key-removal test hook (patch 0003)
+# watcher in case7, a stale srv-ls.4.dat would key srv unexpectedly).
+rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
+      "$E1MAT/srv-ls.4.dat" "$E1MAT/srv-ls.4.b32" "$E1MAT/srv-ls.pub_b64" \
+      "$E1MAT/p4.json"
+FF_COUNT="${FF_COUNT:-2}"
+RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
+LOGDIR="$E1MAT/e1-logs/$RUN_ID"
+mkdir -p "$E1MAT" "$LOGDIR"
+# per-run WDIR, retained after a failed stand start for diagnostics (round 11 item R1.1)
+[ -z "$WDIR" ] && WDIR="$LOGDIR/wdir"
+export WDIR
+echo "[e1-run] run-id=$RUN_ID"
+echo "[e1-run] building e1-keyhelper"
+# No -Wl,--unresolved-symbols: helper must link cleanly against libi2pd.a
+# (review round 9 item 4.7 -- verified: links without the escape hatch).
+g++ -std=c++20 -I"$I2PD_SRC/libi2pd" \
+    "$HERE/e1-keyhelper.cpp" "$I2PD_SRC/libi2pd.a" \
+    -lssl -lcrypto -lz -lboost_program_options -lpthread -o "$HELPER" || {
+  echo "helper build FAILED"; exit 1; }
+
+echo "[e1-run] generating server keys"
+"$HELPER" gen "$E1MAT/srv.keys" > /dev/null || { echo "srv keygen FAILED"; exit 1; }
+echo "[e1-run] generating probe keys (independent identity)"
+"$HELPER" gen "$E1MAT/cli.keys" > /dev/null || { echo "cli keygen FAILED"; exit 1; }
+CLI_RAW=$("$HELPER" derive "$E1MAT/cli.keys")
+IFS=';' read -r CLI_K64 CLI_PUB CLI_A_PUB CLI_A_PRIV CLI_B33 CLI_BLINDED <<< "$CLI_RAW"
+echo "[e1-run] probe ident=${CLI_B33}"
+SRV_RAW=$("$HELPER" derive "$E1MAT/srv.keys")
+IFS=';' read -r SRV_K64 SRV_PUB SRV_AUTH_PUB SRV_AUTH_PRIV SRV_B33 SRV_BLINDED <<< "$SRV_RAW"
+echo "[e1-run] srv b33=$SRV_B33 blinded_ident=$SRV_BLINDED"
+# round 19 reviewer item 2: derive the srv Destination ident from srv.keys
+# (never from mapping.txt, never scraped from logs). The daily store hash is
+# NOT derived here: it depends on the UTC date of the lookup being checked,
+# so case 6 derives it per lookup from the probe's *_utc_date markers.
+SRV_DEST_B32=$("$HELPER" ident "$E1MAT/srv.keys") || {
+  echo "[e1-run] FAIL: cannot derive srv Destination ident" >&2; exit 1; }
+SRV_DEST_B64=$(b32_to_i2p_b64 "$SRV_DEST_B32") || {
+  echo "[e1-run] FAIL: cannot convert srv Destination ident to I2P base64" >&2; exit 1; }
+[ -n "$SRV_DEST_B64" ] || {
+  echo "[e1-run] FAIL: empty srv Destination ident base64" >&2; exit 1; }
+echo "[e1-run] srv dest_ident=$SRV_DEST_B64"
+
+# Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
+# per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
+# "name:base64" per ClientDestination::ReadAuthKey.
+cat > "$E1MAT/srv-tunnels.conf" <<TUN
+[e1srv]
+type = server
+host = 127.0.0.1
+port = 65535
+keys = srv.destkeys
+signaturetype = 7
+cryptotype = 4
+i2cp.leaseSetType = 5
+$(if [ "$CASE" = "case7" ]; then
+  # Round 18 item 2: case7 publishes an encrypted LS (type 5) WITHOUT
+  # per-client auth -- server emits an encrypted LS2 with layer1Flags=0.
+  # The client's rejection comes from F-1, patch 0001 ("no per-client auth").
+  echo "# case7: deliberately NO i2cp.leaseSetAuthType / i2cp.leaseSetClient.dh"
+else
+  printf 'i2cp.leaseSetAuthType = 1\ni2cp.leaseSetClient.dh.000 = 0:%s\n' "$SRV_AUTH_PUB"
+fi)
+TUN
+cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
+# Round 15 trap 1 (cases 4/5 + negative controls): Ratchet-session revocation
+# in RemoveKeyRingKey only fires for peer_static_keys_b64 entries of the srv
+# record in keyring.json (m_KeyRingSessionKeys). That static key is NOT the
+# key in srv.destkeys -- it is the temporary X25519 LeaseSet key i2pd
+# generates on first start and persists as srv/data/destinations/<b32>.4.dat.
+# Since the stand is wiped per start, generate it deterministically BEFORE
+# the stand via e1-keyhelper gen-lskey, bake the public half into keyring.json
+# here, and have e1-stand.sh plant the file so srv loads it instead of
+# creating a new one (verify: srv.log must NOT contain
+# "Creating new temporary keys of type 4").
+SRV_LS_PUB_B64=""
+SRV_LS_PRIV_B64=""
+case "$CASE" in
+  case4|case5|case4nc|case5nc)
+    "$HELPER" gen-lskey "$E1MAT/srv-ls.4.dat" | \
+      sed -n 's/^pub_b64=//p' > "$E1MAT/srv-ls.pub_b64"
+    SRV_LS_PUB_B64=$(cat "$E1MAT/srv-ls.pub_b64")
+    SRV_LS_PRIV_B64=$(head -c 64 "$E1MAT/srv-ls.4.dat" | tail -c 32 | base64 -w0)
+    # Round 16 fix: i2pd names the file after the destination IDENT hash
+    # (ClientDestination::PersistTemporaryKeys: GetIdentHash().ToBase32()),
+    # NOT after the blinded b33 address. With the b33 name srv never saw the
+    # seeded key and used the random one it created in stand phase 1.
+    SRV_IDENT_B32=$("$HELPER" ident "$E1MAT/srv.keys")
+    printf '%s\n' "$SRV_IDENT_B32" > "$E1MAT/srv-ls.4.b32"
+    # e1-stand.sh gen_conf enables the key-removal test-hook watcher (patch 0003) in cli
+    # (inim.test.keyremove) when this marker exists. The trigger file itself
+    # must NOT pre-exist: the probe creates it at removal time (tmp+rename).
+    touch "$E1MAT/keyremove.enable"
+    rm -f "$E1MAT/keyremove.trigger"
+    # scenario params the probe consumes (see e1-probe.py run_case45)
+    cat > "$E1MAT/p4.json" <<EOF
+{
+  "trigger_path": "$E1MAT/keyremove.trigger",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "srv_b33": "$SRV_B33",
+  "blinded_for_trigger": "$SRV_BLINDED"
+}
+EOF
+    echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)";;
+esac
+# Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
+# key = the exact X25519 private key whose public half the server authorises.
+case "$CASE" in
+  case1|case1b|case7)
+    # case7 (round 18 item 2): the CORRECT key -- the rejection must come
+    # from the LS lacking per-client auth (F-1, patch 0001), NOT from a missing key
+    KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
+  case2)
+    # round 9.1 item 2: a RANDOM valid 32-byte X25519 key (not zeros)
+    WRONG_KEY_B64=$(head -c 32 /dev/urandom | base64 -w0)
+    KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$WRONG_KEY_B64\", \"peer_static_keys_b64\": [] }]";;
+  case3) KEYRING_BODY="[]";;
+  case4|case5|case4nc|case5nc)
+    # round 15 trap 1: same entry as case 1 but ALSO register the srv
+    # temporary LeaseSet X25519 static key so RemoveKeyRingKey can
+    # revoke the ratchet session (satisfies case 4 criteria).
+    KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [\"$SRV_LS_PUB_B64\"] }]";;
+  *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
+esac
+{
+  echo "$KEYRING_BODY"
+} > "$E1MAT/keyring.json"
+cat "$E1MAT/keyring.json"
+echo "[e1-run] server tunnel + keyring ($CASE) generated"
+
+echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
+# The stand startup (loopback NTCP2 mesh convergence) is flaky: 'Can't find
+# floodfill' transients and type-5 replication races can burn a single start.
+# Round 10 item 8: retry the INFRASTRUCTURE start up to 3x (bounded, honest),
+# but the case verdict (probe + checks) always runs normally on the started
+# stand -- retries never change a case result.
+STAND_STARTED=0
+STAND_ATTEMPTS=0
+FAILED_ATTEMPTS=0
+for attempt in 1 2 3; do
+  for f in "$WDIR"/*.pid; do kill -9 $(cat $f 2>/dev/null) 2>/dev/null; done
+  echo "[e1-run] stand start attempt $attempt/3"
+  STAND_ATTEMPTS=$attempt
+  FF_COUNT=$FF_COUNT bash "$HERE/e1-stand.sh" start 2>&1 | tee "$LOGDIR/stand-attempt$attempt.txt"
+  STAND_RC=${PIPESTATUS[0]}
+  if [ "$STAND_RC" = "0" ]; then
+    cp "$LOGDIR/stand-attempt$attempt.txt" "$LOGDIR/stand.txt"
+    STAND_STARTED=1
+    break
+  fi
+  # round 11 item R1.1: keep FULL logs of the failed attempt before the next
+  # start wipes WDIR
+  FAILED_ATTEMPTS=$attempt
+  mkdir -p "$LOGDIR/stand-attempt$attempt-logs"
+  for r in ff1 ff2 srv cli; do
+    cp "$WDIR/$r.stdout" "$LOGDIR/stand-attempt$attempt-logs/$r.log" 2>/dev/null
+  done
+  echo "[e1-run] stand attempt $attempt failed (rc=$STAND_RC), logs kept in stand-attempt$attempt-logs/, retrying"
+done
+if [ "$STAND_STARTED" != "1" ]; then
+  cp "$LOGDIR/stand-attempt3.txt" "$LOGDIR/stand.txt" 2>/dev/null
+  echo "[e1-run] E1_STAND_FAILED after $STAND_ATTEMPTS attempts -- aborting $CASE."
+  for r in ff1 ff2 srv cli; do
+    cp "$WDIR/$r.stdout" "$LOGDIR/$r-standfail.log" 2>/dev/null
+  done
+  echo "stand_attempts=$STAND_ATTEMPTS" > "$LOGDIR/stand_attempts.txt"
+  echo "E1_CASE_${CASE^^}_RC=2"
+  exit 2
+fi
+# round 10 (3): every attempt kept in evidence; count recorded; no retries
+# after the probe starts.
+echo "stand_attempts=$STAND_ATTEMPTS" | tee -a "$LOGDIR/stand.txt" | tee "$LOGDIR/stand_attempts.txt"
+
+echo "[e1-run] waiting for server destination to publish encrypted LeaseSet2 ..."
+# e1-stand already waited for the mesh; here we additionally wait until the
+# server destination really publishes its encrypted LeaseSet2 (visible in the
+# srv log). Bounded wait with progress, not a blind sleep.
+pub_wait=0
+while [ $pub_wait -lt 60 ]; do
+  if grep -aq "Published LeaseSet verified" "$WDIR/srv.stdout" 2>/dev/null; then
+    echo "[e1-run] LeaseSet2 published and verified (${pub_wait}s)"
+    break
+  fi
+  if grep -aq "Can't publish LeaseSet" "$WDIR/srv.stdout" 2>/dev/null; then
+    echo "[e1-run] srv reports publish failure — fail hard (round 9 item 4.6)"
+    echo "E1_CASE_${CASE^^}_RC=2"
+    exit 2
+  fi
+  sleep 5
+  pub_wait=$((pub_wait + 5))
+  echo "[e1-run] publish wait: ${pub_wait}s"
+done
+
+echo
+echo "[e1-run] run probe: $CASE"
+# HostLookup name form: <b33>.b32.i2p — AddressBook::GetAddress strips the
+# suffix and parses the rest as a blinded address (B33_ADDRESS_THRESHOLD=52
+# chars; base32 b33 is 56 chars, so it takes the blinded path).
+PROBE_MODE="$CASE"
+case "$CASE" in
+  case1b) PROBE_MODE="case1b";;
+  case1)  PROBE_MODE="case1";;
+  case7)  PROBE_MODE="fail";;   # round 18 item 2: expect HostReply result=1
+esac
+# positional #8: wait budget for case1* modes, scenario params file for
+# case4/5 modes (e1-probe.py parses its own format per mode)
+PROBE_LAST=60
+case "$CASE" in
+  case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
+  case6) PROBE_LAST="$WDIR/cli.stdout";;
+esac
+python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
+  2>&1 | tee "$LOGDIR/$CASE.txt"
+PROBE_RC=${PIPESTATUS[0]}
+
+# round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
+# expected reason lines are missing (shared logic in e1-lib.sh, selftested).
+if [ "$CASE" = "case2" ] || [ "$CASE" = "case3" ]; then
+  {
+    echo ""
+    echo "---- fail-closed reason extraction (round 10 item 5.1) ----"
+  } >> "$LOGDIR/$CASE.txt"
+  if [ "$CASE" = "case2" ]; then
+    grep -a "LeaseSet2: Client cookie DH not found\|New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout" | head -8 >> "$LOGDIR/$CASE.txt"
+  else
+    grep -a "F-1: no key ring entry\|csk_i is not provided\|New remote encrypted LeaseSet2 failed" "$WDIR/cli.stdout" | head -12 >> "$LOGDIR/$CASE.txt"
+  fi
+  if ! nc_reason_check "$CASE" "$WDIR"; then
+    echo "  FAIL(NC): expected reason lines missing (see e1-lib.sh nc_reason_check)" >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
+  else
+    echo "  OK(NC): fail-closed reason lines present" >> "$LOGDIR/$CASE.txt"
+  fi
+fi
+
+# round 10 item 2.3 / round 11 item R3: case 1b PASS requires ALL THREE:
+#  (a) MessageStatus=4 seen (enforced in e1-probe.py),
+#  (b) positive receive line in srv.log within [t_send .. t_send+15s],
+#  (c) NO AEAD verification failed / Can't handle ECIES errors in that window.
+if [ "$CASE" = "case1b" ] && [ "$PROBE_RC" = "0" ]; then
+  SEND_TS=$(grep -aoE 'send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  [ -z "$SEND_TS" ] && SEND_TS=$(grep -aoE 'send_time_utc=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  {
+    echo "---- case 1b srv-side checks (round 10 item 2.3) ----"
+    echo "  send_time_local=$SEND_TS window=[t_send .. t_send+15s] (same scale as i2pd log timestamps)"
+  } >> "$LOGDIR/$CASE.txt"
+  if ! case1b_window_check "$SEND_TS" "$WDIR/srv.stdout" >> "$LOGDIR/$CASE.txt"; then
+    PROBE_RC=1
+  fi
+fi
+
+# round 15 cases 4/5 + negative controls: log criteria (frozen matrix,
+# case-4 criterion amended BEFORE first run -- round 16 item 3, trap 3).
+# All windows use the probe's own printed timestamps (same HH:MM:SS scale as
+# i2pd logs), never hard-coded clock values.
+case "$CASE" in
+  case4|case5|case4nc|case5nc)
+    {
+      echo ""
+      echo "---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----"
+    } >> "$LOGDIR/$CASE.txt"
+    CCLI="$WDIR/cli.stdout"
+    CSRV="$WDIR/srv.stdout"
+    SEND1_TS=$(grep -aoE 'send1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES1_TS=$(grep -aoE 'resolve1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES2S_TS=$(grep -aoE 'resolve2_send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    REML_TS=$(grep -aoE 'removal_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    STORE_HASH=$(grep -ahoE 'Store request: LeaseSet2 of type 5 for [a-z2-7]+' "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null | head -1 | awk '{print $NF}')
+    echo "  store_hash=$STORE_HASH send1=$SEND1_TS send2=$SEND2_TS resolve1=$RES1_TS resolve2=$RES2_TS removal=$REML_TS" >> "$LOGDIR/$CASE.txt"
+    c45_fail() { echo "  FAIL($1): $2" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    c45_ok()   { echo "  OK($1): $2" >> "$LOGDIR/$CASE.txt"; }
+    if [ "$CASE" = "case4" ]; then
+      n=$(rx_in_window "$CSRV" "$SEND1_TS" 15)
+      echo "  rx_in_window[send1..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+      [ "$n" -ge 1 ] || c45_fail case4 "no srv receipt in [send1 .. +15s]"
+      n=$(rx_in_window "$CSRV" "$REML_TS" 30)
+      echo "  rx_in_window[removal..+30s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
+      [ "$n" -eq 0 ] || c45_fail case4 "new srv receipt in [removal .. +30s]"
+      if hook_ecies_regressed "$CCLI" >> "$LOGDIR/$CASE.txt"; then
+        c45_ok case4 "hook line result=removed, ecies_sessions regressed (live session revoked)"
+      else
+        c45_fail case4 "no hook line with result=removed and ecies_sessions=N->M (N>=1, M<N)"
+      fi
+      if grep -aq '^session_established_time_local=' "$LOGDIR/$CASE.txt"; then
+        c45_ok case4 "ratchet session established before removal (srv answered the streaming SYN)"
+      else
+        c45_fail case4 "no established session before removal (no srv answer to the SYN)"
+      fi
+      # Round 16 fix: positive proof that srv used the SEEDED LeaseSet key.
+      # i2pd only writes this file when it creates a new key; byte-identical
+      # to the seed => loaded, not regenerated. (The old absence check used
+      # the b33 address, which never appears in that log line: vacuous.)
+      # The file name is taken from what srv ITSELF reports ("Destination:
+      # Local address <b32> created"), never from our own seed bookkeeping --
+      # otherwise a wrong seed name would compare the seed with itself.
+      SRV_LOCAL_B32=$(grep -aoE 'Destination: Local address [a-z2-7]{52} created' "$CSRV" | head -1 | awk '{print $4}')
+      if [ -n "$SRV_LOCAL_B32" ] \
+         && seeded_ls_key_used "$WDIR/srv/data/destinations/$SRV_LOCAL_B32.4.dat" "$E1MAT/srv-ls.4.dat" \
+         && srv_no_temp_keys_type4 "$CSRV" "$SRV_LOCAL_B32"; then
+        c45_ok case4 "srv used the seeded LeaseSet key (file byte-identical, no 'Creating new temporary keys')"
+      else
+        c45_fail case4 "srv did NOT use the seeded LeaseSet key"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_ok case4 "LeaseSet cache evicted"
+      else
+        c45_fail case4 "no LeaseSet cache evicted line in cli.log"
+      fi
+      if no_key_ring_result1 "$CCLI"; then
+        c45_ok case4 "post-removal resolve fail-closed (no key ring entry)"
+      else
+        c45_fail case4 "post-removal resolve did not go fail-closed (missing 'no key ring entry')"
+      fi
+    fi
+    if [ "$CASE" = "case5" ]; then
+      # Round 16 fix: the window starts at the SECOND resolve's send time
+      # (the probe waits 3 s after resolve1's reply), so resolve1's own lookup
+      # (same second as its reply) is never counted; it ends 2 s after the
+      # second reply (log write lag). Unset marks are a FAIL, never a pass.
+      RES2E_TS=$(date -d "$RES2_TS 2 seconds" +%H:%M:%S 2>/dev/null)
+      if [ -z "$RES2S_TS" ] || [ -z "$RES2E_TS" ] || [ -z "$STORE_HASH" ]; then
+        growth="not-evaluated"
+      elif [ -n "$REML_TS" ] && [ ! "$REML_TS" \> "$RES2E_TS" ]; then
+        # the window must end BEFORE the removal point (the post-removal
+        # resolve's own lookup would otherwise be counted); the probe sleeps
+        # 3 s to guarantee this -- an overlap is a FAIL, never a pass
+        growth="not-evaluated(window overlaps removal at $REML_TS)"
+      else
+        growth=$(dblookup_growth "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$STORE_HASH" "$RES2S_TS" "$RES2E_TS")
+      fi
+      echo "  dblookup_growth[resolve2_send..resolve2+2s]=$growth store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
+      if [ "$growth" = "0" ]; then
+        c45_ok case5 "cache hit: no DatabaseLookup for the store hash during the second resolve"
+      else
+        c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) during the second resolve"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_ok case5 "LeaseSet cache evicted"
+      else
+        c45_fail case5 "no LeaseSet cache evicted line in cli.log"
+      fi
+      if no_key_ring_result1 "$CCLI"; then
+        c45_ok case5 "post-removal resolve fail-closed (no key ring entry)"
+      else
+        c45_fail case5 "post-removal resolve did not go fail-closed (missing 'no key ring entry')"
+      fi
+      if hook_ecies_regressed "$CCLI" >> "$LOGDIR/$CASE.txt"; then
+        c45_ok case5 "hook line present (ecies_sessions recorded as-is, NOT a criterion here)"
+      else
+        echo "  NOTE(case5): hook line not matched -- ecies_sessions recorded as-is (not a criterion)" >> "$LOGDIR/$CASE.txt"
+      fi
+    fi
+    if [ "$CASE" = "case4nc" ]; then
+      if no_key_hook_line "$CCLI"; then
+        c45_ok case4nc "no hook line (key never removed)"
+      else
+        c45_fail case4nc "hook line present although no trigger file was ever written"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_fail case4nc "cache evicted despite no key removal"
+      else
+        c45_ok case4nc "no LeaseSet cache evicted (nothing was removed)"
+      fi
+      n=$(rx_in_window "$CSRV" "$REML_TS" 30)
+      echo "  rx_in_window[removal..+30s]=$n (expect >=1: delivery still works)" >> "$LOGDIR/$CASE.txt"
+      if [ "$n" -ge 1 ]; then
+        c45_ok case4nc "delivery after the removal point (key never removed)"
+      else
+        c45_fail case4nc "no srv receipt in [removal .. +30s] -- delivery must still work"
+      fi
+    fi
+    if [ "$CASE" = "case5nc" ]; then
+      if no_key_hook_line "$CCLI"; then
+        c45_ok case5nc "no hook line (key never removed)"
+      else
+        c45_fail case5nc "hook line present although no trigger file was ever written"
+      fi
+      if ls_cache_evicted "$CCLI"; then
+        c45_fail case5nc "cache evicted despite no key removal"
+      else
+        c45_ok case5nc "no LeaseSet cache evicted (nothing was removed)"
+      fi
+    fi
+    ;;
+esac
+
+# round 18 item 2: case7 log criteria (frozen matrix, round 18 section).
+# Positive/negative ordering per the process rule: the "no per-client auth"
+# line is the POSITIVE proof the LS went through the HasClientAuth check;
+# only then are the negative checks ("no key ring entry" / "Can't calculate
+# authCookie" absent) allowed as evidence of the correct rejection reason.
+if [ "$CASE" = "case7" ]; then
+  {
+    echo ""
+    echo "---- case 7 log criteria (round 18 item 2) ----"
+  } >> "$LOGDIR/$CASE.txt"
+  c7_fail() { echo "  FAIL(case7): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+  c7_ok()   { echo "  OK(case7): $1" >> "$LOGDIR/$CASE.txt"; }
+  if grep -aq 'type-5=2/2' "$LOGDIR/stand.txt" 2>/dev/null; then
+    c7_ok "gate: type-5=2/2 (encrypted LS published by srv)"
+  else
+    c7_fail "gate: srv did not publish the encrypted LS (no 'type-5=2/2' in stand.txt)"
+  fi
+  if no_per_client_auth_log "$WDIR/cli.stdout"; then
+    c7_ok "rejection with 'no per-client auth' suffix (F-1 path, patch 0001)"
+  else
+    if grep -aq 'New remote encrypted LeaseSet2 failed' "$WDIR/cli.stdout" 2>/dev/null; then
+      c7_fail "generic 'New remote encrypted LeaseSet2 failed' WITHOUT 'no per-client auth' suffix -- rejected for a different reason"
+    else
+      c7_fail "no 'New remote encrypted LeaseSet2 failed: no per-client auth' line in cli.log"
+    fi
+  fi
+  # negative checks -- valid ONLY alongside the positive marker above
+  # (round 18, process rule; both are checked after the positive one)
+  grep -aq 'no key ring entry' "$WDIR/cli.stdout" 2>/dev/null && \
+    c7_fail "'no key ring entry' present -- rejection was a missing-key failure, not the LS format"
+  grep -aq "Can't calculate authCookie" "$WDIR/cli.stdout" 2>/dev/null && \
+    c7_fail "authCookie calculation attempted -- the LS must be rejected on format first"
+  grep -aq 'no key ring entry\|Can.t calculate authCookie' "$WDIR/cli.stdout" 2>/dev/null || \
+    c7_ok "no 'no key ring entry' and no 'Can't calculate authCookie' (rejection reason is LS format)"
+fi
+
+# round 18 item 3: case6 log criteria (frozen matrix, round 18 section).
+# Positive/negative ordering per the process rule: the expiry line is the
+# POSITIVE proof the test condition was created; only then are the negative
+# checks (send2/send3 giving status 21 = NoLeaseSet) evidence of correct
+# behaviour. A status of 4 (success) on send2 means the cache did not expire
+# -- FAIL with that explanation, no reinterpretation.
+if [ "$CASE" = "case6" ]; then
+  {
+    echo ""
+    echo "---- case 6 log criteria (round 18 item 3) ----"
+  } >> "$LOGDIR/$CASE.txt"
+  c6_fail() { echo "  FAIL(case6): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+  c6_ok()   { echo "  OK(case6): $1" >> "$LOGDIR/$CASE.txt"; }
+  # round 19 reviewer item 2: the expiry marker names the DESTINATION ident
+  # of srv (exactly IdentHash of srv identity), which is already derived
+  # fail-fast at the top of e1-run.sh. mapping.txt is NOT used here and the
+  # criterion is unchanged -- only which ident is authoritative is fixed.
+  echo "  srv_dest_b64=$SRV_DEST_B64" >> "$LOGDIR/$CASE.txt"
+  if [ -z "$SRV_DEST_B64" ]; then
+    c6_fail "srv_dest_b64 is empty (ident derivation failed) -- criteria not evaluated"
+  elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64"; then
+    c6_ok "LAS expiry marker in cli.log -- test condition created"
+  else
+    c6_fail "no 'Remote LeaseSet $SRV_DEST_B64 expired' line -- the cache never expired, test condition was NOT created"
+  fi
+  SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  SEND3_TS=$(grep -aoE 'send3_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  SEND4_TS=$(grep -aoE 'send4_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  RESOLVE2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  echo "  send2=$SEND2_TS send3=$SEND3_TS resolve2=$RESOLVE2_TS send4=$SEND4_TS" >> "$LOGDIR/$CASE.txt"
+  # round 19 reviewer item 4: per-send status attribution via the shared
+  # case6_send_status_check (exactly one summary per tag; 21 required and 4
+  # forbidden on send2/send3; 4 on send1/send4 is legal and never fails).
+  # round 19 midnight review item 4: strict temporal-marker audit. Broken,
+  # missing, duplicated markers, wrong window duration or wrong resolve2
+  # order all FAIL the real run (case6_time_marker_check is selftested).
+  if c6_time_out=$(case6_time_marker_check "$LOGDIR/$CASE.txt"); then
+    {
+      echo "  OK(case6): temporal markers -- all 6 unique, window >= 300s from send2, resolve2 after window"
+      echo "$c6_time_out"
+    } >> "$LOGDIR/$CASE.txt"
+  else
+    {
+      echo "  FAIL(case6): temporal marker audit failed (see verdicts below)"
+      echo "$c6_time_out"
+    } >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
+  fi
+  if c6_status_out=$(case6_send_status_check "$LOGDIR/$CASE.txt"); then
+    {
+      echo "  OK(case6): per-send status attribution -- send2 and send3 both 21, no 4 (router does not self-heal)"
+      echo "$c6_status_out"
+    } >> "$LOGDIR/$CASE.txt"
+  else
+    {
+      echo "  FAIL(case6): per-send status attribution failed (see verdicts below)"
+      echo "$c6_status_out"
+    } >> "$LOGDIR/$CASE.txt"
+    PROBE_RC=1
+  fi
+  # matrix step 1: positive delivery proof for send1 (before expiry)
+  SEND1_TS=$(grep -aoE '^send1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+  if [ -z "$SEND1_TS" ]; then
+    c6_fail "send1_time_local missing -- send1 delivery not evaluated"
+  else
+    n=$(rx_in_window "$WDIR/srv.stdout" "$SEND1_TS" 15)
+    echo "  rx_in_window[send1..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+    [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send1 .. +15s] -- delivery before expiry not shown"
+  fi
+  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
+  echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
+  [ "$n" -eq 0 ] || c6_fail "srv received message in [send2 .. send2+5min] -- must NOT be delivered after expiry"
+  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND4_TS" 15)
+  echo "  rx_in_window[send4..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
+  [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send4 .. +15s] -- delivery must be restored after resolve2"
+
+  # matrix step 5: resolve2 must reach the network. The store hash is
+  # re-derived for the UTC date of each lookup (blinded key rotates at 00:00
+  # UTC) with e1-keyhelper storehash, i.e. BlindedPublicKey::GetStoreHash of
+  # the pinned i2pd -- never copied from an earlier resolution or a log.
+  # Positive controls, so a zero count cannot be an artefact of a wrong hash
+  # or of a log that never shows lookups (process rule, round 18):
+  #   (a) the derived hash equals the hash srv itself published
+  #       ('Store request: LeaseSet2 of type 5 for <hash>' on a floodfill);
+  #   (b) resolve1 (nothing cached yet) shows DatabaseLookup for it.
+  # Window per lookup: [resolve start .. resolve reply + 2 s] (case-5 rule).
+  # srv looks up its OWN store hash to verify each publication (every 100 s,
+  # and 5-8 s after a publish); those lookups are matched to srv.log's
+  # verification outcome lines and excluded (dblookup_attributed), so only
+  # lookups not made by srv count as the client's.
+  c6_lookup() {  # c6_lookup <tag>: prints the CLIENT lookup count, rc 1 if not evaluable
+    local tag=$1 ts te d1 d2 h1 h2 n1 n2 a1 a2
+    ts=$(grep -aoE "^${tag}_start_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    te=$(grep -aoE "^${tag}_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    d1=$(grep -aoE "^${tag}_start_utc_date=[0-9]{8}" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    d2=$(grep -aoE "^${tag}_reply_utc_date=[0-9]{8}" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    [ -n "$ts" ] && [ -n "$te" ] && [ -n "$d1" ] && [ -n "$d2" ] || {
+      echo "  ${tag}: markers missing (start=$ts reply=$te dates=$d1/$d2)" >> "$LOGDIR/$CASE.txt"; return 1; }
+    te=$(hms_add "$te" 2) || return 1
+    h1=$("$HELPER" storehash "$E1MAT/srv.keys" "$d1") && [ -n "$h1" ] || return 1
+    a1=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h1" "$ts" "$te")
+    n1=$(echo "$a1" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+    echo "  ${tag}: utc_date=$d1 store_hash=$h1 window=[$ts..$te] dblookup $a1" >> "$LOGDIR/$CASE.txt"
+    if [ "$d2" != "$d1" ]; then   # lookup straddled 00:00 UTC: count both hashes
+      h2=$("$HELPER" storehash "$E1MAT/srv.keys" "$d2") && [ -n "$h2" ] || return 1
+      a2=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h2" "$ts" "$te")
+      n2=$(echo "$a2" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+      echo "  ${tag}: utc_date=$d2 store_hash=$h2 window=[$ts..$te] dblookup $a2" >> "$LOGDIR/$CASE.txt"
+      n1=$((n1 + n2))
+    fi
+    echo "$n1"
+  }
+  if r1n=$(c6_lookup resolve1) && [ -n "$r1n" ]; then
+    R1_HASH=$(grep -aoE '^  resolve1: utc_date=[0-9]{8} store_hash=[a-z2-7]+' "$LOGDIR/$CASE.txt" | head -1 | sed 's/.*store_hash=//')
+    if grep -aqE "NetDb: Store request: LeaseSet2 of type 5 for ${R1_HASH}\$" "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null; then
+      c6_ok "derived store hash $R1_HASH == hash srv published (floodfill Store request) -- derivation verified"
+    else
+      c6_fail "derived store hash $R1_HASH not seen in any floodfill 'Store request: LeaseSet2 of type 5' -- derivation unverified, DatabaseLookup criterion not evaluated"
+    fi
+    if [ "$r1n" -ge 1 ]; then
+      c6_ok "resolve1: $r1n client DatabaseLookup (srv verification lookups excluded) for the store hash -- lookups are visible in floodfill logs (positive control)"
+    else
+      c6_fail "resolve1: no client DatabaseLookup for the store hash (srv verification lookups excluded) -- positive control failed, DatabaseLookup criterion not evaluated"
+    fi
+  else
+    c6_fail "resolve1 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated"
+  fi
+  if r2n=$(c6_lookup resolve2) && [ -n "$r2n" ]; then
+    if [ "$r2n" -ge 1 ]; then
+      c6_ok "resolve2: $r2n client DatabaseLookup (srv verification lookups excluded) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network"
+    else
+      c6_fail "resolve2: no client DatabaseLookup for the store hash in its window (only srv verification lookups, or none) -- not shown that resolve2 reached the network"
+    fi
+  else
+    c6_fail "resolve2 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated (fail closed)"
+  fi
+fi
+
+# round 9 item 8: identity mapping + type-5 replication evidence
+cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
+{
+  echo "probe_ident=$CLI_B33"
+  echo "srv_b33=$SRV_B33"
+} >> "$LOGDIR/mapping.txt"
+# round 12 item D1.1: ONE type5 extraction here (before stop), while $WDIR
+# still exists. The former post-stop re-extraction was removed: with per-run
+# WDIR it re-read already deleted files and re-wrote type5-*.txt EMPTY.
+for n in ff1 ff2; do
+  grep -ah "Store request: LeaseSet2 of type 5" "$WDIR/$n.stdout" > "$LOGDIR/type5-$n.txt" 2>/dev/null
+done
+
+echo "[e1-run] stop stand"
+bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
+
+echo "[e1-run] collect logs (run-isolated, this run only)"
+for r in ff1 ff2 srv cli; do
+  cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
+done
+cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
+
+# round 10 item 3.2 (V7): srv_identity in $CASE.txt must match the Local
+# address line in the SAME run's srv.log -- proves no foreign files.
+# Round 12 item D1.2/D1.3: shared v7_identity_check (e1-lib.sh, selftested).
+# Never skips silently: if an identifier is missing the check is
+# FAIL(V7: not evaluated) and PROBE_RC=1.
+if ! v7_identity_check "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
+  PROBE_RC=1
+fi
+
+# round 10 item 5.3 + round 11 item R4: secret scan (I2P base64, hex,
+# all .keys file content) over the full run dir before anything is
+# accepted as evidence. Any hit deletes the file and invalidates the run.
+echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
+export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64"
+export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
+SCANNED_FILES=()
+for f in "$LOGDIR"/*; do
+  [ -f "$f" ] && SCANNED_FILES+=("$f")
+done
+for d in "$LOGDIR"/stand-attempt*-logs; do
+  [ -d "$d" ] && for f in "$d"/*; do SCANNED_FILES+=("$f"); done
+done
+if secret_scan "${SCANNED_FILES[@]}"; then
+  echo "  OK: no secret variants in run dir" >> "$LOGDIR/$CASE.txt" 2>/dev/null
+else
+  echo "  E1_SECRET_SCAN_INVALID -- some file contains secret variant" >> "$LOGDIR/$CASE.txt" 2>/dev/null
+  for f in "${SCANNED_FILES[@]}"; do
+    if ! secret_scan "$f" >/dev/null 2>&1; then rm -f "$f"; fi
+  done
+  echo "E1_SECRET_SCAN_INVALID"
+  PROBE_RC=1
+fi
+
+# round 10 item 3: env.txt -- full reproducibility record
+{
+  # round 13 (review item B): run type is set by the caller (ci-e1-cases.sh
+  # exports E1_RUN_TYPE in CI); default is a local run.
+  echo "type: ${E1_RUN_TYPE:-local run}"
+  echo "run_id: $RUN_ID"
+  echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "case: $CASE (FF_COUNT=$FF_COUNT)"
+  echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
+  echo "kernel: $(uname -srmo 2>/dev/null || uname -a)"
+  echo "g++: $(g++ --version 2>/dev/null | head -1)"
+  echo "boost_libs: $(ldd "$HELPER" 2>/dev/null | grep -i boost | head -2)"
+  echo "python3: $(python3 --version 2>&1)"
+  # round 13 (review item B): MEASURED, not a constant. The pinned base is read
+  # from apply-patches.sh (single source of truth) and must be an ancestor of
+  # the tree the binary was built from; the patch count on top of it must
+  # equal the number of patch files. (Until round 12 this line was a
+  # hard-coded, wrong hash: 635b013a4cd6... instead of 635b013a612f....)
+  base_pinned=$(sed -n 's/^BASE_COMMIT="${BASE_COMMIT:-\([0-9a-f]\{40\}\)}"$/\1/p' "$HERE/apply-patches.sh")
+  patches_expected=$(ls "$HERE"/../patches/*.patch 2>/dev/null | wc -l)
+  if [ -n "$base_pinned" ] && git -C "$I2PD_SRC" merge-base --is-ancestor "$base_pinned" HEAD 2>/dev/null; then
+    echo "i2pd_base_upstream: $base_pinned (pinned; verified ancestor of the build tree HEAD)"
+    echo "i2pd_patches_on_base: $(git -C "$I2PD_SRC" rev-list --count "$base_pinned..HEAD") (expected $patches_expected)"
+  else
+    echo "i2pd_base_upstream: UNKNOWN (pinned ${base_pinned:-?} is not an ancestor of $I2PD_SRC HEAD)"
+  fi
+  echo "i2pd_tree_head: $(git -C "$I2PD_SRC" log --oneline -1 2>/dev/null || echo '(patched tree, no .git)')"
+  echo "inim_repo_head: $(git -C "$HERE/../.." rev-parse HEAD 2>/dev/null || echo '?')"
+  echo "inim_tree_status:"
+  git -C "$HERE/../.." status --porcelain --untracked-files=no 2>/dev/null | sed 's/^/  /'
+  echo "script_sha256:"
+  for s in e1-run.sh e1-stand.sh e1-probe.py e1-keyhelper.cpp; do
+    echo "  $s $(sha256sum "$HERE/$s" 2>/dev/null | cut -d' ' -f1)"
+  done
+  echo "i2pd_binary_sha256: $(sha256sum "$I2PD" 2>/dev/null | cut -d' ' -f1)"
+  echo "i2pd_binary_version: $("$I2PD" --version 2>/dev/null | head -1 || echo '?')"
+  echo "patches:"
+  for p in "$HERE"/../../i2pd-fork/patches/*.patch; do
+    [ -f "$p" ] && echo "  $(basename "$p") $(sha256sum "$p" | cut -d' ' -f1)"
+  done
+  echo "command: bash i2pd-fork/scripts/e1-run.sh $CASE (FF_COUNT=$FF_COUNT)"
+} > "$LOGDIR/env.txt" 2>/dev/null
+
+# round 11 item R1.1 / round 12 item D1.1: wdir contains router keys in
+# data/ -- remove it at the very END, after V7 and all log reads. Failed
+# stand attempts were already copied to stand-attemptN-logs/.
+rm -rf "$LOGDIR/wdir"
+
+echo "[e1-run] case $CASE done rc=$PROBE_RC"
+echo "E1_CASE_${CASE^^}_RC=$PROBE_RC"
+exit $PROBE_RC

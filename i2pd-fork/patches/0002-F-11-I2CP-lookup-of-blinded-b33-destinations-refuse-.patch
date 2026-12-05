@@ -1,0 +1,91 @@
+From f58f03aee4bab2febbd5a58c65ccafcfe05a98f5 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 12:00:00 +0000
+Subject: [PATCH 2/3] F-11: I2CP lookup of blinded (b33) destinations; refuse
+ i2cp.leaseSetPrivKey
+
+- HostLookup by name resolves a blinded (b33) address through
+  RequestDestinationWithEncryptedLeaseSet on the session's own destination
+  and its F-1 key ring (no fallback to the router's shared local
+  destination), and returns the resolved Destination in HostReply so
+  SendMsgTo works. A decryption failure completes the request at once with
+  a null reply; the timeout applies only when no floodfill answers. The
+  core re-resolves after LeaseSet expiry and the daily blinded-key rotation
+  (spec 7.10).
+- CreateSession with i2cp.leaseSetPrivKey is refused (no legacy shared-key
+  mode, ADR-019).
+---
+ libi2pd_client/I2CP.cpp | 47 +++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 4bd60b19..bcf43255 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -695,6 +695,15 @@ namespace client
+ 		i2p::util::Mapping params;
+ 		params.FromBuffer (optionsSize, buf + offset, len - offset);
+ 		offset += optionsSize; // options
++		if (!params[I2CP_PARAM_LEASESET_PRIV_KEY].empty ())
++		{
++			// INIM fork F-1 (spec v0.10): no legacy shared-key mode. A session that configures
++			// i2cp.leaseSetPrivKey is refused at parse time ("rejected") — only the per-contact
++			// key ring (F-1/F-8) provides client-auth keys for remote LeaseSets (ADR-019).
++			LogPrint (eLogCritical, "I2CP: ", I2CP_PARAM_LEASESET_PRIV_KEY, " is rejected in the INIM fork, session refused");
++			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
++			return;
++		}
+ 		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
+ 
+ 		offset += 8; // date
+@@ -973,16 +982,46 @@ namespace client
+ 				{
+ 					auto name = i2p::util::Mapping::ExtractString (buf + 11, len - 11);
+ 					auto addr = i2p::client::context.GetAddressBook ().GetAddress (name);
+-					if (!addr || !addr->IsIdentHash ())
++					if (!addr)
+ 					{
+-						// TODO: handle blinded addresses
+ 						LogPrint (eLogError, "I2CP: Address ", name, " not found");
+ 						SendHostReplyMessage (requestID, nullptr);
+ 						return;
+ 					}
+-					else
++					if (addr->IsIdentHash ())
++					{
+ 						ident = addr->identHash;
+-					break;
++						break;
++					}
++					// INIM fork F-11: blinded (b33) destination — resolve with the encrypted-LeaseSet request
++					auto blinded = addr->blindedPublicKey;
++					if (!blinded || !blinded->IsValid ())
++					{
++						LogPrint (eLogError, "I2CP: Address ", name, " is not a valid blinded destination");
++						SendHostReplyMessage (requestID, nullptr);
++						return;
++					}
++					// Use only the session's own destination —
++					// never fall back to context.GetSharedLocalDestination() (wrong key ring would result).
++					if (!m_Destination)
++					{
++						LogPrint (eLogError, "I2CP: F-11: no session destination, cannot resolve blinded address");
++						SendHostReplyMessage (requestID, nullptr);
++						return;
++					}
++					// The per-remote private auth key comes from the key ring (F-1) during LeaseSet
++					// decryption (see HandleDatabaseStoreMessage). A missing key means the reply cannot
++					// be decrypted and the request completes immediately with a null HostReply (no
++					// friendly fallback, no timeout wait — timeout only when no
++					// floodfill answers). Re-resolution across the daily blinded-key rotation works
++					// automatically because the ring identity SHA256(stA || A) is date-independent.
++					auto s = shared_from_this ();
++					m_Destination->RequestDestinationWithEncryptedLeaseSet (blinded,
++						[s, requestID](std::shared_ptr<i2p::data::LeaseSet> leaseSet)
++						{
++							s->SendHostReplyMessage (requestID, leaseSet ? leaseSet->GetIdentity () : nullptr);
++						});
++					return;
+ 				}
+ 				default:
+ 					LogPrint (eLogError, "I2CP: Request type ", (int)buf[10], " is not supported");

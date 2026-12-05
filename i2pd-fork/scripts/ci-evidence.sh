@@ -1,0 +1,364 @@
+#!/bin/sh
+# ci-evidence.sh — collect and commit CI run evidence for a build-i2pd-fork run
+# to the ci-evidence branch (never main). Run from the repository root after
+# build.log has been accumulated by prior workflow steps.
+#
+# Round 6 hardening: "success" is declared only after *validating* build.log
+# (works even when step outcomes claim success). The checks are:
+#   V1  build.log contains "OK: N patch(es) applied" with N == number of
+#       files in i2pd-fork/patches
+#   V2  build.log contains "test-keyring-revocation: all checks passed"
+#   V3  build.log does NOT contain "No rule to make target"
+#   V4  number of "Applying:" lines equals number of patch files (round 7)
+#   V5  at least one build-log line per patched source .cpp (round 7)
+#   V6  round 8 item 2: INIM_TEST_HOOKS build markers both present --
+#       "OK: MaybeLoadTestKeyRing absent in regular build" and
+#       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
+#   V7  e1 evidence isolation: srv_identity in each case*.txt == 'Local
+#       address' of the SAME run dir's srv.log; a missing identifier is FAIL
+#   V8  round 13: e1 completeness + no key material -- exactly one run dir
+#       per expected case, each case*.txt carries its PASS markers and no
+#       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
+#       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/
+# If any check fails the record is written as overall: invalid regardless of
+# what the actions runner reports. Default status is "unconfirmed", not
+# "success". This is called *even on red runs* (if: always()).
+#
+# Usage (from the workflow Record evidence step, or locally for a manual run):
+#   SHA=<full sha> OVERALL=<job.status: success|failure> \
+#   WF_NAME=... RUN_URL=... \
+#   S_DEPS=success S_FETCH=success ... (step outcomes) \
+#   [CLONE_URL=<authenticated clone url>] [PUSH=0] \
+#   i2pd-fork/scripts/ci-evidence.sh
+set -eu
+
+SHA="${SHA:-$(git rev-parse HEAD)}"
+JOB_OVERALL="${OVERALL:-unconfirmed}"
+WF_NAME="${WF_NAME:-build-i2pd-fork}"
+RUN_URL="${RUN_URL:-}"
+S_DEPS="${S_DEPS:-not_run}"
+S_FETCH="${S_FETCH:-not_run}"
+S_PATCHES="${S_PATCHES:-not_run}"
+S_BUILD="${S_BUILD:-not_run}"
+S_TESTS="${S_TESTS:-not_run}"
+S_SELFTEST="${S_SELFTEST:-}"
+S_CASES="${S_CASES:-}"
+JOB_NAME="${JOB_NAME:-build}"
+PUSH="${PUSH:-1}"
+DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LOG_FILE="build.log"
+
+# ---------- validation of build.log (the authoritative record) ----------
+overall="$JOB_OVERALL"
+evidence_notes=""
+if [ ! -f "$LOG_FILE" ]; then
+  overall="invalid"
+  evidence_notes="$evidence_notes V1=missing-log V2=missing-log V3=missing-log V4=missing-log V5=missing-log"
+else
+  expected=$(ls i2pd-fork/patches/*.patch 2>/dev/null | wc -l)
+  ok_line=$(grep -c '^OK: [0-9]* patch(es) applied' "$LOG_FILE" || true)
+  ok_n=$(grep -o 'OK: [0-9]* patch(es) applied' "$LOG_FILE" | head -1 | cut -d' ' -f2 || true)
+  if [ "$ok_line" -ge 1 ] && [ "$ok_n" = "$expected" ]; then
+    v1=ok
+    echo "V1 patches applied: $ok_n/$expected -- ok"
+  else
+    v1=FAIL
+    echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
+  fi
+
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE"; then
+    v2=ok
+    echo "V2 unit-test markers (revocation + preload): ok" >&2
+  else
+    v2=FAIL
+    echo "V2 unit-test markers (revocation + preload): NOT FOUND -- FAIL" >&2
+  fi
+
+  if grep -q 'No rule to make target' "$LOG_FILE"; then
+    v3=FAIL
+    echo "V3 'No rule to make target' present (patch 2..n NOT applied) -- FAIL" >&2
+  else
+    v3=ok
+    echo "V3 'No rule to make target' absent -- ok" >&2
+  fi
+
+  # V4 (round 7 item 3): every patch must have been really applied --
+  # count "Applying:" lines == number of patch files.
+  applying_n=$(grep -c '^Applying:' "$LOG_FILE" || true)
+  if [ "$applying_n" = "$expected" ]; then
+    v4=ok
+    echo "V4 Applying: lines $applying_n/$expected -- ok"
+  else
+    v4=FAIL
+    echo "V4 Applying: lines $applying_n/$expected -- FAIL" >&2
+  fi
+
+  # V5 (round 7 item 3): at least one compiler line per source file changed by
+  # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files).
+  v5=ok
+  for src in Destination Blinding LeaseSet I2CP Garlic; do
+    # the patch hunks modify "$src.cpp" under some directory; we require the
+    # build log to contain at least one compile/mention line for that file.
+    if ! grep -q "$src\.cpp" "$LOG_FILE"; then
+      v5=FAIL
+      echo "V5 no compile line for $src.cpp -- FAIL" >&2
+    fi
+  done
+  if [ "$v5" = ok ]; then
+    echo "V5 compile lines present for all patched sources -- ok"
+  fi
+
+  # V6 (round 8 item 2): INIM_TEST_HOOKS code compiled BOTH ways -- hook
+  # symbol absent in the regular build and present in the hook build.
+  # Same for the key-removal watcher symbol (test-hook design note, condition 6)
+  # MaybeStartTestKeyRingRemove -- the patch is not accepted without it.
+  v6=ok
+  if ! grep -q 'OK: MaybeLoadTestKeyRing absent in regular build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 regular-build 'hook absent' marker missing -- FAIL" >&2
+  fi
+  if ! grep -q 'OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 INIM_TEST_HOOKS 'hook present' marker missing -- FAIL" >&2
+  fi
+  if ! grep -q 'OK: MaybeStartTestKeyRingRemove absent in regular build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 regular-build 'watcher absent' marker missing (test hooks, patch 0003) -- FAIL" >&2
+  fi
+  if ! grep -q 'OK: MaybeStartTestKeyRingRemove present in INIM_TEST_HOOKS build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 INIM_TEST_HOOKS 'watcher present' marker missing (test hooks, patch 0003) -- FAIL" >&2
+  fi
+  if [ "$v6" = ok ]; then
+    echo "V6 INIM_TEST_HOOKS build markers all present -- ok"
+  fi
+  # V7 (round 10 item 4): e1 evidence isolation -- for every copied case*.txt,
+  # srv_identity must match 'Local address' in the SAME run dir's srv.log.
+  # E1_DIR defaults to './e1'; pass via env if laid out differently.
+  v7=ok
+  E1_DIR="${E1_DIR:-e1}"
+  if [ -d "$E1_DIR" ]; then
+    for d in "$E1_DIR"/*/; do
+      [ -d "$d" ] || continue
+      for c in "$d"case*.txt; do
+        [ -f "$c" ] || continue
+        sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
+        sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//')
+        # round 13: an identifier that cannot be read is FAIL, never a silent
+        # pass (same rule as e1-lib.sh v7_identity_check, round 12 D1).
+        if [ -z "$sid_case" ] || [ -z "$sid_log" ]; then
+          v7=FAIL
+          echo "V7 $c identity not evaluated (case='$sid_case' srv.log='$sid_log') -- FAIL" >&2
+        elif [ "$sid_case" != "$sid_log" ]; then
+          v7=FAIL
+          echo "V7 $c srv_identity=$sid_case != srv.log Local address=$sid_log -- FAIL" >&2
+        fi
+      done
+      # foreign case files: none allowed (round 10 item 3). Round 16: generic
+      # rule instead of a fixed list -- a run dir "<case>-<UTC>/" may hold
+      # only "<case>.txt" (so case4/case5/nc dirs validate, and a case file
+      # copied into another case's dir still fails).
+      own=$(basename "$d"); own="${own%%-*}.txt"
+      for c in "$d"case*.txt; do
+        [ -f "$c" ] || continue
+        case "$c" in
+          "$d$own") : ;;
+          *) v7=FAIL; echo "V7 unexpected file $c -- FAIL" >&2 ;;
+        esac
+      done
+    done
+    if [ "$v7" = ok ]; then
+      echo "V7 e1 evidence identity/foreign-file check -- ok"
+    fi
+  else
+    # round 11 item R5: if the e1 job actually ran (E1_EXPECTED=1 set by the
+    # workflow when e1 steps executed), a missing e1/ dir must FAIL, not skip.
+    if [ "${E1_EXPECTED:-0}" = "1" ]; then
+      v7=FAIL
+      echo "V7 e1 job ran but $E1_DIR missing -- FAIL" >&2
+    else
+      v7=skipped
+    fi
+  fi
+  # V8 (round 13): completeness of the e1 case set + no key material.
+  v8=skipped
+  if [ -d "$E1_DIR" ]; then
+    v8=ok
+    # E1_CASES exported by ci-e1-cases.sh does not reach this separate
+    # workflow step, so the default must list the same modes as that script.
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7}; do
+      n=0; cdir=""
+      for d in "$E1_DIR/$c"-*/; do
+        [ -d "$d" ] || continue
+        n=$((n + 1)); cdir="$d"
+      done
+      if [ "$n" -ne 1 ]; then
+        v8=FAIL; echo "V8 $c: expected exactly 1 run dir under $E1_DIR, found $n -- FAIL" >&2
+        continue
+      fi
+      f="$cdir$c.txt"
+      if [ ! -f "$f" ]; then
+        v8=FAIL; echo "V8 $c: $f missing -- FAIL" >&2; continue
+      fi
+      if grep -aqE '^ *FAIL|E1_SECRET_SCAN_INVALID' "$f"; then
+        v8=FAIL; echo "V8 $c: FAIL line in $f -- FAIL" >&2
+      fi
+      case "$c" in
+        case1)  need="OK(V7)|PASS: identity MATCH" ;;
+        case1b) need="OK(V7)|PASS: identity MATCH|VERDICT(1b): OK" ;;
+        case2|case3) need="OK(V7)|OK(NC)|HostReply result=1" ;;
+        # round 16: cases 4/5 + negative controls (markers printed by e1-run.sh)
+        case4)  need="OK(V7)|OK(case4): ratchet session established|OK(case4): hook line result=removed|OK(case4): srv used the seeded LeaseSet key|OK(case4): LeaseSet cache evicted|OK(case4): post-removal resolve fail-closed" ;;
+        case5)  need="OK(V7)|OK(case5): cache hit|OK(case5): LeaseSet cache evicted|OK(case5): post-removal resolve fail-closed" ;;
+        case4nc) need="OK(V7)|OK(case4nc): no hook line|OK(case4nc): no LeaseSet cache evicted|OK(case4nc): delivery after the removal point" ;;
+        case5nc) need="OK(V7)|OK(case5nc): no hook line|OK(case5nc): no LeaseSet cache evicted" ;;
+        # cases 6/7 (matrix round 18: "case6, case7 are added to the V8
+        # evidence lineage"); markers printed by e1-run.sh
+        case6)  need="OK(V7)|OK(case6): LAS expiry marker in cli.log|OK(case6): temporal markers|OK(case6): per-send status attribution|OK(case6): derived store hash|OK(case6): resolve1:|OK(case6): resolve2:|PASS (scenario expectations" ;;
+        case7)  need="OK(V7)|OK(case7): gate: type-5=2/2|OK(case7): rejection with 'no per-client auth' suffix|OK(case7): no 'no key ring entry'" ;;
+        *)      need="OK(V7)" ;;
+      esac
+      old_ifs=$IFS; IFS='|'
+      for m in $need; do
+        grep -aqF "$m" "$f" || { v8=FAIL; echo "V8 $c: marker '$m' missing in $f -- FAIL" >&2; }
+      done
+      IFS=$old_ifs
+    done
+    bad=$(find "$E1_DIR" \( -name '*.keys' -o -name '*.destkeys' -o -name 'router.info' \
+            -o -name 'keyring*.json' -o -name 'routerInfo-*.dat' \) -print 2>/dev/null | head -5)
+    badd=$(find "$E1_DIR" -type d \( -name data -o -name wdir -o -name netDb -o -name peerProfiles \) -print 2>/dev/null | head -5)
+    if [ -n "$bad$badd" ]; then
+      v8=FAIL; echo "V8 key material / router state under $E1_DIR: $bad $badd -- FAIL" >&2
+    fi
+    [ "$v8" = ok ] && echo "V8 e1 case set complete, markers present, no key material -- ok"
+  elif [ "${E1_EXPECTED:-0}" = "1" ]; then
+    v8=FAIL
+  fi
+  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ] || [ "$v8" = "FAIL" ]; then
+    overall="invalid"
+    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7 V8=$v8"
+    echo "evidence validation FAILED -- record marked invalid (job status was: $JOB_OVERALL)" >&2
+  else
+    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7 V8=$v8"
+    echo "evidence validation PASS"
+  fi
+fi
+
+# ---------- write result.txt ----------
+{
+  echo "workflow: $WF_NAME"
+  echo "job: $JOB_NAME"
+  echo "run: $RUN_URL"
+  echo "commit: $SHA"
+  echo "date_utc: $DATE_UTC"
+  echo "steps:"
+  echo "  checkout: success"
+  echo "  install_deps: $S_DEPS"
+  echo "  fetch_upstream: $S_FETCH"
+  echo "  apply_patches: $S_PATCHES"
+  echo "  build: $S_BUILD"
+  echo "  unit_tests: $S_TESTS"
+  if [ -n "$S_SELFTEST" ]; then
+    echo "  e1_selftest: $S_SELFTEST"
+  fi
+  if [ -n "$S_CASES" ]; then
+    echo "  e1_cases: $S_CASES"
+  fi
+  echo "evidence_validation:$evidence_notes"
+  echo "overall: $overall"
+} > result.txt
+
+# receipt of the exact patch contents committed in this repo at $SHA
+( cd i2pd-fork/patches && sha256sum ./*.patch ) > patches.sha256
+
+# ---------- publish to the ci-evidence branch ----------
+# Round 13 (review item E): the build job keeps runs/<sha>/{result.txt,
+# build.log,patches.sha256}. Any other job (e1) writes ONLY into
+# runs/<sha>/<job>/<run id>-<attempt>/ -- it never overwrites the build job's
+# record, and two workflow runs on the same commit never mix their case dirs.
+# The push is retried on a concurrent update of the branch (two dispatches).
+RUN_ID="${GITHUB_RUN_ID:-${RUN_URL##*/}}"
+RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
+if [ "$JOB_NAME" = build ]; then
+  DEST="runs/$SHA"
+else
+  DEST="runs/$SHA/$JOB_NAME/${RUN_ID:-local}-$RUN_ATTEMPT"
+fi
+if [ "$JOB_NAME" = build ]; then
+  tests_cell="$S_TESTS"
+else
+  tests_cell="$JOB_NAME:${S_CASES:-not_run}"
+fi
+row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_NAME$evidence_notes | $RUN_URL |"
+
+publish_once() {
+  rm -rf .evidence-workdir
+  git init -q .evidence-workdir
+  cd .evidence-workdir
+  git config user.name "inim-ci"
+  git config user.email "ci@inim.local"
+  if [ -n "${CLONE_URL:-}" ]; then
+    git remote add origin "$CLONE_URL"
+  else
+    git remote add origin "$(git -C .. remote get-url origin)"
+  fi
+  if git fetch -q origin ci-evidence; then
+    git checkout -q -b ci-evidence FETCH_HEAD
+  else
+    git checkout -q --orphan ci-evidence
+    echo "# CI evidence index" > STATUS.md
+  fi
+
+  mkdir -p "$DEST"
+  if [ "$JOB_NAME" = build ]; then
+    cp ../result.txt ../build.log ../patches.sha256 "$DEST/"
+  else
+    cp ../result.txt ../patches.sha256 "$DEST/"
+  fi
+  # E-1 case evidence (V7/V8 layout): the run dirs verified above.
+  if [ -d "../$E1_DIR" ]; then
+    for d in ../"$E1_DIR"/*/; do
+      [ -d "$d" ] || continue
+      cp -r "$d" "$DEST/"
+    done
+  fi
+
+  # STATUS.md: newest first, table of the latest 20 runs, filled by CI.
+  # Existing rows keep any "REVOKED" annotations verbatim (round 7 item 2).
+  if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
+    {
+      echo '# CI evidence index'
+      echo ''
+      echo 'Generated by the `build-i2pd-fork` workflow (Record evidence step). To verify any'
+      echo 'build/test claim for a commit: read `runs/<sha>/` in this branch.'
+      echo ''
+      echo '| commit | date_utc | overall | unit_tests | validation | run |'
+      echo '|---|---|---|---|---|---|'
+    } > STATUS.md
+  fi
+  { sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
+  mv STATUS.md.tmp STATUS.md
+
+  git add -A
+  git commit -q -m "evidence: $SHA $JOB_NAME $overall ($DATE_UTC)"
+  if [ "$PUSH" = 1 ]; then
+    git push -q origin HEAD:ci-evidence
+  fi
+}
+
+pushed=0
+for try in 1 2 3 4; do
+  if ( publish_once ); then pushed=1; break; fi
+  echo "evidence push attempt $try failed (concurrent update?) -- retrying" >&2
+  sleep $((try * 7))
+done
+rm -rf .evidence-workdir
+if [ "$pushed" != 1 ]; then
+  echo "evidence for $SHA NOT published after 4 attempts" >&2
+  exit 1
+fi
+if [ "$PUSH" = 1 ]; then
+  echo "evidence for $SHA ($JOB_NAME) pushed to ci-evidence: $DEST (overall: $overall)"
+else
+  echo "evidence for $SHA ($JOB_NAME) recorded locally (PUSH=0): $DEST (overall: $overall)"
+fi

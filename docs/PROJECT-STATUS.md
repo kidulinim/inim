@@ -1,0 +1,304 @@
+# PROJECT-STATUS — acceptance-criteria register
+
+**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-05
+
+This register is the source of the completion figures in the [README](../README.md).
+Every finite requirement of spec v0.11 through Phase 12 is listed once: §13 phase
+deliverables and gates, Appendix A fork requirements, Appendix B option map,
+Appendix C experiments, §15.1 required tests and the §15.3 MVP gate. Phase 13+ is
+open-ended and not counted.
+
+## Completion
+
+| Measure | Value |
+|---|---|
+| Criteria complete | **6 of 149 → 4 %** (`floor(100 × 6 / 149)`) |
+| Effort-weighted estimate | **≈ 5 %** (phase weights below) |
+| In progress / verification pending | 7 |
+| Blocked | 2 (F-2, F-3: scope depends on ADR-018) |
+| Not started / not verified | 134 |
+
+The criteria count treats a one-line deliverable and a whole experiment alike, so
+it understates early, heavy work. The effort estimate weights each phase by its
+expected size (relative units) and multiplies by the share done.
+
+| Phase | Scope | Criteria complete | Weight | Done | Status |
+|---|---|---|---:|---:|---|
+| 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
+| 1 | i2pd fork and transport proof of concept | 3 / 32 | 12 | ~30 % | **current** — E-1 passed; F-1, F-11 done; next F-4 |
+| 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
+| 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
+| 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
+| 5 | Messaging reliability; MVP gate (non-Android) | 0 / 24 | 8 | 0 | not started |
+| 6 | Agent API and MCP | 0 / 12 | 6 | 0 | not started |
+| 7 | Android MVP | 0 / 11 | 12 | 0 | not started |
+| 8 | Private groups hardening | 0 / 9 | 8 | 0 | not started |
+| 9 | Files and voice messages | 0 / 3 | 6 | 0 | not started |
+| 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
+| 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
+| 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
+| | **Total** | **6 / 149** | **104** | **≈ 5 %** | |
+
+Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
+
+## Rules
+
+- Status values: COMPLETE · IMPLEMENTED — VERIFICATION PENDING · IN PROGRESS ·
+  BLOCKED · NOT VERIFIED · NOT STARTED · FAILED · N/A. Only COMPLETE counts.
+- COMPLETE requires linked, inspectable evidence (CI run, `ci-evidence` record,
+  report in `docs/`). No inferred passes.
+- A requirement that appears in two places (for example E-2 and the §15.1
+  "Key ring with N peers" test) is one criterion.
+- N/A removes a criterion from the denominator only with the owner's approval,
+  recorded in the audit log. The denominator never shrinks to raise the figure.
+- Router-level proof (E-1) does not complete a product-level §15.1 test; those
+  are verified through the Rust core in Phases 3–8.
+- **Keep this file current:** every change that moves a criterion updates the
+  row, the tallies above and the README dashboard in the same commit.
+
+## Register
+
+### Phase 0 — pinning, ADRs, experiment plan
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P0-01 | §13 P0, §4 | MDK / OpenMLS versions pinned with provenance (ADR-001) | IN PROGRESS | [DEPENDENCIES.md](../DEPENDENCIES.md); candidates listed (mdk-core 0.8.0); ADR-001 still draft |
+| AC-P0-02 | §13 P0 | Marmot MIP revision pinned (commit) with compatibility review | IN PROGRESS | [DEPENDENCIES.md](../DEPENDENCIES.md); candidate commit f825024f; review not recorded |
+| AC-P0-03 | §13 P0, App. A F-10 | i2pd base pinned and verified | **COMPLETE** | [UPSTREAM.md](../i2pd-fork/UPSTREAM.md); CI builds on the pinned commit; 2.61.0 = 635b013a |
+| AC-P0-04 | §13 P0, App. D | ADR-001…009 skeletons written | **COMPLETE** | [docs/adr](adr/); all drafts present; ADR-019 accepted |
+| AC-P0-05 | §13 P0 | [TV] items blocking Phase 1 resolved | **COMPLETE** | [i2pd-2.61.0-phase0.md](verification/i2pd-2.61.0-phase0.md); source-level; F-9 over I2CP stays experiment work (E-3) |
+| AC-P0-06 | §13 P0 | Phase 0 exit review signed off | NOT STARTED | needs AC-P0-01/02 |
+
+### Phase 1 — fork requirements (Appendix A)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P1-F01 | App. A F-1 | Key ring per remote Destination keyed by blinded ident; no legacy mode; removal evicts cache and revokes sessions | **COMPLETE** | patch 0001; unit test `test-keyring-revocation`; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
+| AC-P1-F02 | App. A F-2 | Runtime client-entry add/remove + republish + confirmation event (embedded path only) | BLOCKED | scope depends on ADR-018 (I2CP path: done by the core) |
+| AC-P1-F03 | App. A F-3 | Client-list padding in size buckets (embedded path only) | BLOCKED | scope depends on ADR-018 |
+| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | IN PROGRESS | [f4-interception-point.md](plans/f4-interception-point.md), [f4-test-matrix.md](plans/f4-test-matrix.md); design written; patch not started |
+| AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED |  |
+| AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
+| AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
+| AC-P1-F08 | App. A F-8 | I2CP and control channel over Unix socket / pipe, no TCP listener | NOT STARTED |  |
+| AC-P1-F09 | App. A F-9 | Datagram2/3 over I2CP | NOT STARTED | [TV]: no protocol dispatch in I2CP.cpp |
+| AC-P1-F10 | App. A F-10 | Reproducible builds, Android JNI target, pinned base, rebased series | IN PROGRESS | CI workflow `build-i2pd-fork`; pinned base + series + CI done; reproducible build and JNI target not started |
+| AC-P1-F11 | App. A F-11 | I2CP lookup of blinded (b33) destinations with the session key ring; re-resolution after expiry | **COMPLETE** | patch 0002; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
+
+### Phase 1 — experiments (Appendix C)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P1-E01 | App. C E-1 | Secret LeaseSet + DH auth, two routers: right/wrong/no key, removal (cache, established session), expiry re-resolve, no-auth LS rejected | **COMPLETE** | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); 10 modes |
+| AC-P1-E02 | App. C E-2 | Key ring with ≥ 20 remote Destinations: correct key per peer (= §15.1 'Key ring with N peers') | NOT STARTED |  |
+| AC-P1-E03 | App. C E-3 | Datagram2/3 vs streaming measurements | NOT STARTED |  |
+| AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | NOT STARTED |  |
+| AC-P1-E05 | App. C E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | NOT STARTED |  |
+| AC-P1-E06 | App. C E-6 | Encrypted LeaseSet capacity and padding | NOT STARTED |  |
+| AC-P1-E07 | App. C E-7 | Router/core restart persistence of Destination and authorization | NOT STARTED |  |
+| AC-P1-E08 | App. C E-8 | Android resource use; defaults chosen | NOT STARTED |  |
+| AC-P1-E09 | App. C E-9 | Traffic audit: only router links, reseed, INIM data (= §15.1 'Traffic audit') | NOT STARTED |  |
+| AC-P1-E10 | App. C E-10 | Datagram ≥ 8 KB reliability; MTU fixed | NOT STARTED |  |
+
+### Phase 1 — Appendix B option map
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P1-B01 | App. B | `i2cp.leaseSetType=5` mandatory; sessions without it rejected | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; rejection of other types not tested |
+| AC-P1-B02 | App. B | `i2cp.leaseSetEncType` (ECIES-X25519 default) | NOT VERIFIED |  |
+| AC-P1-B03 | App. B | `i2cp.leaseSetAuthType=1` (DH) mandatory | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; client requires DH auth (case 7) |
+| AC-P1-B04 | App. B | `i2cp.leaseSetClient.dh.nnn`: runtime update, republish timing, slot reuse | NOT VERIFIED | lifecycle questions open (E-5) |
+| AC-P1-B05 | App. B | `i2cp.leaseSetClient.psk.nnn` not used | NOT VERIFIED | candidate for N/A — owner decision |
+| AC-P1-B06 | App. B | `i2cp.leaseSetPrivKey` rejected by the fork | IMPLEMENTED — VERIFICATION PENDING | patch 0002 (session refused); no two-router test yet |
+| AC-P1-B07 | App. B | `i2cp.leaseSetSecret` | NOT VERIFIED | [i2pd-2.61.0-phase0.md](verification/i2pd-2.61.0-phase0.md); absent in 2.61.0 sources — candidate for N/A, owner decision |
+
+### Phase 1 — decisions and gate
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P1-G01 | §13 P1 gate, App. D | ADR-002 decided from E-3 | NOT STARTED |  |
+| AC-P1-G02 | App. A F-2/F-3, App. D | ADR-018 decided (Encrypted LeaseSet built by the core over I2CP vs embedded ClientDestination) | NOT STARTED | unblocked by E-1 |
+| AC-P1-G03 | App. C / §13 | E-10 scope in the Phase 1 gate decided by the owner | NOT STARTED |  |
+| AC-P1-G04 | §13 P1 gate | Phase 1 gate review signed off | NOT STARTED |  |
+
+### Phase 2 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P2-D01 | §13 P2 | `inimd` daemon | NOT STARTED |  |
+| AC-P2-D02 | §13 P2 | `inim info` | NOT STARTED |  |
+| AC-P2-D03 | §13 P2 | Identity import/export (incl. nsec import) | NOT STARTED |  |
+| AC-P2-D04 | §13 P2 | SQLCipher database | NOT STARTED |  |
+| AC-P2-D05 | §13 P2 | Keystore abstraction | NOT STARTED |  |
+| AC-P2-D06 | §13 P2 | Migrations | NOT STARTED |  |
+| AC-P2-D07 | §13 P2 | Lock/unlock | NOT STARTED |  |
+
+### Phase 3 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P3-D01 | §13 P3 | MDK integration | NOT STARTED |  |
+| AC-P3-D02 | §13 P3 | KeyPackage pool | NOT STARTED |  |
+| AC-P3-D03 | §13 P3 | 1:1 and group creation | NOT STARTED |  |
+| AC-P3-D04 | §13 P3 | Welcome / commit / application messages | NOT STARTED |  |
+| AC-P3-D05 | §13 P3 | Persistence | NOT STARTED |  |
+| AC-P3-D06 | §13 P3 | Atomic MLS + message transactions | NOT STARTED |  |
+| AC-P3-D07 | §13 P3 | CR-1…CR-4 under injected delay/duplication/partition | NOT STARTED |  |
+| AC-P3-D08 | §13 P3 | Byte-level interoperability vectors (MDK/WhiteNoise) | NOT STARTED |  |
+
+### Phase 4 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P4-D01 | §13 P4 | ContactCard | NOT STARTED |  |
+| AC-P4-D02 | §13 P4 | Invitation | NOT STARTED |  |
+| AC-P4-D03 | §13 P4 | Enrollment | NOT STARTED |  |
+| AC-P4-D04 | §13 P4 | Credential rotation | NOT STARTED |  |
+| AC-P4-D05 | §13 P4 | Allowlist (core side) | NOT STARTED |  |
+| AC-P4-D06 | §13 P4 | `transport.offer` | NOT STARTED |  |
+| AC-P4-D07 | §13 P4 | Two real routers end-to-end | NOT STARTED |  |
+
+### Phase 5 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P5-D01 | §13 P5 | Frames | NOT STARTED |  |
+| AC-P5-D02 | §13 P5 | Fragmentation | NOT STARTED |  |
+| AC-P5-D03 | §13 P5 | Outbox / inbox | NOT STARTED |  |
+| AC-P5-D04 | §13 P5 | ACK levels | NOT STARTED |  |
+| AC-P5-D05 | §13 P5 | Deduplication | NOT STARTED |  |
+| AC-P5-D06 | §13 P5 | Retry | NOT STARTED |  |
+| AC-P5-D07 | §13 P5 | Sync | NOT STARTED |  |
+| AC-P5-D08 | §13 P5 | Restart / offline / lost-ACK / duplicate tests | NOT STARTED |  |
+
+### Phase 6 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P6-D01 | §13 P6 | JSON-RPC | NOT STARTED |  |
+| AC-P6-D02 | §13 P6 | Schema | NOT STARTED |  |
+| AC-P6-D03 | §13 P6 | Events / cursors | NOT STARTED |  |
+| AC-P6-D04 | §13 P6 | Idempotency | NOT STARTED |  |
+| AC-P6-D05 | §13 P6 | Capabilities | NOT STARTED |  |
+| AC-P6-D06 | §13 P6 | Approvals | NOT STARTED |  |
+| AC-P6-D07 | §13 P6 | Audit | NOT STARTED |  |
+| AC-P6-D08 | §13 P6 | Agent guide | NOT STARTED |  |
+| AC-P6-D09 | §13 P6 | MCP server | NOT STARTED |  |
+
+### Phase 7 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P7-D01 | §13 P7 | Onboarding | NOT STARTED |  |
+| AC-P7-D02 | §13 P7 | Invitation QR | NOT STARTED |  |
+| AC-P7-D03 | §13 P7 | Contacts | NOT STARTED |  |
+| AC-P7-D04 | §13 P7 | Chat | NOT STARTED |  |
+| AC-P7-D05 | §13 P7 | Status | NOT STARTED |  |
+| AC-P7-D06 | §13 P7 | Notifications | NOT STARTED |  |
+| AC-P7-D07 | §13 P7 | Lifecycle | NOT STARTED |  |
+| AC-P7-D08 | §13 P7 | Transit option | NOT STARTED |  |
+| AC-P7-D09 | §13 P7 | Recovery | NOT STARTED |  |
+
+### Phase 8 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P8-D01 | §13 P8 | Mesh enrollment | NOT STARTED |  |
+| AC-P8-D02 | §13 P8 | Gossip | NOT STARTED |  |
+| AC-P8-D03 | §13 P8 | Sync from members | NOT STARTED |  |
+| AC-P8-D04 | §13 P8 | Admin commits and failover | NOT STARTED |  |
+| AC-P8-D05 | §13 P8 | Member removal + isolation tests | NOT STARTED |  |
+| AC-P8-D06 | §13 P8 | Fork recovery | NOT STARTED |  |
+
+### Phase 9 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P9-D01 | §13 P9 | ADR-010 decided | NOT STARTED |  |
+| AC-P9-D02 | §13 P9 | File transfer | NOT STARTED |  |
+| AC-P9-D03 | §13 P9 | Voice messages | NOT STARTED |  |
+
+### Phase 10 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P10-D01 | §13 P10 | Calls feasibility experiment | NOT STARTED |  |
+| AC-P10-D02 | §13 P10 | ADR-011 decided | NOT STARTED |  |
+| AC-P10-D03 | §13 P10 | Real-time calls | NOT STARTED |  |
+
+### Phase 11 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P11-D01 | §13 P11 | Threat-model review | NOT STARTED |  |
+| AC-P11-D02 | §13 P11 | Fuzzing | NOT STARTED |  |
+| AC-P11-D03 | §13 P11 | Crash recovery | NOT STARTED |  |
+| AC-P11-D04 | §13 P11 | Backup / restore | NOT STARTED |  |
+| AC-P11-D05 | §13 P11 | Revocation audits | NOT STARTED |  |
+| AC-P11-D06 | §13 P11 | External review | NOT STARTED |  |
+
+### Phase 12 — deliverables (§13)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-P12-D01 | §13 P12 | E-11 MDK/OpenMLS cost at 100…10 000 members | NOT STARTED |  |
+| AC-P12-D02 | §13 P12 | E-12 hub fan-out over I2P | NOT STARTED |  |
+| AC-P12-D03 | §13 P12 | ADR-016 decided | NOT STARTED |  |
+| AC-P12-D04 | §13 P12 | I2P-hosted relays | NOT STARTED |  |
+| AC-P12-D05 | §13 P12 | Group hubs | NOT STARTED |  |
+| AC-P12-D06 | §13 P12 | Tier B groups | NOT STARTED |  |
+
+### Product acceptance tests (§15.1)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-T-01 | §15.1 | Valid / tampered / expired ContactCard and Invitation | NOT STARTED |  |
+| AC-T-02 | §15.1 | Invitation reuse after consumption | NOT STARTED |  |
+| AC-T-03 | §15.1 | Enrollment replay and concurrent claims | NOT STARTED |  |
+| AC-T-04 | §15.1 | Interrupted enrollment, restart | NOT STARTED |  |
+| AC-T-05 | §15.1 | Bootstrap credential expiry/rotation | NOT STARTED |  |
+| AC-T-06 | §15.1 | Authorized / unauthorized / revoked client (product level) | NOT STARTED |  |
+| AC-T-07 | §15.1 | Revoke with an established two-way session (product level) | NOT STARTED |  |
+| AC-T-08 | §15.1 | Contact LeaseSet key not in ecies_static_pub[] → peer_key_mismatch | NOT STARTED |  |
+| AC-T-09 | §15.1 | Other contacts unaffected after revoke | NOT STARTED |  |
+| AC-T-10 | §15.1 | Destination allowlist: unknown Destination dropped | NOT STARTED |  |
+| AC-T-11 | §15.1 | i2pd restart / core restart recovery | NOT STARTED |  |
+| AC-T-12 | §15.1 | Corrupted MLS state detected | NOT STARTED |  |
+| AC-T-13 | §15.1 | Duplicate frame / MLS ciphertext | NOT STARTED |  |
+| AC-T-14 | §15.1 | Lost ACK | NOT STARTED |  |
+| AC-T-15 | §15.1 | Offline recipient, reconnect | NOT STARTED |  |
+| AC-T-16 | §15.1 | Commit conflict (CR-3) and hold (CR-2) | NOT STARTED |  |
+| AC-T-17 | §15.1 | Fork detection (CR-4) | NOT STARTED |  |
+| AC-T-18 | §15.1 | Catch-up from another member | NOT STARTED |  |
+| AC-T-19 | §15.1 | Group removal | NOT STARTED |  |
+| AC-T-20 | §15.1 | Group removal isolation | NOT STARTED |  |
+| AC-T-21 | §15.1 | Transport offer under ask/never | NOT STARTED |  |
+| AC-T-22 | §15.1 | Marmot byte vectors | NOT STARTED |  |
+| AC-T-23 | §15.1 | No relay list leakage | NOT STARTED |  |
+| AC-T-24 | §15.1 | Concurrent clients on one profile | NOT STARTED |  |
+| AC-T-25 | §15.1 | Agent permission denial; approval flow; idempotent send | NOT STARTED |  |
+| AC-T-26 | §15.1 | Prompt-injection tagging | NOT STARTED |  |
+| AC-T-27 | §15.1 | Transit settings | NOT STARTED |  |
+| AC-T-28 | §15.1 | Protocol mismatch: explicit error, no downgrade | NOT STARTED |  |
+| AC-T-29 | §15.1 | Database restore / rollback detected | NOT STARTED |  |
+
+### MVP acceptance gate (§15.3)
+
+| ID | Spec | Criterion | Status | Evidence / note |
+|---|---|---|---|---|
+| AC-MVP-01 | §15.3 | Two clients enroll via Invitation (QR or URI) | NOT STARTED |  |
+| AC-MVP-02 | §15.3 | Marmot 1:1 established | NOT STARTED |  |
+| AC-MVP-03 | §15.3 | Text only through authorized Encrypted LeaseSets, MLS-protected | NOT STARTED |  |
+| AC-MVP-04 | §15.3 | Unauthorized clients get no useful access; revocation verified | NOT STARTED |  |
+| AC-MVP-05 | §15.3 | Outbox/ACK/retry/dedup survive disconnects and restarts | NOT STARTED |  |
+| AC-MVP-06 | §15.3 | Identity, Destination, credentials, MLS state survive restarts | NOT STARTED |  |
+| AC-MVP-07 | §15.3 | No clearnet or public-LeaseSet fallback (product traffic audit) | NOT STARTED |  |
+| AC-MVP-08 | §15.3 | Security failures fail closed and are visible | NOT STARTED |  |
+| AC-MVP-09 | §15.3 | Agent performs steps 1–5 unattended | NOT STARTED |  |
+| AC-MVP-10 | §15.3 | Transit option works as specified | NOT STARTED |  |
+
+## Audit log
+
+| Date | Version | Change |
+|---|---|---|
+| 2026-12-05 | 1 | Register enumerated (149 criteria) and audited against repository evidence: 6 complete (i2pd pin, ADR skeletons, Phase 0 [TV] items, F-1, F-11, E-1). Repository re-created with a single initial commit; E-1 evidence to be re-recorded by its first CI run (see `docs/plans/e1-results.md`). |

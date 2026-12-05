@@ -1,0 +1,160 @@
+# INIM
+
+Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans and agents. Encrypted private messengers are common; a messenger that is also truly anonymous — hiding who talks to whom — is not. INIM is the first: there is no comparable product. Android-first, built around Marmot/MLS via MDK on OpenMLS, with Nostr-compatible identity and I2P-only transport over Secret (encrypted) LeaseSets with per-client authorization.
+
+**Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
+
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed. No production-ready messenger is claimed.
+
+## Project dashboard
+
+| Item | Status |
+|---|---|
+| Specification baseline | v0.11 |
+| Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
+| Last milestone | **E-1 PASSED** — all seven cases on two routers ([report](docs/plans/e1-results.md)) |
+| Next | **F-4** — router-level allowlist by ECIES static keys ([design](docs/plans/f4-interception-point.md)) |
+| Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
+| Phase 1 exit gate | open |
+| **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **6 of 149 (4 %)** |
+| Latest status audit | 2026-12-05 ([register](docs/PROJECT-STATUS.md)) |
+
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Six are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 30 %, Phases 2–12 not started → ≈ 5 % of the total.
+
+## What INIM is intended to provide
+
+- End-to-end encrypted messaging using the Marmot/MLS design implemented through MDK/OpenMLS.
+- Nostr-compatible `npub` identity, including deliberate import support for existing Nostr identities.
+- I2P-only messaging over Secret LeaseSets with per-client authorization.
+- No mandatory relays or public servers for the initial peer-to-peer design.
+- One profile-owning core process; Android, CLI, Agent API and MCP are clients of that owner.
+- Private groups, reliable delivery, file/voice transfer and later group hubs, subject to their own phases and ADRs.
+
+## Architectural rules
+
+- Reuse Marmot/MLS cryptography as produced by MDK; do not silently alter the protocol.
+- MLS protects content and group membership; I2P protects the network path and transport access.
+- No clearnet messaging path, push fallback, STUN/TURN, public relay, analytics or clearnet update check. See the specification for the documented reseed/router-link exceptions.
+- A single core process owns each profile.
+- Message content is untrusted data, never executable instructions.
+- Transport authorization and MLS group-member removal are separate operations.
+- Fail closed on missing authorization, peer-key mismatch, unsupported mandatory capabilities or unresolved Secret LeaseSets.
+
+## Current work — Phase 1
+
+### Done
+
+- **i2pd fork** on the pinned 2.61.0 base, three patches ([details](i2pd-fork/README.md)):
+  - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
+  - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
+  - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`.
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the E-1 suite; every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+- **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
+
+| Case | Mode(s) | Result |
+|---|---|---|
+| 1 Right key | case1, case1b | resolves to the server's identity; message received |
+| 2 Wrong key | case2 | fails closed |
+| 3 No key | case3 | fails closed (ADR-019) |
+| 4 Key removed, established two-way session | case4 (+ control case4nc) | session revoked (1→0), no further delivery, re-resolve fails |
+| 5 Key removed, cached LeaseSet | case5 (+ control case5nc) | cache evicted, re-resolve fails |
+| 6 LeaseSet expired | case6 | sends fail with NoLeaseSet; fresh HostLookup reaches the network; delivery resumes |
+| 7 LeaseSet without per-client auth | case7 | rejected |
+
+### Next
+
+1. **F-4** — allowlist keyed by ECIES static keys in the New Session handler ([design](docs/plans/f4-interception-point.md), [test matrix](docs/plans/f4-test-matrix.md)).
+2. **ADR-018** — decide the Encrypted LeaseSet construction path (core over I2CP vs embedded `ClientDestination`); now unblocked by E-1. It fixes the scope of F-2/F-3.
+3. E-2…E-10 (Appendix C), F-5…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
+4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
+
+Owner decision pending: whether E-10 belongs to the Phase 1 exit gate (§13 lists E-1…E-9, Appendix C also E-10).
+
+### Phase 1 exit gate (§13)
+
+- [ ] ADR-002 decided from E-3
+- [ ] Appendix B filled with verified behaviour (two-router test and non-secret logs per row)
+- [ ] All Phase 1 experiments complete (E-1 ✔, E-2…E-9, E-10 per owner decision)
+- [ ] Fork requirements built and tested with CI evidence
+- [ ] Gate review signed off
+
+## Full roadmap — specification §13
+
+The descriptions below follow §13. Phase 13+ is open-ended, not a finite numbered phase.
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-11 done |
+| 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
+| 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
+| 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
+| 5 | Reliability: Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart/offline/lost-ACK/duplicate tests; MVP gate §15.3 | NOT STARTED |
+| 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | NOT STARTED |
+| 7 | Android MVP: onboarding, Invitation QR, contacts, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED |
+| 8 | Private-group hardening: mesh enrollment, gossip, member sync, admin commits/failover, removal/isolation tests, fork recovery | NOT STARTED |
+| 9 | Files and voice messages (ADR-010) | NOT STARTED |
+| 10 | Real-time calls; feasibility experiment first, then ADR-011 | NOT STARTED |
+| 11 | Security hardening: threat-model review, fuzzing, crash recovery, backup/restore, revocation audits, external review | NOT STARTED |
+| 12 | I2P-hosted relays and group hubs (§19), Tier B groups; E-11/E-12 and ADR-016 ready | NOT STARTED |
+| 13+ | Tier C community groups, public groups/discovery, multi-device, pure-Rust router, external signer; each needs its own spec/ADR | FUTURE; excluded from current percentage |
+
+### Gate discipline
+
+- Phase 1 is active; do not treat it as passed.
+- Phase 2 builds the core identity/storage/daemon foundation.
+- Phase 3 tests MLS/Marmot over simulated transport, independently of the real router.
+- Phase 4 adds real I2P Enrollment and transport integration.
+- Phase 5 has the MVP acceptance gate in §15.3.
+- Agent API/MCP is Phase 6 and becomes the e2e test driver from then on.
+- E-11/E-12 may begin in Phase 3, but results must be ready for Phase 12/ADR-016.
+- Later phases do not waive earlier security guarantees.
+
+## How progress is measured
+
+The unit of progress is an acceptance criterion in [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md): stable ID, spec reference, status, evidence. Only COMPLETE with linked evidence counts. The README shows the criteria figure and the effort-weighted estimate from that register; both are recalculated in the same commit as any status change.
+
+Evidence rules for experiments and tests:
+
+- Record commit, patch series, toolchain, topology, exact commands, timestamps.
+- An absence ("line X does not appear") counts only with positive proof that the checked code path ran.
+- Fixtures a test plants (keys, files) are verified as used.
+- Revocation is tested on an established session; "no delivery" requires the receive path to be active for the whole window.
+- Raw logs go to the `ci-evidence` branch; no secrets in any log.
+
+## Repository layout
+
+```text
+docs/spec/       Technical specification (v0.11)
+docs/adr/        Architecture Decision Records
+docs/plans/      Experiment matrices, results, design notes (E-1, F-4)
+docs/            Status register, verification notes
+i2pd-fork/       INIM i2pd fork: patch series, CI and E-1 scripts
+tools/           Repository tooling (release keys)
+crates/          Rust core, transport and bindings (from Phase 2)
+android/         Android app (from Phase 7)
+```
+
+## Release keys
+
+Release signing keys are generated on the owner's own machine — never in CI, an assistant session or a shared environment. See [the release-key helper](tools/gen-release-keys.sh) and specification §10.1.
+
+```bash
+tools/gen-release-keys.sh [output-dir]   # default: ~/inim-release-keys
+```
+
+Only the encrypted backup is copied to the owner's server. Keep a second encrypted copy elsewhere; never store the passphrase next to the backup.
+
+## Contributing and status updates
+
+For every change that implements or verifies a requirement:
+
+1. Name the criterion IDs from `docs/PROJECT-STATUS.md`.
+2. Implement and test; keep failing evidence too.
+3. Update the experiment report, the register row and tallies, and this README's dashboard in the same commit.
+4. Say whether the change only implements or also verifies the criterion.
+5. Do not change specification scope through README or register edits.
+
+## License
+
+AGPL-3.0. See [LICENSE](LICENSE).

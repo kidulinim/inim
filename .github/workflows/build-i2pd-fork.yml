@@ -1,0 +1,256 @@
+name: build-i2pd-fork
+# INIM i2pd fork CI (spec App. A / F-10): applies the
+# patch series sequentially on a clean upstream 2.61.0 (pinned commit) with
+# `git am`, builds it and runs the fork unit tests. Every run (pass or fail) is
+# committed to the `ci-evidence` branch under runs/<commit-sha>/ together with a
+# STATUS.md index, so any "compiles clean" /
+# "tests pass" claim is verifiable with `git fetch origin ci-evidence` alone.
+# A patch is "done" only when this workflow is green on its commit AND the
+# evidence validator (ci-evidence.sh: V1..V3) accepted the build.log as valid.
+#
+# Round 6 fixes (why older evidence lied): the run: blocks pipe `git am` /
+# `make` through `tee`, and without `set -o pipefail` the pipe tail (= tee)
+# reports success even when the left side FAILED -- git am needs a committer
+# identity in the fresh upstream clone ("Committer identity unknown"), and with
+# pipefail off that failure was masked red->green, and `git log --oneline`
+# printed full upstream history instead of just our series. All fixed: pipefail
+# in every step, git identity set before `git am` (in apply-patches.sh),
+# `git log --oneline 635b013a..HEAD` for patch ids, no bare "success" printed
+# without verification (run outcome only signals what the action returned).
+on:
+  # Round 15 (review item 1): push/pull_request auto-triggers run both jobs
+  # at once, and two workflow runs on the same SHA overwrite each other's
+  # runs/<sha>/result.txt (build record). Run ONE workflow_dispatch per SHA
+  # instead -- the trigger is manual anyway.
+  # workflow_dispatch only.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # contents: write is used only by the final evidence step to push the run
+    # record to the ci-evidence branch -- never to main.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
+
+      - name: Record toolchain version
+        run: |
+          set -o pipefail
+          {
+            echo "=== compiler ==="
+            g++ --version
+            echo "=== make ==="
+            make --version | head -1
+          } | tee build.log
+
+      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+        id: fetch
+        env:
+          # Pinned commit of the upstream 2.61.0 release (annotated tag 2.61.0 =
+          # tag object 4fef5596f366be4b174a4d090d118e7679707a38 points at this
+          # commit, verified against the GitHub API on 2026-11-23). Anchoring by
+          # commit is more reliable than an archive SHA-256: GitHub tarballs are
+          # not guaranteed stable.
+          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+          echo "=== upstream base ===" | tee -a ../build.log
+          git log --oneline -1 | tee -a ../build.log
+
+      - name: Apply patch series (git am, sequential) and record ids
+        id: patches
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          chmod +x ../i2pd-fork/scripts/apply-patches.sh
+          bash ../i2pd-fork/scripts/apply-patches.sh | tee -a ../build.log
+          echo "=== applied patch ids (635b013a..HEAD) ===" | tee -a ../build.log
+          git log --oneline 635b013a612ff47278ef02acf8580a28e10e26c5..HEAD | tee -a ../build.log
+
+      - name: Build
+        id: build
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          make -j"$(nproc)" 2>&1 | tee -a ../build.log
+          test -x ./i2pd
+          ./i2pd --version | grep -F 'i2pd version 2.61.0'
+
+      - name: Run fork unit tests (key-ring revoke + preload parser)
+        id: unittests
+        run: |
+          set -o pipefail
+          cd i2pd-src/tests
+          make test-keyring-revocation test-keyring-preload 2>&1 | tee -a ../../build.log
+          ./test-keyring-revocation | tee -a ../../build.log
+          ./test-keyring-preload | tee -a ../../build.log
+
+      - name: Hook symbol absent in regular build (V6a)
+        id: hookabsent
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          { echo "=== INIM_TEST_HOOKS: regular-build symbol check ==="; } | tee -a ../build.log
+          if nm -C ./i2pd | grep -q MaybeLoadTestKeyRing; then
+            echo "FAIL: MaybeLoadTestKeyRing present in regular build" | tee -a ../build.log
+            exit 1
+          fi
+          echo "OK: MaybeLoadTestKeyRing absent in regular build" | tee -a ../build.log
+          if nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove; then
+            echo "FAIL: MaybeStartTestKeyRingRemove present in regular build" | tee -a ../build.log
+            exit 1
+          fi
+          echo "OK: MaybeStartTestKeyRingRemove absent in regular build" | tee -a ../build.log
+
+      - name: Build with -DINIM_TEST_HOOKS, rerun tests (V6b)
+        id: hookbuild
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          make clean >/dev/null 2>&1
+          make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../build.log
+          test -x ./i2pd
+          nm -C ./i2pd | grep MaybeLoadTestKeyRing | tee -a ../build.log
+          nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "FAIL: hook symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          echo "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build" | tee -a ../build.log
+          nm -C ./i2pd | grep MaybeStartTestKeyRingRemove | tee -a ../build.log
+          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "FAIL: watcher symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          echo "OK: MaybeStartTestKeyRingRemove present in INIM_TEST_HOOKS build" | tee -a ../build.log
+          cd tests
+          make clean >/dev/null 2>&1
+          make test-keyring-revocation test-keyring-preload NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          ./test-keyring-revocation | tee -a ../../build.log
+          ./test-keyring-preload | tee -a ../../build.log
+
+      - name: Upload build log (compiler, stderr, patch ids, tests)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Record evidence to ci-evidence branch
+        if: always()
+        env:
+          WF_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          OVERALL: ${{ job.status }}
+          S_DEPS: ${{ steps.deps.outcome }}
+          S_FETCH: ${{ steps.fetch.outcome }}
+          S_PATCHES: ${{ steps.patches.outcome }}
+          S_BUILD: ${{ steps.build.outcome }}
+          S_TESTS: ${{ steps.unittests.outcome }}
+          CLONE_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/ci-evidence.sh
+          i2pd-fork/scripts/ci-evidence.sh
+
+  # E-1 case runner (docs/plans/e1-test-matrix.md). Contract with the
+  # shared evidence core (ci-evidence.sh): this job reuses the build job's
+  # build.log artifact (V1-V6 -- patch application, unit tests, hook symbols
+  # in both images) and is responsible for V7 evidence only: e1/<run-id>/
+  # laid out by ci-e1-cases.sh and handed to the SAME ci-evidence.sh, so the
+  # e1 runs land in runs/<sha>/e1/ of the ci-evidence branch next to the
+  # build record. E1_EXPECTED=1 is set unconditionally once this job runs:
+  # V7 must go RED -- never skip -- whenever the e1/ evidence is missing.
+  e1:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90   # case6 alone takes ~17-21 min; 10 modes ~50 min
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build.log from the build job (V1-V6 evidence)
+        uses: actions/download-artifact@v4
+        with:
+          name: build-log
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev \
+            libssl-dev zlib1g-dev netcat-openbsd
+      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+        id: fetch
+        env:
+          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+      - name: Apply patch series and build (test-hook image)
+        id: build
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          chmod +x ../i2pd-fork/scripts/apply-patches.sh
+          bash ../i2pd-fork/scripts/apply-patches.sh | tee ../e1-build.log
+          make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../e1-build.log
+          test -x ./i2pd
+          nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
+          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
+      - name: Selftest (e1-selftest.sh, all rule checks)
+        id: selftest
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/e1-selftest.sh
+          bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
+      - name: Run E-1 cases (10 modes, ci-e1-cases.sh)
+        id: cases
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/e1-stand.sh i2pd-fork/scripts/e1-run.sh \
+                   i2pd-fork/scripts/e1-lib.sh i2pd-fork/scripts/e1-parse-ri.py
+          E1MAT="$PWD/e1-mat" I2PD_SRC="$PWD/i2pd-src" bash i2pd-fork/scripts/ci-e1-cases.sh 2>&1 | tee e1-cases.log
+      - name: Record evidence (E1_EXPECTED=1, cases under runs/<sha>/e1/)
+        if: always()
+        env:
+          WF_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          OVERALL: ${{ job.status }}
+          JOB_NAME: e1
+          # Literal 1 (same job, same code as the build job's
+          # Record step). Whenever the e1 job ran, V7 MUST fail -- never
+          # skip -- if the e1/ evidence is missing.
+          E1_EXPECTED: '1'
+          S_DEPS: ${{ steps.deps.outcome }}
+          S_FETCH: ${{ steps.fetch.outcome }}
+          # patches are applied inside the e1 build step
+          S_PATCHES: ${{ steps.build.outcome }}
+          S_BUILD: ${{ steps.build.outcome }}
+          S_SELFTEST: ${{ steps.selftest.outcome }}
+          S_CASES: ${{ steps.cases.outcome }}
+          CLONE_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/ci-evidence.sh
+          # Same shared core as the build job: it validates build.log (V1-V6,
+          # downloaded from the build job so 'Applying:' is counted exactly
+          # once), checks e1/ isolation (V7) and commits runs/<sha>/e1/.
+          i2pd-fork/scripts/ci-evidence.sh

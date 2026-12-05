@@ -1,0 +1,588 @@
+From 82af3a68dd85bc692dd6ff29d76541e36635c262 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 12:00:00 +0000
+Subject: [PATCH 3/3] E-1 test-only hooks (INIM_TEST_HOOKS builds only)
+
+Compiled only with -DINIM_TEST_HOOKS; absent from regular builds (CI
+asserts the symbols with nm). Never shipped.
+
+- inim.test.keyring=<path>: JSON key-ring preload applied at destination
+  start (ClientDestination and I2CP sessions), posted to the destination
+  thread. Strict parsing: a broken or wrong-length base64 value in any
+  field invalidates the whole entry; one summary log line, no key material.
+- inim.test.keyremove=<path>: 1 s trigger-file watcher on the destination's
+  own io_service; the file holds a blinded ident, the hook calls only
+  RemoveKeyRingKey, unlinks the file and logs one line with
+  result=<removed|not found> and the ECIES session count before/after.
+- I2CPDestination::Start override so the hooks run for I2CP sessions.
+
+Unit test tests/test-keyring-preload: valid entry, broken base64, wrong
+length, broken peer static key (whole entry rejected).
+---
+ libi2pd/Config.cpp             |  11 ++
+ libi2pd/Destination.cpp        |   6 +
+ libi2pd/TestKeyRingPreload.cpp | 204 +++++++++++++++++++++++++++++++++
+ libi2pd/TestKeyRingPreload.h   |  75 ++++++++++++
+ libi2pd_client/I2CP.cpp        |  16 +++
+ libi2pd_client/I2CP.h          |   2 +-
+ tests/.gitignore               |   1 +
+ tests/Makefile                 |   5 +-
+ tests/test-keyring-preload.cpp | 122 ++++++++++++++++++++
+ 9 files changed, 440 insertions(+), 2 deletions(-)
+ create mode 100644 libi2pd/TestKeyRingPreload.cpp
+ create mode 100644 libi2pd/TestKeyRingPreload.h
+ create mode 100644 tests/test-keyring-preload.cpp
+
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index fe406b13..77df5db2 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -224,6 +224,14 @@ namespace config {
+ 			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 		;
++#ifdef INIM_TEST_HOOKS
++		// INIM test-only options (INIM_TEST_HOOKS builds only): see TestKeyRingPreload.h.
++		options_description inimtest("INIM test-only options");
++		inimtest.add_options()
++			("inim.test.keyring", value<std::string>()->default_value(""),     "TEST ONLY: path to a key-ring preload file applied at destination start (E-1)")
++			("inim.test.keyremove", value<std::string>()->default_value(""),  "TEST ONLY: trigger-file path polled by the test-only key-removal watcher (E-1 cases 4/5)")
++		;
++#endif
+ 
+ 		options_description i2pcontrol("I2PControl options");
+ 		i2pcontrol.add_options()
+@@ -430,6 +438,9 @@ namespace config {
+ 			.add(persist)
+ 			.add(cpuext)
+ 			.add(meshnets)
++#ifdef INIM_TEST_HOOKS
++			.add(inimtest)
++#endif
+ #ifdef __linux__
+ 			.add(unix_specific)
+ #endif
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index c5a406b3..4d9b8838 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -20,6 +20,7 @@
+ #include "Timestamp.h"
+ #include "NetDb.hpp"
+ #include "Destination.h"
++#include "TestKeyRingPreload.h"
+ 
+ namespace i2p
+ {
+@@ -1136,6 +1137,11 @@ namespace client
+ 		// m_StreamingDestination (orphaning the live one) nor re-arm leaseset/pool.
+ 		if (m_StreamingDestination) return;
+ 		LeaseSetDestination::Start ();
++#ifdef INIM_TEST_HOOKS
++		// INIM test-only (INIM_TEST_HOOKS builds only): load a key-ring preload
++		// if `inim.test.keyring=<path>` is set (inside the destination's thread).
++		MaybeLoadTestKeyRing (GetSharedFromThis ());
++#endif
+ 		m_StreamingDestination = std::make_shared<i2p::stream::StreamingDestination> (GetSharedFromThis ()); // TODO:
+ 		m_StreamingDestination->Start ();
+ 		for (auto& it: m_StreamingDestinationsByPorts)
+diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
+new file mode 100644
+index 00000000..0743353a
+--- /dev/null
++++ b/libi2pd/TestKeyRingPreload.cpp
+@@ -0,0 +1,204 @@
++#include "TestKeyRingPreload.h"
++#include "Destination.h"
++#include "Config.h"
++#include "Log.h"
++#include <boost/property_tree/ptree.hpp>
++#include <boost/property_tree/json_parser.hpp>
++#include <boost/asio/deadline_timer.hpp>
++#include <boost/asio/post.hpp>
++#include <algorithm>
++#include <cstdio>
++#include <sstream>
++#include <fstream>
++#include <iostream>
++
++namespace i2p
++{
++namespace client
++{
++	static bool Decode32 (const std::string& b64, i2p::data::Tag<32>& out)
++	{
++		return out.FromBase64 (b64) == 32;
++	}
++
++	std::vector<TestKeyRingEntry> ParseTestKeyRingPreload (std::istream& s)
++	{
++		std::vector<TestKeyRingEntry> res;
++		boost::property_tree::ptree pt;
++		try { boost::property_tree::read_json (s, pt); }
++		catch (const std::exception& e) { (void)e; return res; }
++
++		for (const auto& item: pt)
++		{
++			const auto& row = item.second;
++			TestKeyRingEntry entry;
++			bool bp = Decode32 (row.get<std::string> ("blinded_ident_b64", ""), entry.blindedIdent);
++			bool kp = Decode32 (row.get<std::string> ("key_b64", ""), entry.key);
++			entry.valid = bp && kp;
++			auto peers = row.get_child_optional ("peer_static_keys_b64");
++			if (peers)
++			{
++				for (const auto& pstr: *peers)
++				{
++					i2p::data::Tag<32> sk;
++					// One broken peer static key invalidates
++					// the WHOLE entry (a half-registered entry would survive a
++					// revocation by key-set). Never log key material.
++					if (Decode32 (pstr.second.get_value<std::string> (), sk))
++						entry.peerStaticKeys.push_back (sk);
++					else
++						entry.valid = false;
++				}
++			}
++			res.push_back (entry);
++		}
++		return res;
++	}
++
++	size_t ApplyTestKeyRingPreload (LeaseSetDestination& dest, std::istream& s, size_t* rejectedOut)
++	{
++		auto entries = ParseTestKeyRingPreload (s);
++		size_t registered = 0, rejected = 0;
++		for (auto& e: entries)
++		{
++			if (!e.valid) { ++rejected; continue; }
++			std::string key64 = e.key.ToBase64 ();
++			dest.SetKeyRingKey (e.blindedIdent, key64);
++			if (!e.peerStaticKeys.empty ())
++				dest.SetKeyRingSessionKeys (e.blindedIdent, e.peerStaticKeys);
++			++registered;
++		}
++		if (rejectedOut) *rejectedOut = rejected;
++		return registered;
++	}
++
++#ifdef INIM_TEST_HOOKS
++	void MaybeLoadTestKeyRing (std::shared_ptr<LeaseSetDestination> dest)
++	{
++		std::string path;
++		i2p::config::GetOption ("inim.test.keyring", path);
++		if (path.empty ())
++		{
++			// One line even when disabled: an E-1 log must show the hook ran.
++			LogPrint (eLogDebug, "TestKeyRingPreload: inim.test.keyring not set, nothing to load");
++			return;
++		}
++		// Post to the destination's io_context thread (m_Service): the key ring is
++		// not thread-safe and belongs to that thread (ADR-008).
++		// Called from ClientDestination::Start AND from
++		// RunnableI2CPDestination::Start; several sessions may load the same
++		// file concurrently, each loading keyed entries per blinded ident.
++		auto& svc = dest->GetService ();
++		auto destPtr = dest;
++		boost::asio::post (svc, [destPtr, path] () {
++			std::ifstream f (path);
++			if (!f)
++			{
++				LogPrint (eLogError, "TestKeyRingPreload: cannot open ", path);
++				return;
++			}
++			// Exactly one summary line: path, accepted and rejected counts,
++			// no key material.
++			size_t rejected = 0;
++			auto registered = ApplyTestKeyRingPreload (*destPtr, f, &rejected);
++			LogPrint (eLogInfo, "TestKeyRingPreload: ", path, ": ", registered,
++				" entry(ies) registered, ", rejected, " rejected");
++		});
++	}
++
++	// ---- trigger-file watcher for live key removal (E-1 cases 4/5) ----
++	void MaybeStartTestKeyRingRemove (std::shared_ptr<LeaseSetDestination> dest)
++	{
++		std::string path;
++		i2p::config::GetOption ("inim.test.keyremove", path);
++		if (path.empty ())
++		{
++			// One line even when disabled (same rule as the preload hook):
++			// an E-1 log must show the watcher hook ran.
++			LogPrint (eLogDebug, "TestKeyRingRemove: inim.test.keyremove not set, no watcher");
++			return;
++		}
++		// Design condition 3: deadline_timer on the destination's own
++		// io_service (same thread as RemoveKeyRingKey) -- no std::thread.
++		struct Watcher
++		{
++			std::shared_ptr<LeaseSetDestination> dest;
++			std::shared_ptr<boost::asio::deadline_timer> timer;
++			std::string path;
++		};
++		auto w = std::make_shared<Watcher> ();
++		w->dest = dest;
++		w->timer = std::make_shared<boost::asio::deadline_timer> (dest->GetService ());
++		w->path = path;
++		LogPrint (eLogDebug, "TestKeyRingRemove: watching ", path, " (poll every 1s)");
++		// Recursive poll body. The closure holds only a weak_ptr to itself; the
++		// pending timer handler (or the initial post) holds the strong
++		// reference. So there is no shared_ptr cycle: when the destination's
++		// io_service stops, the pending handler is destroyed, which frees the
++		// closure and the watcher (and with it the destination reference).
++		auto poll = std::make_shared<std::function<void ()> > ();
++		std::weak_ptr<std::function<void ()> > wpoll = poll;
++		*poll = [w, wpoll] ()
++			{
++				std::ifstream f (w->path, std::ios::binary);
++				if (f)
++				{
++					std::stringstream ss;
++					ss << f.rdbuf ();
++					std::string b64 = ss.str ();
++					while (!b64.empty () && (b64.back () == '\n' || b64.back () == '\r'
++						|| b64.back () == ' ' || b64.back () == '\t'))
++						b64.pop_back ();
++					f.close ();
++					i2p::data::Tag<32> blinded;
++					if (blinded.FromBase64 (b64) == 32)
++					{
++						i2p::data::Tag<32> dummy;
++						// Design condition 2: ONLY RemoveKeyRingKey -- cache
++						// eviction + ratchet-session termination already live
++						// there (F-1).
++						bool was = w->dest->GetKeyRingKey (blinded, dummy);
++						dummy.Fill (0); // zeroize the copied key (F-1 stack-buffer rule)
++						// Observable proof of session termination.
++						// RemoveKeyRingKey's own "+ sessions terminated" text is
++						// printed whenever peer static keys are CONFIGURED, even
++						// if no live session matched them; RevokeECIESx25519Session
++						// logs nothing. Count the destination's ECIES-X25519
++						// sessions before/after (we run on its own io_service
++						// thread, the same thread that mutates the map).
++						size_t sessBefore = w->dest->GetECIESx25519Sessions ().size ();
++						w->dest->RemoveKeyRingKey (blinded);
++						size_t sessAfter = w->dest->GetECIESx25519Sessions ().size ();
++						// Design condition 4: unlink AFTER handling; one file
++						// = one trigger, repeated reads impossible.
++						std::remove (w->path.c_str ());
++						// Design condition 7: ONE line per trigger; only the
++						// first 8 chars of the ident, never the secret itself.
++						LogPrint (eLogInfo, "INIM test hook: key removal triggered for ",
++							b64.substr (0, 8), ", result=", was ? "removed" : "not found",
++							", ecies_sessions=", sessBefore, "->", sessAfter);
++					}
++					else
++					{
++						std::remove (w->path.c_str ());
++						LogPrint (eLogWarning, "INIM test hook: key removal trigger file",
++							" has no valid 32-byte base64 blinded ident -- ignored, file removed");
++					}
++				}
++				auto self = wpoll.lock ();
++				if (!self) return;
++				w->timer->expires_from_now (boost::posix_time::seconds (1));
++				w->timer->async_wait ([self] (const boost::system::error_code& ec)
++					{ if (!ec) (*self) (); });
++			};
++		// Design condition 3: the FIRST poll must also run on the destination's
++		// own io_service thread. A direct (*poll) () here would run it on the
++		// caller's thread (I2CPDestination::Start runs on the I2CP server
++		// thread), i.e. RemoveKeyRingKey off-thread if the trigger file already
++		// exists at start.
++		boost::asio::post (dest->GetService (), [poll] () { (*poll) (); });
++	}
++#endif
++
++}
++}
+\ No newline at end of file
+diff --git a/libi2pd/TestKeyRingPreload.h b/libi2pd/TestKeyRingPreload.h
+new file mode 100644
+index 00000000..93a38d9c
+--- /dev/null
++++ b/libi2pd/TestKeyRingPreload.h
+@@ -0,0 +1,75 @@
++#ifndef TEST_KEY_RING_PRELOAD_H_
++#define TEST_KEY_RING_PRELOAD_H_
++
++// INIM fork test-only artifacts: a startup
++// key-ring preload for experiment E-1, gated behind the INIM_TEST_HOOKS
++// preprocessor macro so it does not exist in release builds.
++//
++// File format (JSON list):
++//   [
++//     { "blinded_ident_b64": "<32B base64>",
++//       "key_b64": "<32B base64>",
++//       "peer_static_keys_b64": ["<32B base64>", ...] }
++//   ]
++//
++// Parsing is strict: base64 broken or wrong key
++// length in ANY of blinded_ident_b64 / key_b64 / peer_static_keys_b64 ->
++// the WHOLE entry is invalid (valid=false) and never registered anywhere.
++// One bad peer static key must not silently lose the revoke link while the
++// key itself stays registered: revocation by key-set would then skip it.
++// No key material is logged -- identical semantics to SetKeyRingKey's
++// decode-failure path.
++#include <string>
++#include <vector>
++#include <istream>
++#include <memory>
++#include "Identity.h"
++
++namespace i2p
++{
++namespace client
++{
++	class LeaseSetDestination;
++
++	struct TestKeyRingEntry
++	{
++		i2p::data::IdentHash blindedIdent;
++		i2p::data::Tag<32> key;
++		std::vector<i2p::data::Tag<32> > peerStaticKeys; // link tag-set owners for revoke
++		bool valid = false;
++	};
++
++	// Pure parser (always compiled, so unit tests can exercise it): read a
++	// key-ring preload document. Entries that fail base64 or key length decode
++	// are returned with valid=false and never registered anywhere.
++	std::vector<TestKeyRingEntry> ParseTestKeyRingPreload (std::istream& s);
++
++	// Apply a preload stream to a destination (must already run in the
++	// destination's io_context thread -- it mutates key-ring state). Invalid
++	// entries are skipped. Returns the number of entries registered.
++	size_t ApplyTestKeyRingPreload (LeaseSetDestination& dest, std::istream& s, size_t* rejectedOut = nullptr);
++
++#ifdef INIM_TEST_HOOKS
++	// Startup hook: read the `inim.test.keyring=<path>` option, if present, and
++	// post ApplyTestKeyRingPreload into the destination's thread.
++	void MaybeLoadTestKeyRing (std::shared_ptr<LeaseSetDestination> dest);
++
++	// Live key removal for E-1 cases 4/5 (design note
++	// docs/plans/e1-test-hook-design.md, trigger file). A 1s-deadline_timer watcher on the
++	// destination's OWN io_service (no separate std::thread): when the config
++	// key `inim.test.keyremove=<path>` is set and the file appears, the hook
++	// reads it whole (contents: 32-byte blinded ident, base64), calls ONLY
++	// RemoveKeyRingKey(ident) (cache eviction + ratchet-session termination
++	// already live there, F-1), unlinks the file after handling
++	// (one file = one trigger), and logs ONE line with the first 8 chars of
++	// the ident and result=<removed|not found>. Never logs the secret itself.
++	// Implemented here (not a separate TU) so the symbol is linked wherever
++	// MaybeLoadTestKeyRing is; the symbol is nm-asserted absent in regular
++	// builds by ci-evidence.sh V6 (design condition 6).
++	void MaybeStartTestKeyRingRemove (std::shared_ptr<LeaseSetDestination> dest);
++#endif
++
++}
++}
++
++#endif
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index bcf43255..5ffe86c9 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -17,6 +17,7 @@
+ #include "Transports.h"
+ #include "Signature.h"
+ #include "Config.h"
++#include "TestKeyRingPreload.h"
+ #include "I2CP.h"
+ 
+ namespace i2p
+@@ -33,6 +34,21 @@ namespace client
+ 	{
+ 	}
+ 
++	void I2CPDestination::Start () // INIM: own Start so test-only hooks also run for I2CP sessions
++	{
++		LeaseSetDestination::Start ();
++#ifdef INIM_TEST_HOOKS
++		// Test-only key-ring preload hook for E-1: the client side of E-1 is an
++		// I2CP session (I2CPDestination), so the hook must run here too, not
++		// only in ClientDestination::Start. Multiple sessions may each call
++		// this; the loader posts per-destination work keyed by blinded ident,
++		// so concurrent loads merge safely in each destination's own thread.
++		MaybeLoadTestKeyRing (GetSharedFromThis ());
++		// Test-only trigger-file watcher for live key removal (E-1 cases 4/5,
++		// design note docs/plans/e1-test-hook-design.md). Absent in regular builds.
++		MaybeStartTestKeyRingRemove (GetSharedFromThis ());
++#endif
++	}
+ 	void I2CPDestination::Stop ()
+ 	{
+ 		m_LeaseSetCreationTimer.cancel ();
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index f12fa1b2..ddc04ec3 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -90,7 +90,7 @@ namespace client
+ 				std::shared_ptr<const i2p::data::IdentityEx> identity, bool isPublic, bool isSameThread,
+ 			    const i2p::util::Mapping& params);
+ 			~I2CPDestination () {};
+-
++			void Start () override; // INIM: own Start so the test-only hooks also run for I2CP sessions
+ 			void Stop () override;
+ 
+ 			void SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key);
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 547b435c..e3454707 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -11,3 +11,4 @@
+ /test-blinding
+ /test-elligator
+ /test-keyring-revocation
++/test-keyring-preload
+diff --git a/tests/Makefile b/tests/Makefile
+index 8afa5434..9c02057c 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -8,7 +8,7 @@ LIBI2PD = ../libi2pd.a
+ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+-	test-elligator test-eddsa test-aes test-keyring-revocation
++	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -63,6 +63,9 @@ test-aes: test-aes.cpp $(LIBI2PD)
+ test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-keyring-preload.cpp b/tests/test-keyring-preload.cpp
+new file mode 100644
+index 00000000..b28d8dbf
+--- /dev/null
++++ b/tests/test-keyring-preload.cpp
+@@ -0,0 +1,122 @@
++// INIM fork: key-ring preload parser unit test (INIM_TEST_HOOKS).
++// Covers ParseTestKeyRingPreload / ApplyTestKeyRingPreload: valid entry round-trip,
++// broken base64 and wrong key length -> entry dropped (valid=false, key never
++// registered), nothing about key material is printed, peer static keys decoded.
++#include <cassert>
++#include <cstring>
++#include <iostream>
++#include <sstream>
++#include <memory>
++
++#include "Destination.h"
++#include "TestKeyRingPreload.h"
++#include "Identity.h"
++
++class TestDestination: public i2p::client::ClientDestination
++{
++	public:
++		TestDestination (boost::asio::io_context& service, const i2p::data::PrivateKeys& keys):
++			ClientDestination (service, keys, false, nullptr) {}
++		~TestDestination () {}
++};
++
++static std::string b64_32 (uint8_t start)
++{
++	uint8_t raw[32];
++	for (int i = 0; i < 32; i++) raw[i] = (uint8_t)(start + i);
++	return i2p::data::ByteStreamToBase64 (raw, 32);
++}
++
++int main ()
++{
++	// 1) valid entry parsed and applied
++	std::string ident64 = b64_32 (1);
++	std::string key64 = b64_32 (33);
++	std::string peer64 = b64_32 (65);
++	std::stringstream doc;
++	doc << "[ { \"blinded_ident_b64\": \"" << ident64 << "\", "
++		<< "\"key_b64\": \"" << key64 << "\", "
++		<< "\"peer_static_keys_b64\": [ \"" << peer64 << "\" ] } ]";
++
++	auto entries = i2p::client::ParseTestKeyRingPreload (doc);
++	assert (entries.size () == 1);
++	assert (entries[0].valid);
++	assert (entries[0].peerStaticKeys.size () == 1);
++
++	boost::asio::io_context service;
++	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	auto dest = std::make_shared<TestDestination> (service, keys);
++
++	i2p::data::Tag<32> expectedIdent; expectedIdent.FromBase64 (ident64);
++	i2p::data::Tag<32> expectedKey; expectedKey.FromBase64 (key64);
++	std::stringstream doc2;  // fresh: "doc" was consumed by the parse pass above
++	doc2 << doc.str ();
++	assert (i2p::client::ApplyTestKeyRingPreload (*dest, doc2) == 1);
++	i2p::data::Tag<32> got;
++	assert (dest->GetKeyRingKey (expectedIdent, got));
++	assert (!memcmp (got, expectedKey, 32));
++
++	// 2) broken base64 key -> entry invalid, key not registered
++	{
++		std::stringstream bad;
++		bad << "[ { \"blinded_ident_b64\": \"" << ident64 << "\", "
++			<< "\"key_b64\": \"!!!broken-base64!!!\", "
++			<< "\"peer_static_keys_b64\": [ \"" << peer64 << "\" ] } ]";
++		auto badEntries = i2p::client::ParseTestKeyRingPreload (bad);
++		assert (badEntries.size () == 1);
++		assert (!badEntries[0].valid);
++	}
++	// 2b) broken peer static key -> WHOLE entry invalid: a
++	// half-registered entry would evade revocation by key-set, so the key must
++	// not be registered either. Uses a fresh ident (b64_32(140)) not touched by
++	// case 1 so the ring lookups below are decisive. Applies must skip it and
++	// report it via rejectedOut.
++	{
++		std::string ident64b = b64_32 (140);
++		std::string key64b = b64_32 (173);
++		std::stringstream badPeer;
++		badPeer << "[ { \"blinded_ident_b64\": \"" << ident64b << "\", "
++			<< "\"key_b64\": \"" << key64b << "\", "
++			<< "\"peer_static_keys_b64\": [ \"!!!broken-peer!!!\", \"" << peer64 << "\" ] } ]";
++		auto badPeerEntries = i2p::client::ParseTestKeyRingPreload (badPeer);
++		assert (badPeerEntries.size () == 1);
++		assert (!badPeerEntries[0].valid); // whole entry invalid, not just the key dropped
++		// apply: entry must be rejected and the key must NOT reach the ring
++		i2p::data::IdentHash ih;
++		assert (ih.FromBase64 (ident64b) == 32);
++		size_t rejected = 0;
++		std::stringstream badPeer2;
++		badPeer2 << badPeer.str (); // restore consumed stream
++		assert (i2p::client::ApplyTestKeyRingPreload (*dest, badPeer2, &rejected) == 0);
++		assert (rejected == 1);
++		i2p::data::Tag<32> probe;
++		assert (!dest->GetKeyRingKey (ih, probe)); // key must NOT be registered
++	}
++	{
++		std::stringstream shortk;
++		shortk << "[ { \"blinded_ident_b64\": \"" << ident64 << "\", "
++			<< "\"key_b64\": \"" << i2p::data::ByteStreamToBase64 ((const uint8_t *)"short", 5) << "\" } ]";
++		auto shortEntries = i2p::client::ParseTestKeyRingPreload (shortk);
++		assert (shortEntries.size () == 1);
++		assert (!shortEntries[0].valid);
++	}
++	// 4) broken base64 for blinded_ident -> invalid too
++	{
++		std::stringstream badId;
++		badId << "[ { \"blinded_ident_b64\": \"!!bad!!\", "
++			<< "\"key_b64\": \"" << key64 << "\" } ]";
++		auto badIdEntries = i2p::client::ParseTestKeyRingPreload (badId);
++		assert (badIdEntries.size () == 1);
++		assert (!badIdEntries[0].valid);
++	}
++	// 5) whole file malformed JSON -> empty parse, no crash
++	{
++		std::stringstream notJson;
++		notJson << "this is not json {{{";
++		assert (i2p::client::ParseTestKeyRingPreload (notJson).empty ());
++	}
++
++	std::cout << "test-keyring-preload: all checks passed" << std::endl;
++	return 0;
++}
+\ No newline at end of file
