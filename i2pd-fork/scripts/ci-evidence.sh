@@ -14,7 +14,7 @@
 #   V6  round 8 item 2: INIM_TEST_HOOKS build markers both present --
 #       "OK: MaybeLoadTestKeyRing absent in regular build" and
 #       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
-#   V7  e1 evidence isolation: srv_identity in each case*.txt == 'Local
+#   V7  e1 evidence isolation: srv_identity in each <mode>.txt (case*, f4*) == 'Local
 #       address' of the SAME run dir's srv.log; a missing identifier is FAIL
 #   V8  round 13: e1 completeness + no key material -- exactly one run dir
 #       per expected case, each case*.txt carries its PASS markers and no
@@ -66,12 +66,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -129,6 +129,11 @@ else
     v6=FAIL
     echo "V6 INIM_TEST_HOOKS 'watcher present' marker missing (test hooks, patch 0003) -- FAIL" >&2
   fi
+  if ! grep -q 'OK: MaybeStartTestAllowlistCtl absent in regular build' "$LOG_FILE" || \
+     ! grep -q 'OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 allowlist test-hook markers missing (patch 0005) -- FAIL" >&2
+  fi
   if [ "$v6" = ok ]; then
     echo "V6 INIM_TEST_HOOKS build markers all present -- ok"
   fi
@@ -140,7 +145,7 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt; do
         [ -f "$c" ] || continue
         sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
         sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//')
@@ -159,7 +164,10 @@ else
       # only "<case>.txt" (so case4/case5/nc dirs validate, and a case file
       # copied into another case's dir still fails).
       own=$(basename "$d"); own="${own%%-*}.txt"
-      for c in "$d"case*.txt; do
+      if [ ! -f "$d$own" ]; then
+        v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
+      fi
+      for c in "$d"case*.txt "$d"f4*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -186,7 +194,7 @@ else
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
     # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -216,6 +224,10 @@ else
         # evidence lineage"); markers printed by e1-run.sh
         case6)  need="OK(V7)|OK(case6): LAS expiry marker in cli.log|OK(case6): temporal markers|OK(case6): per-send status attribution|OK(case6): derived store hash|OK(case6): resolve1:|OK(case6): resolve2:|PASS (scenario expectations" ;;
         case7)  need="OK(V7)|OK(case7): gate: type-5=2/2|OK(case7): rejection with 'no per-client auth' suffix|OK(case7): no 'no key ring entry'" ;;
+        # F-4 stand cases (docs/plans/f4-test-matrix.md)
+        f4allow)  need="OK(V7)|OK(f4allow): srv allowlist enabled with 1 key|OK(f4allow): srv received send1|OK(f4allow): no F-4 drop for the allowlisted sender|PASS (scenario expectations" ;;
+        f4deny)   need="OK(V7)|OK(f4deny): srv allowlist enabled with 1 key|OK(f4deny): F-4 dropped the probe's New Session(s)|OK(f4deny): no srv receipt of send1|OK(f4deny): drop counter lines=|OK(f4deny): no per-packet failure lines|PASS (scenario expectations" ;;
+        f4revoke) need="OK(V7)|OK(f4revoke): srv allowlist enabled with 1 key|OK(f4revoke): srv received send1 before the removal|OK(f4revoke): hook: key removed and the live session revoked|OK(f4revoke): no srv receipt in [removal..+30s]|OK(f4revoke): new session from the removed key dropped|OK(f4revoke): no srv receipt of send3|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

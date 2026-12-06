@@ -94,14 +94,15 @@ jobs:
           test -x ./i2pd
           ./i2pd --version | grep -F 'i2pd version 2.61.0'
 
-      - name: Run fork unit tests (key-ring revoke + preload parser)
+      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist)
         id: unittests
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
+          ./test-allowlist | tee -a ../../build.log
 
       - name: Hook symbol absent in regular build (V6a)
         id: hookabsent
@@ -109,16 +110,26 @@ jobs:
           set -o pipefail
           cd i2pd-src
           { echo "=== INIM_TEST_HOOKS: regular-build symbol check ==="; } | tee -a ../build.log
-          if nm -C ./i2pd | grep -q MaybeLoadTestKeyRing; then
+          # The symbol table goes to a file first: with pipefail, 'nm | grep -q'
+          # is order-dependent (grep -q exits at the first match, nm gets
+          # SIGPIPE, the pipeline returns 141) -- fail-open here, fail-closed in V6b.
+          nm -C ./i2pd > ../nm-regular.txt
+          test -s ../nm-regular.txt
+          if grep -q MaybeLoadTestKeyRing ../nm-regular.txt; then
             echo "FAIL: MaybeLoadTestKeyRing present in regular build" | tee -a ../build.log
             exit 1
           fi
           echo "OK: MaybeLoadTestKeyRing absent in regular build" | tee -a ../build.log
-          if nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove; then
+          if grep -q MaybeStartTestKeyRingRemove ../nm-regular.txt; then
             echo "FAIL: MaybeStartTestKeyRingRemove present in regular build" | tee -a ../build.log
             exit 1
           fi
           echo "OK: MaybeStartTestKeyRingRemove absent in regular build" | tee -a ../build.log
+          if grep -q MaybeStartTestAllowlistCtl ../nm-regular.txt; then
+            echo "FAIL: MaybeStartTestAllowlistCtl present in regular build" | tee -a ../build.log
+            exit 1
+          fi
+          echo "OK: MaybeStartTestAllowlistCtl absent in regular build" | tee -a ../build.log
 
       - name: Build with -DINIM_TEST_HOOKS, rerun tests (V6b)
         id: hookbuild
@@ -128,17 +139,23 @@ jobs:
           make clean >/dev/null 2>&1
           make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../build.log
           test -x ./i2pd
-          nm -C ./i2pd | grep MaybeLoadTestKeyRing | tee -a ../build.log
-          nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "FAIL: hook symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          nm -C ./i2pd > ../nm-hooks.txt
+          test -s ../nm-hooks.txt
+          grep MaybeLoadTestKeyRing ../nm-hooks.txt | tee -a ../build.log
+          grep -q MaybeLoadTestKeyRing ../nm-hooks.txt || { echo "FAIL: hook symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
           echo "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build" | tee -a ../build.log
-          nm -C ./i2pd | grep MaybeStartTestKeyRingRemove | tee -a ../build.log
-          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "FAIL: watcher symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          grep MaybeStartTestKeyRingRemove ../nm-hooks.txt | tee -a ../build.log
+          grep -q MaybeStartTestKeyRingRemove ../nm-hooks.txt || { echo "FAIL: watcher symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
           echo "OK: MaybeStartTestKeyRingRemove present in INIM_TEST_HOOKS build" | tee -a ../build.log
+          grep MaybeStartTestAllowlistCtl ../nm-hooks.txt | tee -a ../build.log
+          grep -q MaybeStartTestAllowlistCtl ../nm-hooks.txt || { echo "FAIL: allowlist hook symbol missing in INIM_TEST_HOOKS build" | tee -a ../build.log; exit 1; }
+          echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
+          ./test-allowlist | tee -a ../../build.log
 
       - name: Upload build log (compiler, stderr, patch ids, tests)
         if: always()
@@ -176,7 +193,7 @@ jobs:
   e1:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90   # case6 alone takes ~17-21 min; 10 modes ~50 min
+    timeout-minutes: 90   # case6 alone ~17-21 min; 13 modes ~60 min
     permissions:
       contents: write
     steps:
@@ -212,15 +229,18 @@ jobs:
           bash ../i2pd-fork/scripts/apply-patches.sh | tee ../e1-build.log
           make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../e1-build.log
           test -x ./i2pd
-          nm -C ./i2pd | grep -q MaybeLoadTestKeyRing || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
-          nm -C ./i2pd | grep -q MaybeStartTestKeyRingRemove || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
+          nm -C ./i2pd > ../e1-nm.txt
+          test -s ../e1-nm.txt
+          grep -q MaybeLoadTestKeyRing ../e1-nm.txt || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
+          grep -q MaybeStartTestKeyRingRemove ../e1-nm.txt || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
+          grep -q MaybeStartTestAllowlistCtl ../e1-nm.txt || { echo "allowlist hook symbol missing" | tee -a ../e1-build.log; exit 1; }
       - name: Selftest (e1-selftest.sh, all rule checks)
         id: selftest
         run: |
           set -o pipefail
           chmod +x i2pd-fork/scripts/e1-selftest.sh
           bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
-      - name: Run E-1 cases (10 modes, ci-e1-cases.sh)
+      - name: Run E-1 and F-4 stand cases (13 modes, ci-e1-cases.sh)
         id: cases
         run: |
           set -o pipefail

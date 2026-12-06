@@ -1,6 +1,6 @@
 # PROJECT-STATUS — acceptance-criteria register
 
-**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-05
+**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-06
 
 This register is the source of the completion figures in the [README](../README.md).
 Every finite requirement of spec v0.11 through Phase 12 is listed once: §13 phase
@@ -25,7 +25,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 3 / 32 | 12 | ~30 % | **current** — E-1 passed; F-1, F-11 done; next F-4 |
+| 1 | i2pd fork and transport proof of concept | 3 / 32 | 12 | ~30 % | **current** — E-1 passed; F-1, F-11 done; F-4 implemented, CI verification pending |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -76,7 +76,7 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | AC-P1-F01 | App. A F-1 | Key ring per remote Destination keyed by blinded ident; no legacy mode; removal evicts cache and revokes sessions | **COMPLETE** | patch 0001; unit test `test-keyring-revocation`; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
 | AC-P1-F02 | App. A F-2 | Runtime client-entry add/remove + republish + confirmation event (embedded path only) | BLOCKED | scope depends on ADR-018 (I2CP path: done by the core) |
 | AC-P1-F03 | App. A F-3 | Client-list padding in size buckets (embedded path only) | BLOCKED | scope depends on ADR-018 |
-| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | IN PROGRESS | [f4-interception-point.md](plans/f4-interception-point.md), [f4-test-matrix.md](plans/f4-test-matrix.md); design written; patch not started |
+| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | IMPLEMENTED — VERIFICATION PENDING | patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md) (local: U1–U9 and stand modes f4allow/f4deny/f4revoke PASS, E-1 regression PASS); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); CI run of record pending |
 | AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED |  |
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
@@ -303,3 +303,4 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 |---|---|---|
 | 2026-12-05 | 1 | Register enumerated (149 criteria) and audited against repository evidence: 6 complete (i2pd pin, ADR skeletons, Phase 0 [TV] items, F-1, F-11, E-1). Repository re-created with a single initial commit; E-1 evidence to be re-recorded by its first CI run (see `docs/plans/e1-results.md`). |
 | 2026-12-06 | 1 | E-1 evidence of record added from CI run 47624809544 (commit `e8ada067`, 10/10 modes PASS, V1–V8 ok): AC-P1-E01 evidence column updated to the run link and `runs/e8ada067…/e1/47624809544-1/` path; `docs/plans/e1-results.md` Evidence of record tabulated (run ID, commit, path) and observations of cases 6/7 recorded as seen in the CI logs. No criteria text changed. |
+| 2026-12-06 | 1 | F-4 implemented: patches 0004 (allowlist) and 0005 (test-only control), unit test `test-allowlist`, stand modes `f4allow`/`f4deny`/`f4revoke`, CI suite 13 modes. AC-P1-F04 IN PROGRESS → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/f4-results.md`); COMPLETE only with the CI run of record. Tallies unchanged (6 / 149). |

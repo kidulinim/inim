@@ -17,6 +17,8 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | `0001` | F-1 | Key ring per remote Destination, keyed by the blinded identity `SHA256(sigtype ‖ signing pubkey)` (what a b33 carries), never by the rotating store hash. Copies under a mutex, zeroized on removal. No legacy shared-key mode; a missing entry means decrypt without a key (fail closed, ADR-019); a remote LS2 without per-client auth is rejected. `RemoveKeyRingKey` evicts the cached LeaseSet (ident and store hash) and revokes the peer's ECIES-X25519 sessions and tag sets (`RevokeECIESx25519Session`). Revoke-path operations run in the destination thread (ADR-008). | `tests/test-keyring-revocation`; E-1 cases 2–5, 7 |
 | `0002` | F-11 | I2CP `HostLookup` of a blinded (b33) name via `RequestDestinationWithEncryptedLeaseSet` on the session's own destination and key ring; resolved identity returned in `HostReply`; decryption failure → immediate null reply. `CreateSession` with `i2cp.leaseSetPrivKey` is refused. | E-1 cases 1–6 |
 | `0003` | — (test only) | E-1 hooks compiled only with `-DINIM_TEST_HOOKS`: key-ring preload (`inim.test.keyring`) and live key removal (`inim.test.keyremove`), see [design note](../docs/plans/e1-test-hook-design.md). Absent from regular builds (CI checks with `nm`). | `tests/test-keyring-preload`; all E-1 cases |
+| `0004` | F-4 | Inbound allowlist by the sender's ECIES-X25519 static key, gated in `HandleNewIncomingSession` after the static key is decrypted and before the payload: anonymous (zero-key) and unknown senders dropped; an allowlisted key is accepted only after the payload AEAD succeeds; ElGamal/AES new sessions dropped when enabled. No reply on drop; counters per reason, at most one log line per 60 s. `RemoveAllowedStaticKeys` revokes the sessions and tag sets keyed by the removed keys. Options `inim.allowlist`, `inim.allowlist.key.nnn`. [Design](../docs/plans/f4-interception-point.md). | `tests/test-allowlist`; stand modes `f4allow`, `f4deny`, `f4revoke` |
+| `0005` | — (test only) | F-4 hook compiled only with `-DINIM_TEST_HOOKS`: live allowlist add/remove through the trigger file `inim.test.allowlistctl`, one log line with allowed keys and ECIES sessions before/after. | `f4revoke` |
 
 ## Requirements status (Appendix A)
 
@@ -25,7 +27,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-1 | done — patch 0001, verified by E-1 |
 | F-11 | done — patch 0002, verified by E-1 |
 | F-2 / F-3 | scope depends on ADR-018: over I2CP the core builds and pads the Encrypted LeaseSet; these apply only to the embedded `ClientDestination` path |
-| F-4 | next — design in [f4-interception-point.md](../docs/plans/f4-interception-point.md) |
+| F-4 | implemented — patch 0004 (+ test hook 0005); unit test and stand modes pass locally; CI verification pending ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)) |
 | F-5 … F-8 | not started |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
@@ -35,7 +37,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 - `patches/` — the series, applied in order with `git am` on the pinned base.
 - `scripts/apply-patches.sh` — sequential `git am`; prints `OK: N patch(es) applied` and the applied ids.
 - `scripts/ci-evidence.sh` — validates a run and records it in the `ci-evidence` branch.
-- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the E-1 stand and runner.
+- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the stand and runner (E-1 modes and the F-4 modes `f4allow`, `f4deny`, `f4revoke`).
 - `UPSTREAM.md` — pinned base and rebase rules.
 
 ## Building
@@ -48,8 +50,8 @@ bash ../i2pd-fork/scripts/apply-patches.sh
 make -j"$(nproc)"                                        # regular build
 # test-hook build for E-1:
 #   make clean && make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS"
-cd tests && make test-keyring-revocation test-keyring-preload \
-  && ./test-keyring-revocation && ./test-keyring-preload
+cd tests && make test-keyring-revocation test-keyring-preload test-allowlist \
+  && ./test-keyring-revocation && ./test-keyring-preload && ./test-allowlist
 ```
 
 Requires a C++20 compiler, Boost (program_options), OpenSSL, zlib.
@@ -58,20 +60,34 @@ Requires a C++20 compiler, Boost (program_options), OpenSSL, zlib.
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the E-1 suite (10 modes). Each run is
+builds the test-hook image and runs the stand suite (13 modes: 10 E-1, 3 F-4). Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:
 
 - V1 — `OK: N patch(es) applied` with N = number of files in `patches/`
-- V2 — both unit-test markers present
+- V2 — all three unit-test markers present (key-ring revocation, preload, allowlist)
 - V3 — no `No rule to make target`
 - V4 — `Applying:` count equals N
 - V5 — every patched source file compiled
-- V6 — hook symbols absent in the regular build, present in the test-hook build
-- V7 — each E-1 case's server identity matches its `srv.log`
-- V8 — each E-1 case has its required marker lines and no FAIL line
+- V6 — hook symbols (`0003`, `0005`) absent in the regular build, present in the test-hook build
+- V7 — each stand mode's server identity matches its `srv.log`
+- V8 — each stand mode has its required marker lines and no FAIL line
 
 A workflow that is green while a validator fails is recorded as `invalid`.
+
+## F-4 allowlist configuration
+
+```ini
+# tunnels.conf server tunnel, or the same keys as I2CP session options
+inim.allowlist = true
+inim.allowlist.key.000 = <sender ECIES-X25519 static public key, base64, 32 bytes>
+inim.allowlist.key.001 = ...
+```
+
+Default is off (upstream behaviour). A value that is not 32 non-zero bytes is
+ignored and logged without the value; that sender stays refused. Runtime
+changes go through `AddAllowedStaticKeys` / `RemoveAllowedStaticKeys`; the
+control-channel command comes with F-8.
 
 ## Test-only key-ring preload
 

@@ -1,0 +1,599 @@
+From 62023d5358ea143124cc6006a1a09ab4682545e0 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 18:05:22 +0700
+Subject: [PATCH 4/5] F-4: inbound allowlist by the sender's ECIES-X25519
+ static key
+
+Router-level allowlist for a local destination (spec App. A F-4, 7.6):
+
+- inim.allowlist=true enables it; inim.allowlist.key.nnn holds the initial
+  static public keys (I2P base64). An invalid key is ignored, so that
+  sender stays refused (fail closed). Also read from tunnels.conf.
+- The check runs in ECIESX25519AEADRatchetSession::HandleNewIncomingSession
+  right after the sender's static key is decrypted and before any payload
+  is decrypted or delivered. A match is a pre-filter: the session counts as
+  accepted only after the payload AEAD succeeds (a claimed but unproven key
+  is counted as auth_failed).
+- Dropped: unknown static key, anonymous New Session (zero static key),
+  ElGamal/AES new session (no static key to check). Nothing is sent back;
+  drops are counted per reason and reported in at most one log line per
+  60 s (first drop at once), no per-packet line, no key material.
+- RemoveAllowedStaticKeys removes a contact's key set and revokes the
+  sessions and tag sets keyed by it (RevokeECIESx25519Session, destination
+  thread); AddAllowedStaticKeys adds keys at runtime. Runtime management
+  over the control channel is F-8.
+- Disabled (default): upstream behaviour unchanged.
+
+Unit test tests/test-allowlist builds real New Session messages between two
+in-process destinations: stock behaviour when disabled; unknown, anonymous,
+claimed and allowlisted keys; revocation of an established session and the
+next New Session; re-adding; ElGamal drop; option parsing.
+---
+ libi2pd/Destination.cpp                   |  29 +++
+ libi2pd/Destination.h                     |   4 +
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |  27 +++
+ libi2pd/ECIESX25519AEADRatchetSession.h   |   2 +
+ libi2pd/Garlic.cpp                        |  64 ++++++-
+ libi2pd/Garlic.h                          |  36 +++-
+ libi2pd_client/ClientContext.cpp          |   7 +
+ tests/.gitignore                          |   1 +
+ tests/Makefile                            |   5 +-
+ tests/test-allowlist.cpp                  | 208 ++++++++++++++++++++++
+ 10 files changed, 380 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test-allowlist.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 4d9b8838..b0d2bcef 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -1119,6 +1119,7 @@ namespace client
+ 						}
+ 					}
+ 				}
++				ReadAllowlist (params); // INIM fork F-4
+ 			}
+ 		}
+ 		catch (std::exception & ex)
+@@ -1741,6 +1742,34 @@ namespace client
+ 			}
+ 	}
+ 
++	void ClientDestination::ReadAllowlist (const i2p::util::Mapping * params)
++	{
++		// INIM fork F-4: inim.allowlist=true enables the inbound allowlist; the
++		// initial keys come from the inim.allowlist.key.nnn group (static public keys,
++		// I2P base64). A key that does not decode to 32 non-zero bytes is ignored, i.e.
++		// that sender stays refused (fail closed). Runtime changes: AddAllowedStaticKeys
++		// / RemoveAllowedStaticKeys (control channel, F-8).
++		bool enabled = false;
++		if (!params->Get (INIM_PARAM_ALLOWLIST, enabled) || !enabled) return;
++		SetInboundAllowlistEnabled (true);
++		std::vector<i2p::data::Tag<32> > keys;
++		size_t invalid = 0;
++		const std::string group = std::string (INIM_PARAM_ALLOWLIST_KEY) + ".";
++		for (const auto& it: params->GetOptions ())
++			if (it.first.length () > group.length () && !it.first.compare (0, group.length (), group))
++			{
++				i2p::data::Tag<32> k;
++				if (k.FromBase64 (it.second) == 32 && !k.IsZero ())
++					keys.push_back (k);
++				else
++					invalid++;
++			}
++		AddAllowedStaticKeys (keys);
++		LogPrint (eLogInfo, "Destination: F-4 inbound allowlist enabled, ", GetNumAllowedStaticKeys (), " key(s)");
++		if (invalid)
++			LogPrint (eLogError, "Destination: F-4 inbound allowlist: ", invalid, " invalid key(s) ignored");
++	}
++
+ 	bool ClientDestination::DeleteStream (uint32_t recvStreamID)
+ 	{
+ 		if (m_StreamingDestination->DeleteStream (recvStreamID))
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index 18eb9f55..4361176b 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -81,6 +81,9 @@ namespace client
+ 	const char I2CP_PARAM_LEASESET_AUTH_TYPE[] = "i2cp.leaseSetAuthType";
+ 	const char I2CP_PARAM_LEASESET_CLIENT_DH[] = "i2cp.leaseSetClient.dh"; // group of i2cp.leaseSetClient.dh.nnn
+ 	const char I2CP_PARAM_LEASESET_CLIENT_PSK[] = "i2cp.leaseSetClient.psk"; // group of i2cp.leaseSetClient.psk.nnn
++	// INIM fork F-4: inbound allowlist by the sender's ECIES-X25519 static key
++	const char INIM_PARAM_ALLOWLIST[] = "inim.allowlist"; // true/false, default false
++	const char INIM_PARAM_ALLOWLIST_KEY[] = "inim.allowlist.key"; // group of inim.allowlist.key.nnn = static public key, base64
+ 
+ 	// latency
+ 	const char I2CP_PARAM_MIN_TUNNEL_LATENCY[] = "latency.min";
+@@ -338,6 +341,7 @@ namespace client
+ 			}
+ 			void PersistTemporaryKeys (std::shared_ptr<i2p::crypto::LocalEncryptionKey> keys);
+ 			void ReadAuthKey (const std::string& group, const i2p::util::Mapping * params);
++			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4
+ 
+ 			template<typename Dest>
+ 			std::shared_ptr<i2p::stream::Stream> CreateStreamSync (const Dest& dest, uint16_t port);
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index 2c4a1474..8d617b01 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -355,6 +355,25 @@ namespace garlic
+ 
+ 		// KDF2 for payload
+ 		bool isStatic = !i2p::data::Tag<32> (fs).IsZero ();
++		// INIM fork F-4: the sender's static key is known here and nothing of the
++		// payload has been decrypted yet. Pre-filter against the allowlist; drop
++		// silently (no reply) and count, no per-packet log line.
++		bool allowlist = GetOwner ()->IsInboundAllowlistEnabled ();
++		if (allowlist)
++		{
++			if (!isStatic)
++			{
++				m_IsDroppedByPolicy = true;
++				GetOwner ()->CountInboundDrop (GarlicDestination::InboundDrop::Anonymous);
++				return false;
++			}
++			if (!GetOwner ()->IsAllowedStaticKey (fs))
++			{
++				m_IsDroppedByPolicy = true;
++				GetOwner ()->CountInboundDrop (GarlicDestination::InboundDrop::NotAllowlisted);
++				return false;
++			}
++		}
+ 		if (isStatic)
+ 		{
+ 			// static key, fs is apk
+@@ -376,6 +395,14 @@ namespace garlic
+ 		std::vector<uint8_t> payload (len - 16); // we must save original ciphertext
+ 		if (!Decrypt (buf, payload.data (), len - 16))
+ 		{
++			if (allowlist)
++			{
++				// INIM F-4: an allowlisted key that fails the payload AEAD was claimed,
++				// not proven -- not accepted; counted, no per-packet log line.
++				m_IsDroppedByPolicy = true;
++				GetOwner ()->CountInboundDrop (GarlicDestination::InboundDrop::AuthFailed);
++				return false;
++			}
+ 			LogPrint (eLogWarning, "Garlic: Payload section AEAD verification failed");
+ 			return false;
+ 		}
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
+index b2e25c91..43ea681f 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.h
++++ b/libi2pd/ECIESX25519AEADRatchetSession.h
+@@ -192,6 +192,7 @@ namespace garlic
+ 			bool IsRatchets () const override { return true; };
+ 			bool IsReadyToSend () const override { return m_State != eSessionStateNewSessionSent; };
+ 			bool IsTerminated () const override { return m_IsTerminated; }
++			bool IsDroppedByPolicy () const { return m_IsDroppedByPolicy; } // INIM F-4
+ 			uint64_t GetLastActivityTimestamp () const override { return m_LastActivityTimestamp; };
+ 			void SetAckRequestInterval (int interval) override { m_AckRequestInterval = interval; };
+ 			bool CleanupUnconfirmedTags () override; // return true if unaswered Ack requests, called from I2CP
+@@ -242,6 +243,7 @@ namespace garlic
+ 			std::unique_ptr<std::array<uint8_t, 64> > m_NSRCK; // before cipher text encryptio
+ #endif
+ 			SessionState m_State = eSessionStateNew;
++			bool m_IsDroppedByPolicy = false; // INIM F-4: New Session dropped by the inbound allowlist
+ 			uint64_t m_SessionCreatedTimestamp = 0, m_LastActivityTimestamp = 0, // incoming (in seconds)
+ 				m_LastSentTimestamp = 0; // in milliseconds
+ 			std::shared_ptr<RatchetTagSet> m_SendTagset, m_NSRSendTagset;
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index 12f5de0b..2be220ce 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -530,6 +530,14 @@ namespace garlic
+ 				if (mod == 2 && length >= 514 && SupportsEncryptionType (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL) &&
+ 					Decrypt (buf, (uint8_t *)&elGamal, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL))
+ 				{
++					if (IsInboundAllowlistEnabled ())
++					{
++						// INIM fork F-4: an ElGamal/AES new session carries no static key to
++						// check against the allowlist -- drop it, send nothing back.
++						memset (&elGamal, 0, sizeof (elGamal));
++						CountInboundDrop (InboundDrop::ElGamal);
++						return;
++					}
+ 					auto decryption = std::make_shared<AESDecryption>(elGamal.sessionKey);
+ 					uint8_t iv[32]; // IV is first 16 bytes
+ 					SHA256(elGamal.preIV, 32, iv);
+@@ -545,7 +553,7 @@ namespace garlic
+ 						auto session = std::make_shared<ECIESX25519AEADRatchetSession> (this, false); // incoming
+ 						if (session->HandleNextMessage (buf, length, nullptr, 0))
+ 							m_LastIncomingSessionTimestamp = ts;
+-						else
++						else if (!session->IsDroppedByPolicy ()) // INIM F-4: policy drops are counted, not logged per packet
+ 							LogPrint (eLogError, "Garlic: Can't handle ECIES-X25519-AEAD-Ratchet message");
+ 					}
+ 					else
+@@ -1136,6 +1144,60 @@ namespace garlic
+ 		}
+ 	}
+ 
++	void GarlicDestination::AddAllowedStaticKeys (const std::vector<i2p::data::Tag<32> >& keys)
++	{
++		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
++		for (const auto& k: keys)
++			if (!k.IsZero ()) m_AllowedStaticKeys.insert (k);
++	}
++
++	size_t GarlicDestination::RemoveAllowedStaticKeys (const std::vector<i2p::data::Tag<32> >& keys)
++	{
++		{
++			std::lock_guard<std::mutex> lock (m_AllowlistMutex);
++			for (const auto& k: keys)
++				m_AllowedStaticKeys.erase (k);
++		}
++		// INIM F-4: removing a key alone would only stop NEW sessions; an established
++		// session and its tag sets would keep delivering. Revoke them (destination thread).
++		size_t before = m_ECIESx25519Sessions.size ();
++		for (const auto& k: keys)
++			RevokeECIESx25519Session (k);
++		return before - m_ECIESx25519Sessions.size ();
++	}
++
++	bool GarlicDestination::IsAllowedStaticKey (const uint8_t * key) const
++	{
++		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
++		return m_AllowedStaticKeys.count (i2p::data::Tag<32> (key)) > 0;
++	}
++
++	size_t GarlicDestination::GetNumAllowedStaticKeys () const
++	{
++		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
++		return m_AllowedStaticKeys.size ();
++	}
++
++	void GarlicDestination::CountInboundDrop (InboundDrop reason)
++	{
++		m_InboundDrops[(size_t)reason]++;
++		// No per-packet log line: at most one summary per INBOUND_DROP_REPORT_INTERVAL.
++		// The first drop after a quiet interval is reported at once. No key material.
++		auto ts = i2p::util::GetSecondsSinceEpoch ();
++		if (ts >= m_LastInboundDropReport + INBOUND_DROP_REPORT_INTERVAL)
++		{
++			uint64_t total = 0;
++			for (const auto& c: m_InboundDrops) total += c;
++			LogPrint (eLogWarning, "Garlic: F-4 inbound allowlist dropped ", total - m_InboundDropsReported,
++				" new session(s) since last report; totals not_allowlisted=", GetNumInboundDrops (InboundDrop::NotAllowlisted),
++				" anonymous=", GetNumInboundDrops (InboundDrop::Anonymous),
++				" elgamal=", GetNumInboundDrops (InboundDrop::ElGamal),
++				" auth_failed=", GetNumInboundDrops (InboundDrop::AuthFailed));
++			m_LastInboundDropReport = ts;
++			m_InboundDropsReported = total;
++		}
++	}
++
+ 	uint8_t * GarlicDestination::GetPayloadBuffer ()
+ 	{
+ 		if (!m_PayloadBuffer)
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index 097dabeb..6edc75a2 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -17,6 +17,10 @@
+ #include <mutex>
+ #include <memory>
+ #include <random>
++#include <set>
++#include <vector>
++#include <atomic>
++#include <array>
+ #include "Crypto.h"
+ #include "I2NPProtocol.h"
+ #include "LeaseSet.h"
+@@ -54,6 +58,7 @@ namespace garlic
+ 	const int LEASESET_CONFIRMATION_TIMEOUT = 4000; // in milliseconds
+ 	const int ROUTING_PATH_EXPIRATION_TIMEOUT = 120; // in seconds
+ 	const int INCOMING_SESSIONS_MINIMAL_INTERVAL = 200; // in milliseconds
++	const int INBOUND_DROP_REPORT_INTERVAL = 60; // INIM F-4: seconds between drop-counter log lines
+ 
+ 	struct SessionTag: public i2p::data::Tag<32>
+ 	{
+@@ -276,7 +281,29 @@ namespace garlic
+ 			uint64_t AddECIESx25519SessionNextTag (ReceiveRatchetTagSetPtr tagset);
+ 			void AddECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session);
+ 			void RemoveECIESx25519Session (const uint8_t * staticKey);
+-			void RevokeECIESx25519Session (const uint8_t * staticKey); // INIM F-1: revoke path (key ring removal, future F-4) — also drops the sessions tag sets
++			void RevokeECIESx25519Session (const uint8_t * staticKey); // INIM F-1/F-4: revoke path — also drops the session's tag sets
++
++			// INIM fork F-4: inbound allowlist keyed by the sender's ECIES-X25519 static
++			// public key (spec App. A F-4, §7.6). When enabled, a New Session is accepted
++			// only if its static key is allowlisted; the check runs in
++			// HandleNewIncomingSession right after the static key is decrypted and before
++			// any payload is decrypted. A match is a pre-filter, not authentication: the
++			// session counts as accepted only after the payload AEAD succeeds. Anonymous
++			// (zero static key) New Sessions and ElGamal/AES new sessions (no static key)
++			// are dropped. Drops send nothing back and are counted; the counters are
++			// reported in at most one log line per INBOUND_DROP_REPORT_INTERVAL.
++			enum class InboundDrop { NotAllowlisted = 0, Anonymous, ElGamal, AuthFailed, Count };
++			void SetInboundAllowlistEnabled (bool enabled) { m_InboundAllowlistEnabled = enabled; }
++			bool IsInboundAllowlistEnabled () const { return m_InboundAllowlistEnabled; }
++			void AddAllowedStaticKeys (const std::vector<i2p::data::Tag<32> >& keys);
++			// Removes the keys and revokes the sessions and tag sets keyed by them.
++			// Destination thread only (same rule as RevokeECIESx25519Session).
++			// Returns the number of sessions revoked.
++			size_t RemoveAllowedStaticKeys (const std::vector<i2p::data::Tag<32> >& keys);
++			bool IsAllowedStaticKey (const uint8_t * key) const;
++			size_t GetNumAllowedStaticKeys () const;
++			void CountInboundDrop (InboundDrop reason);
++			uint64_t GetNumInboundDrops (InboundDrop reason) const { return m_InboundDrops[(size_t)reason]; }
+ 			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
+ 			uint8_t * GetPayloadBuffer ();
+ 
+@@ -333,6 +360,13 @@ namespace garlic
+ 			// encryption
+ 			i2p::crypto::AEADChaCha20Poly1305Encryptor m_Encryptor;
+ 			i2p::crypto::AEADChaCha20Poly1305Decryptor m_Decryptor;
++			// INIM fork F-4
++			std::atomic<bool> m_InboundAllowlistEnabled{false};
++			mutable std::mutex m_AllowlistMutex;
++			std::set<i2p::data::Tag<32> > m_AllowedStaticKeys;
++			std::array<std::atomic<uint64_t>, (size_t)InboundDrop::Count> m_InboundDrops{};
++			uint64_t m_LastInboundDropReport = 0; // seconds; destination thread
++			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
+ 
+ 		public:
+ 
+diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
+index 246fb803..0526754d 100644
+--- a/libi2pd_client/ClientContext.cpp
++++ b/libi2pd_client/ClientContext.cpp
+@@ -512,6 +512,13 @@ namespace client
+ 			else if (authType == "2") // PSK
+ 				ReadI2CPOptionsGroup (section, I2CP_PARAM_LEASESET_CLIENT_PSK, options);
+ 		}
++		// INIM fork F-4: inbound allowlist (tunnels.conf server/client tunnels)
++		std::string allowlist = GetI2CPStringOption(section, INIM_PARAM_ALLOWLIST, "");
++		if (allowlist.length () > 0)
++		{
++			options.Insert (INIM_PARAM_ALLOWLIST, allowlist);
++			ReadI2CPOptionsGroup (section, std::string (INIM_PARAM_ALLOWLIST_KEY) + ".", options);
++		}
+ 		std::string explicitPeers = GetI2CPStringOption(section, I2CP_PARAM_EXPLICIT_PEERS, "");
+ 		if (explicitPeers.length () > 0) options.Insert (I2CP_PARAM_EXPLICIT_PEERS, explicitPeers);
+ 		std::string trustedRouters = GetI2CPStringOption(section, I2CP_PARAM_TRUSTED_ROUTERS, "");
+diff --git a/tests/.gitignore b/tests/.gitignore
+index e3454707..e0ce5a17 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -12,3 +12,4 @@
+ /test-elligator
+ /test-keyring-revocation
+ /test-keyring-preload
++/test-allowlist
+diff --git a/tests/Makefile b/tests/Makefile
+index 9c02057c..fbbec68b 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -8,7 +8,7 @@ LIBI2PD = ../libi2pd.a
+ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+-	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload
++	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -66,6 +66,9 @@ test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
+ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++test-allowlist: test-allowlist.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-allowlist.cpp b/tests/test-allowlist.cpp
+new file mode 100644
+index 00000000..edff8932
+--- /dev/null
++++ b/tests/test-allowlist.cpp
+@@ -0,0 +1,208 @@
++// INIM fork: inbound allowlist unit test (F-4).
++// Real ECIES-X25519 New Session messages are built by one in-process
++// destination and fed to another (no tunnels, no network):
++//  1) allowlist disabled: stock behaviour, New Sessions (also anonymous) accepted;
++//  2) allowlist enabled (from inim.allowlist / inim.allowlist.key.nnn):
++//     a) unknown static key        -> dropped before the payload, counted;
++//     b) anonymous (zero) key      -> dropped, counted;
++//     c) allowlisted key claimed by a sender without its private key
++//        -> payload AEAD fails, not accepted (match is a pre-filter only);
++//     d) allowlisted key           -> accepted, payload delivered;
++//     e) RemoveAllowedStaticKeys   -> the established session is revoked,
++//        the next New Session from that key is dropped;
++//     f) key added again           -> accepted again;
++//  3) ElGamal/AES new session to an allowlisting destination -> dropped;
++//  4) option parsing: invalid key ignored (fail closed), "false" disables.
++#include <cassert>
++#include <chrono>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <thread>
++#include "Crypto.h"
++#include "Destination.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "I2NPProtocol.h"
++#include "Identity.h"
++
++using i2p::garlic::GarlicDestination;
++typedef GarlicDestination::InboundDrop Drop;
++
++static i2p::data::PrivateKeys NewKeys ()
++{
++	return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// Destination that counts the cloves handed to it (= payload delivered).
++class TestDest: public i2p::client::ClientDestination
++{
++	public:
++		TestDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			ClientDestination (service, NewKeys (), false, params) {}
++		using GarlicDestination::HandleGarlicMessage;
++		int cloves = 0;
++	protected:
++		bool HandleCloveI2NPMessage (i2p::I2NPMessageType typeID, const uint8_t * payload, size_t len,
++			uint32_t msgID, i2p::garlic::ECIESX25519AEADRatchetSession * from) override
++		{
++			cloves++;
++			return true;
++		}
++};
++
++// Sender that claims someone else's static key: the New Session carries the
++// claimed public key, but its own DH uses a different private key.
++class ClaimingDest: public i2p::client::ClientDestination
++{
++	public:
++		ClaimingDest (boost::asio::io_context& service, const uint8_t * claimed):
++			ClientDestination (service, NewKeys (), false, nullptr) { memcpy (m_Claimed, claimed, 32); }
++		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override
++		{
++			return keyType == i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD ? m_Claimed :
++				ClientDestination::GetEncryptionPublicKey (keyType);
++		}
++	private:
++		uint8_t m_Claimed[32];
++};
++
++static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
++{
++	return d.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// New Session (or anonymous one-time New Session) from 'from' to 'to'.
++static std::shared_ptr<i2p::I2NPMessage> NewSession (GarlicDestination * from, const uint8_t * toStatic, bool anonymous = false)
++{
++	auto session = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (from, false);
++	session->SetRemoteStaticKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, toStatic);
++	auto msg = i2p::CreateDeliveryStatusMsg (4321);
++	auto garlic = anonymous ? session->WrapOneTimeMessage (msg) : session->WrapSingleMessage (msg);
++	assert (garlic);
++	return garlic;
++}
++
++static void Pause () // GarlicDestination accepts at most one new session per 200 ms
++{
++	std::this_thread::sleep_for (std::chrono::milliseconds (i2p::garlic::INCOMING_SESSIONS_MINIMAL_INTERVAL + 50));
++}
++
++int main ()
++{
++	boost::asio::io_context service;
++	TestDest alice (service, nullptr), carol (service, nullptr);
++	std::string aliceKey64 = i2p::data::ByteStreamToBase64 (StaticKey (alice), 32);
++
++	// 1) allowlist disabled -> stock behaviour
++	{
++		TestDest bob (service, nullptr);
++		assert (!bob.IsInboundAllowlistEnabled ());
++		bob.HandleGarlicMessage (NewSession (&carol, StaticKey (bob)));
++		assert (bob.cloves == 1);
++		assert (bob.GetECIESx25519Sessions ().size () == 1);
++		Pause ();
++		bob.HandleGarlicMessage (NewSession (&alice, StaticKey (bob), true)); // anonymous
++		assert (bob.cloves == 2); // stock i2pd delivers an anonymous New Session's payload
++		std::cout << "1) disabled: accepted (stock), anonymous delivered too" << std::endl;
++	}
++
++	// 2) allowlist enabled with alice's key
++	i2p::util::Mapping params;
++	params.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++	params.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + ".000", aliceKey64);
++	TestDest bob (service, &params);
++	assert (bob.IsInboundAllowlistEnabled ());
++	assert (bob.GetNumAllowedStaticKeys () == 1);
++	assert (bob.IsAllowedStaticKey (StaticKey (alice)));
++
++	// a) unknown key
++	bob.HandleGarlicMessage (NewSession (&carol, StaticKey (bob)));
++	assert (bob.cloves == 0 && bob.GetECIESx25519Sessions ().empty ());
++	assert (bob.GetNumInboundDrops (Drop::NotAllowlisted) == 1);
++	std::cout << "2a) unknown key: dropped" << std::endl;
++
++	// b) anonymous New Session
++	bob.HandleGarlicMessage (NewSession (&alice, StaticKey (bob), true));
++	assert (bob.cloves == 0 && bob.GetECIESx25519Sessions ().empty ());
++	assert (bob.GetNumInboundDrops (Drop::Anonymous) == 1);
++	std::cout << "2b) anonymous: dropped" << std::endl;
++
++	// c) alice's key claimed without alice's private key
++	{
++		ClaimingDest mallory (service, StaticKey (alice));
++		bob.HandleGarlicMessage (NewSession (&mallory, StaticKey (bob)));
++	}
++	assert (bob.cloves == 0 && bob.GetECIESx25519Sessions ().empty ());
++	assert (bob.GetNumInboundDrops (Drop::AuthFailed) == 1);
++	assert (bob.GetNumInboundDrops (Drop::NotAllowlisted) == 1);
++	std::cout << "2c) claimed key: AEAD failed, not accepted" << std::endl;
++
++	// d) alice
++	bob.HandleGarlicMessage (NewSession (&alice, StaticKey (bob)));
++	assert (bob.cloves == 1);
++	assert (bob.GetECIESx25519Sessions ().size () == 1);
++	assert (bob.GetECIESx25519Sessions ().count (i2p::data::Tag<32> (StaticKey (alice))) == 1);
++	std::cout << "2d) allowlisted: accepted, payload delivered" << std::endl;
++
++	// e) revoke: session closed, next New Session dropped
++	auto session = bob.GetECIESx25519Sessions ().begin ()->second;
++	assert (bob.RemoveAllowedStaticKeys ({i2p::data::Tag<32> (StaticKey (alice))}) == 1);
++	assert (bob.GetNumAllowedStaticKeys () == 0);
++	assert (bob.GetECIESx25519Sessions ().empty ());
++	assert (session->IsTerminated ());
++	Pause ();
++	bob.HandleGarlicMessage (NewSession (&alice, StaticKey (bob)));
++	assert (bob.cloves == 1 && bob.GetECIESx25519Sessions ().empty ());
++	assert (bob.GetNumInboundDrops (Drop::NotAllowlisted) == 2);
++	std::cout << "2e) removed: session revoked, new session dropped" << std::endl;
++
++	// f) added again
++	bob.AddAllowedStaticKeys ({i2p::data::Tag<32> (StaticKey (alice))});
++	Pause ();
++	bob.HandleGarlicMessage (NewSession (&alice, StaticKey (bob)));
++	assert (bob.cloves == 2 && bob.GetECIESx25519Sessions ().size () == 1);
++	std::cout << "2f) re-added: accepted" << std::endl;
++
++	// 3) ElGamal/AES new session to an allowlisting destination
++	{
++		i2p::util::Mapping egParams;
++		egParams.Insert (i2p::client::I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "0,4");
++		egParams.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++		TestDest dave (service, &egParams);
++		assert (dave.SupportsEncryptionType (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL));
++		uint8_t block[222]; // ElGamal block: session key, pre-IV, padding
++		RAND_bytes (block, sizeof (block));
++		auto msg = i2p::NewI2NPMessage ();
++		uint8_t * p = msg->GetPayload ();
++		const size_t len = 514 + 32; // ElGamal block + one AES-encrypted 32-byte block
++		htobe32buf (p, len);
++		i2p::crypto::ElGamalEncrypt (dave.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL), block, p + 4);
++		RAND_bytes (p + 4 + 514, 32);
++		msg->len += 4 + len;
++		msg->FillI2NPMessageHeader (i2p::eI2NPGarlic);
++		dave.HandleGarlicMessage (msg);
++		assert (dave.GetNumInboundDrops (Drop::ElGamal) == 1);
++		assert (dave.cloves == 0);
++		std::cout << "3) ElGamal new session: dropped" << std::endl;
++	}
++
++	// 4) option parsing
++	{
++		i2p::util::Mapping p1;
++		p1.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++		p1.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + ".000", "!!not-base64!!");
++		p1.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + ".001", i2p::data::ByteStreamToBase64 (StaticKey (alice), 16));
++		TestDest d1 (service, &p1);
++		assert (d1.IsInboundAllowlistEnabled () && d1.GetNumAllowedStaticKeys () == 0);
++		i2p::util::Mapping p2;
++		p2.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "false");
++		p2.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + ".000", aliceKey64);
++		TestDest d2 (service, &p2);
++		assert (!d2.IsInboundAllowlistEnabled ());
++		std::cout << "4) options: invalid keys ignored, false disables" << std::endl;
++	}
++
++	std::cout << "test-allowlist: all checks passed" << std::endl;
++	return 0;
++}

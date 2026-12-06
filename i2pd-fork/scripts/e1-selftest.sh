@@ -428,6 +428,24 @@ printf '17:06:18@7/debug - Destination: Publishing LeaseSet confirmed for xyz\n'
 [ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=1 other=0" ]; t "T99 lookup 6s after srv publish (post-publish verification) -> srv's" 0 $?
 printf '17:04:44@7/debug - Destination: Published LeaseSet verified for xyz\n17:05:44@7/debug - Destination: Published LeaseSet verified for xyz\n' > "$FS"
 [ "$(dblookup_attributed "$FA" "$FB" "$FS" "$HB32" 17:06:23 17:06:26)" = "total=1 srv_verify=0 other=1" ]; t "T100 lookup 40s after srv's LATEST verification (older one 100s back) -> client's" 0 $?
+echo "[selftest] === F-4 stand helpers (f4_drop_report, f4_hook_check, f4_noise_count) ==="
+FS="$TMP/f4srv.log"
+printf '%s\n' \
+ '10:00:01@1/info - Destination: F-4 inbound allowlist enabled, 1 key(s)' \
+ '10:00:05@1/warn - Garlic: F-4 inbound allowlist dropped 1 new session(s) since last report; totals not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0' \
+ '10:01:06@1/warn - Garlic: F-4 inbound allowlist dropped 4 new session(s) since last report; totals not_allowlisted=5 anonymous=0 elgamal=0 auth_failed=0' > "$FS"
+[ "$(f4_drop_report "$FS" 10:00:00)" = "lines=2 not_allowlisted=5 anonymous=0 elgamal=0 auth_failed=0" ]; t "T101 f4_drop_report: totals at the last line in the window" 0 $?
+[ "$(f4_drop_report "$FS" 10:00:30)" = "lines=1 not_allowlisted=5 anonymous=0 elgamal=0 auth_failed=0" ]; t "T102 f4_drop_report: lines before t_from excluded" 0 $?
+[ "$(f4_drop_report "$FS" 10:02:00)" = "lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0" ]; t "T103 f4_drop_report: nothing after t_from -> zeros" 0 $?
+printf '%s\n' '10:00:20@1/info - INIM test hook: allowlist remove of 1 key(s) for AbCdEfGh, allowed=1->0, ecies_sessions=1->0' > "$FS"
+f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T104 f4_hook_check: key removed and live session revoked -> OK" 0 $?
+printf '%s\n' '10:00:20@1/info - INIM test hook: allowlist remove of 1 key(s) for AbCdEfGh, allowed=1->0, ecies_sessions=0->0' > "$FS"
+f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T105 MUTATION f4_hook_check: no live session (0->0) -> FAIL" 1 $?
+printf '%s\n' '10:00:20@1/info - INIM test hook: allowlist remove of 1 key(s) for ZZZZZZZZ, allowed=1->0, ecies_sessions=1->0' > "$FS"
+f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T106 MUTATION f4_hook_check: other key removed -> FAIL" 1 $?
+: > "$FS"; f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T107 MUTATION f4_hook_check: no hook line -> FAIL" 1 $?
+printf '%s\n' "10:00:05@1/error - Garlic: Can't handle ECIES-X25519-AEAD-Ratchet message" '09:59:00@1/warn - Garlic: Payload section AEAD verification failed' > "$FS"
+[ "$(f4_noise_count "$FS" 10:00:00)" = "1" ]; t "T108 f4_noise_count: counts per-packet failure lines in the window only" 0 $?
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0

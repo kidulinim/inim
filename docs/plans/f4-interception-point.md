@@ -1,76 +1,85 @@
-# F-4 design note — interception point and static-key lifecycle
+# F-4 design — inbound allowlist by ECIES-X25519 static key
 
-Written before the F-4 patch. Based on the actual code of
-i2pd 2.61.0 (`libi2pd/ECIESX25519AEADRatchetSession.cpp`, `Garlic.cpp`).
+**Status: implemented** — `i2pd-fork/patches/0004` (F-4) and `0005` (test-only control).
+Criteria: [`f4-test-matrix.md`](f4-test-matrix.md). Spec: v0.11 Appendix A F-4, §7.6,
+§7.9 B.3, §0.6 "F-4".
+
+## What it does
+
+A local destination with the allowlist enabled accepts a new inbound ratchet
+session only from senders whose ECIES-X25519 static public key is allowlisted.
+The router learns the sender only from that key; the key set comes from the
+contact's ContactCard (`ecies_static_pub[]`, §6.5).
 
 ## Interception point
 
-New Session (NS) handling: `ECIESX25519AEADRatchetSession::HandleNextMessage`
-— the section that decrypts the NS "flags/static" block (line ~335-375):
+`ECIESX25519AEADRatchetSession::HandleNewIncomingSession` (i2pd 2.61.0):
 
-1. The 48-byte flags/static section is AEAD-decrypted into `fs[32]` — this is
-   **only the sender's static X25519 public key** ("apk"); an anonymous New
-   Session carries an all-zero key here (there is no
-   "ephemeral-or-static" — `fs` is always the static key slot).
-2. `isStatic = !Tag<32>(fs).IsZero()` distinguishes anonymous NS (zero key)
-   from keyed NS.
-3. If static: `SetRemoteStaticKey (cryptoType, fs)` **immediately before** the
-   session computes the shared secret `Decrypt (fs, sharedSecret, ...)` and
-   before any payload/clove is decrypted or handed to the application.
+1. Elligator-decode the ephemeral key, DH with the destination's key, decrypt
+   the 48-byte flags/static section → `fs[32]` = the sender's static key
+   (all-zero for an anonymous New Session).
+2. **F-4 gate here** — the static key is known and no payload byte has been
+   decrypted:
+   - zero key → drop (`anonymous`);
+   - key not allowlisted → drop (`not_allowlisted`);
+   - allowlisted → continue.
+3. Static DH (`ss`), payload AEAD. If it fails for an allowlisted key, the key
+   was claimed but not proven → drop (`auth_failed`). Only after the payload
+   AEAD succeeds is the session registered (`AddECIESx25519Session`) and the
+   payload handed on (`HandlePayload`). A match is a pre-filter; acceptance
+   requires proof of the private key.
 
-**F-4 gate placement:** exactly between steps 2 and 3, right after the sender's
-static key is known and **before** `SetRemoteStaticKey` + payload processing:
+`GarlicDestination::HandleGarlicMessage`: an **ElGamal/AES** new session carries
+no static key, so with the allowlist enabled it is dropped after the ElGamal
+block is recognised (`elgamal`). INIM destinations use ECIES only; this closes
+the path for misconfigured ones.
 
-IMPORTANT: a static-key allowlist match is a
-**pre-filter, not authentication**. The sender proves it holds the static key
-only when the payload AEAD succeeds — "accepted" is valid only after successful
-payload decryption. "Dropped" gives the sender **no response and no oracle**.
-Drop counters are rate-limited, with no per-packet log line. A contact's card
-holds a **set** of static keys; revocation removes the whole set; key rotation
-by a peer is a new card version.
+Not gated, by design:
 
-```cpp
-bool isStatic = !i2p::data::Tag<32> (fs).IsZero ();
-// [F-4] allowlist check here:
-//   - anonymous (zero) static key  -> drop (default policy from spec 6.7/v0.10)
-//   - static key not in allowlist  -> drop + rate-limited counter
-//   - allowlisted                  -> continue
-if (isStatic) { SetRemoteStaticKey (...); ... }
-```
+- Existing-session messages (session tags): tags exist only for sessions that
+  passed the gate or that this destination initiated itself.
+- New Session Replies to sessions this destination initiated.
+- One-time tags for LeaseSet lookup replies (`SubmitECIESx25519Key`) — lookups
+  keep working with the allowlist enabled (stand criterion C2).
 
-Justification: at this point nothing has been delivered to the application yet
-(payload decrypts only after the KDF step below), so rejecting here means the
-cloves of a non-allowlisted sender are never decrypted — rule "drop before
-parsing" from the spec §6.3 is satisfied at the router level.
+## Drops
 
-## Lifecycle of the sender's ECIES-X25519 static key
+- Nothing is sent back; a drop gives no oracle.
+- Counted per reason (`not_allowlisted`, `anonymous`, `elgamal`, `auth_failed`).
+  At most one log line per 60 s (the first drop after a quiet minute at once),
+  with the totals; no per-packet line, no key material. The upstream per-packet
+  error line `Can't handle ECIES-X25519-AEAD-Ratchet message` is suppressed for
+  policy drops.
+- Drops do not advance the upstream new-session rate limiter (200 ms), so a
+  flood of refused New Sessions cannot delay an allowlisted one.
+- Failures before the gate (Elligator, ephemeral DH, flags/static AEAD) keep
+  their upstream per-packet log lines; they are not allowlist decisions.
 
-| Stage | Where | Notes |
-|---|---|---|
-| Learned | `SetRemoteStaticKey` (`ECIESX25519AEADRatchetSession:175`) during NS | `m_RemoteStaticKey[32]` + `m_RemoteStaticKeyType` |
-| Stored in session | per-session `m_RemoteStaticKey` | one session = one remote static |
-| Stored across sessions | **not stored by i2pd by default** | the router doesn't remember keys between sessions — the allowlist must provide the memory layer (F-4) |
-| (Future) consumed by app layer | F-11 lookup replies / ContactCard exchange | spec §6.5 as amended: ContactCard carries the peer's ECIES static keys |
+## Configuration and API
 
-Consequence: the allowlist (F-4) needs its own map `static key -> contact`
-because the router state is per-session only. That map is owned by the core
-through the F-8 control channel (per v0.10) — or, before F-8 exists, by a
-test-only injector for the E-1 run.
+| Item | Meaning |
+|---|---|
+| `inim.allowlist = true` | enable (default false = upstream behaviour); I2CP session option or tunnels.conf |
+| `inim.allowlist.key.nnn = <base64>` | initial static public keys; a value that is not 32 non-zero bytes is ignored (that sender stays refused) |
+| `AddAllowedStaticKeys (keys)` | add at runtime |
+| `RemoveAllowedStaticKeys (keys)` | remove a contact's key set and revoke the sessions and tag sets keyed by it (`RevokeECIESx25519Session`); destination thread only; returns sessions revoked |
+| `GetNumInboundDrops (reason)` | counters (for F-5 events later) |
 
-## Revocation semantics (must invalidate live state)
+Runtime management by the core goes over the control channel (F-8). Until then
+the stand uses the test-only trigger file `inim.test.allowlistctl` (patch 0005):
+`add|remove <key b64>...`, one log line with allowed keys and ECIES sessions
+before/after.
 
-Requirement: revocation must invalidate **active sessions and tag
-sets**, not just block new sessions. Target behavior for the patch:
+## Thread model
 
-1. Remove the static key from the allowlist (new sessions blocked).
-2. For every live `ECIESX25519AEADRatchetSession` whose `m_RemoteStaticKey`
-   matches: terminate it (close the session) — see `Garlic.cpp` session map
-   `m_ECIESx25519Sessions`.
-3. Drop **tag sets** derived from that session (they are the message-level
-   capability of the revoked peer) — without this a revoked peer could keep
-   sending over tags minted before the revocation.
+The allowlist set is guarded by its own mutex (lookups from the destination
+thread, changes from any thread). Session and tag maps belong to the destination
+thread, so `RemoveAllowedStaticKeys` must run there (ADR-008), like
+`RemoveKeyRingKey` (F-1).
 
-This is why F-4's patch touches both `Transports`/`Garlic` (session map) and
-the tag-set registry; a simple bool check at NS creation time is **not**
-sufficient — the doc item stands and the patch will carry the full behavior
-plus the test matrix in `docs/plans/f4-test-matrix.md`.
+## Relation to F-1
+
+F-1 revokes sessions keyed by the static keys linked to a key-ring entry (my
+access to a contact's Destination). F-4 revokes sessions keyed by allowlisted
+keys (a contact's access to mine). Both use `RevokeECIESx25519Session`; a
+contact's revocation (§7.9 B.3) does both.

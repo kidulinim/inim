@@ -620,3 +620,93 @@ seeded_ls_key_used() {
   [ -s "$1" ] && [ -s "$2" ] && cmp -s "$1" "$2"
 }
 
+
+# ---------------------------------------------------------------------------
+# F-4 stand cases (docs/plans/f4-test-matrix.md)
+# ---------------------------------------------------------------------------
+# f4_drop_report <srv.log> <t_from HH:MM:SS> [window_s=3600]:
+#   F-4 drop-counter lines ("Garlic: F-4 inbound allowlist dropped ...") at or
+#   after t_from (forward distance mod 24 h <= window). Prints
+#   'lines=<n> not_allowlisted=<max total> anonymous=<max> elgamal=<max> auth_failed=<max>'
+#   (totals are cumulative, so the max is the value at the last line). rc 0.
+f4_drop_report() {
+  python3 - "$1" "$2" "${3:-3600}" << 'PYEOF'
+import re, sys
+path, t0, win = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def sec(t):
+    h, m, s = (int(x) for x in t.split(':')); return h * 3600 + m * 60 + s
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+pat = re.compile(r'F-4 inbound allowlist dropped \d+ new session\(s\) since last report; totals '
+                 r'not_allowlisted=(\d+) anonymous=(\d+) elgamal=(\d+) auth_failed=(\d+)')
+n = 0; mx = [0, 0, 0, 0]
+try:
+    lines = open(path, errors='replace').read().splitlines()
+except OSError:
+    lines = []
+for l in lines:
+    l = ansi.sub('', l)
+    m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+    if not m or (sec(m.group(1)) - sec(t0)) % 86400 > win:
+        continue
+    d = pat.search(l)
+    if d:
+        n += 1
+        mx = [max(a, int(b)) for a, b in zip(mx, d.groups())]
+print(f"lines={n} not_allowlisted={mx[0]} anonymous={mx[1]} elgamal={mx[2]} auth_failed={mx[3]}")
+PYEOF
+}
+
+# f4_hook_check <srv.log> <first8 of the removed key>:
+#   the test hook's line 'INIM test hook: allowlist remove of K key(s) for
+#   <first8>, allowed=A->B, ecies_sessions=N->M'. rc 0 only if exactly one
+#   such line exists, B < A, N >= 1 and M < N (a live session was revoked).
+f4_hook_check() {
+  python3 - "$1" "$2" << 'PYEOF'
+import re, sys
+path, first8 = sys.argv[1], sys.argv[2]
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+pat = re.compile(r'INIM test hook: allowlist remove of (\d+) key\(s\) for (\S+), '
+                 r'allowed=(\d+)->(\d+), ecies_sessions=(\d+)->(\d+)')
+try:
+    hits = [pat.search(ansi.sub('', l)) for l in open(path, errors='replace')]
+except OSError:
+    hits = []
+hits = [h for h in hits if h]
+if len(hits) != 1:
+    print(f"f4_hook_check: FAIL -- {len(hits)} hook line(s), expected exactly 1"); sys.exit(1)
+k, f8, a, b, n, m = hits[0].groups()
+a, b, n, m = int(a), int(b), int(n), int(m)
+print(f"f4_hook_check: keys={k} for={f8} allowed={a}->{b} ecies_sessions={n}->{m}")
+if f8 != first8:
+    print(f"f4_hook_check: FAIL -- hook removed key {f8}, expected {first8}"); sys.exit(1)
+if not (b < a and n >= 1 and m < n):
+    print("f4_hook_check: FAIL -- no allowlist entry removed or no live session revoked"); sys.exit(1)
+print("f4_hook_check: OK")
+PYEOF
+}
+
+# f4_noise_count <srv.log> <t_from> [window_s=3600]: per-packet failure lines
+#   of the New Session path ("Can't handle ECIES-X25519-AEAD-Ratchet message",
+#   "Payload section AEAD verification failed") in the window. F-4 drops must
+#   not produce them. Prints the count.
+f4_noise_count() {
+  python3 - "$1" "$2" "${3:-3600}" << 'PYEOF'
+import re, sys
+path, t0, win = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def sec(t):
+    h, m, s = (int(x) for x in t.split(':')); return h * 3600 + m * 60 + s
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+n = 0
+try:
+    lines = open(path, errors='replace').read().splitlines()
+except OSError:
+    lines = []
+for l in lines:
+    l = ansi.sub('', l)
+    m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+    if m and (sec(m.group(1)) - sec(t0)) % 86400 <= win and \
+       ("Can't handle ECIES-X25519-AEAD-Ratchet message" in l or "Payload section AEAD verification failed" in l):
+        n += 1
+print(n)
+PYEOF
+}

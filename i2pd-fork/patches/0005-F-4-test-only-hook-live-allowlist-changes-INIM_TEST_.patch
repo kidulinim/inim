@@ -1,0 +1,142 @@
+From 7f1f8cb86220009875bcf9076eb23570b4e58e45 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 18:06:32 +0700
+Subject: [PATCH 5/5] F-4 test-only hook: live allowlist changes
+ (INIM_TEST_HOOKS builds only)
+
+inim.test.allowlistctl=<path>: for a destination with the inbound allowlist
+enabled, a 1 s trigger-file watcher on the destination's own io_service
+reads 'add|remove <key b64> [...]' (static public keys), applies it with
+AddAllowedStaticKeys / RemoveAllowedStaticKeys, unlinks the file and logs
+one line: op, key count, first 8 chars of the first key, allowed keys and
+ECIES-X25519 sessions before/after. Used by the F-4 stand cases until the
+F-8 control channel exists. Absent from regular builds.
+---
+ libi2pd/Config.cpp             |  1 +
+ libi2pd/Destination.cpp        |  2 ++
+ libi2pd/TestKeyRingPreload.cpp | 66 ++++++++++++++++++++++++++++++++++
+ libi2pd/TestKeyRingPreload.h   |  9 +++++
+ 4 files changed, 78 insertions(+)
+
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index 77df5db2..e5aa30a0 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -230,6 +230,7 @@ namespace config {
+ 		inimtest.add_options()
+ 			("inim.test.keyring", value<std::string>()->default_value(""),     "TEST ONLY: path to a key-ring preload file applied at destination start (E-1)")
+ 			("inim.test.keyremove", value<std::string>()->default_value(""),  "TEST ONLY: trigger-file path polled by the test-only key-removal watcher (E-1 cases 4/5)")
++			("inim.test.allowlistctl", value<std::string>()->default_value(""), "TEST ONLY: trigger-file path for live F-4 allowlist add/remove (F-4 stand cases)")
+ 		;
+ #endif
+ 
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index b0d2bcef..5072f7ae 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -1142,6 +1142,8 @@ namespace client
+ 		// INIM test-only (INIM_TEST_HOOKS builds only): load a key-ring preload
+ 		// if `inim.test.keyring=<path>` is set (inside the destination's thread).
+ 		MaybeLoadTestKeyRing (GetSharedFromThis ());
++		// F-4 stand cases: live allowlist changes (allowlist-enabled destinations only)
++		MaybeStartTestAllowlistCtl (GetSharedFromThis ());
+ #endif
+ 		m_StreamingDestination = std::make_shared<i2p::stream::StreamingDestination> (GetSharedFromThis ()); // TODO:
+ 		m_StreamingDestination->Start ();
+diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
+index 0743353a..ffa518c0 100644
+--- a/libi2pd/TestKeyRingPreload.cpp
++++ b/libi2pd/TestKeyRingPreload.cpp
+@@ -198,6 +198,72 @@ namespace client
+ 		// exists at start.
+ 		boost::asio::post (dest->GetService (), [poll] () { (*poll) (); });
+ 	}
++
++	// ---- trigger-file watcher for live F-4 allowlist changes ----
++	void MaybeStartTestAllowlistCtl (std::shared_ptr<LeaseSetDestination> dest)
++	{
++		std::string path;
++		i2p::config::GetOption ("inim.test.allowlistctl", path);
++		if (path.empty () || !dest->IsInboundAllowlistEnabled ()) return;
++		struct Watcher
++		{
++			std::shared_ptr<LeaseSetDestination> dest;
++			std::shared_ptr<boost::asio::deadline_timer> timer;
++			std::string path;
++		};
++		auto w = std::make_shared<Watcher> ();
++		w->dest = dest;
++		w->timer = std::make_shared<boost::asio::deadline_timer> (dest->GetService ());
++		w->path = path;
++		LogPrint (eLogInfo, "TestAllowlistCtl: watching ", path, " (poll every 1s)");
++		// Same lifetime scheme as the key-removal watcher: the closure holds a
++		// weak_ptr to itself, the pending timer handler holds the strong one.
++		auto poll = std::make_shared<std::function<void ()> > ();
++		std::weak_ptr<std::function<void ()> > wpoll = poll;
++		*poll = [w, wpoll] ()
++			{
++				std::ifstream f (w->path, std::ios::binary);
++				if (f)
++				{
++					std::string op, k64;
++					std::vector<i2p::data::Tag<32> > keys;
++					bool ok = (f >> op) && (op == "add" || op == "remove");
++					std::string first;
++					while (ok && (f >> k64))
++					{
++						i2p::data::Tag<32> k;
++						if (k.FromBase64 (k64) != 32 || k.IsZero ()) { ok = false; break; }
++						if (first.empty ()) first = k64.substr (0, 8);
++						keys.push_back (k);
++					}
++					f.close ();
++					std::remove (w->path.c_str ()); // one file = one trigger
++					if (ok && !keys.empty ())
++					{
++						size_t allowedBefore = w->dest->GetNumAllowedStaticKeys ();
++						size_t sessBefore = w->dest->GetECIESx25519Sessions ().size ();
++						if (op == "add")
++							w->dest->AddAllowedStaticKeys (keys);
++						else
++							w->dest->RemoveAllowedStaticKeys (keys);
++						LogPrint (eLogInfo, "INIM test hook: allowlist ", op, " of ", keys.size (),
++							" key(s) for ", first, ", allowed=", allowedBefore, "->",
++							w->dest->GetNumAllowedStaticKeys (), ", ecies_sessions=", sessBefore,
++							"->", w->dest->GetECIESx25519Sessions ().size ());
++					}
++					else
++						LogPrint (eLogWarning, "INIM test hook: allowlist trigger file is not",
++							" 'add|remove <32-byte key b64>...' -- ignored, file removed");
++				}
++				auto self = wpoll.lock ();
++				if (!self) return;
++				w->timer->expires_from_now (boost::posix_time::seconds (1));
++				w->timer->async_wait ([self] (const boost::system::error_code& ec)
++					{ if (!ec) (*self) (); });
++			};
++		// first poll on the destination's own thread as well
++		boost::asio::post (dest->GetService (), [poll] () { (*poll) (); });
++	}
+ #endif
+ 
+ }
+diff --git a/libi2pd/TestKeyRingPreload.h b/libi2pd/TestKeyRingPreload.h
+index 93a38d9c..1959f0a7 100644
+--- a/libi2pd/TestKeyRingPreload.h
++++ b/libi2pd/TestKeyRingPreload.h
+@@ -67,6 +67,15 @@ namespace client
+ 	// MaybeLoadTestKeyRing is; the symbol is nm-asserted absent in regular
+ 	// builds by ci-evidence.sh V6 (design condition 6).
+ 	void MaybeStartTestKeyRingRemove (std::shared_ptr<LeaseSetDestination> dest);
++
++	// Live F-4 allowlist changes for the F-4 stand cases. Only for a destination
++	// with the inbound allowlist enabled, when `inim.test.allowlistctl=<path>` is
++	// set: a 1 s watcher on the destination's own io_service reads the file
++	// (`add|remove <key b64> [<key b64> ...]`, static public keys), applies it with
++	// AddAllowedStaticKeys / RemoveAllowedStaticKeys (the latter revokes sessions
++	// and tag sets), unlinks the file and logs ONE line: op, key count, first 8
++	// chars of the first key, allowed keys and ECIES-X25519 sessions before/after.
++	void MaybeStartTestAllowlistCtl (std::shared_ptr<LeaseSetDestination> dest);
+ #endif
+ 
+ }

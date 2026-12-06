@@ -22,7 +22,8 @@ HELPER="$E1MAT/e1-keyhelper"
 # watcher in case7, a stale srv-ls.4.dat would key srv unexpectedly).
 rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/srv-ls.4.dat" "$E1MAT/srv-ls.4.b32" "$E1MAT/srv-ls.pub_b64" \
-      "$E1MAT/p4.json"
+      "$E1MAT/p4.json" "$E1MAT/allowlistctl.enable" "$E1MAT/allowlistctl.trigger" \
+      "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -61,6 +62,36 @@ SRV_DEST_B64=$(b32_to_i2p_b64 "$SRV_DEST_B32") || {
   echo "[e1-run] FAIL: empty srv Destination ident base64" >&2; exit 1; }
 echo "[e1-run] srv dest_ident=$SRV_DEST_B64"
 
+# F-4 stand cases (docs/plans/f4-test-matrix.md): the probe's LeaseSet X25519
+# key is generated here, before the stand, so its public half (= the probe's
+# ECIES static key) can go into srv's allowlist. f4deny allowlists a different
+# random key. The private half goes to the probe via the environment only.
+F4_ALLOW_KEY=""; CLI_LS_PUB_B64=""; CLI_LS_PRIV_HEX=""; CLI_LS_PRIV_B64=""
+case "$CASE" in
+  f4allow|f4deny|f4revoke)
+    CLI_LS_PUB_B64=$("$HELPER" gen-lskey "$E1MAT/cli-ls.dat" | sed -n 's/^pub_b64=//p')
+    CLI_LS_PRIV_HEX=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    CLI_LS_PRIV_B64=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/cli-ls.dat"
+    if [ "$CASE" = "f4deny" ]; then
+      F4_ALLOW_KEY=$("$HELPER" gen-lskey "$E1MAT/other-ls.dat" | sed -n 's/^pub_b64=//p')
+      rm -f "$E1MAT/other-ls.dat"
+    else
+      F4_ALLOW_KEY="$CLI_LS_PUB_B64"
+    fi
+    if [ -z "$CLI_LS_PUB_B64" ] || [ "${#CLI_LS_PRIV_HEX}" != 64 ] || [ -z "$F4_ALLOW_KEY" ]; then
+      echo "[e1-run] FAIL: cannot generate the F-4 probe LeaseSet key" >&2; exit 1
+    fi
+    echo "[e1-run] F-4: probe static key=$CLI_LS_PUB_B64 srv allowlist key=$F4_ALLOW_KEY"
+    TRIGGER_JSON=""
+    if [ "$CASE" = "f4revoke" ]; then
+      touch "$E1MAT/allowlistctl.enable"
+      TRIGGER_JSON=", \"trigger_path\": \"$E1MAT/allowlistctl.trigger\", \"trigger_body\": \"remove $CLI_LS_PUB_B64\""
+    fi
+    printf '{ "probe_static_b64": "%s", "srv_log_path": "%s"%s }\n' \
+      "$CLI_LS_PUB_B64" "$WDIR/srv.stdout" "$TRIGGER_JSON" > "$E1MAT/pf4.json";;
+esac
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -80,6 +111,9 @@ $(if [ "$CASE" = "case7" ]; then
   echo "# case7: deliberately NO i2cp.leaseSetAuthType / i2cp.leaseSetClient.dh"
 else
   printf 'i2cp.leaseSetAuthType = 1\ni2cp.leaseSetClient.dh.000 = 0:%s\n' "$SRV_AUTH_PUB"
+fi)
+$(if [ -n "$F4_ALLOW_KEY" ]; then
+  printf 'inim.allowlist = true\ninim.allowlist.key.000 = %s\n' "$F4_ALLOW_KEY"
 fi)
 TUN
 cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
@@ -228,8 +262,9 @@ PROBE_LAST=60
 case "$CASE" in
   case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
   case6) PROBE_LAST="$WDIR/cli.stdout";;
+  f4allow|f4deny|f4revoke) PROBE_LAST="$E1MAT/pf4.json";;
 esac
-python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
+E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -597,6 +632,83 @@ echo "[e1-run] stop stand"
 bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
 
 echo "[e1-run] collect logs (run-isolated, this run only)"
+# F-4 stand cases: srv-side criteria (docs/plans/f4-test-matrix.md).
+case "$CASE" in
+  f4allow|f4deny|f4revoke)
+    { echo ""; echo "---- F-4 srv-side criteria (f4-test-matrix.md) ----"; } >> "$LOGDIR/$CASE.txt"
+    CSRV="$WDIR/srv.stdout"
+    f4_fail() { echo "  FAIL($CASE): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    f4_ok()   { echo "  OK($CASE): $1" >> "$LOGDIR/$CASE.txt"; }
+    mark() { grep -aoE "^$1=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2; }
+    SYN_TS=$(mark syn_send_time_local); SEND1_TS=$(mark send1_time_local)
+    REM_TS=$(mark removal_time_local); SEND3_TS=$(mark send3_time_local)
+    echo "  syn=$SYN_TS send1=$SEND1_TS removal=$REM_TS send3=$SEND3_TS" >> "$LOGDIR/$CASE.txt"
+    if [ -z "$SYN_TS" ] || [ -z "$SEND1_TS" ]; then
+      f4_fail "probe markers missing -- criteria not evaluated"
+    else
+      # positive marker: F-4 is active on srv with exactly the one configured key
+      if grep -aq "Destination: F-4 inbound allowlist enabled, 1 key(s)" "$CSRV"; then
+        f4_ok "srv allowlist enabled with 1 key"
+      else
+        f4_fail "srv.log has no 'F-4 inbound allowlist enabled, 1 key(s)'"
+      fi
+      n=$(rx_in_window "$CSRV" "$SEND1_TS" 15)
+      echo "  rx_in_window[send1..+15s]=$n" >> "$LOGDIR/$CASE.txt"
+      case "$CASE" in
+        f4allow)
+          [ "$n" -ge 1 ] && f4_ok "srv received send1" || f4_fail "no srv receipt of send1 in [send1..+15s]"
+          r=$(f4_drop_report "$CSRV" "$SYN_TS"); echo "  drop_report[syn..]: $r" >> "$LOGDIR/$CASE.txt"
+          case "$r" in lines=0\ *) f4_ok "no F-4 drop for the allowlisted sender";;
+                       *) f4_fail "F-4 drop line present although the sender is allowlisted";; esac
+          ;;
+        f4deny)
+          r=$(f4_drop_report "$CSRV" "$SYN_TS"); echo "  drop_report[syn..]: $r" >> "$LOGDIR/$CASE.txt"
+          na=$(echo "$r" | sed -n 's/.*not_allowlisted=\([0-9]*\).*/\1/p')
+          ln=$(echo "$r" | sed -n 's/^lines=\([0-9]*\).*/\1/p')
+          if [ "${na:-0}" -ge 1 ]; then
+            f4_ok "F-4 dropped the probe's New Session(s): not_allowlisted=$na"
+            [ "$n" -eq 0 ] && f4_ok "no srv receipt of send1 (drop shown by the counter line)" \
+                           || f4_fail "srv received send1 from a non-allowlisted sender"
+          else
+            f4_fail "no F-4 drop line with not_allowlisted>=1 after the SYN -- drop not shown, absence of receipt not evaluated"
+          fi
+          [ "${ln:-0}" -le 3 ] && f4_ok "drop counter lines=$ln (rate-limited)" || f4_fail "drop counter lines=$ln -- not rate-limited"
+          noise=$(f4_noise_count "$CSRV" "$SYN_TS")
+          echo "  per-packet NS failure lines[syn..]=$noise (expect 0)" >> "$LOGDIR/$CASE.txt"
+          [ "$noise" -eq 0 ] && f4_ok "no per-packet failure lines for the dropped sessions" \
+                             || f4_fail "per-packet failure lines present ($noise)"
+          ;;
+        f4revoke)
+          [ "$n" -ge 1 ] && f4_ok "srv received send1 before the removal" || f4_fail "no srv receipt of send1 in [send1..+15s]"
+          if f4_hook_check "$CSRV" "${CLI_LS_PUB_B64:0:8}" >> "$LOGDIR/$CASE.txt"; then
+            f4_ok "hook: key removed and the live session revoked"
+          else
+            f4_fail "hook line missing or no live session revoked"
+          fi
+          if [ -n "$REM_TS" ]; then
+            n2=$(rx_in_window "$CSRV" "$REM_TS" 30)
+            echo "  rx_in_window[removal..+30s]=$n2 (expect 0)" >> "$LOGDIR/$CASE.txt"
+            [ "$n2" -eq 0 ] && f4_ok "no srv receipt in [removal..+30s]" || f4_fail "srv received a message after the removal"
+            r=$(f4_drop_report "$CSRV" "$REM_TS"); echo "  drop_report[removal..]: $r" >> "$LOGDIR/$CASE.txt"
+            na=$(echo "$r" | sed -n 's/.*not_allowlisted=\([0-9]*\).*/\1/p')
+            [ "${na:-0}" -ge 1 ] && f4_ok "new session from the removed key dropped: not_allowlisted=$na" \
+                                 || f4_fail "no F-4 drop after the removal -- session B's New Session not shown dropped"
+          else
+            f4_fail "removal_time_local missing"
+          fi
+          if [ -n "$SEND3_TS" ]; then
+            n3=$(rx_in_window "$CSRV" "$SEND3_TS" 15)
+            echo "  rx_in_window[send3..+15s]=$n3 (expect 0)" >> "$LOGDIR/$CASE.txt"
+            [ "$n3" -eq 0 ] && f4_ok "no srv receipt of send3 (session B)" || f4_fail "srv received send3 from the removed key"
+          else
+            f4_fail "send3_time_local missing -- session B not evaluated"
+          fi
+          ;;
+      esac
+    fi
+    ;;
+esac
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -615,7 +727,7 @@ fi
 # all .keys file content) over the full run dir before anything is
 # accepted as evidence. Any hit deletes the file and invalidates the run.
 echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
-export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64"
+export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64 $CLI_LS_PRIV_B64"
 export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do

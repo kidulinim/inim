@@ -18,9 +18,11 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
 1. `0001` — F-1 key ring, fail-closed policy, revocation of cache and sessions; unit test.
 2. `0002` — F-11 I2CP lookup of blinded (b33) destinations; `i2cp.leaseSetPrivKey` refused.
 3. `0003` — E-1 test-only hooks (`INIM_TEST_HOOKS`); unit test.
+4. `0004` — F-4 inbound allowlist by ECIES-X25519 static key; unit test.
+5. `0005` — F-4 test-only allowlist control (`INIM_TEST_HOOKS`).
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-4 as patch `0004`.
+test. Next: per ADR-018 and the Phase 1 plan (F-5/F-8 or F-2/F-3).
 
 ## Rules (F-10)
 

@@ -129,6 +129,11 @@ CONF
   if [ "$name" = cli ] && [ -f "$E1MAT/keyremove.enable" ]; then
     echo "inim.test.keyremove = $E1MAT/keyremove.trigger" >> "$WDIR/$name/i2pd.conf"
   fi
+  # F-4 stand case f4revoke: live allowlist changes on srv (patch 0005,
+  # INIM_TEST_HOOKS builds only); the probe writes the trigger file.
+  if [ "$name" = srv ] && [ -f "$E1MAT/allowlistctl.enable" ]; then
+    echo "inim.test.allowlistctl = $E1MAT/allowlistctl.trigger" >> "$WDIR/$name/i2pd.conf"
+  fi
 }
 
 launch() {

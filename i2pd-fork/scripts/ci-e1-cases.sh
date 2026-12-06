@@ -16,7 +16,7 @@
 # so exactly one RUN per case is kept (the freshest non-empty one) and
 # runs of other dates never mix in.
 #
-# Exit code: 0 if every case rc=0 and every case*.txt passed its markers;
+# Exit code: 0 if every mode rc=0 and every <mode>.txt passed its markers;
 # 2 if any case failed (the evidence is still laid out for diagnosis).
 set +e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,24 +29,35 @@ E1MAT="${E1MAT:-$PWD/e1-mat}"
 # Cases 6/7 joined after the local case-6 run (review of 213788e). Keep this
 # list identical to the V8 default in ci-evidence.sh (separate step: the
 # exported E1_CASES does not reach it).
-CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7}"
+CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke}"
 export E1_CASES="$CASES"
 
 echo "[ci-e1] using binary: $I2PD"
 sha256sum "$I2PD"
 
-# fail fast if not the hook build -- cases depend on test-only config keys
-if ! nm -C "$I2PD" | grep -q 'MaybeLoadTestKeyRing'; then
+# fail fast if not the hook build -- cases depend on test-only config keys.
+# Symbol table to a file first: 'nm | grep -q' is unreliable under pipefail.
+NMTMP=$(mktemp)
+nm -C "$I2PD" > "$NMTMP" 2>/dev/null
+if ! grep -q 'MaybeLoadTestKeyRing' "$NMTMP"; then
   echo "[ci-e1] FAIL: $I2PD is NOT a -DINIM_TEST_HOOKS build (MaybeLoadTestKeyRing missing);" \
        "cases set inim.test.* keys and would abort every router" >&2
   echo "E1_CASES_ALL_RC=2"
   exit 2
 fi
-if ! nm -C "$I2PD" | grep -q 'MaybeStartTestKeyRingRemove'; then
+if ! grep -q 'MaybeStartTestKeyRingRemove' "$NMTMP"; then
   echo "[ci-e1] FAIL: watcher symbol MaybeStartTestKeyRingRemove missing (patch 0003 test hooks not applied?)" >&2
   echo "E1_CASES_ALL_RC=2"
   exit 2
 fi
+case " $CASES " in *" f4"*)
+  if ! grep -q 'MaybeStartTestAllowlistCtl' "$NMTMP"; then
+    echo "[ci-e1] FAIL: allowlist hook MaybeStartTestAllowlistCtl missing (patch 0005 not applied?)" >&2
+    echo "E1_CASES_ALL_RC=2"
+    exit 2
+  fi ;;
+esac
+rm -f "$NMTMP"
 
 # Round 13: env.txt of every case records that it is a CI run (not "local").
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
@@ -100,7 +111,8 @@ done
   echo "=== ci-e1 summary ==="
   for d in e1/*/; do
     [ -d "$d" ] || continue
-    cl=$(ls "$d"case*.txt 2>/dev/null | head -1)
+    own=$(basename "$d"); own="${own%%-*}.txt"
+    cl=""; [ -f "$d$own" ] && cl="$d$own"
     if [ -n "$cl" ]; then
       v7=$(grep -ac 'OK(V7)' "$cl" || true)
       printf '%s  OK(V7)=%s  srv_identity=%s\n' \

@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist is implemented and awaits its CI run. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -13,13 +13,14 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **E-1 PASSED** — all seven cases on two routers ([report](docs/plans/e1-results.md)) |
-| Next | **F-4** — router-level allowlist by ECIES static keys ([design](docs/plans/f4-interception-point.md)) |
+| In verification | **F-4** — router-level allowlist by ECIES static keys: implemented (patches 0004/0005), passed locally; CI run of record pending ([results](docs/plans/f4-results.md)) |
+| Next | **ADR-018** (Encrypted LeaseSet construction path), then F-5/F-8 and E-2…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **6 of 149 (4 %)** |
-| Latest status audit | 2026-12-05 ([register](docs/PROJECT-STATUS.md)) |
+| Latest status audit | 2026-12-06 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Six are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 30 %, Phases 2–12 not started → ≈ 5 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Six are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1 and F-11, and E-1. F-4 counts once its CI run is recorded. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 30 %, Phases 2–12 not started → ≈ 5 % of the total.
 
 ## What INIM is intended to provide
 
@@ -44,11 +45,13 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, three patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, five patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
-  - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`.
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the E-1 suite; every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
+  - `0004` F-4 — inbound allowlist by the sender's ECIES-X25519 static key in the New Session handler: unknown and anonymous senders dropped before the payload is decrypted, an allowlisted key accepted only after the payload AEAD succeeds, ElGamal new sessions dropped, no reply, rate-limited counters; removing a key revokes its sessions (CI verification pending);
+  - `0005` test-only live allowlist control for the F-4 stand, compiled only with `-DINIM_TEST_HOOKS`.
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -63,7 +66,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-4** — allowlist keyed by ECIES static keys in the New Session handler ([design](docs/plans/f4-interception-point.md), [test matrix](docs/plans/f4-test-matrix.md)).
+1. **F-4 CI run of record** — the 13-mode suite on the F-4 commit; then AC-P1-F04 becomes COMPLETE ([design](docs/plans/f4-interception-point.md), [test matrix](docs/plans/f4-test-matrix.md), [results](docs/plans/f4-results.md)).
 2. **ADR-018** — decide the Encrypted LeaseSet construction path (core over I2CP vs embedded `ClientDestination`); now unblocked by E-1. It fixes the scope of F-2/F-3.
 3. E-2…E-10 (Appendix C), F-5…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
@@ -85,7 +88,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
-| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-11 done |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-11 done; F-4 implemented, CI pending |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
 | 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
@@ -129,7 +132,7 @@ docs/spec/       Technical specification (v0.11)
 docs/adr/        Architecture Decision Records
 docs/plans/      Experiment matrices, results, design notes (E-1, F-4)
 docs/            Status register, verification notes
-i2pd-fork/       INIM i2pd fork: patch series, CI and E-1 scripts
+i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (E-1, F-4)
 tools/           Repository tooling (release keys)
 crates/          Rust core, transport and bindings (from Phase 2)
 android/         Android app (from Phase 7)

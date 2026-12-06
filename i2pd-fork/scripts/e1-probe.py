@@ -829,6 +829,223 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     return 0
 
 
+class F4Session:
+    """One I2CP session of the probe for the F-4 stand cases. The LeaseSet
+    X25519 key (= the probe's ECIES static key, the key srv allowlists) is
+    fixed by the caller, so a second session (f4revoke) keeps the same key."""
+
+    def __init__(self, host, port, b33name, helper, keysfile, ls_priv_hex, tag):
+        self.helper, self.keysfile, self.b33name = helper, keysfile, b33name
+        self.ls_priv_hex, self.tag = ls_priv_hex, tag
+        self.session_id = None
+        self.sock = socket.create_connection((host, port), timeout=5)
+        self.sock.sendall(bytes([PROTO_BYTE]))
+        self.sock.sendall(frame(T_GET_DATE, b""))
+        read_frame(self.sock)
+        opts = "i2cp.dontPublishLeaseSet=true"
+        self.sock.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
+
+    def answer_rvl(self, rvl_payload):
+        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
+        leases = rvl_payload[3:3 + 44 * n]
+        ls2 = build_ls2_payload(self.helper, self.keysfile, self.ls_priv_hex, leases.hex())
+        self.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", self.session_id or 0) + ls2))
+        return n
+
+    def read(self, timeout=1.0):
+        """one frame or None; RequestVariableLeaseSet is answered here"""
+        r, _, _ = select.select([self.sock], [], [], timeout)
+        if not r:
+            return None, None
+        try:
+            mtype, payload = read_frame(self.sock, timeout=2)
+        except (socket.timeout, OSError):
+            return None, None
+        if mtype == T_REQUEST_VARIABLE_LEASESET:
+            n = self.answer_rvl(payload)
+            print(f"  [{self.tag}] -> CreateLeaseSet2 ({n} leases)")
+            return mtype, None
+        return mtype, payload
+
+    def wait_ready(self, budget=60):
+        ls2_sent = False
+        end = time.time() + budget
+        while time.time() < end and not ls2_sent:
+            mtype, payload = self.read()
+            if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+                self.session_id = struct.unpack(">H", payload[:2])[0]
+                print(f"  [{self.tag}] <- SessionStatus status={payload[2]} sessionID={self.session_id}")
+                if payload[2] != SESSION_CREATED:
+                    return False
+            elif mtype == T_REQUEST_VARIABLE_LEASESET:
+                ls2_sent = True
+        return ls2_sent
+
+    def resolve(self, name_tag, budget=30):
+        req_id = (int(time.time()) + 11) & 0xFFFFFFFF
+        name = self.b33name.encode()
+        hl = struct.pack(">H", 0xFFFF) + struct.pack(">I", req_id) + struct.pack(">I", 8000) + bytes([1, len(name)]) + name
+        self.sock.sendall(frame(T_HOST_LOOKUP, hl))
+        end = time.time() + budget
+        while time.time() < end:
+            mtype, payload = self.read()
+            if mtype == T_HOST_REPLY and payload:
+                rc = payload[6] if len(payload) >= 7 else -1
+                ident = payload[7:] if len(payload) > 7 else b""
+                print(f"  [{self.tag}] <- HostReply result={rc} ident_len={len(ident)} ({name_tag})")
+                return rc, ident
+        return -1, b""
+
+    def establish(self, ident, budget=30):
+        """streaming SYN to srv; True only if srv's streaming reply arrives,
+        i.e. srv accepted the New Session and answered with NewSessionReply"""
+        recv_id = (int(time.time() * 1000) & 0x7FFFFFFF) or 1
+        gz = bytearray(gzip.compress(build_syn_payload(self.helper, self.keysfile, recv_id), mtime=0))
+        gz[4:8] = b"\0\0\0\0"
+        gz[9] = 6
+        self.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", self.session_id) + ident
+                                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 11)))
+        t_syn = time.strftime("%H:%M:%S", time.localtime())
+        end = time.time() + budget
+        while time.time() < end:
+            mtype, payload = self.read()
+            if mtype == T_MESSAGE_PAYLOAD and payload and len(payload) >= 20 and payload[10 + 9] == 6:
+                return True, t_syn, time.strftime("%H:%M:%S", time.localtime())
+        return False, t_syn, ""
+
+    def send_raw(self, ident, label, wait=10):
+        gz = bytearray(gzip.compress(b"F4-" + label.encode(), mtime=0))
+        gz[4:8] = b"\0\0\0\0"
+        gz[9] = 18  # PROTOCOL_TYPE_RAW
+        self.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", self.session_id) + ident
+                                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7)))
+        t_send = time.strftime("%H:%M:%S", time.localtime())
+        statuses = []
+        end = time.time() + wait
+        while time.time() < end:
+            mtype, payload = self.read()
+            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
+                statuses.append(payload[6])
+        return t_send, statuses
+
+    def destroy(self):
+        """DestroySession, then close; the router drops the session's
+        destination (and its ratchet sessions)"""
+        try:
+            self.sock.sendall(frame(3, struct.pack(">H", self.session_id or 0)))
+            end = time.time() + 5
+            while time.time() < end:
+                mtype, payload = self.read()
+                if mtype == T_SESSION_STATUS:
+                    break
+        finally:
+            self.sock.close()
+
+
+def run_f4(variant, host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """F-4 stand cases (docs/plans/f4-test-matrix.md). srv's server tunnel
+    has the inbound allowlist enabled; the probe's static key is in it
+    (f4allow, f4revoke) or not (f4deny). The probe records what happened;
+    srv-side criteria are checked in e1-run.sh."""
+    with open(params_path) as f:
+        p = json.load(f)
+    ls_priv_hex = os.environ.get("E1_PROBE_LS_PRIV_HEX", "")
+    if len(ls_priv_hex) != 64:
+        print("  FAIL: E1_PROBE_LS_PRIV_HEX (probe LeaseSet key) not set")
+        return 1
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    print(f"F-4 {variant}: b33={b33name}")
+    print(f"srv_identity={srv_ident_b32}")
+    print(f"probe_static_key_b64={p['probe_static_b64']}")
+    failures = []
+
+    def ident_ok(ident):
+        got = base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
+        return got == srv_ident_b32
+
+    a = F4Session(host, port, b33name, helper, keysfile, ls_priv_hex, "A")
+    if not a.wait_ready():
+        print("  FAIL: session A: no CreateSession/LS2 exchange")
+        return 1
+    rc, ident = a.resolve("resolve1")
+    print(f"resolve1_time_local={time.strftime('%H:%M:%S', time.localtime())} result={rc}")
+    if rc != HOST_REPLY_OK or not ident or not ident_ok(ident):
+        print("  FAIL: resolve1 did not return srv's identity (LeaseSet lookup must work with F-4 enabled)")
+        return 1
+    est, t_syn, t_est = a.establish(ident)
+    print(f"syn_send_time_local={t_syn} established={est} reply_time_local={t_est}")
+    t1, st1 = a.send_raw(ident, "send1")
+    print(f"send1_time_local={t1} statuses={st1}")
+
+    if variant == "f4allow":
+        if not est:
+            failures.append("session not established -- an allowlisted New Session must be accepted")
+    elif variant == "f4deny":
+        if est:
+            failures.append("session established -- a non-allowlisted New Session must be dropped")
+    elif variant == "f4revoke":
+        if not est:
+            failures.append("session A not established before the removal")
+        hook_found, t_rem, hook = write_trigger_and_wait_line(
+            p["trigger_path"], p["trigger_body"], p["srv_log_path"],
+            "INIM test hook: allowlist remove of", timeout=10)
+        print(f"removal_time_local={t_rem} hook_line_found={hook_found}")
+        if not hook_found:
+            failures.append("no allowlist hook line in srv.log within 10 s after the trigger")
+        time.sleep(2)
+        t2, st2 = a.send_raw(ident, "send2")
+        print(f"send2_time_local={t2} statuses={st2}")
+        a.destroy()
+        print(f"session_a_destroyed_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+        time.sleep(3)
+        b = F4Session(host, port, b33name, helper, keysfile, ls_priv_hex, "B")
+        if not b.wait_ready():
+            failures.append("session B: no CreateSession/LS2 exchange")
+        else:
+            rc, ident_b = b.resolve("resolve-b")
+            print(f"resolve_b_time_local={time.strftime('%H:%M:%S', time.localtime())} result={rc}")
+            if rc != HOST_REPLY_OK or not ident_b or not ident_ok(ident_b):
+                failures.append("session B: resolve did not return srv's identity")
+            else:
+                est_b, t_syn_b, _ = b.establish(ident_b)
+                print(f"syn_b_send_time_local={t_syn_b} established_b={est_b}")
+                if est_b:
+                    failures.append("session B established -- a New Session from a removed key must be dropped")
+                t3, st3 = b.send_raw(ident_b, "send3")
+                print(f"send3_time_local={t3} statuses={st3}")
+            b.destroy()
+    if variant != "f4revoke":
+        a.destroy()
+    if failures:
+        for f in failures:
+            print(f"  FAIL: {f}")
+        return 1
+    print("  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)")
+    return 0
+
+
+def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
+    """write a trigger file atomically (tmp + rename), then wait for the
+    first line containing `needle` in log_path; returns (found, time, line)"""
+    tmp = trigger_path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(body)
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(tmp, trigger_path)
+    t = time.strftime("%H:%M:%S", time.localtime())
+    deadline = time.time() + timeout
+    with open(log_path, errors="replace") as logf:
+        while time.time() < deadline:
+            line = logf.readline()
+            if not line:
+                time.sleep(0.5)
+                continue
+            if needle in line:
+                return True, t, line.strip()
+    return False, t, ""
+
+
 def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeout=10):
     """Write the key-removal trigger file the key-removal test-hook watcher (patch 0003) polls for
     (tmp + os.rename in the same dir -- the watcher unlinks after handling, a
@@ -869,6 +1086,9 @@ if __name__ == "__main__":
                        sys.argv[5], sys.argv[6], sys.argv[7],
                        int(sys.argv[8]) if len(sys.argv) > 8 else 60,
                        "pass", send)
+    elif mode in ("f4allow", "f4deny", "f4revoke"):
+        rc = run_f4(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode in ("case4", "case5", "case4nc", "case5nc"):
         # round 15 section 2: cases 4/5 + negative controls. One I2CP session
         # for the whole scenario. Positional args:
