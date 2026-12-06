@@ -1,6 +1,6 @@
 # PROJECT-STATUS — acceptance-criteria register
 
-**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-06
+**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-07
 
 This register is the source of the completion figures in the [README](../README.md).
 Every finite requirement of spec v0.11 through Phase 12 is listed once: §13 phase
@@ -76,7 +76,7 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | AC-P1-F01 | App. A F-1 | Key ring per remote Destination keyed by blinded ident; no legacy mode; removal evicts cache and revokes sessions | **COMPLETE** | patch 0001; unit test `test-keyring-revocation`; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
 | AC-P1-F02 | App. A F-2 | Runtime client-entry add/remove + republish + confirmation event (embedded path only) | BLOCKED | scope depends on ADR-018 (I2CP path: done by the core) |
 | AC-P1-F03 | App. A F-3 | Client-list padding in size buckets (embedded path only) | BLOCKED | scope depends on ADR-018 |
-| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | **COMPLETE** | patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md) (CI: U1–U9 and stand modes f4allow/f4deny/f4revoke PASS, E-1 regression PASS, 13/13 modes); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077), 13/13 modes PASS |
+| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | **COMPLETE** | patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) on `19c2cac7`: U1–U9 in both builds, 13/13 stand modes PASS (3 F-4 + 10 E-1 regression), V1–V8 ok; evidence `runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/` |
 | AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED |  |
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
@@ -305,3 +305,4 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | 2026-12-06 | 1 | E-1 evidence of record added from CI run 47624809544 (commit `e8ada067`, 10/10 modes PASS, V1–V8 ok): AC-P1-E01 evidence column updated to the run link and `runs/e8ada067…/e1/47624809544-1/` path; `docs/plans/e1-results.md` Evidence of record tabulated (run ID, commit, path) and observations of cases 6/7 recorded as seen in the CI logs. No criteria text changed. |
 | 2026-12-06 | 1 | F-4 implemented: patches 0004 (allowlist) and 0005 (test-only control), unit test `test-allowlist`, stand modes `f4allow`/`f4deny`/`f4revoke`, CI suite 13 modes. AC-P1-F04 IN PROGRESS → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/f4-results.md`); COMPLETE only with the CI run of record. Tallies unchanged (6 / 149). |
 | 2026-12-06 | 1 | F-4 evidence of record added from CI run 47668564077 (commit `19c2cac725d8b4b62ece67f4f3cd6919e2883c05`, 13/13 modes PASS, V1–V8 ok): AC-P1-F04 IMPLEMENTED — VERIFICATION PENDING → COMPLETE (evidence column now links run 47668564077 and `runs/19c2cac…/e1/47668564077-1/`); tallies 7/149 (4 %), Phase 1 4/32 (~35 %). `docs/plans/f4-results.md` evidence of record and observations of the three F-4 modes recorded as seen in the CI logs. No criteria text changed. |
+| 2026-12-07 | 1 | Review of the F-4 evidence commit: README dashboard table repaired (a blank line split it, rows from "Next" on did not render), README Phase 1 share aligned with the register (~35 %), AC-P1-F04 evidence column given the `ci-evidence` path the previous entry refers to, `f4-results.md` evidence path made concrete and the local/CI split of the observations made explicit. No status or criteria change. |

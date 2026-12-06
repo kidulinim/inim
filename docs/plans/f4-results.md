@@ -1,4 +1,5 @@
 # F-4 results — inbound allowlist by ECIES-X25519 static key
+
 **Verdict: PASSED.** All criteria pass; the CI run of record is recorded below.
 Specification: v0.11, Appendix A F-4. Criteria: [`f4-test-matrix.md`](f4-test-matrix.md)
 (fixed before the first run). Design: [`f4-interception-point.md`](f4-interception-point.md).
@@ -17,7 +18,7 @@ Specification: v0.11, Appendix A F-4. Criteria: [`f4-test-matrix.md`](f4-test-ma
 
 | Run | Code | Result |
 |---|---|---|
-| CI `e1` job of run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) — evidence path `runs/<sha>/e1/47668564077-1/` in the `ci-evidence` branch, e1 job 63 min (2026-12-06 15:49–16:53 UTC) | `19c2cac725d8b4b62ece67f4f3cd6919e2883c05` | **13/13 modes PASS** (10 E-1 + 3 F-4), validators V1–V8 ok, `overall: success`, selftest `ALL PASS (108)`; no `FAIL` line in any mode log |
+| CI `e1` job of run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) — evidence path `runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/` in the `ci-evidence` branch, e1 job 63 min (2026-12-06 15:49–16:53 UTC) | `19c2cac725d8b4b62ece67f4f3cd6919e2883c05` | **13/13 modes PASS** (10 E-1 + 3 F-4), validators V1–V8 ok, `overall: success`, selftest `ALL PASS (108)`; no `FAIL` line in any mode log |
 | Local, emulated workflow (2026-12-06): `build` and `e1` job steps run verbatim from `build-i2pd-fork.yml`, then `ci-evidence.sh` with `PUSH=0` | the F-4 commit | **13/13 modes PASS** (10 E-1 + 3 F-4), validators V1–V8 ok (`evidence validation PASS`), suite 61 min; selftest `ALL PASS (108)`; unit tests pass in both builds |
 
 ## Level 1 — unit test
@@ -41,8 +42,9 @@ M1 gate removed, M2 no revocation in `RemoveAllowedStaticKeys`, M3 no ElGamal
 drop, M4 anonymous New Session let through the gate.
 
 ## Level 2 — stand modes
-Observed in the local emulated run, then in the CI run of record (below): all three
-modes: C1 `srv allowlist enabled with 1 key`, C2 resolve `result=0` with srv's
+The table shows the values of the local emulated run; the same criteria hold in the
+CI run of record, whose own values are listed under "What the CI logs show". In both
+runs, all three modes: C1 `srv allowlist enabled with 1 key`, C2 resolve `result=0` with srv's
 identity, V7 identity match, no secret material.
 
 | Mode | Criterion | Observed |

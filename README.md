@@ -13,14 +13,13 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **F-4 PASSED** — inbound allowlist by ECIES-X25519 static key, 13/13 modes in CI ([results](docs/plans/f4-results.md)) |
-
 | Next | **ADR-018** (Encrypted LeaseSet construction path), then F-5/F-8 and E-2…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **7 of 149 (4 %)** |
-| Latest status audit | 2026-12-06 ([register](docs/PROJECT-STATUS.md)) |
+| Latest status audit | 2026-12-07 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Seven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 30 %, Phases 2–12 not started → ≈ 5 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Seven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 35 %, Phases 2–12 not started → ≈ 5 % of the total.
 
 ## What INIM is intended to provide
 
