@@ -710,3 +710,60 @@ for l in lines:
 print(n)
 PYEOF
 }
+
+# ADR-018 (docs/plans/adr018-test-matrix.md, C1): the F-12 lines of srv.log.
+# Prints "accept <published> <store_hash_b32>" for every accepted Encrypted
+# LeaseSet2, then "refused <n>" (F-12 refusals) and "noinner <n>" (stock
+# "Couldn't extract inner layer"). $1 = srv log.
+els_f12_scan() {
+  local LOG="$1"
+  grep -aoE 'I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+, published [0-9]+' "$LOG" 2>/dev/null \
+    | sed -E 's/.*store hash ([a-z2-7]+), published ([0-9]+).*/accept \2 \1/'
+  echo "refused $(grep -ac 'I2CP: F-12: .*refused' "$LOG" 2>/dev/null)"
+  echo "noinner $(grep -ac "Couldn't extract inner layer" "$LOG" 2>/dev/null)"
+}
+
+# V7 for the ADR-018 modes: srv's Destination is an I2CP session, srv.log has
+# no 'Local address' line. The store hash is derived from srv.keys and the
+# date, so srv_store_hash= in the case log (computed by e1-run.sh with
+# e1-keyhelper) must equal the store hash of the first F-12 accept line of
+# the SAME run's srv.log. Never skips silently. $1=case log $2=srv log.
+v7_store_hash_check() {
+  local CASE_LOG="$1" SRV_LOG="$2" a b
+  a=$(grep -aoE 'srv_store_hash=[a-z2-7]+' "$CASE_LOG" 2>/dev/null | head -1 | cut -d= -f2)
+  b=$(grep -aoE 'I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+' "$SRV_LOG" 2>/dev/null | head -1 | awk '{print $NF}')
+  if [ -z "$a" ] || [ -z "$b" ]; then
+    echo "  FAIL(V7: not evaluated): missing store hash (case='$a' srv.log='$b')"
+    return 1
+  fi
+  if [ "$a" != "$b" ]; then
+    echo "  FAIL(V7): srv_store_hash in case log ($a) != F-12 accept line in srv.log ($b)"
+    return 1
+  fi
+  echo "  OK(V7): srv_store_hash == F-12 accept line in srv.log"
+  return 0
+}
+
+# Lines containing a fixed string, timestamped in [t0 .. t0+win] (seconds,
+# modulo one day; i2pd timestamps HH:MM:SS local). $1=log $2=t0 $3=needle
+# [$4=win, default 3600]. Prints the count.
+needle_after() {
+  python3 - "$1" "$2" "$3" "${4:-3600}" << 'PYEOF'
+import re, sys
+path, t0, needle, win = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+def sec(t):
+    h, m, s = (int(x) for x in t.split(':')); return h * 3600 + m * 60 + s
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+n = 0
+try:
+    lines = open(path, errors='replace').read().splitlines()
+except OSError:
+    lines = []
+for l in lines:
+    l = ansi.sub('', l)
+    m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+    if m and (sec(m.group(1)) - sec(t0)) % 86400 <= win and needle in l:
+        n += 1
+print(n)
+PYEOF
+}

@@ -20,9 +20,22 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
 3. `0003` — E-1 test-only hooks (`INIM_TEST_HOOKS`); unit test.
 4. `0004` — F-4 inbound allowlist by ECIES-X25519 static key; unit test.
 5. `0005` — F-4 test-only allowlist control (`INIM_TEST_HOOKS`).
+6. `0006` — F-4 options read by `LeaseSetDestination` (I2CP sessions); unit test.
+7. `0007` — F-12 I2CP ingestion of a client-built Encrypted LeaseSet2 (ADR-018); unit test.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: per ADR-018 and the Phase 1 plan (F-5/F-8 or F-2/F-3).
+test. Next: F-5/F-8 (control channel, events incl. `leaseset_verified`), then
+E-2…E-10 per the Phase 1 plan.
+
+Upstream-relevant findings, not reported upstream yet:
+
+- `LocalEncryptedLeaseSet2 (identity, buf, len)` (I2CP) leaves `m_StoreHash`
+  indeterminate when the inner layer cannot be read, and `LeaseSet2::ReadFromBufferEncrypted`
+  reads an uninitialised `innerInput` when no client cookie matches. Both are
+  fixed in `0007`.
+- Publish verification of an Encrypted LeaseSet2 compares the router's own copy
+  with itself (`Destination.cpp`, publishing-verification branch), so any
+  answer under the store hash counts as verified. Fix planned with F-5.
 
 ## Rules (F-10)
 

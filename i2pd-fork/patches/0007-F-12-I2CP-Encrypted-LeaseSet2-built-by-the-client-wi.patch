@@ -1,0 +1,601 @@
+From 74c8269ae71de72e953ccfce020db7239fbfc0c1 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 02:37:08 +0700
+Subject: [PATCH 7/7] F-12: I2CP Encrypted LeaseSet2 built by the client with
+ per-client DH auth
+
+ADR-018: INIM's core builds, encrypts and signs its Encrypted LeaseSet2 and
+hands it to the router in CreateLeaseSet2. Stock i2pd cannot ingest such a
+LeaseSet when it uses per-client DH auth: LocalEncryptedLeaseSet2 from I2CP
+decrypts the inner layer without any client key, fails, and leaves the
+store hash indeterminate, so the LeaseSet is published under a wrong key and
+the router has no inner LeaseSet for its own use.
+
+The client lists the session's ECIES-X25519 LeaseSet key as one client-auth
+entry (self entry); the router already holds the private half from
+CreateLeaseSet2 and reads the inner layer with it. LocalEncryptedLeaseSet2
+gets an I2CP constructor that accepts the LeaseSet only if: the outer
+signature and the blinded key of this identity for the published date
+verify, the expiry stays within that UTC day, the inner layer decrypts to a
+standard LS2 of this identity that lists the session's X25519 key, and,
+when required, per-client auth is present. The store hash is then that
+day's; otherwise it stays zero and nothing is published.
+
+I2CPDestination::LeaseSet2Created uses it; a refused LeaseSet returns
+before the creation timer is cancelled (a pending creation ends the
+session, a republish keeps the previous LeaseSet). An Encrypted LeaseSet2
+whose published time is not newer than the current one is refused, since
+floodfills acknowledge a store before checking it. New session option
+inim.requireClientAuthLeaseSet=true refuses every other LeaseSet type and
+type 5 without client auth.
+
+Also: the inner-layer key input is zero-initialised when no client cookie
+matches (it was read uninitialised).
+
+tests/test-i2cp-els: L1-L10 (ingestion) and I1-I5 (I2CPDestination).
+---
+ libi2pd/LeaseSet.cpp    | 100 ++++++++++++++++-
+ libi2pd/LeaseSet.h      |  17 ++-
+ libi2pd_client/I2CP.cpp |  56 +++++++++-
+ libi2pd_client/I2CP.h   |   8 ++
+ tests/.gitignore        |   1 +
+ tests/Makefile          |   8 +-
+ tests/test-i2cp-els.cpp | 232 ++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 415 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test-i2cp-els.cpp
+
+diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
+index 8b064e30..c960bfc4 100644
+--- a/libi2pd/LeaseSet.cpp
++++ b/libi2pd/LeaseSet.cpp
+@@ -605,7 +605,7 @@ namespace data
+ 			// innerInput = authCookie || subcredential || publishedTimestamp
+ 			// innerSalt = innerCiphertext[0:32]
+ 			// keys = HKDF(innerSalt, innerInput, "ELS2_L2K", 44)
+-			uint8_t innerInput[68];
++			uint8_t innerInput[68] = {0}; // INIM fork F-12: defined content if no clientCookie_i matches (decrypts to garbage, rejected)
+ 			size_t authDataLen = ExtractClientAuthData (outerPlainText.data (), lenOuterPlaintext, secret, subcredential, innerInput);
+ 			m_HasClientAuth = (authDataLen > 0); // INIM F-1: remember per-client auth presence for the v0.10 DH requirement
+ 			if (authDataLen > 0)
+@@ -1080,6 +1080,104 @@ namespace data
+ 			LogPrint (eLogError, "LeaseSet2: Couldn't extract inner layer");
+ 	}
+ 
++	// INIM fork F-12: does a standard LS2 body (no store type byte) list an ECIES-X25519 key equal to pub?
++	static bool InnerLS2ListsX25519Key (const uint8_t * buf, size_t len, std::shared_ptr<const IdentityEx> identity, const uint8_t * pub)
++	{
++		size_t offset = identity->GetFullLen ();
++		if (offset + 8 > len) return false;
++		uint16_t flags = bufbe16toh (buf + offset + 6); offset += 8; // published 4, expires 2, flags 2
++		if (flags & LEASESET2_FLAG_OFFLINE_KEYS)
++		{
++			// expires 4, transient sig type 2, transient public key, signature by the identity
++			if (offset + 6 > len) return false;
++			std::unique_ptr<i2p::crypto::Verifier> transient (IdentityEx::CreateVerifier (bufbe16toh (buf + offset + 4)));
++			if (!transient) return false;
++			offset += 6 + transient->GetPublicKeyLen () + identity->GetSignatureLen ();
++		}
++		if (offset + 2 > len) return false;
++		offset += 2 + bufbe16toh (buf + offset); // properties
++		if (offset + 1 > len) return false;
++		int numKeySections = buf[offset]; offset++;
++		for (int i = 0; i < numKeySections; i++)
++		{
++			if (offset + 4 > len) return false;
++			uint16_t keyType = bufbe16toh (buf + offset), keyLen = bufbe16toh (buf + offset + 2); offset += 4;
++			if (offset + keyLen > len) return false;
++			if (keyType == CRYPTO_KEY_TYPE_ECIES_X25519_AEAD && keyLen == 32 && !memcmp (buf + offset, pub, 32))
++				return true;
++			offset += keyLen;
++		}
++		return false;
++	}
++
++	LocalEncryptedLeaseSet2::LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len,
++		const uint8_t * selfAuthKey, bool requireClientAuth, std::string& error):
++		LocalLeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, identity, buf, len)
++	{
++		// INIM fork F-12 (ADR-018). Outer layer: [2 blinded sig type][blinded key][4 published][2 expires][2 flags]...
++		auto blindedKey = std::make_shared<BlindedPublicKey>(identity);
++		std::unique_ptr<i2p::crypto::Verifier> blindedVerifier (IdentityEx::CreateVerifier (blindedKey->GetBlindedSigType ()));
++		size_t blindedKeyLen = blindedVerifier ? blindedVerifier->GetPublicKeyLen () : 0;
++		if (!blindedKeyLen || len < 2 + blindedKeyLen + 8)
++		{
++			error = "outer layer too short or no blinding for this signature type"; return;
++		}
++		if (bufbe16toh (buf) != blindedKey->GetBlindedSigType ())
++		{
++			error = "unexpected blinded signature type"; return;
++		}
++		uint32_t published = bufbe32toh (buf + 2 + blindedKeyLen);
++		uint16_t expires = bufbe16toh (buf + 2 + blindedKeyLen + 4);
++		// the blinded key and the store hash belong to the UTC day of 'published'; a LeaseSet that
++		// outlives that day would sit under a store hash nobody looks up any more
++		uint64_t nextMidnight = ((uint64_t)published/86400LL + 1)*86400LL;
++		if ((uint64_t)published + expires > nextMidnight)
++		{
++			error = "expires after the end of its blinding day (UTC)"; return;
++		}
++		// verifies the outer signature and that the blinded key is this identity's for that day,
++		// then decrypts both layers (the self entry) and parses and verifies the inner LS2
++		LeaseSet2 ls (buf, len, blindedKey, nullptr, selfAuthKey);
++		if (!ls.IsValid ())
++		{
++			error = selfAuthKey ? "outer signature, blinded key or inner layer invalid (the session's ECIES-X25519 key must be one client-auth entry)" :
++				"outer signature, blinded key or inner layer invalid (no ECIES-X25519 LeaseSet key in this session)";
++			return;
++		}
++		if (requireClientAuth && !ls.HasClientAuth ())
++		{
++			error = "no per-client auth (this session requires DH client auth)"; return;
++		}
++		if (ls.GetStoreType () != NETDB_STORE_TYPE_STANDARD_LEASESET2)
++		{
++			error = "inner layer is not a standard LeaseSet2"; return;
++		}
++		if (ls.GetIdentHash () != identity->GetIdentHash ())
++		{
++			error = "inner LeaseSet2 belongs to another Destination"; return;
++		}
++		if (ls.IsExpired ())
++		{
++			error = "inner LeaseSet2 expired"; return;
++		}
++		if (selfAuthKey)
++		{
++			// New Sessions are decrypted with the session's key: peers must be told that key
++			i2p::crypto::X25519Keys self (selfAuthKey, nullptr);
++			if (!InnerLS2ListsX25519Key (ls.GetBuffer (), ls.GetBufferLen (), identity, self.GetPublicKey ()))
++			{
++				error = "inner LeaseSet2 does not list the session's ECIES-X25519 key"; return;
++			}
++		}
++		char date[9];
++		i2p::util::GetDateString (published, date);
++		m_InnerLeaseSet = std::make_shared<LocalLeaseSet2>(ls.GetStoreType (), identity, ls.GetBuffer (), ls.GetBufferLen ());
++		m_StoreHash = blindedKey->GetStoreHash (date);
++		m_OuterPublished = published;
++		SetExpirationTime (((uint64_t)published + expires)*1000LL);
++		m_IsAccepted = true;
++	}
++
+ 	void LocalEncryptedLeaseSet2::CreateClientAuthData (const uint8_t * subcredential, int authType, std::shared_ptr<std::vector<AuthPublicKey> > authKeys, const uint8_t * authCookie, uint8_t * authData) const
+ 	{
+ 		if (authType == ENCRYPTED_LEASESET_AUTH_TYPE_DH)
+diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
+index c6967767..65f8872e 100644
+--- a/libi2pd/LeaseSet.h
++++ b/libi2pd/LeaseSet.h
+@@ -302,9 +302,22 @@ namespace data
+ 			LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls, const i2p::data::PrivateKeys& keys, int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE, std::shared_ptr<std::vector<AuthPublicKey> > authKeys = nullptr);
+ 
+ 			LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len); // from I2CP
++			// INIM fork F-12 (ADR-018): from I2CP, built and signed by the client, normally with
++			// per-client DH auth. The router holds none of the clients' keys; it reads the inner
++			// layer with selfAuthKey, the session's ECIES-X25519 LeaseSet private key, whose public
++			// half the client lists as one client-auth entry ("self entry"). IsAccepted () is true
++			// only if every check passed (outer signature, blinded key of this identity for the
++			// published date, expiry within that UTC day, inner layer readable, a standard LS2 of
++			// this identity that lists the session's X25519 key, per-client auth when
++			// requireClientAuth); otherwise the store hash stays zero, nothing may be published,
++			// and the reason is in error (it never contains key material).
++			LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len,
++				const uint8_t * selfAuthKey, bool requireClientAuth, std::string& error);
+ 
+ 			const IdentHash& GetStoreHash () const { return m_StoreHash; };
+ 			std::shared_ptr<const LocalLeaseSet> GetInnerLeaseSet () const { return m_InnerLeaseSet; };
++			bool IsAccepted () const { return m_IsAccepted; }; // INIM fork F-12
++			uint32_t GetOuterPublishedTimestamp () const { return m_OuterPublished; }; // INIM fork F-12, seconds
+ 
+ 		private:
+ 
+@@ -312,8 +325,10 @@ namespace data
+ 
+ 		private:
+ 
+-			IdentHash m_StoreHash;
++			IdentHash m_StoreHash{}; // INIM fork F-12: zero (not indeterminate) when the inner layer can't be read
+ 			std::shared_ptr<const LocalLeaseSet2> m_InnerLeaseSet;
++			bool m_IsAccepted = false; // INIM fork F-12
++			uint32_t m_OuterPublished = 0; // INIM fork F-12
+ 	};
+ }
+ }
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 5ffe86c9..f4fdf254 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -32,6 +32,7 @@ namespace client
+ 		m_Owner (owner), m_Identity (identity), m_IsCreatingLeaseSet (false), m_IsSameThread (isSameThread),
+ 		m_LeaseSetCreationTimer (service), m_ReadinessCheckTimer (service)
+ 	{
++		params.Get (INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, m_RequireClientAuthLeaseSet); // INIM fork F-12
+ 	}
+ 
+ 	void I2CPDestination::Start () // INIM: own Start so test-only hooks also run for I2CP sessions
+@@ -243,21 +244,68 @@ namespace client
+ 
+ 	void I2CPDestination::LeaseSetCreated (const uint8_t * buf, size_t len)
+ 	{
++		if (m_RequireClientAuthLeaseSet)
++		{
++			// INIM fork F-12: refused before the creation timer is cancelled, so a pending
++			// creation ends the session (visible to the client) instead of publishing it
++			LogPrint (eLogError, "I2CP: F-12: LeaseSet (type 1) refused, not published: ", INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, " requires an Encrypted LeaseSet2 with per-client DH auth");
++			return;
++		}
+ 		m_IsCreatingLeaseSet = false;
+ 		m_LeaseSetCreationTimer.cancel ();
+ 		auto ls = std::make_shared<i2p::data::LocalLeaseSet> (m_Identity, buf, len);
+ 		ls->SetExpirationTime (m_LeaseSetExpirationTime);
++		m_NumLeaseSetsInstalled++;
+ 		SetLeaseSet (ls);
+ 	}
+ 
+ 	void I2CPDestination::LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len)
+ 	{
++		// INIM fork F-12 (ADR-018). A refused LeaseSet returns before the creation timer is
++		// cancelled: a pending creation then ends the session (visible to the client), an
++		// unsolicited republish leaves the previous LeaseSet published.
++		std::shared_ptr<i2p::data::LocalLeaseSet2> ls;
++		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
++		{
++			// built and signed by the client; read the inner layer with the session's own
++			// ECIES-X25519 LeaseSet key (the client lists it as one client-auth entry)
++			const uint8_t * selfAuthKey = nullptr;
++			auto it = m_EncryptionKeys.find (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++			if (it != m_EncryptionKeys.end ()) selfAuthKey = it->second->priv.data ();
++			std::string error;
++			auto els = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (m_Identity, buf, len,
++				selfAuthKey, m_RequireClientAuthLeaseSet, error);
++			if (!els->IsAccepted ())
++			{
++				LogPrint (eLogError, "I2CP: F-12: Encrypted LeaseSet2 refused, not published: ", error);
++				return;
++			}
++			if (els->GetOuterPublishedTimestamp () <= m_LastClientLeaseSetPublished)
++			{
++				// floodfills keep only a newer version, and they acknowledge a store before checking it
++				LogPrint (eLogError, "I2CP: F-12: Encrypted LeaseSet2 refused, not published: published ",
++					els->GetOuterPublishedTimestamp (), " is not newer than ", m_LastClientLeaseSetPublished);
++				return;
++			}
++			m_LastClientLeaseSetPublished = els->GetOuterPublishedTimestamp ();
++			LogPrint (eLogInfo, "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash ", els->GetStoreHash ().ToBase32 (),
++				", published ", els->GetOuterPublishedTimestamp (), ", expires ", els->GetExpirationTime ()/1000LL);
++			ls = els;
++		}
++		else
++		{
++			if (m_RequireClientAuthLeaseSet)
++			{
++				LogPrint (eLogError, "I2CP: F-12: LeaseSet2 of type ", (int)storeType, " refused, not published: ",
++					INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, " requires an Encrypted LeaseSet2 with per-client DH auth");
++				return;
++			}
++			ls = std::make_shared<i2p::data::LocalLeaseSet2> (storeType, m_Identity, buf, len);
++			ls->SetExpirationTime (m_LeaseSetExpirationTime);
++		}
+ 		m_IsCreatingLeaseSet = false;
+ 		m_LeaseSetCreationTimer.cancel ();
+-		auto ls = (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2) ?
+-			std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (m_Identity, buf, len):
+-			std::make_shared<i2p::data::LocalLeaseSet2> (storeType, m_Identity, buf, len);
+-		ls->SetExpirationTime (m_LeaseSetExpirationTime);
++		m_NumLeaseSetsInstalled++;
+ 		SetLeaseSet (ls);
+ 	}
+ 
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index ddc04ec3..48d9e495 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -35,6 +35,9 @@ namespace client
+ 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
+ 	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
+ 	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
++	// INIM fork F-12 (ADR-018): the session accepts only an Encrypted LeaseSet2 (type 5) with
++	// per-client DH auth; any other LeaseSet from the client is refused and never published
++	const char INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET[] = "inim.requireClientAuthLeaseSet";
+ 
+ 	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
+ 	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
+@@ -105,6 +108,8 @@ namespace client
+ 			bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
+ 			const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override; // for 4 only
+ 			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
++			uint32_t GetClientLeaseSetPublished () const { return m_LastClientLeaseSetPublished; }; // INIM fork F-12: current Encrypted LS2 (0: none)
++			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
+ 
+ 		protected:
+ 
+@@ -135,6 +140,9 @@ namespace client
+ 			std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey> > m_EncryptionKeys; // last is most preferable
+ 			uint64_t m_LeaseSetExpirationTime;
+ 			bool m_IsCreatingLeaseSet, m_IsSameThread;
++			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
++			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
++			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
+ 			boost::asio::steady_timer m_LeaseSetCreationTimer, m_ReadinessCheckTimer;
+ 			i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE> > m_I2NPMsgsPool;
+ 	};
+diff --git a/tests/.gitignore b/tests/.gitignore
+index e0ce5a17..a47a3355 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -13,3 +13,4 @@
+ /test-keyring-revocation
+ /test-keyring-preload
+ /test-allowlist
++/test-i2cp-els
+diff --git a/tests/Makefile b/tests/Makefile
+index fbbec68b..65b64aed 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -4,11 +4,13 @@ CXXFLAGS += -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++17 -D_G
+ INCFLAGS += -I../libi2pd
+ 
+ LIBI2PD = ../libi2pd.a
++LIBI2PDCLIENT = ../libi2pdclient.a
+ 
+ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+-	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist
++	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
++	test-i2cp-els
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -69,6 +71,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
+ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-12 (ADR-018): also exercises I2CPDestination (libi2pdclient)
++test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-i2cp-els.cpp b/tests/test-i2cp-els.cpp
+new file mode 100644
+index 00000000..ddc01107
+--- /dev/null
++++ b/tests/test-i2cp-els.cpp
+@@ -0,0 +1,232 @@
++// INIM fork F-12 (ADR-018): Encrypted LeaseSet2 built and signed by the I2CP client.
++// The "client" here is i2pd's own builder (LocalEncryptedLeaseSet2 from an inner LS2),
++// i.e. the reference format peers' routers parse. No tunnels, no network.
++//  L1  stock ingestion of a DH-auth LS (no key): inner layer unreadable, store hash zero
++//  L2  F-12 ingestion with the self entry: accepted, store hash of the day, inner == built inner
++//  L3  the self entry does not disturb the real client; a stranger still can't read it
++//  L4  no self entry                         -> refused, store hash zero
++//  L5  the session holds another X25519 key   -> refused
++//  L6  LeaseSet of another Destination        -> refused (blinded key mismatch)
++//  L7  no client auth: refused when DH is required, accepted otherwise (stock-compatible)
++//  L8  one ciphertext byte flipped            -> refused (outer signature)
++//  L9  outer expiry beyond its UTC blinding day (re-signed) -> refused
++//  L10 inner LS2 does not list the session's X25519 key     -> refused
++//  I1-I5 I2CPDestination::LeaseSet2Created with inim.requireClientAuthLeaseSet=true:
++//      type-3 LS2 refused; Encrypted LS2 accepted; same version again refused (not newer);
++//      a newer one without the self entry refused; a newer valid one accepted.
++#include <cassert>
++#include <chrono>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <string>
++#include <thread>
++#include <vector>
++#include <openssl/rand.h>
++#include "Blinding.h"
++#include "Crypto.h"
++#include "I2PEndian.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Timestamp.h"
++#include "I2CP.h"
++
++using namespace i2p::data;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// inner standard LS2 as the core builds it: published-encrypted flag, one ECIES-X25519
++// key section, two leases ending in 'ttl' seconds, signed by the Destination
++static std::shared_ptr<LocalLeaseSet2> BuildInner (const PrivateKeys& keys, const uint8_t * lsPub, uint32_t published, uint16_t ttl = 600)
++{
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> b (identity->GetFullLen ());
++	identity->ToBuffer (b.data (), b.size ());
++	auto put16 = [&b](uint16_t v) { b.push_back (v >> 8); b.push_back (v); };
++	auto put32 = [&](uint32_t v) { put16 (v >> 16); put16 (v); };
++	put32 (published); put16 (ttl); put16 (LEASESET2_FLAG_PUBLISHED_ENCRYPTED); put16 (0); // properties
++	b.push_back (1); put16 (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD); put16 (32);
++	b.insert (b.end (), lsPub, lsPub + 32);
++	b.push_back (2); // leases: gateway 32, tunnel id 4, end (s) 4
++	for (int i = 0; i < 2; i++)
++	{
++		uint8_t gw[32]; RAND_bytes (gw, 32);
++		b.insert (b.end (), gw, gw + 32);
++		put32 (1000 + i); put32 (published + ttl);
++	}
++	std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_STANDARD_LEASESET2);
++	sb.insert (sb.end (), b.begin (), b.end ());
++	std::vector<uint8_t> sig (keys.GetSignatureLen ());
++	keys.Sign (sb.data (), sb.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	auto ls = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, identity, b.data (), b.size ());
++	ls->SetExpirationTime ((uint64_t)(published + ttl)*1000LL);
++	return ls;
++}
++
++static std::vector<uint8_t> BuildELS (std::shared_ptr<LocalLeaseSet2> inner, const PrivateKeys& keys,
++	int authType, const std::vector<const uint8_t *>& clients)
++{
++	std::shared_ptr<std::vector<AuthPublicKey> > auth;
++	if (authType != ENCRYPTED_LEASESET_AUTH_TYPE_NONE)
++	{
++		auth = std::make_shared<std::vector<AuthPublicKey> > ();
++		for (auto c: clients) { AuthPublicKey a; memcpy (a, c, 32); auth->push_back (a); }
++	}
++	LocalEncryptedLeaseSet2 els (inner, keys, authType, auth);
++	return std::vector<uint8_t> (els.GetBuffer (), els.GetBuffer () + els.GetBufferLen ());
++}
++
++static std::string Ingest (std::shared_ptr<const IdentityEx> identity, const std::vector<uint8_t>& buf,
++	const uint8_t * selfKey, bool requireDH, std::shared_ptr<LocalEncryptedLeaseSet2> * out = nullptr)
++{
++	std::string error;
++	auto els = std::make_shared<LocalEncryptedLeaseSet2> (identity, buf.data (), buf.size (), selfKey, requireDH, error);
++	if (out) *out = els;
++	if (els->IsAccepted ()) { assert (error.empty ()); return ""; }
++	assert (!error.empty ());
++	assert (els->GetStoreHash ().IsZero ()); // never a store hash for a refused LeaseSet
++	return error;
++}
++
++static bool ReadsAs (std::shared_ptr<const IdentityEx> identity, const std::vector<uint8_t>& buf, const uint8_t * clientPriv)
++{
++	LeaseSet2 ls (buf.data (), buf.size (), std::make_shared<BlindedPublicKey>(identity), nullptr, clientPriv);
++	return ls.IsValid () && ls.GetIdentHash () == identity->GetIdentHash ();
++}
++
++int main ()
++{
++	auto owner = NewKeys ();
++	auto identity = owner.GetPublic ();
++	i2p::crypto::X25519Keys lsKey, alice, stranger, other;
++	lsKey.GenerateKeys (); alice.GenerateKeys (); stranger.GenerateKeys (); other.GenerateKeys ();
++	uint8_t lsPriv[32], alicePriv[32], strangerPriv[32], otherPriv[32];
++	lsKey.GetPrivateKey (lsPriv); alice.GetPrivateKey (alicePriv);
++	stranger.GetPrivateKey (strangerPriv); other.GetPrivateKey (otherPriv);
++	uint32_t now = i2p::util::GetSecondsSinceEpoch ();
++	auto inner = BuildInner (owner, lsKey.GetPublicKey (), now);
++	auto withSelf = BuildELS (inner, owner, ENCRYPTED_LEASESET_AUTH_TYPE_DH, {alice.GetPublicKey (), lsKey.GetPublicKey ()});
++	auto aliceOnly = BuildELS (inner, owner, ENCRYPTED_LEASESET_AUTH_TYPE_DH, {alice.GetPublicKey ()});
++	char date[9]; i2p::util::GetDateString (now, date);
++	auto expectedStoreHash = BlindedPublicKey (identity).GetStoreHash (date);
++
++	// L1 stock ingestion: the router has no client key, the inner layer is unreadable
++	{
++		LocalEncryptedLeaseSet2 stock (identity, aliceOnly.data (), aliceOnly.size ());
++		assert (!stock.GetInnerLeaseSet ());
++		assert (stock.GetStoreHash ().IsZero () && stock.GetStoreHash () != expectedStoreHash);
++		std::cout << "L1 stock: DH-auth LeaseSet from I2CP unreadable, no store hash" << std::endl;
++	}
++	// L2 accepted with the self entry
++	{
++		std::shared_ptr<LocalEncryptedLeaseSet2> els;
++		assert (Ingest (identity, withSelf, lsPriv, true, &els) == "");
++		assert (els->GetStoreHash () == expectedStoreHash);
++		auto in = els->GetInnerLeaseSet ();
++		assert (in && in->GetIdentHash () == identity->GetIdentHash ());
++		assert (in->GetBufferLen () == inner->GetBufferLen () && !memcmp (in->GetBuffer (), inner->GetBuffer (), inner->GetBufferLen ()));
++		assert (els->GetOuterPublishedTimestamp () >= now && els->GetExpirationTime () > (uint64_t)now*1000LL);
++		std::cout << "L2 self entry: accepted, store hash of the day, inner layer == built" << std::endl;
++	}
++	// L3 real client unaffected, stranger refused
++	assert (ReadsAs (identity, withSelf, alicePriv) && ReadsAs (identity, withSelf, lsPriv));
++	assert (!ReadsAs (identity, withSelf, strangerPriv));
++	std::cout << "L3 client reads it, stranger does not" << std::endl;
++	// L4 no self entry
++	assert (Ingest (identity, aliceOnly, lsPriv, true).find ("client-auth entry") != std::string::npos);
++	std::cout << "L4 no self entry: refused" << std::endl;
++	// L5 the session holds another key
++	assert (Ingest (identity, withSelf, otherPriv, true) != "");
++	std::cout << "L5 other session key: refused" << std::endl;
++	// L6 another Destination's LeaseSet under this session's identity
++	{
++		auto mallory = NewKeys ();
++		auto foreign = BuildELS (BuildInner (mallory, lsKey.GetPublicKey (), now), mallory,
++			ENCRYPTED_LEASESET_AUTH_TYPE_DH, {lsKey.GetPublicKey ()});
++		assert (Ingest (identity, foreign, lsPriv, true) != "");
++		std::cout << "L6 foreign Destination: refused" << std::endl;
++	}
++	// L7 no client auth
++	{
++		auto open = BuildELS (inner, owner, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, {});
++		assert (Ingest (identity, open, lsPriv, true).find ("per-client auth") != std::string::npos);
++		std::shared_ptr<LocalEncryptedLeaseSet2> els;
++		assert (Ingest (identity, open, lsPriv, false, &els) == "" && els->GetStoreHash () == expectedStoreHash);
++		std::cout << "L7 no client auth: refused with DH required, accepted otherwise" << std::endl;
++	}
++	// L8 tampered ciphertext
++	{
++		auto t = withSelf; t[t.size () - 100] ^= 0x01;
++		assert (Ingest (identity, t, lsPriv, true) != "");
++		std::cout << "L8 tampered: refused" << std::endl;
++	}
++	// L9 expiry beyond the blinding day: rewrite 'expires' and re-sign the outer layer
++	{
++		auto t = withSelf;
++		BlindedPublicKey bk (identity);
++		uint8_t blindedPriv[64], blindedPub[128];
++		size_t pubLen = bk.BlindPrivateKey (owner.GetSigningPrivateKey (), date, blindedPriv, blindedPub);
++		std::unique_ptr<i2p::crypto::Signer> signer (PrivateKeys::CreateSigner (bk.GetBlindedSigType (), blindedPriv));
++		size_t expOff = 2 + pubLen + 4;
++		uint32_t published = bufbe32toh (t.data () + 2 + pubLen);
++		uint32_t tooLong = (uint32_t)(((uint64_t)published/86400 + 1)*86400 - published + 60);
++		htobe16buf (t.data () + expOff, tooLong > 65535 ? 65535 : tooLong);
++		if (tooLong <= 65535)
++		{
++			size_t sigLen = 64;
++			std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
++			sb.insert (sb.end (), t.begin (), t.end () - sigLen);
++			signer->Sign (sb.data (), sb.size (), t.data () + t.size () - sigLen);
++			assert (Ingest (identity, t, lsPriv, true).find ("blinding day") != std::string::npos);
++			std::cout << "L9 expiry beyond its UTC day: refused" << std::endl;
++		}
++		else
++			std::cout << "L9 skipped: more than 65535 s to UTC midnight is impossible" << std::endl;
++	}
++	// L10 inner LS2 lists another X25519 key than the session holds
++	{
++		auto wrongInner = BuildInner (owner, other.GetPublicKey (), now);
++		auto t = BuildELS (wrongInner, owner, ENCRYPTED_LEASESET_AUTH_TYPE_DH, {alice.GetPublicKey (), lsKey.GetPublicKey ()});
++		assert (Ingest (identity, t, lsPriv, true).find ("does not list") != std::string::npos);
++		std::cout << "L10 inner lists another key: refused" << std::endl;
++	}
++
++	// I1-I5 the I2CP glue
++	{
++		boost::asio::io_context service;
++		i2p::util::Mapping params;
++		params.Insert (i2p::client::INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, "true");
++		auto dest = std::make_shared<i2p::client::I2CPDestination> (service, nullptr, identity, true, true, params);
++		dest->SetECIESx25519EncryptionPrivateKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, lsPriv);
++		dest->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, inner->GetBuffer (), inner->GetBufferLen ());
++		assert (dest->GetClientLeaseSetPublished () == 0 && dest->GetNumLeaseSetsInstalled () == 0);
++		std::cout << "I1 type-3 LeaseSet2 refused (DH required)" << std::endl;
++		dest->LeaseSet2Created (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, withSelf.data (), withSelf.size ());
++		uint32_t first = dest->GetClientLeaseSetPublished ();
++		assert (first >= now && dest->GetNumLeaseSetsInstalled () == 1);
++		std::cout << "I2 Encrypted LeaseSet2 accepted" << std::endl;
++		dest->LeaseSet2Created (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, withSelf.data (), withSelf.size ());
++		assert (dest->GetClientLeaseSetPublished () == first && dest->GetNumLeaseSetsInstalled () == 1);
++		std::cout << "I3 same version again refused (not newer)" << std::endl;
++		std::this_thread::sleep_for (std::chrono::milliseconds (1100));
++		uint32_t later = i2p::util::GetSecondsSinceEpoch ();
++		auto inner2 = BuildInner (owner, lsKey.GetPublicKey (), later);
++		auto noSelf2 = BuildELS (inner2, owner, ENCRYPTED_LEASESET_AUTH_TYPE_DH, {alice.GetPublicKey ()});
++		dest->LeaseSet2Created (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, noSelf2.data (), noSelf2.size ());
++		assert (dest->GetClientLeaseSetPublished () == first && dest->GetNumLeaseSetsInstalled () == 1);
++		std::cout << "I4 newer version without the self entry refused" << std::endl;
++		auto withSelf2 = BuildELS (inner2, owner, ENCRYPTED_LEASESET_AUTH_TYPE_DH, {lsKey.GetPublicKey ()});
++		dest->LeaseSet2Created (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, withSelf2.data (), withSelf2.size ());
++		assert (dest->GetClientLeaseSetPublished () > first && dest->GetNumLeaseSetsInstalled () == 2);
++		std::cout << "I5 newer valid version accepted (republish)" << std::endl;
++	}
++
++	OPENSSL_cleanse (lsPriv, 32); OPENSSL_cleanse (alicePriv, 32);
++	OPENSSL_cleanse (strangerPriv, 32); OPENSSL_cleanse (otherPriv, 32);
++	std::cout << "test-i2cp-els: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

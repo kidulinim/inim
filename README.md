@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP) is proposed with the router side implemented and awaiting its CI run. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -13,13 +13,14 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **F-4 PASSED** — inbound allowlist by ECIES-X25519 static key, 13/13 modes in CI ([results](docs/plans/f4-results.md)) |
-| Next | **ADR-018** (Encrypted LeaseSet construction path), then F-5/F-8 and E-2…E-10 |
+| In verification | **ADR-018** — the core builds the Encrypted LeaseSet over I2CP; router side: patches 0006 (F-4 for I2CP sessions) and 0007 (F-12); passed locally, CI run of record pending ([ADR](docs/adr/ADR-018-encrypted-leaseset-construction.md), [results](docs/plans/adr018-results.md)) |
+| Next | **F-5/F-8** (control channel and events, incl. LeaseSet verification), then E-2…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **7 of 149 (4 %)** |
+| **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **7 of 150 (4 %)** |
 | Latest status audit | 2026-12-07 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (149 criteria) with its status and evidence. Seven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 35 %, Phases 2–12 not started → ≈ 5 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Seven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 35 %, Phases 2–12 not started → ≈ 5 % of the total.
 
 ## What INIM is intended to provide
 
@@ -44,13 +45,15 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, five patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, seven patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
   - `0004` F-4 — inbound allowlist by the sender's ECIES-X25519 static key in the New Session handler: unknown and anonymous senders dropped before the payload is decrypted, an allowlisted key accepted only after the payload AEAD succeeds, ElGamal new sessions dropped, no reply, rate-limited counters; removing a key revokes its sessions;
-  - `0005` test-only live allowlist control for the F-4 stand, compiled only with `-DINIM_TEST_HOOKS`.
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0005` test-only live allowlist control for the F-4 stand, compiled only with `-DINIM_TEST_HOOKS`;
+  - `0006` F-4 — the allowlist options are also read for I2CP sessions (the INIM path; before, only server tunnels read them) (CI verification pending);
+  - `0007` F-12 (ADR-018) — the router accepts an Encrypted LeaseSet that the core built and signed with per-client DH auth: it reads it through the self entry, checks signature, identity, key and the UTC day, and publishes it under the right store hash; anything else is refused (CI verification pending).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -65,9 +68,9 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-4 CI run of record** — the 13-mode suite on the F-4 commit; then AC-P1-F04 becomes COMPLETE ([design](docs/plans/f4-interception-point.md), [test matrix](docs/plans/f4-test-matrix.md), [results](docs/plans/f4-results.md)).
-2. **ADR-018** — decide the Encrypted LeaseSet construction path (core over I2CP vs embedded `ClientDestination`); now unblocked by E-1. It fixes the scope of F-2/F-3.
-3. E-2…E-10 (Appendix C), F-5…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
+1. **ADR-018 CI run of record** — the 17-mode suite on the ADR-018 commit; then F-12 and the ADR-018 decision (AC-P1-F12, AC-P1-G02) become COMPLETE, after the owner approves the ADR ([ADR](docs/adr/ADR-018-encrypted-leaseset-construction.md), [test matrix](docs/plans/adr018-test-matrix.md), [results](docs/plans/adr018-results.md)).
+2. **F-5/F-8** — control channel and events; includes the `leaseset_verified` event and the fix of upstream's type-5 publish verification (ADR-018).
+3. E-2…E-10 (Appendix C), F-6…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
 
 Owner decision pending: whether E-10 belongs to the Phase 1 exit gate (§13 lists E-1…E-9, Appendix C also E-10).
@@ -87,7 +90,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
-| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-4, F-11 done |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-4, F-11 done; ADR-018 and F-12 implemented, CI pending |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
 | 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |

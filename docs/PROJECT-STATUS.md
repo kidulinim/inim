@@ -12,10 +12,10 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **7 of 149 → 4 %** (`floor(100 × 7 / 149)`) |
+| Criteria complete | **7 of 150 → 4 %** (`floor(100 × 7 / 150)`) |
 | Effort-weighted estimate | **≈ 5 %** ((2×0.7 + 12×0.35) / 104 = 5.4 %, phase weights below) |
-| In progress / verification pending | 6 |
-| Blocked | 2 (F-2, F-3: scope depends on ADR-018) |
+| In progress / verification pending | 9 |
+| Blocked | 0 |
 | Not started / not verified | 134 |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
@@ -25,7 +25,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 4 / 32 | 12 | ~35 % | **current** — E-1, F-1, F-4, F-11 done |
+| 1 | i2pd fork and transport proof of concept | 4 / 33 | 12 | ~35 % | **current** — E-1, F-1, F-4, F-11 done; ADR-018 and F-12 implemented, CI pending |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -37,7 +37,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **6 / 149** | **104** | **≈ 5 %** | |
+| | **Total** | **7 / 150** | **104** | **≈ 5 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -74,9 +74,9 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
 | AC-P1-F01 | App. A F-1 | Key ring per remote Destination keyed by blinded ident; no legacy mode; removal evicts cache and revokes sessions | **COMPLETE** | patch 0001; unit test `test-keyring-revocation`; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
-| AC-P1-F02 | App. A F-2 | Runtime client-entry add/remove + republish + confirmation event (embedded path only) | BLOCKED | scope depends on ADR-018 (I2CP path: done by the core) |
-| AC-P1-F03 | App. A F-3 | Client-list padding in size buckets (embedded path only) | BLOCKED | scope depends on ADR-018 |
-| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | **COMPLETE** | patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) on `19c2cac7`: U1–U9 in both builds, 13/13 stand modes PASS (3 F-4 + 10 E-1 regression), V1–V8 ok; evidence `runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/` |
+| AC-P1-F02 | App. A F-2, ADR-018 | Fork part (ADR-018): an unsolicited CreateLeaseSet2 is accepted as a republish; confirmation event `leaseset_verified` (F-5). The client-entry list itself is built by the core (Phase 4) | IN PROGRESS | republish: patch 0007, `test-i2cp-els` I5, stand `elsrevoke` (local, [adr018-results.md](plans/adr018-results.md)); confirmation event: with F-5 |
+| AC-P1-F03 | App. A F-3, ADR-018 | Client-list padding in size buckets — done by the core (ADR-018, C-2); the fork accepts any count up to the format limit | NOT STARTED | core requirement, Phase 4; bucket sizes from E-6 |
+| AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | **COMPLETE** | patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) on `19c2cac7`: U1–U9 in both builds, 13/13 stand modes PASS (3 F-4 + 10 E-1 regression), V1–V8 ok; evidence `runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/`. I2CP sessions: the options were read only by `ClientDestination` (ADR-018, fact 5); patch 0006 reads them in `LeaseSetDestination`, stand `elsdeny` (local; CI pending) |
 | AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED |  |
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
@@ -84,6 +84,7 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | AC-P1-F09 | App. A F-9 | Datagram2/3 over I2CP | NOT STARTED | [TV]: no protocol dispatch in I2CP.cpp |
 | AC-P1-F10 | App. A F-10 | Reproducible builds, Android JNI target, pinned base, rebased series | IN PROGRESS | CI workflow `build-i2pd-fork`; pinned base + series + CI done; reproducible build and JNI target not started |
 | AC-P1-F11 | App. A F-11 | I2CP lookup of blinded (b33) destinations with the session key ring; re-resolution after expiry | **COMPLETE** | patch 0002; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
+| AC-P1-F12 | ADR-018 (spec v0.12 proposed) | I2CP ingestion of a client-built Encrypted LS2 with per-client DH auth: outer signature, blinded key of the identity for the published day, expiry within that day, inner layer read with the self entry, inner LS2 of this identity listing the session key; store hash of that day; refused otherwise; not-newer refused; `inim.requireClientAuthLeaseSet` | IMPLEMENTED — VERIFICATION PENDING | patch 0007; `test-i2cp-els` L1–L10, I1–I5, mutations M1–M7 killed; stand `els1`, `els2`, `elsdeny`, `elsrevoke` PASS locally ([adr018-results.md](plans/adr018-results.md)); criteria [adr018-test-matrix.md](plans/adr018-test-matrix.md); CI run of record pending |
 
 ### Phase 1 — experiments (Appendix C)
 
@@ -104,10 +105,10 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P1-B01 | App. B | `i2cp.leaseSetType=5` mandatory; sessions without it rejected | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; rejection of other types not tested |
+| AC-P1-B01 | App. B | `i2cp.leaseSetType=5` mandatory; sessions without it rejected | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; I2CP sessions: `inim.requireClientAuthLeaseSet` refuses every other LeaseSet type (patch 0007, `test-i2cp-els` I1) |
 | AC-P1-B02 | App. B | `i2cp.leaseSetEncType` (ECIES-X25519 default) | NOT VERIFIED |  |
-| AC-P1-B03 | App. B | `i2cp.leaseSetAuthType=1` (DH) mandatory | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; client requires DH auth (case 7) |
-| AC-P1-B04 | App. B | `i2cp.leaseSetClient.dh.nnn`: runtime update, republish timing, slot reuse | NOT VERIFIED | lifecycle questions open (E-5) |
+| AC-P1-B03 | App. B | `i2cp.leaseSetAuthType=1` (DH) mandatory | IN PROGRESS | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); used by srv in E-1; client requires DH auth (case 7); I2CP sessions: Encrypted LS2 without client auth refused under `inim.requireClientAuthLeaseSet` (`test-i2cp-els` L7) |
+| AC-P1-B04 | App. B | `i2cp.leaseSetClient.dh.nnn`: runtime update, republish timing, slot reuse | NOT VERIFIED | ADR-018: not used over I2CP (the core builds the list and republishes); candidate for N/A, owner decision |
 | AC-P1-B05 | App. B | `i2cp.leaseSetClient.psk.nnn` not used | NOT VERIFIED | candidate for N/A — owner decision |
 | AC-P1-B06 | App. B | `i2cp.leaseSetPrivKey` rejected by the fork | IMPLEMENTED — VERIFICATION PENDING | patch 0002 (session refused); no two-router test yet |
 | AC-P1-B07 | App. B | `i2cp.leaseSetSecret` | NOT VERIFIED | [i2pd-2.61.0-phase0.md](verification/i2pd-2.61.0-phase0.md); absent in 2.61.0 sources — candidate for N/A, owner decision |
@@ -117,7 +118,7 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
 | AC-P1-G01 | §13 P1 gate, App. D | ADR-002 decided from E-3 | NOT STARTED |  |
-| AC-P1-G02 | App. A F-2/F-3, App. D | ADR-018 decided (Encrypted LeaseSet built by the core over I2CP vs embedded ClientDestination) | NOT STARTED | unblocked by E-1 |
+| AC-P1-G02 | App. A F-2/F-3, App. D | ADR-018 decided (Encrypted LeaseSet built by the core over I2CP vs embedded ClientDestination) | IMPLEMENTED — VERIFICATION PENDING | [ADR-018](adr/ADR-018-encrypted-leaseset-construction.md): Option A (core builds over I2CP), status proposed; criteria [adr018-test-matrix.md](plans/adr018-test-matrix.md); local results [adr018-results.md](plans/adr018-results.md); COMPLETE with the owner's approval and the CI run of record |
 | AC-P1-G03 | App. C / §13 | E-10 scope in the Phase 1 gate decided by the owner | NOT STARTED |  |
 | AC-P1-G04 | §13 P1 gate | Phase 1 gate review signed off | NOT STARTED |  |
 
@@ -306,3 +307,4 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | 2026-12-06 | 1 | F-4 implemented: patches 0004 (allowlist) and 0005 (test-only control), unit test `test-allowlist`, stand modes `f4allow`/`f4deny`/`f4revoke`, CI suite 13 modes. AC-P1-F04 IN PROGRESS → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/f4-results.md`); COMPLETE only with the CI run of record. Tallies unchanged (6 / 149). |
 | 2026-12-06 | 1 | F-4 evidence of record added from CI run 47668564077 (commit `19c2cac725d8b4b62ece67f4f3cd6919e2883c05`, 13/13 modes PASS, V1–V8 ok): AC-P1-F04 IMPLEMENTED — VERIFICATION PENDING → COMPLETE (evidence column now links run 47668564077 and `runs/19c2cac…/e1/47668564077-1/`); tallies 7/149 (4 %), Phase 1 4/32 (~35 %). `docs/plans/f4-results.md` evidence of record and observations of the three F-4 modes recorded as seen in the CI logs. No criteria text changed. |
 | 2026-12-07 | 1 | Review of the F-4 evidence commit: README dashboard table repaired (a blank line split it, rows from "Next" on did not render), README Phase 1 share aligned with the register (~35 %), AC-P1-F04 evidence column given the `ci-evidence` path the previous entry refers to, `f4-results.md` evidence path made concrete and the local/CI split of the observations made explicit. No status or criteria change. |
+| 2026-12-07 | 1 | ADR-018 proposed (Option A: the core builds the Encrypted LeaseSet over I2CP). Findings recorded in the ADR: stock i2pd cannot ingest a client-built DH-auth LeaseSet (store hash indeterminate, no inner layer); the F-4 options were read only by `ClientDestination`, so I2CP sessions ignored them although AC-P1-F04 was recorded COMPLETE and the fork README said otherwise (the F-4 stand tested only a server tunnel); publish confirmation and upstream type-5 verification do not prove the floodfill holds the new version (moved to F-5). Patches 0006 (F-4 options in `LeaseSetDestination`) and 0007 (F-12). New criterion AC-P1-F12 (denominator 149 → 150). AC-P1-F02 BLOCKED → IN PROGRESS (fork part per ADR-018), AC-P1-F03 BLOCKED → NOT STARTED (core, Phase 4), AC-P1-G02 → IMPLEMENTED — VERIFICATION PENDING, AC-P1-F12 → IMPLEMENTED — VERIFICATION PENDING. Total row corrected (it still said 6 / 149 after the F-4 evidence commit). Tallies: 7 / 150 complete. |

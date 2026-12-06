@@ -15,7 +15,9 @@
 #       "OK: MaybeLoadTestKeyRing absent in regular build" and
 #       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
 #   V7  e1 evidence isolation: srv_identity in each <mode>.txt (case*, f4*) == 'Local
-#       address' of the SAME run dir's srv.log; a missing identifier is FAIL
+#       address' of the SAME run dir's srv.log; for els* (ADR-018, srv's
+#       Destination is an I2CP session) srv_store_hash == the first F-12
+#       accept line of that srv.log; a missing identifier is FAIL
 #   V8  round 13: e1 completeness + no key material -- exactly one run dir
 #       per expected case, each case*.txt carries its PASS markers and no
 #       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
@@ -66,12 +68,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -145,10 +147,18 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt "$d"f4*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt; do
         [ -f "$c" ] || continue
-        sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
-        sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//')
+        case "$(basename "$c")" in
+          els*)
+            # ADR-018: srv's Destination is an I2CP session (no 'Local address');
+            # the store hash derived from srv.keys binds srv.log to this run
+            sid_case=$(grep -aoE 'srv_store_hash=[a-z2-7]+' "$c" | head -1 | cut -d= -f2)
+            sid_log=$(grep -aoE 'I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $NF}') ;;
+          *)
+            sid_case=$(grep -aoE 'srv_identity=[a-z0-9]+' "$c" | head -1 | cut -d= -f2)
+            sid_log=$(grep -aoE 'Local address [a-z0-9]+\.b32\.i2p' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $3}' | sed 's/\.b32\.i2p//') ;;
+        esac
         # round 13: an identifier that cannot be read is FAIL, never a silent
         # pass (same rule as e1-lib.sh v7_identity_check, round 12 D1).
         if [ -z "$sid_case" ] || [ -z "$sid_log" ]; then
@@ -167,7 +177,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -194,7 +204,7 @@ else
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
     # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -228,6 +238,11 @@ else
         f4allow)  need="OK(V7)|OK(f4allow): srv allowlist enabled with 1 key|OK(f4allow): srv received send1|OK(f4allow): no F-4 drop for the allowlisted sender|PASS (scenario expectations" ;;
         f4deny)   need="OK(V7)|OK(f4deny): srv allowlist enabled with 1 key|OK(f4deny): F-4 dropped the probe's New Session(s)|OK(f4deny): no srv receipt of send1|OK(f4deny): drop counter lines=|OK(f4deny): no per-packet failure lines|PASS (scenario expectations" ;;
         f4revoke) need="OK(V7)|OK(f4revoke): srv allowlist enabled with 1 key|OK(f4revoke): srv received send1 before the removal|OK(f4revoke): hook: key removed and the live session revoked|OK(f4revoke): no srv receipt in [removal..+30s]|OK(f4revoke): new session from the removed key dropped|OK(f4revoke): no srv receipt of send3|PASS (scenario expectations" ;;
+        # ADR-018 stand modes (docs/plans/adr018-test-matrix.md)
+        els1)      need="OK(V7)|OK(els1): C1:|OK(els1): C2:|OK(els1): C3:|OK(els1): 1:|OK(els1): 2:|OK(els1): 3:|OK(els1): 4:|PASS (scenario expectations" ;;
+        els2)      need="OK(V7)|OK(els2): C1:|OK(els2): C2:|OK(els2): C3:|OK(els2): 1:|OK(els2): 2:|PASS (scenario expectations" ;;
+        elsdeny)   need="OK(V7)|OK(elsdeny): C1:|OK(elsdeny): C2:|OK(elsdeny): C3:|OK(elsdeny): 1:|OK(elsdeny): 2:|OK(elsdeny): 3:|OK(elsdeny): 4:|PASS (scenario expectations" ;;
+        elsrevoke) need="OK(V7)|OK(elsrevoke): C1:|OK(elsrevoke): C2:|OK(elsrevoke): C3:|OK(elsrevoke): 1:|OK(elsrevoke): 2:|OK(elsrevoke): 3:|OK(elsrevoke): 4:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

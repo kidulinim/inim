@@ -53,6 +53,13 @@ export WDIR NETID
 
 gen_conf() {
   local name="$1" port="$2" floodfill="$3" i2cp="$4"
+  local i2cp_port=7654
+  # ADR-018 stand modes (e1-run.sh els*): srv's Destination is an I2CP session
+  # on srv itself (the owner builds its Encrypted LeaseSet2), so srv runs I2CP
+  # on its own port and no server tunnel.
+  if [ "$name" = srv ] && [ -f "$E1MAT/srv-i2cp.enable" ]; then
+    i2cp=true; i2cp_port=7655
+  fi
   mkdir -p "$WDIR/$name/data"
   # Round 13 (R1 mode 2 root cause): ff1 must NOT know ff2 when it starts, so
   # that it never dials ff2 itself. Only ff2 dials ff1 (ff1 is already
@@ -110,7 +117,7 @@ socksproxy.enabled = false
 sam.enabled = false
 bob.enabled = false
 i2cp.enabled = $i2cp
-i2cp.port = 7654
+i2cp.port = $i2cp_port
 i2pcontrol.enabled = false
 upnp.enabled = false
 http.enabled = false
@@ -391,7 +398,14 @@ PY
   echo "[e1-stand] waiting for type-5 LeaseSet on all floodfills ($FFS)..."
   total_ff=$(echo $FFS | wc -w)
   type5_wait=0; type5_ok=0
-  while [ $type5_wait -lt 90 ]; do
+  if [ -f "$E1MAT/srv-i2cp.enable" ]; then
+    # ADR-018 modes: no LeaseSet exists before the probe's owner session
+    # publishes one; the same gate (type 5 on every floodfill) runs in the
+    # probe right after that publish (adr018-test-matrix.md, C3).
+    echo "[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)"
+    type5_ok=$total_ff
+  fi
+  while [ $type5_ok -lt "$total_ff" ] && [ $type5_wait -lt 90 ]; do
     sleep 5
     type5_wait=$((type5_wait + 5))
     type5_ok=0

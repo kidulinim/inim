@@ -23,7 +23,8 @@ HELPER="$E1MAT/e1-keyhelper"
 rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/srv-ls.4.dat" "$E1MAT/srv-ls.4.b32" "$E1MAT/srv-ls.pub_b64" \
       "$E1MAT/p4.json" "$E1MAT/allowlistctl.enable" "$E1MAT/allowlistctl.trigger" \
-      "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json"
+      "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json" \
+      "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -92,6 +93,49 @@ case "$CASE" in
       "$CLI_LS_PUB_B64" "$WDIR/srv.stdout" "$TRIGGER_JSON" > "$E1MAT/pf4.json";;
 esac
 
+# ADR-018 stand modes (docs/plans/adr018-test-matrix.md): srv's Destination is
+# an I2CP session on srv (the owner) that builds its Encrypted LeaseSet2 itself
+# (e1-keyhelper build-els, stand-in for the core). Keys generated here, before
+# the stand: the probe's LeaseSet key (its static key, for F-4) and the
+# owner's LeaseSet key. Private halves go to the probe via the environment
+# only. els2 lists a random key instead of the client credential; elsdeny
+# allowlists a random key instead of the probe's static key.
+OWNER_LS_PRIV_HEX=""; OWNER_LS_PRIV_B64=""
+case "$CASE" in
+  els1|els2|elsdeny|elsrevoke)
+    CLI_LS_PUB_B64=$("$HELPER" gen-lskey "$E1MAT/cli-ls.dat" | sed -n 's/^pub_b64=//p')
+    CLI_LS_PRIV_HEX=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    CLI_LS_PRIV_B64=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | base64 -w0)
+    "$HELPER" gen-lskey "$E1MAT/owner-ls.dat" > /dev/null
+    OWNER_LS_PRIV_HEX=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    OWNER_LS_PRIV_B64=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/cli-ls.dat" "$E1MAT/owner-ls.dat"
+    RANDOM_PUB_1=$("$HELPER" gen-lskey "$E1MAT/other-ls.dat" | sed -n 's/^pub_b64=//p')
+    RANDOM_PUB_2=$("$HELPER" gen-lskey "$E1MAT/other-ls.dat" | sed -n 's/^pub_b64=//p')
+    rm -f "$E1MAT/other-ls.dat"
+    ELS_AUTH="$SRV_AUTH_PUB"; [ "$CASE" = "els2" ] && ELS_AUTH="$RANDOM_PUB_1"
+    ELS_ALLOW="$CLI_LS_PUB_B64"; [ "$CASE" = "elsdeny" ] && ELS_ALLOW="$RANDOM_PUB_1"
+    if [ -z "$CLI_LS_PUB_B64" ] || [ "${#CLI_LS_PRIV_HEX}" != 64 ] || [ "${#OWNER_LS_PRIV_HEX}" != 64 ] \
+       || [ -z "$RANDOM_PUB_1" ] || [ -z "$RANDOM_PUB_2" ] || [ -z "$SRV_AUTH_PUB" ]; then
+      echo "[e1-run] FAIL: cannot generate the ADR-018 keys" >&2; exit 1
+    fi
+    touch "$E1MAT/srv-i2cp.enable"
+    FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+    cat > "$E1MAT/pels.json" <<EOF
+{
+  "owner_port": 7655,
+  "owner_opts": "inim.requireClientAuthLeaseSet=true;inim.allowlist=true;inim.allowlist.key.000=$ELS_ALLOW",
+  "auth_pubs": ["$ELS_AUTH"],
+  "revoke_auth_pubs": ["$RANDOM_PUB_2"],
+  "cli_pub_b64": "$CLI_PUB",
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+    echo "[e1-run] ADR-018: owner auth list=[$ELS_AUTH + self], allowlist=$ELS_ALLOW, probe static key=$CLI_LS_PUB_B64";;
+esac
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -117,6 +161,8 @@ $(if [ -n "$F4_ALLOW_KEY" ]; then
 fi)
 TUN
 cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
+# ADR-018 modes: no server tunnel on srv (its Destination is the I2CP owner)
+[ -f "$E1MAT/srv-i2cp.enable" ] && rm -f "$E1MAT/srv-tunnels.conf"
 # Round 15 trap 1 (cases 4/5 + negative controls): Ratchet-session revocation
 # in RemoveKeyRingKey only fires for peer_static_keys_b64 entries of the srv
 # record in keyring.json (m_KeyRingSessionKeys). That static key is NOT the
@@ -230,6 +276,12 @@ echo "[e1-run] waiting for server destination to publish encrypted LeaseSet2 ...
 # server destination really publishes its encrypted LeaseSet2 (visible in the
 # srv log). Bounded wait with progress, not a blind sleep.
 pub_wait=0
+if [ -f "$E1MAT/srv-i2cp.enable" ]; then
+  # ADR-018 modes: srv has no LeaseSet before the probe's owner session builds
+  # one; the probe waits for the F-12 accept line and the floodfills (C3)
+  echo "[e1-run] ADR-018 mode: the owner session publishes inside the probe"
+  pub_wait=60
+fi
 while [ $pub_wait -lt 60 ]; do
   if grep -aq "Published LeaseSet verified" "$WDIR/srv.stdout" 2>/dev/null; then
     echo "[e1-run] LeaseSet2 published and verified (${pub_wait}s)"
@@ -263,8 +315,9 @@ case "$CASE" in
   case4|case5|case4nc|case5nc) PROBE_LAST="$E1MAT/p4.json";;
   case6) PROBE_LAST="$WDIR/cli.stdout";;
   f4allow|f4deny|f4revoke) PROBE_LAST="$E1MAT/pf4.json";;
+  els1|els2|elsdeny|elsrevoke) PROBE_LAST="$E1MAT/pels.json";;
 esac
-E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
+E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -709,6 +762,121 @@ case "$CASE" in
     ;;
 esac
 
+# ADR-018 stand modes (docs/plans/adr018-test-matrix.md): srv-side criteria
+case "$CASE" in
+  els1|els2|elsdeny|elsrevoke)
+    { echo ""; echo "---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----"; } >> "$LOGDIR/$CASE.txt"
+    CSRV="$WDIR/srv.stdout"; CCLI="$WDIR/cli.stdout"
+    e_fail() { echo "  FAIL($CASE): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    e_ok()   { echo "  OK($CASE): $1" >> "$LOGDIR/$CASE.txt"; }
+    mark() { grep -aoE "^$1=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2; }
+    probe_line() { grep -a "^$1=" "$LOGDIR/$CASE.txt" | head -1; }
+    # C1: every accepted LeaseSet sits under srv.keys' store hash of its day
+    SCAN=$(els_f12_scan "$CSRV")
+    echo "$SCAN" | sed 's/^/  f12: /' >> "$LOGDIR/$CASE.txt"
+    NACC=$(echo "$SCAN" | grep -c '^accept ')
+    NREF=$(echo "$SCAN" | sed -n 's/^refused //p'); NNOI=$(echo "$SCAN" | sed -n 's/^noinner //p')
+    c1_bad=0; FIRST_SH=""
+    while read -r _ pub sh; do
+      [ -n "$pub" ] || continue
+      d=$(date -u -d "@$pub" +%Y%m%d)
+      exp=$("$HELPER" storehash "$E1MAT/srv.keys" "$d")
+      [ -z "$FIRST_SH" ] && FIRST_SH="$exp"
+      if [ "$sh" != "$exp" ]; then
+        c1_bad=1; echo "  store hash mismatch: published=$pub ($d) srv.log=$sh srv.keys=$exp" >> "$LOGDIR/$CASE.txt"
+      fi
+    done <<< "$(echo "$SCAN" | grep '^accept ')"
+    echo "srv_store_hash=$FIRST_SH" >> "$LOGDIR/$CASE.txt"
+    if [ "$NACC" -ge 1 ] && [ "$c1_bad" = 0 ] && [ "${NREF:-1}" = 0 ] && [ "${NNOI:-1}" = 0 ]; then
+      e_ok "C1: $NACC accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer"
+    else
+      e_fail "C1: accepted=$NACC mismatch=$c1_bad refused=$NREF noinner=$NNOI"
+    fi
+    # C2: the I2CP session read the F-4 options (patch 0006)
+    if grep -aq "Destination: F-4 inbound allowlist enabled, 1 key(s)" "$CSRV"; then
+      e_ok "C2: I2CP session allowlist enabled with 1 key"
+    else
+      e_fail "C2: srv.log has no 'F-4 inbound allowlist enabled, 1 key(s)'"
+    fi
+    # C3: the floodfill gate after the owner's publish (probe line)
+    FFL=$(grep -aoE '^type5_on_floodfills=[0-9]+/[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    if [ -n "$FFL" ] && [ "${FFL%/*}" = "${FFL#*/}" ]; then
+      e_ok "C3: type-5 LeaseSet on every floodfill ($FFL)"
+    else
+      e_fail "C3: type-5 LeaseSet not on every floodfill (${FFL:-no probe line})"
+    fi
+    RES_TS=$(mark resolve1_time_local); PING_TS=$(mark ping_send_time_local)
+    case "$CASE" in
+      els1)
+        case "$(probe_line resolve1_time_local)" in *" result=0") e_ok "1: client resolved srv's b33";;
+          *) e_fail "1: resolve1 not result=0";; esac
+        grep -aq '^owner_received_ping=True' "$LOGDIR/$CASE.txt" \
+          && e_ok "2: owner received els1-ping" || e_fail "2: owner did not receive els1-ping"
+        grep -aq '^client_received_pong=True' "$LOGDIR/$CASE.txt" \
+          && e_ok "3: client received the owner's els1-pong" || e_fail "3: client did not receive els1-pong"
+        if [ -n "$PING_TS" ]; then
+          r=$(f4_drop_report "$CSRV" "$PING_TS"); echo "  drop_report[ping..]: $r" >> "$LOGDIR/$CASE.txt"
+          case "$r" in lines=0\ *) e_ok "4: no F-4 drop for the authorised, allowlisted client";;
+                       *) e_fail "4: F-4 drop line present";; esac
+        else
+          e_fail "4: ping_send_time_local missing"
+        fi
+        ;;
+      els2)
+        case "$(probe_line resolve1_time_local)" in *" result=1") e_ok "1: resolve fail-closed (HostReply result=1)";;
+          *) e_fail "1: resolve1 not result=1";; esac
+        if [ -n "$RES_TS" ] && [ "$(needle_after "$CCLI" "$RES_TS" 'LeaseSet2: Client cookie DH not found' 60)" -ge 1 ]; then
+          e_ok "2: cli.log 'Client cookie DH not found' after the resolve (LeaseSet fetched, client excluded)"
+        else
+          e_fail "2: no 'Client cookie DH not found' in cli.log after the resolve"
+        fi
+        ;;
+      elsdeny)
+        case "$(probe_line resolve1_time_local)" in *" result=0") e_ok "1: client resolved srv's b33";;
+          *) e_fail "1: resolve1 not result=0";; esac
+        grep -aq '^owner_received_ping=False' "$LOGDIR/$CASE.txt" \
+          && e_ok "2: owner received nothing in 30 s" || e_fail "2: owner received the ping from a non-allowlisted sender"
+        if [ -n "$PING_TS" ]; then
+          r=$(f4_drop_report "$CSRV" "$PING_TS"); echo "  drop_report[ping..]: $r" >> "$LOGDIR/$CASE.txt"
+          na=$(echo "$r" | sed -n 's/.*not_allowlisted=\([0-9]*\).*/\1/p'); ln=$(echo "$r" | sed -n 's/^lines=\([0-9]*\).*/\1/p')
+          if [ "${na:-0}" -ge 1 ] && [ "${ln:-9}" -le 3 ]; then
+            e_ok "3: F-4 drop on the I2CP session: not_allowlisted=$na, lines=$ln"
+          else
+            e_fail "3: no rate-limited F-4 drop line with not_allowlisted>=1 ($r)"
+          fi
+          noise=$(f4_noise_count "$CSRV" "$PING_TS")
+          echo "  per-packet NS failure lines[ping..]=$noise (expect 0)" >> "$LOGDIR/$CASE.txt"
+          [ "$noise" -eq 0 ] && e_ok "4: no per-packet failure lines" || e_fail "4: per-packet failure lines present ($noise)"
+        else
+          e_fail "3/4: ping_send_time_local missing"
+        fi
+        ;;
+      elsrevoke)
+        grep -aq '^owner_received_ping=True' "$LOGDIR/$CASE.txt" \
+          && e_ok "1: session A resolved and the ping reached the owner" || e_fail "1: ping before the republish not received"
+        T2=$(grep -aoE '^republish_published=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+        T1=$(grep -aoE '^owner_published=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+        n2=$(echo "$SCAN" | grep -c "^accept ${T2:-x} ")
+        if [ -n "$T2" ] && [ -n "$T1" ] && [ "$T2" -gt "$T1" ] && [ "$n2" = 1 ]; then
+          e_ok "2: unsolicited republish accepted once (published $T2 > $T1)"
+        else
+          e_fail "2: republish T2=${T2:-?} T1=${T1:-?} accept lines=$n2"
+        fi
+        grep -aq '^republish_confirmed=True' "$LOGDIR/$CASE.txt" \
+          && e_ok "3: publish confirmation after the republish" || e_fail "3: no publish confirmation after the republish"
+        RB_TS=$(mark resolve_b_time_local)
+        case "$(probe_line resolve_b_time_local)" in *" result=1") rb1=1;; *) rb1=0;; esac
+        if [ "$rb1" = 1 ] && [ -n "$RB_TS" ] \
+           && [ "$(needle_after "$CCLI" "$RB_TS" 'LeaseSet2: Client cookie DH not found' 60)" -ge 1 ]; then
+          e_ok "4: fresh session B fail-closed after the republish (result=1, client excluded)"
+        else
+          e_fail "4: session B not fail-closed with 'Client cookie DH not found' after the republish"
+        fi
+        ;;
+    esac
+    ;;
+esac
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -719,7 +887,13 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # Round 12 item D1.2/D1.3: shared v7_identity_check (e1-lib.sh, selftested).
 # Never skips silently: if an identifier is missing the check is
 # FAIL(V7: not evaluated) and PROBE_RC=1.
-if ! v7_identity_check "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
+# ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
+# line); the identity binding is the store hash derived from srv.keys.
+case "$CASE" in
+  els*) V7_CHECK=v7_store_hash_check ;;
+  *)    V7_CHECK=v7_identity_check ;;
+esac
+if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
   PROBE_RC=1
 fi
 
@@ -727,7 +901,7 @@ fi
 # all .keys file content) over the full run dir before anything is
 # accepted as evidence. Any hit deletes the file and invalidates the run.
 echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
-export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64 $CLI_LS_PRIV_B64"
+export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64 $CLI_LS_PRIV_B64 $OWNER_LS_PRIV_B64"
 export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do

@@ -1,0 +1,138 @@
+From b4e0bbade3be44f33be8194b160f9c73a712f254 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 02:30:20 +0700
+Subject: [PATCH 6/7] F-4: read the allowlist options in LeaseSetDestination
+ (I2CP sessions too)
+
+The inim.allowlist / inim.allowlist.key.nnn options were read only by the
+ClientDestination constructor, so an I2CP session (I2CPDestination, the
+destination INIM's core uses, ADR-018) ignored them. The gate itself is in
+the common New Session handler and was already active for any destination
+with the allowlist enabled; only the option parsing was missing.
+
+ReadAllowlist moves to LeaseSetDestination and runs at the end of its
+params block. test-allowlist: check 5 builds a LeaseSetDestination that is
+not a ClientDestination and requires the allowlist from its options.
+---
+ libi2pd/Destination.cpp  |  7 +++++--
+ libi2pd/Destination.h    |  2 +-
+ tests/test-allowlist.cpp | 37 ++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 5072f7ae..411c4f10 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -96,6 +96,10 @@ namespace client
+ 				int streamingProfile = 0;
+ 				if (params->Get (I2CP_PARAM_STREAMING_PROFILE, streamingProfile))
+ 					isHighBandwidth = streamingProfile != STREAMING_PROFILE_INTERACTIVE;
++				// INIM fork F-4: read here, in the common base, so the options apply to
++				// every destination -- I2CP sessions (I2CPDestination, the INIM path,
++				// ADR-018) as well as tunnels.conf destinations (ClientDestination).
++				ReadAllowlist (params);
+ 			}
+ 		}
+ 		catch (std::exception & ex)
+@@ -1119,7 +1123,6 @@ namespace client
+ 						}
+ 					}
+ 				}
+-				ReadAllowlist (params); // INIM fork F-4
+ 			}
+ 		}
+ 		catch (std::exception & ex)
+@@ -1744,7 +1747,7 @@ namespace client
+ 			}
+ 	}
+ 
+-	void ClientDestination::ReadAllowlist (const i2p::util::Mapping * params)
++	void LeaseSetDestination::ReadAllowlist (const i2p::util::Mapping * params)
+ 	{
+ 		// INIM fork F-4: inim.allowlist=true enables the inbound allowlist; the
+ 		// initial keys come from the inim.allowlist.key.nnn group (static public keys,
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index 4361176b..152ce20f 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -208,6 +208,7 @@ namespace client
+ 			void HandleRequestTimoutTimer (const boost::system::error_code& ecode, const i2p::data::IdentHash& dest);
+ 			void HandleCleanupTimer (const boost::system::error_code& ecode);
+ 			void CleanupRemoteLeaseSets ();
++			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4: every destination type
+ 
+ 		private:
+ 
+@@ -341,7 +342,6 @@ namespace client
+ 			}
+ 			void PersistTemporaryKeys (std::shared_ptr<i2p::crypto::LocalEncryptionKey> keys);
+ 			void ReadAuthKey (const std::string& group, const i2p::util::Mapping * params);
+-			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4
+ 
+ 			template<typename Dest>
+ 			std::shared_ptr<i2p::stream::Stream> CreateStreamSync (const Dest& dest, uint16_t port);
+diff --git a/tests/test-allowlist.cpp b/tests/test-allowlist.cpp
+index edff8932..04c2dd73 100644
+--- a/tests/test-allowlist.cpp
++++ b/tests/test-allowlist.cpp
+@@ -12,7 +12,10 @@
+ //        the next New Session from that key is dropped;
+ //     f) key added again           -> accepted again;
+ //  3) ElGamal/AES new session to an allowlisting destination -> dropped;
+-//  4) option parsing: invalid key ignored (fail closed), "false" disables.
++//  4) option parsing: invalid key ignored (fail closed), "false" disables;
++//  5) the options are read by the common base (LeaseSetDestination), so a
++//     destination that is not a ClientDestination -- an I2CP session's
++//     I2CPDestination, the INIM path (ADR-018) -- gets the allowlist too.
+ #include <cassert>
+ #include <chrono>
+ #include <cstring>
+@@ -67,6 +70,25 @@ class ClaimingDest: public i2p::client::ClientDestination
+ 		uint8_t m_Claimed[32];
+ };
+ 
++// A LeaseSetDestination that is not a ClientDestination (as I2CPDestination
++// is not): only the base class reads its params.
++class BareDest: public i2p::client::LeaseSetDestination
++{
++	public:
++		BareDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			LeaseSetDestination (service, false, params), m_Keys (NewKeys ()) {}
++		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Keys.GetPublic (); }
++		bool Decrypt (const uint8_t *, uint8_t *, i2p::data::CryptoKeyType) const override { return false; }
++		bool SupportsEncryptionType (i2p::data::CryptoKeyType) const override { return false; }
++		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType) const override { return nullptr; }
++	protected:
++		i2p::data::CryptoKeyType GetPreferredCryptoType () const override { return i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD; }
++		void HandleDataMessage (const uint8_t *, size_t, i2p::garlic::ECIESX25519AEADRatchetSession *) override {}
++		void CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >&) override {}
++	private:
++		i2p::data::PrivateKeys m_Keys;
++};
++
+ static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
+ {
+ 	return d.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+@@ -203,6 +225,19 @@ int main ()
+ 		std::cout << "4) options: invalid keys ignored, false disables" << std::endl;
+ 	}
+ 
++	// 5) options read by the common base: a non-ClientDestination (as an I2CP session's) is covered
++	{
++		i2p::util::Mapping p3;
++		p3.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++		p3.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + ".000", aliceKey64);
++		BareDest b (service, &p3);
++		assert (b.IsInboundAllowlistEnabled () && b.GetNumAllowedStaticKeys () == 1);
++		assert (b.IsAllowedStaticKey (StaticKey (alice)));
++		BareDest b0 (service, nullptr);
++		assert (!b0.IsInboundAllowlistEnabled ());
++		std::cout << "5) options read by LeaseSetDestination: non-ClientDestination gets the allowlist" << std::endl;
++	}
++
+ 	std::cout << "test-allowlist: all checks passed" << std::endl;
+ 	return 0;
+ }
+-- 
+2.43.0
+

@@ -96,3 +96,22 @@ Confirming lines as seen in the run of record, each mode's own file in
 
 **Verdict: PASSED.** 13/13 modes PASS in the run of record (10 E-1 + 3 F-4),
 all validators V1-V8 ok, both jobs green.
+
+## Addendum (2026-12-07, ADR-018)
+
+The stand modes above use a server tunnel (`ClientDestination`). INIM's
+Destination is an I2CP session (`I2CPDestination`). The gate in the New Session
+handler is shared by both, but the `inim.allowlist*` options were read only by
+the `ClientDestination` constructor. An I2CP session therefore ignored them,
+and the fork README claimed otherwise.
+
+Patch `0006` reads the options in `LeaseSetDestination`. The fix is covered by:
+
+- `test-allowlist` check 5;
+- stand mode `elsdeny` (F-4 drop on an I2CP session).
+
+The verdict above stays: the criteria in `f4-test-matrix.md` were met as
+written. The gap was in what they covered. See
+[ADR-018](../adr/ADR-018-encrypted-leaseset-construction.md) (fact 5) and the
+register audit log.
+

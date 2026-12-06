@@ -15,6 +15,9 @@ Modes:
   case2  ... same, with a random valid wrong key preloaded -- must fail closed
          with a decrypt/no-key reason, NOT a timeout or a dead session.
   case3  ... same, empty key ring -- must fail closed (no key), same checks.
+  els1|els2|elsdeny|elsrevoke  <host> <port> <b33name> <helper> <cli-keys> <srv-keys> <pels.json>
+         ADR-018: srv's Destination is an I2CP session on srv (owner) that
+         builds its Encrypted LeaseSet2 itself; see docs/plans/adr018-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -834,15 +837,19 @@ class F4Session:
     X25519 key (= the probe's ECIES static key, the key srv allowlists) is
     fixed by the caller, so a second session (f4revoke) keeps the same key."""
 
-    def __init__(self, host, port, b33name, helper, keysfile, ls_priv_hex, tag):
+    def __init__(self, host, port, b33name, helper, keysfile, ls_priv_hex, tag,
+                 opts="i2cp.dontPublishLeaseSet=true"):
         self.helper, self.keysfile, self.b33name = helper, keysfile, b33name
         self.ls_priv_hex, self.tag = ls_priv_hex, tag
         self.session_id = None
+        self.inbox = []   # (local time, decoded payload) of every MessagePayload
+        self.host_replies = []   # payloads of every HostReply
+        self.status = None       # last SessionStatus code
+        self.ls_sent = False     # a CreateLeaseSet2 answered a RequestVariableLeaseSet
         self.sock = socket.create_connection((host, port), timeout=5)
         self.sock.sendall(bytes([PROTO_BYTE]))
         self.sock.sendall(frame(T_GET_DATE, b""))
         read_frame(self.sock)
-        opts = "i2cp.dontPublishLeaseSet=true"
         self.sock.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
 
     def answer_rvl(self, rvl_payload):
@@ -863,9 +870,29 @@ class F4Session:
             return None, None
         if mtype == T_REQUEST_VARIABLE_LEASESET:
             n = self.answer_rvl(payload)
+            self.ls_sent = True
             print(f"  [{self.tag}] -> CreateLeaseSet2 ({n} leases)")
             return mtype, None
+        if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+            if self.session_id is None:
+                self.session_id = struct.unpack(">H", payload[:2])[0]
+            self.status = payload[2]
+        if mtype == T_HOST_REPLY and payload:
+            self.host_replies.append(payload)
+        if mtype == T_MESSAGE_PAYLOAD and payload and len(payload) > 10:
+            try:
+                data = gzip.decompress(payload[10:])
+            except Exception:
+                data = b""
+            self.inbox.append((time.strftime("%H:%M:%S", time.localtime()), data))
         return mtype, payload
+
+    def got(self, label):
+        """local time the first payload containing label arrived, or None"""
+        for t, data in self.inbox:
+            if label.encode() in data:
+                return t
+        return None
 
     def wait_ready(self, budget=60):
         ls2_sent = False
@@ -940,6 +967,262 @@ class F4Session:
                     break
         finally:
             self.sock.close()
+
+
+def i2p_b64_decode(s):
+    s = s.strip().replace("-", "+").replace("~", "/")
+    return base64.b64decode(s + "=" * (-len(s) % 4))
+
+
+class OwnerSession(F4Session):
+    """ADR-018: the owner of srv's Destination as an I2CP session on srv. It
+    answers every RequestVariableLeaseSet with an Encrypted LeaseSet2 it
+    builds itself (e1-keyhelper build-els, stand-in for the core), and can
+    republish without being asked (a changed client-auth list)."""
+
+    def __init__(self, host, port, helper, keysfile, ls_priv_hex, auth_pubs, opts, tag="owner"):
+        self.auth_pubs = list(auth_pubs)
+        self.leases_hex = ""
+        self.published = []   # outer published timestamps of every LeaseSet handed over
+        super().__init__(host, port, "", helper, keysfile, ls_priv_hex, tag, opts)
+
+    def _create_ls2(self):
+        out = subprocess.check_output([self.helper, "build-els", self.keysfile, self.ls_priv_hex,
+                                       self.leases_hex or "-", ",".join(self.auth_pubs) or "-"])
+        msg = hex2bytes(out.decode().strip())
+        # outer layer after the store-type byte: [2 blinded sig type][32 blinded key][4 published]
+        self.published.append(struct.unpack(">I", msg[1 + 2 + 32:1 + 2 + 32 + 4])[0])
+        self.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", self.session_id or 0) + msg))
+
+    def answer_rvl(self, rvl_payload):
+        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
+        self.leases_hex = rvl_payload[3:3 + 44 * n].hex()
+        self._create_ls2()
+        return n
+
+    def republish(self, auth_pubs):
+        """unsolicited CreateLeaseSet2 with a new client-auth list (same leases);
+        returns the new outer published timestamp"""
+        if self.published:
+            while int(time.time()) <= self.published[-1]:
+                time.sleep(0.2)   # strictly newer published (F-12 refuses an equal one)
+        self.auth_pubs = list(auth_pubs)
+        self._create_ls2()
+        print(f"  [{self.tag}] -> CreateLeaseSet2 (unsolicited republish, published={self.published[-1]})")
+        return self.published[-1]
+
+
+def pump(sessions, budget, cond=lambda: False):
+    """service every session (RequestVariableLeaseSet answered, payloads
+    collected) until cond() or the budget runs out; returns cond()"""
+    end = time.time() + budget
+    while time.time() < end:
+        if cond():
+            return True
+        for sess in sessions:
+            sess.read(0.2)
+    return cond()
+
+
+def ready_pumped(sess, others, budget=90):
+    """wait until sess answered its first RequestVariableLeaseSet, servicing
+    the other sessions meanwhile (an unanswered request ends a session after
+    I2CP_LEASESET_CREATION_TIMEOUT = 10 s)"""
+    ok = pump([sess] + list(others), budget,
+              lambda: sess.ls_sent or (sess.status is not None and sess.status != SESSION_CREATED))
+    print(f"  [{sess.tag}] session status={sess.status} sessionID={sess.session_id} ls_sent={sess.ls_sent}")
+    return ok and sess.ls_sent
+
+
+def resolve_pumped(sess, others, name_tag, budget=30):
+    """HostLookup of sess.b33name; returns (result, identity) or (-1, b"") on timeout"""
+    n = len(sess.host_replies)
+    req_id = (int(time.time()) + 11) & 0xFFFFFFFF
+    name = sess.b33name.encode()
+    hl = struct.pack(">H", 0xFFFF) + struct.pack(">I", req_id) + struct.pack(">I", 8000) + bytes([1, len(name)]) + name
+    sess.sock.sendall(frame(T_HOST_LOOKUP, hl))
+    pump([sess] + list(others), budget, lambda: len(sess.host_replies) > n)
+    if len(sess.host_replies) <= n:
+        print(f"  [{sess.tag}] <- no HostReply within {budget}s ({name_tag})")
+        return -1, b""
+    payload = sess.host_replies[n]
+    rc = payload[6] if len(payload) >= 7 else -1
+    ident = payload[7:] if len(payload) > 7 else b""
+    print(f"  [{sess.tag}] <- HostReply result={rc} ident_len={len(ident)} ({name_tag})")
+    return rc, ident
+
+
+def send_raw_pumped(sess, others, ident, label):
+    """raw datagram (protocol 18) carrying label; returns the local send time"""
+    gz = bytearray(gzip.compress(label.encode(), mtime=0))
+    gz[4:8] = b"\0\0\0\0"
+    gz[9] = 18  # PROTOCOL_TYPE_RAW
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + ident
+                            + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7)))
+    t = time.strftime("%H:%M:%S", time.localtime())
+    pump([sess] + list(others), 2.0)
+    return t
+
+
+def wait_log(path, needle, budget, after_line=0, sessions=()):
+    """first line index > after_line containing needle within budget (the
+    sessions are pumped meanwhile); returns (index, line) or (-1, "")"""
+    end = time.time() + budget
+    while time.time() < end:
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.readlines()
+        except OSError:
+            lines = []
+        for i in range(after_line, len(lines)):
+            if needle in lines[i]:
+                return i, lines[i].strip()
+        if sessions:
+            pump(sessions, 1.0)
+        else:
+            time.sleep(1.0)
+    return -1, ""
+
+
+def log_len(path):
+    try:
+        with open(path, errors="replace") as f:
+            return len(f.readlines())
+    except OSError:
+        return 0
+
+
+def run_els(variant, host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """ADR-018 stand modes (docs/plans/adr018-test-matrix.md). The owner is an
+    I2CP session on srv that builds its Encrypted LeaseSet2 itself; the client
+    is the probe's session on cli. The probe records what happened; the
+    srv-side criteria are checked in e1-run.sh."""
+    with open(params_path) as f:
+        p = json.load(f)
+    cli_ls_hex = os.environ.get("E1_PROBE_LS_PRIV_HEX", "")
+    owner_ls_hex = os.environ.get("E1_OWNER_LS_PRIV_HEX", "")
+    if len(cli_ls_hex) != 64 or len(owner_ls_hex) != 64:
+        print("  FAIL: E1_PROBE_LS_PRIV_HEX / E1_OWNER_LS_PRIV_HEX not set")
+        return 1
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    print(f"ADR-018 {variant}: b33={b33name}")
+    print(f"srv_identity={srv_ident_b32}")
+    failures = []
+
+    def ident_ok(ident):
+        got = base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
+        return got == srv_ident_b32
+
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    owner = OwnerSession(host, p["owner_port"], helper, srvkeys, owner_ls_hex,
+                         p["auth_pubs"], p["owner_opts"])
+    if not ready_pumped(owner, [], budget=90):
+        print("  FAIL: owner session: no CreateSession/LeaseSet exchange")
+        return 1
+    print(f"owner_published={owner.published[0]}")
+    i, line = wait_log(srv_log, "I2CP: F-12: Encrypted LeaseSet2 ", 15, sessions=[owner])
+    print(f"owner_f12_line={line}")
+    if i < 0 or "accepted" not in line:
+        print("  FAIL: srv did not accept the owner's Encrypted LeaseSet2")
+        return 1
+    store_hash = line.split("store hash ", 1)[1].split(",", 1)[0].strip()
+    # C3: the stand's floodfill gate, moved here (the LeaseSet exists only now)
+    ok_ff = []
+    for ff in p["ff_log_paths"]:
+        j, _ = wait_log(ff, f"Store request: LeaseSet2 of type 5 for {store_hash}", 90, sessions=[owner])
+        ok_ff.append(j >= 0)
+    print(f"type5_on_floodfills={sum(ok_ff)}/{len(ok_ff)} store_hash={store_hash}")
+    if not all(ok_ff):
+        print("  FAIL: the owner's LeaseSet did not reach every floodfill")
+        return 1
+
+    a = F4Session("127.0.0.1", port, b33name, helper, keysfile, cli_ls_hex, "A")
+    if not ready_pumped(a, [owner]):
+        print("  FAIL: client session A: no CreateSession/LS2 exchange")
+        return 1
+    sessions = [owner, a]
+    pump(sessions, 1.0)
+    t_res = time.strftime("%H:%M:%S", time.localtime())
+    rc, ident = resolve_pumped(a, [owner], "resolve1")
+    print(f"resolve1_time_local={t_res} result={rc}")
+
+    if variant == "els2":
+        if rc == HOST_REPLY_OK:
+            failures.append("resolve1 succeeded -- a client outside the auth list must not read the LeaseSet")
+        elif rc < 0:
+            failures.append("resolve1: no HostReply (timeout) -- fail-closed must be an answer, not a timeout")
+    else:
+        if rc != HOST_REPLY_OK or not ident or not ident_ok(ident):
+            print("  FAIL: resolve1 did not return srv's identity")
+            return 1
+        label = f"{variant}-ping"
+        t1 = send_raw_pumped(a, [owner], ident, label)
+        print(f"ping_send_time_local={t1}")
+        pump(sessions, 30, lambda: owner.got(label) is not None)
+        t_rx = owner.got(label)
+        print(f"owner_received_ping={t_rx is not None} owner_rx_time_local={t_rx or ''}")
+        if variant == "els1":
+            if not t_rx:
+                failures.append("owner did not receive the ping (authorised and allowlisted)")
+            else:
+                cli_ident = i2p_b64_decode(p["cli_pub_b64"])
+                t2 = send_raw_pumped(owner, [a], cli_ident, "els1-pong")
+                print(f"pong_send_time_local={t2}")
+                pump(sessions, 30, lambda: a.got("els1-pong") is not None)
+                t_pong = a.got("els1-pong")
+                print(f"client_received_pong={t_pong is not None} client_rx_time_local={t_pong or ''}")
+                if not t_pong:
+                    failures.append("client did not receive the owner's reply")
+        elif variant == "elsdeny":
+            if t_rx:
+                failures.append("owner received the ping -- a non-allowlisted sender must be dropped")
+        elif variant == "elsrevoke":
+            if not t_rx:
+                failures.append("owner did not receive the ping before the republish")
+            mark = log_len(srv_log)
+            t_rep = time.strftime("%H:%M:%S", time.localtime())
+            t2_pub = owner.republish(p["revoke_auth_pubs"])
+            print(f"republish_time_local={t_rep}")
+            print(f"republish_published={t2_pub}")
+            i2, line2 = wait_log(srv_log, f"published {t2_pub}", 5, after_line=mark, sessions=sessions)
+            print(f"republish_f12_line={line2}")
+            if i2 < 0 or "accepted" not in line2:
+                failures.append("srv did not accept the republished LeaseSet within 5 s")
+            else:
+                i3, line3 = wait_log(srv_log, "Publishing LeaseSet confirmed", 60, after_line=i2, sessions=sessions)
+                t_conf = line3[:8] if i3 >= 0 else ""
+                print(f"republish_confirmed={i3 >= 0} confirm_time_local={t_conf}")
+                if i3 < 0:
+                    failures.append("no publish confirmation after the republish within 60 s")
+                else:
+                    # the router refuses a second session for the same Destination
+                    # ("Create session duplicate address"): end A first; B then
+                    # starts with an empty LeaseSet cache
+                    a.destroy()
+                    sessions.remove(a)
+                    a = None
+                    print(f"session_a_destroyed_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+                    b = F4Session("127.0.0.1", port, b33name, helper, keysfile, cli_ls_hex, "B")
+                    if not ready_pumped(b, sessions):
+                        failures.append("client session B: no CreateSession/LS2 exchange")
+                    else:
+                        t_rb = time.strftime("%H:%M:%S", time.localtime())
+                        rc_b, _ = resolve_pumped(b, sessions, "resolve-b")
+                        print(f"resolve_b_time_local={t_rb} result={rc_b}")
+                        if rc_b == HOST_REPLY_OK:
+                            failures.append("session B resolved -- the republished LeaseSet still lets the client in")
+                        elif rc_b < 0:
+                            failures.append("session B: no HostReply (timeout)")
+                    b.destroy()
+    if a:
+        a.destroy()
+    owner.destroy()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)")
+    return 0
 
 
 def run_f4(variant, host, port, b33name, helper, keysfile, srvkeys, params_path):
@@ -1086,6 +1369,9 @@ if __name__ == "__main__":
                        sys.argv[5], sys.argv[6], sys.argv[7],
                        int(sys.argv[8]) if len(sys.argv) > 8 else 60,
                        "pass", send)
+    elif mode in ("els1", "els2", "elsdeny", "elsrevoke"):
+        rc = run_els(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode in ("f4allow", "f4deny", "f4revoke"):
         rc = run_f4(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

@@ -446,6 +446,23 @@ f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T106 MUTATION f4_hook_check: other k
 : > "$FS"; f4_hook_check "$FS" AbCdEfGh >/dev/null; t "T107 MUTATION f4_hook_check: no hook line -> FAIL" 1 $?
 printf '%s\n' "10:00:05@1/error - Garlic: Can't handle ECIES-X25519-AEAD-Ratchet message" '09:59:00@1/warn - Garlic: Payload section AEAD verification failed' > "$FS"
 [ "$(f4_noise_count "$FS" 10:00:00)" = "1" ]; t "T108 f4_noise_count: counts per-packet failure lines in the window only" 0 $?
+# ADR-018 stand rules (adr018-test-matrix.md)
+printf '%s\n' '10:00:01@1/info - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst, published 1765000000, expires 1765000600' \
+ '10:01:01@1/info - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash bbcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst, published 1765000060, expires 1765000660' > "$FS"
+[ "$(els_f12_scan "$FS" | tr '\n' '|')" = "accept 1765000000 abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst|accept 1765000060 bbcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst|refused 0|noinner 0|" ]; t "T109 els_f12_scan: published + store hash per accept line" 0 $?
+printf '%s\n' '10:00:01@1/error - I2CP: F-12: Encrypted LeaseSet2 refused, not published: no per-client auth' "10:00:02@1/error - LeaseSet2: Couldn't extract inner layer" > "$FS"
+[ "$(els_f12_scan "$FS" | tr '\n' '|')" = "refused 1|noinner 1|" ]; t "T110 els_f12_scan: refusals and stock extraction failures counted" 0 $?
+FC="$TMP/els-case.txt"
+printf '%s\n' 'srv_store_hash=abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst' > "$FC"
+printf '%s\n' '10:00:01@1/info - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst, published 1765000000, expires 1765000600' > "$FS"
+v7_store_hash_check "$FC" "$FS" >/dev/null; t "T111 v7_store_hash_check: equal -> OK" 0 $?
+printf '%s\n' '10:00:01@1/info - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash zzcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst, published 1765000000, expires 1765000600' > "$FS"
+v7_store_hash_check "$FC" "$FS" >/dev/null; t "T112 MUTATION v7_store_hash_check: other identity's store hash -> FAIL" 1 $?
+: > "$FS"; v7_store_hash_check "$FC" "$FS" >/dev/null; t "T113 MUTATION v7_store_hash_check: no accept line -> FAIL (never a silent pass)" 1 $?
+printf '%s\n' '09:59:59@1/error - LeaseSet2: Client cookie DH not found' '10:00:05@1/error - LeaseSet2: Client cookie DH not found' > "$FS"
+[ "$(needle_after "$FS" 10:00:00 'Client cookie DH not found')" = "1" ]; t "T114 needle_after: only lines at/after t0 count" 0 $?
+[ "$(needle_after "$FS" 23:59:58 'Client cookie DH not found' 10)" = "0" ]; t "T115 needle_after: window across midnight, out-of-window lines excluded" 0 $?
+
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0

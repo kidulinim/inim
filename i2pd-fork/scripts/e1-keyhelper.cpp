@@ -11,12 +11,23 @@
 //                           CreateLeaseSet2 message payload minus sessionID:
 //                           [0x03 storeType][LS2 body][signature][0x00 numPrivateKeys]
 //   sign <keys-file> <hex>  sign hex buffer with keys' signature, print <hex-signature>
+//   build-els <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs>
+//                           ADR-018 stand (stand-in for the core): Encrypted LeaseSet2
+//                           with per-client DH auth, built and signed here. auth-pubs:
+//                           client-auth X25519 public keys, I2P base64, comma-separated,
+//                           or "-". The LeaseSet key itself is added as one more entry
+//                           (self entry, F-12); entries are shuffled. Prints the hex of
+//                           the CreateLeaseSet2 payload minus sessionID:
+//                           [0x05][Encrypted LS2][0x01][2B type 4][2B len 32][lsPriv 32]
 //
 // Build: g++ -std=c++20 -I<i2pd-src>/libi2pd e1-keyhelper.cpp <i2pd-src>/libi2pd.a \
 //        -lssl -lcrypto -lz -lboost_program_options -lpthread -o e1-keyhelper
 #include "Identity.h"
 #include "Blinding.h"
 #include "Crypto.h"
+#include "LeaseSet.h"
+#include "Timestamp.h"
+#include <random>
 #include <openssl/crypto.h>
 #include <cstdio>
 #include <cstring>
@@ -325,6 +336,89 @@ int main (int argc, char * argv[])
         msg.insert (msg.end (), dhPriv, dhPriv + 32);
         OPENSSL_cleanse (dhPriv, sizeof (dhPriv));
         printf ("%s\n", Hex (msg.data (), msg.size ()).c_str ());
+        return 0;
+    }
+
+    if (mode == "build-els")
+    {
+        if (argc < 6) { fprintf (stderr, "build-els: <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs|->\n"); return 1; }
+        std::vector<uint8_t> privIn, leasesIn;
+        if (!Unhex (argv[3], privIn) || privIn.size () != 32) { fprintf (stderr, "build-els: lsPriv must be 32 bytes hex\n"); return 1; }
+        std::string leasesArg = argv[4];
+        if (leasesArg != "-" && (!Unhex (leasesArg, leasesIn) || leasesIn.size () % 44))
+        {
+            fprintf (stderr, "build-els: leases must be n*44 bytes\n"); return 1;
+        }
+        i2p::crypto::X25519Keys dh;
+        dh.SetPrivateKey (privIn.data (), true);
+        auto authKeys = std::make_shared<std::vector<i2p::data::AuthPublicKey> > ();
+        std::string pubs = argv[5];
+        if (pubs != "-")
+        {
+            std::stringstream ss (pubs);
+            std::string b64;
+            while (std::getline (ss, b64, ','))
+            {
+                if (b64.empty ()) continue;
+                i2p::data::AuthPublicKey k;
+                if (i2p::data::Base64ToByteStream (b64, k, 32) != 32) { fprintf (stderr, "build-els: bad auth pub\n"); return 1; }
+                authKeys->push_back (k);
+            }
+        }
+        i2p::data::AuthPublicKey self;
+        memcpy (self, dh.GetPublicKey (), 32);
+        authKeys->push_back (self); // F-12 self entry: the router reads the inner layer with the LeaseSet key
+        std::random_device rd;
+        std::mt19937 rng (rd ());
+        std::shuffle (authKeys->begin (), authKeys->end (), rng); // no fixed position for the self entry
+        // inner standard LS2: published-encrypted flag, one ECIES-X25519 key section, leases
+        size_t numLeases = std::min<size_t> (leasesIn.size () / 44, 16);
+        auto identity = keys.GetPublic ();
+        uint32_t published = (uint32_t)i2p::util::GetSecondsSinceEpoch ();
+        uint32_t expires = 600;
+        for (size_t i = 0; i < numLeases; i++)
+        {
+            const uint8_t * l = leasesIn.data () + i*44;
+            uint64_t endMs = 0;
+            for (int k = 0; k < 8; k++) endMs = (endMs << 8) | l[36 + k];
+            uint64_t endS = endMs / 1000;
+            if (endS > published && endS - published > expires) expires = (uint32_t)std::min<uint64_t> (endS - published, 65535);
+        }
+        std::vector<uint8_t> body (identity->GetFullLen ());
+        identity->ToBuffer (body.data (), body.size ());
+        auto put16 = [&body](uint16_t v) { body.push_back (v >> 8); body.push_back (v); };
+        auto put32 = [&put16](uint32_t v) { put16 (v >> 16); put16 (v); };
+        put32 (published); put16 ((uint16_t)expires);
+        put16 (i2p::data::LEASESET2_FLAG_PUBLISHED_ENCRYPTED); put16 (0); // flags, properties len
+        body.push_back (1); put16 (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD); put16 (32);
+        body.insert (body.end (), dh.GetPublicKey (), dh.GetPublicKey () + 32);
+        body.push_back ((uint8_t)numLeases);
+        for (size_t i = 0; i < numLeases; i++)
+        {
+            const uint8_t * l = leasesIn.data () + i*44;
+            body.insert (body.end (), l, l + 36);
+            uint64_t endMs = 0;
+            for (int k = 0; k < 8; k++) endMs = (endMs << 8) | l[36 + k];
+            put32 ((uint32_t)(endMs / 1000));
+        }
+        std::vector<uint8_t> signbuf (1, i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2);
+        signbuf.insert (signbuf.end (), body.begin (), body.end ());
+        std::vector<uint8_t> sig (keys.GetSignatureLen ());
+        keys.Sign (signbuf.data (), signbuf.size (), sig.data ());
+        body.insert (body.end (), sig.begin (), sig.end ());
+        auto inner = std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
+            identity, body.data (), body.size ());
+        inner->SetExpirationTime ((uint64_t)(published + expires) * 1000LL);
+        i2p::data::LocalEncryptedLeaseSet2 els (inner, keys, i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_DH, authKeys);
+        std::vector<uint8_t> msg (1, i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
+        msg.insert (msg.end (), els.GetBuffer (), els.GetBuffer () + els.GetBufferLen ());
+        msg.push_back (1);                       // numPrivateKeys
+        msg.push_back (0); msg.push_back (4);    // keyType ECIES-X25519
+        msg.push_back (0); msg.push_back (32);   // keyLen
+        msg.insert (msg.end (), privIn.begin (), privIn.end ());
+        OPENSSL_cleanse (privIn.data (), privIn.size ());
+        printf ("%s\n", Hex (msg.data (), msg.size ()).c_str ());
+        OPENSSL_cleanse (msg.data (), msg.size ());
         return 0;
     }
 
