@@ -89,7 +89,7 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P1-E01 | App. C E-1 | Secret LeaseSet + DH auth, two routers: right/wrong/no key, removal (cache, established session), expiry re-resolve, no-auth LS rejected | **COMPLETE** | [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record); 10 modes |
+| AC-P1-E01 | App. C E-1 | Secret LeaseSet + DH auth, two routers: right/wrong/no key, removal (cache, established session), expiry re-resolve, no-auth LS rejected | **COMPLETE** | [e1-results.md](plans/e1-results.md); CI `e1` [run 47624809544](https://github.com/kidulinim/inim/actions/runs/47624809544) (10/10 modes PASS, V1–V8 ok, 2026-12-06); `ci-evidence` `runs/e8ada067a3a82451e5753a2e6f9de32d414d972c/e1/47624809544-1/`; 10 modes |
 | AC-P1-E02 | App. C E-2 | Key ring with ≥ 20 remote Destinations: correct key per peer (= §15.1 'Key ring with N peers') | NOT STARTED |  |
 | AC-P1-E03 | App. C E-3 | Datagram2/3 vs streaming measurements | NOT STARTED |  |
 | AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | NOT STARTED |  |
@@ -302,3 +302,4 @@ Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 | Date | Version | Change |
 |---|---|---|
 | 2026-12-05 | 1 | Register enumerated (149 criteria) and audited against repository evidence: 6 complete (i2pd pin, ADR skeletons, Phase 0 [TV] items, F-1, F-11, E-1). Repository re-created with a single initial commit; E-1 evidence to be re-recorded by its first CI run (see `docs/plans/e1-results.md`). |
+| 2026-12-06 | 1 | E-1 evidence of record added from CI run 47624809544 (commit `e8ada067`, 10/10 modes PASS, V1–V8 ok): AC-P1-E01 evidence column updated to the run link and `runs/e8ada067…/e1/47624809544-1/` path; `docs/plans/e1-results.md` Evidence of record tabulated (run ID, commit, path) and observations of cases 6/7 recorded as seen in the CI logs. No criteria text changed. |

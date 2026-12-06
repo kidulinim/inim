@@ -18,12 +18,10 @@ Specification: v0.11, Appendix C E-1. Criteria: [`e1-test-matrix.md`](e1-test-ma
 
 | Run | Code | Result |
 |---|---|---|
-| CI `e1`, first run of this repository | this commit | **to be recorded** — run ID, commit and `ci-evidence` path go here after the first `workflow_dispatch` |
+| CI `e1` run [47624809544](https://github.com/kidulinim/inim/actions/runs/47624809544) (2026-12-06), first run of this repository | `e8ada067a3a82451e5753a2e6f9de32d414d972c` (this commit) | **10/10 modes PASS**, validators V1–V8 ok, 52 min; `ci-evidence`: `runs/e8ada067a3a82451e5753a2e6f9de32d414d972c/e1/47624809544-1/` (build log in `runs/e8ada067…/build.log`) |
 | CI run 47525205426 (2026-12-05), before the repository was re-created | earlier 12-patch form of the same fork code; the patched i2pd source is identical after removing comments (only one help string of the test build differs) | 10/10 modes PASS, validators V1–V8 ok, ~50 min |
 | Local full suite (2026-12-05), loopback stand, `ci-e1-cases.sh` | the consolidated 3-patch series and scripts of this commit | 10/10 modes PASS, 51 min; case 6: expiry 9 min after send1, send2/send3 → 21, 0 deliveries in 300 s, 1 client DatabaseLookup in the resolve2 window, send4 delivered; case 4: `ecies_sessions=1->0` |
-
-Until the first CI run of this repository is recorded above, the status of E-1
-in `docs/PROJECT-STATUS.md` cites the earlier run.
+| Observed, first run of this repository (run 47624809544) | | case 6: temporal markers in order with window >= 300 s, derive hash matched published hash, resolve1/resolve2 each 1 client DatabaseLookup, send2/send3 → 21 (no self-heal), send4 delivered; case 7: type-5=2/2, rejection with `no per-client auth` suffix (V8 markers for case6/case7 verified) |
 
 ## Results per case
 
