@@ -1,7 +1,5 @@
 # F-4 results — inbound allowlist by ECIES-X25519 static key
-
-**Verdict: IMPLEMENTED — VERIFICATION PENDING.** All criteria pass locally; the
-CI run of record is still to be added below ("Evidence of record").
+**Verdict: PASSED.** All criteria pass; the CI run of record is recorded below.
 Specification: v0.11, Appendix A F-4. Criteria: [`f4-test-matrix.md`](f4-test-matrix.md)
 (fixed before the first run). Design: [`f4-interception-point.md`](f4-interception-point.md).
 
@@ -19,7 +17,7 @@ Specification: v0.11, Appendix A F-4. Criteria: [`f4-test-matrix.md`](f4-test-ma
 
 | Run | Code | Result |
 |---|---|---|
-| CI `e1` run — *to be added by the first run on the F-4 commit* | | |
+| CI `e1` job of run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) — evidence path `runs/<sha>/e1/47668564077-1/` in the `ci-evidence` branch, e1 job 63 min (2026-12-06 15:49–16:53 UTC) | `19c2cac725d8b4b62ece67f4f3cd6919e2883c05` | **13/13 modes PASS** (10 E-1 + 3 F-4), validators V1–V8 ok, `overall: success`, selftest `ALL PASS (108)`; no `FAIL` line in any mode log |
 | Local, emulated workflow (2026-12-06): `build` and `e1` job steps run verbatim from `build-i2pd-fork.yml`, then `ci-evidence.sh` with `PUSH=0` | the F-4 commit | **13/13 modes PASS** (10 E-1 + 3 F-4), validators V1–V8 ok (`evidence validation PASS`), suite 61 min; selftest `ALL PASS (108)`; unit tests pass in both builds |
 
 ## Level 1 — unit test
@@ -43,9 +41,9 @@ M1 gate removed, M2 no revocation in `RemoveAllowedStaticKeys`, M3 no ElGamal
 drop, M4 anonymous New Session let through the gate.
 
 ## Level 2 — stand modes
-
-Observed in the local emulated run (all three modes: C1 `srv allowlist enabled with 1 key`,
-C2 resolve `result=0` with srv's identity, V7 identity match, no secret material).
+Observed in the local emulated run, then in the CI run of record (below): all three
+modes: C1 `srv allowlist enabled with 1 key`, C2 resolve `result=0` with srv's
+identity, V7 identity match, no secret material.
 
 | Mode | Criterion | Observed |
 |---|---|---|
@@ -66,3 +64,33 @@ C2 resolve `result=0` with srv's identity, V7 identity match, no secret material
 ## Regression
 
 All ten E-1 modes (`case1`…`case7`, `case4nc`, `case5nc`) PASS on the same build in the same run; the allowlist is off by default and none of them sets it.
+
+## What the CI logs show (run 47668564077)
+
+Confirming lines as seen in the run of record, each mode's own file in
+`runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/`:
+
+- **`f4allow`** -- session established and `send1` received:
+  `established=True`; `rx_in_window[send1..+15s]=1`;
+  `OK(f4allow): srv received send1`;
+  `drop_report[syn..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0`;
+  `OK(f4allow): no F-4 drop for the allowlisted sender`.
+
+- **`f4deny`** -- drop line and zero noise:
+  `drop_report[syn..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0`;
+  `OK(f4deny): F-4 dropped the probe's New Session(s): not_allowlisted=1`;
+  `rx_in_window[send1..+15s]=0` (no receipt of send1);
+  `OK(f4deny): drop counter lines=1 (rate-limited)`;
+  `OK(f4deny): no per-packet failure lines for the dropped sessions`.
+
+- **`f4revoke`** -- live key removal and session B dropped:
+  `f4_hook_check: keys=1 for=ZPCtISKB allowed=1->0 ecies_sessions=1->0`;
+  `OK(f4revoke): hook: key removed and the live session revoked`;
+  `rx_in_window[send1..+15s]=1` (send1 received before the removal);
+  `OK(f4revoke): no srv receipt in [removal..+30s]`;
+  `drop_report[removal..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0`;
+  `OK(f4revoke): new session from the removed key dropped: not_allowlisted=1`;
+  `OK(f4revoke): no srv receipt of send3 (session B)`.
+
+**Verdict: PASSED.** 13/13 modes PASS in the run of record (10 E-1 + 3 F-4),
+all validators V1-V8 ok, both jobs green.

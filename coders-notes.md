@@ -10,10 +10,10 @@ record.
   allowlist), 0005 (F-4 test hook) on i2pd 2.61.0 `635b013a`. Regular and
   `-DINIM_TEST_HOOKS` builds clean, three unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
-- F-4: implemented; local unit test and stand modes pass
-  ([results](docs/plans/f4-results.md)). Next: the CI run of record (13 modes),
-  then record it in `f4-results.md`, the F-4 register row (→ COMPLETE), the
-  tallies and the README dashboard in one commit.
+- F-4: passed; CI run of record 47668564077, 13/13 modes, V1-V8 ok
+  ([results](docs/plans/f4-results.md)). Recorded in `f4-results.md`,
+  the F-4 register row (COMPLETE), the
+  tallies and the README dashboard in this commit.
 - After F-4: ADR-018, then F-5/F-8 and E-2…E-10 per the Phase 1 plan.
 
 ## Working rules

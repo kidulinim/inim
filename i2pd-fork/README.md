@@ -27,7 +27,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-1 | done — patch 0001, verified by E-1 |
 | F-11 | done — patch 0002, verified by E-1 |
 | F-2 / F-3 | scope depends on ADR-018: over I2CP the core builds and pads the Encrypted LeaseSet; these apply only to the embedded `ClientDestination` path |
-| F-4 | implemented — patch 0004 (+ test hook 0005); unit test and stand modes pass locally; CI verification pending ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)) |
+| F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)) |
 | F-5 … F-8 | not started |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
