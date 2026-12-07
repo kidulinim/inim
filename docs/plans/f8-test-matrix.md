@@ -81,7 +81,7 @@ stand modes set `i2cp.tcp = true` and keep their TCP port.
 | S1 | The router log has `I2CP: listening on unix socket` and no `Starting I2CP at` TCP line. A TCP connect to the I2CP port (7654 on `cli`, 7655 on `srv`) is refused. |
 | S2 | The I2CP and control socket files have mode `0600`. |
 | S3 | Another user (`nobody`, via `runuser` or `sudo -n`) cannot use either socket, checked per layer. **File layer:** a connect fails with `EACCES` (the sockets sit in a directory of mode `0711`, so the file mode is what stops it). **Peer-uid layer:** with the socket file opened to `0666` by the probe for this check only, the router accepts and closes the connection without any reply (I2CP: no SetDate; control: no hello), and its log has the refusal line with that uid; the mode is then back at `0600`. |
-| S4 | Control `hello v=1` is answered with `v=1`, `impl=i2pd-inim`, six operations. |
+| S4 | Control `hello v=1` is answered with `v=1`, `impl=i2pd-inim`, six operations. **Addendum 2026-12-08 (F-5, patch `0009`):** `hello` now also lists `subscribe` and `unsubscribe`; S4 checks that the six F-8 operations are present (`f8ops=6/6`). The F-8 run of record (CI 47875968196) used the original wording and passed it. |
 
 ### `ctl1` — key ring over the control channel (E-1 case 4 through the production path)
 

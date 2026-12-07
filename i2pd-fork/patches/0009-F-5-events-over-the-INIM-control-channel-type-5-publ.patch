@@ -1,0 +1,1302 @@
+From f632da7fd3011210ce175c352b73c81eba17188e Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 03:49:13 +0700
+Subject: [PATCH 9/9] F-5: events over the INIM control channel; type-5 publish
+ verification fix
+
+Destination events for the core (spec App. A F-5, ADR-018):
+
+- ready {ready, inbound, outbound} when IsReady () changes (LeaseSet
+  installed, tunnel pool gained or lost a tunnel, cleanup timer);
+- leaseset_published {store_hash, published} on the floodfill's
+  DeliveryStatus (an acknowledgement, not a proof);
+- leaseset_verified {store_hash, published} when the verification lookup
+  returns a copy byte-equal to the version published (the confirmation of
+  ADR-018 C-6 / F-2), leaseset_verify_failed {.., reason not_found |
+  different, found_published} otherwise;
+- session_up {static, dir} / session_down {static, reason expired |
+  terminated | revoked | replaced} when an ECIES-X25519 session enters or
+  leaves the session map;
+- drops {not_allowlisted, anonymous, elgamal, auth_failed}: the F-4 totals
+  at the cadence of the F-4 log line.
+
+DestinationEventListener (Garlic.h) is set, read and called in the
+destination's thread; the tunnel pool notifies the destination through
+OnTunnelPoolChanged, which posts the readiness check.
+
+Verification fix (ADR-018 fact 6): for type 5 upstream built the
+comparison object from the router's own buffer, so any answer counted as
+verified. The copy is now built from the bytes the floodfill sent, only for
+the store hash being verified and only with a valid outer signature, and
+compared byte for byte; a failed check clears the verified state and
+publishes again. Upstream log lines are kept; F-5 Info lines carry store
+hash and published.
+
+Control channel: subscribe {dest, events?} (snapshot: ready, tunnel counts,
+own LeaseSet store hash / published / verified) and unsubscribe; events as
+{t: "ev", ev, dest, seq, ...}, seq per connection without gaps, filtered
+per subscription, the subscribe response before any event. A connection
+with 4096 frames queued is closed. hello lists eight operations.
+
+Unit test test-events (E1-E6); test-control C1 updated for the eight
+operations. Design: docs/plans/f5-events.md in the INIM repo.
+---
+ libi2pd/Destination.cpp                 | 145 +++++++--
+ libi2pd/Destination.h                   |  32 ++
+ libi2pd/ECIESX25519AEADRatchetSession.h |   1 +
+ libi2pd/Garlic.cpp                      |  14 +
+ libi2pd/Garlic.h                        |  35 +++
+ libi2pd/TunnelPool.cpp                  |  37 ++-
+ libi2pd_client/InimControl.cpp          | 169 +++++++++-
+ libi2pd_client/InimControl.h            |  20 +-
+ tests/.gitignore                        |   1 +
+ tests/Makefile                          |   6 +-
+ tests/test-control.cpp                  |   7 +-
+ tests/test-events.cpp                   | 400 ++++++++++++++++++++++++
+ 12 files changed, 819 insertions(+), 48 deletions(-)
+ create mode 100644 tests/test-events.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 411c4f10..026c761f 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -26,6 +26,16 @@ namespace i2p
+ {
+ namespace client
+ {
++	// INIM fork F-5: 'published' of a local LeaseSet (outer layer for type 5), 0 for type 1
++	static uint32_t GetLocalLeaseSetPublished (std::shared_ptr<const i2p::data::LocalLeaseSet> ls)
++	{
++		if (!ls) return 0;
++		auto storeType = ls->GetStoreType ();
++		if (storeType == i2p::data::NETDB_STORE_TYPE_LEASESET) return 0;
++		i2p::data::LeaseSet2 parsed (storeType, ls->GetBuffer (), ls->GetBufferLen (), false);
++		return parsed.GetPublishedTimestamp ();
++	}
++
+ 	LeaseSetDestination::LeaseSetDestination (boost::asio::io_context& service,
+ 		bool isPublic, const i2p::util::Mapping * params):
+ 		m_Service (service), m_IsPublic (isPublic), m_PublishReplyToken (0),
+@@ -281,6 +291,41 @@ namespace client
+ 				s->Publish ();
+ 			});
+ 		}
++		boost::asio::post (m_Service, [s = shared_from_this ()]() { s->CheckReady (); }); // INIM fork F-5
++	}
++
++	void LeaseSetDestination::OnTunnelPoolChanged ()
++	{
++		boost::asio::post (m_Service, [s = shared_from_this ()]() { s->CheckReady (); }); // INIM fork F-5
++	}
++
++	void LeaseSetDestination::CheckReady ()
++	{
++		auto listener = GetEventListener ();
++		if (!listener) return;
++		bool ready = m_Pool && IsReady ();
++		if ((int)ready == m_LastReady) return;
++		m_LastReady = ready;
++		listener->OnReady (ready, m_Pool ? m_Pool->GetInboundTunnels ().size () : 0,
++			m_Pool ? m_Pool->GetOutboundTunnels ().size () : 0);
++	}
++
++	LeaseSetDestination::EventSnapshot LeaseSetDestination::GetEventSnapshot ()
++	{
++		EventSnapshot s;
++		s.ready = m_Pool && IsReady ();
++		m_LastReady = s.ready;
++		s.inbound = m_Pool ? m_Pool->GetInboundTunnels ().size () : 0;
++		s.outbound = m_Pool ? m_Pool->GetOutboundTunnels ().size () : 0;
++		auto ls = GetLeaseSetMt ();
++		if (ls)
++		{
++			s.hasLeaseSet = true;
++			s.storeHash = ls->GetStoreHash ();
++			s.published = GetLocalLeaseSetPublished (ls);
++			s.verified = s.storeHash == m_LastVerifiedStoreHash && s.published == m_LastVerifiedPublished;
++		}
++		return s;
+ 	}
+ 
+ 	void LeaseSetDestination::UpdateLeaseSet ()
+@@ -534,18 +579,9 @@ namespace client
+ 								(ls2 && ls2->IsValid () && !ls2->IsExpired () && !ls2->HasClientAuth ()) ? ": no per-client auth (spec v0.10: required)" : "");
+ 					}
+ 					else
+-					{
+-						// publishing verification doesn't have requestedBlindedKey
+-						auto localLeaseSet = GetLeaseSetMt ();
+-						if (localLeaseSet->GetStoreHash () == key)
+-						{
+-							auto ls = std::make_shared<i2p::data::LeaseSet2> (i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2,
+-								localLeaseSet->GetBuffer (), localLeaseSet->GetBufferLen (), false);
+-							leaseSet = ls;
+-						}
+-						else
+-							LogPrint (eLogWarning, "Destination: Encrypted LeaseSet2 received for request without blinded key");
+-					}
++						// publishing verification doesn't have requestedBlindedKey.
++						// INIM fork F-5: compare the floodfill's copy, not our own buffer
++						leaseSet = CreatePublishVerificationCopy (key, buf + offset, len - offset);
+ 				}
+ 				else
+ 					LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
+@@ -622,6 +658,14 @@ namespace client
+ 		if (msgID == m_PublishReplyToken)
+ 		{
+ 			LogPrint (eLogDebug, "Destination: Publishing LeaseSet confirmed for ", GetIdentHash().ToBase32());
++			if (m_PublishedLeaseSet) // INIM fork F-5: an acknowledgement, not a proof
++			{
++				auto published = GetLocalLeaseSetPublished (m_PublishedLeaseSet);
++				LogPrint (eLogInfo, "Destination: F-5: LeaseSet store acknowledged, store hash ",
++					m_PublishedLeaseSet->GetStoreHash ().ToBase32 (), ", published ", published);
++				auto listener = GetEventListener ();
++				if (listener) listener->OnLeaseSetPublished (m_PublishedLeaseSet->GetStoreHash (), published);
++			}
+ 			m_ExcludedFloodfills.clear ();
+ 			m_PublishReplyToken = 0;
+ 			// schedule verification
+@@ -715,6 +759,7 @@ namespace client
+ 		m_ExcludedFloodfills.insert (floodfill->GetIdentHash ());
+ 		LogPrint (eLogDebug, "Destination: Publish LeaseSet of ", GetIdentHash ().ToBase32 ());
+ 		RAND_bytes ((uint8_t *)&m_PublishReplyToken, 4);
++		m_PublishedLeaseSet = leaseSet; // INIM fork F-5
+ 		auto msg = WrapMessageForRouter (floodfill, i2p::CreateDatabaseStoreMsg (leaseSet, m_PublishReplyToken, inbound));
+ 		auto s = shared_from_this ();
+ 		msg->onDrop = [s]()
+@@ -756,30 +801,71 @@ namespace client
+ 				return;
+ 			}
+ 			auto s = shared_from_this ();
++			m_VerificationStoreHash = ls->GetStoreHash (); // INIM fork F-5
+ 			RequestLeaseSet (ls->GetStoreHash (),
+ 				[s, ls](std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
+ 				{
+-					if (leaseSet)
+-					{
+-						if (*ls == *leaseSet)
+-						{
+-							// we got latest LeasetSet
+-							LogPrint (eLogDebug, "Destination: Published LeaseSet verified for ", s->GetIdentHash().ToBase32());
+-							s->m_PublishVerificationTimer.expires_after (std::chrono::seconds(PUBLISH_REGULAR_VERIFICATION_INTERNAL));
+-							s->m_PublishVerificationTimer.async_wait (std::bind (&LeaseSetDestination::HandlePublishVerificationTimer, s, std::placeholders::_1));
+-							return;
+-						}
+-						else
+-							LogPrint (eLogDebug, "Destination: LeaseSet is different than just published for ", s->GetIdentHash().ToBase32());
+-					}
+-					else
+-						LogPrint (eLogWarning, "Destination: Couldn't find published LeaseSet for ", s->GetIdentHash().ToBase32());
+-					// we have to publish again
+-					s->Publish ();
++					s->HandlePublishVerificationResult (ls, leaseSet);
+ 				});
+ 		}
+ 	}
+ 
++	std::shared_ptr<i2p::data::LeaseSet> LeaseSetDestination::CreatePublishVerificationCopy (const i2p::data::IdentHash& key,
++		const uint8_t * buf, size_t len)
++	{
++		auto local = GetLeaseSetMt ();
++		if (!(key == m_VerificationStoreHash) && !(local && local->GetStoreHash () == key))
++		{
++			LogPrint (eLogWarning, "Destination: Encrypted LeaseSet2 received for request without blinded key");
++			return nullptr;
++		}
++		auto copy = std::make_shared<i2p::data::LeaseSet2> (i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, buf, len, false);
++		if (!copy->IsValid ())
++		{
++			LogPrint (eLogWarning, "Destination: F-5: floodfill copy of the own Encrypted LeaseSet2 is invalid");
++			return nullptr;
++		}
++		return copy;
++	}
++
++	void LeaseSetDestination::HandlePublishVerificationResult (std::shared_ptr<const i2p::data::LocalLeaseSet> ls,
++		std::shared_ptr<const i2p::data::LeaseSet> copy)
++	{
++		auto published = GetLocalLeaseSetPublished (ls);
++		auto listener = GetEventListener ();
++		if (copy)
++		{
++			if (*ls == *copy)
++			{
++				// we got latest LeasetSet
++				LogPrint (eLogDebug, "Destination: Published LeaseSet verified for ", GetIdentHash().ToBase32());
++				LogPrint (eLogInfo, "Destination: F-5: published LeaseSet verified, store hash ",
++					ls->GetStoreHash ().ToBase32 (), ", published ", published);
++				m_LastVerifiedStoreHash = ls->GetStoreHash ();
++				m_LastVerifiedPublished = published;
++				if (listener) listener->OnLeaseSetVerified (ls->GetStoreHash (), published);
++				m_PublishVerificationTimer.expires_after (std::chrono::seconds(PUBLISH_REGULAR_VERIFICATION_INTERNAL));
++				m_PublishVerificationTimer.async_wait (std::bind (&LeaseSetDestination::HandlePublishVerificationTimer,
++					shared_from_this (), std::placeholders::_1));
++				return;
++			}
++			LogPrint (eLogDebug, "Destination: LeaseSet is different than just published for ", GetIdentHash().ToBase32());
++			auto found = copy->GetPublishedTimestamp ();
++			LogPrint (eLogInfo, "Destination: F-5: floodfill copy differs, store hash ", ls->GetStoreHash ().ToBase32 (),
++				", published ", published, ", copy published ", found, "; publishing again");
++			if (listener) listener->OnLeaseSetVerifyFailed (ls->GetStoreHash (), published, "different", found);
++		}
++		else
++		{
++			LogPrint (eLogWarning, "Destination: Couldn't find published LeaseSet for ", GetIdentHash().ToBase32());
++			if (listener) listener->OnLeaseSetVerifyFailed (ls->GetStoreHash (), published, "not_found", 0);
++		}
++		m_LastVerifiedStoreHash.Fill (0); // INIM fork F-5: no longer verified
++		m_LastVerifiedPublished = 0;
++		// we have to publish again
++		Publish ();
++	}
++
+ 	void LeaseSetDestination::HandlePublishDelayTimer (const boost::system::error_code& ecode)
+ 	{
+ 		if (ecode != boost::asio::error::operation_aborted)
+@@ -982,6 +1068,7 @@ namespace client
+ 			CleanupExpiredTags ();
+ 			CleanupRemoteLeaseSets ();
+ 			CleanupDestination ();
++			CheckReady (); // INIM fork F-5: an expired own LeaseSet changes nothing else
+ 			m_CleanupTimer.expires_after (std::chrono::seconds (DESTINATION_CLEANUP_TIMEOUT +
+ 				GetRng ()() % DESTINATION_CLEANUP_TIMEOUT_VARIANCE));
+ 			m_CleanupTimer.async_wait (std::bind (&LeaseSetDestination::HandleCleanupTimer,
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index 152ce20f..f744aa29 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -169,6 +169,19 @@ namespace client
+ 			void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg) override;
+ 			void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg) override;
+ 			void SetLeaseSetUpdated (bool post) override;
++			void OnTunnelPoolChanged () override; // INIM fork F-5: posts the readiness check
++
++			// INIM fork F-5: state handed to a new event subscriber (destination thread);
++			// also makes the next OnReady a change against this state
++			struct EventSnapshot
++			{
++				bool ready = false;
++				size_t inbound = 0, outbound = 0;
++				bool hasLeaseSet = false, verified = false;
++				i2p::data::IdentHash storeHash{};
++				uint32_t published = 0;
++			};
++			EventSnapshot GetEventSnapshot ();
+ 
+ 			bool IsPublic () const { return m_IsPublic; };
+ 			void SetPublic (bool pub) { m_IsPublic = pub; };
+@@ -191,6 +204,19 @@ namespace client
+ 			virtual void CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >& tunnels) = 0;
+ 			void UpdateLeaseSet ();
+ 
++			// INIM fork F-5 (ADR-018 fact 6). The floodfill's answer to the publish
++			// verification lookup, built from the bytes received (upstream built the
++			// type-5 comparison object from the router's own buffer, so any answer
++			// "verified"); nullptr if the key is not the store hash being verified or
++			// the copy's outer signature fails.
++			std::shared_ptr<i2p::data::LeaseSet> CreatePublishVerificationCopy (const i2p::data::IdentHash& key,
++				const uint8_t * buf, size_t len);
++			// verified only if the copy is byte-equal to ls; emits the F-5 events,
++			// schedules the next verification or publishes again
++			void HandlePublishVerificationResult (std::shared_ptr<const i2p::data::LocalLeaseSet> ls,
++				std::shared_ptr<const i2p::data::LeaseSet> copy);
++			void CheckReady (); // INIM fork F-5: OnReady on a change of IsReady ()
++
+ 		private:
+ 
+ 			std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt ();
+@@ -227,6 +253,12 @@ namespace client
+ 			uint32_t m_PublishReplyToken;
+ 			uint64_t m_LastSubmissionTime; // in seconds
+ 			std::unordered_set<i2p::data::IdentHash> m_ExcludedFloodfills; // for publishing
++			// INIM fork F-5, destination thread
++			std::shared_ptr<const i2p::data::LocalLeaseSet> m_PublishedLeaseSet; // the version of the pending/last store
++			i2p::data::IdentHash m_VerificationStoreHash{}; // store hash of the pending verification lookup
++			i2p::data::IdentHash m_LastVerifiedStoreHash{};
++			uint32_t m_LastVerifiedPublished = 0;
++			int m_LastReady = -1; // -1 unknown, 0, 1
+ 
+ 			boost::asio::steady_timer m_PublishConfirmationTimer, m_PublishVerificationTimer,
+ 				m_PublishDelayTimer, m_CleanupTimer;
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
+index 43ea681f..8be7928c 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.h
++++ b/libi2pd/ECIESX25519AEADRatchetSession.h
+@@ -193,6 +193,7 @@ namespace garlic
+ 			bool IsReadyToSend () const override { return m_State != eSessionStateNewSessionSent; };
+ 			bool IsTerminated () const override { return m_IsTerminated; }
+ 			bool IsDroppedByPolicy () const { return m_IsDroppedByPolicy; } // INIM F-4
++			bool IsNewSessionReceived () const { return m_State == eSessionStateNewSessionReceived; } // INIM F-5: inbound, just added
+ 			uint64_t GetLastActivityTimestamp () const override { return m_LastActivityTimestamp; };
+ 			void SetAckRequestInterval (int interval) override { m_AckRequestInterval = interval; };
+ 			bool CleanupUnconfirmedTags () override; // return true if unaswered Ack requests, called from I2CP
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index 2be220ce..c03cd0b3 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -858,6 +858,7 @@ namespace garlic
+ 			if (it->second->CheckExpired (ts))
+ 			{
+ 				it->second->Terminate ();
++				if (m_EventListener) m_EventListener->OnSessionDown (it->first, "expired"); // INIM fork F-5
+ 				it = m_ECIESx25519Sessions.erase (it);
+ 			}
+ 			else
+@@ -1091,6 +1092,7 @@ namespace garlic
+ 			{
+ 				it->second->Terminate (); // detach
+ 				m_ECIESx25519Sessions.erase (it);
++				if (m_EventListener) m_EventListener->OnSessionDown (staticKeyTag, "replaced"); // INIM fork F-5
+ 			}
+ 			else
+ 			{
+@@ -1099,6 +1101,11 @@ namespace garlic
+ 			}
+ 		}
+ 		m_ECIESx25519Sessions.emplace (staticKeyTag, session);
++		// INIM fork F-5: an inbound session is added on its New Session, an outbound
++		// one on the New Session Reply (established)
++		if (m_EventListener)
++			m_EventListener->OnSessionUp (staticKeyTag,
++				session && session->IsNewSessionReceived ());
+ 	}
+ 
+ 	void GarlicDestination::RemoveECIESx25519Session (const uint8_t * staticKey)
+@@ -1107,7 +1114,9 @@ namespace garlic
+ 		if (it != m_ECIESx25519Sessions.end ())
+ 		{
+ 			it->second->Terminate ();
++			i2p::data::Tag<32> key (it->first);
+ 			m_ECIESx25519Sessions.erase (it);
++			if (m_EventListener) m_EventListener->OnSessionDown (key, "terminated"); // INIM fork F-5
+ 		}
+ 	}
+ 
+@@ -1124,6 +1133,7 @@ namespace garlic
+ 			}
+ 		}
+ 		if (!removed) return;
++		if (m_EventListener) m_EventListener->OnSessionDown (staticKey, "revoked"); // INIM fork F-5
+ 		// INIM F-1 (revocation, spec §7.9/F-4): Terminate () only sets a flag — the session's
+ 		// tag sets stay usable in m_ECIESx25519Tags until Expire () runs. Drop the tags of the
+ 		// revoked session here, and use session identity, not shared-pointer equality
+@@ -1195,6 +1205,10 @@ namespace garlic
+ 				" auth_failed=", GetNumInboundDrops (InboundDrop::AuthFailed));
+ 			m_LastInboundDropReport = ts;
+ 			m_InboundDropsReported = total;
++			if (m_EventListener) // INIM fork F-5: same cadence as the log line
++				m_EventListener->OnInboundDrops (GetNumInboundDrops (InboundDrop::NotAllowlisted),
++					GetNumInboundDrops (InboundDrop::Anonymous), GetNumInboundDrops (InboundDrop::ElGamal),
++					GetNumInboundDrops (InboundDrop::AuthFailed));
+ 		}
+ 	}
+ 
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index 6edc75a2..e9e86c6e 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -246,6 +246,33 @@ namespace garlic
+ 		ReceiveRatchetTagSetPtr tagset; // null if used
+ 	};
+ 
++	// INIM fork F-5: destination events for the INIM control channel (spec App. A
++	// F-5, ADR-018). Every call comes from the destination's own thread and must
++	// not block: an implementation copies the values and posts them elsewhere.
++	// Static keys are the remote peers' public ECIES-X25519 keys; nothing here
++	// carries private key material.
++	class DestinationEventListener
++	{
++		public:
++
++			virtual ~DestinationEventListener () {};
++			// IsReady () changed (LeaseSet installed and not expired, an outbound tunnel)
++			virtual void OnReady (bool ready, size_t inbound, size_t outbound) {};
++			// the floodfill acknowledged the store (DeliveryStatus); not a proof
++			virtual void OnLeaseSetPublished (const i2p::data::IdentHash& storeHash, uint32_t published) {};
++			// a floodfill's copy is byte-equal to the version published
++			virtual void OnLeaseSetVerified (const i2p::data::IdentHash& storeHash, uint32_t published) {};
++			// reason "not_found" or "different" (foundPublished: the copy's published, 0 if unknown)
++			virtual void OnLeaseSetVerifyFailed (const i2p::data::IdentHash& storeHash, uint32_t published,
++				const char * reason, uint32_t foundPublished) {};
++			// an ECIES-X25519 session entered / left the session map
++			virtual void OnSessionUp (const uint8_t * staticKey, bool inbound) {};
++			// reason "expired", "terminated", "revoked" or "replaced"
++			virtual void OnSessionDown (const uint8_t * staticKey, const char * reason) {};
++			// F-4 drop totals, at most once per INBOUND_DROP_REPORT_INTERVAL (with the log line)
++			virtual void OnInboundDrops (uint64_t notAllowlisted, uint64_t anonymous, uint64_t elgamal, uint64_t authFailed) {};
++	};
++
+ 	class GarlicDestination: public i2p::data::LocalDestination
+ 	{
+ 		public:
+@@ -307,6 +334,13 @@ namespace garlic
+ 			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
+ 			uint8_t * GetPayloadBuffer ();
+ 
++			// INIM fork F-5: one listener per destination; set, read and called in the
++			// destination thread only (the control channel posts the set there)
++			void SetEventListener (std::shared_ptr<DestinationEventListener> listener) { m_EventListener = listener; };
++			std::shared_ptr<DestinationEventListener> GetEventListener () const { return m_EventListener; };
++			// INIM fork F-5: the tunnel pool gained or lost a tunnel; any thread
++			virtual void OnTunnelPoolChanged () {};
++
+ 			virtual void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
+ 			virtual void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg);
+ 			virtual void SetLeaseSetUpdated (bool post = false);
+@@ -367,6 +401,7 @@ namespace garlic
+ 			std::array<std::atomic<uint64_t>, (size_t)InboundDrop::Count> m_InboundDrops{};
+ 			uint64_t m_LastInboundDropReport = 0; // seconds; destination thread
+ 			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
++			std::shared_ptr<DestinationEventListener> m_EventListener; // INIM fork F-5; destination thread
+ 
+ 		public:
+ 
+diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
+index 3fd50b83..56ba7f6b 100644
+--- a/libi2pd/TunnelPool.cpp
++++ b/libi2pd/TunnelPool.cpp
+@@ -151,7 +151,10 @@ namespace tunnel
+ 			m_InboundTunnels.insert (createdTunnel);
+ 		}
+ 		if (m_LocalDestination)
++		{
+ 			m_LocalDestination->SetLeaseSetUpdated (true);
++			m_LocalDestination->OnTunnelPoolChanged (); // INIM fork F-5
++		}
+ 	}
+ 
+ 	void TunnelPool::TunnelExpired (std::shared_ptr<InboundTunnel> expiredTunnel)
+@@ -165,8 +168,11 @@ namespace tunnel
+ 					if (it.second.second == expiredTunnel) it.second.second = nullptr;
+ 			}
+ 
+-			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
+-			m_InboundTunnels.erase (expiredTunnel);
++			{
++				std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
++				m_InboundTunnels.erase (expiredTunnel);
++			}
++			if (m_LocalDestination) m_LocalDestination->OnTunnelPoolChanged (); // INIM fork F-5
+ 		}
+ 	}
+ 
+@@ -177,6 +183,7 @@ namespace tunnel
+ 			std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
+ 			m_OutboundTunnels.insert (createdTunnel);
+ 		}
++		if (m_LocalDestination) m_LocalDestination->OnTunnelPoolChanged (); // INIM fork F-5
+ 	}
+ 
+ 	void TunnelPool::TunnelExpired (std::shared_ptr<OutboundTunnel> expiredTunnel)
+@@ -190,8 +197,11 @@ namespace tunnel
+ 					if (it.second.first == expiredTunnel) it.second.first = nullptr;
+ 			}
+ 
+-			std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
+-			m_OutboundTunnels.erase (expiredTunnel);
++			{
++				std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
++				m_OutboundTunnels.erase (expiredTunnel);
++			}
++			if (m_LocalDestination) m_LocalDestination->OnTunnelPoolChanged (); // INIM fork F-5
+ 		}
+ 	}
+ 
+@@ -354,14 +364,21 @@ namespace tunnel
+ 				if (it.second.first->GetState () == eTunnelStateTestFailed)
+ 				{
+ 					it.second.first->SetState (eTunnelStateFailed);
+-					std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
+-					if (m_OutboundTunnels.size () > 1) // don't fail last tunnel
+-						m_OutboundTunnels.erase (it.second.first);
+-					else
++					bool failed = false; // INIM fork F-5
+ 					{
+-						it.second.first->SetState (eTunnelStateTestFailed);
+-						CreateOutboundTunnel (ts); // create new tunnel immediately because last one failed
++						std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
++						if (m_OutboundTunnels.size () > 1) // don't fail last tunnel
++						{
++							m_OutboundTunnels.erase (it.second.first);
++							failed = true;
++						}
++						else
++						{
++							it.second.first->SetState (eTunnelStateTestFailed);
++							CreateOutboundTunnel (ts); // create new tunnel immediately because last one failed
++						}
+ 					}
++					if (failed && m_LocalDestination) m_LocalDestination->OnTunnelPoolChanged (); // INIM fork F-5
+ 				}
+ 				else if (it.second.first->GetState () != eTunnelStateExpiring)
+ 					it.second.first->SetState (eTunnelStateTestFailed);
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+index 3efe94c5..220b33a5 100644
+--- a/libi2pd_client/InimControl.cpp
++++ b/libi2pd_client/InimControl.cpp
+@@ -33,7 +33,9 @@ namespace client
+ 				{ "allowlist.set", { "enabled" }, {} },
+ 				{ "keyring.remove", { "blinded" }, {} },
+ 				{ "keyring.set", { "blinded", "key" }, { "static" } },
+-				{ "status", {}, {} }
++				{ "status", {}, {} },
++				{ "subscribe", {}, { "events" } }, // F-5
++				{ "unsubscribe", {}, {} } // F-5
+ 			};
+ 			return specs;
+ 		}
+@@ -44,6 +46,8 @@ namespace client
+ 			i2p::data::Tag<32> key;
+ 			std::vector<i2p::data::Tag<32> > statics, keys;
+ 			bool enabled = false;
++			uint32_t events = 0; // F-5 subscribe
++			std::shared_ptr<i2p::garlic::DestinationEventListener> sink; // F-5 subscribe
+ 			void Wipe ()
+ 			{
+ 				key.Fill (0);
+@@ -136,6 +140,24 @@ namespace client
+ 				 .Set ("ecies_sessions", Pair (before, after));
+ 				return r;
+ 			}
++			if (op == "subscribe") // F-5: the listener is set in the destination thread
++			{
++				dest->SetEventListener (a.sink);
++				auto s = dest->GetEventSnapshot ();
++				auto r = Ok ();
++				r.Set ("ready", Value::Bool (s.ready)).Set ("inbound", Value::Uint (s.inbound))
++				 .Set ("outbound", Value::Uint (s.outbound));
++				if (s.hasLeaseSet)
++				{
++					auto ls = Value::Map ();
++					ls.Set ("store_hash", Value::Bytes (s.storeHash, 32)).Set ("published", Value::Uint (s.published))
++					  .Set ("verified", Value::Bool (s.verified));
++					r.Set ("leaseset", ls);
++				}
++				return r;
++			}
++			if (op == "unsubscribe") // F-5: subscriptions live in the control thread
++				return Ok ();
+ 			if (op == "status")
+ 			{
+ 				typedef i2p::garlic::GarlicDestination::InboundDrop D;
+@@ -158,6 +180,94 @@ namespace client
+ 		}
+ 	}
+ 
++	uint32_t InimEventBitByName (const std::string& name)
++	{
++		static const std::map<std::string, uint32_t> bits =
++		{
++			{ "ready", eInimEvReady }, { "leaseset_published", eInimEvLeaseSetPublished },
++			{ "leaseset_verified", eInimEvLeaseSetVerified }, { "leaseset_verify_failed", eInimEvLeaseSetVerifyFailed },
++			{ "session_up", eInimEvSessionUp }, { "session_down", eInimEvSessionDown }, { "drops", eInimEvDrops }
++		};
++		auto it = bits.find (name);
++		return it != bits.end () ? it->second : 0;
++	}
++
++	// INIM fork F-5: the listener set on a destination by "subscribe". Called in the
++	// destination thread; builds the event and posts it to the control thread, where
++	// it goes to every connection subscribed to this destination and event. After
++	// the server stopped, posts are dropped (InimControlPoster).
++	class InimEventSink: public i2p::garlic::DestinationEventListener
++	{
++		public:
++
++			InimEventSink (std::shared_ptr<InimControlPoster> poster, InimControlServer * server, const i2p::data::IdentHash& dest):
++				m_Poster (poster), m_Server (server), m_Dest (dest) {};
++
++			void OnReady (bool ready, size_t inbound, size_t outbound) override
++			{
++				auto ev = Event ("ready");
++				ev.Set ("ready", Value::Bool (ready)).Set ("inbound", Value::Uint (inbound)).Set ("outbound", Value::Uint (outbound));
++				Post (eInimEvReady, ev);
++			}
++			void OnLeaseSetPublished (const i2p::data::IdentHash& storeHash, uint32_t published) override
++			{
++				auto ev = Event ("leaseset_published");
++				ev.Set ("store_hash", Value::Bytes (storeHash, 32)).Set ("published", Value::Uint (published));
++				Post (eInimEvLeaseSetPublished, ev);
++			}
++			void OnLeaseSetVerified (const i2p::data::IdentHash& storeHash, uint32_t published) override
++			{
++				auto ev = Event ("leaseset_verified");
++				ev.Set ("store_hash", Value::Bytes (storeHash, 32)).Set ("published", Value::Uint (published));
++				Post (eInimEvLeaseSetVerified, ev);
++			}
++			void OnLeaseSetVerifyFailed (const i2p::data::IdentHash& storeHash, uint32_t published,
++				const char * reason, uint32_t foundPublished) override
++			{
++				auto ev = Event ("leaseset_verify_failed");
++				ev.Set ("store_hash", Value::Bytes (storeHash, 32)).Set ("published", Value::Uint (published))
++				  .Set ("reason", Value::Text (reason)).Set ("found_published", Value::Uint (foundPublished));
++				Post (eInimEvLeaseSetVerifyFailed, ev);
++			}
++			void OnSessionUp (const uint8_t * staticKey, bool inbound) override
++			{
++				auto ev = Event ("session_up");
++				ev.Set ("static", Value::Bytes (staticKey, 32)).Set ("dir", Value::Text (inbound ? "in" : "out"));
++				Post (eInimEvSessionUp, ev);
++			}
++			void OnSessionDown (const uint8_t * staticKey, const char * reason) override
++			{
++				auto ev = Event ("session_down");
++				ev.Set ("static", Value::Bytes (staticKey, 32)).Set ("reason", Value::Text (reason));
++				Post (eInimEvSessionDown, ev);
++			}
++			void OnInboundDrops (uint64_t notAllowlisted, uint64_t anonymous, uint64_t elgamal, uint64_t authFailed) override
++			{
++				auto ev = Event ("drops");
++				ev.Set ("not_allowlisted", Value::Uint (notAllowlisted)).Set ("anonymous", Value::Uint (anonymous))
++				  .Set ("elgamal", Value::Uint (elgamal)).Set ("auth_failed", Value::Uint (authFailed));
++				Post (eInimEvDrops, ev);
++			}
++
++		private:
++
++			static Value Event (const char * name)
++			{
++				auto ev = Value::Map ();
++				ev.Set ("t", Value::Text ("ev")).Set ("ev", Value::Text (name));
++				return ev;
++			}
++			void Post (uint32_t bit, Value ev)
++			{
++				auto server = m_Server; auto dest = m_Dest;
++				m_Poster->Post ([server, dest, bit, ev]() { server->DispatchEvent (dest, bit, ev); });
++			}
++
++			std::shared_ptr<InimControlPoster> m_Poster;
++			InimControlServer * m_Server;
++			i2p::data::IdentHash m_Dest;
++	};
++
+ 	InimControlSession::InimControlSession (InimControlServer& owner, std::shared_ptr<LocalStreamSocket> socket):
+ 		m_Owner (owner), m_Socket (socket), m_Poster (owner.m_Poster)
+ 	{
+@@ -354,6 +464,22 @@ namespace client
+ 			}
+ 			else if (op == "allowlist.add" || op == "allowlist.remove")
+ 				argsOk = GetKeyList (msg.Get ("keys"), args->keys, INIM_CONTROL_MAX_KEYS);
++			else if (op == "subscribe") // F-5: optional list of event names, all if absent
++			{
++				const Value * e = msg.Get ("events");
++				if (!e)
++					args->events = eInimEvAll;
++				else if (!e->IsArray () || e->GetArray ().empty ())
++					argsOk = false;
++				else
++					for (const auto& it: e->GetArray ())
++					{
++						uint32_t bit = it.IsText () ? InimEventBitByName (it.GetText ()) : 0;
++						if (!bit || (args->events & bit)) { argsOk = false; break; } // unknown or repeated
++						args->events |= bit;
++					}
++				if (argsOk) args->sink = m_Owner.CreateEventSink (args->dest);
++			}
+ 		}
+ 		msg.Wipe ();
+ 		if (!argsOk)
+@@ -390,13 +516,19 @@ namespace client
+ 					{
+ 						auto result = RunOp (op, *args, dest); // destination thread
+ 						args->Wipe ();
+-						poster->Post ([self, seq, id, op, destName, result]()
+-							{ self->Finish (seq, id, op, destName, result); });
++						std::function<void ()> onOk; // F-5: subscription state, control thread
++						if (op == "subscribe")
++							onOk = [self, args]() { self->m_Subscriptions[args->dest] = args->events; };
++						else if (op == "unsubscribe")
++							onOk = [self, args]() { self->m_Subscriptions.erase (args->dest); };
++						poster->Post ([self, seq, id, op, destName, result, onOk]()
++							{ self->Finish (seq, id, op, destName, result, onOk); });
+ 					});
+ 			});
+ 	}
+ 
+-	void InimControlSession::Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, Value result)
++	void InimControlSession::Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, Value result,
++		std::function<void ()> onOk)
+ 	{
+ 		auto it = m_Pending.find (seq);
+ 		if (it == m_Pending.end ()) return; // timed out or closed already
+@@ -405,12 +537,23 @@ namespace client
+ 		const Value * ok = result.Get ("ok");
+ 		const Value * err = result.Get ("err");
+ 		if (ok && ok->GetBool ())
++		{
++			if (onOk) onOk (); // before the response: no event of this subscription precedes it
+ 			LogPrint (eLogInfo, "InimControl: ", op, " for ", dest, " -> ok");
++		}
+ 		else
+ 			LogPrint (eLogWarning, "InimControl: ", op, " for ", dest, " -> ", err ? err->GetText () : "error");
+ 		SendResult (id, std::move (result));
+ 	}
+ 
++	void InimControlSession::SendEvent (const i2p::data::IdentHash& dest, uint32_t bit, Value ev)
++	{
++		auto it = m_Subscriptions.find (dest);
++		if (it == m_Subscriptions.end () || !(it->second & bit) || m_Closing) return;
++		ev.Set ("dest", Value::Bytes (dest, 32)).Set ("seq", Value::Uint (++m_EventSeq));
++		Send (ev);
++	}
++
+ 	void InimControlSession::SendResult (uint64_t id, Value result)
+ 	{
+ 		result.Set ("t", Value::Text ("res")).Set ("id", Value::Uint (id));
+@@ -428,6 +571,12 @@ namespace client
+ 	void InimControlSession::Send (const Value& msg, bool closeAfter)
+ 	{
+ 		if (!m_Socket) return;
++		if (m_WriteQueue.size () >= INIM_CONTROL_MAX_QUEUE) // F-5: the peer does not read
++		{
++			LogPrint (eLogWarning, "InimControl: peer does not read, ", m_WriteQueue.size (), " frames queued; connection closed");
++			Close ();
++			return;
++		}
+ 		std::vector<uint8_t> body;
+ 		if (!i2p::inim::cbor::Encode (msg, body) || body.size () > INIM_CONTROL_MAX_FRAME)
+ 		{
+@@ -515,6 +664,18 @@ namespace client
+ 		}
+ 	}
+ 
++	std::shared_ptr<i2p::garlic::DestinationEventListener> InimControlServer::CreateEventSink (const i2p::data::IdentHash& dest)
++	{
++		return std::make_shared<InimEventSink> (m_Poster, this, dest);
++	}
++
++	void InimControlServer::DispatchEvent (const i2p::data::IdentHash& dest, uint32_t bit, Value ev)
++	{
++		std::vector<std::shared_ptr<InimControlSession> > sessions (m_Sessions.begin (), m_Sessions.end ()); // Send may close one
++		for (auto& s: sessions)
++			s->SendEvent (dest, bit, ev);
++	}
++
+ 	void InimControlServer::Accept ()
+ 	{
+ 		auto socket = std::make_shared<LocalStreamSocket> (GetIOService ());
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+index 405efd49..eb1c1889 100644
+--- a/libi2pd_client/InimControl.h
++++ b/libi2pd_client/InimControl.h
+@@ -36,8 +36,19 @@ namespace client
+ 	const int INIM_CONTROL_REQUEST_TIMEOUT = 10; // seconds; then err "stopped"
+ 	const size_t INIM_CONTROL_MAX_KEYS = 1024;
+ 	const size_t INIM_CONTROL_MAX_STATIC_KEYS = 16;
++	const size_t INIM_CONTROL_MAX_QUEUE = 4096; // frames queued for one connection; more: it is closed (F-5)
++
++	// INIM fork F-5: event names and their subscription bits
++	enum InimEventBit: uint32_t
++	{
++		eInimEvReady = 1, eInimEvLeaseSetPublished = 2, eInimEvLeaseSetVerified = 4,
++		eInimEvLeaseSetVerifyFailed = 8, eInimEvSessionUp = 16, eInimEvSessionDown = 32,
++		eInimEvDrops = 64, eInimEvAll = 127
++	};
++	uint32_t InimEventBitByName (const std::string& name); // 0 if unknown
+ 
+ 	class InimControlServer;
++	class InimEventSink;
+ 
+ 	// Posts into the control io_context while the server lives; after Stop
+ 	// posts are dropped (destination threads may finish an operation late).
+@@ -71,7 +82,9 @@ namespace client
+ 			void Send (const i2p::inim::cbor::Value& msg, bool closeAfter = false);
+ 			void SendError (const std::string& err, const std::string& msg, bool closeAfter);
+ 			void SendResult (uint64_t id, i2p::inim::cbor::Value result); // map with ok/err set by the caller
+-			void Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, i2p::inim::cbor::Value result);
++			void Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, i2p::inim::cbor::Value result,
++				std::function<void ()> onOk = nullptr);
++			void SendEvent (const i2p::data::IdentHash& dest, uint32_t bit, i2p::inim::cbor::Value ev); // F-5, control thread
+ 			void WriteNext ();
+ 			void Shutdown (); // server Stop, control thread already stopped
+ 
+@@ -85,6 +98,8 @@ namespace client
+ 			std::deque<std::pair<std::shared_ptr<std::vector<uint8_t> >, bool> > m_WriteQueue; // frame, close after
+ 			std::shared_ptr<InimControlPoster> m_Poster;
+ 			uint64_t m_NextSeq = 0;
++			std::map<i2p::data::IdentHash, uint32_t> m_Subscriptions; // F-5: destination -> event bits; control thread
++			uint64_t m_EventSeq = 0; // F-5: per connection
+ 			std::map<uint64_t, std::shared_ptr<boost::asio::deadline_timer> > m_Pending; // request seq -> timeout; control thread
+ 
+ 		friend class InimControlServer;
+@@ -116,6 +131,8 @@ namespace client
+ 			void HandleAccept (const boost::system::error_code& ecode, std::shared_ptr<LocalStreamSocket> socket);
+ 			void StartSession (std::shared_ptr<LocalStreamSocket> socket);
+ 			void Resolve (const i2p::data::IdentHash& ident, DestinationHandler handler) { m_Resolver (ident, handler); };
++			void DispatchEvent (const i2p::data::IdentHash& dest, uint32_t bit, i2p::inim::cbor::Value ev); // F-5, control thread
++			std::shared_ptr<i2p::garlic::DestinationEventListener> CreateEventSink (const i2p::data::IdentHash& dest);
+ 
+ 		private:
+ 
+@@ -127,6 +144,7 @@ namespace client
+ 			std::shared_ptr<InimControlPoster> m_Poster;
+ 
+ 		friend class InimControlSession;
++		friend class InimEventSink;
+ 	};
+ }
+ }
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 40128e0c..69494e83 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -17,3 +17,4 @@
+ /test-cbor
+ /test-control
+ /test-i2cp-unix
++/test-events
+diff --git a/tests/Makefile b/tests/Makefile
+index 9645a2bb..bc4664df 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -10,7 +10,7 @@ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+-	test-i2cp-els test-cbor test-control test-i2cp-unix
++	test-i2cp-els test-cbor test-control test-i2cp-unix test-events
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -85,6 +85,10 @@ test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-5: destination events and their delivery over the control channel
++test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-control.cpp b/tests/test-control.cpp
+index 858cf436..b6bca1c4 100644
+--- a/tests/test-control.cpp
++++ b/tests/test-control.cpp
+@@ -162,12 +162,13 @@ int main ()
+ 		assert (Text (r, "t") == "hello" && Uint (r, "v") == 1 && Text (r, "impl") == "i2pd-inim");
+ 		assert (Text (r, "ver") != "<none>");
+ 		auto ops = r.Get ("ops");
+-		assert (ops && ops->IsArray () && ops->GetArray ().size () == 6);
++		// F-8: six operations; F-5 (patch 0009) adds subscribe and unsubscribe
++		assert (ops && ops->IsArray () && ops->GetArray ().size () == 8);
+ 		std::set<std::string> got;
+ 		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
+ 		assert (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
+-			"allowlist.add", "allowlist.remove", "status" }));
+-		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, six operations" << std::endl;
++			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe" }));
++		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, the six F-8 operations + subscribe, unsubscribe (F-5)" << std::endl;
+ 	}
+ 	// C2
+ 	{
+diff --git a/tests/test-events.cpp b/tests/test-events.cpp
+new file mode 100644
+index 00000000..7cfea2b7
+--- /dev/null
++++ b/tests/test-events.cpp
+@@ -0,0 +1,400 @@
++// INIM fork F-5: destination events and their delivery over the control channel
++// (docs/plans/f5-test-matrix.md).
++//  E1  session events: up (dir), down "terminated", "revoked" (direct and through
++//      RemoveAllowedStaticKeys); nothing for an unknown key
++//  E2  drop totals: first drop reported at once, the next within the interval not
++//  E3  publish verification (ADR-018 fact 6): the floodfill's copy is built from the
++//      bytes received; byte-equal -> verified; an older copy -> verify_failed
++//      "different" with the copy's published; none -> "not_found"; wrong store hash
++//      or a broken signature -> no copy
++//  E4  readiness: OnReady only on a change; the snapshot carries LeaseSet state
++//  E5  control channel: subscribe snapshot, event frames (t, ev, dest, seq), filter,
++//      unsubscribe, bad event lists, subscribe response before any event
++//  E6  a subscriber that does not read is disconnected; others keep working
++#include <atomic>
++#include <cassert>
++#include <chrono>
++#include <future>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <set>
++#include <string>
++#include <thread>
++#include <vector>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include "Destination.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Log.h"
++#include "Timestamp.h"
++#include "InimCbor.h"
++#include "InimControl.h"
++#include "inim-test-sock.h"
++
++using namespace i2p::data;
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static Tag<32> RandKey ()
++{
++	Tag<32> k; k.Randomize (); return k;
++}
++
++// inner standard LS2 as the core builds it (same as tests/test-i2cp-els)
++static std::shared_ptr<LocalLeaseSet2> BuildInner (const PrivateKeys& keys, const uint8_t * lsPub, uint32_t published, uint16_t ttl = 600)
++{
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> b (identity->GetFullLen ());
++	identity->ToBuffer (b.data (), b.size ());
++	auto put16 = [&b](uint16_t v) { b.push_back (v >> 8); b.push_back (v); };
++	auto put32 = [&](uint32_t v) { put16 (v >> 16); put16 (v); };
++	put32 (published); put16 (ttl); put16 (LEASESET2_FLAG_PUBLISHED_ENCRYPTED); put16 (0);
++	b.push_back (1); put16 (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD); put16 (32);
++	b.insert (b.end (), lsPub, lsPub + 32);
++	b.push_back (2);
++	for (int i = 0; i < 2; i++)
++	{
++		uint8_t gw[32]; RAND_bytes (gw, 32);
++		b.insert (b.end (), gw, gw + 32);
++		put32 (1000 + i); put32 (published + ttl);
++	}
++	std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_STANDARD_LEASESET2);
++	sb.insert (sb.end (), b.begin (), b.end ());
++	std::vector<uint8_t> sig (keys.GetSignatureLen ());
++	keys.Sign (sb.data (), sb.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	auto ls = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, identity, b.data (), b.size ());
++	ls->SetExpirationTime ((uint64_t)(published + ttl)*1000LL);
++	return ls;
++}
++
++static std::shared_ptr<LocalEncryptedLeaseSet2> BuildELS (const PrivateKeys& keys)
++{
++	auto lsKey = RandKey ();
++	auto inner = BuildInner (keys, lsKey, i2p::util::GetSecondsSinceEpoch ());
++	auto auth = std::make_shared<std::vector<AuthPublicKey> > ();
++	auth->push_back (RandKey ());
++	return std::make_shared<LocalEncryptedLeaseSet2> (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_DH, auth);
++}
++
++class TestDest: public i2p::client::ClientDestination
++{
++	public:
++		TestDest (boost::asio::io_context& service, const PrivateKeys& keys):
++			ClientDestination (service, keys, false, nullptr) {}
++		void InstallLeaseSet (std::shared_ptr<const LocalLeaseSet> ls) { SetLeaseSet (ls); }
++		using LeaseSetDestination::CreatePublishVerificationCopy;
++		using LeaseSetDestination::HandlePublishVerificationResult;
++		using LeaseSetDestination::CheckReady;
++};
++
++struct Recorder: public i2p::garlic::DestinationEventListener
++{
++	std::vector<std::string> log; // "<event> <fields>"
++	static std::string K (const uint8_t * k) { return Tag<32> (k).ToBase64 ().substr (0, 8); }
++	void OnReady (bool r, size_t in, size_t out) override
++	{ log.push_back ("ready " + std::to_string (r) + " " + std::to_string (in) + " " + std::to_string (out)); }
++	void OnLeaseSetPublished (const IdentHash& h, uint32_t p) override
++	{ log.push_back ("published " + h.ToBase32 () + " " + std::to_string (p)); }
++	void OnLeaseSetVerified (const IdentHash& h, uint32_t p) override
++	{ log.push_back ("verified " + h.ToBase32 () + " " + std::to_string (p)); }
++	void OnLeaseSetVerifyFailed (const IdentHash& h, uint32_t p, const char * reason, uint32_t found) override
++	{ log.push_back ("verify_failed " + h.ToBase32 () + " " + std::to_string (p) + " " + reason + " " + std::to_string (found)); }
++	void OnSessionUp (const uint8_t * k, bool in) override { log.push_back ("up " + K (k) + (in ? " in" : " out")); }
++	void OnSessionDown (const uint8_t * k, const char * reason) override { log.push_back ("down " + K (k) + " " + reason); }
++	void OnInboundDrops (uint64_t a, uint64_t b, uint64_t c, uint64_t d) override
++	{ log.push_back ("drops " + std::to_string (a) + " " + std::to_string (b) + " " + std::to_string (c) + " " + std::to_string (d)); }
++};
++
++// ---- control-channel client helpers (as in test-control) ----
++static void SendMsg (int fd, const Value& v)
++{
++	std::vector<uint8_t> body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	uint32_t len = body.size ();
++	uint8_t h[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
++	assert (WriteAll (fd, h, 4) && WriteAll (fd, body.data (), body.size ()));
++}
++
++static bool Recv (int fd, Value& out, int timeoutMs = 5000)
++{
++	uint8_t h[4];
++	if (ReadAll (fd, h, 4, timeoutMs) != 1) return false;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	assert (len > 0 && len <= 65535);
++	std::vector<uint8_t> body (len);
++	if (ReadAll (fd, body.data (), len, timeoutMs) != 1) return false;
++	std::string err;
++	assert (i2p::inim::cbor::Decode (body.data (), body.size (), out, err));
++	return true;
++}
++
++// 1: a frame, 0: EOF (closed by the router), -1: timeout
++static int RecvStatus (int fd, int timeoutMs)
++{
++	uint8_t h[4];
++	int r = ReadAll (fd, h, 4, timeoutMs);
++	if (r != 1) return r;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	std::vector<uint8_t> body (len);
++	return ReadAll (fd, body.data (), len, timeoutMs);
++}
++
++static std::string Text (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return (v && v->IsText ()) ? v->GetText () : std::string ("<none>");
++}
++
++static uint64_t Uint (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	assert (v && v->IsUint ());
++	return v->GetUint ();
++}
++
++static bool IsOk (const Value& m) { auto v = m.Get ("ok"); return v && v->IsBool () && v->GetBool (); }
++
++static Value Req (uint64_t id, const std::string& op, const IdentHash& dest)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (id)).Set ("op", Value::Text (op))
++	 .Set ("dest", Value::Bytes (dest, 32));
++	return m;
++}
++
++struct Conn
++{
++	int fd = -1;
++	Conn (i2p::client::InimControlServer& srv)
++	{
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		fd = sv[1];
++		auto h = Value::Map ();
++		h.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (1));
++		SendMsg (fd, h);
++		Value r; assert (Recv (fd, r) && Text (r, "t") == "hello");
++	}
++	~Conn () { if (fd >= 0) close (fd); }
++	Value Call (const Value& req) // the response; events before it are an error
++	{
++		SendMsg (fd, req);
++		Value r; assert (Recv (fd, r));
++		assert (Text (r, "t") == "res" && Uint (r, "id") == req.Get ("id")->GetUint ());
++		return r;
++	}
++};
++
++static void RunInDest (boost::asio::io_context& service, std::function<void ()> f)
++{
++	std::promise<void> done;
++	boost::asio::post (service, [&]() { f (); done.set_value (); });
++	done.get_future ().wait ();
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	auto keys = NewKeys ();
++	boost::asio::io_context destService;
++	auto dest = std::make_shared<TestDest> (destService, keys);
++	auto rec = std::make_shared<Recorder> ();
++	dest->SetEventListener (rec);
++
++	// E1
++	{
++		auto k1 = RandKey (), k2 = RandKey (), k3 = RandKey ();
++		dest->AddECIESx25519Session (k1, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
++		dest->RemoveECIESx25519Session (k1);
++		dest->AddECIESx25519Session (k2, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
++		dest->RevokeECIESx25519Session (k2);
++		dest->AddAllowedStaticKeys ({ k3 });
++		dest->AddECIESx25519Session (k3, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
++		assert (dest->RemoveAllowedStaticKeys ({ k3 }) == 1);
++		dest->RemoveECIESx25519Session (RandKey ()); // unknown: nothing
++		dest->RevokeECIESx25519Session (RandKey ());
++		std::vector<std::string> want = {
++			"up " + Recorder::K (k1) + " out", "down " + Recorder::K (k1) + " terminated",
++			"up " + Recorder::K (k2) + " out", "down " + Recorder::K (k2) + " revoked",
++			"up " + Recorder::K (k3) + " out", "down " + Recorder::K (k3) + " revoked" };
++		if (rec->log != want)
++		{
++			for (auto& l: rec->log) std::cout << "  got: " << l << std::endl;
++			assert (false);
++		}
++		rec->log.clear ();
++		std::cout << "E1 session_up (dir out), session_down terminated / revoked / revoked via allowlist; unknown key: nothing" << std::endl;
++	}
++	// E2
++	{
++		dest->CountInboundDrop (i2p::garlic::GarlicDestination::InboundDrop::NotAllowlisted);
++		dest->CountInboundDrop (i2p::garlic::GarlicDestination::InboundDrop::Anonymous);
++		assert (rec->log.size () == 1 && rec->log[0] == "drops 1 0 0 0");
++		rec->log.clear ();
++		std::cout << "E2 drops: first reported at once with totals (1 0 0 0), the next within the interval not" << std::endl;
++	}
++	// E3
++	{
++		auto v1 = BuildELS (keys);
++		std::this_thread::sleep_for (std::chrono::milliseconds (1100));
++		auto v2 = BuildELS (keys);
++		uint32_t p1 = LeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, v1->GetBuffer (), v1->GetBufferLen (), false).GetPublishedTimestamp ();
++		uint32_t p2 = LeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, v2->GetBuffer (), v2->GetBufferLen (), false).GetPublishedTimestamp ();
++		assert (p2 > p1 && v1->GetStoreHash () == v2->GetStoreHash ());
++		dest->InstallLeaseSet (v2);
++		auto sh = v2->GetStoreHash ();
++		// the floodfill holds v2: byte-equal
++		auto same = dest->CreatePublishVerificationCopy (sh, v2->GetBuffer (), v2->GetBufferLen ());
++		assert (same);
++		dest->HandlePublishVerificationResult (v2, same);
++		// the floodfill still holds v1
++		auto older = dest->CreatePublishVerificationCopy (sh, v1->GetBuffer (), v1->GetBufferLen ());
++		assert (older && older->GetPublishedTimestamp () == p1);
++		dest->HandlePublishVerificationResult (v2, older);
++		// nothing found
++		dest->HandlePublishVerificationResult (v2, nullptr);
++		std::vector<std::string> want = {
++			"verified " + sh.ToBase32 () + " " + std::to_string (p2),
++			"verify_failed " + sh.ToBase32 () + " " + std::to_string (p2) + " different " + std::to_string (p1),
++			"verify_failed " + sh.ToBase32 () + " " + std::to_string (p2) + " not_found 0" };
++		if (rec->log != want)
++		{
++			for (auto& l: rec->log) std::cout << "  got: " << l << std::endl;
++			assert (false);
++		}
++		rec->log.clear ();
++		// another store hash, a broken signature: no copy
++		auto other = RandKey ();
++		assert (!dest->CreatePublishVerificationCopy (IdentHash (other), v2->GetBuffer (), v2->GetBufferLen ()));
++		std::vector<uint8_t> broken (v2->GetBuffer (), v2->GetBuffer () + v2->GetBufferLen ());
++		broken[broken.size () / 2] ^= 1;
++		assert (!dest->CreatePublishVerificationCopy (sh, broken.data (), broken.size ()));
++		std::cout << "E3 verification copy from the received bytes: equal -> verified, older -> different (found "
++			<< "published = older), none -> not_found; other store hash / broken signature -> no copy" << std::endl;
++	}
++	// E4
++	{
++		dest->CheckReady (); // LeaseSet installed, no tunnels: not ready (first state is reported)
++		dest->CheckReady (); // unchanged: nothing
++		assert (rec->log.size () == 1 && rec->log[0] == "ready 0 0 0");
++		rec->log.clear ();
++		auto s = dest->GetEventSnapshot ();
++		assert (!s.ready && s.hasLeaseSet && s.published > 0 && !s.verified); // last check was "not_found"
++		std::cout << "E4 OnReady only on a change; snapshot: LeaseSet present, not verified after a failed check" << std::endl;
++	}
++
++	// control channel: the destination's io_context runs in its own thread from here
++	dest->SetEventListener (nullptr);
++	auto work = boost::asio::make_work_guard (destService);
++	std::thread destThread ([&destService]() { destService.run (); });
++	auto ident = dest->GetIdentHash ();
++	i2p::client::InimControlServer srv ("", [dest, ident](const IdentHash& h,
++		i2p::client::InimControlServer::DestinationHandler handler)
++		{
++			handler (h == ident ? std::static_pointer_cast<i2p::client::LeaseSetDestination> (dest) : nullptr);
++		});
++	srv.Start ();
++	auto addSession = [&](const Tag<32>& k)
++		{
++			RunInDest (destService, [&]()
++				{ dest->AddECIESx25519Session (k, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false)); });
++		};
++	auto revokeSession = [&](const Tag<32>& k) { RunInDest (destService, [&]() { dest->RevokeECIESx25519Session (k); }); };
++
++	// E5
++	{
++		Conn all (srv), downOnly (srv);
++		auto r = all.Call (Req (1, "subscribe", ident));
++		assert (IsOk (r) && r.Get ("ready") && r.Get ("inbound") && r.Get ("outbound"));
++		auto ls = r.Get ("leaseset");
++		assert (ls && ls->Get ("store_hash")->GetBytes ().size () == 32 && ls->Get ("published")->IsUint ()
++			&& ls->Get ("verified")->IsBool ());
++		auto sub = Req (2, "subscribe", ident);
++		sub.Set ("events", Value::Array ().Push (Value::Text ("session_down")));
++		assert (IsOk (downOnly.Call (sub)));
++		auto k = RandKey ();
++		addSession (k);
++		revokeSession (k);
++		Value e1, e2, d1;
++		assert (Recv (all.fd, e1) && Recv (all.fd, e2));
++		assert (Text (e1, "t") == "ev" && Text (e1, "ev") == "session_up" && Text (e1, "dir") == "out");
++		assert (!memcmp (e1.Get ("static")->GetBytes ().data (), k.data (), 32));
++		assert (!memcmp (e1.Get ("dest")->GetBytes ().data (), ident.data (), 32));
++		assert (Text (e2, "ev") == "session_down" && Text (e2, "reason") == "revoked");
++		assert (Uint (e1, "seq") == 1 && Uint (e2, "seq") == 2);
++		assert (Recv (downOnly.fd, d1) && Text (d1, "ev") == "session_down" && Uint (d1, "seq") == 1);
++		// unsubscribe: nothing more; the next frame is the status response
++		assert (IsOk (all.Call (Req (3, "unsubscribe", ident))));
++		addSession (k);
++		revokeSession (k);
++		Value st = all.Call (Req (4, "status", ident));
++		assert (IsOk (st));
++		assert (Recv (downOnly.fd, d1) && Text (d1, "ev") == "session_down" && Uint (d1, "seq") == 2);
++		// bad event lists
++		for (auto bad: { Value::Array (), Value::Array ().Push (Value::Text ("nosuch")),
++			Value::Array ().Push (Value::Text ("ready")).Push (Value::Text ("ready")) })
++		{
++			auto b = Req (5, "subscribe", ident);
++			b.Set ("events", bad);
++			auto rb = all.Call (b);
++			assert (!IsOk (rb) && Text (rb, "err") == "bad_args");
++		}
++		auto unknown = RandKey ();
++		auto ru = all.Call (Req (6, "subscribe", IdentHash (unknown)));
++		assert (!IsOk (ru) && Text (ru, "err") == "unknown_dest");
++		// response before any event: events flood while subscribing
++		Conn late (srv);
++		std::atomic<bool> stop{false};
++		std::thread flood ([&]() { while (!stop) { auto kk = RandKey (); addSession (kk); revokeSession (kk); } });
++		SendMsg (late.fd, Req (7, "subscribe", ident));
++		Value first; assert (Recv (late.fd, first));
++		assert (Text (first, "t") == "res" && Uint (first, "id") == 7 && IsOk (first));
++		Value next; assert (Recv (late.fd, next) && Text (next, "t") == "ev" && Uint (next, "seq") == 1);
++		stop = true; flood.join ();
++		std::cout << "E5 subscribe snapshot; ev frames with dest and per-connection seq; filter; unsubscribe; "
++			"bad lists -> bad_args; unknown_dest; the response precedes every event" << std::endl;
++	}
++	// E6
++	{
++		Conn deaf (srv), other (srv);
++		assert (IsOk (deaf.Call (Req (1, "subscribe", ident))));
++		std::thread flood ([&]()
++			{
++				RunInDest (destService, [&]()
++					{
++						for (int i = 0; i < 20000; i++)
++						{
++							auto kk = RandKey ();
++							dest->AddECIESx25519Session (kk, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
++							dest->RevokeECIESx25519Session (kk);
++						}
++					});
++			});
++		flood.join ();
++		std::this_thread::sleep_for (std::chrono::milliseconds (500));
++		// drain what the kernel buffered; the router must have closed the connection
++		int st = 1;
++		while (st == 1) st = RecvStatus (deaf.fd, 3000);
++		assert (st == 0); // EOF; -1 would mean everything was delivered and the connection stayed open
++		assert (IsOk (other.Call (Req (2, "status", ident))));
++		std::cout << "E6 a subscriber that does not read is disconnected; another connection keeps working" << std::endl;
++	}
++
++	srv.Stop ();
++	work.reset ();
++	destService.stop ();
++	destThread.join ();
++	std::cout << "test-events: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

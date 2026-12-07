@@ -12,7 +12,7 @@ Used by e1-probe.py (stand modes ctl1/ctl2). `python3 inimctl.py --selftest`
 checks the encoder/decoder against RFC 8949 Appendix A vectors and the
 refusal cases of tests/test-cbor.cpp (K1-K9).
 """
-import socket, struct, sys
+import select, socket, struct, sys
 
 MAX_DEPTH = 8
 MAX_ITEMS = 1024
@@ -183,8 +183,10 @@ class CtlError(RuntimeError):
 
 
 class CtlClient:
-    """One control-channel connection (Unix socket). hello() is sent by the
-    constructor; req() sends one request and waits for its response."""
+    """One control-channel connection (Unix socket). hello() sends the
+    handshake; req() sends one request and waits for its response. Event
+    frames (F-5, t = "ev") that arrive meanwhile are kept in self.events, as
+    are those collected by read(); nothing is skipped."""
 
     def __init__(self, path, timeout=15):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -192,6 +194,8 @@ class CtlClient:
         self.sock.connect(path)
         self.next_id = 1
         self.hello_reply = None
+        self.events = []
+        self.tag = "ctl"
 
     def send(self, msg):
         body = encode(msg)
@@ -227,10 +231,29 @@ class CtlClient:
         self.send(msg)
         while True:
             r = self.recv()
+            if r.get("t") == "ev":
+                self.events.append(r)
+                continue
             if r.get("t") == "res" and r.get("id") == rid:
                 return r
             if r.get("t") == "error":
                 raise CtlError("error frame: %r" % r)
+
+    def read(self, timeout=0.2):
+        """collect the frames that arrive within timeout (events into
+        self.events); same shape as the probe's session read() so that the
+        probe's pump() can service it"""
+        end_wait = timeout
+        while True:
+            r, _, _ = select.select([self.sock], [], [], end_wait)
+            if not r:
+                return None, None
+            m = self.recv()
+            if m.get("t") == "ev":
+                self.events.append(m)
+            elif m.get("t") == "error":
+                raise CtlError("error frame: %r" % m)
+            end_wait = 0
 
     def close(self):
         try:

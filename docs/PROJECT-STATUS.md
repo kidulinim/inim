@@ -14,8 +14,8 @@ open-ended and not counted.
 | Measure | Value |
 |---|---|
 | Criteria complete | **11 of 150 → 7 %** (`floor(100 × 11 / 150)`) |
-| Effort-weighted estimate | **≈ 6 %** ((2×0.7 + 12×0.42) / 104 = 6.2 %, phase weights below) |
-| In progress / verification pending | 7 |
+| Effort-weighted estimate | **≈ 6 %** ((2×0.7 + 12×0.45) / 104 = 6.5 %, phase weights below) |
+| In progress / verification pending | 8 |
 | Blocked | 0 |
 | Not started / not verified | 132 |
 
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 8 / 33 | 12 | ~48 % | **current** — E-1, E-2, F-1, F-4, F-11, ADR-018, F-12, F-8 done |
+| 1 | i2pd fork and transport proof of concept | 8 / 33 | 12 | ~48 % | **current** — E-1, E-2, F-1, F-4, F-11, ADR-018, F-12, F-8 done; F-5 implemented, CI pending |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -54,7 +54,9 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | Item | Register IDs | Lane | Depends on | Touches |
 |---|---|---|---|---|
-| **F-5** — events on the control channel, `leaseset_verified`, type-5 verification fix | AC-P1-F05 (+ F-2 confirmation event) | L1 fork | F-8 merged | i2pd patch `0009`, stand modes — **taken by the main reviewer** |
+| **F-5** — events on the control channel, `leaseset_verified`, type-5 verification fix | AC-P1-F05 (+ F-2 confirmation event) | L1 fork | F-8 merged | i2pd patch `0009`, stand modes `ev1`/`ev2` — **in commit, CI run pending** |
+| **F-9** — Datagram2/3 over I2CP | AC-P1-F09 | L1 fork | F-5 in `main` (L1 is serial) | i2pd patch `0010`, stand modes — **taken by the main reviewer**, after the F-5 run |
+| **E-5** — runtime revoke: time to effect, cached LeaseSet, active sessions | AC-P1-E05 | L2 stand | F-5 in `main` (`leaseset_verified`, `session_down` give the times) | own stand mode(s) only |
 | **E-2** — key ring with ≥ 20 remote Destinations | AC-P1-E02 | L2 stand | F-8 merged (keys set over the control channel) | own stand mode(s) only — **done: mode `e2`, COMPLETE (CI run 47915914631)** |
 | **E-4** — server reply to a client whose LeaseSet it cannot decrypt | AC-P1-E04 | L2 stand | — | own stand mode(s) only; if it needs a router change, that change queues in L1 — **taken: branch `l2/e4-reply-path`, mode `e4`; no router change needed** |
 | **E-6** — Encrypted LeaseSet capacity and padding | AC-P1-E06 | L2 stand | — (`e1-keyhelper build-els` with N entries) | own stand mode(s) only |
@@ -67,13 +69,11 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | Item | Register IDs | Waits for |
 |---|---|---|
-| E-5 — runtime revoke timing | AC-P1-E05 | F-5 (`leaseset_verified` gives the time to effect) |
-| F-9 — Datagram2/3 over I2CP | AC-P1-F09 | L1 free (after F-5) |
 | E-3 — datagram vs streaming, then ADR-002 | AC-P1-E03, AC-P1-G01 | F-9 |
 | E-10 — datagram ≥ 8 KB, MTU | AC-P1-E10 | F-9; scope by owner (AC-P1-G03) |
-| F-7 — strip unused surfaces | AC-P1-F07 | L1 free |
+| F-7 — strip unused surfaces | AC-P1-F07 | L1 free (after F-9) |
 | E-9 — traffic audit, incl. interop with stock i2pd routers (owner, 2026-12-07) | AC-P1-E09 | F-7 |
-| F-6 — runtime transit policy | AC-P1-F06 | L1 free |
+| F-6 — runtime transit policy | AC-P1-F06 | L1 free (after F-7) |
 | F-10 rest — reproducible build, Android JNI target | AC-P1-F10 | parallel to L1 if it adds build files only (no i2pd source change); an i2pd change queues in L1 |
 | E-8 — Android resource use | AC-P1-E08 | F-10 JNI target |
 | Phase 3 — Marmot over simulated transport; E-11 | AC-P3-D01…D08, E-11 | AC-P0-01/02 pins and the Phase 2 skeleton |
@@ -138,10 +138,10 @@ change the gates: each phase gate is still reviewed in §13 order.
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
 | AC-P1-F01 | App. A F-1 | Key ring per remote Destination keyed by blinded ident; no legacy mode; removal evicts cache and revokes sessions | **COMPLETE** | patch 0001; unit test `test-keyring-revocation`; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record). Run-time add/remove through the control channel: patch 0008, stand `ctl1` (F-8) |
-| AC-P1-F02 | App. A F-2, ADR-018 | Fork part (ADR-018): an unsolicited CreateLeaseSet2 is accepted as a republish; confirmation event `leaseset_verified` (F-5). The client-entry list itself is built by the core (Phase 4) | IN PROGRESS | republish: patch 0007, `test-i2cp-els` I5, stand `elsrevoke` (CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808), 17/17 modes PASS, [adr018-results.md](plans/adr018-results.md)); confirmation event: with F-5 |
+| AC-P1-F02 | App. A F-2, ADR-018 | Fork part (ADR-018): an unsolicited CreateLeaseSet2 is accepted as a republish; confirmation event `leaseset_verified` (F-5). The client-entry list itself is built by the core (Phase 4) | IMPLEMENTED — VERIFICATION PENDING | republish: patch 0007, `test-i2cp-els` I5, stand `elsrevoke` (CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808), 17/17 modes PASS, [adr018-results.md](plans/adr018-results.md)); confirmation event `leaseset_verified`: patch 0009, `test-events` E3, stand `ev1` ([f5-results.md](plans/f5-results.md)); COMPLETE with the F-5 CI run of record |
 | AC-P1-F03 | App. A F-3, ADR-018 | Client-list padding in size buckets — done by the core (ADR-018, C-2); the fork accepts any count up to the format limit | NOT STARTED | core requirement, Phase 4; bucket sizes from E-6 |
 | AC-P1-F04 | App. A F-4 | Allowlist by ECIES static keys in the New Session handler; zero-key drop; revoke closes sessions | **COMPLETE** | run-time control through the control channel: patch 0008, stand `ctl2` (F-8); patches 0004 (F-4), 0005 (test hook); unit test `test-allowlist`; [f4-results.md](plans/f4-results.md); criteria [f4-test-matrix.md](plans/f4-test-matrix.md); CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077) on `19c2cac7`: U1–U9 in both builds, 13/13 stand modes PASS (3 F-4 + 10 E-1 regression), V1–V8 ok; evidence `runs/19c2cac725d8b4b62ece67f4f3cd6919e2883c05/e1/47668564077-1/`. I2CP sessions: the options were read only by `ClientDestination` (ADR-018, fact 5); patch 0006 reads them in `LeaseSetDestination`, stand `elsdeny` (CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808), `runs/6789e52891d6cf27757177ec350d907ee7a89cde/e1/47778299808-1/`) |
-| AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED | the channel and its frame format exist (F-8, `t: "ev"` reserved); events next |
+| AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | IMPLEMENTED — VERIFICATION PENDING | patch 0009: `ready`, `leaseset_published`, `leaseset_verified` / `leaseset_verify_failed`, `session_up` / `session_down`, `drops`; `subscribe` / `unsubscribe`; type-5 publish verification compares the floodfill's copy (ADR-018 fact 6). Unit test `test-events` (E1–E6), mutations M1–M7 killed; stand `ev1`, `ev2` PASS locally ([f5-results.md](plans/f5-results.md)); criteria [f5-test-matrix.md](plans/f5-test-matrix.md); CI run of record pending |
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
 | AC-P1-F08 | App. A F-8 | I2CP and control channel over Unix socket / pipe, no TCP listener | **COMPLETE** | patch 0008; unit tests `test-cbor` (K1–K9), `test-control` (C1–C9), `test-i2cp-unix` (U1–U6), mutations M1–M7 killed; stand `ctl1`, `ctl2` ([f8-results.md](plans/f8-results.md), incl. the pre-push check); criteria [f8-test-matrix.md](plans/f8-test-matrix.md); CI [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196) 19/19 modes PASS, `runs/4d4732682fed3596b6f2a10b594064703e708445/e1/47875968196-1/` |
@@ -380,3 +380,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-08 | 1 | L2 branch `l2/e2-keyring`: E-2 stand mode `e2` (criteria [e2-test-matrix.md](plans/e2-test-matrix.md), fixed before the first run), selftest 132, CI suite 20 modes, V7/V8 extended to `e2`. AC-P1-E02 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/e2-results.md`); COMPLETE only with the CI run of record. Per the parallel-work rule only this branch's rows changed; the tallies are recomputed by whichever commit lands later (from this branch alone: in progress / verification pending 8 → 9, not started 133 → 132; complete unchanged). No criteria text changed. |
 | 2026-12-08 | 1 | E-2 evidence of record added from CI run 47915914631 (commit `594bd82602b8f050646cf819ed91956ffc8aeaa1`, post-merge `main`, 20/20 modes PASS, V1-V8 ok): AC-P1-E02 -> COMPLETE (evidence column links the run and `runs/594bd82602b8f050646cf819ed91956ffc8aeaa1/e1/47915914631-1/`); tallies 11/150 (7 %), Phase 1 8/33 (~48 %). No criteria text changed. |
 | 2026-12-08 | 1 | L2 branch `l2/e4-reply-path`: E-4 stand mode `e4` (criteria [e4-test-matrix.md](plans/e4-test-matrix.md), fixed before the first run; criterion 6's upper bound revised once, + 60 s → + 75 s, from the cleanup-timer code, before any CI run, recorded in the matrix), selftest 139, CI suite 21 modes, `e1` job timeout 120 → 150 min, V7/V8 extended to `e4`. AC-P1-E04 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/e4-results.md`); COMPLETE only with the CI run of record. The answer also closes the [TV] note in spec §6.5 step 3 at the next spec revision, and raises one design point for ADR-005 / F-4 (allowlist while an invitation is outstanding). Only this branch's rows changed; tallies recomputed by the later commit (from this branch alone: in progress / verification pending 7 → 8, not started 132 → 131). No criteria text of other items changed. |
+| 2026-12-08 | 1 | F-5 implemented: patch 0009 (destination events over the control channel; `subscribe` / `unsubscribe`; upstream's type-5 publish verification now compares the floodfill's copy, ADR-018 fact 6), unit test `test-events`, stand modes `ev1`, `ev2`, CI suite 21 modes. AC-P1-F05 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING; AC-P1-F02 IN PROGRESS → IMPLEMENTED — VERIFICATION PENDING (its confirmation event). Criteria 5 and 8 of `ev1` corrected after the first local run, before delivery, reason in `f5-test-matrix.md`. `ctl*` S4 accepts the F-5 operation list (addendum in `f8-test-matrix.md`). Effort formula corrected to Phase 1 0.45 (6.5 %, still ≈ 6 %). Tallies: 10 / 150 complete, 8 in progress or pending, 132 not started. |

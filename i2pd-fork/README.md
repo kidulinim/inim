@@ -20,6 +20,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | `0004` | F-4 | Inbound allowlist by the sender's ECIES-X25519 static key, gated in `HandleNewIncomingSession` after the static key is decrypted and before the payload: anonymous (zero-key) and unknown senders dropped; an allowlisted key is accepted only after the payload AEAD succeeds; ElGamal/AES new sessions dropped when enabled. No reply on drop; counters per reason, at most one log line per 60 s. `RemoveAllowedStaticKeys` revokes the sessions and tag sets keyed by the removed keys. Options `inim.allowlist`, `inim.allowlist.key.nnn`. [Design](../docs/plans/f4-interception-point.md). | `tests/test-allowlist`; stand modes `f4allow`, `f4deny`, `f4revoke` |
 | `0005` | — (test only) | F-4 hook compiled only with `-DINIM_TEST_HOOKS`: live allowlist add/remove through the trigger file `inim.test.allowlistctl`, one log line with allowed keys and ECIES sessions before/after. | `f4revoke` |
 | `0006` | F-4 | The allowlist options are read by `LeaseSetDestination`, so I2CP sessions (`I2CPDestination`, the INIM path) get them; before, only `ClientDestination` read them ([ADR-018](../docs/adr/ADR-018-encrypted-leaseset-construction.md), fact 5). | `tests/test-allowlist` check 5; `elsdeny` |
+| `0009` | F-5 | Events on the INIM control channel after `subscribe {dest, events?}`: `ready` (IsReady changes), `leaseset_published` (DeliveryStatus, not a proof), `leaseset_verified` / `leaseset_verify_failed` (the floodfill's copy byte-equal or not), `session_up` / `session_down` (ECIES session map), `drops` (F-4 totals at the log cadence). Fixes upstream's type-5 publish verification, which compared the router's own buffer (ADR-018 fact 6). `DestinationEventListener` runs in the destination's thread; a control connection with 4 096 queued frames is closed. [Design](../docs/plans/f5-events.md). | `tests/test-events` (E1–E6); stand modes `ev1`, `ev2` |
 | `0008` | F-8 | I2CP and the INIM control channel over local sockets. `i2cp.unixsocket` puts I2CP on a Unix socket (mode `0600`, peer uid must equal the router's); the TCP listener exists only with `i2cp.tcp = true` (default false), and `i2cp.enabled` without either stops the router. `AdoptSocket (fd)` takes a `socketpair` end from an embedding app. The control channel (`inim.control.unixsocket` or `AdoptSocket`) carries length-prefixed strict deterministic CBOR (ADR-003 profile): `hello`, then `keyring.set` / `keyring.remove` (F-1), `allowlist.set` / `allowlist.add` / `allowlist.remove` (F-4) and `status` on a local destination, each run in the destination's thread (ADR-008). [Design](../docs/plans/f8-control-channel.md). | `tests/test-cbor` (K1–K9), `tests/test-control` (C1–C9), `tests/test-i2cp-unix` (U1–U6); stand modes `ctl1`, `ctl2` |
 | `0007` | F-12 | I2CP ingestion of an Encrypted LeaseSet2 built and signed by the client with per-client DH auth (ADR-018). The router reads the inner layer with the session's ECIES-X25519 LeaseSet key, which the client lists as one client-auth entry (self entry). It accepts only if: the outer signature and this identity's blinded key for the published UTC day verify, the expiry stays within that day, the inner layer is a standard LS2 of this identity listing the session key, and per-client auth is present when required. The store hash is that day's; otherwise nothing is published. A not-newer `published` is refused. Option `inim.requireClientAuthLeaseSet` refuses every other LeaseSet type. | `tests/test-i2cp-els` (L1–L10, I1–I5); `els1`, `els2`, `elsdeny`, `elsrevoke` |
 
@@ -32,7 +33,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-2 | ADR-018: fork part = republish acceptance (F-12, `elsrevoke`) and the confirmation event (with F-5); the client list is built by the core |
 | F-3 | ADR-018: done by the core (padding buckets from E-6); nothing in the fork |
 | F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)); options for I2CP sessions: patch 0006, verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) (17/17 modes) |
-| F-5 | not started — the channel exists (F-8); events, `leaseset_verified` and the type-5 verification fix are next |
+| F-5 | implemented — patch 0009; local: `test-events` and stand modes `ev1`, `ev2` PASS ([criteria](../docs/plans/f5-test-matrix.md), [results](../docs/plans/f5-results.md)); CI run of record pending |
 | F-6, F-7 | not started |
 | F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
@@ -59,9 +60,9 @@ make -j"$(nproc)"                                        # regular build
 # test-hook build for E-1:
 #   make clean && make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS"
 cd tests && make test-keyring-revocation test-keyring-preload test-allowlist \
-     test-i2cp-els test-cbor test-control test-i2cp-unix \
+     test-i2cp-els test-cbor test-control test-i2cp-unix test-events \
   && for t in test-keyring-revocation test-keyring-preload test-allowlist \
-       test-i2cp-els test-cbor test-control test-i2cp-unix; do ./$t || break; done
+       test-i2cp-els test-cbor test-control test-i2cp-unix test-events; do ./$t || break; done
 ```
 
 Requires a C++20 compiler, Boost (program_options), OpenSSL, zlib. After a
@@ -72,12 +73,12 @@ include it are not always rebuilt, and a mixed build can crash at shutdown.
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the stand suite (21 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 1 E-2, 1 E-4). Each run is
+builds the test-hook image and runs the stand suite (23 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4). Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:
 
 - V1 — `OK: N patch(es) applied` with N = number of files in `patches/`
-- V2 — all seven unit-test markers present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket)
+- V2 — all eight unit-test markers present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket, events)
 - V3 — no `No rule to make target`
 - V4 — `Applying:` count equals N
 - V5 — every patched source file compiled

@@ -21,6 +21,9 @@ Modes:
   ctl1|ctl2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pctl.json>
          F-8: I2CP over Unix sockets only, key ring / allowlist through the
          INIM control channel; see docs/plans/f8-test-matrix.md.
+  ev1|ev2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pctl.json>
+         F-5: events over the control channel (LeaseSet and readiness on the
+         owner; sessions and drops); see docs/plans/f5-test-matrix.md.
   e2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe2.json>
          E-2: one client session, key ring of 24 peers set over the control
          channel, 25 owner sessions on srv; see docs/plans/e2-test-matrix.md.
@@ -1420,11 +1423,16 @@ def socket_checks(name, i2cp_path, ctl_path, tcp_port):
         c = inimctl.CtlClient(ctl_path)
         h = c.hello()
         c.close()
-        line = f"v={h.get('v')} impl={h.get('impl')} ops={len(h.get('ops', []))}"
+        # F-8's six operations must be present; F-5 (patch 0009) adds subscribe
+        # and unsubscribe (f8-test-matrix.md, addendum 2026-12-08)
+        f8ops = {"keyring.set", "keyring.remove", "allowlist.set", "allowlist.add",
+                 "allowlist.remove", "status"}
+        have = len(f8ops & set(h.get("ops", [])))
+        line = f"v={h.get('v')} impl={h.get('impl')} f8ops={have}/6 ops={len(h.get('ops', []))}"
     except Exception as e:
         line = f"error {e}"
     print(f"S4_{name}_hello={line}")
-    if line != "v=1 impl=i2pd-inim ops=6":
+    if not line.startswith("v=1 impl=i2pd-inim f8ops=6/6 "):
         fails.append(f"S4: {name} control hello: {line}")
     print(f"nobody_uid={_nobody_uid()}")
     return fails
@@ -1985,6 +1993,224 @@ def run_e2(host, port, b33name, helper, keysfile, srvkeys, params_path):
     if failures:
         for f_ in failures:
             print(f"  FAIL: {f_}")
+# ---- F-5 stand modes ev1 / ev2 (docs/plans/f5-test-matrix.md) ----
+
+def ev_line(who, e):
+    """one event, printed without key material: keys and hashes as a short
+    base32 prefix, enough to match them against the logs and each other"""
+    def short(b):
+        return base64.b32encode(b).decode().lower().rstrip("=")[:12] if isinstance(b, (bytes, bytearray)) else b
+    fields = " ".join(f"{k}={short(v)}" for k, v in sorted(e.items()) if k not in ("t", "ev", "dest", "seq"))
+    return f"ev {who} seq={e.get('seq')} {e.get('ev')} {fields}"
+
+
+def ev_wait(ctl, sessions, pred, budget):
+    """service the I2CP sessions and the control connection until an event
+    satisfies pred; returns that event or None"""
+    def found():
+        return next((e for e in ctl.events if pred(e)), None)
+    pump(list(sessions) + [ctl], budget, lambda: found() is not None)
+    return found()
+
+
+def ev_seq_ok(ctl, dest, allowed):
+    """seq 1..n without gaps, every dest = dest, every event in allowed"""
+    seqs = [e.get("seq") for e in ctl.events]
+    return (seqs == list(range(1, len(seqs) + 1))
+            and all(e.get("dest") == dest for e in ctl.events)
+            and all(e.get("ev") in allowed for e in ctl.events))
+
+
+def run_ev(variant, host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """F-5 stand modes. Events read over the control channel while the I2CP
+    sessions (owner on srv, client on cli) are serviced; criteria in
+    f5-test-matrix.md, printed as ev_cN=ok|fail lines for e1-run.sh."""
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    key_bytes = i2p_b64_decode(os.environ.get("E1_CTL_CLIENT_KEY_B64", "") or "AA==")
+    cli_ls_hex = os.environ.get("E1_PROBE_LS_PRIV_HEX", "")
+    owner_ls_hex = os.environ.get("E1_OWNER_LS_PRIV_HEX", "")
+    if len(owner_ls_hex) != 64 or len(cli_ls_hex) != 64 or len(key_bytes) != 32:
+        print("  FAIL: E1_PROBE_LS_PRIV_HEX / E1_OWNER_LS_PRIV_HEX / E1_CTL_CLIENT_KEY_B64 not set")
+        return 1
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    srv_dest = b32_to_bytes(srv_ident_b32)
+    print(f"F-5 {variant}: b33={b33name}")
+    print(f"srv_identity={srv_ident_b32}")
+    results = {}
+
+    def crit(n, ok, detail):
+        results[n] = ok
+        print(f"ev_c{n}={'ok' if ok else 'fail'} {detail}")
+
+    srv_ctl = inimctl.CtlClient(p["srv_ctl"])
+    srv_ctl.hello()
+    srv_log = p["srv_log_path"]
+    owner = OwnerSession("unix:" + p["srv_i2cp"], 0, helper, srvkeys, owner_ls_hex,
+                         p["auth_pubs"], p["owner_opts"])
+
+    if variant == "ev1":
+        # 1: subscribe after SessionStatus, before the first LeaseSet
+        pump([owner], 30, lambda: owner.session_id is not None)
+        r = srv_ctl.req("subscribe", dest=srv_dest)
+        snap_ls = r.get("leaseset")
+        crit(1, r.get("ok") is True and r.get("ready") is False and snap_ls is None and not owner.ls_sent,
+             f"ok={r.get('ok')} ready={r.get('ready')} leaseset={'present' if snap_ls else 'none'} ls_sent_before={owner.ls_sent}")
+        if not ready_pumped(owner, [srv_ctl], budget=90):
+            print("  FAIL: owner session: no CreateSession/LeaseSet exchange")
+            return 1
+        i, line = wait_log(srv_log, "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash ", 15, sessions=[owner, srv_ctl])
+        store_b32 = line.split("store hash ", 1)[1].split(",", 1)[0].strip() if i >= 0 else ""
+        print(f"owner_f12_store_hash={store_b32}")
+        v1 = owner.published[0]
+        print(f"owner_published_v1={v1}")
+        sh = lambda e: base64.b32encode(e.get("store_hash", b"")).decode().lower().rstrip("=")
+        # 2: ready true
+        e = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "ready" and e.get("ready") is True, 60)
+        crit(2, e is not None and e.get("inbound", 0) >= 1 and e.get("outbound", 0) >= 1,
+             f"{ev_line('srv', e) if e else 'no ready=true event'}")
+        # 3, 4: the first publication and its confirmation. The router may ask
+        # for newer LeaseSets before it verifies (tunnel changes), so the
+        # confirmation is for published >= the first one (ADR-018 C-6;
+        # criteria 3-5 as corrected 2026-12-08, f5-test-matrix.md).
+        pub1 = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "leaseset_published", 60)
+        crit(3, pub1 is not None and pub1.get("published") in owner.published and sh(pub1) == store_b32,
+             f"v1={v1} {ev_line('srv', pub1) if pub1 else 'no leaseset_published'} f12_store_hash={store_b32[:12]}")
+        p1 = pub1.get("published", 0) if pub1 else 1 << 62
+        ver1 = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "leaseset_verified" and e.get("published", 0) >= p1
+                       and e.get("seq", 0) > pub1.get("seq", 0), 60) if pub1 else None
+        crit(4, ver1 is not None and sh(ver1) == store_b32,
+             f"{ev_line('srv', ver1) if ver1 else 'no leaseset_verified with published >= the first publication'}")
+        # 5: republish v2
+        v2 = owner.republish(p["auth_pubs"])
+        print(f"owner_published_v2={v2} republish_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+        # The router publishes only its current LeaseSet: if it asks for a new one
+        # (RequestVariableLeaseSet) before publishing v2, the newer version is
+        # published instead. ADR-018 C-6 accepts published >= v2 (criterion 5 as
+        # corrected 2026-12-08, f5-test-matrix.md).
+        # A version published can still be replaced before its check; the
+        # confirmation is a verified version >= v2 after a publication >= v2.
+        pub2 = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "leaseset_published" and e.get("published", 0) >= v2, 120)
+        ver2 = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "leaseset_verified" and e.get("published", 0) >= v2
+                       and e.get("seq", 0) > pub2.get("seq", 0), 120) if pub2 else None
+        pv = ver2.get("published") if ver2 else -1
+        crit(5, pub2 is not None and ver2 is not None,
+             f"v2={v2} {ev_line('srv', pub2) if pub2 else 'no leaseset_published with published >= v2'} | "
+             f"{ev_line('srv', ver2) if ver2 else 'no leaseset_verified with published >= v2 after it'}")
+        pump([owner, srv_ctl], 2.0)
+        for e in srv_ctl.events:
+            print("  " + ev_line("srv", e))
+        # 6: published values and store hash
+        ls_events = [e for e in srv_ctl.events if e.get("ev") in ("leaseset_published", "leaseset_verified")]
+        crit(6, bool(ls_events) and all(e.get("published") in owner.published and sh(e) == store_b32 for e in ls_events),
+             f"{len(ls_events)} LeaseSet events, owner published {owner.published}")
+        # 7: dest and seq
+        crit(7, ev_seq_ok(srv_ctl, srv_dest, {"ready", "leaseset_published", "leaseset_verified", "leaseset_verify_failed",
+                                              "session_up", "session_down", "drops"}),
+             f"seq={[e.get('seq') for e in srv_ctl.events]}")
+        print(f"ev1_confirmed_published={pv}")
+        print(f"ev1_v2={v2}")
+        # 9: unsubscribe, status
+        ru = srv_ctl.req("unsubscribe", dest=srv_dest)
+        rs = srv_ctl.req("status", dest=srv_dest)
+        crit(9, ru.get("ok") is True and rs.get("ok") is True and rs.get("ready") is True,
+             f"unsubscribe ok={ru.get('ok')} status ok={rs.get('ok')} ready={rs.get('ready')}")
+        owner.destroy()
+    else:
+        cli_static = i2p_b64_decode(p["cli_static_b64"])
+        owner_static = i2p_b64_decode(p["owner_ls_pub_b64"])
+        cli_ident = b32_to_bytes(derive_ident(helper, keysfile))
+        blinded = i2p_b64_decode(p["srv_blinded_b64"])
+        cli_ctl = inimctl.CtlClient(p["cli_ctl"])
+        cli_ctl.hello()
+        srv_ctl.tag, cli_ctl.tag = "srvctl", "clictl"
+        srv_filter = ["session_up", "session_down", "drops"]
+        cli_filter = ["session_up", "session_down"]
+        if not ready_pumped(owner, [srv_ctl], budget=90):
+            print("  FAIL: owner session: no CreateSession/LeaseSet exchange")
+            return 1
+        rs = srv_ctl.req("subscribe", dest=srv_dest, events=srv_filter)
+        i, line = wait_log(srv_log, "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash ", 15, sessions=[owner, srv_ctl])
+        store_hash = line.split("store hash ", 1)[1].split(",", 1)[0].strip() if i >= 0 else "?"
+        ok_ff = []
+        for ff in p["ff_log_paths"]:
+            j, _ = wait_log(ff, f"Store request: LeaseSet2 of type 5 for {store_hash}", 90, sessions=[owner, srv_ctl])
+            ok_ff.append(j >= 0)
+        print(f"type5_on_floodfills={sum(ok_ff)}/{len(ok_ff)} store_hash={store_hash}")
+        r1 = srv_ctl.req("allowlist.set", dest=srv_dest, enabled=True)
+        r2 = srv_ctl.req("allowlist.add", dest=srv_dest, keys=[cli_static])
+        a = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, cli_ls_hex, "A")
+        if not ready_pumped(a, [owner, srv_ctl]):
+            print("  FAIL: client session A: no CreateSession/LS2 exchange")
+            return 1
+        rc = cli_ctl.req("subscribe", dest=cli_ident, events=cli_filter)
+        crit(1, rs.get("ok") is True and rc.get("ok") is True,
+             f"srv subscribe ok={rs.get('ok')} cli subscribe ok={rc.get('ok')}")
+        rk = cli_ctl.req("keyring.set", dest=cli_ident, blinded=blinded, key=key_bytes, static=[owner_static])
+        sessions = [owner, a, srv_ctl, cli_ctl]
+        rcode, ident = resolve_pumped(a, [owner, srv_ctl, cli_ctl], "resolve1")
+        got_ping = got_pong = False
+        if rcode == HOST_REPLY_OK and ident:
+            send_raw_pumped(a, [owner, srv_ctl, cli_ctl], ident, "ev2-ping")
+            pump(sessions, 30, lambda: owner.got("ev2-ping") is not None)
+            got_ping = owner.got("ev2-ping") is not None
+            if got_ping:
+                send_raw_pumped(owner, [a, srv_ctl, cli_ctl], i2p_b64_decode(p["cli_pub_b64"]), "ev2-pong")
+                pump(sessions, 30, lambda: a.got("ev2-pong") is not None)
+                got_pong = a.got("ev2-pong") is not None
+        crit(2, all(x.get("ok") for x in (r1, r2, rk)) and got_ping and got_pong,
+             f"allowlist.set/add ok={r1.get('ok')}/{r2.get('ok')} keyring.set ok={rk.get('ok')} resolve={rcode} ping={got_ping} pong={got_pong}")
+        # 3: session_up on both sides
+        up_srv = ev_wait(srv_ctl, sessions, lambda e: e.get("ev") == "session_up" and e.get("static") == cli_static, 30)
+        up_cli = ev_wait(cli_ctl, sessions, lambda e: e.get("ev") == "session_up" and e.get("static") == owner_static, 30)
+        crit(3, up_srv is not None and up_srv.get("dir") == "in" and up_cli is not None and up_cli.get("dir") == "out",
+             f"srv: {ev_line('srv', up_srv) if up_srv else 'none'} | cli: {ev_line('cli', up_cli) if up_cli else 'none'}")
+        # 4: allowlist.remove -> srv session_down revoked
+        print(f"removal_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+        rr = srv_ctl.req("allowlist.remove", dest=srv_dest, keys=[cli_static])
+        down_srv = ev_wait(srv_ctl, sessions, lambda e: e.get("ev") == "session_down" and e.get("static") == cli_static, 15)
+        crit(4, rr.get("ok") is True and down_srv is not None and down_srv.get("reason") == "revoked",
+             f"allowlist.remove revoked={rr.get('revoked')} {ev_line('srv', down_srv) if down_srv else 'no session_down'}")
+        # 5: keyring.remove -> cli session_down revoked
+        rkr = cli_ctl.req("keyring.remove", dest=cli_ident, blinded=blinded)
+        down_cli = ev_wait(cli_ctl, sessions, lambda e: e.get("ev") == "session_down" and e.get("static") == owner_static, 15)
+        crit(5, rkr.get("ok") is True and down_cli is not None and down_cli.get("reason") == "revoked",
+             f"keyring.remove ecies_sessions={rkr.get('ecies_sessions')} {ev_line('cli', down_cli) if down_cli else 'no session_down'}")
+        # 6: session B, ping2 dropped, drops event
+        a.destroy()
+        sessions.remove(a)
+        b = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, cli_ls_hex, "B")
+        drops = None
+        got_ping2 = None
+        if ready_pumped(b, sessions):
+            sessions.append(b)
+            cli_ctl.req("keyring.set", dest=cli_ident, blinded=blinded, key=key_bytes)
+            rc_b, ident_b = resolve_pumped(b, [owner, srv_ctl, cli_ctl], "resolve-b")
+            if rc_b == HOST_REPLY_OK and ident_b:
+                t3 = send_raw_pumped(b, [owner, srv_ctl, cli_ctl], ident_b, "ev2-ping2")
+                print(f"ping2_send_time_local={t3}")
+                drops = ev_wait(srv_ctl, sessions, lambda e: e.get("ev") == "drops" and e.get("not_allowlisted", 0) >= 1, 30)
+                pump(sessions, 30, lambda: owner.got("ev2-ping2") is not None)
+                got_ping2 = owner.got("ev2-ping2") is not None
+            b.destroy()
+            sessions.remove(b)
+        crit(6, drops is not None and got_ping2 is False,
+             f"{ev_line('srv', drops) if drops else 'no drops event'} owner_received_ping2={got_ping2}")
+        pump(sessions, 2.0)
+        for e in srv_ctl.events:
+            print("  " + ev_line("srv", e))
+        for e in cli_ctl.events:
+            print("  " + ev_line("cli", e))
+        # 7: filters, dest, seq
+        crit(7, ev_seq_ok(srv_ctl, srv_dest, set(srv_filter)) and ev_seq_ok(cli_ctl, cli_ident, set(cli_filter)),
+             f"srv seq={[e.get('seq') for e in srv_ctl.events]} cli seq={[e.get('seq') for e in cli_ctl.events]}")
+        owner.destroy()
+        cli_ctl.close()
+    srv_ctl.close()
+    failed = [n for n, ok in sorted(results.items()) if not ok]
+    if failed:
+        print(f"  FAIL: criteria {failed}")
         return 1
     print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
     return 0
@@ -2334,6 +2560,9 @@ if __name__ == "__main__":
     elif mode in ("els1", "els2", "elsdeny", "elsrevoke"):
         rc = run_els(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode in ("ev1", "ev2"):
+        rc = run_ev(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode in ("ctl1", "ctl2"):
         rc = run_ctl(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

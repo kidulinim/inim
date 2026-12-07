@@ -196,6 +196,14 @@ Rejected alternatives:
   The F-5 patch fixes upstream's verification (fact 6: compare the received
   buffer) and covers it with a test.
 
+  **Implemented in patch `0009` (2026-12-08):** both events, plus
+  `leaseset_verify_failed {.., reason, found_published}`. The fix and its unit
+  test E3 are in [`f5-events.md`](../plans/f5-events.md) §3. The `ev1` stand
+  run shows that the router publishes only its current LeaseSet: a version
+  replaced before its publish is never stored. A core therefore waits for
+  `leaseset_verified` with `published` ≥ the version that matters, as C-6
+  says.
+
 ### Core (Phase 4, `inim-i2cp` / `I2pTransport`)
 
 | # | Requirement |

@@ -147,29 +147,30 @@ esac
 # channel -- no keyring.json preload, no test trigger files. The sockets live
 # in their own directory (mode 0711: other users may traverse it, so the
 # probe's S3 checks reach the socket files and test their own layers).
+# F-5 modes ev1/ev2 (docs/plans/f5-test-matrix.md) use the same setup as ctl2.
 CTL_SOCKDIR=""
 case "$CASE" in
-  ctl1|ctl2)
+  ctl1|ctl2|ev1|ev2)
     CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
     chmod 0711 "$CTL_SOCKDIR"
     trap 'rm -rf "$CTL_SOCKDIR"' EXIT
     echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
     FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
     CTL_EXTRA=""
-    if [ "$CASE" = "ctl2" ]; then
+    if [ "$CASE" != "ctl1" ]; then
       CLI_LS_PUB_B64=$("$HELPER" gen-lskey "$E1MAT/cli-ls.dat" | sed -n 's/^pub_b64=//p')
       CLI_LS_PRIV_HEX=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
       CLI_LS_PRIV_B64=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | base64 -w0)
-      "$HELPER" gen-lskey "$E1MAT/owner-ls.dat" > /dev/null
+      OWNER_LS_PUB_B64=$("$HELPER" gen-lskey "$E1MAT/owner-ls.dat" | sed -n 's/^pub_b64=//p')
       OWNER_LS_PRIV_HEX=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
       OWNER_LS_PRIV_B64=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | base64 -w0)
       rm -f "$E1MAT/cli-ls.dat" "$E1MAT/owner-ls.dat"
-      if [ -z "$CLI_LS_PUB_B64" ] || [ "${#CLI_LS_PRIV_HEX}" != 64 ] || [ "${#OWNER_LS_PRIV_HEX}" != 64 ] || [ -z "$SRV_AUTH_PUB" ]; then
-        echo "[e1-run] FAIL: cannot generate the ctl2 keys" >&2; exit 1
+      if [ -z "$CLI_LS_PUB_B64" ] || [ -z "$OWNER_LS_PUB_B64" ] || [ "${#CLI_LS_PRIV_HEX}" != 64 ] || [ "${#OWNER_LS_PRIV_HEX}" != 64 ] || [ -z "$SRV_AUTH_PUB" ]; then
+        echo "[e1-run] FAIL: cannot generate the $CASE keys" >&2; exit 1
       fi
       touch "$E1MAT/srv-i2cp.enable"
-      CTL_EXTRA=$(printf ',\n  "srv_i2cp": "%s",\n  "srv_ctl": "%s",\n  "srv_tcp_port": 7655,\n  "owner_opts": "inim.requireClientAuthLeaseSet=true",\n  "auth_pubs": ["%s"],\n  "cli_static_b64": "%s",\n  "cli_pub_b64": "%s"' \
-        "$CTL_SOCKDIR/srv-i2cp.sock" "$CTL_SOCKDIR/srv-ctl.sock" "$SRV_AUTH_PUB" "$CLI_LS_PUB_B64" "$CLI_PUB")
+      CTL_EXTRA=$(printf ',\n  "srv_i2cp": "%s",\n  "srv_ctl": "%s",\n  "srv_tcp_port": 7655,\n  "owner_opts": "inim.requireClientAuthLeaseSet=true",\n  "auth_pubs": ["%s"],\n  "cli_static_b64": "%s",\n  "cli_pub_b64": "%s",\n  "owner_ls_pub_b64": "%s"' \
+        "$CTL_SOCKDIR/srv-i2cp.sock" "$CTL_SOCKDIR/srv-ctl.sock" "$SRV_AUTH_PUB" "$CLI_LS_PUB_B64" "$CLI_PUB" "$OWNER_LS_PUB_B64")
     fi
     cat > "$E1MAT/pctl.json" <<EOF
 {
@@ -385,7 +386,7 @@ if [ "$CASE" = "ctl1" ]; then
   [ -n "$SRV_LS_PUB_B64" ] || { echo "[e1-run] FAIL: cannot generate the srv LeaseSet key" >&2; exit 1; }
   sed -i "s|@SRV_LS_PUB@|$SRV_LS_PUB_B64|" "$E1MAT/pctl.json"
   echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)"
-elif [ "$CASE" = "ctl2" ]; then
+elif [ -f "$E1MAT/pctl.json" ]; then
   sed -i "s|@SRV_LS_PUB@||" "$E1MAT/pctl.json"
 fi
 # Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
@@ -408,8 +409,8 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|e2|e4)
-    # F-8 (and E-2, E-4): no preload -- the key ring is set through the control channel
+  ctl1|ctl2|ev1|ev2|e2|e4)
+    # F-8/F-5 (and E-2, E-4): no preload -- the key ring is set through the control channel
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -530,14 +531,14 @@ case "$CASE" in
   case6) PROBE_LAST="$WDIR/cli.stdout";;
   f4allow|f4deny|f4revoke) PROBE_LAST="$E1MAT/pf4.json";;
   els1|els2|elsdeny|elsrevoke) PROBE_LAST="$E1MAT/pels.json";;
-  ctl1|ctl2) PROBE_LAST="$E1MAT/pctl.json";;
+  ctl1|ctl2|ev1|ev2) PROBE_LAST="$E1MAT/pctl.json";;
   e2) PROBE_LAST="$E1MAT/pe2.json";;
   e4) PROBE_LAST="$E1MAT/pe4.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
 PROBE_HOST=127.0.0.1; PROBE_PORT=7654; CTL_KEY_ENV=""
-case "$CASE" in ctl1|ctl2) PROBE_HOST=-; PROBE_PORT=0; CTL_KEY_ENV="$SRV_AUTH_PRIV";; esac
+case "$CASE" in ctl1|ctl2|ev1|ev2) PROBE_HOST=-; PROBE_PORT=0; CTL_KEY_ENV="$SRV_AUTH_PRIV";; esac
 # E-2: sockets from pe2.json; the 24 credentials and 25 owner LeaseSet keys go
 # to the probe by environment only, and are unset right after it.
 if [ "$CASE" = e2 ]; then
@@ -1149,7 +1150,7 @@ case "$CASE" in
           && k_ok "S3: $r $kind: other user closed by the router's peer-uid check, no reply" \
           || k_fail "S3: $r $kind peer-uid layer ($(pline "S3b_${r}_$kind="))"
       done
-      [ "$(pline "S4_${r}_hello=")" = "S4_${r}_hello=v=1 impl=i2pd-inim ops=6" ] \
+      case "$(pline "S4_${r}_hello=")" in "S4_${r}_hello=v=1 impl=i2pd-inim f8ops=6/6 "*) true;; *) false;; esac \
         && k_ok "S4: $r control hello v=1" || k_fail "S4: $r control hello ($(pline "S4_${r}_hello="))"
     done
     CLI_B32=$("$HELPER" ident "$E1MAT/cli.keys"); SRV_B32=$("$HELPER" ident "$E1MAT/srv.keys")
@@ -1342,6 +1343,42 @@ if [ "$CASE" = e2 ]; then
   case "$(pl ctl_status=)" in "ctl_status=ok "*"'ready': True"*) x_ok "10: status ok, ready=true";;
     *) x_fail "10: status ($(pl ctl_status=))";; esac
 fi
+# F-5 stand modes (docs/plans/f5-test-matrix.md): the probe's ev_cN lines plus
+# the router-side checks
+case "$CASE" in
+  ev1|ev2)
+    { echo ""; echo "---- F-5 criteria (f5-test-matrix.md) ----"; } >> "$LOGDIR/$CASE.txt"
+    CSRV="$WDIR/srv.stdout"
+    e_fail() { echo "  FAIL($CASE): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    e_ok()   { echo "  OK($CASE): $1" >> "$LOGDIR/$CASE.txt"; }
+    # store hash of the first F-12 accept line (V7, as els*/ctl2)
+    SCAN=$(els_f12_scan "$CSRV")
+    echo "$SCAN" | sed 's/^/  f12: /' >> "$LOGDIR/$CASE.txt"
+    PUB1=$(echo "$SCAN" | awk '/^accept /{print $2; exit}')
+    [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$LOGDIR/$CASE.txt"
+    NCRIT=7; [ "$CASE" = "ev1" ] && NCRIT=9
+    for n in $(seq 1 $NCRIT); do
+      [ "$CASE" = "ev1" ] && [ "$n" = 8 ] && continue   # router-side, below
+      line=$(grep -a "^ev_c$n=" "$LOGDIR/$CASE.txt" | head -1)
+      case "$line" in
+        "ev_c$n=ok "*) e_ok "$n: ${line#ev_c$n=ok }";;
+        *) e_fail "$n: ${line:-no result line}";;
+      esac
+    done
+    if [ "$CASE" = "ev1" ]; then
+      V2P=$(grep -aoE '^ev1_confirmed_published=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+      V2=$(grep -aoE '^ev1_v2=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+      ACK=$(grep -aoE "F-5: LeaseSet store acknowledged, store hash [a-z2-7]+, published [0-9]+" "$CSRV" \
+            | awk -v v="${V2:-0}" '$NF >= v+0 {n++} END {print n+0}')
+      if [ -n "$V2P" ] && [ -n "$V2" ] && [ "$ACK" -ge 1 ] \
+         && grep -aqE "F-5: published LeaseSet verified, store hash [a-z2-7]+, published $V2P\b" "$CSRV"; then
+        e_ok "8: srv.log F-5 lines: $ACK store acknowledgement(s) with published >= $V2, verified $V2P"
+      else
+        e_fail "8: srv.log: acknowledgements with published >= ${V2:-?}: $ACK; verified line for ${V2P:-?} missing or no v2"
+      fi
+    fi
+    ;;
+esac
 
 # E-4 stand mode (docs/plans/e4-test-matrix.md): criteria from the probe's
 # markers and the router logs
@@ -1437,7 +1474,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|e2|e4) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then

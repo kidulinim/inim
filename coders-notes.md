@@ -8,9 +8,9 @@ record.
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
-  0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets)
-  on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  seven unit tests pass.
+  0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets),
+  0009 (F-5, events) on i2pd 2.61.0 `635b013a`. Regular and
+  `-DINIM_TEST_HOOKS` builds clean, eight unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -19,9 +19,16 @@ record.
   the F-12 and G02 register rows (COMPLETE), the tallies and the README
   dashboard in this commit.
 - F-8: passed, CI run of record 47875968196, 19/19 modes
-  ([results](docs/plans/f8-results.md)). Then F-5 (events on the same channel,
-  incl. `leaseset_verified` and the type-5 publish verification fix), then
-  E-2…E-10.
+  ([results](docs/plans/f8-results.md)).
+- F-5: implemented, local unit test and stand modes `ev1`, `ev2` PASS
+  ([results](docs/plans/f5-results.md)); waits for its CI run of record
+  (21 modes). Then F-9 (main reviewer); E-2, E-4…E-7 in parallel (L2).
+- A control-channel subscription is bound to the destination object: after an
+  I2CP session is ended and created again, subscribe again.
+- The router publishes only its current LeaseSet. If it asks for a new one
+  before a republished version went out, that version is never stored; wait
+  for `leaseset_verified` with `published` ≥ the version that matters
+  (ADR-018 C-6).
 - On the proot stand S3a (file layer, `nobody`) does not reproduce: the kernel
   sees a single real uid, so socket file permissions are not enforced at
   connect time. Not a code bug; decided by CI (owner verdict: Variant A).
