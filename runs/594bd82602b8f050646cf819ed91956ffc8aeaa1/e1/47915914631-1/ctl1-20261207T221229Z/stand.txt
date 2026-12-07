@@ -1,0 +1,69 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261207T221229Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 14395)
+[e1-stand]   launched ff2 (pid 14397)
+[e1-stand]   launched srv (pid 14399)
+[e1-stand]   launched cli (pid 14401)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261207T221229Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261207T221229Z/wdir/ff2/data/router.info
+reseed.zip size: 1020
+reseed-ff1.zip size: 520 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 14495)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 14517)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] srv LeaseSet key seed planted as destinations/3t7ccjbkfovfyueafsmfx2yr3ub5ozeiy42mgqs2hqs5cs4tikva.4.dat
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 14556)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 14580)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=24 (20/90s)
+[e1-stand] mesh wait: session lines=24 (30/90s)
+[e1-stand] mesh wait: session lines=24 (40/90s)
+[e1-stand] mesh wait: session lines=24 (50/90s)
+[e1-stand] mesh wait: session lines=24 (60/90s)
+[e1-stand] mesh wait: session lines=24 (70/90s)
+[e1-stand] mesh wait: session lines=24 (80/90s)
+[e1-stand] mesh wait: session lines=27 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+22:14:50@131/[1;34mdebug[0m - NTCP2: Sent length 242
+22:14:50@131/[1;34mdebug[0m - NTCP2: Next frame sent 172
+22:14:50@131/[1;34mdebug[0m - NTCP2: Next frame sent 244
+--- ff2 ---
+22:14:50@790/[1;34mdebug[0m - NTCP2: I2NP
+22:14:50@790/[1;34mdebug[0m - NTCP2: Block type 254 of size 5
+22:14:50@790/[1;34mdebug[0m - NTCP2: Padding
+--- srv ---
+22:14:50@476/[1;34mdebug[0m - NTCP2: I2NP
+22:14:50@476/[1;34mdebug[0m - NTCP2: Block type 254 of size 10
+22:14:50@476/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+22:14:49@25/[1;34mdebug[0m - NTCP2: Padding
+22:14:49@25/[1;34mdebug[0m - NTCP2: Sent length 1109
+22:14:49@25/[1;34mdebug[0m - NTCP2: Next frame sent 1111
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=z2voc47p6jnevmcdzcatffq6w4oaij3nwjsss5cbhse42i35w4aq ident_b64_4=zqrh ident_b64_full=zqrhc-~yWkqwQ8iBMpYetxwEJ22yZSl0QTyJzSN9twE= 
+  ff2: identity full length: 391 ident_b32=kbkkqlpnf22l4dfriliv7hanzitzln3lqyqs525vilkliy63u3lq ident_b64_4=UFSo ident_b64_full=UFSoLe0utL4MsULRX5wNyieVt2uGIS7rtULUtGPbptc= 
+  srv: identity full length: 391 ident_b32=vnu2y25d5sprc2yka72dp7k7ovg3bcbnei7tmkufhvbk76wkussa ident_b64_4=q2ms ident_b64_full=q2msa6PsnxFrCgf0N~1fdU2wiC0iPzYqhT1Cr~rKpKQ= 
+  cli: identity full length: 391 ident_b32=rqyqylcaggw6criig4dbdiwmbgx7tbwsn7vor4ct3rev2sfo3ifa ident_b64_4=jDEM ident_b64_full=jDEMLEAxreFFCDcGEaLMCa~5htJv6ujwU9xJXUiu2go= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=63 sessions=27
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 22:14:06: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=63 sessions=27 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261207T221229Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
