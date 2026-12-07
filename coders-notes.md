@@ -18,10 +18,13 @@ record.
   ([results](docs/plans/adr018-results.md)). Recorded in `adr018-results.md`,
   the F-12 and G02 register rows (COMPLETE), the tallies and the README
   dashboard in this commit.
-- F-8: implemented, local unit tests and stand modes `ctl1`, `ctl2` PASS
-  ([results](docs/plans/f8-results.md)); waits for its CI run of record
-  (19 modes). Then F-5 (events on the same channel, incl. `leaseset_verified`
-  and the type-5 publish verification fix), then E-2…E-10.
+- F-8: passed, CI run of record 47875968196, 19/19 modes
+  ([results](docs/plans/f8-results.md)). Then F-5 (events on the same channel,
+  incl. `leaseset_verified` and the type-5 publish verification fix), then
+  E-2…E-10.
+- On the proot stand S3a (file layer, `nobody`) does not reproduce: the kernel
+  sees a single real uid, so socket file permissions are not enforced at
+  connect time. Not a code bug; decided by CI (owner verdict: Variant A).
 
 ## Working rules
 

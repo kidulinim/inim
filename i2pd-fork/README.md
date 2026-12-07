@@ -34,7 +34,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)); options for I2CP sessions: patch 0006, verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) (17/17 modes) |
 | F-5 | not started — the channel exists (F-8); events, `leaseset_verified` and the type-5 verification fix are next |
 | F-6, F-7 | not started |
-| F-8 | implemented — patch 0008; local: unit tests and stand modes `ctl1`, `ctl2` PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)); CI run of record pending |
+| F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
 | F-12 | done — patch 0007 (ADR-018, accepted 2026-12-07 by the owner), verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808): 17/17 modes PASS ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |

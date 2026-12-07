@@ -13,9 +13,9 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **9 of 150 → 6 %** (`floor(100 × 9 / 150)`) |
+| Criteria complete | **10 of 150 → 6 %** (`floor(100 × 10 / 150)`) |
 | Effort-weighted estimate | **≈ 6 %** ((2×0.7 + 12×0.40) / 104 = 6.0 %, phase weights below) |
-| In progress / verification pending | 8 |
+| In progress / verification pending | 7 |
 | Blocked | 0 |
 | Not started / not verified | 133 |
 
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 6 / 33 | 12 | ~40 % | **current** — E-1, F-1, F-4, F-11, ADR-018, F-12 done; F-8 implemented, CI pending |
+| 1 | i2pd fork and transport proof of concept | 7 / 33 | 12 | ~45 % | **current** — E-1, F-1, F-4, F-11, ADR-018, F-12, F-8 done |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **9 / 150** | **104** | **≈ 6 %** | |
+| | **Total** | **10 / 150** | **104** | **≈ 6 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -144,7 +144,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P1-F05 | App. A F-5 | Events over the control channel (CBOR) | NOT STARTED | the channel and its frame format exist (F-8, `t: "ev"` reserved); events next |
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
-| AC-P1-F08 | App. A F-8 | I2CP and control channel over Unix socket / pipe, no TCP listener | IMPLEMENTED — VERIFICATION PENDING | patch 0008; unit tests `test-cbor` (K1–K9), `test-control` (C1–C9), `test-i2cp-unix` (U1–U6), mutations M1–M7 killed; stand `ctl1`, `ctl2` PASS locally ([f8-results.md](plans/f8-results.md)); criteria [f8-test-matrix.md](plans/f8-test-matrix.md); CI run of record pending |
+| AC-P1-F08 | App. A F-8 | I2CP and control channel over Unix socket / pipe, no TCP listener | **COMPLETE** | patch 0008; unit tests `test-cbor` (K1–K9), `test-control` (C1–C9), `test-i2cp-unix` (U1–U6), mutations M1–M7 killed; stand `ctl1`, `ctl2` ([f8-results.md](plans/f8-results.md), incl. the pre-push check); criteria [f8-test-matrix.md](plans/f8-test-matrix.md); CI [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196) 19/19 modes PASS, `runs/4d4732682fed3596b6f2a10b594064703e708445/e1/47875968196-1/` |
 | AC-P1-F09 | App. A F-9 | Datagram2/3 over I2CP | NOT STARTED | [TV]: no protocol dispatch in I2CP.cpp |
 | AC-P1-F10 | App. A F-10 | Reproducible builds, Android JNI target, pinned base, rebased series | IN PROGRESS | CI workflow `build-i2pd-fork`; pinned base + series + CI done; reproducible build and JNI target not started |
 | AC-P1-F11 | App. A F-11 | I2CP lookup of blinded (b33) destinations with the session key ring; re-resolution after expiry | **COMPLETE** | patch 0002; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
@@ -376,3 +376,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-07 | 1 | CI run 47712375941 on the ADR-018 commit `bf7a0cbd`: invalid, 15/17 modes. Both failures were test-side. `els1` ran at 23:59 UTC: floodfills drop a LeaseSet with less than 51 s left, and the Encrypted LeaseSet expiry is capped at midnight. This daily window is recorded as ADR-018 fact 8, with core requirement C-5 and measurement in E-5. In `elsdeny` the stand-in core answered two LeaseSet requests in one second with the same `published`; F-12 refused the second as specified. Fixes: a UTC-midnight start guard in `e1-run.sh`, and a strictly increasing `published` in the stand-in. Criteria unchanged; statuses unchanged. |
 | 2026-12-07 | 1 | F-8 implemented: patch 0008 (I2CP on a Unix socket, TCP only with `i2cp.tcp`, `AdoptSocket`; INIM control channel with the CBOR profile of ADR-003; key-ring and allowlist operations at run time), unit tests `test-cbor`, `test-control`, `test-i2cp-unix`, stand modes `ctl1`, `ctl2`, CI suite 19 modes; all other stand modes now set `i2cp.tcp = true`. AC-P1-F08 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/f8-results.md`); COMPLETE only with the CI run of record. Total row corrected (it still said 7 / 150 ≈ 5 % after the ADR-018 evidence commit; the tallies above said 9 / 150). Tallies: 9 / 150 complete, 8 in progress or pending, 133 not started. No criteria text changed. |
 | 2026-12-07 | 1 | Parallel work map added (owner request): lanes L1 fork (serial), L2 stand experiments, L3 Rust core; items to start now and items that wait, rules for shared files, register rows and evidence. No status or criteria change. |
+| 2026-12-07 | 1 | F-8 evidence of record added from CI run 47875968196 (commit `4d4732682fed3596b6f2a10b594064703e708445`, 19/19 modes PASS, V1-V8 ok): AC-P1-F08 -> COMPLETE; tallies 10/150 (6 %), Phase 1 7/33 (~45 %), Total row 10/150. S3a (file layer, `nobody`) checked in CI only: on the proot stand it cannot reproduce (single real uid; micro-test 0600 socket + `nobody` connect -> CONNECT_OK), documented in f8-results.md pre-push check. Criteria text unchanged (owner verdict: Variant A). |

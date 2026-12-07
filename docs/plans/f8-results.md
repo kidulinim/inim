@@ -1,7 +1,6 @@
 # F-8 results — I2CP and the control channel over local sockets
 
-**Verdict: local PASS; CI run of record pending.** AC-P1-F08 stays
-IMPLEMENTED — VERIFICATION PENDING until that run is recorded below.
+**Verdict: PASSED.** Every criterion passes; the CI run of record is below.
 
 - **Design:** [`f8-control-channel.md`](f8-control-channel.md).
 - **Criteria:** [`f8-test-matrix.md`](f8-test-matrix.md), fixed before the first run.
@@ -20,7 +19,7 @@ IMPLEMENTED — VERIFICATION PENDING until that run is recorded below.
 
 | Run | Code | Result |
 |---|---|---|
-| CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196) (run of record) | `4d4732682fed3596b6f2a10b594064703e708445` | `success`. **19/19 modes PASS**, V1–V8 ok. `build` 10 min, `e1` 86 min (2026-12-07 17:12–18:49 UTC). Evidence: `runs/4d4732682fed3596b6f2a10b594064703e708445/e1/47875968196-1/`. |
 | Local, emulated workflow (2026-12-07) | the F-8 commit | 19/19 modes PASS, V1–V8 ok, `evidence validation PASS`; see below |
 
 ## Level 1 — unit tests
@@ -134,3 +133,10 @@ After this run two lines changed, both re-checked locally (`test-i2cp-unix`,
 - the fork initialises the peer uid before logging a refused adopted socket;
 - the probe starts the `nobody` check with `python3 -I` in `/`, so the other
   user does not need to read the working directory (CI runners).
+
+## Pre-push check (coder, proot on Android)
+
+- **Commit and environment:** `4d4732682fed3596b6f2a10b594064703e708445` (tree `c28803daaa99aba03e1a8d9e7e8caeae3a63b5f5`), fork built on the pinned `635b013a` with patches 0001–0008, regular and `-DINIM_TEST_HOOKS` builds (`rc=0`); standalone Ubuntu (proot) on Android.
+- **Results:** `e1-selftest.sh` **ALL PASS (124)**; 7/7 unit tests `all checks passed` (keyring-revocation, keyring-preload, allowlist, i2cp-els, cbor, control, i2cp-unix); `e1-run.sh case1` RC=0; `ctl1` and `ctl2` — all PASS except S3a (the `nobody` file-layer check: `ctl1` 2 lines, `ctl2` 4 lines — i2cp and ctl sockets of the cli and srv routers).
+- **Reason:** in proot the kernel sees a single real uid for all stand processes, so Unix socket file permissions are not enforced at connect time — the check reaches the router's peer-uid layer (`closed_no_reply`) instead of `EACCES`. Confirmed by a micro-test independent of the stand: socket `0600` owned by uid 0, `runuser -u nobody connect()` -> `CONNECT_OK`.
+- **Conclusion:** S3a is checked in CI only. On the GitHub runner it passes with `connect_err=EACCES` on every S3a line (verified in the run of record).
