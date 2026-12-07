@@ -29,7 +29,7 @@ E1MAT="${E1MAT:-$PWD/e1-mat}"
 # Cases 6/7 joined after the local case-6 run (review of 213788e). Keep this
 # list identical to the V8 default in ci-evidence.sh (separate step: the
 # exported E1_CASES does not reach it).
-CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke}"
+CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2}"
 export E1_CASES="$CASES"
 
 echo "[ci-e1] using binary: $I2PD"

@@ -1,0 +1,2534 @@
+From 3dd72a6898b887631e4408c92d4ab4228d3b0fbe Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 18:09:13 +0700
+Subject: [PATCH 8/8] F-8: I2CP and the INIM control channel over local sockets
+
+I2CP is reachable only through a local socket unless TCP is explicitly
+enabled:
+
+- i2cp.unixsocket = <path>: Unix stream socket, file mode 0600, peer uid
+  (SO_PEERCRED) must equal the router's effective uid; no TCP listener then.
+- i2cp.tcp (default false): the stock TCP listener on i2cp.address:i2cp.port.
+  i2cp.enabled without i2cp.unixsocket and without i2cp.tcp stops the router.
+- I2CPServer::AdoptSocket (fd): one end of a socketpair from the embedding
+  app (Android, F-10); same peer-uid check.
+- An existing socket path is replaced only if nobody listens on it; a path
+  that is not a socket, or a live socket, stops the router.
+
+The INIM control channel (inim.control.unixsocket, or AdoptSocket) carries
+4-byte big-endian length-prefixed frames (1..65535) with one strict
+deterministic CBOR item each (RFC 8949 4.2.1 core deterministic encoding;
+text map keys only; no tags, floats or indefinite lengths; depth <= 8,
+<= 1024 entries; non-canonical input is refused, not normalised).
+
+Protocol version 1: hello handshake, then requests keyring.set,
+keyring.remove, allowlist.set, allowlist.add, allowlist.remove and status
+on a local destination (tunnels.conf or an I2CP session's). Operations run
+in the destination's own io_context; the control thread only parses,
+routes and writes responses. Unknown keys are refused. Key material is
+never logged or echoed; frame buffers are zeroed after decoding.
+
+The CBOR codec lives in libi2pd_client next to its only user: nothing in
+libi2pd would reference it, and the daemon links libi2pd.a before
+libi2pdclient.a.
+
+Unit tests: test-cbor (K1-K9), test-control (C1-C9), test-i2cp-unix
+(U1-U6). Design: docs/plans/f8-control-channel.md in the INIM repo.
+---
+ libi2pd/Config.cpp                 |   8 +
+ libi2pd_client/ClientContext.cpp   |  86 ++++-
+ libi2pd_client/ClientContext.h     |   5 +
+ libi2pd_client/I2CP.cpp            |  99 ++++-
+ libi2pd_client/I2CP.h              |  27 +-
+ libi2pd_client/InimCbor.cpp        | 311 ++++++++++++++++
+ libi2pd_client/InimCbor.h          | 103 ++++++
+ libi2pd_client/InimControl.cpp     | 556 +++++++++++++++++++++++++++++
+ libi2pd_client/InimControl.h       | 134 +++++++
+ libi2pd_client/InimLocalSocket.cpp | 109 ++++++
+ libi2pd_client/InimLocalSocket.h   |  39 ++
+ tests/.gitignore                   |   3 +
+ tests/Makefile                     |  12 +-
+ tests/inim-test-sock.h             |  63 ++++
+ tests/test-cbor.cpp                | 156 ++++++++
+ tests/test-control.cpp             | 347 ++++++++++++++++++
+ tests/test-i2cp-unix.cpp           | 126 +++++++
+ 17 files changed, 2159 insertions(+), 25 deletions(-)
+ create mode 100644 libi2pd_client/InimCbor.cpp
+ create mode 100644 libi2pd_client/InimCbor.h
+ create mode 100644 libi2pd_client/InimControl.cpp
+ create mode 100644 libi2pd_client/InimControl.h
+ create mode 100644 libi2pd_client/InimLocalSocket.cpp
+ create mode 100644 libi2pd_client/InimLocalSocket.h
+ create mode 100644 tests/inim-test-sock.h
+ create mode 100644 tests/test-cbor.cpp
+ create mode 100644 tests/test-control.cpp
+ create mode 100644 tests/test-i2cp-unix.cpp
+
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index e5aa30a0..fd52ac40 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -221,6 +221,8 @@ namespace config {
+ 			("i2cp.address", value<std::string>()->default_value("127.0.0.1"), "I2CP listen address")
+ 			("i2cp.port", value<uint16_t>()->default_value(7654),              "I2CP listen port")
+ 			("i2cp.singlethread", value<bool>()->default_value(true),          "Destinations run in the I2CP server's thread")
++			("i2cp.unixsocket", value<std::string>()->default_value(""),       "INIM fork F-8: I2CP on this Unix socket path (mode 0600, same uid only); no TCP then")
++			("i2cp.tcp", value<bool>()->default_value(false),                  "INIM fork F-8: allow the TCP listener (i2cp.address:i2cp.port); off by default")
+ 			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 		;
+@@ -234,6 +236,11 @@ namespace config {
+ 		;
+ #endif
+ 
++		options_description inim("INIM options");
++		inim.add_options()
++			("inim.control.unixsocket", value<std::string>()->default_value(""), "INIM fork F-8: control channel on this Unix socket path (mode 0600, same uid only)")
++			;
++
+ 		options_description i2pcontrol("I2PControl options");
+ 		i2pcontrol.add_options()
+ 			("i2pcontrol.enabled", value<bool>()->default_value(false),                    "Enable or disable I2P Control Protocol")
+@@ -425,6 +432,7 @@ namespace config {
+ 			.add(sam)
+ 			.add(bob)
+ 			.add(i2cp)
++			.add(inim)
+ 			.add(i2pcontrol)
+ 			.add(upnp)
+ 			.add(precomputation)
+diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
+index 0526754d..751d3d03 100644
+--- a/libi2pd_client/ClientContext.cpp
++++ b/libi2pd_client/ClientContext.cpp
+@@ -97,21 +97,67 @@ namespace client
+ 
+ 		// I2CP
+ 		bool i2cp; i2p::config::GetOption("i2cp.enabled", i2cp);
+-		if (i2cp)
++		std::string i2cpUnix; i2p::config::GetOption("i2cp.unixsocket", i2cpUnix);
++		bool i2cpTcp; i2p::config::GetOption("i2cp.tcp", i2cpTcp);
++		auto i2cpPolicy = I2CPListenPolicyError (i2cp, i2cpUnix, i2cpTcp); // INIM fork F-8
++		if (!i2cpPolicy.empty ())
++		{
++			LogPrint(eLogCritical, "Clients: ", i2cpPolicy);
++			ThrowFatal ("Unable to start I2CP: ", i2cpPolicy);
++		}
++		else if (i2cp)
+ 		{
+-			std::string i2cpAddr; i2p::config::GetOption("i2cp.address", i2cpAddr);
+-			uint16_t i2cpPort; i2p::config::GetOption("i2cp.port", i2cpPort);
+ 			bool singleThread; i2p::config::GetOption("i2cp.singlethread", singleThread);
+-			LogPrint(eLogInfo, "Clients: Starting I2CP at ", i2cpAddr, ":", i2cpPort);
++			if (!i2cpUnix.empty ())
++			{
++				LogPrint(eLogInfo, "Clients: Starting I2CP on unix socket ", i2cpUnix);
++				try
++				{
++					m_I2CPServer = new I2CPServer (i2cpUnix, singleThread);
++					m_I2CPServer->Start ();
++				}
++				catch (std::exception& e)
++				{
++					LogPrint(eLogCritical, "Clients: Exception in I2CP: ", e.what());
++					ThrowFatal ("Unable to start I2CP on ", i2cpUnix, ": ", e.what ());
++				}
++			}
++			else
++			{
++				std::string i2cpAddr; i2p::config::GetOption("i2cp.address", i2cpAddr);
++				uint16_t i2cpPort; i2p::config::GetOption("i2cp.port", i2cpPort);
++				LogPrint(eLogInfo, "Clients: Starting I2CP at ", i2cpAddr, ":", i2cpPort);
++				try
++				{
++					m_I2CPServer = new I2CPServer (i2cpAddr, i2cpPort, singleThread);
++					m_I2CPServer->Start ();
++				}
++				catch (std::exception& e)
++				{
++					LogPrint(eLogCritical, "Clients: Exception in I2CP: ", e.what());
++					ThrowFatal ("Unable to start I2CP at ", i2cpAddr, ":", i2cpPort, ": ", e.what ());
++				}
++			}
++		}
++
++		// INIM fork F-8: control channel (Unix socket only, never TCP)
++		std::string controlUnix; i2p::config::GetOption("inim.control.unixsocket", controlUnix);
++		if (!controlUnix.empty ())
++		{
++			LogPrint(eLogInfo, "Clients: Starting INIM control channel on unix socket ", controlUnix);
+ 			try
+ 			{
+-				m_I2CPServer = new I2CPServer (i2cpAddr, i2cpPort, singleThread);
+-				m_I2CPServer->Start ();
++				m_InimControl = new InimControlServer (controlUnix,
++					[this](const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler)
++					{
++						FindDestinationForControl (ident, handler);
++					});
++				m_InimControl->Start ();
+ 			}
+ 			catch (std::exception& e)
+ 			{
+-				LogPrint(eLogCritical, "Clients: Exception in I2CP: ", e.what());
+-				ThrowFatal ("Unable to start I2CP at ", i2cpAddr, ":", i2cpPort, ": ", e.what ());
++				LogPrint(eLogCritical, "Clients: Exception in INIM control channel: ", e.what());
++				ThrowFatal ("Unable to start INIM control channel on ", controlUnix, ": ", e.what ());
+ 			}
+ 		}
+ 
+@@ -171,6 +217,14 @@ namespace client
+ 			m_BOBCommandChannel = nullptr;
+ 		}
+ 
++		if (m_InimControl)
++		{
++			LogPrint(eLogInfo, "Clients: Stopping INIM control channel");
++			m_InimControl->Stop ();
++			delete m_InimControl;
++			m_InimControl = nullptr;
++		}
++
+ 		if (m_I2CPServer)
+ 		{
+ 			LogPrint(eLogInfo, "Clients: Stopping I2CP");
+@@ -441,6 +495,22 @@ namespace client
+ 		m_SharedLocalDestination->Acquire ();
+ 	}
+ 
++	void ClientContext::FindDestinationForControl (const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler)
++	{
++		std::shared_ptr<LeaseSetDestination> dest;
++		{
++			std::lock_guard<std::mutex> lock (m_DestinationsMutex);
++			auto it = m_Destinations.find (ident);
++			if (it != m_Destinations.end ()) dest = it->second;
++		}
++		if (!dest && m_SharedLocalDestination && m_SharedLocalDestination->GetIdentHash () == ident)
++			dest = m_SharedLocalDestination;
++		if (dest || !m_I2CPServer)
++			handler (dest);
++		else
++			m_I2CPServer->FindDestinationAsync (ident, handler);
++	}
++
+ 	std::shared_ptr<ClientDestination> ClientContext::FindLocalDestination (const i2p::data::IdentHash& destination) const
+ 	{
+ 		auto it = m_Destinations.find (destination);
+diff --git a/libi2pd_client/ClientContext.h b/libi2pd_client/ClientContext.h
+index ed28fe33..2e1992ac 100644
+--- a/libi2pd_client/ClientContext.h
++++ b/libi2pd_client/ClientContext.h
+@@ -21,6 +21,7 @@
+ #include "SAM.h"
+ #include "BOB.h"
+ #include "I2CP.h"
++#include "InimControl.h"
+ #include "AddressBook.h"
+ #include "I18N_langs.h"
+ 
+@@ -98,6 +99,9 @@ namespace client
+ 			void DeleteLocalDestination (std::shared_ptr<ClientDestination> destination);
+ 			bool ReplaceLocalDestinationHash (const i2p::data::IdentHash& oldIdentHash, const i2p::data::IdentHash& newIdentHash);
+ 			std::shared_ptr<ClientDestination> FindLocalDestination (const i2p::data::IdentHash& destination) const;
++			// INIM fork F-8: lookup for the control channel thread, under m_DestinationsMutex,
++			// then I2CP sessions in the I2CP thread
++			void FindDestinationForControl (const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler);
+ 			bool LoadPrivateKeys (i2p::data::PrivateKeys& keys, std::string_view filename,
+ 				i2p::data::SigningKeyType sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+ 				i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL);
+@@ -156,6 +160,7 @@ namespace client
+ 			SAMBridge * m_SamBridge;
+ 			BOBCommandChannel * m_BOBCommandChannel;
+ 			I2CPServer * m_I2CPServer;
++			InimControlServer * m_InimControl = nullptr; // INIM fork F-8
+ 
+ 			std::unique_ptr<boost::asio::steady_timer> m_CleanupUDPTimer;
+ 
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index f4fdf254..95c19bc1 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -505,7 +505,7 @@ namespace client
+ 		}
+ 	}
+ 
+-	I2CPSession::I2CPSession (I2CPServer& owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket):
++	I2CPSession::I2CPSession (I2CPServer& owner, std::shared_ptr<LocalStreamSocket> socket):
+ 		m_Owner (owner), m_Socket (socket), m_SessionID (0xFFFF), m_MessageID (0),
+ 		m_IsSendAccepted (true), m_IsSending (false)
+ 	{
+@@ -1230,10 +1230,33 @@ namespace client
+ 		}
+ 	}
+ 
++	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp)
++	{
++		if (!enabled) return "";
++		if (!unixPath.empty ()) return ""; // Unix socket only; TCP is not opened
++		if (tcp) return "";
++		return "I2CP is enabled without i2cp.unixsocket; TCP needs i2cp.tcp = true (INIM fork F-8: no TCP listener by default)";
++	}
++
+ 	I2CPServer::I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread):
+ 		RunnableService ("I2CP"), m_IsSingleThread (isSingleThread),
+-		m_Acceptor (GetIOService (),
+-		boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address(interface), port))
++		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
++			boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address(interface), port))),
++		m_AllowedUid (geteuid ())
++	{
++		InitHandlers ();
++	}
++
++	I2CPServer::I2CPServer (const std::string& unixPath, bool isSingleThread):
++		RunnableService ("I2CP"), m_IsSingleThread (isSingleThread),
++		m_Acceptor (GetIOService ()), m_UnixPath (unixPath), m_AllowedUid (geteuid ())
++	{
++		ListenUnixSocket (m_Acceptor, m_UnixPath); // throws on a non-socket path or a live socket
++		LogPrint (eLogInfo, "I2CP: listening on unix socket ", m_UnixPath);
++		InitHandlers ();
++	}
++
++	void I2CPServer::InitHandlers ()
+ 	{
+ 		memset (m_MessagesHandlers, 0, sizeof (m_MessagesHandlers));
+ 		m_MessagesHandlers[I2CP_GET_DATE_MESSAGE] = &I2CPSession::GetDateMessageHandler;
+@@ -1264,6 +1287,12 @@ namespace client
+ 	void I2CPServer::Stop ()
+ 	{
+ 		m_Acceptor.cancel ();
++		if (!m_UnixPath.empty ())
++		{
++			boost::system::error_code ec;
++			m_Acceptor.close (ec);
++			RemoveUnixSocket (m_UnixPath);
++		}
+ 
+ 		decltype(m_Sessions) sessions;
+ 		m_Sessions.swap (sessions);
+@@ -1275,26 +1304,62 @@ namespace client
+ 
+ 	void I2CPServer::Accept ()
+ 	{
+-		auto newSocket = std::make_shared<boost::asio::ip::tcp::socket> (GetIOService ());
++		auto newSocket = std::make_shared<LocalStreamSocket> (GetIOService ());
+ 		m_Acceptor.async_accept (*newSocket, std::bind (&I2CPServer::HandleAccept, this,
+ 			std::placeholders::_1, newSocket));
+ 	}
+ 
++	void I2CPServer::AdoptSocket (int fd)
++	{
++		// INIM fork F-8: in-process connection (socketpair) from the embedding app
++		auto socket = AdoptUnixStreamFd (GetIOService (), fd);
++		boost::asio::post (GetIOService (), [this, socket]()
++			{
++				uid_t uid = (uid_t)-1;
++				if (!GetPeerUid (socket->native_handle (), uid) || uid != m_AllowedUid)
++				{
++					LogPrint (eLogError, "I2CP: adopted socket refused, peer uid ", (long)uid);
++					boost::system::error_code ec; socket->close (ec);
++					return;
++				}
++				LogPrint (eLogDebug, "I2CP: adopted local connection");
++				std::make_shared<I2CPSession>(*this, socket)->Start ();
++			});
++	}
++
+ 	void I2CPServer::HandleAccept(const boost::system::error_code& ecode,
+-		std::shared_ptr<boost::asio::ip::tcp::socket> socket)
++		std::shared_ptr<LocalStreamSocket> socket)
+ 	{
+ 		if (!ecode && socket)
+ 		{
+-			boost::system::error_code ec;
+-			auto ep = socket->remote_endpoint (ec);
+-			if (!ec)
++			if (!m_UnixPath.empty ())
+ 			{
+-				LogPrint (eLogDebug, "I2CP: New connection from ", ep);
+-				auto session = std::make_shared<I2CPSession>(*this, socket);
+-				session->Start ();
++				// INIM fork F-8: same uid as the router, or nothing
++				uid_t uid = (uid_t)-1;
++				if (!GetPeerUid (socket->native_handle (), uid) || uid != m_AllowedUid)
++				{
++					LogPrint (eLogError, "I2CP: unix connection refused, peer uid ", (long)uid);
++					boost::system::error_code ec; socket->close (ec);
++				}
++				else
++				{
++					LogPrint (eLogDebug, "I2CP: New unix connection");
++					std::make_shared<I2CPSession>(*this, socket)->Start ();
++				}
+ 			}
+ 			else
+-				LogPrint (eLogError, "I2CP: Incoming connection error ", ec.message ());
++			{
++				boost::system::error_code ec;
++				socket->remote_endpoint (ec); // generic endpoint: not printable, only checked
++				if (!ec)
++				{
++					LogPrint (eLogDebug, "I2CP: New TCP connection");
++					auto session = std::make_shared<I2CPSession>(*this, socket);
++					session->Start ();
++				}
++				else
++					LogPrint (eLogError, "I2CP: Incoming connection error ", ec.message ());
++			}
+ 		}
+ 		else
+ 			LogPrint (eLogError, "I2CP: Accept error: ", ecode.message ());
+@@ -1319,6 +1384,16 @@ namespace client
+ 		m_Sessions.erase (sessionID);
+ 	}
+ 
++	void I2CPServer::FindDestinationAsync (const i2p::data::IdentHash& ident,
++		std::function<void (std::shared_ptr<LeaseSetDestination>)> handler)
++	{
++		boost::asio::post (GetIOService (), [this, ident, handler]()
++			{
++				auto session = FindSessionByIdentHash (ident);
++				handler (session ? session->GetControlDestination () : nullptr);
++			});
++	}
++
+ 	std::shared_ptr<I2CPSession> I2CPServer::FindSessionByIdentHash (const i2p::data::IdentHash& ident) const
+ 	{
+ 		for (const auto& it: m_Sessions)
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index 48d9e495..94db60fb 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -22,6 +22,7 @@
+ #include "Destination.h"
+ #include "Streaming.h"
+ #include "CryptoKey.h"
++#include "InimLocalSocket.h"
+ 
+ namespace i2p
+ {
+@@ -39,6 +40,11 @@ namespace client
+ 	// per-client DH auth; any other LeaseSet from the client is refused and never published
+ 	const char INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET[] = "inim.requireClientAuthLeaseSet";
+ 
++	// INIM fork F-8: I2CP is reachable only through a local socket unless TCP
++	// is explicitly enabled. Returns an empty string if the combination is
++	// allowed, otherwise the reason the router refuses to start.
++	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp);
++
+ 	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
+ 	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
+ 	const size_t I2CP_HEADER_SIZE = I2CP_HEADER_TYPE_OFFSET + 1;
+@@ -164,7 +170,7 @@ namespace client
+ 	{
+ 		public:
+ 
+-			I2CPSession (I2CPServer& owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket);
++			I2CPSession (I2CPServer& owner, std::shared_ptr<LocalStreamSocket> socket); // INIM fork F-8: TCP or Unix
+ 
+ 			~I2CPSession ();
+ 
+@@ -172,6 +178,7 @@ namespace client
+ 			void Stop ();
+ 			uint16_t GetSessionID () const { return m_SessionID; };
+ 			std::shared_ptr<const I2CPDestination> GetDestination () const { return m_Destination; };
++			std::shared_ptr<I2CPDestination> GetControlDestination () const { return m_Destination; }; // INIM fork F-8: control channel, I2CP thread only
+ 
+ 			// called from I2CPDestination
+ 			void SendI2CPMessage (uint8_t type, const uint8_t * payload, size_t len);
+@@ -211,7 +218,7 @@ namespace client
+ 		private:
+ 
+ 			I2CPServer& m_Owner;
+-			std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
++			std::shared_ptr<LocalStreamSocket> m_Socket; // INIM fork F-8: generic stream socket (TCP or Unix)
+ 			uint8_t m_Header[I2CP_HEADER_SIZE], m_Payload[I2CP_MAX_MESSAGE_LENGTH];
+ 			size_t m_PayloadLen;
+ 
+@@ -234,7 +241,16 @@ namespace client
+ 		public:
+ 
+ 			I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread);
++			I2CPServer (const std::string& unixPath, bool isSingleThread); // INIM fork F-8: Unix socket, mode 0600, peer uid checked
+ 			~I2CPServer ();
++			void AdoptSocket (int fd); // INIM fork F-8: connected AF_UNIX stream fd (socketpair end, embedded router)
++			// INIM fork F-8: find the destination of the I2CP session with this ident
++			// hash in the I2CP thread (m_Sessions lives there) and pass it, or nullptr,
++			// to the handler, which runs in the I2CP thread.
++			void FindDestinationAsync (const i2p::data::IdentHash& ident,
++				std::function<void (std::shared_ptr<LeaseSetDestination>)> handler);
++			bool IsUnix () const { return !m_UnixPath.empty (); };
++			void SetAllowedUid (uid_t uid) { m_AllowedUid = uid; }; // INIM fork F-8: tests
+ 
+ 			void Start ();
+ 			void Stop ();
+@@ -249,7 +265,8 @@ namespace client
+ 
+ 			void Accept ();
+ 
+-			void HandleAccept(const boost::system::error_code& ecode, std::shared_ptr<boost::asio::ip::tcp::socket> socket);
++			void HandleAccept(const boost::system::error_code& ecode, std::shared_ptr<LocalStreamSocket> socket);
++			void InitHandlers ();
+ 
+ 		private:
+ 
+@@ -257,7 +274,9 @@ namespace client
+ 			I2CPMessageHandler m_MessagesHandlers[256];
+ 			std::map<uint16_t, std::shared_ptr<I2CPSession> > m_Sessions;
+ 
+-			boost::asio::ip::tcp::acceptor m_Acceptor;
++			LocalStreamAcceptor m_Acceptor; // INIM fork F-8: TCP or Unix
++			std::string m_UnixPath;
++			uid_t m_AllowedUid;
+ 
+ 		public:
+ 
+diff --git a/libi2pd_client/InimCbor.cpp b/libi2pd_client/InimCbor.cpp
+new file mode 100644
+index 00000000..de7e495e
+--- /dev/null
++++ b/libi2pd_client/InimCbor.cpp
+@@ -0,0 +1,311 @@
++/*
++* INIM fork F-8: strict deterministic CBOR (see InimCbor.h).
++*/
++
++#include "InimCbor.h"
++#include <algorithm>
++#include <cstring>
++
++namespace i2p
++{
++namespace inim
++{
++namespace cbor
++{
++	Value Value::Uint (uint64_t v) { Value r; r.m_Type = Type::Uint; r.m_Uint = v; return r; }
++	Value Value::Nint (uint64_t n) { Value r; r.m_Type = Type::Nint; r.m_Uint = n; return r; }
++	Value Value::Bytes (const uint8_t * buf, size_t len)
++	{
++		Value r; r.m_Type = Type::Bytes;
++		if (buf && len) r.m_Bytes.assign (buf, buf + len);
++		return r;
++	}
++	Value Value::Text (const std::string& s) { Value r; r.m_Type = Type::Text; r.m_Text = s; return r; }
++	Value Value::Bool (bool b) { Value r; r.m_Type = Type::Bool; r.m_Bool = b; return r; }
++	Value Value::Array () { Value r; r.m_Type = Type::Array; return r; }
++	Value Value::Map () { Value r; r.m_Type = Type::Map; return r; }
++
++	Value& Value::Push (Value v)
++	{
++		if (m_Type == Type::Array) m_Array.push_back (std::move (v));
++		return *this;
++	}
++
++	bool KeyLess (const std::string& a, const std::string& b)
++	{
++		// both are text strings: the encoded header orders by length first,
++		// then the UTF-8 bytes order the rest
++		if (a.size () != b.size ()) return a.size () < b.size ();
++		return memcmp (a.data (), b.data (), a.size ()) < 0;
++	}
++
++	Value& Value::Set (const std::string& key, Value v)
++	{
++		if (m_Type != Type::Map) return *this;
++		auto it = std::lower_bound (m_Map.begin (), m_Map.end (), key,
++			[](const std::pair<std::string, Value>& e, const std::string& k) { return KeyLess (e.first, k); });
++		if (it != m_Map.end () && it->first == key)
++			it->second = std::move (v);
++		else
++			m_Map.insert (it, std::make_pair (key, std::move (v)));
++		return *this;
++	}
++
++	const Value * Value::Get (const std::string& key) const
++	{
++		if (m_Type != Type::Map) return nullptr;
++		for (const auto& it: m_Map)
++			if (it.first == key) return &it.second;
++		return nullptr;
++	}
++
++	void Value::Wipe ()
++	{
++		std::fill (m_Bytes.begin (), m_Bytes.end (), 0);
++		std::fill (m_Text.begin (), m_Text.end (), '\0');
++		for (auto& it: m_Array) it.Wipe ();
++		for (auto& it: m_Map) it.second.Wipe ();
++	}
++
++	bool Equal (const Value& a, const Value& b)
++	{
++		if (a.m_Type != b.m_Type) return false;
++		switch (a.m_Type)
++		{
++			case Value::Type::Uint: case Value::Type::Nint: return a.m_Uint == b.m_Uint;
++			case Value::Type::Bool: return a.m_Bool == b.m_Bool;
++			case Value::Type::Null: return true;
++			case Value::Type::Bytes: return a.m_Bytes == b.m_Bytes;
++			case Value::Type::Text: return a.m_Text == b.m_Text;
++			case Value::Type::Array:
++				if (a.m_Array.size () != b.m_Array.size ()) return false;
++				for (size_t i = 0; i < a.m_Array.size (); i++)
++					if (!Equal (a.m_Array[i], b.m_Array[i])) return false;
++				return true;
++			case Value::Type::Map:
++				if (a.m_Map.size () != b.m_Map.size ()) return false;
++				for (size_t i = 0; i < a.m_Map.size (); i++)
++					if (a.m_Map[i].first != b.m_Map[i].first || !Equal (a.m_Map[i].second, b.m_Map[i].second))
++						return false;
++				return true;
++		}
++		return false;
++	}
++
++	static void PutHead (std::vector<uint8_t>& out, uint8_t major, uint64_t arg)
++	{
++		major <<= 5;
++		if (arg < 24)
++			out.push_back (major | (uint8_t)arg);
++		else if (arg <= 0xFF)
++		{
++			out.push_back (major | 24); out.push_back ((uint8_t)arg);
++		}
++		else if (arg <= 0xFFFF)
++		{
++			out.push_back (major | 25);
++			for (int i = 1; i >= 0; i--) out.push_back ((uint8_t)(arg >> (8*i)));
++		}
++		else if (arg <= 0xFFFFFFFFULL)
++		{
++			out.push_back (major | 26);
++			for (int i = 3; i >= 0; i--) out.push_back ((uint8_t)(arg >> (8*i)));
++		}
++		else
++		{
++			out.push_back (major | 27);
++			for (int i = 7; i >= 0; i--) out.push_back ((uint8_t)(arg >> (8*i)));
++		}
++	}
++
++	static bool EncodeItem (const Value& v, std::vector<uint8_t>& out, int depth)
++	{
++		if (depth > MAX_DEPTH) return false;
++		switch (v.GetType ())
++		{
++			case Value::Type::Uint: PutHead (out, 0, v.GetUint ()); return true;
++			case Value::Type::Nint: PutHead (out, 1, v.GetUint ()); return true;
++			case Value::Type::Bytes:
++				PutHead (out, 2, v.GetBytes ().size ());
++				out.insert (out.end (), v.GetBytes ().begin (), v.GetBytes ().end ());
++				return true;
++			case Value::Type::Text:
++				PutHead (out, 3, v.GetText ().size ());
++				out.insert (out.end (), v.GetText ().begin (), v.GetText ().end ());
++				return true;
++			case Value::Type::Array:
++				if (v.GetArray ().size () > MAX_ITEMS) return false;
++				PutHead (out, 4, v.GetArray ().size ());
++				for (const auto& it: v.GetArray ())
++					if (!EncodeItem (it, out, depth + 1)) return false;
++				return true;
++			case Value::Type::Map:
++				if (v.GetMap ().size () > MAX_ITEMS) return false;
++				PutHead (out, 5, v.GetMap ().size ());
++				for (const auto& it: v.GetMap ()) // already in canonical order (Set)
++				{
++					PutHead (out, 3, it.first.size ());
++					out.insert (out.end (), it.first.begin (), it.first.end ());
++					if (!EncodeItem (it.second, out, depth + 1)) return false;
++				}
++				return true;
++			case Value::Type::Bool: out.push_back (v.GetBool () ? 0xF5 : 0xF4); return true;
++			case Value::Type::Null: out.push_back (0xF6); return true;
++		}
++		return false;
++	}
++
++	bool Encode (const Value& v, std::vector<uint8_t>& out)
++	{
++		out.clear ();
++		return EncodeItem (v, out, 1);
++	}
++
++	static bool ValidUtf8 (const uint8_t * s, size_t len)
++	{
++		size_t i = 0;
++		while (i < len)
++		{
++			uint8_t c = s[i];
++			if (c < 0x80) { i++; continue; }
++			size_t n; uint32_t cp;
++			if ((c & 0xE0) == 0xC0) { n = 1; cp = c & 0x1F; }
++			else if ((c & 0xF0) == 0xE0) { n = 2; cp = c & 0x0F; }
++			else if ((c & 0xF8) == 0xF0) { n = 3; cp = c & 0x07; }
++			else return false;
++			if (i + n >= len) return false; // truncated: n continuation bytes needed
++			for (size_t k = 1; k <= n; k++)
++			{
++				if ((s[i + k] & 0xC0) != 0x80) return false;
++				cp = (cp << 6) | (s[i + k] & 0x3F);
++			}
++			if ((n == 1 && cp < 0x80) || (n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000)) return false; // overlong
++			if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
++			i += n + 1;
++		}
++		return true;
++	}
++
++	class Reader
++	{
++		public:
++
++			Reader (const uint8_t * buf, size_t len): m_Buf (buf), m_Len (len), m_Pos (0) {};
++			size_t Pos () const { return m_Pos; };
++			std::string error;
++
++			bool ReadHead (uint8_t& major, uint8_t& info, uint64_t& arg)
++			{
++				if (m_Pos >= m_Len) { error = "truncated"; return false; }
++				uint8_t b = m_Buf[m_Pos++];
++				major = b >> 5; info = b & 0x1F;
++				if (info < 24) { arg = info; return true; }
++				size_t n;
++				switch (info)
++				{
++					case 24: n = 1; break;
++					case 25: n = 2; break;
++					case 26: n = 4; break;
++					case 27: n = 8; break;
++					case 31: error = "indefinite length"; return false;
++					default: error = "reserved additional information"; return false;
++				}
++				if (m_Len - m_Pos < n) { error = "truncated"; return false; }
++				arg = 0;
++				for (size_t i = 0; i < n; i++) arg = (arg << 8) | m_Buf[m_Pos++];
++				// shortest form only
++				uint64_t min = (n == 1) ? 24 : (n == 2) ? 0x100 : (n == 4) ? 0x10000 : 0x100000000ULL;
++				if (arg < min) { error = "non-shortest argument"; return false; }
++				return true;
++			}
++
++			bool ReadItem (Value& out, int depth)
++			{
++				if (depth > MAX_DEPTH) { error = "nesting too deep"; return false; }
++				uint8_t major, info; uint64_t arg;
++				if (m_Pos < m_Len && (m_Buf[m_Pos] >> 5) == 7)
++				{
++					uint8_t b = m_Buf[m_Pos++];
++					switch (b)
++					{
++						case 0xF4: out = Value::Bool (false); return true;
++						case 0xF5: out = Value::Bool (true); return true;
++						case 0xF6: out = Value::Null (); return true;
++						case 0xF7: error = "undefined"; return false;
++						case 0xF9: case 0xFA: case 0xFB: error = "float"; return false;
++						case 0xFF: error = "break / indefinite length"; return false;
++						default: error = "simple value"; return false;
++					}
++				}
++				if (!ReadHead (major, info, arg)) return false;
++				switch (major)
++				{
++					case 0: out = Value::Uint (arg); return true;
++					case 1: out = Value::Nint (arg); return true;
++					case 2: case 3:
++					{
++						if (arg > m_Len - m_Pos) { error = "truncated"; return false; }
++						const uint8_t * p = m_Buf + m_Pos;
++						m_Pos += arg;
++						if (major == 2) { out = Value::Bytes (p, arg); return true; }
++						if (!ValidUtf8 (p, arg)) { error = "invalid UTF-8"; return false; }
++						out = Value::Text (std::string ((const char *)p, arg));
++						return true;
++					}
++					case 4:
++					{
++						if (arg > MAX_ITEMS) { error = "too many entries"; return false; }
++						out = Value::Array ();
++						for (uint64_t i = 0; i < arg; i++)
++						{
++							Value v;
++							if (!ReadItem (v, depth + 1)) return false;
++							out.Push (std::move (v));
++						}
++						return true;
++					}
++					case 5:
++					{
++						if (arg > MAX_ITEMS) { error = "too many entries"; return false; }
++						out = Value::Map ();
++						std::string prev; bool first = true;
++						for (uint64_t i = 0; i < arg; i++)
++						{
++							Value k;
++							if (!ReadItem (k, depth + 1)) return false;
++							if (!k.IsText ()) { error = "map key is not a text string"; return false; }
++							if (!first && !KeyLess (prev, k.GetText ()))
++							{
++								error = (prev == k.GetText ()) ? "duplicate map key" : "map keys out of order";
++								return false;
++							}
++							Value v;
++							if (!ReadItem (v, depth + 1)) return false;
++							prev = k.GetText (); first = false;
++							out.Set (prev, std::move (v));
++						}
++						return true;
++					}
++					case 6: error = "tag"; return false;
++				}
++				error = "unknown major type";
++				return false;
++			}
++
++		private:
++
++			const uint8_t * m_Buf;
++			size_t m_Len, m_Pos;
++	};
++
++	bool Decode (const uint8_t * buf, size_t len, Value& out, std::string& error)
++	{
++		if (!buf || !len) { error = "empty"; return false; }
++		Reader r (buf, len);
++		if (!r.ReadItem (out, 1)) { error = r.error; return false; }
++		if (r.Pos () != len) { error = "trailing bytes"; return false; }
++		return true;
++	}
++}
++}
++}
+diff --git a/libi2pd_client/InimCbor.h b/libi2pd_client/InimCbor.h
+new file mode 100644
+index 00000000..cecfee3d
+--- /dev/null
++++ b/libi2pd_client/InimCbor.h
+@@ -0,0 +1,103 @@
++/*
++* INIM fork F-8: strict deterministic CBOR for the INIM control channel.
++*
++* Profile (docs/plans/f8-control-channel.md section 3, proposed for ADR-003):
++* RFC 8949 section 4.2.1 core deterministic encoding, restricted to unsigned
++* and negative integers, byte strings, UTF-8 text, arrays, maps with unique
++* text keys in canonical order, false/true/null. No tags, no floats, no
++* indefinite lengths, depth <= 8, <= 1024 entries per container. The decoder
++* accepts only input already in this form; it never normalises.
++*
++* Lives in libi2pd_client next to its only user (InimControl): a member of
++* libi2pd.a that nothing in libi2pd references is not pulled in by the
++* static link of the daemon (libi2pd.a precedes libi2pdclient.a).
++*/
++
++#ifndef INIM_CBOR_H__
++#define INIM_CBOR_H__
++
++#include <cstdint>
++#include <cstddef>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace i2p
++{
++namespace inim
++{
++namespace cbor
++{
++	const int MAX_DEPTH = 8;
++	const size_t MAX_ITEMS = 1024;
++
++	class Value
++	{
++		public:
++
++			enum class Type { Uint, Nint, Bytes, Text, Array, Map, Bool, Null };
++
++			Value (): m_Type (Type::Null) {};
++
++			static Value Uint (uint64_t v);
++			static Value Nint (uint64_t n); // the value -1 - n
++			static Value Bytes (const uint8_t * buf, size_t len);
++			static Value Bytes (const std::vector<uint8_t>& b) { return Bytes (b.data (), b.size ()); };
++			static Value Text (const std::string& s);
++			static Value Bool (bool b);
++			static Value Null () { return Value (); };
++			static Value Array ();
++			static Value Map ();
++
++			Type GetType () const { return m_Type; };
++			bool IsUint () const { return m_Type == Type::Uint; };
++			bool IsBytes () const { return m_Type == Type::Bytes; };
++			bool IsText () const { return m_Type == Type::Text; };
++			bool IsArray () const { return m_Type == Type::Array; };
++			bool IsMap () const { return m_Type == Type::Map; };
++			bool IsBool () const { return m_Type == Type::Bool; };
++			bool IsNull () const { return m_Type == Type::Null; };
++
++			uint64_t GetUint () const { return m_Uint; }; // Uint value, or n for Nint
++			bool GetBool () const { return m_Bool; };
++			const std::vector<uint8_t>& GetBytes () const { return m_Bytes; };
++			const std::string& GetText () const { return m_Text; };
++			const std::vector<Value>& GetArray () const { return m_Array; };
++			const std::vector<std::pair<std::string, Value> >& GetMap () const { return m_Map; };
++
++			Value& Push (Value v); // array append, returns *this
++			Value& Set (const std::string& key, Value v); // map insert or replace, returns *this
++			const Value * Get (const std::string& key) const; // map lookup, nullptr if absent
++			void Wipe (); // zero all byte and text contents in place (key material)
++
++		private:
++
++			Type m_Type;
++			uint64_t m_Uint = 0;
++			bool m_Bool = false;
++			std::vector<uint8_t> m_Bytes;
++			std::string m_Text;
++			std::vector<Value> m_Array;
++			std::vector<std::pair<std::string, Value> > m_Map; // kept in canonical key order
++
++		friend bool Equal (const Value& a, const Value& b);
++	};
++
++	bool Equal (const Value& a, const Value& b);
++
++	// Canonical encoding. Returns false only for a value outside the profile
++	// (depth or entry limits).
++	bool Encode (const Value& v, std::vector<uint8_t>& out);
++
++	// Strict decoding of exactly one item that fills the whole buffer. On
++	// failure returns false and a short reason (never the input bytes).
++	bool Decode (const uint8_t * buf, size_t len, Value& out, std::string& error);
++
++	// true if a sorts before b in canonical map-key order (RFC 8949 4.2.1:
++	// bytewise order of the encoded keys; for text keys: shorter first)
++	bool KeyLess (const std::string& a, const std::string& b);
++}
++}
++}
++
++#endif
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+new file mode 100644
+index 00000000..3efe94c5
+--- /dev/null
++++ b/libi2pd_client/InimControl.cpp
+@@ -0,0 +1,556 @@
++/*
++* INIM fork F-8: the INIM control channel, see InimControl.h and
++* docs/plans/f8-control-channel.md.
++*/
++
++#include "InimControl.h"
++#include <algorithm>
++#include <cstring>
++#include <unistd.h>
++#include "Log.h"
++#include "version.h"
++
++namespace i2p
++{
++namespace client
++{
++	using i2p::inim::cbor::Value;
++
++	namespace
++	{
++		struct OpSpec
++		{
++			const char * name;
++			std::vector<std::string> required, optional; // besides t, id, op, dest
++		};
++
++		const std::vector<OpSpec>& OpSpecs ()
++		{
++			static const std::vector<OpSpec> specs =
++			{
++				{ "allowlist.add", { "keys" }, {} },
++				{ "allowlist.remove", { "keys" }, {} },
++				{ "allowlist.set", { "enabled" }, {} },
++				{ "keyring.remove", { "blinded" }, {} },
++				{ "keyring.set", { "blinded", "key" }, { "static" } },
++				{ "status", {}, {} }
++			};
++			return specs;
++		}
++
++		struct Args
++		{
++			i2p::data::IdentHash dest, blinded;
++			i2p::data::Tag<32> key;
++			std::vector<i2p::data::Tag<32> > statics, keys;
++			bool enabled = false;
++			void Wipe ()
++			{
++				key.Fill (0);
++				for (auto& it: statics) it.Fill (0);
++			}
++		};
++
++		bool GetBstr32 (const Value * v, i2p::data::Tag<32>& out, bool nonZero)
++		{
++			if (!v || !v->IsBytes () || v->GetBytes ().size () != 32) return false;
++			memcpy ((uint8_t *)out, v->GetBytes ().data (), 32);
++			return !nonZero || !out.IsZero ();
++		}
++
++		bool GetKeyList (const Value * v, std::vector<i2p::data::Tag<32> >& out, size_t max)
++		{
++			if (!v || !v->IsArray () || v->GetArray ().empty () || v->GetArray ().size () > max) return false;
++			for (const auto& it: v->GetArray ())
++			{
++				i2p::data::Tag<32> k;
++				if (!GetBstr32 (&it, k, true)) return false;
++				out.push_back (k);
++			}
++			return true;
++		}
++
++		Value Error (const std::string& err)
++		{
++			auto r = Value::Map ();
++			r.Set ("ok", Value::Bool (false)).Set ("err", Value::Text (err));
++			return r;
++		}
++
++		Value Ok ()
++		{
++			auto r = Value::Map ();
++			r.Set ("ok", Value::Bool (true));
++			return r;
++		}
++
++		Value Pair (size_t a, size_t b)
++		{
++			return Value::Array ().Push (Value::Uint (a)).Push (Value::Uint (b));
++		}
++
++		// Runs in the destination's own thread (ADR-008 rule).
++		Value RunOp (const std::string& op, Args& a, std::shared_ptr<LeaseSetDestination> dest)
++		{
++			if (op == "keyring.set")
++			{
++				dest->SetKeyRingKey (a.blinded, a.key.ToBase64 ()); // the callee scrubs its copy
++				if (!a.statics.empty ())
++					dest->SetKeyRingSessionKeys (a.blinded, a.statics);
++				return Ok ();
++			}
++			if (op == "keyring.remove")
++			{
++				i2p::data::Tag<32> k;
++				bool had = dest->GetKeyRingKey (a.blinded, k);
++				k.Fill (0);
++				size_t before = dest->GetECIESx25519Sessions ().size ();
++				dest->RemoveKeyRingKey (a.blinded);
++				size_t after = dest->GetECIESx25519Sessions ().size ();
++				auto r = Ok ();
++				r.Set ("removed", Value::Bool (had)).Set ("ecies_sessions", Pair (before, after));
++				return r;
++			}
++			if (op == "allowlist.set")
++			{
++				dest->SetInboundAllowlistEnabled (a.enabled);
++				auto r = Ok ();
++				r.Set ("enabled", Value::Bool (dest->IsInboundAllowlistEnabled ()));
++				return r;
++			}
++			if (op == "allowlist.add")
++			{
++				dest->AddAllowedStaticKeys (a.keys);
++				auto r = Ok ();
++				r.Set ("allowed", Value::Uint (dest->GetNumAllowedStaticKeys ()));
++				return r;
++			}
++			if (op == "allowlist.remove")
++			{
++				size_t before = dest->GetECIESx25519Sessions ().size ();
++				size_t revoked = dest->RemoveAllowedStaticKeys (a.keys);
++				size_t after = dest->GetECIESx25519Sessions ().size ();
++				auto r = Ok ();
++				r.Set ("allowed", Value::Uint (dest->GetNumAllowedStaticKeys ()))
++				 .Set ("revoked", Value::Uint (revoked))
++				 .Set ("ecies_sessions", Pair (before, after));
++				return r;
++			}
++			if (op == "status")
++			{
++				typedef i2p::garlic::GarlicDestination::InboundDrop D;
++				auto drops = Value::Map ();
++				drops.Set ("not_allowlisted", Value::Uint (dest->GetNumInboundDrops (D::NotAllowlisted)))
++					.Set ("anonymous", Value::Uint (dest->GetNumInboundDrops (D::Anonymous)))
++					.Set ("elgamal", Value::Uint (dest->GetNumInboundDrops (D::ElGamal)))
++					.Set ("auth_failed", Value::Uint (dest->GetNumInboundDrops (D::AuthFailed)));
++				auto allow = Value::Map ();
++				allow.Set ("enabled", Value::Bool (dest->IsInboundAllowlistEnabled ()))
++					.Set ("keys", Value::Uint (dest->GetNumAllowedStaticKeys ()));
++				auto r = Ok ();
++				r.Set ("ready", Value::Bool (dest->IsReady ()))
++				 .Set ("ecies_sessions", Value::Uint (dest->GetECIESx25519Sessions ().size ()))
++				 .Set ("allowlist", allow)
++				 .Set ("drops", drops);
++				return r;
++			}
++			return Error ("unknown_op");
++		}
++	}
++
++	InimControlSession::InimControlSession (InimControlServer& owner, std::shared_ptr<LocalStreamSocket> socket):
++		m_Owner (owner), m_Socket (socket), m_Poster (owner.m_Poster)
++	{
++	}
++
++	InimControlSession::~InimControlSession ()
++	{
++		std::fill (m_Body.begin (), m_Body.end (), 0);
++	}
++
++	void InimControlSession::Start ()
++	{
++		ReadHeader ();
++	}
++
++	void InimControlSession::Close ()
++	{
++		if (m_Closing && !m_Socket) return;
++		m_Closing = true;
++		for (auto& it: m_Pending)
++			it.second->cancel ();
++		m_Pending.clear ();
++		if (m_Socket)
++		{
++			boost::system::error_code ec;
++			m_Socket->close (ec);
++			m_Socket = nullptr;
++		}
++		m_WriteQueue.clear ();
++		m_Owner.m_Sessions.erase (shared_from_this ());
++	}
++
++	void InimControlSession::Shutdown ()
++	{
++		m_Closing = true;
++		m_Pending.clear ();
++		m_WriteQueue.clear ();
++		if (m_Socket)
++		{
++			boost::system::error_code ec;
++			m_Socket->close (ec);
++			m_Socket = nullptr;
++		}
++	}
++
++	void InimControlSession::ReadHeader ()
++	{
++		if (!m_Socket || m_Closing) return;
++		boost::asio::async_read (*m_Socket, boost::asio::buffer (m_Header, 4), boost::asio::transfer_all (),
++			std::bind (&InimControlSession::HandleHeader, shared_from_this (),
++				std::placeholders::_1, std::placeholders::_2));
++	}
++
++	void InimControlSession::HandleHeader (const boost::system::error_code& ecode, std::size_t)
++	{
++		if (ecode)
++		{
++			if (ecode != boost::asio::error::operation_aborted) Close ();
++			return;
++		}
++		uint32_t len = ((uint32_t)m_Header[0] << 24) | ((uint32_t)m_Header[1] << 16) |
++			((uint32_t)m_Header[2] << 8) | m_Header[3];
++		if (!len || len > INIM_CONTROL_MAX_FRAME)
++		{
++			SendError ("bad_frame", "frame length out of range", true);
++			return;
++		}
++		m_Body.assign (len, 0);
++		boost::asio::async_read (*m_Socket, boost::asio::buffer (m_Body), boost::asio::transfer_all (),
++			std::bind (&InimControlSession::HandleBody, shared_from_this (),
++				std::placeholders::_1, std::placeholders::_2));
++	}
++
++	void InimControlSession::HandleBody (const boost::system::error_code& ecode, std::size_t)
++	{
++		if (ecode)
++		{
++			if (ecode != boost::asio::error::operation_aborted) Close ();
++			return;
++		}
++		Value msg; std::string err;
++		bool ok = i2p::inim::cbor::Decode (m_Body.data (), m_Body.size (), msg, err);
++		std::fill (m_Body.begin (), m_Body.end (), 0); // frames may carry key material
++		if (!ok)
++		{
++			LogPrint (eLogWarning, "InimControl: bad frame: ", err);
++			SendError ("bad_frame", err, true);
++			return;
++		}
++		HandleMessage (msg);
++		msg.Wipe ();
++		if (!m_Closing) ReadHeader ();
++	}
++
++	void InimControlSession::HandleMessage (Value& msg)
++	{
++		const Value * t = msg.IsMap () ? msg.Get ("t") : nullptr;
++		if (!t || !t->IsText ())
++		{
++			SendError ("bad_frame", "message is not a map with a text t", true);
++			return;
++		}
++		if (!m_HelloDone)
++		{
++			if (t->GetText () != "hello")
++			{
++				SendError ("hello_required", "first message must be hello", true);
++				return;
++			}
++			const Value * v = msg.Get ("v");
++			if (!v || !v->IsUint () || v->GetUint () != INIM_CONTROL_PROTOCOL_VERSION)
++			{
++				SendError ("version", "supported version: 1", true);
++				return;
++			}
++			if (msg.GetMap ().size () != 2)
++			{
++				SendError ("bad_args", "hello takes t and v only", true);
++				return;
++			}
++			m_HelloDone = true;
++			auto ops = Value::Array ();
++			for (const auto& it: InimControlServer::GetOps ()) ops.Push (Value::Text (it));
++			auto r = Value::Map ();
++			r.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (INIM_CONTROL_PROTOCOL_VERSION))
++			 .Set ("impl", Value::Text ("i2pd-inim")).Set ("ver", Value::Text (VERSION))
++			 .Set ("ops", ops);
++			Send (r);
++			return;
++		}
++		if (t->GetText () != "req")
++		{
++			SendError ("bad_args", "expected t = req", false);
++			return;
++		}
++		HandleRequest (msg);
++	}
++
++	void InimControlSession::HandleRequest (Value& msg)
++	{
++		const Value * idv = msg.Get ("id");
++		if (!idv || !idv->IsUint ())
++		{
++			SendError ("bad_args", "request without a uint id", false);
++			return;
++		}
++		uint64_t id = idv->GetUint ();
++		const Value * opv = msg.Get ("op");
++		if (!opv || !opv->IsText ())
++		{
++			SendResult (id, Error ("bad_args"));
++			return;
++		}
++		const std::string op = opv->GetText ();
++		const OpSpec * spec = nullptr;
++		for (const auto& it: OpSpecs ())
++			if (op == it.name) { spec = &it; break; }
++		if (!spec)
++		{
++			LogPrint (eLogWarning, "InimControl: unknown op");
++			SendResult (id, Error ("unknown_op"));
++			return;
++		}
++		// exact key set: t, id, op, dest + required (+ optional)
++		bool argsOk = true;
++		for (const auto& it: msg.GetMap ())
++		{
++			const auto& k = it.first;
++			if (k == "t" || k == "id" || k == "op" || k == "dest") continue;
++			if (std::find (spec->required.begin (), spec->required.end (), k) == spec->required.end () &&
++				std::find (spec->optional.begin (), spec->optional.end (), k) == spec->optional.end ())
++				argsOk = false;
++		}
++		for (const auto& k: spec->required)
++			if (!msg.Get (k)) argsOk = false;
++		auto args = std::make_shared<Args> ();
++		if (argsOk) argsOk = GetBstr32 (msg.Get ("dest"), args->dest, false);
++		if (argsOk)
++		{
++			if (op == "keyring.set")
++			{
++				argsOk = GetBstr32 (msg.Get ("blinded"), args->blinded, false) &&
++					GetBstr32 (msg.Get ("key"), args->key, true);
++				if (argsOk && msg.Get ("static"))
++					argsOk = GetKeyList (msg.Get ("static"), args->statics, INIM_CONTROL_MAX_STATIC_KEYS);
++			}
++			else if (op == "keyring.remove")
++				argsOk = GetBstr32 (msg.Get ("blinded"), args->blinded, false);
++			else if (op == "allowlist.set")
++			{
++				const Value * e = msg.Get ("enabled");
++				argsOk = e && e->IsBool ();
++				if (argsOk) args->enabled = e->GetBool ();
++			}
++			else if (op == "allowlist.add" || op == "allowlist.remove")
++				argsOk = GetKeyList (msg.Get ("keys"), args->keys, INIM_CONTROL_MAX_KEYS);
++		}
++		msg.Wipe ();
++		if (!argsOk)
++		{
++			args->Wipe ();
++			LogPrint (eLogWarning, "InimControl: ", op, ": bad arguments");
++			SendResult (id, Error ("bad_args"));
++			return;
++		}
++
++		uint64_t seq = ++m_NextSeq;
++		const std::string destName = args->dest.ToBase32 () + ".b32.i2p";
++		auto timer = std::make_shared<boost::asio::deadline_timer> (m_Owner.GetService ());
++		timer->expires_from_now (boost::posix_time::seconds (INIM_CONTROL_REQUEST_TIMEOUT));
++		m_Pending[seq] = timer;
++		auto self = shared_from_this ();
++		timer->async_wait ([self, seq, id, op, destName](const boost::system::error_code& ec)
++			{
++				if (ec) return;
++				self->Finish (seq, id, op, destName, Error ("stopped"));
++			});
++		auto poster = m_Poster;
++		m_Owner.Resolve (args->dest, [self, poster, seq, id, op, destName, args](std::shared_ptr<LeaseSetDestination> dest)
++			{
++				// any thread
++				if (!dest)
++				{
++					args->Wipe ();
++					poster->Post ([self, seq, id, op, destName]()
++						{ self->Finish (seq, id, op, destName, Error ("unknown_dest")); });
++					return;
++				}
++				boost::asio::post (dest->GetService (), [self, poster, seq, id, op, destName, args, dest]()
++					{
++						auto result = RunOp (op, *args, dest); // destination thread
++						args->Wipe ();
++						poster->Post ([self, seq, id, op, destName, result]()
++							{ self->Finish (seq, id, op, destName, result); });
++					});
++			});
++	}
++
++	void InimControlSession::Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, Value result)
++	{
++		auto it = m_Pending.find (seq);
++		if (it == m_Pending.end ()) return; // timed out or closed already
++		it->second->cancel ();
++		m_Pending.erase (it);
++		const Value * ok = result.Get ("ok");
++		const Value * err = result.Get ("err");
++		if (ok && ok->GetBool ())
++			LogPrint (eLogInfo, "InimControl: ", op, " for ", dest, " -> ok");
++		else
++			LogPrint (eLogWarning, "InimControl: ", op, " for ", dest, " -> ", err ? err->GetText () : "error");
++		SendResult (id, std::move (result));
++	}
++
++	void InimControlSession::SendResult (uint64_t id, Value result)
++	{
++		result.Set ("t", Value::Text ("res")).Set ("id", Value::Uint (id));
++		Send (result);
++	}
++
++	void InimControlSession::SendError (const std::string& err, const std::string& msg, bool closeAfter)
++	{
++		auto r = Value::Map ();
++		r.Set ("t", Value::Text ("error")).Set ("err", Value::Text (err)).Set ("msg", Value::Text (msg));
++		if (closeAfter) m_Closing = true; // no further reads
++		Send (r, closeAfter);
++	}
++
++	void InimControlSession::Send (const Value& msg, bool closeAfter)
++	{
++		if (!m_Socket) return;
++		std::vector<uint8_t> body;
++		if (!i2p::inim::cbor::Encode (msg, body) || body.size () > INIM_CONTROL_MAX_FRAME)
++		{
++			LogPrint (eLogError, "InimControl: response does not fit the profile");
++			return;
++		}
++		auto frame = std::make_shared<std::vector<uint8_t> > (4 + body.size ());
++		uint32_t len = body.size ();
++		(*frame)[0] = len >> 24; (*frame)[1] = len >> 16; (*frame)[2] = len >> 8; (*frame)[3] = len;
++		std::copy (body.begin (), body.end (), frame->begin () + 4);
++		m_WriteQueue.push_back (std::make_pair (frame, closeAfter));
++		WriteNext ();
++	}
++
++	void InimControlSession::WriteNext ()
++	{
++		if (m_Writing || m_WriteQueue.empty () || !m_Socket) return;
++		m_Writing = true;
++		auto frame = m_WriteQueue.front ().first;
++		bool closeAfter = m_WriteQueue.front ().second;
++		auto self = shared_from_this ();
++		boost::asio::async_write (*m_Socket, boost::asio::buffer (*frame), boost::asio::transfer_all (),
++			[self, frame, closeAfter](const boost::system::error_code& ecode, std::size_t)
++			{
++				self->m_Writing = false;
++				if (!self->m_WriteQueue.empty ()) self->m_WriteQueue.pop_front ();
++				if (ecode || closeAfter)
++				{
++					if (ecode != boost::asio::error::operation_aborted) self->Close ();
++					return;
++				}
++				self->WriteNext ();
++			});
++	}
++
++	InimControlServer::InimControlServer (const std::string& unixPath, DestinationResolver resolver):
++		RunnableServiceWithWork ("InimCtl"), m_UnixPath (unixPath), m_Resolver (resolver),
++		m_Acceptor (GetIOService ()), m_AllowedUid (geteuid ()),
++		m_Poster (std::make_shared<InimControlPoster> ())
++	{
++		m_Poster->service = &GetIOService ();
++		if (!m_UnixPath.empty ())
++		{
++			ListenUnixSocket (m_Acceptor, m_UnixPath); // throws on a non-socket path or a live socket
++			LogPrint (eLogInfo, "InimControl: listening on unix socket ", m_UnixPath);
++		}
++	}
++
++	InimControlServer::~InimControlServer ()
++	{
++		Stop ();
++	}
++
++	std::vector<std::string> InimControlServer::GetOps ()
++	{
++		std::vector<std::string> ops;
++		for (const auto& it: OpSpecs ()) ops.push_back (it.name);
++		return ops;
++	}
++
++	void InimControlServer::Start ()
++	{
++		if (IsRunning ()) return;
++		StartIOService ();
++		if (!m_UnixPath.empty ())
++			boost::asio::post (GetIOService (), [this]() { Accept (); });
++	}
++
++	void InimControlServer::Stop ()
++	{
++		{
++			std::lock_guard<std::mutex> l (m_Poster->mutex);
++			m_Poster->service = nullptr; // late results from destination threads are dropped
++		}
++		boost::system::error_code ec;
++		m_Acceptor.cancel (ec);
++		m_Acceptor.close (ec);
++		StopIOService ();
++		for (auto& it: m_Sessions) it->Shutdown ();
++		m_Sessions.clear ();
++		if (!m_UnixPath.empty ())
++		{
++			RemoveUnixSocket (m_UnixPath);
++			m_UnixPath.clear ();
++		}
++	}
++
++	void InimControlServer::Accept ()
++	{
++		auto socket = std::make_shared<LocalStreamSocket> (GetIOService ());
++		m_Acceptor.async_accept (*socket, std::bind (&InimControlServer::HandleAccept, this,
++			std::placeholders::_1, socket));
++	}
++
++	void InimControlServer::HandleAccept (const boost::system::error_code& ecode, std::shared_ptr<LocalStreamSocket> socket)
++	{
++		if (!ecode)
++			StartSession (socket);
++		else if (ecode != boost::asio::error::operation_aborted)
++			LogPrint (eLogError, "InimControl: accept error: ", ecode.message ());
++		if (ecode != boost::asio::error::operation_aborted)
++			Accept ();
++	}
++
++	void InimControlServer::AdoptSocket (int fd)
++	{
++		auto socket = AdoptUnixStreamFd (GetIOService (), fd);
++		boost::asio::post (GetIOService (), [this, socket]() { StartSession (socket); });
++	}
++
++	void InimControlServer::StartSession (std::shared_ptr<LocalStreamSocket> socket)
++	{
++		uid_t uid = (uid_t)-1;
++		if (!GetPeerUid (socket->native_handle (), uid) || uid != m_AllowedUid)
++		{
++			LogPrint (eLogError, "InimControl: connection refused, peer uid ", (long)uid);
++			boost::system::error_code ec;
++			socket->close (ec);
++			return;
++		}
++		auto session = std::make_shared<InimControlSession> (*this, socket);
++		m_Sessions.insert (session);
++		session->Start ();
++	}
++}
++}
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+new file mode 100644
+index 00000000..405efd49
+--- /dev/null
++++ b/libi2pd_client/InimControl.h
+@@ -0,0 +1,134 @@
++/*
++* INIM fork F-8: the INIM control channel (docs/plans/f8-control-channel.md).
++*
++* Length-prefixed strict CBOR frames over a Unix socket (mode 0600, peer uid
++* checked) or an adopted socketpair end. Operations run in the target
++* destination's own io_context; this server's thread only parses, routes and
++* writes responses.
++*/
++
++#ifndef INIM_CONTROL_H__
++#define INIM_CONTROL_H__
++
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <string>
++#include <vector>
++#include <sys/types.h>
++#include <boost/asio.hpp>
++#include "util.h"
++#include "Identity.h"
++#include "Destination.h"
++#include "InimCbor.h"
++#include "InimLocalSocket.h"
++
++namespace i2p
++{
++namespace client
++{
++	const uint64_t INIM_CONTROL_PROTOCOL_VERSION = 1;
++	const size_t INIM_CONTROL_MAX_FRAME = 65535;
++	const int INIM_CONTROL_REQUEST_TIMEOUT = 10; // seconds; then err "stopped"
++	const size_t INIM_CONTROL_MAX_KEYS = 1024;
++	const size_t INIM_CONTROL_MAX_STATIC_KEYS = 16;
++
++	class InimControlServer;
++
++	// Posts into the control io_context while the server lives; after Stop
++	// posts are dropped (destination threads may finish an operation late).
++	struct InimControlPoster
++	{
++		std::mutex mutex;
++		boost::asio::io_context * service = nullptr;
++		void Post (std::function<void ()> f)
++		{
++			std::lock_guard<std::mutex> l (mutex);
++			if (service) boost::asio::post (*service, std::move (f));
++		}
++	};
++
++	class InimControlSession: public std::enable_shared_from_this<InimControlSession>
++	{
++		public:
++
++			InimControlSession (InimControlServer& owner, std::shared_ptr<LocalStreamSocket> socket);
++			~InimControlSession ();
++			void Start ();
++			void Close ();
++
++		private:
++
++			void ReadHeader ();
++			void HandleHeader (const boost::system::error_code& ecode, std::size_t len);
++			void HandleBody (const boost::system::error_code& ecode, std::size_t len);
++			void HandleMessage (i2p::inim::cbor::Value& msg);
++			void HandleRequest (i2p::inim::cbor::Value& msg);
++			void Send (const i2p::inim::cbor::Value& msg, bool closeAfter = false);
++			void SendError (const std::string& err, const std::string& msg, bool closeAfter);
++			void SendResult (uint64_t id, i2p::inim::cbor::Value result); // map with ok/err set by the caller
++			void Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, i2p::inim::cbor::Value result);
++			void WriteNext ();
++			void Shutdown (); // server Stop, control thread already stopped
++
++		private:
++
++			InimControlServer& m_Owner;
++			std::shared_ptr<LocalStreamSocket> m_Socket;
++			uint8_t m_Header[4];
++			std::vector<uint8_t> m_Body;
++			bool m_HelloDone = false, m_Closing = false, m_Writing = false;
++			std::deque<std::pair<std::shared_ptr<std::vector<uint8_t> >, bool> > m_WriteQueue; // frame, close after
++			std::shared_ptr<InimControlPoster> m_Poster;
++			uint64_t m_NextSeq = 0;
++			std::map<uint64_t, std::shared_ptr<boost::asio::deadline_timer> > m_Pending; // request seq -> timeout; control thread
++
++		friend class InimControlServer;
++	};
++
++	class InimControlServer: private i2p::util::RunnableServiceWithWork // work guard: adopt-only mode has no pending accept
++	{
++		public:
++
++			// resolver: find the local destination with this ident hash and call
++			// the handler with it (or nullptr), from any thread
++			typedef std::function<void (std::shared_ptr<LeaseSetDestination>)> DestinationHandler;
++			typedef std::function<void (const i2p::data::IdentHash&, DestinationHandler)> DestinationResolver;
++
++			InimControlServer (const std::string& unixPath, DestinationResolver resolver); // empty path: AdoptSocket only
++			~InimControlServer ();
++
++			void Start ();
++			void Stop ();
++			void AdoptSocket (int fd); // connected AF_UNIX stream fd; takes ownership
++			void SetAllowedUid (uid_t uid) { m_AllowedUid = uid; }; // tests
++
++			auto& GetService () { return GetIOService (); };
++			static std::vector<std::string> GetOps ();
++
++		private:
++
++			void Accept ();
++			void HandleAccept (const boost::system::error_code& ecode, std::shared_ptr<LocalStreamSocket> socket);
++			void StartSession (std::shared_ptr<LocalStreamSocket> socket);
++			void Resolve (const i2p::data::IdentHash& ident, DestinationHandler handler) { m_Resolver (ident, handler); };
++
++		private:
++
++			std::string m_UnixPath;
++			DestinationResolver m_Resolver;
++			LocalStreamAcceptor m_Acceptor;
++			uid_t m_AllowedUid;
++			std::set<std::shared_ptr<InimControlSession> > m_Sessions; // control thread only
++			std::shared_ptr<InimControlPoster> m_Poster;
++
++		friend class InimControlSession;
++	};
++}
++}
++
++#endif
+diff --git a/libi2pd_client/InimLocalSocket.cpp b/libi2pd_client/InimLocalSocket.cpp
+new file mode 100644
+index 00000000..600280d3
+--- /dev/null
++++ b/libi2pd_client/InimLocalSocket.cpp
+@@ -0,0 +1,109 @@
++/*
++* INIM fork F-8: local (Unix domain) sockets, see InimLocalSocket.h.
++*/
++
++#include "InimLocalSocket.h"
++#include <cerrno>
++#include <cstring>
++#include <stdexcept>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++namespace i2p
++{
++namespace client
++{
++#if !defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
++	void ListenUnixSocket (LocalStreamAcceptor&, const std::string&)
++	{
++		throw std::runtime_error ("local sockets are not supported on this platform");
++	}
++	void RemoveUnixSocket (const std::string&) {}
++	bool GetPeerUid (int, uid_t&) { return false; }
++	std::shared_ptr<LocalStreamSocket> AdoptUnixStreamFd (boost::asio::io_context&, int)
++	{
++		throw std::runtime_error ("local sockets are not supported on this platform");
++	}
++#else
++	static bool SomeoneListens (const std::string& path)
++	{
++		int fd = socket (AF_UNIX, SOCK_STREAM, 0);
++		if (fd < 0) return true; // cannot tell: be safe, do not delete
++		sockaddr_un addr;
++		memset (&addr, 0, sizeof (addr));
++		addr.sun_family = AF_UNIX;
++		strncpy (addr.sun_path, path.c_str (), sizeof (addr.sun_path) - 1);
++		bool live = connect (fd, (sockaddr *)&addr, sizeof (addr)) == 0;
++		close (fd);
++		return live;
++	}
++
++	void ListenUnixSocket (LocalStreamAcceptor& acceptor, const std::string& path)
++	{
++		if (path.empty () || path.size () >= sizeof (sockaddr_un::sun_path))
++			throw std::runtime_error ("unix socket path is empty or too long");
++		struct stat st;
++		if (lstat (path.c_str (), &st) == 0)
++		{
++			if (!S_ISSOCK (st.st_mode))
++				throw std::runtime_error ("path exists and is not a socket: " + path);
++			if (SomeoneListens (path))
++				throw std::runtime_error ("another process listens on " + path);
++			if (unlink (path.c_str ()) != 0)
++				throw std::runtime_error ("cannot remove stale socket " + path + ": " + strerror (errno));
++		}
++		boost::asio::local::stream_protocol::endpoint lep (path);
++		boost::asio::generic::stream_protocol::endpoint ep (lep);
++		acceptor.open (ep.protocol ());
++		mode_t old = umask (0177); // socket file created 0600
++		boost::system::error_code ec;
++		acceptor.bind (ep, ec);
++		umask (old);
++		if (ec) throw std::runtime_error ("cannot bind " + path + ": " + ec.message ());
++		if (chmod (path.c_str (), 0600) != 0)
++		{
++			RemoveUnixSocket (path);
++			throw std::runtime_error ("cannot chmod " + path + ": " + strerror (errno));
++		}
++		acceptor.listen (boost::asio::socket_base::max_listen_connections, ec);
++		if (ec)
++		{
++			RemoveUnixSocket (path);
++			throw std::runtime_error ("cannot listen on " + path + ": " + ec.message ());
++		}
++	}
++
++	void RemoveUnixSocket (const std::string& path)
++	{
++		struct stat st;
++		if (!path.empty () && lstat (path.c_str (), &st) == 0 && S_ISSOCK (st.st_mode))
++			unlink (path.c_str ());
++	}
++
++	bool GetPeerUid (int fd, uid_t& uid)
++	{
++#if defined(SO_PEERCRED)
++		struct ucred cred;
++		socklen_t len = sizeof (cred);
++		if (getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 || len != sizeof (cred))
++			return false;
++		uid = cred.uid;
++		return true;
++#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
++		gid_t gid;
++		return getpeereid (fd, &uid, &gid) == 0;
++#else
++		(void)fd; (void)uid;
++		return false;
++#endif
++	}
++
++	std::shared_ptr<LocalStreamSocket> AdoptUnixStreamFd (boost::asio::io_context& service, int fd)
++	{
++		return std::make_shared<LocalStreamSocket> (service, boost::asio::generic::stream_protocol (AF_UNIX, 0), fd);
++	}
++#endif
++}
++}
+diff --git a/libi2pd_client/InimLocalSocket.h b/libi2pd_client/InimLocalSocket.h
+new file mode 100644
+index 00000000..6fa810f0
+--- /dev/null
++++ b/libi2pd_client/InimLocalSocket.h
+@@ -0,0 +1,39 @@
++/*
++* INIM fork F-8: local (Unix domain) sockets for I2CP and the INIM control
++* channel. See docs/plans/f8-control-channel.md section 1.
++*/
++
++#ifndef INIM_LOCAL_SOCKET_H__
++#define INIM_LOCAL_SOCKET_H__
++
++#include <string>
++#include <sys/types.h>
++#include <boost/asio.hpp>
++
++namespace i2p
++{
++namespace client
++{
++	typedef boost::asio::generic::stream_protocol::socket LocalStreamSocket;
++	typedef boost::asio::basic_socket_acceptor<boost::asio::generic::stream_protocol> LocalStreamAcceptor;
++
++	// Open, bind and listen 'acceptor' on a Unix socket at 'path' with file
++	// mode 0600. An existing path is removed only if it is a socket nobody
++	// answers on; a non-socket path or a live socket throws std::runtime_error
++	// (nothing is deleted then).
++	void ListenUnixSocket (LocalStreamAcceptor& acceptor, const std::string& path);
++
++	// Remove the socket file created by ListenUnixSocket (only if it is a socket).
++	void RemoveUnixSocket (const std::string& path);
++
++	// uid of the peer of a connected Unix stream socket (SO_PEERCRED or
++	// getpeereid); false if it cannot be determined (then the caller refuses).
++	bool GetPeerUid (int fd, uid_t& uid);
++
++	// Wrap a connected AF_UNIX stream fd (e.g. one end of socketpair) for asio.
++	// Takes ownership of fd.
++	std::shared_ptr<LocalStreamSocket> AdoptUnixStreamFd (boost::asio::io_context& service, int fd);
++}
++}
++
++#endif
+diff --git a/tests/.gitignore b/tests/.gitignore
+index a47a3355..40128e0c 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -14,3 +14,6 @@
+ /test-keyring-preload
+ /test-allowlist
+ /test-i2cp-els
++/test-cbor
++/test-control
++/test-i2cp-unix
+diff --git a/tests/Makefile b/tests/Makefile
+index 65b64aed..9645a2bb 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -10,7 +10,7 @@ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+-	test-i2cp-els
++	test-i2cp-els test-cbor test-control test-i2cp-unix
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -75,6 +75,16 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+ test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-8: CBOR profile, control channel, I2CP over a Unix socket
++test-cbor: test-cbor.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
++test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
++test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/inim-test-sock.h b/tests/inim-test-sock.h
+new file mode 100644
+index 00000000..df480820
+--- /dev/null
++++ b/tests/inim-test-sock.h
+@@ -0,0 +1,63 @@
++// INIM fork F-8: small blocking socket helpers shared by test-control and test-i2cp-unix.
++#ifndef INIM_TEST_SOCK_H__
++#define INIM_TEST_SOCK_H__
++
++#include <cerrno>
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <vector>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++namespace inimtest
++{
++	inline bool WriteAll (int fd, const uint8_t * buf, size_t len)
++	{
++		while (len)
++		{
++			ssize_t n = send (fd, buf, len, MSG_NOSIGNAL);
++			if (n <= 0) return false;
++			buf += n; len -= n;
++		}
++		return true;
++	}
++
++	// 1: got len bytes; 0: EOF or error; -1: timeout
++	inline int ReadAll (int fd, uint8_t * buf, size_t len, int timeoutMs)
++	{
++		while (len)
++		{
++			pollfd p = { fd, POLLIN, 0 };
++			int r = poll (&p, 1, timeoutMs);
++			if (r == 0) return -1;
++			if (r < 0) return 0;
++			ssize_t n = recv (fd, buf, len, 0);
++			if (n <= 0) return 0;
++			buf += n; len -= n;
++		}
++		return 1;
++	}
++
++	// true if the peer closed the connection (EOF) within timeoutMs, with no data before it
++	inline bool ClosedWithoutData (int fd, int timeoutMs)
++	{
++		uint8_t b;
++		return ReadAll (fd, &b, 1, timeoutMs) == 0;
++	}
++
++	inline int ConnectUnix (const std::string& path)
++	{
++		int fd = socket (AF_UNIX, SOCK_STREAM, 0);
++		sockaddr_un addr;
++		memset (&addr, 0, sizeof (addr));
++		addr.sun_family = AF_UNIX;
++		strncpy (addr.sun_path, path.c_str (), sizeof (addr.sun_path) - 1);
++		if (connect (fd, (sockaddr *)&addr, sizeof (addr)) != 0) { close (fd); return -1; }
++		return fd;
++	}
++}
++
++#endif
+diff --git a/tests/test-cbor.cpp b/tests/test-cbor.cpp
+new file mode 100644
+index 00000000..35d5c7f3
+--- /dev/null
++++ b/tests/test-cbor.cpp
+@@ -0,0 +1,156 @@
++// INIM fork F-8: strict deterministic CBOR (docs/plans/f8-test-matrix.md K1-K9)
++#include <cassert>
++#include <cstdint>
++#include <iostream>
++#include <string>
++#include <vector>
++#include "InimCbor.h"
++
++using namespace i2p::inim::cbor;
++
++static std::vector<uint8_t> H (const std::string& hex)
++{
++	std::vector<uint8_t> r;
++	for (size_t i = 0; i + 1 < hex.size (); i += 2)
++		r.push_back ((uint8_t)std::stoul (hex.substr (i, 2), nullptr, 16));
++	return r;
++}
++
++static std::vector<uint8_t> E (const Value& v)
++{
++	std::vector<uint8_t> out;
++	assert (Encode (v, out));
++	return out;
++}
++
++static bool Rejects (const std::string& hex, const std::string& why = "")
++{
++	auto b = H (hex);
++	Value v; std::string err;
++	bool ok = Decode (b.data (), b.size (), v, err);
++	if (!ok && !why.empty () && err.find (why) == std::string::npos)
++	{
++		std::cout << "  expected reason '" << why << "' for " << hex << ", got '" << err << "'" << std::endl;
++		return false;
++	}
++	return !ok;
++}
++
++static void RoundTrip (const Value& v, const std::string& hex)
++{
++	auto enc = E (v);
++	if (enc != H (hex))
++	{
++		std::cout << "  encoding mismatch for expected " << hex << std::endl;
++		assert (false);
++	}
++	Value back; std::string err;
++	assert (Decode (enc.data (), enc.size (), back, err));
++	assert (Equal (back, v));
++	assert (E (back) == enc);
++}
++
++int main ()
++{
++	// K1 + K3: RFC 8949 Appendix A vectors
++	RoundTrip (Value::Uint (0), "00");
++	RoundTrip (Value::Uint (23), "17");
++	RoundTrip (Value::Uint (24), "1818");
++	RoundTrip (Value::Uint (100), "1864");
++	RoundTrip (Value::Uint (1000), "1903e8");
++	RoundTrip (Value::Uint (1000000), "1a000f4240");
++	RoundTrip (Value::Uint (4294967296ULL), "1b0000000100000000");
++	RoundTrip (Value::Uint (18446744073709551615ULL), "1bffffffffffffffff");
++	RoundTrip (Value::Nint (0), "20");     // -1
++	RoundTrip (Value::Nint (99), "3863");  // -100
++	RoundTrip (Value::Bytes (nullptr, 0), "40");
++	{ uint8_t b[4] = {1, 2, 3, 4}; RoundTrip (Value::Bytes (b, 4), "4401020304"); }
++	RoundTrip (Value::Text (""), "60");
++	RoundTrip (Value::Text ("a"), "6161");
++	RoundTrip (Value::Text ("IETF"), "6449455446");
++	RoundTrip (Value::Array (), "80");
++	RoundTrip (Value::Array ().Push (Value::Uint (1)).Push (Value::Uint (2)).Push (Value::Uint (3)), "83010203");
++	RoundTrip (Value::Map (), "a0");
++	RoundTrip (Value::Bool (false), "f4");
++	RoundTrip (Value::Bool (true), "f5");
++	RoundTrip (Value::Null (), "f6");
++	std::cout << "K1/K3 RFC 8949 vectors encode, decode and re-encode identically" << std::endl;
++
++	// K2: canonical key order regardless of insertion order
++	{
++		auto m = Value::Map ();
++		m.Set ("b", Value::Uint (1)).Set ("a", Value::Uint (2)).Set ("aa", Value::Uint (3));
++		RoundTrip (m, "a3616102616201626161" "03");
++		std::cout << "K2 map keys canonical: a, b, aa" << std::endl;
++	}
++
++	// K4 non-shortest
++	assert (Rejects ("1817", "non-shortest"));
++	assert (Rejects ("190017", "non-shortest"));
++	assert (Rejects ("1a0000ffff", "non-shortest"));
++	assert (Rejects ("1b00000000ffffffff", "non-shortest"));
++	assert (Rejects ("5801" "61", "non-shortest"));   // bstr length 1 in 2 bytes
++	assert (Rejects ("980100", "non-shortest"));      // array count 1 in 2 bytes
++	std::cout << "K4 non-shortest arguments refused" << std::endl;
++
++	// K5 indefinite length
++	assert (Rejects ("5f4101ff", "indefinite"));
++	assert (Rejects ("7f6161ff", "indefinite"));
++	assert (Rejects ("9f01ff", "indefinite"));
++	assert (Rejects ("bf616101ff", "indefinite"));
++	std::cout << "K5 indefinite lengths refused" << std::endl;
++
++	// K6 map keys
++	assert (Rejects ("a2616201616101", "out of order"));    // {"b":1,"a":1}
++	assert (Rejects ("a2626161016162" "01", "out of order")); // {"aa":1,"b":1}: longer key first
++	assert (Rejects ("a2616101616101", "duplicate"));       // {"a":1,"a":1}
++	assert (Rejects ("a10101", "not a text"));                // {1:1}
++	std::cout << "K6 unsorted, duplicate and non-text keys refused" << std::endl;
++
++	// K7 tags, floats, undefined, simple values
++	assert (Rejects ("c11a514b67b0", "tag"));
++	assert (Rejects ("f93c00", "float"));
++	assert (Rejects ("fa47c35000", "float"));
++	assert (Rejects ("fb3ff199999999999a", "float"));
++	assert (Rejects ("f7", "undefined"));
++	assert (Rejects ("f0", "simple"));
++	assert (Rejects ("f818", "simple"));
++	std::cout << "K7 tags, floats, undefined and simple values refused" << std::endl;
++
++	// K8 invalid UTF-8
++	assert (Rejects ("62c0af", "UTF-8"));        // overlong '/'
++	assert (Rejects ("63eda080", "UTF-8"));      // surrogate U+D800
++	assert (Rejects ("64f4908080", "UTF-8"));    // U+110000
++	assert (Rejects ("61c3", "UTF-8"));          // truncated sequence
++	assert (Rejects ("61ff", "UTF-8"));
++	{
++		Value v; std::string err; auto b = H ("63e282ac"); // U+20AC is valid
++		assert (Decode (b.data (), b.size (), v, err) && v.GetText () == "\xe2\x82\xac");
++	}
++	std::cout << "K8 invalid UTF-8 refused (valid 3-byte form accepted)" << std::endl;
++
++	// K9 limits, trailing bytes, truncation
++	{
++		std::string deep9 = "8181818181818181" "80";   // depth 9
++		assert (Rejects (deep9, "deep"));
++		std::string deep8 = "81818181818181" "80";      // depth 8
++		Value v; std::string err; auto b = H (deep8);
++		assert (Decode (b.data (), b.size (), v, err));
++		std::vector<uint8_t> big = {0x99, 0x04, 0x01}; // array of 1025
++		for (int i = 0; i < 1025; i++) big.push_back (0x00);
++		assert (!Decode (big.data (), big.size (), v, err) && err.find ("too many") != std::string::npos);
++		auto tooDeep = Value::Array ();
++		Value cur = Value::Array ();
++		for (int i = 0; i < 9; i++) { auto a = Value::Array (); a.Push (cur); cur = a; }
++		std::vector<uint8_t> out;
++		assert (!Encode (cur, out)); // encoder refuses beyond the profile too
++	}
++	assert (Rejects ("0000", "trailing"));
++	assert (Rejects ("1a0000", "truncated"));
++	assert (Rejects ("6461", "truncated"));
++	assert (Rejects ("", "empty"));
++	std::cout << "K9 depth, entry count, trailing and truncated input refused" << std::endl;
++
++	std::cout << "test-cbor: all checks passed" << std::endl;
++	return 0;
++}
+diff --git a/tests/test-control.cpp b/tests/test-control.cpp
+new file mode 100644
+index 00000000..858cf436
+--- /dev/null
++++ b/tests/test-control.cpp
+@@ -0,0 +1,347 @@
++// INIM fork F-8: control channel unit test (docs/plans/f8-test-matrix.md C1-C9).
++// In process, over socketpair, on a real ClientDestination whose io_context
++// runs in its own thread.
++#include <cassert>
++#include <chrono>
++#include <fstream>
++#include <iostream>
++#include <memory>
++#include <set>
++#include <sstream>
++#include <thread>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include "Destination.h"
++#include "Identity.h"
++#include "Log.h"
++#include "InimCbor.h"
++#include "InimControl.h"
++#include "inim-test-sock.h"
++
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++
++static std::vector<uint8_t> Rand32 ()
++{
++	std::vector<uint8_t> b (32);
++	RAND_bytes (b.data (), 32);
++	return b;
++}
++
++static std::string Hex (const std::vector<uint8_t>& b)
++{
++	static const char * d = "0123456789abcdef";
++	std::string s;
++	for (auto c: b) { s += d[c >> 4]; s += d[c & 15]; }
++	return s;
++}
++
++static void SendRaw (int fd, const std::vector<uint8_t>& body, uint32_t lenOverride = 0xFFFFFFFF)
++{
++	uint32_t len = lenOverride == 0xFFFFFFFF ? body.size () : lenOverride;
++	uint8_t h[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
++	assert (WriteAll (fd, h, 4));
++	if (!body.empty ()) assert (WriteAll (fd, body.data (), body.size ()));
++}
++
++static void SendMsg (int fd, const Value& v)
++{
++	std::vector<uint8_t> body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	SendRaw (fd, body);
++}
++
++static bool Recv (int fd, Value& out, int timeoutMs = 5000)
++{
++	uint8_t h[4];
++	if (ReadAll (fd, h, 4, timeoutMs) != 1) return false;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	assert (len > 0 && len <= 65535);
++	std::vector<uint8_t> body (len);
++	if (ReadAll (fd, body.data (), len, timeoutMs) != 1) return false;
++	std::string err;
++	assert (i2p::inim::cbor::Decode (body.data (), body.size (), out, err)); // the router's output is canonical too
++	return true;
++}
++
++static std::string Text (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return (v && v->IsText ()) ? v->GetText () : std::string ("<none>");
++}
++
++static uint64_t Uint (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	assert (v && v->IsUint ());
++	return v->GetUint ();
++}
++
++static bool IsOk (const Value& m)
++{
++	auto v = m.Get ("ok");
++	return v && v->IsBool () && v->GetBool ();
++}
++
++static Value Hello (uint64_t v = 1)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (v));
++	return m;
++}
++
++static Value Req (uint64_t id, const std::string& op, const std::vector<uint8_t>& dest)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (id)).Set ("op", Value::Text (op))
++	 .Set ("dest", Value::Bytes (dest));
++	return m;
++}
++
++static Value Call (int fd, const Value& req)
++{
++	SendMsg (fd, req);
++	Value r;
++	assert (Recv (fd, r));
++	assert (Text (r, "t") == "res");
++	assert (Uint (r, "id") == req.Get ("id")->GetUint ());
++	return r;
++}
++
++struct Conn
++{
++	int fd = -1;
++	Conn (i2p::client::InimControlServer& srv, bool hello = true)
++	{
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		fd = sv[1];
++		if (hello)
++		{
++			SendMsg (fd, Hello ());
++			Value r; assert (Recv (fd, r));
++			assert (Text (r, "t") == "hello");
++		}
++	}
++	~Conn () { if (fd >= 0) close (fd); }
++};
++
++int main ()
++{
++	char logTemplate[] = "/tmp/test-control-log-XXXXXX";
++	int logFd = mkstemp (logTemplate); assert (logFd >= 0); close (logFd);
++	std::string logPath = logTemplate;
++	i2p::log::Logger ().SendTo (logPath);
++	i2p::log::Logger ().SetLogLevel ("debug");
++	i2p::log::Logger ().Start ();
++
++	// destination with its own io_context thread
++	boost::asio::io_context destService;
++	auto work = boost::asio::make_work_guard (destService);
++	std::thread destThread ([&destService]() { destService.run (); });
++	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	auto dest = std::make_shared<i2p::client::ClientDestination> (destService, keys, false, nullptr);
++	auto ident = dest->GetIdentHash ();
++	std::vector<uint8_t> destId (ident.data (), ident.data () + 32);
++
++	i2p::client::InimControlServer srv ("", [dest, ident](const i2p::data::IdentHash& h,
++		i2p::client::InimControlServer::DestinationHandler handler)
++		{
++			handler (h == ident ? std::static_pointer_cast<i2p::client::LeaseSetDestination> (dest) : nullptr);
++		});
++	srv.Start ();
++
++	// C1
++	{
++		Conn c (srv, false);
++		SendMsg (c.fd, Hello ());
++		Value r; assert (Recv (c.fd, r));
++		assert (Text (r, "t") == "hello" && Uint (r, "v") == 1 && Text (r, "impl") == "i2pd-inim");
++		assert (Text (r, "ver") != "<none>");
++		auto ops = r.Get ("ops");
++		assert (ops && ops->IsArray () && ops->GetArray ().size () == 6);
++		std::set<std::string> got;
++		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
++		assert (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
++			"allowlist.add", "allowlist.remove", "status" }));
++		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, six operations" << std::endl;
++	}
++	// C2
++	{
++		Conn c (srv, false);
++		SendMsg (c.fd, Req (1, "status", destId));
++		Value r; assert (Recv (c.fd, r));
++		assert (Text (r, "t") == "error" && Text (r, "err") == "hello_required");
++		assert (ClosedWithoutData (c.fd, 3000));
++		Conn c2 (srv, false);
++		SendMsg (c2.fd, Hello (2));
++		bool got = Recv (c2.fd, r);
++		if (!got || Text (r, "err") != "version") std::cout << "  got=" << got << " t=" << Text (r, "t") << " err=" << Text (r, "err") << " msg=" << Text (r, "msg") << std::endl;
++		assert (got && Text (r, "t") == "error" && Text (r, "err") == "version");
++		assert (ClosedWithoutData (c2.fd, 3000));
++		std::cout << "C2 no hello -> hello_required, v=2 -> version; both closed" << std::endl;
++	}
++	// C3
++	{
++		Value r;
++		{
++			Conn c (srv);
++			SendRaw (c.fd, {}, 0);
++			assert (Recv (c.fd, r) && Text (r, "err") == "bad_frame");
++			assert (ClosedWithoutData (c.fd, 3000));
++		}
++		{
++			Conn c (srv);
++			SendRaw (c.fd, {}, 65536);
++			assert (Recv (c.fd, r) && Text (r, "err") == "bad_frame");
++			assert (ClosedWithoutData (c.fd, 3000));
++		}
++		{
++			Conn c (srv);
++			// {"id":1,"t":"req"}: keys out of canonical order (shorter "t" must come first)
++			SendRaw (c.fd, { 0xa2, 0x62, 'i', 'd', 0x01, 0x61, 't', 0x63, 'r', 'e', 'q' });
++			assert (Recv (c.fd, r) && Text (r, "err") == "bad_frame");
++			assert (ClosedWithoutData (c.fd, 3000));
++		}
++		{
++			Conn c (srv);
++			SendRaw (c.fd, { 0xa1, 0x61, 't', 0x78, 0x03, 'r', 'e', 'q' }); // non-shortest text length
++			assert (Recv (c.fd, r) && Text (r, "err") == "bad_frame");
++			assert (ClosedWithoutData (c.fd, 3000));
++		}
++		std::cout << "C3 length 0, length 65536, unsorted keys, non-shortest -> bad_frame, closed" << std::endl;
++	}
++	// C4
++	Conn main (srv);
++	{
++		Value r = Call (main.fd, Req (10, "nosuch.op", destId));
++		assert (!IsOk (r) && Text (r, "err") == "unknown_op");
++		r = Call (main.fd, Req (11, "status", Rand32 ()));
++		assert (!IsOk (r) && Text (r, "err") == "unknown_dest");
++		auto missing = Req (12, "keyring.set", destId);
++		missing.Set ("blinded", Value::Bytes (Rand32 ()));
++		r = Call (main.fd, missing);
++		assert (!IsOk (r) && Text (r, "err") == "bad_args");
++		auto extra = Req (13, "status", destId);
++		extra.Set ("foo", Value::Uint (1));
++		r = Call (main.fd, extra);
++		assert (!IsOk (r) && Text (r, "err") == "bad_args");
++		auto shortDest = destId; shortDest.pop_back ();
++		r = Call (main.fd, Req (14, "status", shortDest));
++		assert (!IsOk (r) && Text (r, "err") == "bad_args");
++		auto shortKey = Req (15, "keyring.set", destId);
++		auto k31 = Rand32 (); k31.pop_back ();
++		shortKey.Set ("blinded", Value::Bytes (Rand32 ())).Set ("key", Value::Bytes (k31));
++		r = Call (main.fd, shortKey);
++		assert (!IsOk (r) && Text (r, "err") == "bad_args");
++		r = Call (main.fd, Req (16, "status", destId));
++		assert (IsOk (r));
++		std::cout << "C4 unknown_op, unknown_dest, missing/extra/short args -> bad_args; connection stays open" << std::endl;
++	}
++	// C5
++	auto blinded = Rand32 (), clientKey = Rand32 (), peerStatic = Rand32 ();
++	{
++		auto set = Req (20, "keyring.set", destId);
++		set.Set ("blinded", Value::Bytes (blinded)).Set ("key", Value::Bytes (clientKey))
++		   .Set ("static", Value::Array ().Push (Value::Bytes (peerStatic)));
++		Value r = Call (main.fd, set);
++		assert (IsOk (r));
++		i2p::data::IdentHash b (blinded.data ());
++		i2p::data::Tag<32> k;
++		assert (dest->GetKeyRingKey (b, k) && !memcmp (k.data (), clientKey.data (), 32));
++		auto rem = Req (21, "keyring.remove", destId);
++		rem.Set ("blinded", Value::Bytes (blinded));
++		r = Call (main.fd, rem);
++		assert (IsOk (r));
++		auto s = r.Get ("ecies_sessions");
++		assert (s && s->IsArray () && s->GetArray ().size () == 2 && s->GetArray ()[0].IsUint () && s->GetArray ()[1].IsUint ());
++		assert (r.Get ("removed") && r.Get ("removed")->GetBool ());
++		assert (!dest->GetKeyRingKey (b, k));
++		auto zero = Req (22, "keyring.set", destId);
++		zero.Set ("blinded", Value::Bytes (blinded)).Set ("key", Value::Bytes (std::vector<uint8_t> (32, 0)));
++		r = Call (main.fd, zero);
++		assert (!IsOk (r) && Text (r, "err") == "bad_args");
++		assert (!dest->GetKeyRingKey (b, k));
++		std::cout << "C5 keyring.set -> key in the destination; keyring.remove -> gone, ecies_sessions [n,m]; zero key -> bad_args" << std::endl;
++	}
++	// C6
++	auto allowA = Rand32 (), allowB = Rand32 ();
++	{
++		auto en = Req (30, "allowlist.set", destId);
++		en.Set ("enabled", Value::Bool (true));
++		Value r = Call (main.fd, en);
++		assert (IsOk (r) && r.Get ("enabled")->GetBool () && dest->IsInboundAllowlistEnabled ());
++		auto add = Req (31, "allowlist.add", destId);
++		add.Set ("keys", Value::Array ().Push (Value::Bytes (allowA)).Push (Value::Bytes (allowB)));
++		r = Call (main.fd, add);
++		assert (IsOk (r) && Uint (r, "allowed") == 2);
++		auto rem = Req (32, "allowlist.remove", destId);
++		rem.Set ("keys", Value::Array ().Push (Value::Bytes (allowB)));
++		r = Call (main.fd, rem);
++		assert (IsOk (r) && Uint (r, "allowed") == 1 && r.Get ("revoked") && r.Get ("revoked")->IsUint ());
++		assert (dest->IsAllowedStaticKey (allowA.data ()) && !dest->IsAllowedStaticKey (allowB.data ()));
++		r = Call (main.fd, Req (33, "status", destId));
++		assert (IsOk (r) && r.Get ("ready") && r.Get ("ready")->IsBool ());
++		auto al = r.Get ("allowlist");
++		assert (al && al->Get ("enabled")->GetBool () && al->Get ("keys")->GetUint () == 1);
++		auto drops = r.Get ("drops");
++		assert (drops && drops->GetMap ().size () == 4);
++		for (auto n: { "not_allowlisted", "anonymous", "elgamal", "auth_failed" })
++			assert (drops->Get (n) && drops->Get (n)->IsUint ());
++		std::cout << "C6 allowlist.set/add/remove -> enabled, allowed=2, allowed=1 + revoked; status: enabled, keys=1, four drop counters" << std::endl;
++	}
++	// C7
++	{
++		srv.SetAllowedUid (geteuid () + 1);
++		Conn c (srv, false);
++		SendMsg (c.fd, Hello ());
++		assert (ClosedWithoutData (c.fd, 3000));
++		srv.SetAllowedUid (geteuid ());
++		std::cout << "C7 peer uid != allowed uid -> closed before any reply" << std::endl;
++	}
++	// C8
++	{
++		SendMsg (main.fd, Req (101, "status", destId));
++		auto en = Req (102, "allowlist.set", destId);
++		en.Set ("enabled", Value::Bool (true));
++		SendMsg (main.fd, en);
++		std::set<uint64_t> ids;
++		for (int i = 0; i < 2; i++)
++		{
++			Value r; assert (Recv (main.fd, r));
++			assert (Text (r, "t") == "res" && IsOk (r));
++			ids.insert (Uint (r, "id"));
++		}
++		assert (ids == std::set<uint64_t> ({ 101, 102 }));
++		std::cout << "C8 two requests in flight -> both answered with their ids" << std::endl;
++	}
++	// C9
++	{
++		std::this_thread::sleep_for (std::chrono::milliseconds (500)); // logger thread drains its queue
++		std::ifstream f (logPath);
++		std::stringstream ss; ss << f.rdbuf ();
++		std::string log = ss.str ();
++		assert (log.find ("InimControl: keyring.set for") != std::string::npos); // the log is really captured
++		assert (log.find ("InimControl: allowlist.add for") != std::string::npos);
++		for (const auto& k: { clientKey, peerStatic, allowA, allowB })
++		{
++			assert (log.find (i2p::data::ByteStreamToBase64 (k.data (), 32)) == std::string::npos);
++			assert (log.find (i2p::data::ByteStreamToBase64 (k.data (), 32).substr (0, 12)) == std::string::npos);
++			assert (log.find (Hex (k)) == std::string::npos);
++			assert (log.find (Hex (k).substr (0, 16)) == std::string::npos);
++		}
++		std::cout << "C9 log captured, no key material in it (base64, hex, prefixes)" << std::endl;
++	}
++
++	srv.Stop ();
++	work.reset ();
++	destService.stop ();
++	destThread.join ();
++	i2p::log::Logger ().Stop ();
++	unlink (logPath.c_str ());
++	std::cout << "test-control: all checks passed" << std::endl;
++	return 0;
++}
+diff --git a/tests/test-i2cp-unix.cpp b/tests/test-i2cp-unix.cpp
+new file mode 100644
+index 00000000..8657a6e5
+--- /dev/null
++++ b/tests/test-i2cp-unix.cpp
+@@ -0,0 +1,126 @@
++// INIM fork F-8: I2CP over a Unix socket (docs/plans/f8-test-matrix.md U1-U6).
++#include <cassert>
++#include <cstdlib>
++#include <fstream>
++#include <iostream>
++#include <string>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include "I2CP.h"
++#include "inim-test-sock.h"
++
++using namespace inimtest;
++using i2p::client::I2CPServer;
++
++// protocol byte + GetDate; true if SetDate (type 33) comes back
++static bool GetDateExchange (int fd)
++{
++	const char * ver = "0.9.66";
++	uint8_t msg[1 + 5 + 1 + 6];
++	msg[0] = i2p::client::I2CP_PROTOCOL_BYTE;
++	uint32_t len = 1 + 6;
++	msg[1] = len >> 24; msg[2] = len >> 16; msg[3] = len >> 8; msg[4] = len;
++	msg[5] = i2p::client::I2CP_GET_DATE_MESSAGE;
++	msg[6] = 6; memcpy (msg + 7, ver, 6);
++	if (!WriteAll (fd, msg, sizeof (msg))) return false;
++	uint8_t h[5];
++	if (ReadAll (fd, h, 5, 5000) != 1) return false;
++	uint32_t plen = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	if (h[4] != i2p::client::I2CP_SET_DATE_MESSAGE || plen < 9 || plen > 64) return false;
++	std::vector<uint8_t> p (plen);
++	return ReadAll (fd, p.data (), plen, 5000) == 1;
++}
++
++static bool Exists (const std::string& p) { struct stat st; return lstat (p.c_str (), &st) == 0; }
++
++int main ()
++{
++	char dirTemplate[] = "/tmp/test-i2cp-unix-XXXXXX";
++	std::string dir = mkdtemp (dirTemplate);
++	std::string path = dir + "/i2cp.sock";
++
++	// U1
++	{
++		I2CPServer srv (path, true);
++		srv.Start ();
++		struct stat st;
++		assert (lstat (path.c_str (), &st) == 0 && S_ISSOCK (st.st_mode));
++		assert ((st.st_mode & 0777) == 0600);
++		int fd = ConnectUnix (path);
++		assert (fd >= 0);
++		assert (GetDateExchange (fd));
++		close (fd);
++		std::cout << "U1 unix socket mode 0600; GetDate -> SetDate" << std::endl;
++
++		// U6 peer uid
++		srv.SetAllowedUid (geteuid () + 1);
++		fd = ConnectUnix (path);
++		assert (fd >= 0);
++		assert (!GetDateExchange (fd));
++		close (fd);
++		srv.SetAllowedUid (geteuid ());
++		std::cout << "U6 peer uid != allowed uid -> closed, no SetDate" << std::endl;
++
++		// U2
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		assert (GetDateExchange (sv[1]));
++		close (sv[1]);
++		std::cout << "U2 AdoptSocket (socketpair end): GetDate -> SetDate" << std::endl;
++
++		// U4 live socket: a second server on the same path refuses, the first keeps working
++		bool threw = false;
++		try { I2CPServer second (path, true); } catch (std::exception&) { threw = true; }
++		assert (threw && Exists (path));
++		fd = ConnectUnix (path);
++		assert (fd >= 0 && GetDateExchange (fd));
++		close (fd);
++		srv.Stop ();
++		assert (!Exists (path)); // removed on stop
++	}
++
++	// U3 non-socket path
++	{
++		std::string file = dir + "/not-a-socket";
++		{ std::ofstream f (file); f << "keep me"; }
++		bool threw = false;
++		try { I2CPServer srv (file, true); } catch (std::exception&) { threw = true; }
++		assert (threw);
++		std::ifstream f (file); std::string s; std::getline (f, s);
++		assert (s == "keep me");
++		unlink (file.c_str ());
++		std::cout << "U3 path is a regular file -> constructor throws, file untouched" << std::endl;
++	}
++
++	// U4 stale socket file (nobody listening) is replaced
++	{
++		int s = socket (AF_UNIX, SOCK_STREAM, 0);
++		sockaddr_un addr; memset (&addr, 0, sizeof (addr));
++		addr.sun_family = AF_UNIX;
++		strncpy (addr.sun_path, path.c_str (), sizeof (addr.sun_path) - 1);
++		assert (bind (s, (sockaddr *)&addr, sizeof (addr)) == 0);
++		close (s); // file stays, nobody listens
++		assert (Exists (path));
++		I2CPServer srv (path, true);
++		srv.Start ();
++		int fd = ConnectUnix (path);
++		assert (fd >= 0 && GetDateExchange (fd));
++		close (fd);
++		srv.Stop ();
++		std::cout << "U4 stale socket replaced; live socket -> second server throws, first unaffected" << std::endl;
++	}
++
++	// U5 listen policy
++	assert (!i2p::client::I2CPListenPolicyError (true, "", false).empty ());
++	assert (i2p::client::I2CPListenPolicyError (true, path, false).empty ());
++	assert (i2p::client::I2CPListenPolicyError (true, "", true).empty ());
++	assert (i2p::client::I2CPListenPolicyError (false, "", false).empty ());
++	std::cout << "U5 policy: enabled without unixsocket and tcp=false refused; unixsocket or tcp=true allowed" << std::endl;
++
++	rmdir (dir.c_str ());
++	std::cout << "test-i2cp-unix: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

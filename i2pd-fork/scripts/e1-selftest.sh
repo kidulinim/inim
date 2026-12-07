@@ -467,6 +467,22 @@ printf '%s\n' '09:59:59@1/error - LeaseSet2: Client cookie DH not found' '10:00:
 [ "$(midnight_guard_wait 85500)" = "930" ]; t "T117 midnight_guard_wait: 23:45:00 UTC -> until 00:00:30 (930 s)" 0 $?
 [ "$(midnight_guard_wait 86356)" = "74" ]; t "T118 midnight_guard_wait: 23:59:16 UTC (the failed els1) -> 74 s" 0 $?
 [ "$(midnight_guard_wait 10)" = "20" ] && [ "$(midnight_guard_wait 30)" = "0" ]; t "T119 midnight_guard_wait: 00:00:10 -> 20 s; 00:00:30 -> no wait" 0 $?
+# F-8 stand rules (f8-test-matrix.md, S1/S3b router side) and the control client
+FL="$TMP/ctl.log"
+printf '%s\n' '10:00:00@1/info - I2CP: listening on unix socket /tmp/x/cli-i2cp.sock' \
+ '10:00:00@1/info - InimControl: listening on unix socket /tmp/x/cli-ctl.sock' \
+ '10:00:05@1/error - I2CP: unix connection refused, peer uid 65534' \
+ '10:00:06@1/error - InimControl: connection refused, peer uid 65534' > "$FL"
+ctl_log_check "$FL" 65534 >/dev/null; t "T120 ctl_log_check: unix listeners, no TCP line, both refusals of the uid -> OK" 0 $?
+printf '%s\n' '10:00:00@1/info - Clients: Starting I2CP at 127.0.0.1:7654' >> "$FL"
+ctl_log_check "$FL" 65534 >/dev/null; t "T121 MUTATION ctl_log_check: TCP I2CP start line present -> FAIL" 1 $?
+printf '%s\n' '10:00:00@1/info - I2CP: listening on unix socket /tmp/x/cli-i2cp.sock' \
+ '10:00:00@1/info - InimControl: listening on unix socket /tmp/x/cli-ctl.sock' \
+ '10:00:05@1/error - I2CP: unix connection refused, peer uid 655340' \
+ '10:00:06@1/error - InimControl: connection refused, peer uid 65534' > "$FL"
+ctl_log_check "$FL" 65534 >/dev/null; t "T122 MUTATION ctl_log_check: I2CP refusal of another uid only (655340) -> FAIL" 1 $?
+ctl_log_check "$FL" "" >/dev/null; t "T123 MUTATION ctl_log_check: uid not known -> FAIL (never a silent pass)" 1 $?
+python3 "$HERE/inimctl.py" --selftest >/dev/null; t "T124 inimctl.py: RFC 8949 vectors, canonical order, K4-K9 refusals" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

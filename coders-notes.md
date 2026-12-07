@@ -8,8 +8,9 @@ record.
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
-  0007 (F-12, ADR-018) on i2pd 2.61.0 `635b013a`. Regular and
-  `-DINIM_TEST_HOOKS` builds clean, four unit tests pass.
+  0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets)
+  on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
+  seven unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -17,10 +18,18 @@ record.
   ([results](docs/plans/adr018-results.md)). Recorded in `adr018-results.md`,
   the F-12 and G02 register rows (COMPLETE), the tallies and the README
   dashboard in this commit.
-- After ADR-018: F-5/F-8 (incl. `leaseset_verified` and the type-5 publish
-  verification fix), then E-2…E-10.
+- F-8: implemented, local unit tests and stand modes `ctl1`, `ctl2` PASS
+  ([results](docs/plans/f8-results.md)); waits for its CI run of record
+  (19 modes). Then F-5 (events on the same channel, incl. `leaseset_verified`
+  and the type-5 publish verification fix), then E-2…E-10.
 
 ## Working rules
+
+- Parallel work: lanes and rules in `docs/PROJECT-STATUS.md` → "Parallel
+  work". Fork patches (L1) are serial and numbered in merge order; a stand
+  branch (L2) only adds its own blocks to shared stand files; the core (L3)
+  stays in `crates/`. Update only your own register rows; the later commit
+  recomputes tallies and the README dashboard.
 
 - Before every push that touches `i2pd-fork/`: clean `git status`, nothing
   outside the tree that the code depends on; `bash i2pd-fork/scripts/e1-selftest.sh`
@@ -45,3 +54,12 @@ record.
   (`midnight_guard_wait`).
 - The router may ask for a LeaseSet twice within one second; every answer
   needs a newer `published` (ADR-018 C-3).
+- Since patch 0008 a router with `i2cp.enabled = true` starts only with
+  `i2cp.unixsocket` or `i2cp.tcp = true`. The stand sets `i2cp.tcp = true` for
+  every mode except `ctl*`.
+- The `ctl*` modes connect as user `nobody` (S3): as root through `runuser`,
+  otherwise through `sudo -n`. Without either the check fails, it never
+  passes silently.
+- After changing a fork header, `make clean` before building: the Makefile
+  does not always rebuild objects in other directories, and a mixed build
+  crashed at shutdown.

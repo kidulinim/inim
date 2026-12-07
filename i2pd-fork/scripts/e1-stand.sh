@@ -13,7 +13,8 @@
 #   ntcp2.enabled=true, ssu2.enabled=false, nat=false
 #   http / proxies / sam / bob / i2pcontrol / upnp disabled
 #   floodfill=true for ff1, ff2 only
-#   i2cp.enabled=true for cli only (the E-1 probe connects to it)
+#   i2cp.enabled=true for cli only (the E-1 probe connects to it);
+#   i2cp.tcp=true, or Unix sockets in the F-8 modes (patch 0008)
 #
 # Configs are generated ONCE and never rewritten across launches (i2pd
 # regenerates router.info if the config mutates, breaking the peer list).
@@ -123,6 +124,22 @@ upnp.enabled = false
 http.enabled = false
 floodfill = $floodfill
 CONF
+  # F-8 (patch 0008): I2CP has no TCP listener unless i2cp.tcp = true. The
+  # F-8 modes (e1-run.sh ctl*, marker ctl.enable = socket directory) run I2CP
+  # and the INIM control channel on Unix sockets only; every other mode keeps
+  # the TCP port it always used.
+  if [ "$i2cp" = true ]; then
+    if [ -f "$E1MAT/ctl.enable" ]; then
+      local sockdir
+      sockdir=$(head -1 "$E1MAT/ctl.enable")
+      {
+        echo "i2cp.unixsocket = $sockdir/$name-i2cp.sock"
+        echo "inim.control.unixsocket = $sockdir/$name-ctl.sock"
+      } >> "$WDIR/$name/i2pd.conf"
+    else
+      echo "i2cp.tcp = true" >> "$WDIR/$name/i2pd.conf"
+    fi
+  fi
   # E-1 test-only key-ring preload for the client (INIM_TEST_HOOKS builds only)
   if [ "$name" = cli ] && [ -f "$E1MAT/keyring.json" ]; then
     echo "inim.test.keyring = $E1MAT/keyring.json" >> "$WDIR/$name/i2pd.conf"

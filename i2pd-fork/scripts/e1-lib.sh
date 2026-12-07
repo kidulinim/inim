@@ -786,3 +786,25 @@ midnight_guard_wait() {
     echo 0
   fi
 }
+
+# F-8 stand modes (docs/plans/f8-test-matrix.md, S1 and S3b, router side).
+# $1 = router log, $2 = uid of the other user the probe connected as.
+# rc 0 only if: I2CP listens on a Unix socket, no TCP I2CP start line, the
+# control channel listens on a Unix socket, and the router refused that uid
+# on both sockets. Prints one line per missing item.
+ctl_log_check() {
+  local LOG="$1" OUID="$2" rc=0
+  case "$OUID" in ""|*[!0-9]*) echo "  ctl_log: other uid '$OUID' not numeric -- not evaluated"; return 1 ;; esac
+  grep -aq 'I2CP: listening on unix socket' "$LOG" 2>/dev/null \
+    || { echo "  ctl_log: no 'I2CP: listening on unix socket'"; rc=1; }
+  if grep -aq 'Starting I2CP at ' "$LOG" 2>/dev/null; then
+    echo "  ctl_log: TCP I2CP start line present"; rc=1
+  fi
+  grep -aq 'InimControl: listening on unix socket' "$LOG" 2>/dev/null \
+    || { echo "  ctl_log: no 'InimControl: listening on unix socket'"; rc=1; }
+  grep -aqE "I2CP: unix connection refused, peer uid ${OUID}([^0-9]|\$)" "$LOG" 2>/dev/null \
+    || { echo "  ctl_log: no I2CP refusal of uid $OUID"; rc=1; }
+  grep -aqE "InimControl: connection refused, peer uid ${OUID}([^0-9]|\$)" "$LOG" 2>/dev/null \
+    || { echo "  ctl_log: no control-channel refusal of uid $OUID"; rc=1; }
+  return $rc
+}

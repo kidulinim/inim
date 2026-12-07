@@ -2,7 +2,7 @@
 # e1-run.sh — run E-1 cases on the loopback stand (INIM, test-network ONLY).
 # Review round 8 item 7: one script runs the whole stand in one CI step, logs
 # under $WDIR/e1-logs/ (workflow copies them to runs/<sha>/e1/).
-# Usage: bash i2pd-fork/scripts/e1-run.sh [case1|case2|case3|case4|case5|case6|case7|all]
+# Usage: bash i2pd-fork/scripts/e1-run.sh <mode>  (modes: ci-e1-cases.sh CASES)
 set +e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +24,8 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/srv-ls.4.dat" "$E1MAT/srv-ls.4.b32" "$E1MAT/srv-ls.pub_b64" \
       "$E1MAT/p4.json" "$E1MAT/allowlistctl.enable" "$E1MAT/allowlistctl.trigger" \
       "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json" \
-      "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat"
+      "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat" \
+      "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -136,6 +137,51 @@ EOF
     echo "[e1-run] ADR-018: owner auth list=[$ELS_AUTH + self], allowlist=$ELS_ALLOW, probe static key=$CLI_LS_PUB_B64";;
 esac
 
+# F-8 stand modes (docs/plans/f8-test-matrix.md): I2CP only on Unix sockets
+# (no TCP listener), the INIM control channel next to it; the key ring (cli)
+# and in ctl2 the allowlist (srv) are set at run time through the control
+# channel -- no keyring.json preload, no test trigger files. The sockets live
+# in their own directory (mode 0711: other users may traverse it, so the
+# probe's S3 checks reach the socket files and test their own layers).
+CTL_SOCKDIR=""
+case "$CASE" in
+  ctl1|ctl2)
+    CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+    chmod 0711 "$CTL_SOCKDIR"
+    trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+    echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+    FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+    CTL_EXTRA=""
+    if [ "$CASE" = "ctl2" ]; then
+      CLI_LS_PUB_B64=$("$HELPER" gen-lskey "$E1MAT/cli-ls.dat" | sed -n 's/^pub_b64=//p')
+      CLI_LS_PRIV_HEX=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+      CLI_LS_PRIV_B64=$(head -c 64 "$E1MAT/cli-ls.dat" | tail -c 32 | base64 -w0)
+      "$HELPER" gen-lskey "$E1MAT/owner-ls.dat" > /dev/null
+      OWNER_LS_PRIV_HEX=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+      OWNER_LS_PRIV_B64=$(head -c 64 "$E1MAT/owner-ls.dat" | tail -c 32 | base64 -w0)
+      rm -f "$E1MAT/cli-ls.dat" "$E1MAT/owner-ls.dat"
+      if [ -z "$CLI_LS_PUB_B64" ] || [ "${#CLI_LS_PRIV_HEX}" != 64 ] || [ "${#OWNER_LS_PRIV_HEX}" != 64 ] || [ -z "$SRV_AUTH_PUB" ]; then
+        echo "[e1-run] FAIL: cannot generate the ctl2 keys" >&2; exit 1
+      fi
+      touch "$E1MAT/srv-i2cp.enable"
+      CTL_EXTRA=$(printf ',\n  "srv_i2cp": "%s",\n  "srv_ctl": "%s",\n  "srv_tcp_port": 7655,\n  "owner_opts": "inim.requireClientAuthLeaseSet=true",\n  "auth_pubs": ["%s"],\n  "cli_static_b64": "%s",\n  "cli_pub_b64": "%s"' \
+        "$CTL_SOCKDIR/srv-i2cp.sock" "$CTL_SOCKDIR/srv-ctl.sock" "$SRV_AUTH_PUB" "$CLI_LS_PUB_B64" "$CLI_PUB")
+    fi
+    cat > "$E1MAT/pctl.json" <<EOF
+{
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "cli_tcp_port": 7654,
+  "srv_blinded_b64": "$SRV_BLINDED",
+  "srv_ls_pub_b64": "@SRV_LS_PUB@",
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]$CTL_EXTRA
+}
+EOF
+    echo "[e1-run] F-8: sockets in $CTL_SOCKDIR (I2CP + control, no TCP)";;
+esac
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -203,6 +249,20 @@ case "$CASE" in
 EOF
     echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)";;
 esac
+# ctl1: the same seeded srv LeaseSet key as case 4 -- its public half is the
+# 'static' argument of keyring.set (session revocation on keyring.remove).
+# No key-removal hook: the removal goes through the control channel.
+if [ "$CASE" = "ctl1" ]; then
+  "$HELPER" gen-lskey "$E1MAT/srv-ls.4.dat" | sed -n 's/^pub_b64=//p' > "$E1MAT/srv-ls.pub_b64"
+  SRV_LS_PUB_B64=$(cat "$E1MAT/srv-ls.pub_b64")
+  SRV_LS_PRIV_B64=$(head -c 64 "$E1MAT/srv-ls.4.dat" | tail -c 32 | base64 -w0)
+  "$HELPER" ident "$E1MAT/srv.keys" > "$E1MAT/srv-ls.4.b32"
+  [ -n "$SRV_LS_PUB_B64" ] || { echo "[e1-run] FAIL: cannot generate the srv LeaseSet key" >&2; exit 1; }
+  sed -i "s|@SRV_LS_PUB@|$SRV_LS_PUB_B64|" "$E1MAT/pctl.json"
+  echo "[e1-run] srv temp LS key generated: pub=$SRV_LS_PUB_B64 (32B priv kept out of logs)"
+elif [ "$CASE" = "ctl2" ]; then
+  sed -i "s|@SRV_LS_PUB@||" "$E1MAT/pctl.json"
+fi
 # Client (cli): key-ring preload for experiment E-1 (INIM_TEST_HOOKS). Case 1
 # key = the exact X25519 private key whose public half the server authorises.
 case "$CASE" in
@@ -222,11 +282,18 @@ case "$CASE" in
     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [\"$SRV_LS_PUB_B64\"] }]";;
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
-{
-  echo "$KEYRING_BODY"
-} > "$E1MAT/keyring.json"
-cat "$E1MAT/keyring.json"
-echo "[e1-run] server tunnel + keyring ($CASE) generated"
+case "$CASE" in
+  ctl1|ctl2)
+    # F-8: no preload -- the key ring is set through the control channel
+    rm -f "$E1MAT/keyring.json"
+    echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
+  *)
+    {
+      echo "$KEYRING_BODY"
+    } > "$E1MAT/keyring.json"
+    cat "$E1MAT/keyring.json"
+    echo "[e1-run] server tunnel + keyring ($CASE) generated";;
+esac
 
 # UTC-midnight guard (e1-lib.sh midnight_guard_wait): no mode publishes and
 # resolves an Encrypted LeaseSet across the day change. case6 is exempt: its
@@ -327,8 +394,13 @@ case "$CASE" in
   case6) PROBE_LAST="$WDIR/cli.stdout";;
   f4allow|f4deny|f4revoke) PROBE_LAST="$E1MAT/pf4.json";;
   els1|els2|elsdeny|elsrevoke) PROBE_LAST="$E1MAT/pels.json";;
+  ctl1|ctl2) PROBE_LAST="$E1MAT/pctl.json";;
 esac
-E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE 127.0.0.1 7654 "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
+# F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
+# (host/port unused); the client credential goes by environment only.
+PROBE_HOST=127.0.0.1; PROBE_PORT=7654; CTL_KEY_ENV=""
+case "$CASE" in ctl1|ctl2) PROBE_HOST=-; PROBE_PORT=0; CTL_KEY_ENV="$SRV_AUTH_PRIV";; esac
+E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 
@@ -888,6 +960,135 @@ case "$CASE" in
     ;;
 esac
 
+# F-8 stand modes (docs/plans/f8-test-matrix.md): router-side criteria
+case "$CASE" in
+  ctl1|ctl2)
+    { echo ""; echo "---- F-8 criteria (f8-test-matrix.md) ----"; } >> "$LOGDIR/$CASE.txt"
+    CSRV="$WDIR/srv.stdout"; CCLI="$WDIR/cli.stdout"
+    k_fail() { echo "  FAIL($CASE): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
+    k_ok()   { echo "  OK($CASE): $1" >> "$LOGDIR/$CASE.txt"; }
+    mark() { grep -aoE "^$1=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2; }
+    pline() { grep -a "^$1" "$LOGDIR/$CASE.txt" | head -1; }
+    OUID=$(grep -aoE '^nobody_uid=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    CTL_ROUTERS="cli"; [ "$CASE" = "ctl2" ] && CTL_ROUTERS="srv cli"
+    # no test hooks in this mode: nothing of inim.test.* configured
+    nh=0
+    for r in $CTL_ROUTERS; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+    [ "$nh" = 0 ] && k_ok "0: no test hooks configured (no inim.test.* in $CTL_ROUTERS i2pd.conf)" \
+                  || k_fail "0: inim.test.* option present in a router config"
+    for r in $CTL_ROUTERS; do
+      RLOG="$WDIR/$r.stdout"; port=7654; [ "$r" = srv ] && port=7655
+      # S1
+      if [ "$(pline "S1_tcp_${r}_$port=")" = "S1_tcp_${r}_$port=refused" ]; then
+        k_ok "S1: $r TCP $port refused"
+      else
+        k_fail "S1: $r TCP $port not refused ($(pline "S1_tcp_${r}_"))"
+      fi
+      out=$(ctl_log_check "$RLOG" "$OUID"); rcl=$?
+      [ -n "$out" ] && echo "$out" >> "$LOGDIR/$CASE.txt"
+      [ "$rcl" = 0 ] && k_ok "S1/S3: $r.log: unix listeners, no TCP I2CP line, uid $OUID refused on both sockets" \
+                     || k_fail "S1/S3: $r.log router-side checks"
+      for kind in i2cp ctl; do
+        case "$(pline "S2_mode_${r}_$kind=")" in
+          "S2_mode_${r}_$kind=0600 socket=True") k_ok "S2: $r $kind socket mode 0600";;
+          *) k_fail "S2: $r $kind socket ($(pline "S2_mode_${r}_$kind="))";; esac
+        [ "$(pline "S3a_${r}_$kind=")" = "S3a_${r}_$kind=connect_err=EACCES" ] \
+          && k_ok "S3: $r $kind: other user refused by the file mode (EACCES)" \
+          || k_fail "S3: $r $kind file layer ($(pline "S3a_${r}_$kind="))"
+        [ "$(pline "S3b_${r}_$kind=")" = "S3b_${r}_$kind=closed_no_reply restored_mode=0600" ] \
+          && k_ok "S3: $r $kind: other user closed by the router's peer-uid check, no reply" \
+          || k_fail "S3: $r $kind peer-uid layer ($(pline "S3b_${r}_$kind="))"
+      done
+      [ "$(pline "S4_${r}_hello=")" = "S4_${r}_hello=v=1 impl=i2pd-inim ops=6" ] \
+        && k_ok "S4: $r control hello v=1" || k_fail "S4: $r control hello ($(pline "S4_${r}_hello="))"
+    done
+    CLI_B32=$("$HELPER" ident "$E1MAT/cli.keys"); SRV_B32=$("$HELPER" ident "$E1MAT/srv.keys")
+    if [ "$CASE" = "ctl1" ]; then
+      R0_TS=$(mark resolve0_time_local)
+      case "$(pline resolve0_time_local=)" in
+        *" result=1")
+          if [ -n "$R0_TS" ] && [ "$(needle_after "$CCLI" "$R0_TS" 'no key ring entry' 60)" -ge 1 ]; then
+            k_ok "1: resolve before any key fail-closed (result=1, 'no key ring entry')"
+          else
+            k_fail "1: result=1 but no 'no key ring entry' in cli.log after the resolve"
+          fi;;
+        *) k_fail "1: resolve before any key not result=1";; esac
+      case "$(pline ctl_keyring_set=)" in ctl_keyring_set=ok*)
+          grep -aq "InimControl: keyring.set for $CLI_B32.b32.i2p -> ok" "$CCLI" \
+            && k_ok "2: keyring.set ok (cli.log InimControl line for the probe's session)" \
+            || k_fail "2: keyring.set ok but no InimControl line in cli.log";;
+        *) k_fail "2: keyring.set not ok";; esac
+      case "$(pline resolve1_time_local=)" in *" result=0 identity_match=True") k_ok "3: resolve after keyring.set -> srv.keys identity";;
+        *) k_fail "3: resolve after keyring.set ($(pline resolve1_time_local=))";; esac
+      grep -aq '^session_established_time_local=' "$LOGDIR/$CASE.txt" \
+        && k_ok "4: srv answered the streaming SYN (two-way ECIES session)" || k_fail "4: no answer to the SYN"
+      ES=$(grep -aoE '^keyring_remove_ecies_sessions=[0-9]+->[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+      if [ "$(pline ctl_keyring_remove= | cut -c1-21)" = "ctl_keyring_remove=ok" ] && [ "${ES%->*}" -ge 1 ] 2>/dev/null && [ "${ES#*->}" = 0 ]; then
+        k_ok "5: keyring.remove ok, ecies_sessions=$ES"
+      else
+        k_fail "5: keyring.remove ($(pline ctl_keyring_remove=)) ecies_sessions=${ES:-?}"
+      fi
+      case "$(pline resolve_final_time_local=)" in *" result=1") k_ok "6: resolve after keyring.remove fail-closed";;
+        *) k_fail "6: resolve after keyring.remove not result=1";; esac
+      case "$(pline ctl_status=)" in "ctl_status=ok "*"'ready': True"*) k_ok "7: status ok, ready=true";;
+        *) k_fail "7: status ($(pline ctl_status=))";; esac
+    else
+      # C1 of ADR-018 for the store hash (V7) and the accept line
+      SCAN=$(els_f12_scan "$CSRV")
+      echo "$SCAN" | sed 's/^/  f12: /' >> "$LOGDIR/$CASE.txt"
+      PUB1=$(echo "$SCAN" | awk '/^accept /{print $2; exit}')
+      if [ -n "$PUB1" ]; then
+        echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$LOGDIR/$CASE.txt"
+      fi
+      if grep -aq "F-4 inbound allowlist enabled" "$CSRV"; then
+        k_fail "0: srv.log has an option-driven 'F-4 inbound allowlist enabled' line"
+      else
+        k_ok "0: no allowlist option on the owner session (the allowlist comes from the control channel only)"
+      fi
+      case "$(pline ctl_allowlist_set=)" in "ctl_allowlist_set=ok {'enabled': True}") a1=1;; *) a1=0;; esac
+      case "$(pline ctl_allowlist_add=)" in "ctl_allowlist_add=ok {'allowed': 1}") a2=1;; *) a2=0;; esac
+      if [ "$a1" = 1 ] && [ "$a2" = 1 ] && grep -aq "InimControl: allowlist.add for $SRV_B32.b32.i2p -> ok" "$CSRV"; then
+        k_ok "1: allowlist.set true -> enabled, allowlist.add -> allowed=1 (srv.log InimControl line for the owner session)"
+      else
+        k_fail "1: allowlist.set/add ($(pline ctl_allowlist_set=) / $(pline ctl_allowlist_add=))"
+      fi
+      if grep -aq '^owner_received_ping=True' "$LOGDIR/$CASE.txt" && grep -aq '^client_received_pong=True' "$LOGDIR/$CASE.txt"; then
+        k_ok "2: ctl2-ping reached the owner and ctl2-pong reached the client"
+      else
+        k_fail "2: two-way exchange incomplete"
+      fi
+      ES=$(grep -aoE '^allowlist_remove_ecies_sessions=[0-9]+->[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+      RV=$(grep -aoE '^allowlist_remove_ecies_sessions=[0-9]+->[0-9]+ revoked=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | sed 's/.*revoked=//')
+      if pline ctl_allowlist_remove= | grep -q "^ctl_allowlist_remove=ok .*'allowed': 0" \
+         && [ "${RV:-0}" -ge 1 ] && [ "${ES%->*}" -ge 1 ] 2>/dev/null && [ "${ES#*->}" = 0 ]; then
+        k_ok "3: allowlist.remove -> allowed=0, revoked=$RV, ecies_sessions=$ES"
+      else
+        k_fail "3: allowlist.remove ($(pline ctl_allowlist_remove=)) ecies_sessions=${ES:-?}"
+      fi
+      NA=$(grep -aoE '^status_not_allowlisted=[0-9]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+      if grep -aq '^owner_received_ping2=False' "$LOGDIR/$CASE.txt" && [ "${NA:-0}" -ge 1 ]; then
+        k_ok "4: ctl2-ping2 from session B not received; status drops.not_allowlisted=$NA"
+      else
+        k_fail "4: ping2 received or not_allowlisted=${NA:-?}"
+      fi
+      P2_TS=$(mark ping2_send_time_local)
+      if [ -n "$P2_TS" ]; then
+        r=$(f4_drop_report "$CSRV" "$P2_TS"); echo "  drop_report[ping2..]: $r" >> "$LOGDIR/$CASE.txt"
+        na=$(echo "$r" | sed -n 's/.*not_allowlisted=\([0-9]*\).*/\1/p'); ln=$(echo "$r" | sed -n 's/^lines=\([0-9]*\).*/\1/p')
+        noise=$(f4_noise_count "$CSRV" "$P2_TS")
+        echo "  per-packet NS failure lines[ping2..]=$noise (expect 0)" >> "$LOGDIR/$CASE.txt"
+        if [ "${na:-0}" -ge 1 ] && [ "${ln:-9}" -le 3 ] && [ "$noise" -eq 0 ]; then
+          k_ok "5: F-4 drop line not_allowlisted=$na, lines=$ln, no per-packet failure lines"
+        else
+          k_fail "5: drop report ($r), per-packet failure lines=$noise"
+        fi
+      else
+        k_fail "5: ping2_send_time_local missing"
+      fi
+    fi
+    ;;
+esac
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -901,7 +1102,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -964,7 +1165,7 @@ fi
   echo "inim_tree_status:"
   git -C "$HERE/../.." status --porcelain --untracked-files=no 2>/dev/null | sed 's/^/  /'
   echo "script_sha256:"
-  for s in e1-run.sh e1-stand.sh e1-probe.py e1-keyhelper.cpp; do
+  for s in e1-run.sh e1-stand.sh e1-probe.py e1-keyhelper.cpp inimctl.py; do
     echo "  $s $(sha256sum "$HERE/$s" 2>/dev/null | cut -d' ' -f1)"
   done
   echo "i2pd_binary_sha256: $(sha256sum "$I2PD" 2>/dev/null | cut -d' ' -f1)"

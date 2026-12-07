@@ -18,6 +18,9 @@ Modes:
   els1|els2|elsdeny|elsrevoke  <host> <port> <b33name> <helper> <cli-keys> <srv-keys> <pels.json>
          ADR-018: srv's Destination is an I2CP session on srv (owner) that
          builds its Encrypted LeaseSet2 itself; see docs/plans/adr018-test-matrix.md.
+  ctl1|ctl2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pctl.json>
+         F-8: I2CP over Unix sockets only, key ring / allowlist through the
+         INIM control channel; see docs/plans/f8-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -51,6 +54,15 @@ MSG_STATUS_OK = (1, 4)  # accepted=1, guaranteedSuccess=4
 
 def frame(msg_type, payload):
     return struct.pack(">IB", len(payload), msg_type) + payload
+
+def i2cp_connect(host, port, timeout=5):
+    """TCP (host, port), or a Unix socket when host is 'unix:<path>' (F-8)"""
+    if host.startswith("unix:"):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(host[5:])
+        return s
+    return socket.create_connection((host, port), timeout=timeout)
 
 def read_frame(s, timeout=15):
     s.settimeout(timeout)
@@ -846,7 +858,7 @@ class F4Session:
         self.host_replies = []   # payloads of every HostReply
         self.status = None       # last SessionStatus code
         self.ls_sent = False     # a CreateLeaseSet2 answered a RequestVariableLeaseSet
-        self.sock = socket.create_connection((host, port), timeout=5)
+        self.sock = i2cp_connect(host, port)
         self.sock.sendall(bytes([PROTO_BYTE]))
         self.sock.sendall(frame(T_GET_DATE, b""))
         read_frame(self.sock)
@@ -1312,6 +1324,329 @@ def run_f4(variant, host, port, b33name, helper, keysfile, srvkeys, params_path)
     return 0
 
 
+# ---- F-8 stand modes ctl1 / ctl2 (docs/plans/f8-test-matrix.md) ----
+
+# Runs as another user (nobody): connect to a Unix socket, send one first
+# message, report what happened. Never receives any key material.
+_NOBODY_CONNECT = r'''
+import errno, socket, sys
+path, kind = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+try:
+    s.connect(path)
+except OSError as e:
+    print("connect_err=" + errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(0)
+first = (bytes([0x2a]) + bytes.fromhex("000000072006302e392e3636")) if kind == "i2cp" \
+    else bytes.fromhex("0000000c" "a261746568656c6c6f617601")
+try:
+    s.sendall(first)
+    d = s.recv(1)
+    print("closed_no_reply" if d == b"" else "got_reply")
+except socket.timeout:
+    print("timeout_open")
+except OSError as e:
+    print("closed_no_reply" if e.errno in (errno.EPIPE, errno.ECONNRESET) else "err=" + str(e.errno))
+'''
+
+
+def as_nobody(args):
+    """argv prefix that runs args as user nobody (root: runuser; else sudo -n)"""
+    if os.geteuid() == 0:
+        return ["runuser", "-u", "nobody", "--"] + args
+    return ["sudo", "-n", "-u", "nobody", "--"] + args
+
+
+def nobody_connect(path, kind):
+    try:
+        # -I and cwd=/: the other user may not be able to read our working dir
+        out = subprocess.run(as_nobody(["python3", "-I", "-c", _NOBODY_CONNECT, path, kind]),
+                             capture_output=True, text=True, timeout=20, cwd="/")
+        return (out.stdout.strip().splitlines() or ["no_output rc=%d %s" % (out.returncode, out.stderr.strip()[:80])])[-1]
+    except Exception as e:   # no runuser/sudo: the check fails, never passes
+        return "cannot_run_as_nobody (%s)" % e
+
+
+def socket_checks(name, i2cp_path, ctl_path, tcp_port):
+    """S1 (TCP part), S2, S3a/S3b, S4 for one router; prints marker lines,
+    returns a list of failures"""
+    import stat
+    import inimctl
+    fails = []
+    try:
+        socket.create_connection(("127.0.0.1", tcp_port), timeout=3).close()
+        tcp = "open"
+    except ConnectionRefusedError:
+        tcp = "refused"
+    except OSError as e:
+        tcp = "error_%s" % e.errno
+    print(f"S1_tcp_{name}_{tcp_port}={tcp}")
+    if tcp != "refused":
+        fails.append(f"S1: TCP {tcp_port} on {name} is {tcp}, expected refused")
+    for kind, path in (("i2cp", i2cp_path), ("ctl", ctl_path)):
+        try:
+            st = os.lstat(path)
+            mode = "%04o" % stat.S_IMODE(st.st_mode)
+            sock = stat.S_ISSOCK(st.st_mode)
+        except OSError:
+            mode, sock = "missing", False
+        print(f"S2_mode_{name}_{kind}={mode} socket={sock}")
+        if mode != "0600" or not sock:
+            fails.append(f"S2: {name} {kind} socket mode {mode} socket={sock}")
+        # S3a: file layer -- another user cannot open the 0600 socket
+        r = nobody_connect(path, kind)
+        print(f"S3a_{name}_{kind}={r}")
+        if r != "connect_err=EACCES":
+            fails.append(f"S3a: {name} {kind} as nobody: {r}, expected connect_err=EACCES")
+        # S3b: peer-uid layer -- with the file layer opened up for the test,
+        # the router itself closes the connection of another uid
+        try:
+            os.chmod(path, 0o666)
+            r = nobody_connect(path, kind)
+        finally:
+            os.chmod(path, 0o600)
+        mode2 = "%04o" % stat.S_IMODE(os.lstat(path).st_mode)
+        print(f"S3b_{name}_{kind}={r} restored_mode={mode2}")
+        if r != "closed_no_reply" or mode2 != "0600":
+            fails.append(f"S3b: {name} {kind} as nobody with mode 0666: {r} (restored {mode2})")
+    try:
+        c = inimctl.CtlClient(ctl_path)
+        h = c.hello()
+        c.close()
+        line = f"v={h.get('v')} impl={h.get('impl')} ops={len(h.get('ops', []))}"
+    except Exception as e:
+        line = f"error {e}"
+    print(f"S4_{name}_hello={line}")
+    if line != "v=1 impl=i2pd-inim ops=6":
+        fails.append(f"S4: {name} control hello: {line}")
+    print(f"nobody_uid={_nobody_uid()}")
+    return fails
+
+
+def _nobody_uid():
+    try:
+        import pwd
+        return pwd.getpwnam("nobody").pw_uid
+    except Exception:
+        return -1
+
+
+def b32_to_bytes(b32):
+    s = b32.strip().rstrip("=").upper()
+    return base64.b32decode(s + "=" * (-len(s) % 8))
+
+
+def ctl_call(ctl, label, op, **args):
+    """one control request; prints 'ctl_<label>=ok|<err> <result fields>'
+    without any key material (only counts and flags)"""
+    try:
+        r = ctl.req(op, **args)
+    except Exception as e:
+        print(f"ctl_{label}=exception {e}")
+        return None
+    shown = {k: v for k, v in r.items() if k not in ("t", "id", "ok", "err")}
+    print(f"ctl_{label}={'ok' if r.get('ok') else r.get('err')} {shown}")
+    return r if r.get("ok") else None
+
+
+def run_ctl(variant, host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """F-8 stand modes. I2CP only over Unix sockets, no TCP listener; the key
+    ring (cli) and the allowlist (srv, ctl2) are set at run time through the
+    INIM control channel -- no preload, no test trigger files."""
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    client_key = os.environ.get("E1_CTL_CLIENT_KEY_B64", "")
+    if not client_key:
+        print("  FAIL: E1_CTL_CLIENT_KEY_B64 (client credential) not set")
+        return 1
+    key_bytes = i2p_b64_decode(client_key)
+    blinded = i2p_b64_decode(p["srv_blinded_b64"])
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    cli_ident = b32_to_bytes(derive_ident(helper, keysfile))
+    print(f"F-8 {variant}: b33={b33name}")
+    print(f"srv_identity={srv_ident_b32}")
+    failures = []
+
+    def ident_ok(ident):
+        got = base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
+        return got == srv_ident_b32
+
+    def now():
+        return time.strftime("%H:%M:%S", time.localtime())
+
+    routers = [("cli", p["cli_i2cp"], p["cli_ctl"], p["cli_tcp_port"])]
+    if variant == "ctl2":
+        routers.insert(0, ("srv", p["srv_i2cp"], p["srv_ctl"], p["srv_tcp_port"]))
+    for r in routers:
+        failures += socket_checks(*r)
+
+    cli_ctl = inimctl.CtlClient(p["cli_ctl"])
+    cli_ctl.hello()
+
+    if variant == "ctl1":
+        a = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, os.urandom(32).hex(), "A")
+        if not a.wait_ready():
+            print("  FAIL: session A: no CreateSession/LS2 exchange over the Unix socket")
+            return 1
+        t0 = now()
+        rc0, _ = a.resolve("resolve0-no-key")
+        print(f"resolve0_time_local={t0} result={rc0}")
+        if rc0 != 1:
+            failures.append(f"1: resolve before any key: result={rc0}, expected 1 (fail closed)")
+        r = ctl_call(cli_ctl, "keyring_set", "keyring.set", dest=cli_ident, blinded=blinded, key=key_bytes,
+                     static=[i2p_b64_decode(p["srv_ls_pub_b64"])])
+        if not r:
+            failures.append("2: keyring.set not ok")
+        t1 = now()
+        rc1, ident = a.resolve("resolve1")
+        print(f"resolve1_time_local={t1} result={rc1} identity_match={bool(ident) and ident_ok(ident)}")
+        if rc1 != HOST_REPLY_OK or not ident or not ident_ok(ident):
+            failures.append("3: resolve after keyring.set did not return srv's identity")
+            a.destroy()
+            cli_ctl.close()
+            for f_ in failures:
+                print(f"  FAIL: {f_}")
+            return 1
+        est, t_syn, t_est = a.establish(ident)
+        print(f"syn_send_time_local={t_syn} established={est} reply_time_local={t_est}")
+        if est:
+            print(f"session_established_time_local={t_est}")
+        else:
+            failures.append("4: srv did not answer the streaming SYN")
+        print(f"removal_time_local={now()}")
+        r = ctl_call(cli_ctl, "keyring_remove", "keyring.remove", dest=cli_ident, blinded=blinded)
+        es = (r or {}).get("ecies_sessions", [0, -1])
+        print(f"keyring_remove_ecies_sessions={es[0]}->{es[1]}")
+        if not r or not (es[0] >= 1 and es[1] == 0):
+            failures.append(f"5: keyring.remove: {r}, expected ok with ecies_sessions [>=1, 0]")
+        t2 = now()
+        rc2, _ = a.resolve("resolve-after-removal")
+        print(f"resolve_final_time_local={t2} result={rc2}")
+        if rc2 != 1:
+            failures.append(f"6: resolve after keyring.remove: result={rc2}, expected 1")
+        r = ctl_call(cli_ctl, "status", "status", dest=cli_ident)
+        if not r or r.get("ready") is not True:
+            failures.append(f"7: status: {r}, expected ok with ready=true")
+        a.destroy()
+    else:
+        cli_ls_hex = os.environ.get("E1_PROBE_LS_PRIV_HEX", "")
+        owner_ls_hex = os.environ.get("E1_OWNER_LS_PRIV_HEX", "")
+        if len(cli_ls_hex) != 64 or len(owner_ls_hex) != 64:
+            print("  FAIL: E1_PROBE_LS_PRIV_HEX / E1_OWNER_LS_PRIV_HEX not set")
+            return 1
+        srv_dest = b32_to_bytes(srv_ident_b32)
+        cli_static = i2p_b64_decode(p["cli_static_b64"])
+        srv_ctl = inimctl.CtlClient(p["srv_ctl"])
+        srv_ctl.hello()
+        srv_log = p["srv_log_path"]
+        owner = OwnerSession("unix:" + p["srv_i2cp"], 0, helper, srvkeys, owner_ls_hex,
+                             p["auth_pubs"], p["owner_opts"])
+        if not ready_pumped(owner, [], budget=90):
+            print("  FAIL: owner session: no CreateSession/LeaseSet exchange over the Unix socket")
+            return 1
+        print(f"owner_published={owner.published[0]}")
+        i, line = wait_log(srv_log, "I2CP: F-12: Encrypted LeaseSet2 ", 15, sessions=[owner])
+        print(f"owner_f12_line={line}")
+        if i < 0 or "accepted" not in line:
+            print("  FAIL: srv did not accept the owner's Encrypted LeaseSet2")
+            return 1
+        store_hash = line.split("store hash ", 1)[1].split(",", 1)[0].strip()
+        ok_ff = []
+        for ff in p["ff_log_paths"]:
+            j, _ = wait_log(ff, f"Store request: LeaseSet2 of type 5 for {store_hash}", 90, sessions=[owner])
+            ok_ff.append(j >= 0)
+        print(f"type5_on_floodfills={sum(ok_ff)}/{len(ok_ff)} store_hash={store_hash}")
+        if not all(ok_ff):
+            print("  FAIL: the owner's LeaseSet did not reach every floodfill")
+            return 1
+        # 1: allowlist over srv's control channel (the session has no allowlist option)
+        r = ctl_call(srv_ctl, "allowlist_set", "allowlist.set", dest=srv_dest, enabled=True)
+        if not r or r.get("enabled") is not True:
+            failures.append("1: allowlist.set true not ok / not enabled")
+        r = ctl_call(srv_ctl, "allowlist_add", "allowlist.add", dest=srv_dest, keys=[cli_static])
+        if not r or r.get("allowed") != 1:
+            failures.append("1: allowlist.add not ok / allowed != 1")
+        pump([owner], 1.0)
+        a = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, cli_ls_hex, "A")
+        if not ready_pumped(a, [owner]):
+            print("  FAIL: client session A: no CreateSession/LS2 exchange over the Unix socket")
+            return 1
+        r = ctl_call(cli_ctl, "keyring_set_a", "keyring.set", dest=cli_ident, blinded=blinded, key=key_bytes)
+        if not r:
+            failures.append("2: keyring.set (session A) not ok")
+        sessions = [owner, a]
+        t_res = now()
+        rc, ident = resolve_pumped(a, [owner], "resolve1")
+        print(f"resolve1_time_local={t_res} result={rc}")
+        if rc != HOST_REPLY_OK or not ident or not ident_ok(ident):
+            print("  FAIL: resolve1 did not return srv's identity")
+            return 1
+        t1 = send_raw_pumped(a, [owner], ident, "ctl2-ping")
+        print(f"ping_send_time_local={t1}")
+        pump(sessions, 30, lambda: owner.got("ctl2-ping") is not None)
+        t_rx = owner.got("ctl2-ping")
+        print(f"owner_received_ping={t_rx is not None} owner_rx_time_local={t_rx or ''}")
+        if not t_rx:
+            failures.append("2: owner did not receive ctl2-ping")
+        else:
+            t2 = send_raw_pumped(owner, [a], i2p_b64_decode(p["cli_pub_b64"]), "ctl2-pong")
+            print(f"pong_send_time_local={t2}")
+            pump(sessions, 30, lambda: a.got("ctl2-pong") is not None)
+            t_pong = a.got("ctl2-pong")
+            print(f"client_received_pong={t_pong is not None} client_rx_time_local={t_pong or ''}")
+            if not t_pong:
+                failures.append("2: client did not receive ctl2-pong")
+        # 3: revoke over srv's control channel
+        print(f"removal_time_local={now()}")
+        r = ctl_call(srv_ctl, "allowlist_remove", "allowlist.remove", dest=srv_dest, keys=[cli_static])
+        es = (r or {}).get("ecies_sessions", [0, -1])
+        print(f"allowlist_remove_ecies_sessions={es[0]}->{es[1]} revoked={(r or {}).get('revoked')}")
+        if not r or r.get("allowed") != 0 or (r.get("revoked") or 0) < 1 or not (es[0] >= 1 and es[1] == 0):
+            failures.append(f"3: allowlist.remove: {r}, expected allowed=0, revoked>=1, ecies_sessions [>=1, 0]")
+        pump(sessions, 2.0)
+        # 4: a New Session from the removed key (fresh session B, same static key)
+        a.destroy()
+        sessions.remove(a)
+        print(f"session_a_destroyed_time_local={now()}")
+        b = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, cli_ls_hex, "B")
+        if not ready_pumped(b, sessions):
+            failures.append("4: client session B: no CreateSession/LS2 exchange")
+        else:
+            sessions.append(b)
+            r = ctl_call(cli_ctl, "keyring_set_b", "keyring.set", dest=cli_ident, blinded=blinded, key=key_bytes)
+            if not r:
+                failures.append("4: keyring.set (session B) not ok")
+            rc_b, ident_b = resolve_pumped(b, [owner], "resolve-b")
+            print(f"resolve_b_time_local={now()} result={rc_b}")
+            if rc_b != HOST_REPLY_OK or not ident_b or not ident_ok(ident_b):
+                failures.append("4: session B: resolve did not return srv's identity")
+            else:
+                t3 = send_raw_pumped(b, [owner], ident_b, "ctl2-ping2")
+                print(f"ping2_send_time_local={t3}")
+                pump(sessions, 30, lambda: owner.got("ctl2-ping2") is not None)
+                t_rx2 = owner.got("ctl2-ping2")
+                print(f"owner_received_ping2={t_rx2 is not None}")
+                if t_rx2:
+                    failures.append("4: owner received ctl2-ping2 from the removed key")
+                r = ctl_call(srv_ctl, "status", "status", dest=srv_dest)
+                na = ((r or {}).get("drops") or {}).get("not_allowlisted", 0)
+                print(f"status_not_allowlisted={na}")
+                if not r or na < 1:
+                    failures.append(f"4: status drops.not_allowlisted={na}, expected >= 1")
+            b.destroy()
+        owner.destroy()
+        srv_ctl.close()
+    cli_ctl.close()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
     """write a trigger file atomically (tmp + rename), then wait for the
     first line containing `needle` in log_path; returns (found, time, line)"""
@@ -1376,6 +1711,9 @@ if __name__ == "__main__":
                        "pass", send)
     elif mode in ("els1", "els2", "elsdeny", "elsrevoke"):
         rc = run_els(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode in ("ctl1", "ctl2"):
+        rc = run_ctl(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode in ("f4allow", "f4deny", "f4revoke"):
         rc = run_f4(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],

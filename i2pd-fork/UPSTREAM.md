@@ -22,10 +22,11 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
 5. `0005` — F-4 test-only allowlist control (`INIM_TEST_HOOKS`).
 6. `0006` — F-4 options read by `LeaseSetDestination` (I2CP sessions); unit test.
 7. `0007` — F-12 I2CP ingestion of a client-built Encrypted LeaseSet2 (ADR-018); unit test.
+8. `0008` — F-8 I2CP and the INIM control channel on Unix sockets (TCP only with `i2cp.tcp`); unit tests.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-5/F-8 (control channel, events incl. `leaseset_verified`), then
-E-2…E-10 per the Phase 1 plan.
+test. Next: F-5 (events on the control channel, incl. `leaseset_verified`),
+then E-2…E-10 per the Phase 1 plan.
 
 Upstream-relevant findings, not reported upstream yet:
 

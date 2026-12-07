@@ -7,15 +7,17 @@
 # (works even when step outcomes claim success). The checks are:
 #   V1  build.log contains "OK: N patch(es) applied" with N == number of
 #       files in i2pd-fork/patches
-#   V2  build.log contains "test-keyring-revocation: all checks passed"
+#   V2  build.log contains the "all checks passed" line of every fork unit
+#       test (key ring, preload, allowlist, I2CP LeaseSet, F-8 CBOR, control
+#       channel, I2CP over a Unix socket)
 #   V3  build.log does NOT contain "No rule to make target"
 #   V4  number of "Applying:" lines equals number of patch files (round 7)
 #   V5  at least one build-log line per patched source .cpp (round 7)
 #   V6  round 8 item 2: INIM_TEST_HOOKS build markers both present --
 #       "OK: MaybeLoadTestKeyRing absent in regular build" and
 #       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
-#   V7  e1 evidence isolation: srv_identity in each <mode>.txt (case*, f4*) == 'Local
-#       address' of the SAME run dir's srv.log; for els* (ADR-018, srv's
+#   V7  e1 evidence isolation: srv_identity in each <mode>.txt (case*, f4*, ctl1) == 'Local
+#       address' of the SAME run dir's srv.log; for els* and ctl2 (srv's
 #       Destination is an I2CP session) srv_store_hash == the first F-12
 #       accept line of that srv.log; a missing identifier is FAIL
 #   V8  round 13: e1 completeness + no key material -- exactly one run dir
@@ -68,12 +70,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -96,9 +98,10 @@ else
   fi
 
   # V5 (round 7 item 3): at least one compiler line per source file changed by
-  # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files).
+  # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files;
+  # F-8: InimCbor|InimControl|InimLocalSocket|ClientContext).
   v5=ok
-  for src in Destination Blinding LeaseSet I2CP Garlic; do
+  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext; do
     # the patch hunks modify "$src.cpp" under some directory; we require the
     # build log to contain at least one compile/mention line for that file.
     if ! grep -q "$src\.cpp" "$LOG_FILE"; then
@@ -147,11 +150,11 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
-          els*)
-            # ADR-018: srv's Destination is an I2CP session (no 'Local address');
+          els*|ctl2*)
+            # ADR-018 (and F-8 ctl2): srv's Destination is an I2CP session (no 'Local address');
             # the store hash derived from srv.keys binds srv.log to this run
             sid_case=$(grep -aoE 'srv_store_hash=[a-z2-7]+' "$c" | head -1 | cut -d= -f2)
             sid_log=$(grep -aoE 'I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+' "$d/srv.log" 2>/dev/null | head -1 | awk '{print $NF}') ;;
@@ -177,7 +180,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -204,7 +207,7 @@ else
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
     # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -243,6 +246,9 @@ else
         els2)      need="OK(V7)|OK(els2): C1:|OK(els2): C2:|OK(els2): C3:|OK(els2): 1:|OK(els2): 2:|PASS (scenario expectations" ;;
         elsdeny)   need="OK(V7)|OK(elsdeny): C1:|OK(elsdeny): C2:|OK(elsdeny): C3:|OK(elsdeny): 1:|OK(elsdeny): 2:|OK(elsdeny): 3:|OK(elsdeny): 4:|PASS (scenario expectations" ;;
         elsrevoke) need="OK(V7)|OK(elsrevoke): C1:|OK(elsrevoke): C2:|OK(elsrevoke): C3:|OK(elsrevoke): 1:|OK(elsrevoke): 2:|OK(elsrevoke): 3:|OK(elsrevoke): 4:|PASS (scenario expectations" ;;
+        # F-8 stand modes (docs/plans/f8-test-matrix.md)
+        ctl1)      need="OK(V7)|OK(ctl1): 0:|OK(ctl1): S1: cli TCP 7654 refused|OK(ctl1): S1/S3: cli.log|OK(ctl1): S2: cli i2cp socket mode 0600|OK(ctl1): S2: cli ctl socket mode 0600|OK(ctl1): S3: cli i2cp: other user refused by the file mode|OK(ctl1): S3: cli ctl: other user refused by the file mode|OK(ctl1): S3: cli i2cp: other user closed by the router|OK(ctl1): S3: cli ctl: other user closed by the router|OK(ctl1): S4: cli control hello v=1|OK(ctl1): 1:|OK(ctl1): 2:|OK(ctl1): 3:|OK(ctl1): 4:|OK(ctl1): 5:|OK(ctl1): 6:|OK(ctl1): 7:|PASS (scenario expectations" ;;
+        ctl2)      need="OK(V7)|OK(ctl2): 0:|OK(ctl2): S1: srv TCP 7655 refused|OK(ctl2): S1/S3: srv.log|OK(ctl2): S2: srv i2cp socket mode 0600|OK(ctl2): S2: srv ctl socket mode 0600|OK(ctl2): S3: srv i2cp: other user refused by the file mode|OK(ctl2): S3: srv ctl: other user refused by the file mode|OK(ctl2): S3: srv i2cp: other user closed by the router|OK(ctl2): S3: srv ctl: other user closed by the router|OK(ctl2): S4: srv control hello v=1|OK(ctl2): S1: cli TCP 7654 refused|OK(ctl2): S1/S3: cli.log|OK(ctl2): S2: cli i2cp socket mode 0600|OK(ctl2): S2: cli ctl socket mode 0600|OK(ctl2): S3: cli i2cp: other user refused by the file mode|OK(ctl2): S3: cli ctl: other user refused by the file mode|OK(ctl2): S3: cli i2cp: other user closed by the router|OK(ctl2): S3: cli ctl: other user closed by the router|OK(ctl2): S4: cli control hello v=1|OK(ctl2): 1:|OK(ctl2): 2:|OK(ctl2): 3:|OK(ctl2): 4:|OK(ctl2): 5:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'
