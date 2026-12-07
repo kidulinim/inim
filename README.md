@@ -13,7 +13,6 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **ADR-018 / F-12 PASSED** — the core builds the Encrypted LeaseSet over I2CP, 17/17 modes in CI ([ADR](docs/adr/ADR-018-encrypted-leaseset-construction.md), [results](docs/plans/adr018-results.md)) |
-
 | Next | **F-5/F-8** (control channel and events, incl. LeaseSet verification), then E-2…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
