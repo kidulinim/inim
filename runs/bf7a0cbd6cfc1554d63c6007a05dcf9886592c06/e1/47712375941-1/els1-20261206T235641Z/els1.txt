@@ -1,0 +1,29 @@
+ADR-018 els1: b33=4spgswgdpilp3xjhm4pk7qwob4tsbxhqmmf4ygkgycirqr2clx3aixbe.b32.i2p
+srv_identity=izdnhlykoohbkf7cfnlswa34wkjzqvit4rm4y6a25xrdmvnho45q
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=31881 ls_sent=True
+owner_published=1796601556
+owner_f12_line=23:59:16@494/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash m3ax4d4ky3iw6i4ddvw6rtmvobslebl2ipdzlglcs6yf3tvivc2q, published 1796601556, expires 1796601600
+type5_on_floodfills=2/2 store_hash=m3ax4d4ky3iw6i4ddvw6rtmvobslebl2ipdzlglcs6yf3tvivc2q
+  [owner] -> CreateLeaseSet2 (2 leases)
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=32577 ls_sent=True
+  [A] <- HostReply result=1 ident_len=0 (resolve1)
+resolve1_time_local=23:59:23 result=1
+  FAIL: resolve1 did not return srv's identity
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1796601556 m3ax4d4ky3iw6i4ddvw6rtmvobslebl2ipdzlglcs6yf3tvivc2q
+  f12: accept 1796601561 m3ax4d4ky3iw6i4ddvw6rtmvobslebl2ipdzlglcs6yf3tvivc2q
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=m3ax4d4ky3iw6i4ddvw6rtmvobslebl2ipdzlglcs6yf3tvivc2q
+  OK(els1): C1: 2 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els1): C2: I2CP session allowlist enabled with 1 key
+  OK(els1): C3: type-5 LeaseSet on every floodfill (2/2)
+  FAIL(els1): 1: resolve1 not result=0
+  FAIL(els1): 2: owner did not receive els1-ping
+  FAIL(els1): 3: client did not receive els1-pong
+  FAIL(els1): 4: ping_send_time_local missing
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir

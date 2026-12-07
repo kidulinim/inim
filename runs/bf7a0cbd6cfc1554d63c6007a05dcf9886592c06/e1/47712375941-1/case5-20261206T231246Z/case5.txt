@@ -1,0 +1,28 @@
+E-1 case4/5: host=127.0.0.1 port=7654 b33=ws343gvmmwwseodqzl5syowmpy5rihutmmq4ubpwmci6pntfme3cswdq.b32.i2p budget=90s with_trigger=True with_send=False
+srv_identity=2a65yf6y5sg7lzqv4jn5ih6zpfnlthzcu2exsnjojbkzdrwh5efa
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=15049
+  -> CreateLeaseSet2 (type 41, 1 leases) in reply to RequestVariableLeaseSet
+  -> HostLookup resolve1 (reqId=1796598933)
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=23:15:26
+resolve2_send_time_local=23:15:29
+  -> HostLookup resolve2-cache-window (reqId=1796598936)
+  <- HostReply result=0 ident_len=391 (resolve2-cache-window)
+resolve2_time_local=23:15:29
+removal_time_local=23:15:32 hook_result=removed
+  -> HostLookup resolve-after-removal (reqId=1796598939)
+  <- HostReply result=1 ident_len=0 (resolve-after-removal)
+resolve_final_time_local=23:15:32 result=1
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----
+  store_hash=yqkq4xkbtdwhjyl3zphm3xnqqmusz3xozis4zbgaiqo3uzm2ro7q send1= send2= resolve1=23:15:26 resolve2=23:15:29 removal=23:15:32
+  dblookup_growth[resolve2_send..resolve2+2s]=0 store_hash=yqkq4xkbtdwhjyl3zphm3xnqqmusz3xozis4zbgaiqo3uzm2ro7q (expect 0)
+  OK(case5): cache hit: no DatabaseLookup for the store hash during the second resolve
+  OK(case5): LeaseSet cache evicted
+  OK(case5): post-removal resolve fail-closed (no key ring entry)
+fail
+  NOTE(case5): hook line not matched -- ecies_sessions recorded as-is (not a criterion)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
