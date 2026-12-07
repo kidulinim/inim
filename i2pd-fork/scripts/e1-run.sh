@@ -228,6 +228,17 @@ esac
 cat "$E1MAT/keyring.json"
 echo "[e1-run] server tunnel + keyring ($CASE) generated"
 
+# UTC-midnight guard (e1-lib.sh midnight_guard_wait): no mode publishes and
+# resolves an Encrypted LeaseSet across the day change. case6 is exempt: its
+# expiry wait is built to handle the day change (store hash per lookup date).
+MIDNIGHT_GUARD_WAIT=0
+if [ "$CASE" != "case6" ]; then
+  MIDNIGHT_GUARD_WAIT=$(midnight_guard_wait "$(( $(date -u +%s) % 86400 ))")
+  if [ "$MIDNIGHT_GUARD_WAIT" -gt 0 ]; then
+    echo "[e1-run] UTC-midnight guard: waiting ${MIDNIGHT_GUARD_WAIT}s (until 00:00:30 UTC)"
+    sleep "$MIDNIGHT_GUARD_WAIT"
+  fi
+fi
 echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
 # The stand startup (loopback NTCP2 mesh convergence) is flaky: 'Can't find
 # floodfill' transients and type-5 replication races can burn a single start.
@@ -930,6 +941,7 @@ fi
   echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "case: $CASE (FF_COUNT=$FF_COUNT)"
   echo "stand_attempts: $STAND_ATTEMPTS (failed: $FAILED_ATTEMPTS)"
+  echo "midnight_guard_wait_s: $MIDNIGHT_GUARD_WAIT"
   echo "kernel: $(uname -srmo 2>/dev/null || uname -a)"
   echo "g++: $(g++ --version 2>/dev/null | head -1)"
   echo "boost_libs: $(ldd "$HELPER" 2>/dev/null | grep -i boost | head -2)"

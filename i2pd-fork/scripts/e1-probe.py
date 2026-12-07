@@ -987,6 +987,14 @@ class OwnerSession(F4Session):
         super().__init__(host, port, "", helper, keysfile, ls_priv_hex, tag, opts)
 
     def _create_ls2(self):
+        # ADR-018 C-3: 'published' strictly increasing. The router may ask for
+        # a new LeaseSet within the same second as the last one (CI run
+        # 47712375941, elsdeny); an equal 'published' is refused (F-12) and the
+        # pending creation then ends the session. Wait for the next second
+        # (<= 1 s, well inside I2CP_LEASESET_CREATION_TIMEOUT = 10 s).
+        if self.published:
+            while int(time.time()) <= self.published[-1]:
+                time.sleep(0.05)
         out = subprocess.check_output([self.helper, "build-els", self.keysfile, self.ls_priv_hex,
                                        self.leases_hex or "-", ",".join(self.auth_pubs) or "-"])
         msg = hex2bytes(out.decode().strip())
@@ -1003,10 +1011,7 @@ class OwnerSession(F4Session):
     def republish(self, auth_pubs):
         """unsolicited CreateLeaseSet2 with a new client-auth list (same leases);
         returns the new outer published timestamp"""
-        if self.published:
-            while int(time.time()) <= self.published[-1]:
-                time.sleep(0.2)   # strictly newer published (F-12 refuses an equal one)
-        self.auth_pubs = list(auth_pubs)
+        self.auth_pubs = list(auth_pubs)   # _create_ls2 keeps 'published' strictly newer
         self._create_ls2()
         print(f"  [{self.tag}] -> CreateLeaseSet2 (unsolicited republish, published={self.published[-1]})")
         return self.published[-1]

@@ -12,14 +12,15 @@ The CI run of record is still to be added below ("Evidence of record").
 | Fork patches | `i2pd-fork/patches/0001–0007`; ADR-018 = `0006` (F-4 options for I2CP sessions), `0007` (F-12) |
 | Unit tests | `tests/test-i2cp-els` (L1–L10, I1–I5), `tests/test-allowlist` check 5; both builds |
 | Stand | E-1 loopback network (netid 77). `srv` runs I2CP on port 7655 and no server tunnel. The owner of `srv.keys` is an I2CP session on `srv`; its LeaseSet comes from `e1-keyhelper build-els`. The client is the probe's session on `cli`. |
-| Runner | `ci-e1-cases.sh`, 17 modes: 10 E-1, 3 F-4, 4 ADR-018. Rule self-test `e1-selftest.sh`: 115 checks. |
+| Runner | `ci-e1-cases.sh`, 17 modes: 10 E-1, 3 F-4, 4 ADR-018. Rule self-test `e1-selftest.sh`: 119 checks. |
 | Evidence | CI job `e1`; raw logs in the `ci-evidence` branch, `runs/<commit>/e1/<run-id>/<mode>-<time>/` |
 
 ## Evidence of record
 
 | Run | Code | Result |
 |---|---|---|
-| CI run of record | — | *to be added by the first run on the ADR-018 commit* |
+| CI run of record | — | *to be added* |
+| CI [47712375941](https://github.com/kidulinim/inim/actions/runs/47712375941) (attempt, not of record) | `bf7a0cbd` | `invalid`. 15/17 modes PASS; `els1` and `elsdeny` FAIL for test-side reasons (UTC midnight; same-second `published` from the stand-in core), V8 FAIL. See the matrix's procedure addendum and ADR-018 fact 8. Evidence: `runs/bf7a0cbd6cfc1554d63c6007a05dcf9886592c06/e1/47712375941-1/`. |
 | Local, emulated workflow (2026-12-06/07) | the ADR-018 commit | See below |
 
 How the local run was done:
@@ -32,7 +33,7 @@ What it showed:
 - **17/17 modes PASS**: 10 E-1, 3 F-4, 4 ADR-018. The suite took 74 min.
 - V1–V8 ok: V1/V4 7/7, V2 four markers, `evidence validation PASS`.
 - Unit tests pass in both builds.
-- Selftest: `ALL PASS (115)`.
+- Selftest: `ALL PASS (115)` (119 after the procedure addendum).
 
 ## Level 1 — unit tests
 

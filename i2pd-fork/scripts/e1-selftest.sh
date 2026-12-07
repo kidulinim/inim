@@ -462,6 +462,11 @@ v7_store_hash_check "$FC" "$FS" >/dev/null; t "T112 MUTATION v7_store_hash_check
 printf '%s\n' '09:59:59@1/error - LeaseSet2: Client cookie DH not found' '10:00:05@1/error - LeaseSet2: Client cookie DH not found' > "$FS"
 [ "$(needle_after "$FS" 10:00:00 'Client cookie DH not found')" = "1" ]; t "T114 needle_after: only lines at/after t0 count" 0 $?
 [ "$(needle_after "$FS" 23:59:58 'Client cookie DH not found' 10)" = "0" ]; t "T115 needle_after: window across midnight, out-of-window lines excluded" 0 $?
+# UTC-midnight guard
+[ "$(midnight_guard_wait 85499)" = "0" ]; t "T116 midnight_guard_wait: 23:44:59 UTC -> no wait" 0 $?
+[ "$(midnight_guard_wait 85500)" = "930" ]; t "T117 midnight_guard_wait: 23:45:00 UTC -> until 00:00:30 (930 s)" 0 $?
+[ "$(midnight_guard_wait 86356)" = "74" ]; t "T118 midnight_guard_wait: 23:59:16 UTC (the failed els1) -> 74 s" 0 $?
+[ "$(midnight_guard_wait 10)" = "20" ] && [ "$(midnight_guard_wait 30)" = "0" ]; t "T119 midnight_guard_wait: 00:00:10 -> 20 s; 00:00:30 -> no wait" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

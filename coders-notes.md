@@ -40,3 +40,9 @@ record.
   an I2CP-owner mode (`els*` style).
 - i2pd refuses a second I2CP session for the same Destination ("Create session
   duplicate address"): destroy the first before creating the second.
+- Near UTC midnight an Encrypted LeaseSet cannot be found for about a minute:
+  floodfills drop it with less than 51 s left, and its expiry is capped at
+  midnight. Stand modes do not start in [23:45:00, 00:00:30) UTC
+  (`midnight_guard_wait`).
+- The router may ask for a LeaseSet twice within one second; every answer
+  needs a newer `published` (ADR-018 C-3).

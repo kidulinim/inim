@@ -128,6 +128,18 @@ The auth list starts as the client credential plus self; the allowlist is the cl
 - All 17 modes pass in one CI run: 10 E-1, 3 F-4, 4 ADR-018.
 - V1–V8 ok, with V7 and V8 extended to the `els*` mode files.
 
+## Procedure addendum (2026-12-07, after CI run 47712375941)
+
+The criteria above are unchanged. The first CI run on the ADR-018 commit failed
+two modes for test-side reasons, both in the stand's stand-in for the core:
+
+| Mode | What happened | Fix (procedure only) |
+|---|---|---|
+| `els1` | Ran at 23:59 UTC. The owner published at 23:59:16 with expiry capped at 00:00:00. The floodfills dropped the LeaseSet three to five seconds later: less than 51 s was left, see ADR-018 fact 8. The resolve at 23:59:23 found nothing. | `e1-run.sh` does not start a mode in [23:45:00, 00:00:30) UTC (`midnight_guard_wait`, selftest T116–T119). `case6` is exempt: its expiry wait is built to handle the day change. |
+| `elsdeny` | The router asked for a LeaseSet twice in one second. The stand-in answered both with the same `published`, F-12 refused the second (as specified), and the pending creation ended the owner session. C1 failed on the refusal line. | The stand-in keeps `published` strictly increasing for every answer, not only for republishes. This is ADR-018 C-3. |
+
+Both failures were caught by the criteria as written. F-12 behaved as specified.
+
 ## Out of scope (named so nobody reads them in)
 
 - **Publish confirmation does not prove that a floodfill accepted the store.**

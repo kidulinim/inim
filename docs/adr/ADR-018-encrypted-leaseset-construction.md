@@ -77,6 +77,20 @@ Code references are to the pinned tree.
    nothing; a new LeaseSet is requested only on tunnel changes. The blinded key
    and the store hash change at 00:00 UTC.
 
+8. **Every day there is a short window with nothing to find.** Found in CI run
+   47712375941, mode `els1`, published at 23:59:16 UTC.
+   - An Encrypted LeaseSet's expiry is capped at the next UTC midnight, the end
+     of its blinding day.
+   - A floodfill drops a LeaseSet once it has less than 51 s left
+     (`LEASE_ENDDATE_THRESHOLD`, `NetDb::ManageLeaseSets`).
+
+   So from about 23:59:09 UTC until the first LeaseSet of the new day is
+   stored, a fresh lookup of a Secret Destination finds nothing. That
+   LeaseSet cannot be published before 00:00:00: the blinded key belongs to
+   the UTC day of `published`. Sessions already established are not affected,
+   because a client caches the inner LS2 until its own expiry. The same holds
+   for a `ClientDestination` (option B), so it does not change the decision.
+
 ## Options
 
 | | **A. Core builds over I2CP** | **B. Embedded `ClientDestination`** | **C. Hybrid (router builds with delegated keys)** |
@@ -188,9 +202,9 @@ Rejected alternatives:
 |---|---|
 | C-1 | **Inner LS2.** Standard LS2 signed with the Destination key, flag `published-encrypted`. Leases come from the last RequestVariableLeaseSet. Key sections: the profile's stable ECIES-X25519 key(s) (§6.5, §9.3), the same keys handed over in CreateLeaseSet2. |
 | C-2 | **Outer Encrypted LS2.** RedDSA blinding (sig type 11) for the UTC day of `published`, both layers, DH client auth. The entries are, in random order: one per authorised contact, the **self entry**, and dummy entries up to the size bucket (F-3, E-6). No PSK, no auth type 0. |
-| C-3 | **Timestamps.** `published` strictly increasing per Destination. `published + expires` ≤ min(last lease end, next 00:00 UTC). |
+| C-3 | **Timestamps.** `published` strictly increasing per Destination, including two answers to RequestVariableLeaseSet within one second. The router can ask again within the same second; the core then waits for the next second. An equal `published` is refused, and a refused pending creation ends the session (CI run 47712375941, `elsdeny`). `published + expires` ≤ min(last lease end, next 00:00 UTC). |
 | C-4 | **Session options.** `inim.requireClientAuthLeaseSet=true`; the F-4 options (or F-8 commands). Never `i2cp.leaseSetPrivKey`: it is refused (F-1, patch `0002`). |
-| C-5 | **Republish.** Answer every RequestVariableLeaseSet within 10 s (`I2CP_LEASESET_CREATION_TIMEOUT`), otherwise the router ends the session. Republish without being asked on every auth-list change, and at 00:00 UTC with the new day's LeaseSet (`published` ≥ midnight). The router may delay a publish by up to 20 s (`PUBLISH_MIN_INTERVAL`). |
+| C-5 | **Republish.** Answer every RequestVariableLeaseSet within 10 s (`I2CP_LEASESET_CREATION_TIMEOUT`), otherwise the router ends the session. Republish without being asked on every auth-list change, and at 00:00:00 UTC with the new day's LeaseSet (`published` ≥ midnight). The router may delay a publish by up to 20 s (`PUBLISH_MIN_INTERVAL`). The daily window of fact 8 is unavoidable: a lookup that fails between 23:59:00 and 00:01:00 UTC is retried after 00:00:30, not reported as "unreachable". The length of the window on the real network is measured in E-5. |
 | C-6 | **Revocation (§7.9 B.2).** `router_confirmed` only on an F-5 `leaseset_verified` with `published` ≥ the version that dropped the client. Older copies at floodfills and in peers' caches stay readable for that client until they expire (≤ lease lifetime, about 10 min, capped at midnight). Instant refusal comes from F-4 (§7.9 B.3). E-5 measures time to effect. |
 | C-7 | **Interop.** The core's LeaseSet must pass F-12. In Phase 4 the `els*` stand modes run with the Rust builder instead of `e1-keyhelper build-els`. |
 

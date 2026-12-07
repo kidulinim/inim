@@ -767,3 +767,22 @@ for l in lines:
 print(n)
 PYEOF
 }
+
+# UTC-midnight guard (CI run 47712375941, els1). A floodfill drops a LeaseSet
+# with less than 51 s left (LEASE_ENDDATE_THRESHOLD, NetDb::ManageLeaseSets),
+# and an Encrypted LeaseSet's expiry is capped at the next UTC midnight (its
+# blinding day). Between about 23:59:09 UTC and the first LeaseSet of the new
+# day a fresh lookup finds nothing (ADR-018, fact 8). A mode that publishes and
+# resolves in that window fails for that reason alone, so a mode does not
+# start in [23:45:00, 00:00:30) UTC. $1 = UTC seconds of the day. Prints the
+# seconds to wait (0 outside the window).
+midnight_guard_wait() {
+  local s="$1"
+  if [ "$s" -ge 85500 ]; then
+    echo $((86400 - s + 30))
+  elif [ "$s" -lt 30 ]; then
+    echo $((30 - s))
+  else
+    echo 0
+  fi
+}
