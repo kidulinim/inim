@@ -1,7 +1,6 @@
 # ADR-018 results — Encrypted LeaseSet built by the core over I2CP
 
-**Verdict: IMPLEMENTED — VERIFICATION PENDING.** Every criterion passes locally.
-The CI run of record is still to be added below ("Evidence of record").
+**Verdict: PASSED.** Every criterion passes; the CI run of record is below.
 
 - **Decision:** [ADR-018](../adr/ADR-018-encrypted-leaseset-construction.md), Option A.
 - **Criteria:** [`adr018-test-matrix.md`](adr018-test-matrix.md), fixed before the first run.
@@ -19,7 +18,7 @@ The CI run of record is still to be added below ("Evidence of record").
 
 | Run | Code | Result |
 |---|---|---|
-| CI run of record | — | *to be added* |
+| CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) (run of record) | `6789e52891d6cf27757177ec350d907ee7a89cde` | `success`. **17/17 modes PASS**, V1–V8 ok. `build` 5 min, `e1` 74 min (2026-12-07 08:12–09:33 UTC). Evidence: `runs/6789e52891d6cf27757177ec350d907ee7a89cde/e1/47778299808-1/`. |
 | CI [47712375941](https://github.com/kidulinim/inim/actions/runs/47712375941) (attempt, not of record) | `bf7a0cbd` | `invalid`. 15/17 modes PASS; `els1` and `elsdeny` FAIL for test-side reasons (UTC midnight; same-second `published` from the stand-in core), V8 FAIL. See the matrix's procedure addendum and ADR-018 fact 8. Evidence: `runs/bf7a0cbd6cfc1554d63c6007a05dcf9886592c06/e1/47712375941-1/`. |
 | Local, emulated workflow (2026-12-06/07) | the ADR-018 commit | See below |
 
@@ -107,3 +106,15 @@ first. The criteria are unchanged.
 
 All ten E-1 modes and all three F-4 modes pass on the same build in the same
 run.
+
+## What the CI logs show (run 47778299808)
+
+Values from the run of record (`runs/6789e52891d6cf27757177ec350d907ee7a89cde/e1/47778299808-1/`), mode's own `<mode>.txt`:
+
+- **`els1`** — 1 F-12 accept line, store hash `iacm6qy6fgvhkllkcsxqzbwc6yaelnppmg75au72sl2p7ois6yyq` (published 1796635399); issue ping 09:23:26 (owner received 09:23:26), pong 09:23:28 (client received 09:23:28); `refused 0 noinner 0`; type-5 2/2.
+- **`els2`** — 2 accepted lines (1796635569, 1796635589), same store hash `nxcj3avdht575mjhr5nnfhbdkvsngvbkios6yly3uhb2h52su4pq`; `resolve1_time_local=09:26:30 result=1` (agent excluded from the list); reason in `cli.log`: `error - LeaseSet2: Client cookie DH not found` at 09:26:30.
+
+- **`elsdeny`** — 4 accepted lines (1796635748, 5758, 5759, 5774), store hash `z6hke224bii6apwbpo3jjr5o4tdgexlzawp2lchggijws3xmopwq`, each strictly newer per the stand-in core rule; `refused 0 noinner 0`; `drop_report[ping..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0`; owner received nothing in 30 s; C1 4/4 ok.
+- **`elsrevoke`** — 4 accepted lines, store hash `dwawc7tvbllonwcwxkyuxb2w3wo2rvenzosrorjx5bzgicqnz5ia`; unsolicited republish `published=1796635960` at 09:32:40 (`T2 1796635960 > T1 1796635946`), publish confirmed at 09:32:51 (`republish_confirmed=True`, `confirm_time_local=09:32:51`); fresh session B of the off-key client resolved `result=1` at 09:32:57; reason in `cli.log`: `error - LeaseSet2: Client cookie DH not found` at 09:32:57.
+
+**Verdict: PASSED.** 17/17 modes PASS in the run of record (10 E-1 + 3 F-4 + 4 ADR-018), all validators V1-V8 ok, both jobs green.

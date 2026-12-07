@@ -1,6 +1,6 @@
 # ADR-018: Encrypted LeaseSet construction — core over I2CP vs embedded ClientDestination
 
-**Status: proposed (2026-12-07).** It becomes accepted when both hold:
+**Status: accepted (2026-12-07, owner).** Conditions (both held):
 
 - the owner approves;
 - the CI run of record is green for patches `0006`–`0007` and stand modes

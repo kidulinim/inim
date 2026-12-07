@@ -12,12 +12,11 @@ record.
   `-DINIM_TEST_HOOKS` builds clean, four unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
-- ADR-018 (proposed: the core builds the Encrypted LeaseSet over I2CP): router
-  side implemented, unit test and the four `els*` stand modes pass locally
-  ([results](docs/plans/adr018-results.md)). Next: the CI run of record (17
-  modes), recorded in `adr018-results.md`, the F-12 and G02 register rows, the
-  tallies and the README dashboard in one commit; ADR status → accepted after
-  the owner's approval.
+- ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
+  LeaseSet over I2CP): passed, CI run of record 47778299808, 17/17 modes
+  ([results](docs/plans/adr018-results.md)). Recorded in `adr018-results.md`,
+  the F-12 and G02 register rows (COMPLETE), the tallies and the README
+  dashboard in this commit.
 - After ADR-018: F-5/F-8 (incl. `leaseset_verified` and the type-5 publish
   verification fix), then E-2…E-10.
 

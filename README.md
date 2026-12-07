@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP) is proposed with the router side implemented and awaiting its CI run. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -12,15 +12,15 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-4 PASSED** — inbound allowlist by ECIES-X25519 static key, 13/13 modes in CI ([results](docs/plans/f4-results.md)) |
-| In verification | **ADR-018** — the core builds the Encrypted LeaseSet over I2CP; router side: patches 0006 (F-4 for I2CP sessions) and 0007 (F-12); passed locally, CI run of record pending ([ADR](docs/adr/ADR-018-encrypted-leaseset-construction.md), [results](docs/plans/adr018-results.md)) |
+| Last milestone | **ADR-018 / F-12 PASSED** — the core builds the Encrypted LeaseSet over I2CP, 17/17 modes in CI ([ADR](docs/adr/ADR-018-encrypted-leaseset-construction.md), [results](docs/plans/adr018-results.md)) |
+
 | Next | **F-5/F-8** (control channel and events, incl. LeaseSet verification), then E-2…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 5 %** of the project (effort estimate); criteria register: **7 of 150 (4 %)** |
+| **Completion** | **≈ 6 %** of the project (effort estimate); criteria register: **9 of 150 (6 %)** |
 | Latest status audit | 2026-12-07 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Seven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4 and F-11, and E-1. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 35 %, Phases 2–12 not started → ≈ 5 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Nine are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-12 and F-11, E-1, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 40 %, Phases 2–12 not started → ≈ 6 % of the total.
 
 ## What INIM is intended to provide
 
@@ -51,8 +51,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
   - `0004` F-4 — inbound allowlist by the sender's ECIES-X25519 static key in the New Session handler: unknown and anonymous senders dropped before the payload is decrypted, an allowlisted key accepted only after the payload AEAD succeeds, ElGamal new sessions dropped, no reply, rate-limited counters; removing a key revokes its sessions;
   - `0005` test-only live allowlist control for the F-4 stand, compiled only with `-DINIM_TEST_HOOKS`;
-  - `0006` F-4 — the allowlist options are also read for I2CP sessions (the INIM path; before, only server tunnels read them) (CI verification pending);
-  - `0007` F-12 (ADR-018) — the router accepts an Encrypted LeaseSet that the core built and signed with per-client DH auth: it reads it through the self entry, checks signature, identity, key and the UTC day, and publishes it under the right store hash; anything else is refused (CI verification pending).
+  - `0006` F-4 — the allowlist options are also read for I2CP sessions (the INIM path; before, only server tunnels read them);
+  - `0007` F-12 (ADR-018) — the router accepts an Encrypted LeaseSet that the core built and signed with per-client DH auth: it reads it through the self entry, checks signature, identity, key and the UTC day, and publishes it under the right store hash; anything else is refused.
 - **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 

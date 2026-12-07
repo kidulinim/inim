@@ -30,11 +30,11 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-11 | done — patch 0002, verified by E-1 |
 | F-2 | ADR-018: fork part = republish acceptance (F-12, `elsrevoke`) and the confirmation event (with F-5); the client list is built by the core |
 | F-3 | ADR-018: done by the core (padding buckets from E-6); nothing in the fork |
-| F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)); options for I2CP sessions: patch 0006 (CI pending) |
+| F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)); options for I2CP sessions: patch 0006, verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) (17/17 modes) |
 | F-5 … F-8 | not started |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
-| F-12 | implemented — patch 0007 (ADR-018, spec v0.12 proposed); unit test and the four `els*` stand modes pass locally; CI pending ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |
+| F-12 | done — patch 0007 (ADR-018, accepted 2026-12-07 by the owner), verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808): 17/17 modes PASS ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |
 
 ## Layout
 
