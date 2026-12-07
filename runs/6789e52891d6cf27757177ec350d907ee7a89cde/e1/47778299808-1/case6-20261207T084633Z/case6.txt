@@ -1,0 +1,80 @@
+E-1 case6: host=127.0.0.1 port=7654 b33=s5vefsgvlmkzh5ksgh5efhne4vh4kddkbfsg4ph7lenoggtmm4xo7lcn.b32.i2p
+srv_dest_b64=anMr5s8apEwhu6LTVbxh-CSn2Y2Z5T0WIOtG~NR8pjQ=
+srv_identity=njzsxzwpdkseyin3uljvlpdb7askpwmnthst2fra5ndpzvd4uy2a
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=65400
+  -> CreateLeaseSet2 (type 41, 2 leases) in reply to RequestVariableLeaseSet
+resolve1_start_time_local=08:49:17
+resolve1_start_utc_date=20261207
+  -> HostLookup resolve1 (reqId=1796633364)
+resolve1_reply_utc_date=20261207
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=08:49:17
+resolve1_identity_b32=njzsxzwpdkseyin3uljvlpdb7askpwmnthst2fra5ndpzvd4uy2a
+resolve1_expected_srv_identity_b32=njzsxzwpdkseyin3uljvlpdb7askpwmnthst2fra5ndpzvd4uy2a
+  -> SendMessage raw_len=28 (send1)
+  <- MessageStatus status=1 (send1)
+  <- MessageStatus status=4 (send1)
+send1_time_local=08:49:17 statuses=[1, 4]
+  [wait] expiry marker not yet, elapsed=5s
+  [wait] expiry marker not yet, elapsed=65s
+  [wait] expiry marker not yet, elapsed=125s
+  [wait] expiry marker not yet, elapsed=185s
+  [wait] expiry marker not yet, elapsed=245s
+  [wait] expiry marker not yet, elapsed=305s
+  [wait] expiry marker not yet, elapsed=365s
+  [wait] expiry marker not yet, elapsed=425s
+  [expiry] LAS anMr5s8a.. expired at 08:58:21
+ls_expired_time_local=08:58:21
+  -> SendMessage raw_len=28 (send2)
+  <- MessageStatus status=1 (send2)
+  <- MessageStatus status=21 (send2)
+send2_time_local=08:58:23 statuses=[1, 21]
+  -> SendMessage raw_len=28 (send3)
+  <- MessageStatus status=1 (send3)
+  <- MessageStatus status=21 (send3)
+send3_time_local=08:59:24 statuses=[1, 21]
+  [window] holding resolve2 until send2..+300s closes (317s left)
+  [window] holding resolve2 until send2..+300s closes (271s left)
+  [window] holding resolve2 until send2..+300s closes (225s left)
+  [window] holding resolve2 until send2..+300s closes (179s left)
+  [window] holding resolve2 until send2..+300s closes (133s left)
+  [window] holding resolve2 until send2..+300s closes (87s left)
+  [window] holding resolve2 until send2..+300s closes (41s left)
+send2_no_delivery_hold_measured_s=320.3
+send2_no_delivery_window_end_local=09:05:44
+resolve2_start_time_local=09:05:44
+resolve2_start_utc_date=20261207
+  -> HostLookup resolve2 (reqId=1796634351)
+resolve2_reply_utc_date=20261207
+  <- HostReply result=0 ident_len=391 (resolve2)
+resolve2_time_local=09:05:44
+resolve2_identity_b32=njzsxzwpdkseyin3uljvlpdb7askpwmnthst2fra5ndpzvd4uy2a
+resolve2_expected_srv_identity_b32=njzsxzwpdkseyin3uljvlpdb7askpwmnthst2fra5ndpzvd4uy2a
+  -> SendMessage raw_len=28 (send4)
+  <- MessageStatus status=1 (send4)
+  <- MessageStatus status=4 (send4)
+send4_time_local=09:05:44 statuses=[1, 4]
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 6 log criteria (round 18 item 3) ----
+  srv_dest_b64=anMr5s8apEwhu6LTVbxh-CSn2Y2Z5T0WIOtG~NR8pjQ=
+  OK(case6): LAS expiry marker in cli.log -- test condition created
+  send2=08:58:23 send3=08:59:24 resolve2=09:05:44 send4=09:05:44
+  OK(case6): temporal markers -- all 6 unique, window >= 300s from send2, resolve2 after window
+case6_time_marker_check: OK -- 6 unique well-formed markers in order send2<send3<window_end<resolve2_start<resolve2<send4 (each step <= 1800 s), window >= 300 s from send2
+  OK(case6): per-send status attribution -- send2 and send3 both 21, no 4 (router does not self-heal)
+case6[send1]: statuses=[1, 4] (informational)
+case6[send2]: OK -- statuses=[1, 21], 21 present, no 4
+case6[send3]: OK -- statuses=[1, 21], 21 present, no 4
+case6[send4]: statuses=[1, 4] (informational)
+  rx_in_window[send1..+15s]=1 (expect >=1)
+  rx_in_window[send2..+300s]=0 (expect 0)
+  rx_in_window[send4..+15s]=1 (expect >=1)
+  resolve1: utc_date=20261207 store_hash=zbrmpowsa4qliupypgxl45gl3u2gd7s6al74vzpvleesxgufw3za window=[08:49:17..08:49:19] dblookup total=1 srv_verify=0 other=1
+  OK(case6): derived store hash zbrmpowsa4qliupypgxl45gl3u2gd7s6al74vzpvleesxgufw3za == hash srv published (floodfill Store request) -- derivation verified
+  OK(case6): resolve1: 1 client DatabaseLookup (srv verification lookups excluded) for the store hash -- lookups are visible in floodfill logs (positive control)
+  resolve2: utc_date=20261207 store_hash=zbrmpowsa4qliupypgxl45gl3u2gd7s6al74vzpvleesxgufw3za window=[09:05:44..09:05:46] dblookup total=1 srv_verify=0 other=1
+  OK(case6): resolve2: 1 client DatabaseLookup (srv verification lookups excluded) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

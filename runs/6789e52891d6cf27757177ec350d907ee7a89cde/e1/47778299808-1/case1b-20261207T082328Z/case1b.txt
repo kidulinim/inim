@@ -1,0 +1,24 @@
+E-1 case: host=127.0.0.1 port=7654 b33=wwsg4e7zg7xnp7x53yvr5po5ag6a2xwsqa2qys2kd3wzokavykzhovlh.b32.i2p budget=60s expect=pass
+probe_identity=jzdexwzjeajwkgcza5giggffc7to3p7kzevfqxdzs2jsveu2uo6q
+srv_identity=3im3ys3xzhxef63dm6eyovjxbuuhkzrfbxzootdqapq4xkqlejpa
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=17650
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796631959)
+  <- HostReply result=0 ident_len=391
+resolved_identity_sha256=da19bc4b77c9ee42fb6367898755370d287566250df2e74c7003e1cbaa0b225e
+resolved_identity_b32=3im3ys3xzhxef63dm6eyovjxbuuhkzrfbxzootdqapq4xkqlejpa
+expected_srv_identity_b32=3im3ys3xzhxef63dm6eyovjxbuuhkzrfbxzootdqapq4xkqlejpa
+PASS: identity MATCH (sha256 of HostReply identity == srv identity)
+  -> SendMessage (type 5) gzip/rayload raw_len=29
+  send_time_local=08:25:58
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+OK: identity MATCH, MessageStatus accepted (srv-side receipt is checked by e1-run.sh)
+---- case 1b srv-side checks (round 10 item 2.3) ----
+  send_time_local=08:25:58 window=[t_send .. t_send+15s] (same scale as i2pd log timestamps)
+  POS: 08:25:58@851/[1;31merror[0m - Destination: Missing datagram destination
+  VERDICT(1b): OK -- positive receive line in window, no errors
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
