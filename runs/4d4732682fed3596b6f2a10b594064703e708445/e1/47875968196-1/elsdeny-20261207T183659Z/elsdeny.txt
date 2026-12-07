@@ -1,0 +1,36 @@
+ADR-018 elsdeny: b33=nnd32xdhrnqclwfavsubjklcybg6pxfafnmgrb6rq4jspwl5xlbi44dn.b32.i2p
+srv_identity=qlcudjwlxy4d72qewd5j42zjbygdlrrna6tgnxtn6pcs5mrycfwa
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=10575 ls_sent=True
+owner_published=1796668773
+owner_f12_line=18:39:33@631/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja, published 1796668773, expires 1796669373
+type5_on_floodfills=2/2 store_hash=a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja
+  [owner] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=61646 ls_sent=True
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=18:39:44 result=0
+ping_send_time_local=18:39:45
+  [owner] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+owner_received_ping=False owner_rx_time_local=
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1796668773 a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja
+  f12: accept 1796668778 a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja
+  f12: accept 1796668788 a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=a235rvrl4jr7xzo6nt34jtiq2fnaqz7e5skex7cw33xnpcr367ja
+  OK(elsdeny): C1: 3 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(elsdeny): C2: I2CP session allowlist enabled with 1 key
+  OK(elsdeny): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(elsdeny): 1: client resolved srv's b33
+  OK(elsdeny): 2: owner received nothing in 30 s
+  drop_report[ping..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(elsdeny): 3: F-4 drop on the I2CP session: not_allowlisted=1, lines=1
+  per-packet NS failure lines[ping..]=0 (expect 0)
+  OK(elsdeny): 4: no per-packet failure lines
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
