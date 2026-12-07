@@ -483,6 +483,37 @@ printf '%s\n' '10:00:00@1/info - I2CP: listening on unix socket /tmp/x/cli-i2cp.
 ctl_log_check "$FL" 65534 >/dev/null; t "T122 MUTATION ctl_log_check: I2CP refusal of another uid only (655340) -> FAIL" 1 $?
 ctl_log_check "$FL" "" >/dev/null; t "T123 MUTATION ctl_log_check: uid not known -> FAIL (never a silent pass)" 1 $?
 python3 "$HERE/inimctl.py" --selftest >/dev/null; t "T124 inimctl.py: RFC 8949 vectors, canonical order, K4-K9 refusals" 0 $?
+# E-2 stand rules (e2-test-matrix.md: C0, criterion 8)
+echo "[selftest] === E-2: e2_f12_coverage, e2_nokey_idents ==="
+SC="$TMP/e2scan.txt"; EX="$TMP/e2exp.txt"
+# published 1765152000 = 2025-12-08 00:00:00 UTC, 1765151999 = 2025-12-07 23:59:59 UTC
+printf '%s\n' "0 20251208 $(printf 'a%.0s' $(seq 52))" "1 20251208 $(printf 'b%.0s' $(seq 52))" \
+              "0 20251207 $(printf 'c%.0s' $(seq 52))" "1 20251207 $(printf 'd%.0s' $(seq 52))" > "$EX"
+printf '%s\n' "accept 1765152000 $(printf 'a%.0s' $(seq 52))" "accept 1765152100 $(printf 'b%.0s' $(seq 52))" \
+              "refused 0" "noinner 0" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T125 e2_f12_coverage: both peers accepted under their own day's store hash -> OK" 0 $?
+printf '%s\n' "accept 1765152000 $(printf 'a%.0s' $(seq 52))" "refused 0" "noinner 0" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T126 MUTATION e2_f12_coverage: peer 1 never accepted -> FAIL" 1 $?
+printf '%s\n' "accept 1765151999 $(printf 'a%.0s' $(seq 52))" "accept 1765152100 $(printf 'b%.0s' $(seq 52))" \
+              "refused 0" "noinner 0" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T127 MUTATION e2_f12_coverage: peer 0's hash of 12-08 published on 12-07 (wrong day) -> FAIL" 1 $?
+printf '%s\n' "accept 1765152000 $(printf 'a%.0s' $(seq 52))" "accept 1765152100 $(printf 'b%.0s' $(seq 52))" \
+              "accept 1765152200 $(printf 'e%.0s' $(seq 52))" "refused 0" "noinner 0" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T128 MUTATION e2_f12_coverage: an accept line of an unknown keys file -> FAIL" 1 $?
+printf '%s\n' "accept 1765152000 $(printf 'a%.0s' $(seq 52))" "accept 1765152100 $(printf 'b%.0s' $(seq 52))" \
+              "refused 1" "noinner 0" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T129 MUTATION e2_f12_coverage: one F-12 refusal -> FAIL" 1 $?
+printf '%s\n' "accept 1765152000 $(printf 'a%.0s' $(seq 52))" "accept 1765152100 $(printf 'b%.0s' $(seq 52))" > "$SC"
+e2_f12_coverage "$SC" "$EX" >/dev/null; t "T130 MUTATION e2_f12_coverage: no refused/noinner counts in the scan -> FAIL (never a silent pass)" 1 $?
+FN="$TMP/e2cli.log"
+B1='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; B2='zzzz~~~~----zzzz~~~~----zzzz~~~~----zzzzzzz='
+printf '%s\n' "10:00:00@1/warn - Destination: F-1: no key ring entry for $B2, decrypting without a key (spec v0.10: fail closed)" \
+  "10:00:01@1/warn - Destination: F-1: no key ring entry for $B1, decrypting without a key (spec v0.10: fail closed)" \
+  "10:00:02@1/warn - Destination: F-1: no key ring entry for $B2, decrypting without a key (spec v0.10: fail closed)" \
+  "10:00:03@1/info - Destination: Key ring entry set for $B1" > "$FN"
+[ "$(e2_nokey_idents "$FN" | tr '\n' ' ')" = "$B1 $B2 " ]; t "T131 e2_nokey_idents: unique, C-sorted, I2P alphabet (- ~) kept whole" 0 $?
+: > "$FN"
+[ -z "$(e2_nokey_idents "$FN")" ]; t "T132 e2_nokey_idents: no such line -> empty (criterion 8 then fails)" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

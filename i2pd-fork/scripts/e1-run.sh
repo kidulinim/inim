@@ -26,6 +26,8 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json" \
       "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat" \
       "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json"
+# E-2 materials (created only by the e2 block below)
+rm -f "$E1MAT/pe2.json" "$E1MAT/e2-ls.dat" "$E1MAT/e2-expected.txt" "$E1MAT/e2-f12scan.txt" "$E1MAT"/e2-peer-*.keys
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -182,6 +184,82 @@ EOF
     echo "[e1-run] F-8: sockets in $CTL_SOCKDIR (I2CP + control, no TCP)";;
 esac
 
+# E-2 stand mode (docs/plans/e2-test-matrix.md): the F-1 key ring of ONE
+# client session on cli holds the credentials of 24 Secret Destinations, set
+# at run time over cli's control channel (F-8) -- no preload, no test hook,
+# I2CP and control on Unix sockets as in ctl*. Each Destination ("peer") is an
+# I2CP owner session on srv that builds its own Encrypted LeaseSet2 (ADR-018,
+# build-els) listing ONLY its own client credential (+ self entry). Roles:
+#   00         srv.keys, keyed (V7: owner 00 is accepted first)
+#   01 <-> 02  keyed, then swapped (each entry holds the other's credential)
+#   03..22     keyed
+#   23         keyed, then removed before the first resolve
+#   24         unkeyed; its LeaseSet lists peer 00's credential, which the
+#              ring holds under peer 00 (a router that tried other entries
+#              after a miss would open it)
+# Every key is generated here; private halves go to the probe by environment
+# only and are added to the secret scan (E2_SECRETS).
+E2_N=24; E2_SECRETS=""; E2_AUTH_PRIVS=""; E2_LS_PRIVS=""; E2_BLINDED=()
+e2_keys() { if [ "$1" = 0 ]; then echo "$E1MAT/srv.keys"; else printf '%s/e2-peer-%02d.keys\n' "$E1MAT" "$1"; fi; }
+if [ "$CASE" = e2 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  E2_PEERS=""; E2_AUTH_PUB0=""
+  for i in $(seq 0 $E2_N); do
+    kf=$(e2_keys "$i")
+    if [ "$i" = 0 ]; then
+      raw="$SRV_RAW"
+    else
+      "$HELPER" gen "$kf" > /dev/null || { echo "[e1-run] FAIL: e2 peer $i keygen" >&2; exit 1; }
+      raw=$("$HELPER" derive "$kf")
+    fi
+    IFS=';' read -r k64 _ apub apriv b33 blinded <<< "$raw"
+    lspub=$("$HELPER" gen-lskey "$E1MAT/e2-ls.dat" | sed -n 's/^pub_b64=//p')
+    lshex=$(head -c 64 "$E1MAT/e2-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    lsb64=$(head -c 64 "$E1MAT/e2-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e2-ls.dat"
+    if [ -z "$k64" ] || [ -z "$apub" ] || [ -z "$apriv" ] || [ -z "$b33" ] || [ -z "$blinded" ] \
+       || [ -z "$lspub" ] || [ "${#lshex}" != 64 ]; then
+      echo "[e1-run] FAIL: cannot generate the E-2 keys of peer $i" >&2; exit 1
+    fi
+    E2_SECRETS="$E2_SECRETS $k64 $apriv $lsb64"
+    E2_BLINDED[$i]="$blinded"
+    E2_LS_PRIVS="$E2_LS_PRIVS${E2_LS_PRIVS:+,}$lshex"
+    if [ "$i" = 0 ]; then E2_AUTH_PUB0="$apub"; fi
+    if [ "$i" = "$E2_N" ]; then
+      role=unkeyed; apub="$E2_AUTH_PUB0"
+    else
+      role=keyed; E2_AUTH_PRIVS="$E2_AUTH_PRIVS${E2_AUTH_PRIVS:+,}$apriv"
+    fi
+    E2_PEERS="$E2_PEERS${E2_PEERS:+,
+}    { \"idx\": $i, \"role\": \"$role\", \"keys\": \"$kf\", \"b33\": \"$b33\", \"blinded_b64\": \"$blinded\", \"auth_pub_b64\": \"$apub\", \"ls_pub_b64\": \"$lspub\" }"
+  done
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe2.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true;inbound.quantity=2;outbound.quantity=2;inbound.length=1;outbound.length=1",
+  "swap": [1, 2],
+  "removed": 23,
+  "unkeyed": $E2_N,
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON],
+  "peers": [
+$E2_PEERS
+  ]
+}
+EOF
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["peers"]) == 25' "$E1MAT/pe2.json" \
+    || { echo "[e1-run] FAIL: pe2.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-2: 25 owner Destinations on srv (00 = srv.keys), 24 credentials for cli's key ring; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -283,8 +361,8 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2)
-    # F-8: no preload -- the key ring is set through the control channel
+  ctl1|ctl2|e2)
+    # F-8 (and E-2): no preload -- the key ring is set through the control channel
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -395,14 +473,22 @@ case "$CASE" in
   f4allow|f4deny|f4revoke) PROBE_LAST="$E1MAT/pf4.json";;
   els1|els2|elsdeny|elsrevoke) PROBE_LAST="$E1MAT/pels.json";;
   ctl1|ctl2) PROBE_LAST="$E1MAT/pctl.json";;
+  e2) PROBE_LAST="$E1MAT/pe2.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
 PROBE_HOST=127.0.0.1; PROBE_PORT=7654; CTL_KEY_ENV=""
 case "$CASE" in ctl1|ctl2) PROBE_HOST=-; PROBE_PORT=0; CTL_KEY_ENV="$SRV_AUTH_PRIV";; esac
+# E-2: sockets from pe2.json; the 24 credentials and 25 owner LeaseSet keys go
+# to the probe by environment only, and are unset right after it.
+if [ "$CASE" = e2 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E2_AUTH_PRIVS="$E2_AUTH_PRIVS" E1_E2_OWNER_LS_PRIVS="$E2_LS_PRIVS"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
+unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1089,6 +1175,110 @@ case "$CASE" in
     ;;
 esac
 
+# E-2 stand mode (docs/plans/e2-test-matrix.md): criteria from the probe's
+# markers and the router logs
+if [ "$CASE" = e2 ]; then
+  CL="$LOGDIR/$CASE.txt"; CSRV="$WDIR/srv.stdout"; CCLI="$WDIR/cli.stdout"
+  { echo ""; echo "---- E-2 criteria (e2-test-matrix.md) ----"; } >> "$CL"
+  x_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  x_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  pl() { grep -a "^$1" "$CL" | head -1; }
+  # pv <marker> <key>: value of key=value on the probe's marker line
+  pv() { pl "$1" | grep -oE "(^| )$2=[^ ]*" | head -1 | sed 's/^ //; s/^[^=]*=//'; }
+  # 0
+  nh=0
+  for r in srv cli; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+  [ "$nh" = 0 ] && x_ok "0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)" \
+                || x_fail "0: inim.test.* option present in a router config"
+  # C0: every F-12 accept belongs to one of the 25 keys files, all 25 covered
+  els_f12_scan "$CSRV" > "$E1MAT/e2-f12scan.txt"
+  sed 's/^/  f12: /' "$E1MAT/e2-f12scan.txt" >> "$CL"
+  : > "$E1MAT/e2-expected.txt"
+  for d in $(awk '/^accept /{print $2}' "$E1MAT/e2-f12scan.txt" | while read -r pub; do date -u -d "@$pub" +%Y%m%d; done | sort -u); do
+    for i in $(seq 0 $E2_N); do
+      echo "$i $d $("$HELPER" storehash "$(e2_keys "$i")" "$d")" >> "$E1MAT/e2-expected.txt"
+    done
+  done
+  cov=$(e2_f12_coverage "$E1MAT/e2-f12scan.txt" "$E1MAT/e2-expected.txt"); rcov=$?
+  ofl=$(pl e2_owners_on_floodfills=)
+  if [ "$rcov" = 0 ] && [ "$ofl" = "e2_owners_on_floodfills=25/25" ]; then
+    x_ok "C0: 25 owner LeaseSets, each under its own keys file's store hash ($cov); $ofl"
+  else
+    x_fail "C0: $cov; ${ofl:-no probe line}"
+  fi
+  PUB1=$(awk '/^accept /{print $2; exit}' "$E1MAT/e2-f12scan.txt")
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  # 1
+  if [ "$(pv e2_r0_00 result)" = 1 ] && [ "$(pv e2_r0_00 no_key_ring_entry_self)" -ge 1 ] 2>/dev/null; then
+    x_ok "1: empty ring: peer 00 result=1, 'no key ring entry' for its blinded identity"
+  else
+    x_fail "1: empty ring: $(pl e2_r0_00)"
+  fi
+  # 2
+  nmiss=0
+  for i in $(seq 0 $((E2_N - 1))); do
+    grep -aqF "Key ring entry set for ${E2_BLINDED[$i]}" "$CCLI" || nmiss=$((nmiss + 1))
+  done
+  CLI_B32=$("$HELPER" ident "$E1MAT/cli.keys")
+  nlines=$(grep -acF "InimControl: keyring.set for $CLI_B32.b32.i2p -> ok" "$CCLI")
+  calls_ok=$(pv e2_keyring_set_calls ok)
+  if [ "$(pl e2_keyring_set_initial=)" = "e2_keyring_set_initial=24/24" ] && [ "$nmiss" = 0 ] \
+     && [ "$calls_ok" = 29 ] && [ "$nlines" = "$calls_ok" ]; then
+    x_ok "2: 24 keyring.set ok; 'Key ring entry set' for each of the 24 blinded identities; InimControl ok lines=$nlines = ok answers=$calls_ok"
+  else
+    x_fail "2: $(pl e2_keyring_set_initial=) missing_set_lines=$nmiss InimControl_ok_lines=$nlines ok_answers=${calls_ok:-?}"
+  fi
+  # 3
+  [ "$(pl e2_round1_own_identity=)" = "e2_round1_own_identity=21/21" ] \
+    && x_ok "3: round 1: 21/21 peers with their own credential resolved to their own identity" \
+    || x_fail "3: $(pl e2_round1_own_identity=)"
+  # 4
+  s4=1
+  for t in e2_r1_01 e2_r1_02; do
+    [ "$(pv $t result)" = 1 ] && [ "$(pv $t cookie_dh_not_found)" -ge 1 ] 2>/dev/null \
+      && [ "$(pv $t no_key_ring_entry_self)" = 0 ] || s4=0
+  done
+  [ "$s4" = 1 ] && x_ok "4: swapped 01/02: result=1, 'Client cookie DH not found', no 'no key ring entry' for self" \
+                || x_fail "4: $(pl e2_r1_01) | $(pl e2_r1_02)"
+  # 5
+  if [ "$(pl e2_removed_23_removed=)" = "e2_removed_23_removed=True" ] \
+     && grep -aqF "Key ring entry removed for ${E2_BLINDED[23]}" "$CCLI" \
+     && [ "$(pv e2_r1_23 result)" = 1 ] && [ "$(pv e2_r1_23 no_key_ring_entry_self)" -ge 1 ] 2>/dev/null; then
+    x_ok "5: removed 23: removed=true, 'Key ring entry removed', resolve result=1 with 'no key ring entry'"
+  else
+    x_fail "5: $(pl e2_removed_23_removed=) | $(pl e2_r1_23)"
+  fi
+  # 6
+  if [ "$(pv e2_r1_24 result)" = 1 ] && [ "$(pv e2_r1_24 no_key_ring_entry_self)" -ge 1 ] 2>/dev/null; then
+    x_ok "6: unkeyed 24 (lists peer 00's credential): result=1, 'no key ring entry' -- no fallback to another entry"
+  else
+    x_fail "6: $(pl e2_r1_24)"
+  fi
+  # 7
+  if [ "$(pl e2_restore_own_identity=)" = "e2_restore_own_identity=3/3" ] \
+     && [ "$(pl e2_keyed_resolved=)" = "e2_keyed_resolved=24/24 distinct_identities=24" ]; then
+    x_ok "7: restored 01/02/23 resolved to their own identities; 24 keyed peers, 24 distinct identities"
+  else
+    x_fail "7: $(pl e2_restore_own_identity=) | $(pl e2_keyed_resolved=)"
+  fi
+  # 8
+  got8=$(e2_nokey_idents "$CCLI" | tr '\n' ' ')
+  exp8=$(printf '%s\n' "${E2_BLINDED[0]}" "${E2_BLINDED[23]}" "${E2_BLINDED[24]}" | LC_ALL=C sort -u | tr '\n' ' ')
+  if [ -n "$got8" ] && [ "$got8" = "$exp8" ]; then
+    x_ok "8: 'no key ring entry' only for peers 00 (empty ring), 23 (removed), 24 (unkeyed)"
+  else
+    echo "  no-key idents: got=[$got8] expected=[$exp8]" >> "$CL"
+    x_fail "8: 'no key ring entry' lines name other blinded identities than 00/23/24"
+  fi
+  # 9
+  [ "$(pl e2_delivery=)" = "e2_delivery=24/24 foreign=0 to_unpinged_owners=0" ] \
+    && x_ok "9: each of the 24 owners received its own e2-ping, no foreign label" \
+    || x_fail "9: $(pl e2_delivery=)"
+  # 10
+  case "$(pl ctl_status=)" in "ctl_status=ok "*"'ready': True"*) x_ok "10: status ok, ready=true";;
+    *) x_fail "10: status ($(pl ctl_status=))";; esac
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -1102,7 +1292,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|e2) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -1115,6 +1305,8 @@ fi
 echo "[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)"
 export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_PRIV $SRV_LS_PRIV_B64 $CLI_LS_PRIV_B64 $OWNER_LS_PRIV_B64"
 export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
+# E-2: the 24 peer keys files, 25 client credentials and 25 owner LeaseSet keys
+[ -n "$E2_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E2_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

@@ -21,6 +21,9 @@ Modes:
   ctl1|ctl2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pctl.json>
          F-8: I2CP over Unix sockets only, key ring / allowlist through the
          INIM control channel; see docs/plans/f8-test-matrix.md.
+  e2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe2.json>
+         E-2: one client session, key ring of 24 peers set over the control
+         channel, 25 owner sessions on srv; see docs/plans/e2-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -1647,6 +1650,343 @@ def run_ctl(variant, host, port, b33name, helper, keysfile, srvkeys, params_path
     return 0
 
 
+# ---- E-2 stand mode e2 (docs/plans/e2-test-matrix.md) ----
+#
+# The F-1 key ring of ONE client session on cli holds the credentials of 24
+# Secret Destinations, set at run time over cli's control channel (F-8). Each
+# Destination is an I2CP owner session on srv (ADR-018, build-els) whose
+# Encrypted LeaseSet2 lists ONLY its own client credential (+ self entry), so a
+# resolve succeeds only with exactly that peer's key. Traps: 01/02 swapped,
+# 23 removed, 24 never keyed but authorising peer 00's credential.
+
+E2_LOOKUP_SEQ = [0]
+
+
+def e2_pump(sessions, budget, cond=lambda: False):
+    """service every session with ONE select() until cond() or the budget runs
+    out; returns cond(). The sequential pump() waits up to 0.2 s per session
+    and round -- with 26 sessions that is 5 s, too close to the 10 s in which
+    a RequestVariableLeaseSet must be answered (I2CP_LEASESET_CREATION_TIMEOUT)."""
+    end = time.time() + budget
+    while True:
+        if cond():
+            return True
+        left = end - time.time()
+        if left <= 0:
+            return cond()
+        socks = {s.sock: s for s in sessions}
+        try:
+            r, _, _ = select.select(list(socks), [], [], min(0.5, left))
+        except (OSError, ValueError):
+            r = []
+        for sk in r:
+            socks[sk].read(0)
+
+
+class E2LogTail:
+    """reads a router log incrementally from a byte offset (default: its
+    current end), whole lines only"""
+
+    def __init__(self, path, offset=None):
+        self.path = path
+        if offset is None:
+            try:
+                offset = os.path.getsize(path)
+            except OSError:
+                offset = 0
+        self.offset = offset
+        self.text = ""   # everything read so far
+
+    def poll(self):
+        """new whole lines since the last poll (also appended to self.text)"""
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.offset)
+                data = f.read()
+        except OSError:
+            return ""
+        cut = data.rfind(b"\n") + 1
+        self.offset += cut
+        new = data[:cut].decode("utf-8", "replace")
+        self.text += new
+        return new
+
+
+def e2_resolve(sess, sessions, name, budget=30):
+    """HostLookup of name on sess, answer matched by request id; returns
+    (result, identity) or (-1, b"") on timeout. Other sessions are pumped."""
+    E2_LOOKUP_SEQ[0] += 1
+    req_id = (0x45320000 + E2_LOOKUP_SEQ[0]) & 0xFFFFFFFF
+    rid = struct.pack(">I", req_id)
+    nb = name.encode()
+    sess.sock.sendall(frame(T_HOST_LOOKUP, struct.pack(">H", sess.session_id) + rid
+                            + struct.pack(">I", 8000) + bytes([1, len(nb)]) + nb))
+    got = []
+
+    def answered():
+        for pl in sess.host_replies:
+            if len(pl) >= 7 and pl[2:6] == rid:
+                got.append(pl)
+                return True
+        return False
+    e2_pump(sessions, budget, answered)
+    if not got:
+        return -1, b""
+    pl = got[0]
+    return pl[6], pl[7:]
+
+
+def e2_sha_b32(ident):
+    return base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
+
+
+def run_e2(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    peers = p["peers"]
+    keyed = [q for q in peers if q["role"] == "keyed"]
+    auth_privs = [x for x in os.environ.get("E1_E2_AUTH_PRIVS", "").split(",") if x]
+    ls_privs = [x for x in os.environ.get("E1_E2_OWNER_LS_PRIVS", "").split(",") if x]
+    if len(auth_privs) != len(keyed) or len(ls_privs) != len(peers) or any(len(h) != 64 for h in ls_privs):
+        print("  FAIL: E1_E2_AUTH_PRIVS / E1_E2_OWNER_LS_PRIVS not set or wrong count")
+        return 1
+    cred = {q["idx"]: i2p_b64_decode(auth_privs[k]) for k, q in enumerate(keyed)}
+    swap_a, swap_b = p["swap"]
+    removed, unkeyed = p["removed"], p["unkeyed"]
+    by_idx = {q["idx"]: q for q in peers}
+    cli_log, srv_log = p["cli_log_path"], p["srv_log_path"]
+    failures = []
+
+    def now():
+        return time.strftime("%H:%M:%S", time.localtime())
+
+    for q in peers:   # expected identity and today's store hash, from the keys files only
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+    print(f"E-2 e2: peers={len(peers)} keyed={len(keyed)} swap={swap_a},{swap_b} "
+          f"removed={removed} unkeyed={unkeyed} (unkeyed lists peer {peers[0]['idx']:02d}'s credential)")
+    print(f"srv_identity={peers[0]['ident_b32']}")
+
+    # ---- owners on srv; C0 gate ----
+    acc_needle = {q["idx"]: f"Encrypted LeaseSet2 accepted: store hash {q['store_hash']}," for q in peers}
+    ff_needle = {q["idx"]: f"Store request: LeaseSet2 of type 5 for {q['store_hash']}" for q in peers}
+    srv_tail = E2LogTail(srv_log, 0)
+    accepted = set()
+
+    def scan_srv():
+        new = srv_tail.poll()
+        for i, nd in acc_needle.items():
+            if nd in new:
+                accepted.add(i)
+
+    owners = {}
+
+    def make_owner(q):
+        o = OwnerSession("unix:" + p["srv_i2cp"], 0, helper, q["keys"], ls_privs[peers.index(q)],
+                         [q["auth_pub_b64"]], p["owner_opts"], tag="o%02d" % q["idx"])
+        owners[q["idx"]] = o
+        return o
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    o0 = make_owner(peers[0])
+    e2_pump([o0], 120, lambda: settled(o0))
+    e2_pump([o0], 20, lambda: (scan_srv(), peers[0]["idx"] in accepted)[1])
+    print(f"owner00_first_accept={peers[0]['idx'] in accepted} time_local={now()}")
+    if peers[0]["idx"] not in accepted:
+        print("  FAIL: owner 00 (srv.keys) not accepted first -- V7 binding not possible")
+        o0.destroy()
+        return 1
+    for q in peers[1:]:
+        make_owner(q)
+    all_owners = [owners[q["idx"]] for q in peers]
+    e2_pump(all_owners, 180, lambda: all(settled(o) for o in all_owners))
+    e2_pump(all_owners, 60, lambda: (scan_srv(), len(accepted) == len(peers))[1])
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+    on_ff = [set() for _ in ff_tails]
+
+    def scan_ff():
+        for k, t in enumerate(ff_tails):
+            new = t.poll()
+            for i, nd in ff_needle.items():
+                if nd in new:
+                    on_ff[k].add(i)
+        return all(len(s) == len(peers) for s in on_ff)
+    e2_pump(all_owners, 120, scan_ff)
+    for q in peers:
+        i, o = q["idx"], owners[q["idx"]]
+        print(f"e2_owner_{i:02d} ident={q['ident_b32']} store_hash={q['store_hash']} status={o.status} "
+              f"f12={'accepted' if i in accepted else 'missing'} "
+              f"floodfills={sum(i in s for s in on_ff)}/{len(on_ff)}")
+    n_ff = sum(1 for q in peers if all(q["idx"] in s for s in on_ff))
+    print(f"e2_owners_accepted={len(accepted)}/{len(peers)}")
+    print(f"e2_owners_on_floodfills={n_ff}/{len(peers)}")
+    if len(accepted) != len(peers) or n_ff != len(peers):
+        print("  FAIL: C0 gate -- not every owner's LeaseSet accepted and on every floodfill")
+        for o in all_owners:
+            o.destroy()
+        return 1
+
+    # ---- client session A on cli, control channel ----
+    a = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, os.urandom(32).hex(), "A")
+    sessions = all_owners + [a]
+    e2_pump(sessions, 120, lambda: settled(a))
+    print(f"  [A] session status={a.status} sessionID={a.session_id} ls_sent={a.ls_sent}")
+    if not a.ls_sent:
+        print("  FAIL: client session A: no CreateSession/LS2 exchange over the Unix socket")
+        for o in all_owners:
+            o.destroy()
+        return 1
+    cli_ident = b32_to_bytes(derive_ident(helper, keysfile))
+    cli_ctl = inimctl.CtlClient(p["cli_ctl"])
+    cli_ctl.hello()
+    sets = {"calls": 0, "ok": 0}
+
+    def kr_set(label, q, key):
+        sets["calls"] += 1
+        r = ctl_call(cli_ctl, label, "keyring.set", dest=cli_ident, blinded=i2p_b64_decode(q["blinded_b64"]),
+                     key=key, static=[i2p_b64_decode(q["ls_pub_b64"])])
+        if r:
+            sets["ok"] += 1
+        e2_pump(sessions, 0.05)
+        return r
+
+    def resolve(q, tag, needle=None):
+        """one resolve with its cli.log slice; prints one marker line"""
+        tail = E2LogTail(cli_log)
+        t = now()
+        rc, ident = e2_resolve(a, sessions, q["b33"] + ".b32.i2p")
+        if needle:
+            e2_pump(sessions, 10, lambda: (tail.poll(), needle in tail.text)[1])
+        else:
+            e2_pump(sessions, 1.0)
+            tail.poll()
+        sl = tail.text
+        match = bool(ident) and e2_sha_b32(ident) == q["ident_b32"]
+        cookie = sl.count("Client cookie DH not found")
+        nkr_self = sl.count("no key ring entry for " + q["blinded_b64"])
+        print(f"e2_{tag}_{q['idx']:02d} time_local={t} result={rc} identity_match={match} "
+              f"cookie_dh_not_found={cookie} no_key_ring_entry_self={nkr_self} "
+              f"no_key_ring_entry_any={sl.count('no key ring entry for ')}")
+        return rc, ident, match, cookie, nkr_self
+
+    def nkr(q):
+        return "no key ring entry for " + q["blinded_b64"]
+
+    # 1: empty ring
+    rc, _, _, _, ns = resolve(peers[0], "r0", nkr(peers[0]))
+    if rc != 1 or ns < 1:
+        failures.append(f"1: resolve of peer 00 with an empty ring: result={rc} no_key_ring_entry_self={ns}")
+
+    # 2: the 24 credentials
+    for q in keyed:
+        if not kr_set(f"keyring_set_{q['idx']:02d}", q, cred[q["idx"]]):
+            failures.append(f"2: keyring.set peer {q['idx']:02d} not ok")
+    print(f"e2_keyring_set_initial={sets['ok']}/{len(keyed)}")
+
+    # remove 23, swap 01 <-> 02 (no LeaseSet of these peers is cached yet)
+    r = ctl_call(cli_ctl, f"keyring_remove_{removed:02d}", "keyring.remove", dest=cli_ident,
+                 blinded=i2p_b64_decode(by_idx[removed]["blinded_b64"]))
+    print(f"e2_removed_{removed:02d}_removed={(r or {}).get('removed')}")
+    if not r or r.get("removed") is not True:
+        failures.append(f"5: keyring.remove peer {removed:02d}: {r}, expected ok with removed=true")
+    if not kr_set(f"keyring_swap_{swap_a:02d}", by_idx[swap_a], cred[swap_b]):
+        failures.append(f"4: keyring.set (swap) peer {swap_a:02d} not ok")
+    if not kr_set(f"keyring_swap_{swap_b:02d}", by_idx[swap_b], cred[swap_a]):
+        failures.append(f"4: keyring.set (swap) peer {swap_b:02d} not ok")
+
+    # round 1: all 25 peers
+    resolved = {}
+    n3 = n3_ok = 0
+    for q in peers:
+        i = q["idx"]
+        if i in (swap_a, swap_b):
+            rc, _, _, ck, ns = resolve(q, "r1", "Client cookie DH not found")
+            if rc != 1 or ck < 1 or ns != 0:
+                failures.append(f"4: swapped peer {i:02d}: result={rc} cookie_dh_not_found={ck} no_key_ring_entry_self={ns}")
+        elif i == removed:
+            rc, _, _, _, ns = resolve(q, "r1", nkr(q))
+            if rc != 1 or ns < 1:
+                failures.append(f"5: removed peer {i:02d}: result={rc} no_key_ring_entry_self={ns}")
+        elif i == unkeyed:
+            rc, _, _, _, ns = resolve(q, "r1", nkr(q))
+            if rc != 1 or ns < 1:
+                failures.append(f"6: unkeyed peer {i:02d}: result={rc} no_key_ring_entry_self={ns}")
+        else:
+            n3 += 1
+            rc, ident, match, _, _ = resolve(q, "r1")
+            if rc == HOST_REPLY_OK and match:
+                n3_ok += 1
+                resolved[i] = ident
+            else:
+                failures.append(f"3: peer {i:02d}: result={rc} identity_match={match}")
+    print(f"e2_round1_own_identity={n3_ok}/{n3}")
+
+    # 7: restore 01, 02, 23 with their own credentials
+    for i in (swap_a, swap_b, removed):
+        if not kr_set(f"keyring_restore_{i:02d}", by_idx[i], cred[i]):
+            failures.append(f"7: keyring.set (restore) peer {i:02d} not ok")
+    n7 = 0
+    for i in (swap_a, swap_b, removed):
+        rc, ident, match, _, _ = resolve(by_idx[i], "r2")
+        if rc == HOST_REPLY_OK and match:
+            n7 += 1
+            resolved[i] = ident
+        else:
+            failures.append(f"7: restored peer {i:02d}: result={rc} identity_match={match}")
+    print(f"e2_restore_own_identity={n7}/3")
+    distinct = len({e2_sha_b32(v) for v in resolved.values()})
+    print(f"e2_keyed_resolved={len(resolved)}/{len(keyed)} distinct_identities={distinct}")
+    if len(resolved) != len(keyed) or distinct != len(keyed):
+        failures.append(f"7: {len(resolved)} of {len(keyed)} keyed peers resolved, {distinct} distinct identities")
+    print(f"e2_keyring_set_calls={sets['calls']} ok={sets['ok']}")
+
+    # 9: one ping per keyed peer; each owner must get exactly its own label
+    labels = {i: "e2-ping-%02d" % i for i in resolved}
+    t_send = now()
+    for i, ident in sorted(resolved.items()):
+        gz = bytearray(gzip.compress(labels[i].encode(), mtime=0))
+        gz[4:8] = b"\0\0\0\0"
+        gz[9] = 18  # PROTOCOL_TYPE_RAW
+        a.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", a.session_id) + ident
+                             + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7)))
+        e2_pump(sessions, 0.1)
+    print(f"e2_ping_send_time_local={t_send}")
+
+    def own_label(i):
+        return any(d == labels[i].encode() for _, d in owners[i].inbox)
+    e2_pump(sessions, 60, lambda: all(own_label(i) for i in labels))
+    n_rx = n_foreign = 0
+    for i in sorted(labels):
+        got = own_label(i)
+        foreign = sum(1 for _, d in owners[i].inbox if d.startswith(b"e2-ping-") and d != labels[i].encode())
+        n_rx += got
+        n_foreign += foreign
+        print(f"e2_ping_{i:02d} received={got} foreign={foreign}")
+    stray = sum(1 for i in owners if i not in labels for _, d in owners[i].inbox if d.startswith(b"e2-ping-"))
+    print(f"e2_delivery={n_rx}/{len(labels)} foreign={n_foreign} to_unpinged_owners={stray}")
+    if n_rx != len(keyed) or n_foreign or stray:
+        failures.append(f"9: delivery {n_rx}/{len(keyed)}, foreign={n_foreign}, to unpinged owners={stray}")
+
+    # 10
+    r = ctl_call(cli_ctl, "status", "status", dest=cli_ident)
+    if not r or r.get("ready") is not True:
+        failures.append(f"10: status: {r}, expected ok with ready=true")
+
+    a.destroy()
+    for o in all_owners:
+        o.destroy()
+    cli_ctl.close()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
     """write a trigger file atomically (tmp + rename), then wait for the
     first line containing `needle` in log_path; returns (found, time, line)"""
@@ -1715,6 +2055,9 @@ if __name__ == "__main__":
     elif mode in ("ctl1", "ctl2"):
         rc = run_ctl(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e2":
+        rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode in ("f4allow", "f4deny", "f4revoke"):
         rc = run_f4(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

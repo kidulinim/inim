@@ -808,3 +808,50 @@ ctl_log_check() {
     || { echo "  ctl_log: no control-channel refusal of uid $OUID"; rc=1; }
   return $rc
 }
+
+# E-2 (docs/plans/e2-test-matrix.md, C0): F-12 coverage of the 25 owner keys
+# files. $1 = els_f12_scan output ("accept <published> <store_hash>",
+# "refused <n>", "noinner <n>"); $2 = expected lines "<idx> <YYYYMMDD>
+# <store_hash>" (e1-keyhelper storehash of each keys file for each UTC day an
+# accept line falls on). Every accept line must name the store hash of some
+# keys file for the UTC day of its 'published'; every idx must be covered;
+# no refusal, no unreadable inner layer. Prints one summary line; rc 0 = ok.
+e2_f12_coverage() {
+  python3 - "$1" "$2" << 'PYEOF'
+import sys, time
+scan, exp = sys.argv[1], sys.argv[2]
+want = {}          # (day, store_hash) -> idx
+peers = set()
+for l in open(exp):
+    f = l.split()
+    if len(f) == 3:
+        want[(f[1], f[2])] = f[0]; peers.add(f[0])
+covered, unknown, refused, noinner = set(), 0, None, None
+for l in open(scan):
+    f = l.split()
+    if len(f) == 3 and f[0] == "accept":
+        day = time.strftime("%Y%m%d", time.gmtime(int(f[1])))
+        idx = want.get((day, f[2]))
+        if idx is None:
+            unknown += 1
+        else:
+            covered.add(idx)
+    elif len(f) == 2 and f[0] == "refused":
+        refused = int(f[1])
+    elif len(f) == 2 and f[0] == "noinner":
+        noinner = int(f[1])
+missing = sorted(peers - covered, key=int)
+print("peers=%d covered=%d unknown=%d refused=%s noinner=%s missing=%s" % (
+    len(peers), len(covered), unknown, refused, noinner, ",".join(missing) or "-"))
+ok = peers and not missing and unknown == 0 and refused == 0 and noinner == 0
+sys.exit(0 if ok else 1)
+PYEOF
+}
+
+# E-2 (criterion 8): the blinded identities (I2P base64, 44 chars) named by
+# F-1 "no key ring entry for <ident>" lines of a client log, sorted (C
+# locale), unique. $1 = log.
+e2_nokey_idents() {
+  grep -aoE 'no key ring entry for [A-Za-z0-9~=-]{44}' "$1" 2>/dev/null \
+    | awk '{print $NF}' | LC_ALL=C sort -u
+}
