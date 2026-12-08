@@ -546,7 +546,8 @@ PYEOF
 #   that coincides with srv's schedule is counted as srv's too: fail closed
 #   (repeat the run), never a false PASS.
 #   Prints 'total=N srv_verify=M other=K'; the client's lookups are 'other'.
-#   rc always 0.
+#   rc always 0. Since 2026-12-09 no stand check uses it (case 6 uses
+#   dblookup_requesters); kept with its self-tests T93-T100 for the record.
 dblookup_attributed() {
   python3 - "$@" << 'PYEOF'
 import sys, re, base64
@@ -594,6 +595,83 @@ def is_srv(t):
     return (k == 'O' and 97 <= d <= 104) or (k == 'P' and 3 <= d <= 11)   # (b) / (c)
 mine = sum(1 for t in lookups if is_srv(t))
 print(f"total={len(lookups)} srv_verify={mine} other={len(lookups) - mine}")
+PYEOF
+}
+# dblookup_requesters <ff1.log> <ff2.log> <srv.log> <cli.log> <storehash_b32> <t1> <t2>:
+#   floodfill "DatabaseLookup for <store hash>" lines in [t1, t2], each
+#   attributed EXACTLY to its requester by the reply path it names (patch
+#   0010, INIM_TEST_HOOKS builds). The floodfill line reads
+#     NetDb: DatabaseLookup for <h> received flags=F reply tunnel T via G
+#   and the requester logged, before sending,
+#     Destination: DatabaseLookup for <h> sent to <ff> reply tunnel T via G
+#   A reply tunnel (id T at gateway G) is built by one router for one of its
+#   destinations, so a floodfill line is srv's / cli's iff srv.log / cli.log
+#   has a send line with the same h, T, G at most 5 s earlier (same host
+#   clock). Each send line explains one floodfill line. Everything else -- no
+#   reply fields (not a hooks build), no matching send line, a match in both
+#   logs -- is 'unattributed'. Case 5 counts cli + unattributed, so a lookup
+#   is excluded only when srv provably made it: never a false PASS.
+#   Prints 'total=N srv=M cli=K unattributed=U'. rc always 0.
+dblookup_requesters() {
+  python3 - "$@" << 'PYEOF'
+import sys, re, base64
+fa, fb, fsrv, fcli, hash_b32, t1, t2 = sys.argv[1:8]
+h = hash_b32.upper().rstrip('=')
+raw = base64.b32decode(h + '=' * (-len(h) % 8))
+b64 = base64.b64encode(raw).decode().rstrip('=')
+b64i = b64.replace('+', '-').replace('/', '~')
+key = '(?:' + re.escape(b64) + '|' + re.escape(b64i) + ')=*'
+ansi = re.compile(r'\x1b\[[0-9;]*m')
+def sec(ts):
+    hh, mm, ss = (int(x) for x in ts.split(':'))
+    return hh * 3600 + mm * 60 + ss
+def inwin(ts):
+    return (t1 <= ts <= t2) if t1 <= t2 else (ts >= t1 or ts <= t2)
+def lines(p):
+    try:
+        return [ansi.sub('', l) for l in open(p, errors='replace').read().splitlines()]
+    except OSError:
+        return []
+def norm(g):
+    return g.rstrip('=').replace('+', '-').replace('/', '~')
+look = re.compile(r'NetDb: DatabaseLookup for ' + key + r' received\b(?:.*? reply tunnel (\d+) via ([A-Za-z0-9+/~=-]+))?')
+sent = re.compile(r'Destination: DatabaseLookup for ' + key + r' sent to \S+ reply tunnel (\d+) via ([A-Za-z0-9+/~=-]+)')
+recv = []   # (sec, tid|None, gw|None)
+for p in (fa, fb):
+    for l in lines(p):
+        m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+        if not m or not inwin(m.group(1)):
+            continue
+        k = look.search(l)
+        if k:
+            recv.append((sec(m.group(1)), k.group(1), norm(k.group(2)) if k.group(2) else None))
+def sends(p):
+    out = []
+    for l in lines(p):
+        m = re.match(r'^(\d\d:\d\d:\d\d)', l)
+        k = sent.search(l) if m else None
+        if k:
+            out.append([sec(m.group(1)), k.group(1), norm(k.group(2)), False])
+    return out
+who = {'srv': sends(fsrv), 'cli': sends(fcli)}
+def match(t, tid, gw, tab):
+    for s in tab:   # earliest unused send line with the same reply path, <= 5 s before
+        if not s[3] and s[1] == tid and s[2] == gw and (t - s[0]) % 86400 <= 5:
+            return s
+    return None
+n = {'srv': 0, 'cli': 0, 'unattributed': 0}
+for t, tid, gw in sorted(recv):
+    if tid is None:
+        n['unattributed'] += 1
+        continue
+    hits = {w: match(t, tid, gw, tab) for w, tab in who.items()}
+    found = [w for w, s in hits.items() if s]
+    if len(found) == 1:
+        hits[found[0]][3] = True
+        n[found[0]] += 1
+    else:
+        n['unattributed'] += 1
+print(f"total={len(recv)} srv={n['srv']} cli={n['cli']} unattributed={n['unattributed']}")
 PYEOF
 }
 # hms_add <HH:MM:SS> <seconds>: clock time + seconds, wrapping at midnight

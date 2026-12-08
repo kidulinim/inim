@@ -46,6 +46,13 @@ scanner over keys and key-ring values in all encodings).
   100 s). A floodfill log line does not say who asked. The case-6 check therefore
   excludes srv's lookups using srv's own log (verification outcome, late reply,
   schedule); in every run exactly two lookups are left: resolve1 and resolve2.
+  Case 5 counted all lookups until 2026-12-09, when one of srv's verification
+  lookups landed in its cache-hit window (CI run 48097667452, commit `636e769`,
+  the F-5 commit; the second resolve itself was a cache hit). Since patch 0010
+  each lookup is attributed exactly by the reply path it names; only lookups
+  srv provably made are excluded ([matrix note](e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)).
+  Case 6 uses the same attribution since then: its schedule rule had given a
+  client lookup to srv in a local run (fail closed, no CI run affected).
 - **One-way traffic never creates an ECIES-X25519 session.** i2pd registers the
   outbound session only when the peer's NewSessionReply arrives; revocation
   must be tested on an established two-way session (spec v0.11 §0.8).

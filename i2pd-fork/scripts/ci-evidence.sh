@@ -230,7 +230,7 @@ else
         case2|case3) need="OK(V7)|OK(NC)|HostReply result=1" ;;
         # round 16: cases 4/5 + negative controls (markers printed by e1-run.sh)
         case4)  need="OK(V7)|OK(case4): ratchet session established|OK(case4): hook line result=removed|OK(case4): srv used the seeded LeaseSet key|OK(case4): LeaseSet cache evicted|OK(case4): post-removal resolve fail-closed" ;;
-        case5)  need="OK(V7)|OK(case5): cache hit|OK(case5): LeaseSet cache evicted|OK(case5): post-removal resolve fail-closed" ;;
+        case5)  need="OK(V7)|OK(case5): cache hit|OK(case5): lookup attribution positive control|OK(case5): LeaseSet cache evicted|OK(case5): post-removal resolve fail-closed" ;;
         case4nc) need="OK(V7)|OK(case4nc): no hook line|OK(case4nc): no LeaseSet cache evicted|OK(case4nc): delivery after the removal point" ;;
         case5nc) need="OK(V7)|OK(case5nc): no hook line|OK(case5nc): no LeaseSet cache evicted" ;;
         # cases 6/7 (matrix round 18: "case6, case7 are added to the V8

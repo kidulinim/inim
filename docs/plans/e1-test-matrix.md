@@ -78,6 +78,25 @@ The criteria were fixed before the runs they judge and are not revised after a r
 1. Cache hit before removal: a second resolve 3 s later causes no
    `DatabaseLookup` for the store hash in `[resolve2 send .. resolve2 reply + 2 s]`
    (window must end before the removal point).
+
+   *Measurement correction, 2026-12-09 — the criterion text is unchanged.*
+   The check counted every floodfill lookup of the store hash in the window.
+   srv looks up the same store hash to verify its own publication (5 s after
+   each publish, then every 100 s), and the floodfill line does not say who
+   asked. CI run 48097667452 (commit `636e769`) failed on one such lookup:
+   resolve2 was answered from the cache at 16:18:31; srv's verification
+   lookup reached ff1 at 16:18:33, with srv's `Published LeaseSet verified` in
+   the same second. Across the eight CI runs of case 5 so far, srv's
+   verification lookups came every 23–37 s. The window is three one-second
+   slots, so about one run in ten could fail this way. Since patch 0010
+   (`INIM_TEST_HOOKS` builds) the floodfill line carries the reply path the
+   lookup names (`reply tunnel <id> via <gateway>`), and every requester logs
+   the same path before sending. A lookup is excluded only when `srv.log` has
+   the matching send line (`dblookup_requesters` in `e1-lib.sh`). Lookups
+   matched to cli, and lookups that cannot be matched, still count. Added
+   with it, under the round-18 rule that a zero must not be an artefact:
+   resolve1's own lookup in `[resolve1 send .. resolve1 reply + 2 s]` must be
+   attributed to cli, or the case FAILs.
 2. After removal: `LeaseSet cache evicted`; a new resolve fails closed
    (`result=1`, `no key ring entry`).
 3. `case5nc`: no hook line; the resolve after the would-be removal succeeds.
@@ -102,6 +121,18 @@ srv stays online (its LeaseSet is renewed on tunnel rotation). One I2CP session:
    at 00:00 UTC). Positive controls: the derived hash equals the hash srv
    published (floodfill `Store request`), and resolve1's lookup is visible.
    srv's own publish-verification lookups of the same hash are excluded.
+
+   *Measurement correction, 2026-12-09 — the criterion text is unchanged.*
+   srv's lookups were excluded by srv's schedule (an outcome line within 3 s
+   after the lookup, 3–11 s after a publish, ~100 s after a verification).
+   That rule errs towards FAIL: a client lookup next to srv's verification is
+   given to srv. It did this in a local run on 2026-12-09 (resolve1: two
+   lookups in the window, srv's and cli's; both given to srv). No CI run so
+   far was affected: 8 runs, 16 windows, no srv lookup in any of them. A
+   lookup now counts as the client's only when `cli.log` has the matching
+   send line with the same reply path (patch 0010, `dblookup_requesters`; see
+   case 5). Earlier passes stand, because the old rule could only under-count
+   the client.
 7. send4: srv receipt `rx_in_window[send4..+15s] ≥ 1`.
 8. Marker order send2 < send3 < window end < resolve2 start < resolve2 reply <
    send4, each step a bounded forward distance (midnight-safe; an inversion fails).

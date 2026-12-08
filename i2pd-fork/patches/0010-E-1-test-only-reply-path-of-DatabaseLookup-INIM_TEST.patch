@@ -1,0 +1,78 @@
+From 8bae1916d088b1153961468c61a8e7e616ec0206 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 03:00:00 +0000
+Subject: [PATCH 10/10] E-1: test-only reply path of DatabaseLookup
+ (INIM_TEST_HOOKS builds only)
+
+In INIM_TEST_HOOKS builds:
+
+- the floodfill's debug line 'NetDb: DatabaseLookup for <key> received
+  flags=F' gains ' reply tunnel <id> via <gateway>', the reply path the
+  lookup names;
+- a destination logs, before sending a LeaseSet lookup, 'Destination:
+  DatabaseLookup for <key> sent to <floodfill> reply tunnel <id> via
+  <gateway>'.
+
+A reply tunnel is built by one router for one of its destinations, so the
+pair (tunnel id, gateway) tells the stand whose lookup a floodfill received.
+E-1 case 5 needs this: srv verifies its own publication with a lookup of
+the same store hash the client resolves, and the floodfill line alone does
+not say who asked. Both lines are debug level; regular builds keep the
+upstream line unchanged and log nothing new.
+---
+ libi2pd/Destination.cpp |  8 ++++++++
+ libi2pd/NetDb.cpp       | 11 +++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 026c761f..6e157fd0 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -1006,6 +1006,14 @@ namespace client
+ 							s->SendNextLeaseSetRequest (dest, request);
+ 						});
+ 				};
++#ifdef INIM_TEST_HOOKS
++			// INIM test-only (INIM_TEST_HOOKS builds only, E-1 case 5): the reply path
++			// this lookup names; the floodfill logs the same pair on receipt.
++			if (CheckLogLevel (eLogDebug))
++				LogPrint (eLogDebug, "Destination: DatabaseLookup for ", dest.ToBase64 (), " sent to ",
++					nextFloodfill->GetIdentHash ().ToBase64 (), " reply tunnel ", request->replyTunnel->GetNextTunnelID (),
++					" via ", request->replyTunnel->GetNextIdentHash ().ToBase64 ());
++#endif
+ 			request->outboundTunnel->SendTunnelDataMsgs (
+ 				{
+ 					i2p::tunnel::TunnelMessageBlock
+diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
+index 48ad68c1..d30d5bfe 100644
+--- a/libi2pd/NetDb.cpp
++++ b/libi2pd/NetDb.cpp
+@@ -957,7 +957,9 @@ namespace data
+ 		IdentHash replyIdent(buf + 32);
+ 		uint8_t flag = buf[64];
+ 
++#ifndef INIM_TEST_HOOKS
+ 		LogPrint (eLogDebug, "NetDb: DatabaseLookup for ", key, " received flags=", (int)flag);
++#endif
+ 		uint8_t lookupType = flag & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
+ 		const uint8_t * excluded = buf + 65;
+ 		uint32_t replyTunnelID = 0;
+@@ -966,6 +968,15 @@ namespace data
+ 			replyTunnelID = bufbe32toh (excluded);
+ 			excluded += 4;
+ 		}
++#ifdef INIM_TEST_HOOKS
++		// INIM test-only (INIM_TEST_HOOKS builds only, E-1 case 5): the upstream line
++		// plus the reply path the lookup names. A reply tunnel belongs to the router
++		// that built it, so the stand can tell whose lookup this was by matching the
++		// requester's 'Destination: DatabaseLookup for .. sent to ..' line.
++		if (CheckLogLevel (eLogDebug))
++			LogPrint (eLogDebug, "NetDb: DatabaseLookup for ", key, " received flags=", (int)flag,
++				" reply tunnel ", replyTunnelID, " via ", replyIdent.ToBase64 ());
++#endif
+ 		uint16_t numExcluded = bufbe16toh (excluded);
+ 		excluded += 2;
+ 		if (numExcluded > 512 || (excluded - buf) + numExcluded*32 > (int)msg->GetPayloadLength ())
+-- 
+2.43.0
+

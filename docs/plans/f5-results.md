@@ -14,10 +14,10 @@ run is recorded below.
 | Field | Value |
 |---|---|
 | i2pd base | 2.61.0, commit `635b013a612ff47278ef02acf8580a28e10e26c5` (pinned) |
-| Fork patches | `i2pd-fork/patches/0001–0009`; F-5 = `0009` |
+| Fork patches | `i2pd-fork/patches/0001–0009`; F-5 = `0009`. Since 2026-12-09 also `0010` (E-1 test-only: reply path of `DatabaseLookup`, for the case-5 measurement; no F-5 code) |
 | Unit tests | `tests/test-events` (E1–E6); `tests/test-control` C1 updated for eight operations; both builds |
 | Stand | E-1 loopback network (netid 77). F-8 setup: I2CP and control channel on Unix sockets. `srv`'s Destination is an I2CP session (owner) that builds its Encrypted LeaseSet2; `cli` runs the client session |
-| Runner | `ci-e1-cases.sh`, 21 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5. Rule self-test `e1-selftest.sh`: 124 checks (unchanged) |
+| Runner | `ci-e1-cases.sh`, 21 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5. Rule self-test `e1-selftest.sh`: 124 checks (unchanged). On `main` after the merge with E-2 and E-4: 23 modes (+ `e2`, `e4`), selftest 139; with the case-5 correction of 2026-12-09: 153 |
 | Evidence | CI job `e1`; raw logs in the `ci-evidence` branch, `runs/<commit>/e1/<run-id>/<mode>-<time>/` |
 
 ## Evidence of record
@@ -25,6 +25,7 @@ run is recorded below.
 | Run | Code | Result |
 |---|---|---|
 | CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI run [48097667452](https://github.com/kidulinim/inim/actions/runs/48097667452) (2026-12-08), not of record | `636e769f61b2eb1cfa62a89e9f88f058e780835c` (F-5 on top of E-2 and E-4, 23 modes) | `build` ok. `e1`: V1–V7 ok, **V8 FAIL**: 22 of 23 modes PASS, including `ev1`, `ev2`, `ctl1`, `ctl2`, `e2`, `e4`. `case5` failed its cache-hit check (`dblookup_growth = 1`). The lookup in the window was srv's own publish verification (16:18:33, `Published LeaseSet verified` in the same second), not the second resolve, which the cache answered at 16:18:31. This is a measurement fault of E-1 case 5 that predates F-5; about one run in ten is exposed to it. Fixed on 2026-12-09 by patch `0010` and exact attribution by reply path ([E-1 matrix note](e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)). `case6` was moved to the same attribution: its old rule could fail a correct run. Selftest 153. Rerun needed |
 | Local, emulated workflow (2026-12-08) | the F-5 commit | see "Full suite" below |
 
 ## Level 1 — unit test `test-events`

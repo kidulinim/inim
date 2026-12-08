@@ -608,6 +608,7 @@ case "$CASE" in
     RES1_TS=$(grep -aoE 'resolve1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     RES2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     RES2S_TS=$(grep -aoE 'resolve2_send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    RES1S_TS=$(grep -aoE 'resolve1_send_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     REML_TS=$(grep -aoE 'removal_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
     STORE_HASH=$(grep -ahoE 'Store request: LeaseSet2 of type 5 for [a-z2-7]+' "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null | head -1 | awk '{print $NF}')
     echo "  store_hash=$STORE_HASH send1=$SEND1_TS send2=$SEND2_TS resolve1=$RES1_TS resolve2=$RES2_TS removal=$REML_TS" >> "$LOGDIR/$CASE.txt"
@@ -661,7 +662,16 @@ case "$CASE" in
       # (the probe waits 3 s after resolve1's reply), so resolve1's own lookup
       # (same second as its reply) is never counted; it ends 2 s after the
       # second reply (log write lag). Unset marks are a FAIL, never a pass.
+      # 2026-12-09, measurement correction (criterion unchanged): srv
+      # verifies its own publication with a lookup of the SAME store hash
+      # (5 s after each publish, then every 100 s), and run 48097667452
+      # counted one (16:18:33, srv's 'Published LeaseSet verified' in the
+      # same second, 2 s after resolve2's cache-hit reply) as the second
+      # resolve's. Each floodfill lookup is now attributed by the reply path
+      # it names (dblookup_requesters, patch 0010); only lookups srv provably
+      # made are excluded -- the client's and unattributed ones count.
       RES2E_TS=$(date -d "$RES2_TS 2 seconds" +%H:%M:%S 2>/dev/null)
+      attr=""
       if [ -z "$RES2S_TS" ] || [ -z "$RES2E_TS" ] || [ -z "$STORE_HASH" ]; then
         growth="not-evaluated"
       elif [ -n "$REML_TS" ] && [ ! "$REML_TS" \> "$RES2E_TS" ]; then
@@ -670,13 +680,32 @@ case "$CASE" in
         # 3 s to guarantee this -- an overlap is a FAIL, never a pass
         growth="not-evaluated(window overlaps removal at $REML_TS)"
       else
-        growth=$(dblookup_growth "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$STORE_HASH" "$RES2S_TS" "$RES2E_TS")
+        attr=$(dblookup_requesters "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$CSRV" "$CCLI" "$STORE_HASH" "$RES2S_TS" "$RES2E_TS")
+        growth=$(echo "$attr" | sed -n 's/.*cli=\([0-9]*\) unattributed=\([0-9]*\).*/\1 \2/p' | awk 'NF==2{print $1+$2}')
+        [ -n "$growth" ] || growth="not-evaluated(attribution output '$attr')"
       fi
-      echo "  dblookup_growth[resolve2_send..resolve2+2s]=$growth store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
+      echo "  dblookup_not_srv[resolve2_send..resolve2+2s]=$growth ($attr) store_hash=$STORE_HASH (expect 0)" >> "$LOGDIR/$CASE.txt"
       if [ "$growth" = "0" ]; then
-        c45_ok case5 "cache hit: no DatabaseLookup for the store hash during the second resolve"
+        c45_ok case5 "cache hit: no DatabaseLookup for the store hash during the second resolve (srv's own verification lookups excluded by reply path)"
       else
-        c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) during the second resolve"
+        c45_fail case5 "cache-hit proof failed: $growth DatabaseLookup(s) not made by srv during the second resolve"
+      fi
+      # positive control (process rule of round 18: a zero must not be an
+      # artefact): resolve1's own lookup -- nothing cached yet -- must be
+      # attributed to cli, so the floodfill lines carry the reply path and the
+      # client's send lines match them.
+      RES1E_TS=$(date -d "$RES1_TS 2 seconds" +%H:%M:%S 2>/dev/null)
+      if [ -n "$RES1S_TS" ] && [ -n "$RES1E_TS" ] && [ -n "$STORE_HASH" ]; then
+        attr1=$(dblookup_requesters "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$CSRV" "$CCLI" "$STORE_HASH" "$RES1S_TS" "$RES1E_TS")
+        n1=$(echo "$attr1" | sed -n 's/.* cli=\([0-9]*\) .*/\1/p')
+        echo "  dblookup[resolve1_send..resolve1+2s] $attr1 (expect cli>=1)" >> "$LOGDIR/$CASE.txt"
+        if [ -n "$n1" ] && [ "$n1" -ge 1 ]; then
+          c45_ok case5 "lookup attribution positive control: resolve1's lookup attributed to cli ($n1)"
+        else
+          c45_fail case5 "lookup attribution positive control failed: no lookup of resolve1 attributed to cli -- cache-hit measurement not shown valid"
+        fi
+      else
+        c45_fail case5 "lookup attribution positive control not evaluable (resolve1 send/reply marks or store hash missing)"
       fi
       if ls_cache_evicted "$CCLI"; then
         c45_ok case5 "LeaseSet cache evicted"
@@ -851,9 +880,11 @@ if [ "$CASE" = "case6" ]; then
   #   (b) resolve1 (nothing cached yet) shows DatabaseLookup for it.
   # Window per lookup: [resolve start .. resolve reply + 2 s] (case-5 rule).
   # srv looks up its OWN store hash to verify each publication (every 100 s,
-  # and 5-8 s after a publish); those lookups are matched to srv.log's
-  # verification outcome lines and excluded (dblookup_attributed), so only
-  # lookups not made by srv count as the client's.
+  # and 5-8 s after a publish). 2026-12-09: a lookup counts as the client's
+  # only if cli.log has the matching send line (same reply tunnel id and
+  # gateway, patch 0010; dblookup_requesters). The earlier schedule rule
+  # (dblookup_attributed) also gave srv a client lookup that fell next to
+  # srv's verification -- fail closed, but it failed a correct local run.
   c6_lookup() {  # c6_lookup <tag>: prints the CLIENT lookup count, rc 1 if not evaluable
     local tag=$1 ts te d1 d2 h1 h2 n1 n2 a1 a2
     ts=$(grep -aoE "^${tag}_start_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
@@ -864,13 +895,13 @@ if [ "$CASE" = "case6" ]; then
       echo "  ${tag}: markers missing (start=$ts reply=$te dates=$d1/$d2)" >> "$LOGDIR/$CASE.txt"; return 1; }
     te=$(hms_add "$te" 2) || return 1
     h1=$("$HELPER" storehash "$E1MAT/srv.keys" "$d1") && [ -n "$h1" ] || return 1
-    a1=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h1" "$ts" "$te")
-    n1=$(echo "$a1" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+    a1=$(dblookup_requesters "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$WDIR/cli.stdout" "$h1" "$ts" "$te")
+    n1=$(echo "$a1" | sed -n 's/.* cli=\([0-9]*\) .*/\1/p')
     echo "  ${tag}: utc_date=$d1 store_hash=$h1 window=[$ts..$te] dblookup $a1" >> "$LOGDIR/$CASE.txt"
     if [ "$d2" != "$d1" ]; then   # lookup straddled 00:00 UTC: count both hashes
       h2=$("$HELPER" storehash "$E1MAT/srv.keys" "$d2") && [ -n "$h2" ] || return 1
-      a2=$(dblookup_attributed "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$h2" "$ts" "$te")
-      n2=$(echo "$a2" | sed -n 's/.*other=\([0-9]*\).*/\1/p')
+      a2=$(dblookup_requesters "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" "$WDIR/srv.stdout" "$WDIR/cli.stdout" "$h2" "$ts" "$te")
+      n2=$(echo "$a2" | sed -n 's/.* cli=\([0-9]*\) .*/\1/p')
       echo "  ${tag}: utc_date=$d2 store_hash=$h2 window=[$ts..$te] dblookup $a2" >> "$LOGDIR/$CASE.txt"
       n1=$((n1 + n2))
     fi
@@ -884,18 +915,18 @@ if [ "$CASE" = "case6" ]; then
       c6_fail "derived store hash $R1_HASH not seen in any floodfill 'Store request: LeaseSet2 of type 5' -- derivation unverified, DatabaseLookup criterion not evaluated"
     fi
     if [ "$r1n" -ge 1 ]; then
-      c6_ok "resolve1: $r1n client DatabaseLookup (srv verification lookups excluded) for the store hash -- lookups are visible in floodfill logs (positive control)"
+      c6_ok "resolve1: $r1n client DatabaseLookup (attributed to cli by reply path) for the store hash -- lookups are visible in floodfill logs (positive control)"
     else
-      c6_fail "resolve1: no client DatabaseLookup for the store hash (srv verification lookups excluded) -- positive control failed, DatabaseLookup criterion not evaluated"
+      c6_fail "resolve1: no client DatabaseLookup for the store hash (none attributed to cli by reply path) -- positive control failed, DatabaseLookup criterion not evaluated"
     fi
   else
     c6_fail "resolve1 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated"
   fi
   if r2n=$(c6_lookup resolve2) && [ -n "$r2n" ]; then
     if [ "$r2n" -ge 1 ]; then
-      c6_ok "resolve2: $r2n client DatabaseLookup (srv verification lookups excluded) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network"
+      c6_ok "resolve2: $r2n client DatabaseLookup (attributed to cli by reply path) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network"
     else
-      c6_fail "resolve2: no client DatabaseLookup for the store hash in its window (only srv verification lookups, or none) -- not shown that resolve2 reached the network"
+      c6_fail "resolve2: no client DatabaseLookup for the store hash in its window (none attributed to cli by reply path) -- not shown that resolve2 reached the network"
     fi
   else
     c6_fail "resolve2 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated (fail closed)"

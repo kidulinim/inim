@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, nine patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, ten patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -53,8 +53,9 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0006` F-4 — the allowlist options are also read for I2CP sessions (the INIM path; before, only server tunnels read them);
   - `0007` F-12 (ADR-018) — the router accepts an Encrypted LeaseSet that the core built and signed with per-client DH auth: it reads it through the self entry, checks signature, identity, key and the UTC day, and publishes it under the right store hash; anything else is refused;
   - `0008` F-8 — I2CP on a Unix socket (mode `0600`, same uid only; TCP only with `i2cp.tcp = true`; `socketpair` for an embedded router) and the INIM control channel next to it: strict CBOR frames, key ring and allowlist changed at run time in the destination's thread ([results](docs/plans/f8-results.md), [criteria](docs/plans/f8-test-matrix.md));
-  - `0009` F-5 — events on the control channel (readiness, LeaseSet published / verified, session up / down, drop totals) after `subscribe`; the router's check of its published Encrypted LeaseSet now compares the floodfill's copy (ADR-018 fact 6). Implemented, CI run of record pending ([design](docs/plans/f5-events.md), [results](docs/plans/f5-results.md), [criteria](docs/plans/f5-test-matrix.md)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0009` F-5 — events on the control channel (readiness, LeaseSet published / verified, session up / down, drop totals) after `subscribe`; the router's check of its published Encrypted LeaseSet now compares the floodfill's copy (ADR-018 fact 6). Implemented, CI run of record pending ([design](docs/plans/f5-events.md), [results](docs/plans/f5-results.md), [criteria](docs/plans/f5-test-matrix.md));
+  - `0010` test-only reply path of `DatabaseLookup` for the E-1 stand, compiled only with `-DINIM_TEST_HOOKS`: E-1 cases 5 and 6 now tell the client's lookups from the server's own publish verification ([note](docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`: 23 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -80,7 +81,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-9 next (main reviewer; F-5 in commit, CI pending) | F-7, F-6: after F-9, one at a time |
+| **L1 fork** — i2pd patches, serial | F-9 next, patch `0011` (main reviewer; F-5 in commit, CI rerun pending after the E-1 case-5 measurement fix, patch `0010`) | F-7, F-6: after F-9, one at a time |
 | **L2 stand** — experiments, parallel | E-4 (reply path; taken: mode `e4`, branch `l2/e4-reply-path`), E-6 (LeaseSet capacity), E-7 (restart), B-02; E-5 (revoke timing) once F-5 is in `main` | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 

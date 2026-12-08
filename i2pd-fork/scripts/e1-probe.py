@@ -485,6 +485,9 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     if not pump_until_session_and_ls2():
         print("  FAIL: no CreateSession/LS2 exchange in budget")
         return 1
+    # case5 positive control of the lookup attribution: resolve1's window
+    # starts here (e1-run.sh, [resolve1 send .. resolve1 reply + 2 s]).
+    print(f"resolve1_send_time_local={time.strftime('%H:%M:%S', time.localtime())}")
     rc1, ident1, t_r1 = resolve("resolve1")
     print(f"resolve1_time_local={t_r1}")
     if rc1 != HOST_REPLY_OK or not ident1:
@@ -515,8 +518,8 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
             print(f"resolve2_time_local={t_r2}")
     else:
         # case5 / case5nc: second resolve within the cache window (trap 2):
-        # e1-run.sh asserts dblookup_growth == 0 in [resolve2 send ..
-        # resolve2 reply + 2s]. Round 16: wait 3 s first -- log timestamps have
+        # e1-run.sh asserts no lookup not made by srv (dblookup_requesters)
+        # in [resolve2 send .. resolve2 reply + 2s]. Round 16: wait 3 s first -- log timestamps have
         # 1 s resolution and resolve1's own lookup lands in the second of its
         # reply; the cached LeaseSet stays valid for minutes, so the gap does
         # not weaken the check.

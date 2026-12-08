@@ -527,6 +527,44 @@ printf '%s\n' "e4_p6_wait silence_start_local=20:06:15 expiry_lo_local=20:16:02"
 t "T137 e4_marker: 'e4_p6' reads its own line, not the earlier 'e4_p6_wait' line (first local run's checker bug)" 0 $?
 [ "$(e4_marker "$FM" ctl_keyring_set_S)" = "ctl_keyring_set_S=ok {}" ]; t "T138 e4_marker: 'name=value' marker" 0 $?
 [ -z "$(e4_marker "$FM" e4_p)" ]; t "T139 e4_marker: a prefix of a marker matches nothing" 0 $?
+# case 5 measurement correction (2026-12-09): lookups attributed by reply path
+echo "[selftest] === dblookup_requesters: exact attribution by reply path (case 5) ==="
+# store hash: 32 zero bytes -> b32 'a'*52, base64 'A'*43 '='; gateways in the I2P alphabet
+HB32=$(printf 'a%.0s' $(seq 52)); HB64="$(printf 'A%.0s' $(seq 43))="
+GS='srvGW~-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; GC='cliGW~-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB='
+FFA="$TMP/rqA.log"; FFB="$TMP/rqB.log"; FRS="$TMP/rqS.log"; FRC="$TMP/rqC.log"
+rq() { dblookup_requesters "$FFA" "$FFB" "$FRS" "$FRC" "$HB32" "$1" "$2"; }
+ffl() { printf '%s@9/debug - NetDb: DatabaseLookup for %s received flags=21 reply tunnel %s via %s\n' "$1" "$HB64" "$2" "$3"; }
+snd() { printf '%s@7/debug - Destination: DatabaseLookup for %s sent to FFhash= reply tunnel %s via %s\n' "$1" "$HB64" "$2" "$3"; }
+# the run 48097667452 shape: srv's own verification lookup 2 s after a cache-hit reply
+ffl 16:18:33 111 "$GS" > "$FFA"; : > "$FFB"; snd 16:18:33 111 "$GS" > "$FRS"; : > "$FRC"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=1 cli=0 unattributed=0" ]; t "T140 srv's verification lookup in the cache-hit window -> srv=1, not counted (run 48097667452)" 0 $?
+: > "$FRS"; snd 16:18:32 222 "$GC" > "$FRC"; ffl 16:18:33 222 "$GC" > "$FFA"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=1 unattributed=0" ]; t "T141 MUTATION client lookup in the window -> cli=1 (case 5 FAIL)" 0 $?
+printf '16:18:33@9/debug - NetDb: DatabaseLookup for %s received flags=21\n' "$HB64" > "$FFA"; snd 16:18:33 111 "$GS" > "$FRS"; : > "$FRC"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T142 floodfill line without reply path (not a hooks build) -> unattributed (FAIL closed)" 0 $?
+ffl 16:18:33 333 "$GS" > "$FFA"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T143 reply path matches no send line (tunnel id differs) -> unattributed" 0 $?
+ffl 16:18:33 111 "$GS" > "$FFA"; snd 16:18:34 111 "$GS" > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T144 send line AFTER the receipt is not a match" 0 $?
+snd 16:18:27 111 "$GS" > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T145 send line 6 s before the receipt is not a match (limit 5 s)" 0 $?
+snd 16:18:28 111 "$GS" > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=1 cli=0 unattributed=0" ]; t "T146 send line 5 s before the receipt matches" 0 $?
+snd 16:18:32 111 "$GS" > "$FRS"; ffl 16:18:33 111 "$GS" > "$FFA"; ffl 16:18:33 111 "$GS" > "$FFB"
+[ "$(rq 16:18:31 16:18:33)" = "total=2 srv=1 cli=0 unattributed=1" ]; t "T147 one send line explains one floodfill line only" 0 $?
+{ snd 16:18:32 111 "$GS"; snd 16:18:33 111 "$GS"; } > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=2 srv=2 cli=0 unattributed=0" ]; t "T148 srv asks both floodfills (two send lines) -> srv=2" 0 $?
+ffl 16:18:33 111 "$GS" > "$FFA"; : > "$FFB"; snd 16:18:33 111 "$GS" > "$FRS"; snd 16:18:33 111 "$GS" > "$FRC"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T149 same reply path in srv.log and cli.log -> unattributed (FAIL closed)" 0 $?
+: > "$FRC"; ffl 00:00:00 111 "$GS" > "$FFA"; snd 23:59:59 111 "$GS" > "$FRS"
+[ "$(rq 23:59:58 00:00:02)" = "total=1 srv=1 cli=0 unattributed=0" ]; t "T150 send 23:59:59, receipt 00:00:00 (window across midnight) -> srv=1" 0 $?
+printf '16:18:33@9/\033[1;36mdebug\033[0m - NetDb: DatabaseLookup for %s received flags=21 reply tunnel 111 via %s\n' "$HB64" "$(echo "$GS" | tr '~-' '/+')" > "$FFA"; snd 16:18:33 111 "$GS" > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=1 cli=0 unattributed=0" ]; t "T151 ANSI colour codes and standard vs I2P base64 alphabet of the gateway" 0 $?
+ffl 16:18:30 111 "$GS" > "$FFA"; ffl 16:18:34 111 "$GS" >> "$FFA"
+[ "$(rq 16:18:31 16:18:33)" = "total=0 srv=0 cli=0 unattributed=0" ]; t "T152 receipts outside [t1, t2] are not counted" 0 $?
+ffl 16:18:33 111 "$GC" > "$FFA"; snd 16:18:33 111 "$GS" > "$FRS"
+[ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T153 same tunnel id at another gateway is not a match" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

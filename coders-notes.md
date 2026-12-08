@@ -4,13 +4,14 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-07)
+## State (2026-12-09)
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
   0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets),
-  0009 (F-5, events) on i2pd 2.61.0 `635b013a`. Regular and
-  `-DINIM_TEST_HOOKS` builds clean, eight unit tests pass.
+  0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`)
+  on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
+  eight unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -21,8 +22,16 @@ record.
 - F-8: passed, CI run of record 47875968196, 19/19 modes
   ([results](docs/plans/f8-results.md)).
 - F-5: implemented, local unit test and stand modes `ev1`, `ev2` PASS
-  ([results](docs/plans/f5-results.md)); waits for its CI run of record
-  (21 modes). Then F-9 (main reviewer); E-2, E-4…E-7 in parallel (L2).
+  ([results](docs/plans/f5-results.md)). First CI run 48097667452: 22/23,
+  `case5` failed on a fault in the E-1 measurement (srv's own publish
+  verification looks up the same store hash), fixed by patch 0010. Waits for
+  its CI run of record (23 modes). Then F-9 (main reviewer, patch 0011);
+  E-5…E-7 in parallel (L2).
+- Floodfill lookups of a store hash are not all the client's: srv verifies
+  its own publication with a lookup of the same hash. In stand checks, use
+  `dblookup_requesters` (exact, by reply path, hooks build) when a lookup
+  must not happen and when it must (case 5 and case 6). `dblookup_attributed`
+  (by srv's schedule) is no longer used: it can give a client lookup to srv.
 - A control-channel subscription is bound to the destination object: after an
   I2CP session is ended and created again, subscribe again.
 - The router publishes only its current LeaseSet. If it asks for a new one
