@@ -9,7 +9,7 @@ All experiments run against the pinned i2pd fork (two independent routers) and p
 | E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | Decides ADR-002 | planned |
 | E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | Documented; enrollment works either way | planned |
 | E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | Matches 7.9 claims or the claims are corrected | planned |
-| E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | Capacity published | planned |
+| E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | Capacity published | **implemented, CI pending** — T ≤ 82 (client entries + leases; LS = 711 + 40·T bytes) — [results](plans/e6-results.md), [criteria](plans/e6-test-matrix.md) |
 | E-7 | Router/core restart persistence of Destination + authorization | No key regeneration | planned |
 | E-8 | Android resource use: tunnel quantities, transit on/off, battery | Defaults chosen | planned |
 | E-9 | Traffic audit | Only router link-layer traffic, reseed, INIM data | planned |

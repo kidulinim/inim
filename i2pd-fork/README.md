@@ -46,7 +46,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 - `patches/` — the series, applied in order with `git am` on the pinned base.
 - `scripts/apply-patches.sh` — sequential `git am`; prints `OK: N patch(es) applied` and the applied ids.
 - `scripts/ci-evidence.sh` — validates a run and records it in the `ci-evidence` branch.
-- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the stand and runner: E-1 modes, the F-4 modes `f4allow`, `f4deny`, `f4revoke`, the ADR-018 modes `els1`, `els2`, `elsdeny`, `elsrevoke` (srv's Destination as an I2CP session that builds its Encrypted LeaseSet2; `e1-keyhelper build-els` stands in for the core), the F-8 modes `ctl1`, `ctl2` (I2CP and the control channel on Unix sockets only), the E-2 mode `e2` (one client session whose key ring holds 24 peers, set over the control channel; 25 owner sessions on srv), and the E-4 mode `e4` (owner sessions on srv and cli; the server replies to a client whose Encrypted LeaseSet it cannot decrypt, until the client's bundled LeaseSet expires).
+- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the stand and runner: E-1 modes, the F-4 modes `f4allow`, `f4deny`, `f4revoke`, the ADR-018 modes `els1`, `els2`, `elsdeny`, `elsrevoke` (srv's Destination as an I2CP session that builds its Encrypted LeaseSet2; `e1-keyhelper build-els` stands in for the core), the F-8 modes `ctl1`, `ctl2` (I2CP and the control channel on Unix sockets only), the E-2 mode `e2` (one client session whose key ring holds 24 peers, set over the control channel; 25 owner sessions on srv), the E-4 mode `e4` (owner sessions on srv and cli; the server replies to a client whose Encrypted LeaseSet it cannot decrypt, until the client's bundled LeaseSet expires), and the E-6 mode `e6` (srv's owner session republishes with T = 4, 16, 32, 64, 82 client entries + leases; each version resolved on cli with a credential only that version lists; `E6_POINTS` for local over-limit research runs).
 - `scripts/inimctl.py` — control-channel client (CBOR profile, framing, `hello` / `req`); `--selftest` checks it against RFC 8949 vectors.
 - `UPSTREAM.md` — pinned base and rebase rules.
 
@@ -74,7 +74,7 @@ include it are not always rebuilt, and a mixed build can crash at shutdown.
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the stand suite (23 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4). Each run is
+builds the test-hook image and runs the stand suite (24 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6). Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:
 
@@ -84,7 +84,7 @@ index. A run counts only if the validators pass:
 - V4 — `Applying:` count equals N
 - V5 — every patched source file compiled
 - V6 — hook symbols (`0003`, `0005`) absent in the regular build, present in the test-hook build
-- V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2` and `e4`: the store hash derived from `srv.keys` matches the F-12 accept line)
+- V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2`, `e4` and `e6`: the store hash derived from `srv.keys` matches the F-12 accept line)
 - V8 — each stand mode has its required marker lines and no FAIL line
 
 A workflow that is green while a validator fails is recorded as `invalid`.
