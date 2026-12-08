@@ -13,11 +13,11 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **10 of 150 → 6 %** (`floor(100 × 10 / 150)`) |
-| Effort-weighted estimate | **≈ 6 %** ((2×0.7 + 12×0.40) / 104 = 6.0 %, phase weights below) |
+| Criteria complete | **11 of 150 → 7 %** (`floor(100 × 11 / 150)`) |
+| Effort-weighted estimate | **≈ 6 %** ((2×0.7 + 12×0.42) / 104 = 6.2 %, phase weights below) |
 | In progress / verification pending | 7 |
 | Blocked | 0 |
-| Not started / not verified | 133 |
+| Not started / not verified | 132 |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 7 / 33 | 12 | ~45 % | **current** — E-1, F-1, F-4, F-11, ADR-018, F-12, F-8 done |
+| 1 | i2pd fork and transport proof of concept | 8 / 33 | 12 | ~48 % | **current** — E-1, E-2, F-1, F-4, F-11, ADR-018, F-12, F-8 done |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **10 / 150** | **104** | **≈ 6 %** | |
+| | **Total** | **11 / 150** | **104** | **≈ 6 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -155,7 +155,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
 | AC-P1-E01 | App. C E-1 | Secret LeaseSet + DH auth, two routers: right/wrong/no key, removal (cache, established session), expiry re-resolve, no-auth LS rejected | **COMPLETE** | [e1-results.md](plans/e1-results.md); CI `e1` [run 47624809544](https://github.com/kidulinim/inim/actions/runs/47624809544) (10/10 modes PASS, V1–V8 ok, 2026-12-06); `ci-evidence` `runs/e8ada067a3a82451e5753a2e6f9de32d414d972c/e1/47624809544-1/`; 10 modes |
-| AC-P1-E02 | App. C E-2 | Key ring with ≥ 20 remote Destinations: correct key per peer (= §15.1 'Key ring with N peers') | IMPLEMENTED — VERIFICATION PENDING | stand mode `e2`: one client session, 24 credentials set over the control channel, 25 owner sessions on srv; cross-use traps (swap, removal, unkeyed peer authorising another peer's credential); local PASS and mutation check ([e2-results.md](plans/e2-results.md)); criteria [e2-test-matrix.md](plans/e2-test-matrix.md); CI run of record pending |
+| AC-P1-E02 | App. C E-2 | Key ring with ≥ 20 remote Destinations: correct key per peer (= §15.1 'Key ring with N peers') | **COMPLETE** | [e2-results.md](plans/e2-results.md); stand mode `e2`: one client session, 24 credentials, 25 owner sessions; cross-use traps (swap, removal, unkeyed peer); mutation check; CI `e1` [run 47915914631](https://github.com/kidulinim/inim/actions/runs/47915914631) (20/20 modes PASS, V1–V8 ok, 2026-12-07); `ci-evidence` `runs/594bd82602b8f050646cf819ed91956ffc8aeaa1/e1/47915914631-1/`; criteria [e2-test-matrix.md](plans/e2-test-matrix.md) |
 | AC-P1-E03 | App. C E-3 | Datagram2/3 vs streaming measurements | NOT STARTED |  |
 | AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | NOT STARTED |  |
 | AC-P1-E05 | App. C E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | NOT STARTED |  |
@@ -378,3 +378,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-07 | 1 | Parallel work map added (owner request): lanes L1 fork (serial), L2 stand experiments, L3 Rust core; items to start now and items that wait, rules for shared files, register rows and evidence. No status or criteria change. |
 | 2026-12-07 | 1 | F-8 evidence of record added from CI run 47875968196 (commit `4d4732682fed3596b6f2a10b594064703e708445`, 19/19 modes PASS, V1-V8 ok): AC-P1-F08 -> COMPLETE; tallies 10/150 (6 %), Phase 1 7/33 (~45 %), Total row 10/150. S3a (file layer, `nobody`) checked in CI only: on the proot stand it cannot reproduce (single real uid; micro-test 0600 socket + `nobody` connect -> CONNECT_OK), documented in f8-results.md pre-push check. Criteria text unchanged (owner verdict: Variant A). |
 | 2026-12-08 | 1 | L2 branch `l2/e2-keyring`: E-2 stand mode `e2` (criteria [e2-test-matrix.md](plans/e2-test-matrix.md), fixed before the first run), selftest 132, CI suite 20 modes, V7/V8 extended to `e2`. AC-P1-E02 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/e2-results.md`); COMPLETE only with the CI run of record. Per the parallel-work rule only this branch's rows changed; the tallies are recomputed by whichever commit lands later (from this branch alone: in progress / verification pending 8 → 9, not started 133 → 132; complete unchanged). No criteria text changed. |
+| 2026-12-08 | 1 | E-2 evidence of record added from CI run 47915914631 (commit `594bd82602b8f050646cf819ed91956ffc8aeaa1`, post-merge `main`, 20/20 modes PASS, V1-V8 ok): AC-P1-E02 -> COMPLETE (evidence column links the run and `runs/594bd82602b8f050646cf819ed91956ffc8aeaa1/e1/47915914631-1/`); tallies 11/150 (7 %), Phase 1 8/33 (~48 %). No criteria text changed. |

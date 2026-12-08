@@ -1,7 +1,7 @@
 # E-2 results — key ring with ≥ 20 remote Destinations on one session
 
-**Verdict: local PASS; CI run of record pending.** AC-P1-E02 stays
-IMPLEMENTED — VERIFICATION PENDING until that run is recorded below.
+**Verdict: PASSED.** Local PASS and mutation check, then the CI run of
+record (20/20 modes PASS, V1–V8 ok) recorded below. AC-P1-E02 is COMPLETE.
 
 - **Criteria:** [`e2-test-matrix.md`](e2-test-matrix.md), fixed before the first run.
 - **Lane:** L2 stand. No router change.
@@ -24,7 +24,7 @@ is the same: `b159c7a3f7ffe9a3cdb3c78064458e80e2b3441f`.
 
 | Run | Code | Result |
 |---|---|---|
-| CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI [47915914631](https://github.com/kidulinim/inim/actions/runs/47915914631) (run of record) | `594bd82602b8f050646cf819ed91956ffc8aeaa1` (post-merge `main`) | `success`. **20/20 modes PASS**, V1–V8 ok. `build` 6 min, `e1` 86 min (2026-12-07 20:50–22:22 UTC). Evidence: `runs/594bd82602b8f050646cf819ed91956ffc8aeaa1/e1/47915914631-1/e2-20261207T221836Z/`. |
 | Local, first run (2026-12-07, 17:35–17:39 UTC) | scripts as committed in `52495b2` | PASS, 3 min 50 s, 1 stand attempt; all criteria OK, V7 OK, secret scan clean |
 | Local, mutant router (2026-12-07, 17:41 UTC) | `52495b2`; router with the mutation below | FAIL as required: criteria 4 and 6 |
 | Local, fresh checkout of `52495b2` (2026-12-07, 17:46–17:56 UTC) | `52495b2`, clean tree | selftest ALL PASS (132); `case1` PASS and `ctl1` PASS (regression of the shared stand files); `e2` PASS again (all criteria OK, V7 OK, secret scan clean), 3 min 59 s, 1 stand attempt |

@@ -12,14 +12,14 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-8 PASSED** — I2CP and the INIM control channel over Unix sockets, 19/19 modes in CI ([results](docs/plans/f8-results.md)) |
-| Next | **F-5** (events on the control channel, incl. LeaseSet verification), then E-2…E-10 |
+| Last milestone | **E-2 PASSED** — key ring with 24 remote Destinations on one session, 20/20 modes in CI ([results](docs/plans/e2-results.md)) |
+| Next | **F-5** (events on the control channel, incl. LeaseSet verification), then E-4…E-10 |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 6 %** of the project (effort estimate); criteria register: **10 of 150 (6 %)** |
-| Latest status audit | 2026-12-07 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 6 %** of the project (effort estimate); criteria register: **11 of 150 (7 %)** |
+| Latest status audit | 2026-12-08 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Ten are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 45 %, Phases 2–12 not started → ≈ 6 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
 
 ## What INIM is intended to provide
 
@@ -68,10 +68,9 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-8 CI run of record** — the 19-mode suite on the F-8 commit; then AC-P1-F08 becomes COMPLETE ([design](docs/plans/f8-control-channel.md), [test matrix](docs/plans/f8-test-matrix.md), [results](docs/plans/f8-results.md)).
-2. **F-5** — events on the control channel; includes the `leaseset_verified` event and the fix of upstream's type-5 publish verification (ADR-018).
-3. E-2…E-10 (Appendix C), F-6…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
-4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
+1. **F-5** — events on the control channel; includes the `leaseset_verified` event and the fix of upstream's type-5 publish verification (ADR-018).
+2. E-4…E-10 (Appendix C), F-6…F-10, Appendix B with verified behaviour, ADR-002 from E-3.
+3. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
 
 ### Parallel work — what another reviewer/coder can take now
 
@@ -80,7 +79,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-5 (taken by the main reviewer) | F-9, F-7, F-6: after F-5, one at a time |
-| **L2 stand** — experiments, parallel | E-2 (≥ 20 peers; taken: mode `e2`, branch `l2/e2-keyring`), E-4 (reply path), E-6 (LeaseSet capacity), E-7 (restart), B-02 | E-5 after F-5; E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
+| **L2 stand** — experiments, parallel | E-4 (reply path), E-6 (LeaseSet capacity), E-7 (restart), B-02 | E-5 after F-5; E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:
@@ -95,7 +94,7 @@ Owner decision pending: whether E-10 belongs to the Phase 1 exit gate (§13 list
 
 - [ ] ADR-002 decided from E-3
 - [ ] Appendix B filled with verified behaviour (two-router test and non-secret logs per row)
-- [ ] All Phase 1 experiments complete (E-1 ✔, E-2…E-9, E-10 per owner decision)
+- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3…E-9, E-10 per owner decision)
 - [ ] Fork requirements built and tested with CI evidence
 - [ ] Gate review signed off
 
