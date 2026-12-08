@@ -514,6 +514,19 @@ printf '%s\n' "10:00:00@1/warn - Destination: F-1: no key ring entry for $B2, de
 [ "$(e2_nokey_idents "$FN" | tr '\n' ' ')" = "$B1 $B2 " ]; t "T131 e2_nokey_idents: unique, C-sorted, I2P alphabet (- ~) kept whole" 0 $?
 : > "$FN"
 [ -z "$(e2_nokey_idents "$FN")" ]; t "T132 e2_nokey_idents: no such line -> empty (criterion 8 then fails)" 0 $?
+# E-4 start guard (e4-test-matrix.md, run-level)
+echo "[selftest] === E-4: e4_guard_wait ==="
+[ "$(e4_guard_wait 83999)" = 0 ]; t "T133 e4_guard_wait: 23:19:59 UTC -> start now (ends before 23:50)" 0 $?
+[ "$(e4_guard_wait 84000)" = 2430 ]; t "T134 e4_guard_wait: 23:20:00 UTC -> wait until 00:00:30" 0 $?
+[ "$(e4_guard_wait 86399)" = 31 ]; t "T135 e4_guard_wait: 23:59:59 UTC -> wait 31 s" 0 $?
+[ "$(e4_guard_wait 30)" = 0 ]; t "T136 e4_guard_wait: 00:00:30 UTC (after the shared guard) -> start now" 0 $?
+FM="$TMP/e4marker.txt"
+printf '%s\n' "e4_p6_wait silence_start_local=20:06:15 expiry_lo_local=20:16:02" \
+  "e4_p6 silence_start_local=20:06:15 expired_line=True in_window=True" "ctl_keyring_set_S=ok {}" > "$FM"
+[ "$(e4_marker "$FM" e4_p6)" = "e4_p6 silence_start_local=20:06:15 expired_line=True in_window=True" ]
+t "T137 e4_marker: 'e4_p6' reads its own line, not the earlier 'e4_p6_wait' line (first local run's checker bug)" 0 $?
+[ "$(e4_marker "$FM" ctl_keyring_set_S)" = "ctl_keyring_set_S=ok {}" ]; t "T138 e4_marker: 'name=value' marker" 0 $?
+[ -z "$(e4_marker "$FM" e4_p)" ]; t "T139 e4_marker: a prefix of a marker matches nothing" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

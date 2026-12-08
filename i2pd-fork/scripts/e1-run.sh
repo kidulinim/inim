@@ -28,6 +28,8 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json"
 # E-2 materials (created only by the e2 block below)
 rm -f "$E1MAT/pe2.json" "$E1MAT/e2-ls.dat" "$E1MAT/e2-expected.txt" "$E1MAT/e2-f12scan.txt" "$E1MAT"/e2-peer-*.keys
+# E-4 materials (created only by the e4 block below)
+rm -f "$E1MAT/pe4.json" "$E1MAT/e4-ls.dat" "$E1MAT"/e4-exp-*.txt "$E1MAT"/e4-scan-*.txt
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -260,6 +262,51 @@ EOF
   echo "[e1-run] E-2: 25 owner Destinations on srv (00 = srv.keys), 24 credentials for cli's key ring; sockets in $CTL_SOCKDIR"
 fi
 
+# E-4 stand mode (docs/plans/e4-test-matrix.md): S = srv.keys and C = cli.keys,
+# both I2CP owner sessions with Encrypted LeaseSets (ADR-018). S's LeaseSet
+# lists SRV_AUTH_PUB (C's key ring gets SRV_AUTH_PRIV over cli's control
+# channel); C's lists CLI_A_PUB, whose private half no key ring in the stand
+# holds -- S can never decrypt C's LeaseSet. Both owner LeaseSet keys are
+# generated here; private halves go to the probe by environment only.
+E4_SECRETS=""; E4_LS_PRIVS=""
+if [ "$CASE" = e4 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  E4_LSPUB=()
+  for r in srv cli; do
+    lspub=$("$HELPER" gen-lskey "$E1MAT/e4-ls.dat" | sed -n 's/^pub_b64=//p')
+    lshex=$(head -c 64 "$E1MAT/e4-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    lsb64=$(head -c 64 "$E1MAT/e4-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e4-ls.dat"
+    if [ -z "$lspub" ] || [ "${#lshex}" != 64 ]; then
+      echo "[e1-run] FAIL: cannot generate the E-4 LeaseSet key of $r" >&2; exit 1
+    fi
+    E4_LSPUB+=("$lspub")
+    E4_LS_PRIVS="$E4_LS_PRIVS${E4_LS_PRIVS:+,}$lshex"
+    E4_SECRETS="$E4_SECRETS $lsb64"
+  done
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe4.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "srv": { "keys": "$E1MAT/srv.keys", "b33": "$SRV_B33", "blinded_b64": "$SRV_BLINDED", "auth_pub_b64": "$SRV_AUTH_PUB", "ls_pub_b64": "${E4_LSPUB[0]}", "pub_b64": "$SRV_PUB" },
+  "cli": { "keys": "$E1MAT/cli.keys", "b33": "$CLI_B33", "blinded_b64": "$CLI_BLINDED", "auth_pub_b64": "$CLI_A_PUB", "ls_pub_b64": "${E4_LSPUB[1]}", "pub_b64": "$CLI_PUB" },
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E1MAT/pe4.json" \
+    || { echo "[e1-run] FAIL: pe4.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-4: S (srv.keys) and C (cli.keys) as owner sessions; C holds a key for S, S none for C; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -361,8 +408,8 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|e2)
-    # F-8 (and E-2): no preload -- the key ring is set through the control channel
+  ctl1|ctl2|e2|e4)
+    # F-8 (and E-2, E-4): no preload -- the key ring is set through the control channel
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -382,6 +429,17 @@ if [ "$CASE" != "case6" ]; then
   if [ "$MIDNIGHT_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] UTC-midnight guard: waiting ${MIDNIGHT_GUARD_WAIT}s (until 00:00:30 UTC)"
     sleep "$MIDNIGHT_GUARD_WAIT"
+  fi
+fi
+# E-4 (docs/plans/e4-test-matrix.md): about 17 min with owner sessions on both
+# routers, and an owner LeaseSet built within 10 min before UTC midnight is
+# refused by F-12 -- so the whole run must end before 23:50 UTC.
+if [ "$CASE" = e4 ]; then
+  E4_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
+  if [ "$E4_GUARD_WAIT" -gt 0 ]; then
+    echo "[e1-run] E-4 UTC-midnight guard: waiting ${E4_GUARD_WAIT}s (until 00:00:30 UTC)"
+    sleep "$E4_GUARD_WAIT"
+    MIDNIGHT_GUARD_WAIT=$((MIDNIGHT_GUARD_WAIT + E4_GUARD_WAIT))
   fi
 fi
 echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
@@ -474,6 +532,7 @@ case "$CASE" in
   els1|els2|elsdeny|elsrevoke) PROBE_LAST="$E1MAT/pels.json";;
   ctl1|ctl2) PROBE_LAST="$E1MAT/pctl.json";;
   e2) PROBE_LAST="$E1MAT/pe2.json";;
+  e4) PROBE_LAST="$E1MAT/pe4.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
@@ -485,10 +544,15 @@ if [ "$CASE" = e2 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E2_AUTH_PRIVS="$E2_AUTH_PRIVS" E1_E2_OWNER_LS_PRIVS="$E2_LS_PRIVS"
 fi
+# E-4: same; C's credential for S is SRV_AUTH_PRIV
+if [ "$CASE" = e4 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E4_LS_PRIVS="$E4_LS_PRIVS" E1_E4_CRED_B64="$SRV_AUTH_PRIV"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
-unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS
+unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1279,6 +1343,87 @@ if [ "$CASE" = e2 ]; then
     *) x_fail "10: status ($(pl ctl_status=))";; esac
 fi
 
+# E-4 stand mode (docs/plans/e4-test-matrix.md): criteria from the probe's
+# markers and the router logs
+if [ "$CASE" = e4 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-4 criteria (e4-test-matrix.md) ----"; } >> "$CL"
+  x_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  x_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  # exact marker name: 'e4_p6' must not read the 'e4_p6_wait' line (e4_marker)
+  pl() { e4_marker "$CL" "$1"; }
+  # pv <marker> <key>: value of key=value on the probe's marker line
+  pv() { pl "$1" | grep -oE "(^| )$2=[^ ]*" | head -1 | sed 's/^ //; s/^[^=]*=//'; }
+  ge1() { [ -n "$1" ] && [ "$1" -ge 1 ] 2>/dev/null; }
+  # 0
+  nh=0
+  for r in srv cli; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+  [ "$nh" = 0 ] && x_ok "0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)" \
+                || x_fail "0: inim.test.* option present in a router config"
+  # C0: srv accepted only S's LeaseSets, cli only C's; floodfills; key ring entry for S on C
+  c0=1; c0msg=""
+  for r in srv cli; do
+    els_f12_scan "$WDIR/$r.stdout" > "$E1MAT/e4-scan-$r.txt"
+    sed "s/^/  f12 $r: /" "$E1MAT/e4-scan-$r.txt" >> "$CL"
+    : > "$E1MAT/e4-exp-$r.txt"
+    for d in $(awk '/^accept /{print $2}' "$E1MAT/e4-scan-$r.txt" | while read -r pub; do date -u -d "@$pub" +%Y%m%d; done | sort -u); do
+      echo "0 $d $("$HELPER" storehash "$E1MAT/$r.keys" "$d")" >> "$E1MAT/e4-exp-$r.txt"
+    done
+    cov=$(e2_f12_coverage "$E1MAT/e4-scan-$r.txt" "$E1MAT/e4-exp-$r.txt") || c0=0
+    c0msg="$c0msg $r: $cov;"
+  done
+  for t in S C; do
+    ff=$(pv "e4_owner_$t" floodfills)
+    case "$ff" in [1-9]/*) [ "${ff%/*}" = "${ff#*/}" ] || c0=0;; *) c0=0;; esac
+    c0msg="$c0msg $t floodfills=${ff:-?};"
+  done
+  E4_CLI_B32=$("$HELPER" ident "$E1MAT/cli.keys")
+  case "$(pl ctl_keyring_set_S)" in "ctl_keyring_set_S=ok "*) ;; *) c0=0; c0msg="$c0msg keyring.set not ok;";; esac
+  grep -aqF "InimControl: keyring.set for $E4_CLI_B32.b32.i2p -> ok" "$WDIR/cli.stdout" \
+    || { c0=0; c0msg="$c0msg no InimControl keyring.set line;"; }
+  [ "$c0" = 1 ] && x_ok "C0: each router accepted only its own owner's LeaseSets;$c0msg key ring entry for S set over the control channel" \
+                || x_fail "C0:$c0msg"
+  PUB1=$(awk '/^accept /{print $2; exit}' "$E1MAT/e4-scan-srv.txt")
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  # 1
+  if [ "$(pv e4_p1 result)" = 1 ] && ge1 "$(pv e4_p1 no_key_ring_entry)"; then
+    x_ok "1: S's b33 lookup of C: result=1, 'no key ring entry' for C's blinded identity"
+  else x_fail "1: $(pl e4_p1)"; fi
+  # 2
+  if [ "$(pv e4_p2 result)" = 1 ] && [ "$(pv e4_p2 ident_not_found)" = True ]; then
+    x_ok "2: S's b32 lookup of C: result=1, C's identity hash not found in the netDb"
+  else x_fail "2: $(pl e4_p2)"; fi
+  # 3
+  if [ "$(pv e4_p3 resolve_result)" = 0 ] && [ "$(pv e4_p3 identity_match)" = True ] \
+     && [ "$(pv e4_p3 ping_received)" = True ] && ge1 "$(pv e4_p3 srv_new_remote_ls)"; then
+    x_ok "3: C resolved S and its ping reached S; S stored C's LeaseSet from that message"
+  else x_fail "3: $(pl e4_p3)"; fi
+  # 4
+  if [ "$(pv e4_p4 status)" = 4 ] && [ "$(pv e4_p4 pong_received)" = True ] && [ "$(pv e4_p4 srv_lookup_of_c)" = 0 ]; then
+    x_ok "4: S replied to C's identity: MessageStatus 4, delivered, no netDb request for C"
+  else x_fail "4: $(pl e4_p4)"; fi
+  # 5
+  if [ "$(pv e4_p5a result)" = 1 ] && ge1 "$(pv e4_p5a no_key_ring_entry)" \
+     && [ "$(pv e4_p5b result)" = 0 ] && [ "$(pv e4_p5b identity_match)" = True ] && [ "$(pv e4_p5b srv_lookup_of_c)" = 0 ]; then
+    x_ok "5: after the exchange S still cannot resolve C's b33; C's b32 resolves from the copy"
+  else x_fail "5: $(pl e4_p5a) | $(pl e4_p5b)"; fi
+  # 6
+  if [ "$(pv e4_p6 expired_line)" = True ] && [ "$(pv e4_p6 in_window)" = True ] \
+     && [ "$(pv e4_p6 ls_updates_during_silence)" = 0 ]; then
+    x_ok "6: no LeaseSet from C during the silence; S dropped C's copy at $(pv e4_p6 expired_local), within its expiry window"
+  else x_fail "6: $(pl e4_p6_wait) | $(pl e4_p6)"; fi
+  # 7
+  if [ "$(pv e4_p7 status)" = 21 ] && [ "$(pv e4_p7 ident_not_found)" = True ] && [ "$(pv e4_p7 late_received)" = False ]; then
+    x_ok "7: after that S cannot reach C: MessageStatus 21 (NoLeaseSet), C's identity hash not found, not delivered"
+  else x_fail "7: $(pl e4_p7)"; fi
+  # 8
+  if [ "$(pv e4_p8 resolve_result)" = 0 ] && [ "$(pv e4_p8 identity_match)" = True ] \
+     && [ "$(pv e4_p8 ping2_received)" = True ] && ge1 "$(pv e4_p8 srv_new_remote_ls)" \
+     && [ "$(pv e4_p8 status)" = 4 ] && [ "$(pv e4_p8 pong2_received)" = True ]; then
+    x_ok "8: C's new message restored the reply path: S stored C's LeaseSet again, pong2 status 4, delivered"
+  else x_fail "8: $(pl e4_p8)"; fi
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -1292,7 +1437,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|e2) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|e2|e4) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -1307,6 +1452,8 @@ export E1_SECRET_ITEMS="$SRV_K64 $SRV_AUTH_PRIV $CLI_K64 $WRONG_KEY_B64 $CLI_A_P
 export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 # E-2: the 24 peer keys files, 25 client credentials and 25 owner LeaseSet keys
 [ -n "$E2_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E2_SECRETS"
+# E-4: both owner LeaseSet keys
+[ -n "$E4_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E4_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

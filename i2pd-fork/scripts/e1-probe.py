@@ -24,6 +24,9 @@ Modes:
   e2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe2.json>
          E-2: one client session, key ring of 24 peers set over the control
          channel, 25 owner sessions on srv; see docs/plans/e2-test-matrix.md.
+  e4  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe4.json>
+         E-4: reply from a server that cannot decrypt the client's Encrypted
+         LeaseSet, its lifetime and recovery; see docs/plans/e4-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -1987,6 +1990,285 @@ def run_e2(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- E-4 stand mode e4 (docs/plans/e4-test-matrix.md) ----
+#
+# S (srv.keys) and C (cli.keys) are both I2CP owner sessions with Encrypted
+# LeaseSets (ADR-018). C holds a credential for S (key ring over cli's control
+# channel); S holds none for C. Question: can S reply to C, for how long, and
+# how does the reply path come back?
+
+class E4Owner(OwnerSession):
+    """owner session that also records every MessageStatus (by nonce) and,
+    for every LeaseSet it hands over, the inner LeaseSet's expiry bounds"""
+
+    def __init__(self, *a, **kw):
+        self.msg_status = {}   # nonce -> [status, ...]
+        self.ls_built = []     # (time built, lower expiry, upper expiry), epoch seconds
+        super().__init__(*a, **kw)
+
+    def answer_rvl(self, rvl_payload):
+        n = super().answer_rvl(rvl_payload)
+        # e1-keyhelper build-els: inner published p (<= the outer published P,
+        # at most 1 s before it), expires = max(600, last lease end - p), so
+        # the inner LeaseSet expires at max(p + 600, last lease end)
+        P = self.published[-1]
+        ends = [int.from_bytes(bytes.fromhex(self.leases_hex[i * 88 + 72:i * 88 + 88]), "big") // 1000
+                for i in range(len(self.leases_hex) // 88)]
+        last = max(ends) if ends else 0
+        self.ls_built.append((time.time(), max(P - 1 + 600, last), max(P + 600, last)))
+        return n
+
+    def read(self, timeout=1.0):
+        mtype, payload = super().read(timeout)
+        if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 15:
+            nonce = struct.unpack(">I", payload[11:15])[0]
+            self.msg_status.setdefault(nonce, []).append(payload[6])
+        return mtype, payload
+
+
+def e4_send(sess, sessions, ident, label, nonce):
+    """raw datagram (protocol 18) with its own nonce; returns the send time"""
+    gz = bytearray(gzip.compress(label.encode(), mtime=0))
+    gz[4:8] = b"\0\0\0\0"
+    gz[9] = 18  # PROTOCOL_TYPE_RAW
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + ident
+                            + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", nonce)))
+    t = time.time()
+    e2_pump(sessions, 0.2)
+    return t
+
+
+def e4_final_status(sess, sessions, nonce, budget):
+    """the router's final MessageStatus for nonce (anything but 1 =
+    accepted), or -1 if none arrived within budget"""
+    def final():
+        return [s for s in sess.msg_status.get(nonce, []) if s != 1]
+    e2_pump(sessions, budget, lambda: bool(final()))
+    f = final()
+    return f[0] if f else -1
+
+
+def e4_log_time(line, ref):
+    """epoch of an i2pd log line ('HH:MM:SS@...', local time) on the day of
+    ref; None if the line has no time"""
+    import re
+    m = re.match(r"\s*(\d\d):(\d\d):(\d\d)", line)
+    if not m:
+        return None
+    lt = time.localtime(ref)
+    t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, int(m.group(1)), int(m.group(2)),
+                     int(m.group(3)), 0, 0, -1))
+    if t > ref + 43200:      # the line is from before a local midnight
+        t -= 86400
+    return t
+
+
+def run_e4(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    privs = [x for x in os.environ.get("E1_E4_LS_PRIVS", "").split(",") if x]
+    cred_b64 = os.environ.get("E1_E4_CRED_B64", "")
+    if len(privs) != 2 or any(len(h) != 64 for h in privs) or not cred_b64:
+        print("  FAIL: E1_E4_LS_PRIVS / E1_E4_CRED_B64 not set")
+        return 1
+    sp, cp = p["srv"], p["cli"]
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    failures = []
+
+    def hms(t=None):
+        return time.strftime("%H:%M:%S", time.localtime(t if t is not None else time.time()))
+
+    for q in (sp, cp):
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+    c64 = base64.b64encode(b32_to_bytes(cp["ident_b32"])).decode().replace("+", "-").replace("/", "~")
+    c_ident_full = i2p_b64_decode(cp["pub_b64"])
+    print(f"E-4 e4: S={sp['ident_b32']} (srv.keys, no key for C) C={cp['ident_b32']} (cli.keys, key for S)")
+    print(f"srv_identity={sp['ident_b32']}")
+
+    # ---- owners; C0 gate ----
+    srv_tail, cli_tail = E2LogTail(srv_log, 0), E2LogTail(cli_log, 0)
+    acc = {"S": f"Encrypted LeaseSet2 accepted: store hash {sp['store_hash']},",
+           "C": f"Encrypted LeaseSet2 accepted: store hash {cp['store_hash']},"}
+    seen = set()
+
+    def scan_acc():
+        if acc["S"] in srv_tail.poll() or acc["S"] in srv_tail.text:
+            seen.add("S")
+        if acc["C"] in cli_tail.poll() or acc["C"] in cli_tail.text:
+            seen.add("C")
+        return seen
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    s = E4Owner("unix:" + p["srv_i2cp"], 0, helper, sp["keys"], privs[0], [sp["auth_pub_b64"]],
+                p["owner_opts"], tag="S")
+    e2_pump([s], 120, lambda: settled(s))
+    e2_pump([s], 20, lambda: "S" in scan_acc())
+    c = E4Owner("unix:" + p["cli_i2cp"], 0, helper, cp["keys"], privs[1], [cp["auth_pub_b64"]],
+                p["owner_opts"], tag="C")
+    sessions = [s, c]
+    e2_pump(sessions, 120, lambda: settled(c))
+    e2_pump(sessions, 20, lambda: "C" in scan_acc())
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+    on_ff = [set() for _ in ff_tails]
+
+    def scan_ff():
+        for k, t in enumerate(ff_tails):
+            t.poll()
+            for tag, q in (("S", sp), ("C", cp)):
+                if f"Store request: LeaseSet2 of type 5 for {q['store_hash']}" in t.text:
+                    on_ff[k].add(tag)
+        return all(len(x) == 2 for x in on_ff)
+    e2_pump(sessions, 120, scan_ff)
+    for tag, q, o in (("S", sp, s), ("C", cp, c)):
+        print(f"e4_owner_{tag} ident={q['ident_b32']} store_hash={q['store_hash']} status={o.status} "
+              f"f12={'accepted' if tag in seen else 'missing'} floodfills={sum(tag in x for x in on_ff)}/{len(on_ff)}")
+    if seen != {"S", "C"} or not all(len(x) == 2 for x in on_ff):
+        print("  FAIL: C0 gate -- both LeaseSets accepted and on every floodfill")
+        s.destroy(); c.destroy()
+        return 1
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+    c_dest = b32_to_bytes(cp["ident_b32"])
+    if not ctl_call(ctl, "keyring_set_S", "keyring.set", dest=c_dest, blinded=i2p_b64_decode(sp["blinded_b64"]),
+                    key=i2p_b64_decode(cred_b64), static=[i2p_b64_decode(sp["ls_pub_b64"])]):
+        failures.append("C0: keyring.set on C (credential for S) not ok")
+    e2_pump(sessions, 0.2)
+
+    def lookup(sess, name, log_path, pred=None):
+        """HostLookup on sess with its log slice; pred(slice) waited for <= 15 s"""
+        tail = E2LogTail(log_path)
+        t = time.time()
+        rc, ident = e2_resolve(sess, sessions, name)
+        if pred:
+            e2_pump(sessions, 15, lambda: (tail.poll(), pred(tail.text))[1])
+        else:
+            e2_pump(sessions, 2.0)
+            tail.poll()
+        return t, rc, ident, tail.text
+
+    def names_c_not_found(text):
+        return any(c64 in ln and "not found" in ln for ln in text.splitlines())
+
+    nkr_c = "no key ring entry for " + cp["blinded_b64"]
+    req_c = "Requesting " + c64
+
+    # 1: S cannot read C's LeaseSet
+    t, rc, _, sl = lookup(s, cp["b33"] + ".b32.i2p", srv_log, lambda x: nkr_c in x)
+    print(f"e4_p1 time_local={hms(t)} result={rc} no_key_ring_entry={sl.count(nkr_c)}")
+    if rc != 1 or nkr_c not in sl:
+        failures.append(f"1: S b33 lookup of C: result={rc}, no_key_ring_entry={sl.count(nkr_c)}")
+    # 2: nothing under C's identity hash
+    t, rc, _, sl = lookup(s, cp["ident_b32"] + ".b32.i2p", srv_log, names_c_not_found)
+    print(f"e4_p2 time_local={hms(t)} result={rc} ident_not_found={names_c_not_found(sl)}")
+    if rc != 1 or not names_c_not_found(sl):
+        failures.append(f"2: S b32 lookup of C: result={rc}, not_found_line={names_c_not_found(sl)}")
+
+    # 3: C -> S
+    t, rc, s_ident, _ = lookup(c, sp["b33"] + ".b32.i2p", cli_log)
+    match = bool(s_ident) and e2_sha_b32(s_ident) == sp["ident_b32"]
+    tail = E2LogTail(srv_log)
+    t_ping = e4_send(c, sessions, s_ident, "e4-ping", 4101) if match else time.time()
+    e2_pump(sessions, 30, lambda: s.got("e4-ping") is not None)
+    e2_pump(sessions, 5, lambda: (tail.poll(), "New remote LeaseSet added" in tail.text)[1])
+    st = e4_final_status(c, sessions, 4101, 5)
+    got_ping = s.got("e4-ping") is not None
+    print(f"e4_p3 time_local={hms(t)} resolve_result={rc} identity_match={match} ping_send_local={hms(t_ping)} "
+          f"ping_received={got_ping} srv_new_remote_ls={tail.text.count('New remote LeaseSet added')} c_status={st}")
+    if rc != HOST_REPLY_OK or not match or not got_ping or "New remote LeaseSet added" not in tail.text:
+        failures.append("3: C -> S ping (resolve, delivery, or S did not store C's LeaseSet from it)")
+
+    # 4: S -> C by identity, with the copy only
+    tail = E2LogTail(srv_log)
+    t = e4_send(s, sessions, c_ident_full, "e4-pong", 4201)
+    st = e4_final_status(s, sessions, 4201, 15)
+    e2_pump(sessions, 30, lambda: c.got("e4-pong") is not None)
+    t_pong_rx = time.time()
+    tail.poll()
+    got_pong = c.got("e4-pong") is not None
+    print(f"e4_p4 send_local={hms(t)} status={st} pong_received={got_pong} srv_lookup_of_c={tail.text.count(req_c)}")
+    if st != 4 or not got_pong or req_c in tail.text:
+        failures.append(f"4: S -> C pong: status={st}, received={got_pong}, srv_lookup_of_c={tail.text.count(req_c)}")
+
+    # 5: the copy serves the identity hash, not the b33
+    t, rc, _, sl = lookup(s, cp["b33"] + ".b32.i2p", srv_log, lambda x: nkr_c in x)
+    print(f"e4_p5a time_local={hms(t)} result={rc} no_key_ring_entry={sl.count(nkr_c)}")
+    t, rc2, ident2, sl2 = lookup(s, cp["ident_b32"] + ".b32.i2p", srv_log)
+    m2 = bool(ident2) and e2_sha_b32(ident2) == cp["ident_b32"]
+    print(f"e4_p5b time_local={hms(t)} result={rc2} identity_match={m2} srv_lookup_of_c={sl2.count(req_c)}")
+    if rc != 1 or nkr_c not in sl or rc2 != HOST_REPLY_OK or not m2 or req_c in sl2:
+        failures.append(f"5: after the exchange: b33 result={rc}, b32 result={rc2} match={m2}, "
+                        f"srv_lookup_of_c={sl2.count(req_c)}")
+
+    # 6: silence until S drops the copy
+    e2_pump(sessions, max(0.0, t_pong_rx + 10 - time.time()))
+    t_sil = time.time()
+    at_ping = [b for b in c.ls_built if b[0] <= t_ping]
+    before = [b for b in c.ls_built if b[0] <= t_sil]
+    lo = at_ping[-1][1] if at_ping else 0
+    hi = max(b[2] for b in before) if before else 0
+    tail = E2LogTail(srv_log)
+    needles = (f"Remote LeaseSet {c64} expired", "Destination: Remote LeaseSet expired")
+    print(f"e4_p6_wait silence_start_local={hms(t_sil)} expiry_lo_local={hms(lo)} expiry_hi_local={hms(hi)} "
+          f"c_leasesets_before_silence={len(before)}")
+    e2_pump(sessions, max(60.0, hi + 90 - time.time()),
+            lambda: (tail.poll(), any(n in tail.text for n in needles))[1])
+    line = next((ln for ln in tail.text.splitlines() if any(n in ln for n in needles)), "")
+    t_exp = e4_log_time(line, time.time()) if line else None
+    upd = tail.text.count("New remote LeaseSet added") + tail.text.count("Remote LeaseSet updated")
+    # the cleanup timer runs every 44 + rand(0..29) s (DESTINATION_CLEANUP_TIMEOUT[_VARIANCE])
+    in_window = t_exp is not None and lo - 2 <= t_exp <= hi + 75
+    print(f"e4_p6 silence_start_local={hms(t_sil)} expired_line={bool(line)} named_ident={c64 in line} "
+          f"expired_local={hms(t_exp) if t_exp else ''} in_window={in_window} ls_updates_during_silence={upd}")
+    if not line or not in_window or upd:
+        failures.append(f"6: copy expiry: line={bool(line)} in_window={in_window} updates={upd} "
+                        f"(window {hms(lo - 2) if lo else '?'}..{hms(hi + 75) if hi else '?'})")
+
+    # 7: S can no longer reach C
+    tail = E2LogTail(srv_log)
+    t = e4_send(s, sessions, c_ident_full, "e4-late", 4301)
+    st = e4_final_status(s, sessions, 4301, 30)
+    e2_pump(sessions, 15, lambda: (tail.poll(), names_c_not_found(tail.text))[1])
+    e2_pump(sessions, 30, lambda: c.got("e4-late") is not None)
+    late_rx = c.got("e4-late") is not None
+    print(f"e4_p7 send_local={hms(t)} status={st} ident_not_found={names_c_not_found(tail.text)} "
+          f"late_received={late_rx}")
+    if st != 21 or not names_c_not_found(tail.text) or late_rx:
+        failures.append(f"7: late send: status={st}, not_found_line={names_c_not_found(tail.text)}, received={late_rx}")
+
+    # 8: C's traffic restores the reply path
+    t, rc, s_ident, _ = lookup(c, sp["b33"] + ".b32.i2p", cli_log)
+    match = bool(s_ident) and e2_sha_b32(s_ident) == sp["ident_b32"]
+    tail = E2LogTail(srv_log)
+    if match:
+        e4_send(c, sessions, s_ident, "e4-ping2", 4401)
+    e2_pump(sessions, 30, lambda: s.got("e4-ping2") is not None)
+    e2_pump(sessions, 5, lambda: (tail.poll(), "New remote LeaseSet added" in tail.text)[1])
+    got2 = s.got("e4-ping2") is not None
+    e4_send(s, sessions, c_ident_full, "e4-pong2", 4501)
+    st = e4_final_status(s, sessions, 4501, 15)
+    e2_pump(sessions, 30, lambda: c.got("e4-pong2") is not None)
+    pong2 = c.got("e4-pong2") is not None
+    print(f"e4_p8 time_local={hms(t)} resolve_result={rc} identity_match={match} ping2_received={got2} "
+          f"srv_new_remote_ls={tail.text.count('New remote LeaseSet added')} status={st} pong2_received={pong2}")
+    if rc != HOST_REPLY_OK or not match or not got2 or "New remote LeaseSet added" not in tail.text \
+            or st != 4 or not pong2:
+        failures.append("8: recovery (resolve, ping2, S storing C's LeaseSet, pong2 status 4 and delivery)")
+
+    s.destroy()
+    c.destroy()
+    ctl.close()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
     """write a trigger file atomically (tmp + rename), then wait for the
     first line containing `needle` in log_path; returns (found, time, line)"""
@@ -2055,6 +2337,9 @@ if __name__ == "__main__":
     elif mode in ("ctl1", "ctl2"):
         rc = run_ctl(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e4":
+        rc = run_e4(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

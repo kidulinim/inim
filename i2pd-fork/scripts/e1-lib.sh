@@ -855,3 +855,23 @@ e2_nokey_idents() {
   grep -aoE 'no key ring entry for [A-Za-z0-9~=-]{44}' "$1" 2>/dev/null \
     | awk '{print $NF}' | LC_ALL=C sort -u
 }
+
+# E-4 (docs/plans/e4-test-matrix.md): extra UTC-midnight start guard for the
+# ~17 min e4 mode. Owner LeaseSets built within 10 min before UTC midnight are
+# refused by F-12, so e4 must end before 23:50 UTC: no start from 23:20 UTC
+# (84000 s) until 00:00:30. $1 = UTC seconds of the day; prints the wait.
+e4_guard_wait() {
+  local s="$1"
+  if [ "$s" -ge 84000 ]; then
+    echo $((86400 - s + 30))
+  else
+    echo 0
+  fi
+}
+
+# E-4: the first line of probe output $1 whose marker is exactly $2, i.e. $2
+# followed by a space, '=' or the end of the line ('e4_p6' does not match
+# 'e4_p6_wait ...'). Marker names are [A-Za-z0-9_].
+e4_marker() {
+  grep -a -m1 -E "^$2( |=|\$)" "$1" 2>/dev/null
+}
