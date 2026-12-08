@@ -30,6 +30,8 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
 rm -f "$E1MAT/pe2.json" "$E1MAT/e2-ls.dat" "$E1MAT/e2-expected.txt" "$E1MAT/e2-f12scan.txt" "$E1MAT"/e2-peer-*.keys
 # E-4 materials (created only by the e4 block below)
 rm -f "$E1MAT/pe4.json" "$E1MAT/e4-ls.dat" "$E1MAT"/e4-exp-*.txt "$E1MAT"/e4-scan-*.txt
+# E-6 materials (created only by the e6 block below)
+rm -f "$E1MAT/pe6.json" "$E1MAT/e6-ls.dat" "$E1MAT/e6-exp.txt" "$E1MAT/e6-scan.txt"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -308,6 +310,56 @@ EOF
   echo "[e1-run] E-4: S (srv.keys) and C (cli.keys) as owner sessions; C holds a key for S, S none for C; sockets in $CTL_SOCKDIR"
 fi
 
+# E-6 stand mode (docs/plans/e6-test-matrix.md): S = srv.keys as an I2CP owner
+# session republishes once per point with T = client entries + 2 leases; the
+# client session on cli resolves each version with a credential k_T listed
+# only in it. Points: E6_POINTS (CI default "4 16 32 64 82"; the over-limit
+# research points 83/84 are local only, see the matrix). k_T and S's
+# LeaseSet key go to the probe by environment only.
+E6_SECRETS=""; E6_CREDS=""; E6_LS_PRIV=""
+E6_POINTS="${E6_POINTS:-4 16 32 64 82}"
+if [ "$CASE" = e6 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  E6_LSPUB=$("$HELPER" gen-lskey "$E1MAT/e6-ls.dat" | sed -n 's/^pub_b64=//p')
+  E6_LS_PRIV=$(head -c 64 "$E1MAT/e6-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+  E6_SECRETS="$(head -c 64 "$E1MAT/e6-ls.dat" | tail -c 32 | base64 -w0)"
+  rm -f "$E1MAT/e6-ls.dat"
+  [ -n "$E6_LSPUB" ] && [ "${#E6_LS_PRIV}" = 64 ] || { echo "[e1-run] FAIL: E-6 LeaseSet key" >&2; exit 1; }
+  E6_PUBS=""; E6_PTS=""
+  for T in $E6_POINTS; do
+    case "$T" in ''|*[!0-9]*) echo "[e1-run] FAIL: E6_POINTS must be numbers" >&2; exit 1;; esac
+    [ "$T" -ge 4 ] || { echo "[e1-run] FAIL: E6_POINTS: T >= 4 (self, one credential, 2 leases)" >&2; exit 1; }
+    IFS=';' read -r _ _ kpub kpriv _ _ <<< "$("$HELPER" derive "$E1MAT/srv.keys")"
+    [ -n "$kpub" ] && [ -n "$kpriv" ] || { echo "[e1-run] FAIL: E-6 credential for T=$T" >&2; exit 1; }
+    E6_CREDS="$E6_CREDS${E6_CREDS:+,}$kpriv"; E6_SECRETS="$E6_SECRETS $kpriv"
+    E6_PUBS="$E6_PUBS${E6_PUBS:+, }\"$kpub\""; E6_PTS="$E6_PTS${E6_PTS:+, }$T"
+  done
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe6.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "points": [$E6_PTS],
+  "cred_pubs": [$E6_PUBS],
+  "srv_b33": "$SRV_B33",
+  "srv_blinded_b64": "$SRV_BLINDED",
+  "srv_ls_pub_b64": "$E6_LSPUB",
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["points"]) == len(d["cred_pubs"]) > 0' "$E1MAT/pe6.json" \
+    || { echo "[e1-run] FAIL: pe6.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-6: S (srv.keys) republishes at T = $E6_POINTS; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -409,8 +461,8 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4)
-    # F-8/F-5 (and E-2, E-4): no preload -- the key ring is set through the control channel
+  ctl1|ctl2|ev1|ev2|e2|e4|e6)
+    # F-8/F-5 (and E-2, E-4, E-6): no preload -- the key ring is set through the control channel
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -534,6 +586,7 @@ case "$CASE" in
   ctl1|ctl2|ev1|ev2) PROBE_LAST="$E1MAT/pctl.json";;
   e2) PROBE_LAST="$E1MAT/pe2.json";;
   e4) PROBE_LAST="$E1MAT/pe4.json";;
+  e6) PROBE_LAST="$E1MAT/pe6.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
@@ -550,10 +603,15 @@ if [ "$CASE" = e4 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E4_LS_PRIVS="$E4_LS_PRIVS" E1_E4_CRED_B64="$SRV_AUTH_PRIV"
 fi
+# E-6: same; the k_T and S's LeaseSet key
+if [ "$CASE" = e6 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E6_CREDS="$E6_CREDS" E1_E6_LS_PRIV="$E6_LS_PRIV"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
-unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64
+unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1492,6 +1550,58 @@ if [ "$CASE" = e4 ]; then
   else x_fail "8: $(pl e4_p8)"; fi
 fi
 
+# E-6 stand mode (docs/plans/e6-test-matrix.md): criteria from the probe's
+# markers and the router logs
+if [ "$CASE" = e6 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-6 criteria (e6-test-matrix.md) ----"; } >> "$CL"
+  x_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  x_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  pl() { e4_marker "$CL" "$1"; }
+  pv() { pl "$1" | grep -oE "(^| )$2=[^ ]*" | head -1 | sed 's/^ //; s/^[^=]*=//'; }
+  # 0
+  nh=0
+  for r in srv cli; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+  [ "$nh" = 0 ] && x_ok "0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)" \
+                || x_fail "0: inim.test.* option present in a router config"
+  # C0
+  els_f12_scan "$WDIR/srv.stdout" > "$E1MAT/e6-scan.txt"
+  : > "$E1MAT/e6-exp.txt"
+  for d in $(awk '/^accept /{print $2}' "$E1MAT/e6-scan.txt" | while read -r pub; do date -u -d "@$pub" +%Y%m%d; done | sort -u); do
+    echo "0 $d $("$HELPER" storehash "$E1MAT/srv.keys" "$d")" >> "$E1MAT/e6-exp.txt"
+  done
+  cov=$(e2_f12_coverage "$E1MAT/e6-scan.txt" "$E1MAT/e6-exp.txt") \
+    && x_ok "C0: every F-12 accept line is S's store hash ($cov, $(grep -c '^accept ' "$E1MAT/e6-scan.txt") accepted versions)" \
+    || x_fail "C0: $cov"
+  PUB1=$(awk '/^accept /{print $2; exit}' "$E1MAT/e6-scan.txt")
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  # 1-3, per point
+  NFF=2; [ "$FF_COUNT" = "1" ] && NFF=1
+  s1=1; s2=1; s3=1; m1=""; m2=""; m3=""
+  for T in $E6_POINTS; do
+    mk=$(printf 'e6_T%02d' "$T")
+    if [ -z "$(pl "$mk")" ]; then s1=0; s2=0; s3=0; m1="$m1 T=$T:no-marker"; continue; fi
+    [ "$(pv "$mk" ls_len)" = "$(e6_ls_len "$T")" ] && [ "$(pv "$mk" leases)" = 2 ] \
+      || { s1=0; m1="$m1 T=$T:$(pv "$mk" ls_len)/$(pv "$mk" leases)"; }
+    [ "$(pv "$mk" accepted)" = True ] && [ "$(pv "$mk" ff_stores)" = "$NFF/$NFF" ] \
+      || { s2=0; m2="$m2 T=$T:accepted=$(pv "$mk" accepted),ff=$(pv "$mk" ff_stores)"; }
+    [ "$(pv "$mk" keyring_ok)" = True ] && [ "$(pv "$mk" resolve_result)" = 0 ] && [ "$(pv "$mk" identity_match)" = True ] \
+      || { s3=0; m3="$m3 T=$T:keyring=$(pv "$mk" keyring_ok),result=$(pv "$mk" resolve_result),match=$(pv "$mk" identity_match)"; }
+  done
+  [ "$s1" = 1 ] && x_ok "1: LeaseSet size = 711 + 40*T bytes with 2 leases at every point (T = $E6_POINTS)" || x_fail "1:$m1"
+  [ "$s2" = 1 ] && x_ok "2: every version accepted by F-12 and stored on $NFF/$NFF floodfills" || x_fail "2:$m2"
+  [ "$s3" = 1 ] && x_ok "3: every version resolved with its own credential only (key ring over the control channel)" || x_fail "3:$m3"
+  # 4
+  bad=$(cat "$WDIR"/ff1.stdout "$WDIR"/ff2.stdout "$WDIR"/srv.stdout "$WDIR"/cli.stdout 2>/dev/null \
+        | grep -acE 'Database store message is too long|Buffer is too long|Too many clients')
+  [ "$bad" = 0 ] && x_ok "4: no 'too long' / 'Too many clients' line in any router log" \
+                 || x_fail "4: $bad size-limit line(s) in the router logs"
+  # 5
+  if [ "$(pl e6_largest_verified_T)" = "e6_largest_verified_T=82 ls_len=3991" ]; then
+    x_ok "5: largest point verified end to end: T = 82, LS 3991 bytes"
+  else x_fail "5: $(pl e6_largest_verified_T)"; fi
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -1505,7 +1615,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|ev*|e2|e4) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4|e6) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -1522,6 +1632,8 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$E2_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E2_SECRETS"
 # E-4: both owner LeaseSet keys
 [ -n "$E4_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E4_SECRETS"
+# E-6: S's LeaseSet key and the k_T
+[ -n "$E6_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E6_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

@@ -953,3 +953,12 @@ e4_guard_wait() {
 e4_marker() {
   grep -a -m1 -E "^$2( |=|\$)" "$1" 2>/dev/null
 }
+
+# E-6 (docs/plans/e6-test-matrix.md): size in bytes of an INIM Encrypted
+# LeaseSet2 (DH client auth, RedDSA blinding, no offline keys, EdDSA identity
+# with key certificate = 391 bytes, one ECIES-X25519 key section) with $1 = T
+# = client entries (incl. self) + leases, 40 bytes each.
+e6_ls_len() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  echo $((711 + 40 * $1))
+}

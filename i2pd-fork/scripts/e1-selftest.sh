@@ -565,6 +565,12 @@ ffl 16:18:30 111 "$GS" > "$FFA"; ffl 16:18:34 111 "$GS" >> "$FFA"
 [ "$(rq 16:18:31 16:18:33)" = "total=0 srv=0 cli=0 unattributed=0" ]; t "T152 receipts outside [t1, t2] are not counted" 0 $?
 ffl 16:18:33 111 "$GC" > "$FFA"; snd 16:18:33 111 "$GS" > "$FRS"
 [ "$(rq 16:18:31 16:18:33)" = "total=1 srv=0 cli=0 unattributed=1" ]; t "T153 same tunnel id at another gateway is not a match" 0 $?
+# E-6 size formula (e6-test-matrix.md; checked against build-els for L = 1, 2, 5, 16)
+echo "[selftest] === E-6: e6_ls_len ==="
+[ "$(e6_ls_len 4)" = 871 ] && [ "$(e6_ls_len 82)" = 3991 ]; t "T154 e6_ls_len: T=4 -> 871, T=82 -> 3991 bytes" 0 $?
+[ "$(e6_ls_len 82)" -le 4005 ] && [ "$(e6_ls_len 83)" -gt 4005 ] && [ "$(e6_ls_len 84)" -gt 4037 ] && [ "$(e6_ls_len 85)" -gt 4096 ]
+t "T155 e6_ls_len: 82 within all limits; 83 > 4005 (A, maxLen); 84 > 4037 (A, array); 85 > 4096 (D)" 0 $?
+e6_ls_len x >/dev/null; t "T156 e6_ls_len: not a number -> rc 1" 1 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

@@ -27,6 +27,9 @@ Modes:
   e2  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe2.json>
          E-2: one client session, key ring of 24 peers set over the control
          channel, 25 owner sessions on srv; see docs/plans/e2-test-matrix.md.
+  e6  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe6.json>
+         E-6: Encrypted LeaseSet capacity (T = entries + leases) and padding;
+         see docs/plans/e6-test-matrix.md.
   e4  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe4.json>
          E-4: reply from a server that cannot decrypt the client's Encrypted
          LeaseSet, its lifetime and recovery; see docs/plans/e4-test-matrix.md.
@@ -2502,6 +2505,139 @@ def run_e4(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- E-6 stand mode e6 (docs/plans/e6-test-matrix.md) ----
+#
+# Capacity of an Encrypted LeaseSet2: S (srv.keys, I2CP owner session)
+# republishes once per point with T = client entries (self + one real
+# credential k_T + dummies) + 2 leases; client session A on cli resolves it
+# with k_T only (key ring over the control channel), which proves it fetched
+# exactly that version.
+
+class E6Owner(OwnerSession):
+    """owner session that keeps the first LEASES leases of every
+    RequestVariableLeaseSet, so T is exact, and records the size of every
+    Encrypted LeaseSet it hands over"""
+    LEASES = 2
+
+    def __init__(self, *a, **kw):
+        self.sizes = []   # (published, LeaseSet bytes, leases)
+        super().__init__(*a, **kw)
+
+    def _create_ls2(self):
+        # as OwnerSession._create_ls2 (ADR-018 C-3: 'published' strictly newer)
+        if self.published:
+            while int(time.time()) <= self.published[-1]:
+                time.sleep(0.05)
+        leases = self.leases_hex[:88 * self.LEASES]
+        out = subprocess.check_output([self.helper, "build-els", self.keysfile, self.ls_priv_hex,
+                                       leases or "-", ",".join(self.auth_pubs) or "-"])
+        msg = hex2bytes(out.decode().strip())
+        pub = struct.unpack(">I", msg[1 + 2 + 32:1 + 2 + 32 + 4])[0]
+        self.published.append(pub)
+        # CreateLeaseSet2 body: [store type][LeaseSet][1 numPrivateKeys][2 type][2 len][32 key]
+        self.sizes.append((pub, len(msg) - 1 - 37, len(leases) // 88))
+        self.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", self.session_id or 0) + msg))
+
+
+def run_e6(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    points = [int(x) for x in p["points"]]
+    creds = [x for x in os.environ.get("E1_E6_CREDS", "").split(",") if x]
+    ls_priv = os.environ.get("E1_E6_LS_PRIV", "")
+    if len(creds) != len(points) or len(ls_priv) != 64 or len(p["cred_pubs"]) != len(points):
+        print("  FAIL: E1_E6_CREDS / E1_E6_LS_PRIV not set or wrong count")
+        return 1
+    srv_log = p["srv_log_path"]
+    s_ident = derive_ident(helper, srvkeys)
+    s_sh = subprocess.check_output([helper, "storehash", srvkeys]).decode().strip()
+    n_ff = len(p["ff_log_paths"])
+    failures = []
+
+    def hms():
+        return time.strftime("%H:%M:%S", time.localtime())
+
+    def i2pb64(b):
+        return base64.b64encode(b).decode().replace("+", "-").replace("/", "~")
+
+    print(f"E-6 e6: points T={points} (T = entries incl. self + {E6Owner.LEASES} leases), LS = 711 + 40*T bytes")
+    print(f"srv_identity={s_ident}")
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    # S starts with its self entry only (no client yet)
+    s = E6Owner("unix:" + p["srv_i2cp"], 0, helper, srvkeys, ls_priv, [], p["owner_opts"], tag="S")
+    e2_pump([s], 120, lambda: settled(s))
+    tail0 = E2LogTail(srv_log, 0)
+    e2_pump([s], 30, lambda: (tail0.poll(), f"accepted: store hash {s_sh}," in tail0.text)[1])
+    a = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, keysfile, os.urandom(32).hex(), "A")
+    sessions = [s, a]
+    e2_pump(sessions, 120, lambda: settled(a))
+    print(f"  [S] status={s.status} ls_sent={s.ls_sent}  [A] status={a.status} ls_sent={a.ls_sent}")
+    if not s.ls_sent or not a.ls_sent:
+        print("  FAIL: owner S or client A not ready")
+        return 1
+    # T is exact only if the router has offered at least LEASES leases
+    e2_pump(sessions, 90, lambda: len(s.leases_hex) >= 88 * E6Owner.LEASES)
+    print(f"  [S] leases offered in the last RequestVariableLeaseSet: {len(s.leases_hex) // 88}")
+    a_dest = b32_to_bytes(derive_ident(helper, keysfile))
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+    s_blinded = i2p_b64_decode(p["srv_blinded_b64"])
+    s_lspub = i2p_b64_decode(p["srv_ls_pub_b64"])
+    best = 0
+    for k, T in enumerate(points):
+        dummies = [i2pb64(os.urandom(32)) for _ in range(T - 2 - E6Owner.LEASES)]
+        srv_tail = E2LogTail(srv_log)
+        ff_tails = [E2LogTail(x) for x in p["ff_log_paths"]]
+        t0 = time.time()
+        pub = s.republish([p["cred_pubs"][k]] + dummies)
+        size, nl = next((z, n) for (q, z, n) in s.sizes if q == pub)
+        acc = f"accepted: store hash {s_sh}, published {pub},"
+        e2_pump(sessions, 15, lambda: (srv_tail.poll(), acc in srv_tail.text or "refused" in srv_tail.text)[1])
+        accepted = acc in srv_tail.text
+        conf = f"Publishing LeaseSet confirmed for {s_ident}"
+        st = f"Store request: LeaseSet2 of type 5 for {s_sh}"
+
+        def stored():
+            srv_tail.poll()
+            for t in ff_tails:
+                t.poll()
+            return conf in srv_tail.text.split(acc, 1)[-1] and all(st in t.text for t in ff_tails)
+        e2_pump(sessions, 60, stored)
+        n_st = sum(st in t.text for t in ff_tails)
+        delay = time.time() - t0
+        ok_kr = bool(ctl_call(ctl, f"keyring_remove_T{T:02d}", "keyring.remove", dest=a_dest, blinded=s_blinded)) \
+            and bool(ctl_call(ctl, f"keyring_set_T{T:02d}", "keyring.set", dest=a_dest, blinded=s_blinded,
+                              key=i2p_b64_decode(creds[k]), static=[s_lspub]))
+        t1 = time.time()
+        rc, ident = e2_resolve(a, sessions, p["srv_b33"] + ".b32.i2p")
+        ms = int((time.time() - t1) * 1000)
+        match = bool(ident) and e2_sha_b32(ident) == s_ident
+        print(f"e6_T{T:02d} time_local={hms()} ls_len={size} expected={711 + 40 * T} leases={nl} "
+              f"accepted={accepted} published={pub} ff_stores={n_st}/{n_ff} publish_s={delay:.0f} "
+              f"keyring_ok={ok_kr} resolve_result={rc} identity_match={match} resolve_ms={ms}")
+        good = (size == 711 + 40 * T and nl == E6Owner.LEASES and accepted and n_st == n_ff
+                and ok_kr and rc == HOST_REPLY_OK and match)
+        if good:
+            best = max(best, T)
+        else:
+            failures.append(f"T={T}: ls_len={size} leases={nl} accepted={accepted} ff_stores={n_st}/{n_ff} "
+                            f"keyring_ok={ok_kr} resolve={rc} match={match}")
+    print(f"e6_largest_verified_T={best} ls_len={711 + 40 * best if best else 0}")
+    s.destroy()
+    a.destroy()
+    ctl.close()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
     """write a trigger file atomically (tmp + rename), then wait for the
     first line containing `needle` in log_path; returns (found, time, line)"""
@@ -2573,6 +2709,9 @@ if __name__ == "__main__":
     elif mode in ("ctl1", "ctl2"):
         rc = run_ctl(mode, sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e6":
+        rc = run_e6(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e4":
         rc = run_e4(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
