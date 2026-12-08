@@ -79,7 +79,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-5 (taken by the main reviewer) | F-9, F-7, F-6: after F-5, one at a time |
-| **L2 stand** — experiments, parallel | E-4 (reply path), E-6 (LeaseSet capacity), E-7 (restart), B-02 | E-5 after F-5; E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
+| **L2 stand** — experiments, parallel | E-4 (reply path; taken: mode `e4`, branch `l2/e4-reply-path`), E-6 (LeaseSet capacity), E-7 (restart), B-02 | E-5 after F-5; E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:
