@@ -1,0 +1,48 @@
+F-8 ctl1: b33=k2n55cme2f6y5hhm7nb3basjegyavsh6xku3hsnrcdlfdmu4c3nc2mgi.b32.i2p
+srv_identity=hpsjfjlqi3bmltoxj2bdxjcvfj63jefhaphqujkumfrhuwpb36aq
+S1_tcp_cli_7654=refused
+S2_mode_cli_i2cp=0600 socket=True
+S3a_cli_i2cp=connect_err=EACCES
+S3b_cli_i2cp=closed_no_reply restored_mode=0600
+S2_mode_cli_ctl=0600 socket=True
+S3a_cli_ctl=connect_err=EACCES
+S3b_cli_ctl=closed_no_reply restored_mode=0600
+S4_cli_hello=v=1 impl=i2pd-inim f8ops=6/6 ops=8
+nobody_uid=65534
+  [A] <- SessionStatus status=1 sessionID=30309
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] <- HostReply result=1 ident_len=0 (resolve0-no-key)
+resolve0_time_local=22:31:19 result=1
+ctl_keyring_set=ok {}
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=22:31:19 result=0 identity_match=True
+syn_send_time_local=22:31:19 established=True reply_time_local=22:31:19
+session_established_time_local=22:31:19
+removal_time_local=22:31:19
+ctl_keyring_remove=ok {'removed': True, 'ecies_sessions': [1, 0]}
+keyring_remove_ecies_sessions=1->0
+  [A] <- HostReply result=1 ident_len=0 (resolve-after-removal)
+resolve_final_time_local=22:31:19 result=1
+ctl_status=ok {'drops': {'elgamal': 0, 'anonymous': 0, 'auth_failed': 0, 'not_allowlisted': 0}, 'ready': True, 'allowlist': {'keys': 0, 'enabled': False}, 'ecies_sessions': 0}
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-8 criteria (f8-test-matrix.md) ----
+  OK(ctl1): 0: no test hooks configured (no inim.test.* in cli i2pd.conf)
+  OK(ctl1): S1: cli TCP 7654 refused
+  OK(ctl1): S1/S3: cli.log: unix listeners, no TCP I2CP line, uid 65534 refused on both sockets
+  OK(ctl1): S2: cli i2cp socket mode 0600
+  OK(ctl1): S3: cli i2cp: other user refused by the file mode (EACCES)
+  OK(ctl1): S3: cli i2cp: other user closed by the router's peer-uid check, no reply
+  OK(ctl1): S2: cli ctl socket mode 0600
+  OK(ctl1): S3: cli ctl: other user refused by the file mode (EACCES)
+  OK(ctl1): S3: cli ctl: other user closed by the router's peer-uid check, no reply
+  OK(ctl1): S4: cli control hello v=1
+  OK(ctl1): 1: resolve before any key fail-closed (result=1, 'no key ring entry')
+  OK(ctl1): 2: keyring.set ok (cli.log InimControl line for the probe's session)
+  OK(ctl1): 3: resolve after keyring.set -> srv.keys identity
+  OK(ctl1): 4: srv answered the streaming SYN (two-way ECIES session)
+  OK(ctl1): 5: keyring.remove ok, ecies_sessions=1->0
+  OK(ctl1): 6: resolve after keyring.remove fail-closed
+  OK(ctl1): 7: status ok, ready=true
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

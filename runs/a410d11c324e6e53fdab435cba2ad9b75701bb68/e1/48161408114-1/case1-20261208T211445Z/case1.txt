@@ -1,0 +1,15 @@
+E-1 case: host=127.0.0.1 port=7654 b33=lx7jpuzbdky2etmp6k54ndvttqwzzdgvmdll5ikrcsis3ycrq4ybe7ej.b32.i2p budget=60s expect=pass
+probe_identity=zmhqrlocnsa7jgwgdjupqdtn7l6seamrqhnnn7f25yklgkkzgmra
+srv_identity=uszhx3wzv4ruy26irghpxhsqa3dtdcerkh47ct74esccousrmema
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=12615
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796764645)
+  <- HostReply result=0 ident_len=391
+resolved_identity_sha256=a4b27beed9af234c6bc8898efb9e5006c731889151f9f14ffc24842752516118
+resolved_identity_b32=uszhx3wzv4ruy26irghpxhsqa3dtdcerkh47ct74esccousrmema
+expected_srv_identity_b32=uszhx3wzv4ruy26irghpxhsqa3dtdcerkh47ct74esccousrmema
+PASS: identity MATCH (sha256 of HostReply identity == srv identity)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
