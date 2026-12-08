@@ -1,0 +1,38 @@
+F-4 f4revoke: b33=wxik4ttrroe2dyx4oe4iqwlhuj2ty7z44we3mav3ogtsfxhlt6ajz2cn.b32.i2p
+srv_identity=7r2nc3bthnd24minprzxoktmibpx7lkbhupplm3qplzrj23n67ya
+probe_static_key_b64=6bskf4e-S9vS7VD4wReTo7eRqdzXZ8eRrtfnB9e-TyQ=
+  [A] <- SessionStatus status=1 sessionID=13721
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=16:58:05 result=0
+syn_send_time_local=16:58:05 established=True reply_time_local=16:58:05
+  [A] -> CreateLeaseSet2 (3 leases)
+send1_time_local=16:58:05 statuses=[1, 4]
+removal_time_local=16:58:16 hook_line_found=True
+send2_time_local=16:58:19 statuses=[1, 4]
+session_a_destroyed_time_local=16:58:29
+  [B] <- SessionStatus status=1 sessionID=26485
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] <- HostReply result=0 ident_len=391 (resolve-b)
+resolve_b_time_local=16:58:35 result=0
+  [B] -> CreateLeaseSet2 (4 leases)
+syn_b_send_time_local=16:58:35 established_b=False
+send3_time_local=16:59:05 statuses=[1, 4]
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- F-4 srv-side criteria (f4-test-matrix.md) ----
+  syn=16:58:05 send1=16:58:05 removal=16:58:16 send3=16:59:05
+  OK(f4revoke): srv allowlist enabled with 1 key
+  rx_in_window[send1..+15s]=1
+  OK(f4revoke): srv received send1 before the removal
+f4_hook_check: keys=1 for=6bskf4e- allowed=1->0 ecies_sessions=1->0
+f4_hook_check: OK
+  OK(f4revoke): hook: key removed and the live session revoked
+  rx_in_window[removal..+30s]=0 (expect 0)
+  OK(f4revoke): no srv receipt in [removal..+30s]
+  drop_report[removal..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(f4revoke): new session from the removed key dropped: not_allowlisted=1
+  rx_in_window[send3..+15s]=0 (expect 0)
+  OK(f4revoke): no srv receipt of send3 (session B)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

@@ -1,0 +1,69 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261208T162219Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 7696)
+[e1-stand]   launched ff2 (pid 7698)
+[e1-stand]   launched srv (pid 7700)
+[e1-stand]   launched cli (pid 7702)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261208T162219Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261208T162219Z/wdir/ff2/data/router.info
+reseed.zip size: 1020
+reseed-ff1.zip size: 520 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 7792)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 7814)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] srv LeaseSet key seed planted as destinations/ct6jgoitgvd2xq7fxouvioa2luicscqmdflbtulfdi5co7lvh3dq.4.dat
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 7854)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 7876)
+[e1-stand] mesh wait: session lines=15 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=21 (30/90s)
+[e1-stand] mesh wait: session lines=24 (40/90s)
+[e1-stand] mesh wait: session lines=24 (50/90s)
+[e1-stand] mesh wait: session lines=24 (60/90s)
+[e1-stand] mesh wait: session lines=24 (70/90s)
+[e1-stand] mesh wait: session lines=24 (80/90s)
+[e1-stand] mesh wait: session lines=24 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+16:24:38@757/[1;34mdebug[0m - NTCP2: I2NP
+16:24:38@757/[1;34mdebug[0m - NTCP2: Block type 254 of size 47
+16:24:38@757/[1;34mdebug[0m - NTCP2: Padding
+--- ff2 ---
+16:24:38@23/[1;34mdebug[0m - NTCP2: Padding
+16:24:38@23/[1;34mdebug[0m - NTCP2: Sent length 2222
+16:24:38@23/[1;34mdebug[0m - NTCP2: Next frame sent 2224
+--- srv ---
+16:24:38@555/[1;34mdebug[0m - NTCP2: Padding
+16:24:38@555/[1;34mdebug[0m - NTCP2: Sent length 1105
+16:24:38@555/[1;34mdebug[0m - NTCP2: Next frame sent 1107
+--- cli ---
+16:24:38@846/[1;34mdebug[0m - NTCP2: I2NP
+16:24:38@846/[1;34mdebug[0m - NTCP2: Block type 254 of size 123
+16:24:38@846/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=2mxjkuypmawwlnztkfmtqhqo4gu3eucqg33ezyu2jnyaqtoqvqsq ident_b64_4=0y6V ident_b64_full=0y6VUw9gLWW3M1FZOB4O4amyUFA29kzimktwCE3QrCU= 
+  ff2: identity full length: 391 ident_b32=qn4po4d7xmorcynpcu5fszhr3xqryacjkpi7r7qkbuhrej2izfda ident_b64_4=g3j3 ident_b64_full=g3j3cH-7HRFhrxU6WWTx3eEcAElT0fj-Cg0PEidIyUY= 
+  srv: identity full length: 391 ident_b32=jhp5yjsuj6u4qcws23bzr6uzbnlo7dbh4skzupil4y7crqsvimzq ident_b64_4=Sd/c ident_b64_full=Sd~cJlRPqcgK0tbDmPqZC1bvjCfklZo9C-Y-KMJVQzM= 
+  cli: identity full length: 391 ident_b32=hz6etf3rzccvgnep5hae2l5rf3hzxiylcva2i5knxdja745ayt5q ident_b64_4=PnxJ ident_b64_full=PnxJl3HIhVM0j-nATS-xLs-bowsVQaR1TbjSD~OgxPs= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=65 sessions=24
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 16:23:55: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=65 sessions=24 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261208T162219Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
