@@ -150,9 +150,9 @@ Evidence rules for experiments and tests:
 ```text
 docs/spec/       Technical specification (v0.11)
 docs/adr/        Architecture Decision Records
-docs/plans/      Experiment matrices, results, design notes (E-1, F-4)
+docs/plans/      Experiment matrices, results, design notes (E-1..E-4, F-4..F-8, ADR-018)
 docs/            Status register, verification notes
-i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (E-1, F-4)
+i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (23 stand modes)
 tools/           Repository tooling (release keys)
 crates/          Rust core, transport and bindings (from Phase 2)
 android/         Android app (from Phase 7)
