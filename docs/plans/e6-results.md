@@ -105,6 +105,8 @@ build one: the cap above and the F-12 cap below both prevent it.
 
 ## Router findings → L1 proposal (patch `0011`, branch `l1/e6-limits-proposal`)
 
+**Landed as `0011`,** run [48384100104](https://github.com/kidulinim/inim/actions/runs/48384100104) (`success`, 11 patches, `test-leaseset-limits: all checks passed` in both builds, V1–V8 ok, 24/24 modes PASS, `e6_largest_verified_T=82 ls_len=3991`): merged into `main` (`e26f605`). F-9 moves to `0012`.
+
 Patch `E-6: LeaseSet size limits (DatabaseStore sizing, VerifySignature,
 F-12 cap)` on top of `0001–0010` (F-9 moves to `0012`; the main reviewer
 decides), with the unit test `test-leaseset-limits`:
