@@ -24,8 +24,19 @@ record.
 - F-5: passed, CI run of record 48239812765, 23/23 modes
   ([results](docs/plans/f5-results.md)); E-4 (L2, mode `e4`) rode the same run
   and passed, its branch `l2/e4-reply-path` is merged and deleted
-  ([e4-results.md](docs/plans/e4-results.md)). Then F-9 (main reviewer, patch
-  0011); E-5…E-7 in parallel (L2).
+  ([e4-results.md](docs/plans/e4-results.md)).
+- E-6: passed, CI run of record 48338477670, 24/24 modes, capacity T ≤ 82
+  (`e6_largest_verified_T=82 ls_len=3991`, [results](docs/plans/e6-results.md)).
+  Branch `l2/e6-capacity` merged and deleted; the L1 proposal (LeaseSet size
+  limits) waits for the main reviewer as fork patch 0011, F-9 moves to 0012.
+  Then F-9 (main reviewer); E-5, E-7 in parallel (L2).
+- test-control C7 (F-8) is racy: it asserts that writing `hello` succeeds
+  after connecting with a wrong uid, but the server may close first and the
+  write then fails with EPIPE. Seen only under AddressSanitizer or CPU load
+  (1 in 15 runs, with or without the L1 patch); CI builds pass. Do not fix
+  now: fix when the next patch touches tests/test-control.cpp, or at once if
+  it fails in CI. Fix is simple: in C7 send without the assert and check only
+  that the connection closes without data.
 - Floodfill lookups of a store hash are not all the client's: srv verifies
   its own publication with a lookup of the same hash. In stand checks, use
   `dblookup_requesters` (exact, by reply path, hooks build) when a lookup

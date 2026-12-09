@@ -12,11 +12,11 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-5 PASSED** — events on the control channel incl. LeaseSet verification, 23/23 modes in CI ([results](docs/plans/f5-results.md)) |
+| Last milestone | **E-6 PASSED** — Encrypted LeaseSet capacity T ≤ 82, 24/24 modes in CI ([results](docs/plans/e6-results.md)) |
 | Next | **F-9** (Datagram2/3 over I2CP, needed for E-3 and ADR-002); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 7 %** of the project (effort estimate); criteria register: **14 of 150 (9 %)** |
+| **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **15 of 150 (10 %)** |
 | Latest status audit | 2026-12-08 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
@@ -82,7 +82,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-9 next, patch `0011` (main reviewer; F-5 in `main` and verified, run 48239812765) | F-7, F-6: after F-9, one at a time |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, merged; run 48239812765); E-5 (revoke timing), E-6 (LeaseSet capacity; taken: mode `e6`, branch `l2/e6-capacity`), E-7 (restart), B-02 | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:

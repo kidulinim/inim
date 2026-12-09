@@ -1,7 +1,6 @@
 # E-6 results — Encrypted LeaseSet capacity and padding
 
-**Verdict: local PASS; CI run of record pending.** AC-P1-E06 stays
-IMPLEMENTED — VERIFICATION PENDING until that run is recorded below.
+**Verdict: PASSED.** Every criterion passes; the CI run of record is below.
 
 - **Criteria:** [`e6-test-matrix.md`](e6-test-matrix.md), fixed before the
   first run, not revised.
@@ -160,7 +159,7 @@ after E-4, F-5 and `0010`). Applied with `git am` its id changes; its tree is
 
 | Run | Code | Result |
 |---|---|---|
-| CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI [48338477670](https://github.com/kidulinim/inim/actions/runs/48338477670) (run of record) | `28e0354f8cad5af66224b4a3e82b93bcfcf88da5` | `success`. **24/24 modes PASS**, V1–V8 ok. `build` 7 min, `e1` 110 min (2026-12-09). Mode `e6`: all criteria, `e6_largest_verified_T=82 ls_len=3991`. Evidence: `runs/28e0354f8cad5af66224b4a3e82b93bcfcf88da5/e1/48338477670-1/e6-20261209T173008Z/` |
 | Local, first run (2026-12-08, 13:57–14:02 UTC) | scripts before the commit (same criteria) | PASS: all criteria OK, V7 OK, secret scan clean, 1 stand attempt |
 | Local, fresh checkout of `74c5d08` (2026-12-08, 14:32–14:54 UTC) | `74c5d08`, clean tree | selftest ALL PASS (142); `case1` and `e4` PASS (regression of the shared stand files); **`e6` PASS**: all criteria OK, V7 OK, secret scan clean, 4 min 15 s, 1 stand attempt; LS sizes and 2/2 floodfill stores as in the first run, resolve 4–35 ms. V7/V8 checked locally on this run dir (`PUSH=0`, empty `build.log`, V1–V6 not meaningful): ok; without the `OK(e6): 5:` line V8 fails |
 | Local, fresh checkout of `a470b4f` on `main` `308c6f8` (2026-12-09, 14:32–14:47 UTC; router `0001–0010`, hooks build) | `a470b4f`, clean tree | selftest ALL PASS (156); `case1`, `ev1`, `ev2` PASS (regression of the shared stand files and the merged case lists); **`e6` PASS**: all criteria OK, V7 OK, no secret variants, 4 min 25 s, 1 stand attempt; LS 871/1351/1991/3271/3991 bytes, 2/2 floodfill stores, republish → store 16–20 s, resolve 3–27 ms |

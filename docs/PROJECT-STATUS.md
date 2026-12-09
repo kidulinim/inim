@@ -13,11 +13,11 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **14 of 150 → 9 %** (`floor(100 × 14 / 150)`) |
-| Effort-weighted estimate | **≈ 7 %** ((2×0.7 + 12×0.53) / 104 = 7.5 %, phase weights below) |
-| In progress / verification pending | 5 |
+| Criteria complete | **15 of 150 → 10 %** (`floor(100 × 15 / 150)`) |
+| Effort-weighted estimate | **≈ 8 %** ((2×0.7 + 12×0.58) / 104 = 8.0 %, phase weights below) |
+| In progress / verification pending | 6 (5 IN PROGRESS + B-06) |
 | Blocked | 0 |
-| Not started / not verified | 132 |
+| Not started / not verified | 129 (125 NOT STARTED + 4 NOT VERIFIED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 11 / 33 | 12 | ~53 % | **current** — E-1, E-2, E-4, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8 done |
+| 1 | i2pd fork and transport proof of concept | 12 / 33 | 12 | ~58 % | **current** — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8 done |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **14 / 150** | **104** | **≈ 7 %** | |
+| | **Total** | **15 / 150** | **104** | **≈ 8 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -159,7 +159,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P1-E03 | App. C E-3 | Datagram2/3 vs streaming measurements | NOT STARTED |  |
 | AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | **COMPLETE** | stand mode `e4`: owner sessions on srv and cli, the server holds no credential for the client. Answer: yes, by identity, from the client's LeaseSet bundled in its own message, until that LeaseSet expires (then MessageStatus 21 NoLeaseSet); the client's next message restores it; b33 never resolvable for the server. local PASS ([e4-results.md](plans/e4-results.md)); criteria [e4-test-matrix.md](plans/e4-test-matrix.md); CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765) 23/23 modes PASS, `runs/a43b8ef536bf89703a814a845c966fc5bce86913/e1/48239812765-1/` |
 | AC-P1-E05 | App. C E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | NOT STARTED |  |
-| AC-P1-E06 | App. C E-6 | Encrypted LeaseSet capacity and padding | IMPLEMENTED — VERIFICATION PENDING | stand mode `e6`: srv's owner session republishes with T = 4, 16, 32, 64, 82 (client entries + leases); every version flooded to both floodfills and resolved on cli with a credential only that version lists. Capacity: LS = 711 + 40·T bytes; **T ≤ 82** on the pinned fork (3991 bytes), T ≤ 83 with the L1 proposal; contacts per Destination = T − 1 − leases. Padding proposal for F-3: total T in buckets {16, 32, 64, 82}. Two router memory-safety findings (L1 proposal). Local PASS ([e6-results.md](plans/e6-results.md)); criteria [e6-test-matrix.md](plans/e6-test-matrix.md); CI run of record pending |
+| AC-P1-E06 | App. C E-6 | Encrypted LeaseSet capacity and padding | **COMPLETE** | stand mode `e6`: srv's owner session republishes with T = 4, 16, 32, 64, 82 (client entries + leases); every version flooded to both floodfills and resolved on cli with a credential only that version lists. Capacity: LS = 711 + 40·T bytes; **T ≤ 82** on the pinned fork (3991 bytes), T ≤ 83 with the L1 proposal; contacts per Destination = T − 1 − leases. Padding proposal for F-3: total T in buckets {16, 32, 64, 82}. Two router memory-safety findings (L1 proposal). local PASS ([e6-results.md](plans/e6-results.md)); criteria [e6-test-matrix.md](plans/e6-test-matrix.md); CI run [48338477670](https://github.com/kidulinim/inim/actions/runs/48338477670) 24/24 modes PASS, `runs/28e0354f8cad5af66224b4a3e82b93bcfcf88da5/e1/48338477670-1/e6-20261209T173008Z/` |
 | AC-P1-E07 | App. C E-7 | Router/core restart persistence of Destination and authorization | NOT STARTED |  |
 | AC-P1-E08 | App. C E-8 | Android resource use; defaults chosen | NOT STARTED |  |
 | AC-P1-E09 | App. C E-9 | Traffic audit: only router links, reseed, INIM data (= §15.1 'Traffic audit') | NOT STARTED |  |
@@ -385,3 +385,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-09 | 1 | F-5 evidence of record added from CI run 48239812765 (commit a43b8ef, 23/23 modes PASS, V1-V8 ok): AC-P1-F05 and AC-P1-F02 -> COMPLETE (evidence columns link the run and runs/a43b8ef.../e1/48239812765-1/); tallies 13/150 (8 %), Phase 1 10/33 (~50 %), effort formula Phase 1 0.50 (7.1 %). Attempt 48161408114: 23/23 modes but V8=FAIL from the coders merge of the E-2 branch (run_e2 outcome lines lost), fixed in a43b8ef as a coder-side defect; the case5/case6 lookup-attribution patch passed in both. Criteria text unchanged. |
 | 2026-12-09 | 1 | E-4 closed out (L2): stand mode `e4` PASSED in CI run 48239812765 (commit a43b8ef, 23/23 modes PASS, V1-V8 ok, evidence runs/a43b8ef.../e1/48239812765-1/e4-*/); AC-P1-E04 -> COMPLETE with the run in its evidence column; e4-results.md Verdict PASSED with the run of record. Branch l2/e4-reply-path merged into main (same tree as the delivery commit 95c69c0, tree 70da295), deleted as merged; pre-delivery branch f5 deleted as merged. Tallies 14/150 (9 %), Phase 1 11/33 (~53 %), effort formula Phase 1 0.53 (7.5 %). Criteria text unchanged. |
 | 2026-12-09 | 1 | L2 branch `l2/e6-capacity`: E-6 stand mode `e6` (criteria [e6-test-matrix.md](plans/e6-test-matrix.md), fixed before the first run, not revised), selftest 156 (T154–T156), CI suite 24 modes (with F-5's `ev1`/`ev2`), V7/V8 extended to `e6`. AC-P1-E06 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in `docs/plans/e6-results.md`); COMPLETE only with the CI run of record. Capacity published for spec §7.5: T ≤ 82 client entries + leases per Encrypted LeaseSet (bounds contacts, outstanding invitations and group-mesh peers per Destination); bucket proposal for F-3 (AC-P1-F03 unchanged). Router findings (DatabaseStore sizing = upstream `117364a0`; `LeaseSet2::VerifySignature` writes before the buffer on the I2CP path, also in upstream master; F-12 size cap 4040 bytes) go to the L1 queue as a proposal patch with unit test `test-leaseset-limits` (branch `l1/e6-limits-proposal`), not numbered by this branch. Only this branch's rows changed; tallies recomputed by the later commit (from this branch alone, on top of `main` 308c6f8: in progress / verification pending 5 → 6, not started 132 → 131; complete stays 14). No criteria text of other items changed. |
+| 2026-12-09 | 1 | E-6 closed out (L2): stand mode `e6` PASSED in CI run 48338477670 (commit 28e0354, 24/24 modes PASS, V1-V8 ok, evidence runs/28e0354.../e1/48338477670-1/e6-20261209T173008Z/, e6_largest_verified_T=82 ls_len=3991); AC-P1-E06 -> COMPLETE; e6-results.md Verdict PASSED with run of record. L1 proposal 0011 (found in branch l1/e6-limits-proposal, tree 58ccc949) awaits the main reviewer decision. Tallies 15/150 (10 %), in progress 6 (5 IN PROGRESS + B-06), not started/verified 129 (125 NOT STARTED + 4 NOT VERIFIED), Phase 1 12/33 (~58 %), effort formula Phase 1 0.58 (8.0 %). Criteria text unchanged. |
