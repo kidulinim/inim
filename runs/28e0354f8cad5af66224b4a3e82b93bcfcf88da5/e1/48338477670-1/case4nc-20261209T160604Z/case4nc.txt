@@ -1,0 +1,40 @@
+E-1 case4/5: host=127.0.0.1 port=7654 b33=a22okxdluqkiqzcw5m7n2j4glqmdaczvk7scmslx7elzmnjypokc46xj.b32.i2p budget=90s with_trigger=False with_send=True
+srv_identity=tf64evxtc462u3jdv3u2jx4we7shlpxrc3qislt7ams74cdd2meq
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=42455
+  -> CreateLeaseSet2 (type 41, 1 leases) in reply to RequestVariableLeaseSet
+resolve1_send_time_local=16:08:43
+  -> HostLookup resolve1 (reqId=1796832530)
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=16:08:43
+  -> SendMessage streaming SYN (recvStreamID=0x5b9076a2, 479 bytes)
+  <- MessageStatus status=1 (SYN)
+  <- MessageStatus status=4 (SYN)
+  <- MessagePayload protocol=6 len=217
+syn_send_time_local=16:08:43
+session_established_time_local=16:08:43
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+send1_time_local=16:08:43 statuses=[1, 4]
+  -> HostLookup resolve2-before-removal (reqId=1796832562)
+  <- HostReply result=0 ident_len=391 (resolve2-before-removal)
+resolve2_time_local=16:09:15
+removal_time_local=16:09:15 (nc: no trigger file written)
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+send2_time_local=16:09:15 statuses=[1, 4]
+  -> HostLookup resolve-after-removal (reqId=1796832592)
+  <- HostReply result=0 ident_len=391 (resolve-after-removal)
+resolve_final_time_local=16:09:45 result=0
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----
+  store_hash=ihic4lnkqdth3isy74nbqz2iwx62vi7h34ealhbtlsqt6rdtotma send1=16:08:43 send2=16:09:15 resolve1=16:08:43 resolve2=16:09:15 removal=16:09:15
+  OK(case4nc): no hook line (key never removed)
+  OK(case4nc): no LeaseSet cache evicted (nothing was removed)
+  rx_in_window[removal..+30s]=1 (expect >=1: delivery still works)
+  OK(case4nc): delivery after the removal point (key never removed)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

@@ -1,0 +1,25 @@
+E-1 case4/5: host=127.0.0.1 port=7654 b33=2rr4pcsalo47zi2blztn4o5xyuzhbhkxrdi5npnubvnu42wadpuol5ga.b32.i2p budget=90s with_trigger=False with_send=False
+srv_identity=uenlntxlmev4zevti5uns7uy4pbjyycmnsjexe5ivgrfxepyg25q
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=8226
+  -> CreateLeaseSet2 (type 41, 2 leases) in reply to RequestVariableLeaseSet
+resolve1_send_time_local=16:12:28
+  -> HostLookup resolve1 (reqId=1796832755)
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=16:12:28
+resolve2_send_time_local=16:12:31
+  -> HostLookup resolve2-cache-window (reqId=1796832758)
+  <- HostReply result=0 ident_len=391 (resolve2-cache-window)
+resolve2_time_local=16:12:31
+removal_time_local=16:12:34 (nc: no trigger file written)
+  -> HostLookup resolve-after-removal (reqId=1796832761)
+  <- HostReply result=0 ident_len=391 (resolve-after-removal)
+resolve_final_time_local=16:12:34 result=0
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----
+  store_hash=ip65bkzws6jyjciw5iy5g32ve4dt54juv4vc2umzslsh7tqapgua send1= send2= resolve1=16:12:28 resolve2=16:12:31 removal=16:12:34
+  OK(case5nc): no hook line (key never removed)
+  OK(case5nc): no LeaseSet cache evicted (nothing was removed)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

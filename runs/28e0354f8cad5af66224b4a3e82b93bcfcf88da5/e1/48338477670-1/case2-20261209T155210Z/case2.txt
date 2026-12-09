@@ -1,0 +1,43 @@
+E-1 case: host=127.0.0.1 port=7654 b33=shzgfaehw2lujju5zpgjfnso6ingowahqogdcrclu7d6ptrhd5hsuw2m.b32.i2p budget=60s expect=fail
+probe_identity=wclast5t2r35qomshoucwx3furufmrblxqlebpzexfspq6obepvq
+srv_identity=qm37cecasdqalh63nv2nll4uvxwschpmhseekhaarrfd473az5ta
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=17228
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796831690)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796831696)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796831703)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796831710)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796831717)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796831724)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796831731)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796831738)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796831745)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796831752)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #11 (reqId=1796831759)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason extraction (round 10 item 5.1) ----
+15:54:49@603/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+15:54:49@603/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+15:54:54@603/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+15:54:54@603/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+15:55:00@603/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+15:55:00@603/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+15:55:06@603/[1;31merror[0m - LeaseSet2: Client cookie DH not found
+15:55:06@603/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  OK(NC): fail-closed reason lines present
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
