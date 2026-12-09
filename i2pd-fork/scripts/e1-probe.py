@@ -1996,6 +1996,10 @@ def run_e2(host, port, b33name, helper, keysfile, srvkeys, params_path):
     if failures:
         for f_ in failures:
             print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
 # ---- F-5 stand modes ev1 / ev2 (docs/plans/f5-test-matrix.md) ----
 
 def ev_line(who, e):
