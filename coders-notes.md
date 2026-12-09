@@ -22,8 +22,10 @@ record.
 - F-8: passed, CI run of record 47875968196, 19/19 modes
   ([results](docs/plans/f8-results.md)).
 - F-5: passed, CI run of record 48239812765, 23/23 modes
-  ([results](docs/plans/f5-results.md)). Then F-9 (main reviewer, patch 0011);
-  E-5…E-7 in parallel (L2).
+  ([results](docs/plans/f5-results.md)); E-4 (L2, mode `e4`) rode the same run
+  and passed, its branch `l2/e4-reply-path` is merged and deleted
+  ([e4-results.md](docs/plans/e4-results.md)). Then F-9 (main reviewer, patch
+  0011); E-5…E-7 in parallel (L2).
 - Floodfill lookups of a store hash are not all the client's: srv verifies
   its own publication with a lookup of the same hash. In stand checks, use
   `dblookup_requesters` (exact, by reply path, hooks build) when a lookup

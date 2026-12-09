@@ -16,7 +16,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Next | **F-9** (Datagram2/3 over I2CP, needed for E-3 and ADR-002); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 7 %** of the project (effort estimate); criteria register: **13 of 150 (8 %)** |
+| **Completion** | **≈ 7 %** of the project (effort estimate); criteria register: **14 of 150 (9 %)** |
 | Latest status audit | 2026-12-08 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
@@ -81,8 +81,8 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-9 next, patch `0011` (main reviewer; F-5 in commit, CI rerun pending after the E-1 case-5 measurement fix, patch `0010`) | F-7, F-6: after F-9, one at a time |
-| **L2 stand** — experiments, parallel | E-4 (reply path; taken: mode `e4`, branch `l2/e4-reply-path`), E-6 (LeaseSet capacity), E-7 (restart), B-02; E-5 (revoke timing) once F-5 is in `main` | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
+| **L1 fork** — i2pd patches, serial | F-9 next, patch `0011` (main reviewer; F-5 in `main` and verified, run 48239812765) | F-7, F-6: after F-9, one at a time |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, merged; run 48239812765); E-5 (revoke timing), E-6 (LeaseSet capacity), E-7 (restart), B-02 | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:
@@ -108,7 +108,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
-| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, F-1, F-4, F-11, F-12, ADR-018 done; F-8 implemented, CI pending |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, E-2, E-4, F-1, F-2, F-4, F-5, F-8, F-11, F-12, ADR-018 done (11/33 criteria) |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
 | 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |

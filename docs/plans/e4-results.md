@@ -1,7 +1,6 @@
 # E-4 results — server reply to a client whose LeaseSet it cannot decrypt
 
-**Verdict: local PASS; CI run of record pending.** AC-P1-E04 stays
-IMPLEMENTED — VERIFICATION PENDING until that run is recorded below.
+**Verdict: PASSED.** Every criterion passes; the CI run of record is below.
 
 - **Criteria:** [`e4-test-matrix.md`](e4-test-matrix.md), fixed before the
   first run; criterion 6's upper bound revised once, before any CI run (see
@@ -58,7 +57,7 @@ known Bob therefore needs an F-4 rule while an invitation is outstanding
 
 | Run | Code | Result |
 |---|---|---|
-| CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765) (run of record) | `a43b8ef536bf89703a814a845c966fc5bce86913` (E-4 merged in `main` via `l2/e4-reply-path`) | `success`. **23/23 modes PASS**, mode `e4` PASS (scenario expectations; log criteria checked in `e1-run.sh`), V1–V8 ok. `build` 7 min, `e1` 106 min (2026-12-09). Evidence: `runs/a43b8ef536bf89703a814a845c966fc5bce86913/e1/48239812765-1/e4-20261209T073520Z/`. |
 | Local, first run (2026-12-08, 13:03–13:17 UTC) | `95c69c0` scripts before two checker fixes (below) | probe: all scenario expectations met. `e1-run.sh`: 0, C0, 1–5, 7, 8, V7 OK, secret scan clean; **6 FAIL by a checker bug** (it read the `e4_p6_wait` line instead of `e4_p6`, whose values were `expired_line=True in_window=True ls_updates_during_silence=0`). 14.5 min, 1 stand attempt |
 | Local, fresh checkout of `95c69c0` (2026-12-08, 13:20–13:41 UTC) | `95c69c0`, clean tree | selftest ALL PASS (139); `case1` and `e2` PASS (regression of the shared stand files); **`e4` PASS**: all criteria OK, V7 OK, secret scan clean; 13 min 57 s, 1 stand attempt. Same picture as the first run: copy expiry computed 13:39:46, dropped 13:40:17 (+ 31 s); `e4-late` → 21; recovery OK. V7/V8 checked locally on this run dir (`PUSH=0`, synthetic `build.log` for V1–V6 only): ok; without the `OK(e4): 6:` line V8 fails |
 

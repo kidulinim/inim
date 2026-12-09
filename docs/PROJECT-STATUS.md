@@ -13,9 +13,9 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **13 of 150 → 8 %** (`floor(100 × 13 / 150)`) |
-| Effort-weighted estimate | **≈ 7 %** ((2×0.7 + 12×0.50) / 104 = 7.1 %, phase weights below) |
-| In progress / verification pending | 6 |
+| Criteria complete | **14 of 150 → 9 %** (`floor(100 × 14 / 150)`) |
+| Effort-weighted estimate | **≈ 7 %** ((2×0.7 + 12×0.53) / 104 = 7.5 %, phase weights below) |
+| In progress / verification pending | 5 |
 | Blocked | 0 |
 | Not started / not verified | 132 |
 
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
-| 1 | i2pd fork and transport proof of concept | 10 / 33 | 12 | ~50 % | **current** — E-1, E-2, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8 done |
+| 1 | i2pd fork and transport proof of concept | 11 / 33 | 12 | ~53 % | **current** — E-1, E-2, E-4, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8 done |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
 | 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **13 / 150** | **104** | **≈ 7 %** | |
+| | **Total** | **14 / 150** | **104** | **≈ 7 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -58,7 +58,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | **F-9** — Datagram2/3 over I2CP | AC-P1-F09 | L1 fork | F-5 in `main` (L1 is serial) | i2pd patch `0011` (`0010` went to the E-1 measurement fix), stand modes — **taken by the main reviewer**, after the F-5 run |
 | **E-5** — runtime revoke: time to effect, cached LeaseSet, active sessions | AC-P1-E05 | L2 stand | F-5 in `main` (`leaseset_verified`, `session_down` give the times) | own stand mode(s) only |
 | **E-2** — key ring with ≥ 20 remote Destinations | AC-P1-E02 | L2 stand | F-8 merged (keys set over the control channel) | own stand mode(s) only — **done: mode `e2`, COMPLETE (CI run 47915914631)** |
-| **E-4** — server reply to a client whose LeaseSet it cannot decrypt | AC-P1-E04 | L2 stand | — | own stand mode(s) only; if it needs a router change, that change queues in L1 — **taken: branch `l2/e4-reply-path`, mode `e4`; no router change needed** |
+| **E-4** — server reply to a client whose LeaseSet it cannot decrypt | AC-P1-E04 | L2 stand | — | mode `e4` — **done: COMPLETE (CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765), 23/23); no router change needed** |
 | **E-6** — Encrypted LeaseSet capacity and padding | AC-P1-E06 | L2 stand | — (`e1-keyhelper build-els` with N entries) | own stand mode(s) only |
 | **E-7** — restart persistence of Destination and authorization | AC-P1-E07 | L2 stand | F-8 merged | own stand mode(s) only |
 | **B-02** — `i2cp.leaseSetEncType` verified | AC-P1-B02 | L2 stand | — | own stand mode only |
@@ -157,7 +157,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P1-E01 | App. C E-1 | Secret LeaseSet + DH auth, two routers: right/wrong/no key, removal (cache, established session), expiry re-resolve, no-auth LS rejected | **COMPLETE** | [e1-results.md](plans/e1-results.md); CI `e1` [run 47624809544](https://github.com/kidulinim/inim/actions/runs/47624809544) (10/10 modes PASS, V1–V8 ok, 2026-12-06); `ci-evidence` `runs/e8ada067a3a82451e5753a2e6f9de32d414d972c/e1/47624809544-1/`; 10 modes |
 | AC-P1-E02 | App. C E-2 | Key ring with ≥ 20 remote Destinations: correct key per peer (= §15.1 'Key ring with N peers') | **COMPLETE** | [e2-results.md](plans/e2-results.md); stand mode `e2`: one client session, 24 credentials, 25 owner sessions; cross-use traps (swap, removal, unkeyed peer); mutation check; CI `e1` [run 47915914631](https://github.com/kidulinim/inim/actions/runs/47915914631) (20/20 modes PASS, V1–V8 ok, 2026-12-07); `ci-evidence` `runs/594bd82602b8f050646cf819ed91956ffc8aeaa1/e1/47915914631-1/`; criteria [e2-test-matrix.md](plans/e2-test-matrix.md) |
 | AC-P1-E03 | App. C E-3 | Datagram2/3 vs streaming measurements | NOT STARTED |  |
-| AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | IMPLEMENTED — VERIFICATION PENDING | stand mode `e4`: owner sessions on srv and cli, the server holds no credential for the client. Answer: yes, by identity, from the client's LeaseSet bundled in its own message, until that LeaseSet expires (then MessageStatus 21 NoLeaseSet); the client's next message restores it; b33 never resolvable for the server. Local PASS ([e4-results.md](plans/e4-results.md)); criteria [e4-test-matrix.md](plans/e4-test-matrix.md); CI run of record pending |
+| AC-P1-E04 | App. C E-4 | Server reply to a client whose LeaseSet it cannot decrypt | **COMPLETE** | stand mode `e4`: owner sessions on srv and cli, the server holds no credential for the client. Answer: yes, by identity, from the client's LeaseSet bundled in its own message, until that LeaseSet expires (then MessageStatus 21 NoLeaseSet); the client's next message restores it; b33 never resolvable for the server. local PASS ([e4-results.md](plans/e4-results.md)); criteria [e4-test-matrix.md](plans/e4-test-matrix.md); CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765) 23/23 modes PASS, `runs/a43b8ef536bf89703a814a845c966fc5bce86913/e1/48239812765-1/` |
 | AC-P1-E05 | App. C E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | NOT STARTED |  |
 | AC-P1-E06 | App. C E-6 | Encrypted LeaseSet capacity and padding | NOT STARTED |  |
 | AC-P1-E07 | App. C E-7 | Router/core restart persistence of Destination and authorization | NOT STARTED |  |
@@ -383,3 +383,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-08 | 1 | F-5 implemented: patch 0009 (destination events over the control channel; `subscribe` / `unsubscribe`; upstream's type-5 publish verification now compares the floodfill's copy, ADR-018 fact 6), unit test `test-events`, stand modes `ev1`, `ev2`, CI suite 21 modes. AC-P1-F05 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING; AC-P1-F02 IN PROGRESS → IMPLEMENTED — VERIFICATION PENDING (its confirmation event). Criteria 5 and 8 of `ev1` corrected after the first local run, before delivery, reason in `f5-test-matrix.md`. `ctl*` S4 accepts the F-5 operation list (addendum in `f8-test-matrix.md`). Effort formula corrected to Phase 1 0.45 (6.5 %, still ≈ 6 %). Tallies: 10 / 150 complete, 8 in progress or pending, 132 not started. |
 | 2026-12-09 | 1 | CI run 48097667452 on the F-5 commit `636e769` (23 modes): `build` ok; `e1` 22/23 PASS, V8 FAIL on `case5` only, not of record. Cause: E-1 case 5 counted every floodfill lookup of srv's store hash in the cache-hit window, and srv's own publish verification looked up the same hash 2 s after the cache-hit reply. The fault predates F-5; about one run in ten is exposed to it. Fix: test-only patch `0010` (`INIM_TEST_HOOKS`: the reply path of each `DatabaseLookup`, logged on the floodfill and by the requester) and exact attribution in `e1-lib.sh` (`dblookup_requesters`). A lookup is excluded only when srv provably sent it, and resolve1's own lookup must be attributed to cli (positive control, V8 marker). Case 6 counts the client's lookups the same way: its schedule rule gave a client lookup to srv in a local run, a fail-closed error; no CI run was affected. Selftest 139 → 153. Criteria text unchanged; both measurement corrections are dated and explained in `e1-test-matrix.md`. AC-P1-E01 stays COMPLETE: its runs of record passed the stricter old count (no lookup at all in the window). F-9 moves to patch `0011`. No status change: F-05 and F-02 wait for the rerun. |
 | 2026-12-09 | 1 | F-5 evidence of record added from CI run 48239812765 (commit a43b8ef, 23/23 modes PASS, V1-V8 ok): AC-P1-F05 and AC-P1-F02 -> COMPLETE (evidence columns link the run and runs/a43b8ef.../e1/48239812765-1/); tallies 13/150 (8 %), Phase 1 10/33 (~50 %), effort formula Phase 1 0.50 (7.1 %). Attempt 48161408114: 23/23 modes but V8=FAIL from the coders merge of the E-2 branch (run_e2 outcome lines lost), fixed in a43b8ef as a coder-side defect; the case5/case6 lookup-attribution patch passed in both. Criteria text unchanged. |
+| 2026-12-09 | 1 | E-4 closed out (L2): stand mode `e4` PASSED in CI run 48239812765 (commit a43b8ef, 23/23 modes PASS, V1-V8 ok, evidence runs/a43b8ef.../e1/48239812765-1/e4-*/); AC-P1-E04 -> COMPLETE with the run in its evidence column; e4-results.md Verdict PASSED with the run of record. Branch l2/e4-reply-path merged into main (same tree as the delivery commit 95c69c0, tree 70da295), deleted as merged; pre-delivery branch f5 deleted as merged. Tallies 14/150 (9 %), Phase 1 11/33 (~53 %), effort formula Phase 1 0.53 (7.5 %). Criteria text unchanged. |
