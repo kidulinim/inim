@@ -1,0 +1,344 @@
+From 95594dc532c53cd81f3d0c5c12a879349649accf Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:32:58 +0700
+Subject: [PATCH 11/11] E-6: LeaseSet size limits (DatabaseStore sizing,
+ VerifySignature, F-12 cap)
+
+Found by E-6 (Encrypted LeaseSet capacity), docs/plans/e6-results.md.
+
+1. DatabaseStore messages sized to the LeaseSet (upstream commit
+   117364a0, "size DatabaseStore message to leaseset length", 2026-11-30;
+   in upstream master only, in no release: 2.61.0, 3.0.0 and 3.0.0.1 have
+   the bug). Both CreateDatabaseStoreMsg variants for a LeaseSet
+   wrote into a 4096-byte short I2NP buffer without a size check:
+   - own publish (token + reply tunnel): a LeaseSet over 4005 bytes
+     exceeds maxLen, over 4037 bytes overflows the heap of the publishing
+     router (AddressSanitizer: heap-buffer-overflow WRITE of 4071 bytes in
+     CreateDatabaseStoreMsg <- LeaseSetDestination::Publish at T = 84);
+   - floodfill lookup reply: over 4041 bytes exceeds maxLen, over 4073
+     overflows the heap of the answering floodfill.
+
+2. LeaseSet2::VerifySignature without writing before the buffer.
+   Upstream writes the store type into buf[-1], verifies
+   [buf - 1, signature) and restores the byte, assuming buf lies inside a
+   DatabaseStore message. On the I2CP path it does not: the
+   CreateLeaseSet2 handler passes ls.GetBuffer () (the start of a heap
+   allocation) to LocalEncryptedLeaseSet2, which parses it. Every
+   Encrypted LeaseSet2 from an I2CP client (stock path and F-12) reads and
+   writes one byte before the allocation (AddressSanitizer:
+   heap-buffer-overflow in the existing test-i2cp-els, L1). With a guard
+   page or memory tagging (Arm MTE on Android) this is a crash. Upstream
+   master has the same code. Now the signature is verified over a copy
+   [store type][buf, signatureOffset) (at most 4 KB, once per parse).
+
+3. F-12 refuses an Encrypted LeaseSet2 larger than i2pd floodfills flood.
+   NetDb::HandleDatabaseStoreMsg floods only if 2 + 16 + 37 + LS < 4096,
+   i.e. LS <= 4040 (INIM_MAX_FLOODED_LS_SIZE); a larger LeaseSet stays on
+   the one floodfill it was sent to ("NetDb: Database store message is too
+   long"). F-12 refuses it like any other invalid LeaseSet: logged, not
+   published; a republish keeps the previous LeaseSet. For INIM's format
+   (LS = 711 + 40*T, T = client entries + leases) this is T <= 83.
+
+Unit test test-leaseset-limits: Z1 size formula; G1/G2 F-12 ingestion and
+a client read of a LeaseSet that starts right after an inaccessible page
+(SIGSEGV before 2); F1/F2 T = 83 accepted, T = 84 refused; D1/D2
+DatabaseStore of a 4071-byte LeaseSet within its I2NP buffer (len > maxLen
+before 1).
+---
+ libi2pd/I2NPProtocol.cpp       |   4 +-
+ libi2pd/LeaseSet.cpp           |  22 ++--
+ libi2pd/LeaseSet.h             |   3 +
+ tests/Makefile                 |   6 +-
+ tests/test-leaseset-limits.cpp | 180 +++++++++++++++++++++++++++++++++
+ 5 files changed, 206 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test-leaseset-limits.cpp
+
+diff --git a/libi2pd/I2NPProtocol.cpp b/libi2pd/I2NPProtocol.cpp
+index 1bfbc03a..f286ec9a 100644
+--- a/libi2pd/I2NPProtocol.cpp
++++ b/libi2pd/I2NPProtocol.cpp
+@@ -315,7 +315,7 @@ namespace i2p
+ 	std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (const i2p::data::IdentHash& storeHash, std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
+ 	{
+ 		if (!leaseSet) return nullptr;
+-		auto m = NewI2NPShortMessage ();
++		auto m = NewI2NPMessage (DATABASE_STORE_HEADER_SIZE + leaseSet->GetBufferLen ());
+ 		uint8_t * payload = m->GetPayload ();
+ 		memcpy (payload + DATABASE_STORE_KEY_OFFSET, storeHash, 32);
+ 		payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // 1 for LeaseSet
+@@ -331,7 +331,7 @@ namespace i2p
+ 	std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::data::LocalLeaseSet> leaseSet, uint32_t replyToken, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
+ 	{
+ 		if (!leaseSet) return nullptr;
+-		auto m = NewI2NPShortMessage ();
++		auto m = NewI2NPMessage (DATABASE_STORE_HEADER_SIZE + (replyToken && replyTunnel ? 4 + 32 : 0) + leaseSet->GetBufferLen ());
+ 		uint8_t * payload = m->GetPayload ();
+ 		memcpy (payload + DATABASE_STORE_KEY_OFFSET, leaseSet->GetStoreHash (), 32);
+ 		payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // LeaseSet or LeaseSet2
+diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
+index c960bfc4..70475227 100644
+--- a/libi2pd/LeaseSet.cpp
++++ b/libi2pd/LeaseSet.cpp
+@@ -388,12 +388,15 @@ namespace data
+ 	bool LeaseSet2::VerifySignature (Verifier& verifier, const uint8_t * buf, size_t len, size_t signatureOffset)
+ 	{
+ 		if (signatureOffset + verifier->GetSignatureLen () > len) return false;
+-		// we assume buf inside DatabaseStore message, so buf[-1] is valid memory
+-		// change it for signature verification, and restore back
+-		uint8_t c = buf[-1];
+-		const_cast<uint8_t *>(buf)[-1] = m_StoreType;
+-		bool verified = verifier->Verify (buf - 1, signatureOffset + 1, buf + signatureOffset);
+-		const_cast<uint8_t *>(buf)[-1] = c;
++		// INIM fork: the signed data is [store type][buf up to the signature]. Upstream writes
++		// the store type into buf[-1] and restores it afterwards. buf[-1] is outside the
++		// allocation when buf is the start of a LeaseSet buffer: I2CP CreateLeaseSet2 hands
++		// ls.GetBuffer () to LocalEncryptedLeaseSet2 (every F-12 publish; AddressSanitizer:
++		// heap-buffer-overflow, docs/plans/e6-results.md).
++		std::vector<uint8_t> signedData (signatureOffset + 1);
++		signedData[0] = m_StoreType;
++		memcpy (signedData.data () + 1, buf, signatureOffset);
++		bool verified = verifier->Verify (signedData.data (), signedData.size (), buf + signatureOffset);
+ 		if (!verified)
+ 			LogPrint (eLogWarning, "LeaseSet2: Verification failed");
+ 		return verified;
+@@ -1115,6 +1118,13 @@ namespace data
+ 		LocalLeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, identity, buf, len)
+ 	{
+ 		// INIM fork F-12 (ADR-018). Outer layer: [2 blinded sig type][blinded key][4 published][2 expires][2 flags]...
++		if (len > INIM_MAX_FLOODED_LS_SIZE)
++		{
++			// i2pd floodfills would store it but not flood it (E-6, docs/plans/e6-results.md)
++			error = std::to_string (len) + " bytes, more than i2pd floodfills flood (" +
++				std::to_string (INIM_MAX_FLOODED_LS_SIZE) + ")";
++			return;
++		}
+ 		auto blindedKey = std::make_shared<BlindedPublicKey>(identity);
+ 		std::unique_ptr<i2p::crypto::Verifier> blindedVerifier (IdentityEx::CreateVerifier (blindedKey->GetBlindedSigType ()));
+ 		size_t blindedKeyLen = blindedVerifier ? blindedVerifier->GetPublicKeyLen () : 0;
+diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
+index 65f8872e..dc5dcdc2 100644
+--- a/libi2pd/LeaseSet.h
++++ b/libi2pd/LeaseSet.h
+@@ -62,6 +62,9 @@ namespace data
+ 	typedef std::function<bool(const Lease & l)> LeaseInspectFunc;
+ 
+ 	const size_t MAX_LS_BUFFER_SIZE = 4096;
++	// INIM fork F-12: the largest LeaseSet an i2pd floodfill floods. NetDb::HandleDatabaseStoreMsg
++	// floods only if 2 + 16 (I2NP header) + 37 (DatabaseStore header) + LS < 4096 (short message).
++	const size_t INIM_MAX_FLOODED_LS_SIZE = 4040;
+ 	const size_t LEASE_SIZE = 44; // 32 + 4 + 8
+ 	const size_t LEASE2_SIZE = 40; // 32 + 4 + 4
+ 	const uint8_t MAX_NUM_LEASES = 16;
+diff --git a/tests/Makefile b/tests/Makefile
+index bc4664df..3644b86e 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -10,7 +10,7 @@ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+-	test-i2cp-els test-cbor test-control test-i2cp-unix test-events
++	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -75,6 +75,10 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+ test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork E-6: LeaseSet size limits (F-12 cap, VerifySignature, DatabaseStore sizing)
++test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork F-8: CBOR profile, control channel, I2CP over a Unix socket
+ test-cbor: test-cbor.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+diff --git a/tests/test-leaseset-limits.cpp b/tests/test-leaseset-limits.cpp
+new file mode 100644
+index 00000000..8c7d5299
+--- /dev/null
++++ b/tests/test-leaseset-limits.cpp
+@@ -0,0 +1,180 @@
++// INIM fork, E-6 (docs/plans/e6-results.md): size limits of an Encrypted LeaseSet2 and the
++// memory safety of the paths that carry one. No tunnels, no network.
++//  Z1  size of an INIM Encrypted LeaseSet2: 711 + 40*T bytes (T = client entries + leases)
++//  G1  F-12 ingestion of a LeaseSet that starts right after an inaccessible page:
++//      accepted; LeaseSet2::VerifySignature no longer touches buf[-1] (upstream: SIGSEGV here)
++//  G2  the same for a client reading the LeaseSet with its credential
++//  F1  F-12 accepts T = 83 (4031 bytes, the largest an i2pd floodfill floods)
++//  F2  F-12 refuses T = 84 (4071 bytes): logged reason, no store hash
++//  D1  DatabaseStore of a received 4071-byte LeaseSet (floodfill lookup reply) fits its
++//      I2NP buffer (upstream 117364a0; before it: len > maxLen)
++//  D2  the same for an own LeaseSet (publish without a reply tunnel)
++#include <cassert>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <string>
++#include <vector>
++#include <openssl/rand.h>
++#ifndef _WIN32
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++#include "Blinding.h"
++#include "Crypto.h"
++#include "I2NPProtocol.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Timestamp.h"
++
++using namespace i2p::data;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// inner standard LS2 as the core builds it: one ECIES-X25519 key section, two leases
++static std::shared_ptr<LocalLeaseSet2> BuildInner (const PrivateKeys& keys, const uint8_t * lsPub, uint32_t published)
++{
++	const uint16_t ttl = 600;
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> b (identity->GetFullLen ());
++	identity->ToBuffer (b.data (), b.size ());
++	auto put16 = [&b](uint16_t v) { b.push_back (v >> 8); b.push_back (v); };
++	auto put32 = [&](uint32_t v) { put16 (v >> 16); put16 (v); };
++	put32 (published); put16 (ttl); put16 (LEASESET2_FLAG_PUBLISHED_ENCRYPTED); put16 (0); // properties
++	b.push_back (1); put16 (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD); put16 (32);
++	b.insert (b.end (), lsPub, lsPub + 32);
++	b.push_back (2); // leases: gateway 32, tunnel id 4, end (s) 4
++	for (int i = 0; i < 2; i++)
++	{
++		uint8_t gw[32]; RAND_bytes (gw, 32);
++		b.insert (b.end (), gw, gw + 32);
++		put32 (1000 + i); put32 (published + ttl);
++	}
++	std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_STANDARD_LEASESET2);
++	sb.insert (sb.end (), b.begin (), b.end ());
++	b.resize (b.size () + identity->GetSignatureLen ());
++	keys.Sign (sb.data (), sb.size (), b.data () + b.size () - identity->GetSignatureLen ());
++	auto ls = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, identity, b.data (), b.size ());
++	ls->SetExpirationTime ((uint64_t)(published + ttl)*1000LL);
++	return ls;
++}
++
++// T = client entries + 2 leases; client entries: the self entry, 'reader', T - 4 dummies
++static std::shared_ptr<LocalEncryptedLeaseSet2> BuildELS (std::shared_ptr<LocalLeaseSet2> inner,
++	const PrivateKeys& keys, const uint8_t * selfPub, const uint8_t * readerPub, int T)
++{
++	auto auth = std::make_shared<std::vector<AuthPublicKey> > ();
++	AuthPublicKey a;
++	memcpy (a, selfPub, 32); auth->push_back (a);
++	memcpy (a, readerPub, 32); auth->push_back (a);
++	for (int i = 0; i < T - 4; i++) { RAND_bytes (a, 32); auth->push_back (a); }
++	auto els = std::make_shared<LocalEncryptedLeaseSet2> (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_DH, auth);
++	assert (els->GetBufferLen () == (size_t)(711 + 40*T));
++	return els;
++}
++
++#ifndef _WIN32
++// a copy of buf that starts at the first byte after an inaccessible page
++struct Guarded
++{
++	uint8_t * base = nullptr; size_t page = 0, size = 0;
++	uint8_t * data = nullptr;
++	Guarded (const uint8_t * buf, size_t len)
++	{
++		page = sysconf (_SC_PAGESIZE);
++		size = page + ((len + page - 1) / page) * page;
++		void * p = mmap (nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++		assert (p != MAP_FAILED);
++		base = (uint8_t *)p;
++		assert (!mprotect (base, page, PROT_NONE));
++		data = base + page;
++		memcpy (data, buf, len);
++	}
++	~Guarded () { munmap (base, size); }
++};
++#endif
++
++int main ()
++{
++	auto owner = NewKeys ();
++	auto identity = owner.GetPublic ();
++	assert (identity->GetFullLen () == 391); // EdDSA with a key certificate, as INIM Destinations
++	i2p::crypto::X25519Keys lsKey, reader;
++	lsKey.GenerateKeys (); reader.GenerateKeys ();
++	uint8_t lsPriv[32], readerPriv[32];
++	lsKey.GetPrivateKey (lsPriv); reader.GetPrivateKey (readerPriv);
++	uint32_t now = i2p::util::GetSecondsSinceEpoch ();
++	auto inner = BuildInner (owner, lsKey.GetPublicKey (), now);
++	char date[9]; i2p::util::GetDateString (now, date);
++	auto expectedStoreHash = BlindedPublicKey (identity).GetStoreHash (date);
++
++	// Z1
++	for (int T: {4, 16, 82})
++		BuildELS (inner, owner, lsKey.GetPublicKey (), reader.GetPublicKey (), T);
++	std::cout << "Z1 Encrypted LeaseSet2 = 711 + 40*T bytes (T = 4, 16, 82)" << std::endl;
++
++	auto t82 = BuildELS (inner, owner, lsKey.GetPublicKey (), reader.GetPublicKey (), 82);
++	std::string error;
++#ifndef _WIN32
++	// G1
++	{
++		Guarded g (t82->GetBuffer (), t82->GetBufferLen ());
++		LocalEncryptedLeaseSet2 els (identity, g.data, t82->GetBufferLen (), lsPriv, true, error);
++		assert (els.IsAccepted () && error.empty () && els.GetStoreHash () == expectedStoreHash);
++		std::cout << "G1 F-12 ingestion of a LeaseSet at the start of its memory: accepted" << std::endl;
++	}
++	// G2
++	{
++		Guarded g (t82->GetBuffer (), t82->GetBufferLen ());
++		LeaseSet2 ls (g.data, t82->GetBufferLen (), std::make_shared<BlindedPublicKey>(identity), nullptr, readerPriv);
++		assert (ls.IsValid () && ls.GetIdentHash () == identity->GetIdentHash ());
++		std::cout << "G2 client read of a LeaseSet at the start of its memory: valid" << std::endl;
++	}
++#else
++	std::cout << "G1, G2 skipped: no mmap" << std::endl;
++#endif
++
++	// F1
++	auto t83 = BuildELS (inner, owner, lsKey.GetPublicKey (), reader.GetPublicKey (), 83);
++	{
++		LocalEncryptedLeaseSet2 els (identity, t83->GetBuffer (), t83->GetBufferLen (), lsPriv, true, error);
++		assert (els.IsAccepted () && error.empty ());
++		std::cout << "F1 F-12 accepts T = 83 (" << t83->GetBufferLen () << " bytes)" << std::endl;
++	}
++	// F2
++	auto t84 = BuildELS (inner, owner, lsKey.GetPublicKey (), reader.GetPublicKey (), 84);
++	{
++		error.clear ();
++		LocalEncryptedLeaseSet2 els (identity, t84->GetBuffer (), t84->GetBufferLen (), lsPriv, true, error);
++		assert (!els.IsAccepted () && els.GetStoreHash ().IsZero ());
++		assert (error.find ("floodfills flood") != std::string::npos);
++		std::cout << "F2 F-12 refuses T = 84 (" << t84->GetBufferLen () << " bytes): " << error << std::endl;
++	}
++
++	// D1 a floodfill answers a lookup with a stored 4071-byte LeaseSet
++	{
++		auto received = std::make_shared<LeaseSet2> (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, t84->GetBuffer (), t84->GetBufferLen ());
++		assert (received->IsValid () && received->GetBufferLen () == t84->GetBufferLen ());
++		auto m = i2p::CreateDatabaseStoreMsg (expectedStoreHash, received);
++		assert (m && m->len <= m->maxLen);
++		assert (m->GetPayloadLength () == i2p::DATABASE_STORE_HEADER_SIZE + t84->GetBufferLen ());
++		assert (!memcmp (m->GetPayload () + i2p::DATABASE_STORE_HEADER_SIZE, t84->GetBuffer (), t84->GetBufferLen ()));
++		std::cout << "D1 DatabaseStore of a received " << t84->GetBufferLen () << "-byte LeaseSet: "
++			<< m->len << " of " << m->maxLen << " bytes" << std::endl;
++	}
++	// D2 own LeaseSet, publish without a reply tunnel
++	{
++		auto m = i2p::CreateDatabaseStoreMsg (std::static_pointer_cast<const LocalLeaseSet>(t84), 0, nullptr);
++		assert (m && m->len <= m->maxLen);
++		assert (m->GetPayloadLength () == i2p::DATABASE_STORE_HEADER_SIZE + t84->GetBufferLen ());
++		std::cout << "D2 DatabaseStore of an own " << t84->GetBufferLen () << "-byte LeaseSet: "
++			<< m->len << " of " << m->maxLen << " bytes" << std::endl;
++	}
++
++	OPENSSL_cleanse (lsPriv, 32); OPENSSL_cleanse (readerPriv, 32);
++	std::cout << "test-leaseset-limits: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

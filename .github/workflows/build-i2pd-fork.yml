@@ -94,12 +94,12 @@ jobs:
           test -x ./i2pd
           ./i2pd --version | grep -F 'i2pd version 2.61.0'
 
-      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events)
+      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits)
         id: unittests
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -108,6 +108,7 @@ jobs:
           ./test-control | tee -a ../../build.log
           ./test-i2cp-unix | tee -a ../../build.log
           ./test-events | tee -a ../../build.log
+          ./test-leaseset-limits | tee -a ../../build.log
 
       - name: Hook symbol absent in regular build (V6a)
         id: hookabsent
@@ -157,7 +158,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -166,6 +167,7 @@ jobs:
           ./test-control | tee -a ../../build.log
           ./test-i2cp-unix | tee -a ../../build.log
           ./test-events | tee -a ../../build.log
+          ./test-leaseset-limits | tee -a ../../build.log
 
       - name: Upload build log (compiler, stderr, patch ids, tests)
         if: always()

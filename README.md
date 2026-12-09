@@ -81,7 +81,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-9 next, patch `0011` (main reviewer; F-5 in `main` and verified, run 48239812765) | F-7, F-6: after F-9, one at a time |
+| **L1 fork** — i2pd patches, serial | E-6 router fixes, patch `0011` (proposal ready: branch `l1/e6-limits-proposal`), then F-9, patch `0012` (main reviewer; F-5 in `main` and verified, run 48239812765) | F-7, F-6: after F-9, one at a time |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 

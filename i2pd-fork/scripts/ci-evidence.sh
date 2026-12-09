@@ -9,7 +9,7 @@
 #       files in i2pd-fork/patches
 #   V2  build.log contains the "all checks passed" line of every fork unit
 #       test (key ring, preload, allowlist, I2CP LeaseSet, F-8 CBOR, control
-#       channel, I2CP over a Unix socket; F-5 events)
+#       channel, I2CP over a Unix socket; F-5 events; E-6 LeaseSet limits)
 #   V3  build.log does NOT contain "No rule to make target"
 #   V4  number of "Applying:" lines equals number of patch files (round 7)
 #   V5  at least one build-log line per patched source .cpp (round 7)
@@ -70,12 +70,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then

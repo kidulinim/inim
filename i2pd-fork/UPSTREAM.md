@@ -25,9 +25,13 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
 8. `0008` — F-8 I2CP and the INIM control channel on Unix sockets (TCP only with `i2cp.tcp`); unit tests.
 9. `0009` — F-5 events on the control channel; type-5 publish verification compares the floodfill's copy; unit test.
 10. `0010` — E-1 test-only (`INIM_TEST_HOOKS`): the reply path of each `DatabaseLookup`, logged by the floodfill on receipt and by the requester before sending; checked by the E-1 rule self-test and the case-5 positive control.
+11. `0011` — E-6 LeaseSet size limits: DatabaseStore messages sized to the LeaseSet (backport
+    of upstream `117364a0`, 2026-11-30, in no release yet: 2.61.0, 3.0.0, 3.0.0.1 have the
+    bug); `LeaseSet2::VerifySignature` without `buf[-1]`; F-12 refuses an Encrypted LeaseSet2
+    over 4040 bytes; unit test.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-9 (Datagram2/3 over I2CP, patch `0011`), then F-7, F-6;
+test. Next: F-9 (Datagram2/3 over I2CP, patch `0012`), then F-7, F-6;
 E-2…E-10 per the Phase 1 plan.
 
 Upstream-relevant findings, not reported upstream yet:
@@ -39,6 +43,11 @@ Upstream-relevant findings, not reported upstream yet:
 - Publish verification of an Encrypted LeaseSet2 compares the router's own copy
   with itself (`Destination.cpp`, publishing-verification branch), so any
   answer under the store hash counts as verified. Fix planned with F-5.
+- `LeaseSet2::VerifySignature` writes the store type into `buf[-1]` and restores it. On the
+  I2CP path buf is the start of a heap allocation (`ls.GetBuffer ()`), so every Encrypted
+  LeaseSet2 from an I2CP client reads and writes one byte before it (AddressSanitizer;
+  a crash with memory tagging or a guard page). Still in upstream master. Fixed in `0011`
+  ([e6-results.md](../docs/plans/e6-results.md)).
 
 ## Rules (F-10)
 
