@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) is implemented and waits for its CI run. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -12,11 +12,11 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **E-2 PASSED** — key ring with 24 remote Destinations on one session, 20/20 modes in CI ([results](docs/plans/e2-results.md)) |
-| Next | **F-5 CI run of record**, then **F-9** (Datagram2/3 over I2CP, needed for E-3 and ADR-002); see Parallel work |
+| Last milestone | **F-5 PASSED** — events on the control channel incl. LeaseSet verification, 23/23 modes in CI ([results](docs/plans/f5-results.md)) |
+| Next | **F-9** (Datagram2/3 over I2CP, needed for E-3 and ADR-002); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 6 %** of the project (effort estimate); criteria register: **11 of 150 (7 %)** |
+| **Completion** | **≈ 7 %** of the project (effort estimate); criteria register: **13 of 150 (8 %)** |
 | Latest status audit | 2026-12-08 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.

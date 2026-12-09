@@ -1,8 +1,6 @@
 # F-5 results — events over the control channel
 
-**Verdict: local PASS; CI run of record pending.** AC-P1-F05 and AC-P1-F02
-(its confirmation event) stay IMPLEMENTED — VERIFICATION PENDING until that
-run is recorded below.
+**Verdict: PASSED.** Every criterion passes; the CI run of record is below.
 
 - **Design:** [`f5-events.md`](f5-events.md).
 - **Criteria:** [`f5-test-matrix.md`](f5-test-matrix.md), fixed before the first
@@ -24,7 +22,7 @@ run is recorded below.
 
 | Run | Code | Result |
 |---|---|---|
-| CI (run of record) | — | pending: the coder records run ID, commit, duration and the `ci-evidence` path here |
+| CI [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765) (run of record) | `a43b8ef536bf89703a814a845c966fc5bce86913` | `success`. **23/23 modes PASS**, V1–V8 ok. `build` 7 min, `e1` 106 min (2026-12-09 05:56–07:49 UTC). Evidence: `runs/a43b8ef536bf89703a814a845c966fc5bce86913/e1/48239812765-1/`. |
 | CI run [48097667452](https://github.com/kidulinim/inim/actions/runs/48097667452) (2026-12-08), not of record | `636e769f61b2eb1cfa62a89e9f88f058e780835c` (F-5 on top of E-2 and E-4, 23 modes) | `build` ok. `e1`: V1–V7 ok, **V8 FAIL**: 22 of 23 modes PASS, including `ev1`, `ev2`, `ctl1`, `ctl2`, `e2`, `e4`. `case5` failed its cache-hit check (`dblookup_growth = 1`). The lookup in the window was srv's own publish verification (16:18:33, `Published LeaseSet verified` in the same second), not the second resolve, which the cache answered at 16:18:31. This is a measurement fault of E-1 case 5 that predates F-5; about one run in ten is exposed to it. Fixed on 2026-12-09 by patch `0010` and exact attribution by reply path ([E-1 matrix note](e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)). `case6` was moved to the same attribution: its old rule could fail a correct run. Selftest 153. Rerun needed |
 | Local, emulated workflow (2026-12-08) | the F-5 commit | see "Full suite" below |
 

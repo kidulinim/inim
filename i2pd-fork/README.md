@@ -34,7 +34,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-2 | ADR-018: fork part = republish acceptance (F-12, `elsrevoke`) and the confirmation event (with F-5); the client list is built by the core |
 | F-3 | ADR-018: done by the core (padding buckets from E-6); nothing in the fork |
 | F-4 | done — patch 0004, verified by CI run [47668564077](https://github.com/kidulinim/inim/actions/runs/47668564077): 13/13 modes PASS ([criteria](../docs/plans/f4-test-matrix.md), [results](../docs/plans/f4-results.md)); options for I2CP sessions: patch 0006, verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) (17/17 modes) |
-| F-5 | implemented — patch 0009; local: `test-events` and stand modes `ev1`, `ev2` PASS ([criteria](../docs/plans/f5-test-matrix.md), [results](../docs/plans/f5-results.md)); CI run 48097667452: `ev1`/`ev2` PASS, `case5` failed on a measurement fault of E-1 (fixed by `0010`); CI run of record pending |
+| F-5 | done — patch 0009, verified by CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765): 23/23 modes PASS ([criteria](../docs/plans/f5-test-matrix.md), [results](../docs/plans/f5-results.md)); the `case5` measurement fault of run 48097667452 was fixed by `0010` |
 | F-6, F-7 | not started |
 | F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) |
 | F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |

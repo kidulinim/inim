@@ -21,11 +21,8 @@ record.
   dashboard in this commit.
 - F-8: passed, CI run of record 47875968196, 19/19 modes
   ([results](docs/plans/f8-results.md)).
-- F-5: implemented, local unit test and stand modes `ev1`, `ev2` PASS
-  ([results](docs/plans/f5-results.md)). First CI run 48097667452: 22/23,
-  `case5` failed on a fault in the E-1 measurement (srv's own publish
-  verification looks up the same store hash), fixed by patch 0010. Waits for
-  its CI run of record (23 modes). Then F-9 (main reviewer, patch 0011);
+- F-5: passed, CI run of record 48239812765, 23/23 modes
+  ([results](docs/plans/f5-results.md)). Then F-9 (main reviewer, patch 0011);
   E-5…E-7 in parallel (L2).
 - Floodfill lookups of a store hash are not all the client's: srv verifies
   its own publication with a lookup of the same hash. In stand checks, use
