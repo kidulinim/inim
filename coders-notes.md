@@ -10,9 +10,10 @@ record.
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
   0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets),
   0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`),
-  0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check)
+  0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check),
+  0013 (hardening: LeaseSet static key only for X25519 key types)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  ten unit tests pass.
+  eleven unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -100,6 +101,9 @@ record.
   if the receiver holds the sender's LeaseSet (bundled with the sender's own
   messages, or resolved); the router never looks it up. `dg1` uses the E-4
   start window (no start in [23:20, 00:00:30) UTC).
+- Never read a remote LeaseSet's key with `Encrypt (nullptr, key)`: that is
+  valid only for X25519-based types. Use `i2p::data::GetRatchetStaticKey`
+  (patch 0013); false means mismatch.
 - After changing a fork header, `make clean` before building: the Makefile
   does not always rebuild objects in other directories, and a mixed build
   crashed at shutdown.

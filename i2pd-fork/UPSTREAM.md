@@ -33,6 +33,9 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     (`inim.requireDatagramSender`), `FindCachedLeaseSet`; backport of upstream
     `de22c170` (I2CP `SendMessage` payload limit, 2026-11-13, master only, in no
     release); unit test.
+13. `0013` — hardening: a remote LeaseSet's static key is read only for X25519-based key
+    types (`GetRatchetStaticKey`) in `Datagram.cpp`, `Streaming.cpp` and
+    `Destination.cpp`; unit test.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: F-7, then F-6; E-3…E-10 per the Phase 1 plan.
@@ -48,6 +51,10 @@ Already fixed upstream after 2.61.0, met by F-9
   (`de22c170`, in no release); backported in `0012`.
 
 Upstream-relevant findings, not reported upstream yet:
+
+- `0013`: the `Datagram.cpp` and `Streaming.cpp` reads it changes are in upstream
+  master too (`Destination.cpp`: seen in 2.61.0, master not checked). To be
+  reported privately to the maintainer; details here after upstream has a fix.
 
 - `LocalEncryptedLeaseSet2 (identity, buf, len)` (I2CP) leaves `m_StoreHash`
   indeterminate when the inner layer cannot be read, and `LeaseSet2::ReadFromBufferEncrypted`

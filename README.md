@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, twelve patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, thirteen patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -56,7 +56,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0009` F-5 — events on the control channel (readiness, LeaseSet published / verified, session up / down, drop totals) after `subscribe`; the router's check of its published Encrypted LeaseSet now compares the floodfill's copy (ADR-018 fact 6). PASSED in CI run 48239812765 ([design](docs/plans/f5-events.md), [results](docs/plans/f5-results.md), [criteria](docs/plans/f5-test-matrix.md));
   - `0010` test-only reply path of `DatabaseLookup` for the E-1 stand, compiled only with `-DINIM_TEST_HOOKS`: E-1 cases 5 and 6 now tell the client's lookups from the server's own publish verification ([note](docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached));
   - `0011` E-6 — LeaseSet size limits: DatabaseStore messages sized to the LeaseSet (upstream backport), `LeaseSet2::VerifySignature` without writing before its buffer, F-12 refuses an Encrypted LeaseSet over 4040 bytes ([results](docs/plans/e6-results.md));
-  - `0012` F-9 — Datagram2/3 over I2CP: I2CP passes them through; with the session option `inim.requireDatagramSender` a Datagram2/3 reaches the core only with a router-proven sender (bound to the delivering ratchet session's static key through the sender's LeaseSet, or a Datagram2 signature over the target's hash); spoofed senders dropped and counted; I2CP payload limit (upstream backport: a 63–65 KB `SendMessage` overflowed the router's buffer). PASSED in CI run 48447136011 ([design](docs/plans/f9-datagrams.md), [results](docs/plans/f9-results.md), [criteria](docs/plans/f9-test-matrix.md)).
+  - `0012` F-9 — Datagram2/3 over I2CP: I2CP passes them through; with the session option `inim.requireDatagramSender` a Datagram2/3 reaches the core only with a router-proven sender (bound to the delivering ratchet session's static key through the sender's LeaseSet, or a Datagram2 signature over the target's hash); spoofed senders dropped and counted; I2CP payload limit (upstream backport: a 63–65 KB `SendMessage` overflowed the router's buffer). PASSED in CI run 48447136011 ([design](docs/plans/f9-datagrams.md), [results](docs/plans/f9-results.md), [criteria](docs/plans/f9-test-matrix.md));
+  - `0013` hardening — the static key of a remote LeaseSet is read only for X25519-based key types (datagrams, streaming, LeaseSets from a ratchet session); unit test `test-ratchet-static-key`.
 - **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`: 25 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 

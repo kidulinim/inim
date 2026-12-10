@@ -10,7 +10,7 @@
 #   V2  build.log contains the "all checks passed" line of every fork unit
 #       test (key ring, preload, allowlist, I2CP LeaseSet, F-8 CBOR, control
 #       channel, I2CP over a Unix socket; F-5 events; E-6 LeaseSet limits;
-#       F-9 datagram sender check)
+#       F-9 datagram sender check; LeaseSet static key)
 #   V3  build.log does NOT contain "No rule to make target"
 #   V4  number of "Applying:" lines equals number of patch files (round 7)
 #   V5  at least one build-log line per patched source .cpp (round 7)
@@ -71,12 +71,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -101,9 +101,9 @@ else
   # V5 (round 7 item 3): at least one compiler line per source file changed by
   # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files;
   # F-8: InimCbor|InimControl|InimLocalSocket|ClientContext; F-5: TunnelPool;
-  # F-9: InimDatagram).
+  # F-9: InimDatagram; 0013: Datagram, Streaming).
   v5=ok
-  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram; do
+  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming; do
     # the patch hunks modify "$src.cpp" under some directory; we require the
     # build log to contain at least one compile/mention line for that file.
     if ! grep -q "$src\.cpp" "$LOG_FILE"; then
