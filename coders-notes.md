@@ -104,6 +104,14 @@ record.
 - Never read a remote LeaseSet's key with `Encrypt (nullptr, key)`: that is
   valid only for X25519-based types. Use `i2p::data::GetRatchetStaticKey`
   (patch 0013); false means mismatch.
+- Every exit of `e1-run.sh` after the stand start goes through
+  `abort_case <tag>`: it keeps `<router>-<tag>.log` and stops the stand. A raw
+  `exit` leaves ff1/ff2/srv/cli alive on ports 20111-20114, and every later
+  mode dies at stand start with "Address already in use" (CI run 48497115929;
+  Round 12 had the same leak inside `e1-stand.sh`). Two guards catch a new
+  leak: `e1-run.sh` refuses to start on busy stand ports
+  (`E1_STAND_PORTS_BUSY`), and `ci-e1-cases.sh` stops any router left after a
+  mode and fails the job (`HARNESS LEAK`).
 - After changing a fork header, `make clean` before building: the Makefile
   does not always rebuild objects in other directories, and a mixed build
   crashed at shutdown.

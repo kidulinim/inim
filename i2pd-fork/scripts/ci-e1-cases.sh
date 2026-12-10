@@ -77,6 +77,19 @@ for c in $CASES; do
   rc=$?
   date -u +"[ci-e1] $c RC=$rc %Y-%m-%dT%H:%M:%SZ"
   [ "$rc" = 0 ] || overall=2
+  # Stand routers of this mode must be gone (their --conf lies under
+  # $E1MAT/e1-logs/). A leftover is a harness defect: in run 48497115929 the
+  # routers of case1 outlived it and the 24 later modes could not bind their
+  # ports. Stop them, so one defect costs one mode, and fail the job: a run
+  # with a leak is not a run of record. Case verdicts are not changed.
+  left=$(pgrep -f -- "--conf=$E1MAT/e1-logs/")
+  if [ -n "$left" ]; then
+    echo "[ci-e1] HARNESS LEAK: stand routers still alive after $c:"
+    pgrep -af -- "--conf=$E1MAT/e1-logs/" | sed 's/^/  /'
+    kill $left 2>/dev/null; sleep 2; kill -9 $left 2>/dev/null
+    echo "[ci-e1] HARNESS LEAK: stopped $(echo $left | wc -w) process(es); job fails"
+    overall=2
+  fi
 done
 
 # ---- lay out evidence in the V7 layout (e1/<run-id>/...) ----

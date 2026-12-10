@@ -569,6 +569,47 @@ echo "[e1-run] starting stand (e1-stand.sh, FF_COUNT=$FF_COUNT)"
 # Round 10 item 8: retry the INFRASTRUCTURE start up to 3x (bounded, honest),
 # but the case verdict (probe + checks) always runs normally on the started
 # stand -- retries never change a case result.
+
+# Every exit after this point must stop the stand. Round 12 fixed this leak
+# inside e1-stand.sh; CI run 48497115929 hit it again here: the publish
+# fail-hard exit (round 9 item 4.6) left ff1/ff2/srv/cli running, they kept
+# ports 20111-20114, and all 24 later modes failed with "NTCP2: Failed to bind
+# ... Address already in use" (ff pair gate 0/1, "Can't find floodfill").
+# abort_case keeps the router logs as <router>-<tag>.log (like -standfail),
+# stops the stand and ends the case with RC=2. It never changes a verdict.
+abort_case() {
+  local tag="$1" r
+  for r in ff1 ff2 srv cli; do
+    cp "$WDIR/$r.stdout" "$LOGDIR/$r-$tag.log" 2>/dev/null
+  done
+  cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
+  echo "[e1-run] stop stand ($tag)"
+  bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
+  echo "E1_CASE_${CASE^^}_RC=2"
+  exit 2
+}
+# Stand ports (e1-stand.sh ROUTERS: NTCP2 20111-20114, I2CP 7654/7655). A port
+# that answers before the start means routers of an earlier run are alive:
+# fail at once with the reason instead of three starts that cannot bind.
+stand_ports_busy() {
+  local p busy=""
+  for p in 20111 20112 20113 20114 7654 7655; do
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && busy="$busy $p"
+  done
+  echo "${busy# }"
+}
+BUSY_PORTS=$(stand_ports_busy)
+if [ -n "$BUSY_PORTS" ]; then
+  {
+    echo "[e1-run] E1_STAND_PORTS_BUSY: ports $BUSY_PORTS answer before the stand start"
+    echo "[e1-run] i2pd routers on this host (started with --tunconf=):"
+    pgrep -af -- "--tunconf=" | cut -c1-240 | sed 's/^/  /'
+  } | tee "$LOGDIR/stand.txt"
+  echo "stand_attempts=0" > "$LOGDIR/stand_attempts.txt"
+  echo "E1_CASE_${CASE^^}_RC=2"
+  exit 2
+fi
+
 STAND_STARTED=0
 STAND_ATTEMPTS=0
 FAILED_ATTEMPTS=0
@@ -599,6 +640,9 @@ if [ "$STAND_STARTED" != "1" ]; then
     cp "$WDIR/$r.stdout" "$LOGDIR/$r-standfail.log" 2>/dev/null
   done
   echo "stand_attempts=$STAND_ATTEMPTS" > "$LOGDIR/stand_attempts.txt"
+  # e1-stand.sh stops the routers on its own failure paths; stop again in
+  # case a future path does not (no pid files = no-op)
+  bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
   echo "E1_CASE_${CASE^^}_RC=2"
   exit 2
 fi
@@ -624,8 +668,9 @@ while [ $pub_wait -lt 60 ]; do
   fi
   if grep -aq "Can't publish LeaseSet" "$WDIR/srv.stdout" 2>/dev/null; then
     echo "[e1-run] srv reports publish failure — fail hard (round 9 item 4.6)"
-    echo "E1_CASE_${CASE^^}_RC=2"
-    exit 2
+    # the matching lines go to evidence: run 48497115929 kept none of them
+    grep -a "Can't publish LeaseSet" "$WDIR/srv.stdout" | head -5 | tee "$LOGDIR/pubfail.txt"
+    abort_case pubfail
   fi
   sleep 5
   pub_wait=$((pub_wait + 5))
