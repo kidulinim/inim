@@ -33,6 +33,10 @@ Modes:
   e4  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe4.json>
          E-4: reply from a server that cannot decrypt the client's Encrypted
          LeaseSet, its lifetime and recovery; see docs/plans/e4-test-matrix.md.
+  dg1  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pdg.json>
+         F-9: Datagram2/3 over I2CP with inim.requireDatagramSender on S
+         (srv), a spoofed sender dropped, a session without the option as
+         control; see docs/plans/f9-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -2638,6 +2642,221 @@ def run_e6(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- F-9 stand mode dg1 (docs/plans/f9-test-matrix.md) ----
+#
+# S (srv.keys) and S2 (dg-s2.keys) are I2CP owner sessions on srv; S sets
+# inim.requireDatagramSender, S2 does not (control). C (cli.keys) and T
+# (dg-t.keys) are owner sessions on cli; both hold the credential for S, C also
+# the one for S2 (key ring over cli's control channel). C and T send Datagram2
+# and Datagram3 built here, as the core would; C also claims T's identity.
+
+def dg_gzip(proto, data):
+    """one gzip member, FLG = 0, ports 0 (MTIME), protocol in OS (byte 9)"""
+    gz = bytearray(gzip.compress(data, mtime=0))
+    gz[4:8] = b"\0\0\0\0"
+    gz[9] = proto
+    return bytes(gz)
+
+
+def dg3(fromhash, payload):
+    """Datagram3: fromhash (32), flags (version 3), payload"""
+    return fromhash + b"\x00\x03" + payload
+
+
+def dg2(helper, signer_keys, from_ident, target_hash, payload):
+    """Datagram2: from (Destination), flags (version 2), payload, signature
+    by signer_keys over target hash || flags || payload (the specification's
+    prelude is the TARGET's hash)"""
+    flags = b"\x00\x02"
+    sig = hex2bytes(subprocess.check_output(
+        [helper, "sign", signer_keys, (target_hash + flags + payload).hex()]).decode().strip())
+    return from_ident + flags + payload + sig
+
+
+def dg_send(sess, sessions, ident, proto, data, nonce):
+    """SendMessage of one datagram; returns the send time"""
+    gz = dg_gzip(proto, data)
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + ident
+                            + struct.pack(">I", len(gz)) + gz + struct.pack(">I", nonce)))
+    t = time.time()
+    e2_pump(sessions, 0.2)
+    return t
+
+
+def run_dg1(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    import re
+    with open(params_path) as f:
+        p = json.load(f)
+    privs = [x for x in os.environ.get("E1_DG_LS_PRIVS", "").split(",") if x]
+    creds = [x for x in os.environ.get("E1_DG_CREDS", "").split(",") if x]
+    if len(privs) != 4 or any(len(h) != 64 for h in privs) or len(creds) != 2:
+        print("  FAIL: E1_DG_LS_PRIVS / E1_DG_CREDS not set")
+        return 1
+    sp, s2p, cp, tp = p["srv"], p["s2"], p["cli"], p["t"]
+    for q in (sp, s2p, cp, tp):
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+        q["ident_full"] = i2p_b64_decode(q["pub_b64"])
+        q["hash"] = b32_to_bytes(q["ident_b32"])
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    failures = []
+
+    def hms(t=None):
+        return time.strftime("%H:%M:%S", time.localtime(t if t is not None else time.time()))
+
+    print(f"F-9 dg1: S={sp['ident_b32']} (check on) S2={s2p['ident_b32']} (check off) "
+          f"C={cp['ident_b32']} T={tp['ident_b32']}")
+    print(f"srv_identity={sp['ident_b32']}")
+
+    # ---- owners (S first: V7 reads srv's first F-12 accept line); C0 gate ----
+    tails = {"srv": E2LogTail(srv_log, 0), "cli": E2LogTail(cli_log, 0)}
+
+    def accepted(where, q):
+        tails[where].poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {q['store_hash']}," in tails[where].text
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    sessions = []
+    owners = {}
+    for tag, q, where, priv, opts in (
+            ("S", sp, "srv", privs[0], p["owner_opts"] + ";inim.requireDatagramSender=true"),
+            ("S2", s2p, "srv", privs[1], p["owner_opts"]),
+            ("C", cp, "cli", privs[2], p["owner_opts"]),
+            ("T", tp, "cli", privs[3], p["owner_opts"])):
+        o = E4Owner("unix:" + p[where + "_i2cp"], 0, helper, q["keys"], priv, [q["auth_pub_b64"]], opts, tag=tag)
+        sessions.append(o)
+        owners[tag] = o
+        e2_pump(sessions, 120, lambda: settled(o))
+        e2_pump(sessions, 20, lambda: accepted(where, q))
+    s, s2, c, t = owners["S"], owners["S2"], owners["C"], owners["T"]
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+
+    def on_all_ff():
+        n = 0
+        for tl in ff_tails:
+            tl.poll()
+            n += all(f"Store request: LeaseSet2 of type 5 for {q['store_hash']}" in tl.text for q in (sp, s2p))
+        return n == len(ff_tails)
+    e2_pump(sessions, 120, on_all_ff)
+    for tag, q, where in (("S", sp, "srv"), ("S2", s2p, "srv"), ("C", cp, "cli"), ("T", tp, "cli")):
+        print(f"dg1_owner_{tag} ident={q['ident_b32']} status={owners[tag].status} "
+              f"f12={'accepted' if accepted(where, q) else 'missing'}")
+    ff_ok = on_all_ff()
+    print(f"dg1_ff S_and_S2_on_all_floodfills={ff_ok}")
+    if not all(accepted(w, q) for w, q in (("srv", sp), ("srv", s2p), ("cli", cp), ("cli", tp))) or not ff_ok:
+        print("  FAIL: C0 gate -- four owner LeaseSets accepted, S and S2 on every floodfill")
+        for o in sessions:
+            o.destroy()
+        return 1
+
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+    kr = []
+    for label, dest, peer, cred in (("C_S", cp, sp, creds[0]), ("C_S2", cp, s2p, creds[1]), ("T_S", tp, sp, creds[0])):
+        kr.append(bool(ctl_call(ctl, f"keyring_set_{label}", "keyring.set", dest=dest["hash"],
+                                blinded=i2p_b64_decode(peer["blinded_b64"]), key=i2p_b64_decode(cred),
+                                static=[i2p_b64_decode(peer["ls_pub_b64"])])))
+    e2_pump(sessions, 0.2)
+    rc1, s_ident = e2_resolve(c, sessions, sp["b33"] + ".b32.i2p")
+    rc2, s2_ident = e2_resolve(c, sessions, s2p["b33"] + ".b32.i2p")
+    rc3, s_ident_t = e2_resolve(t, sessions, sp["b33"] + ".b32.i2p")
+    m1 = bool(s_ident) and e2_sha_b32(s_ident) == sp["ident_b32"]
+    m2 = bool(s2_ident) and e2_sha_b32(s2_ident) == s2p["ident_b32"]
+    m3 = bool(s_ident_t) and e2_sha_b32(s_ident_t) == sp["ident_b32"]
+    print(f"dg1_c0 keyring_ok={all(kr)} c_resolves_s={rc1}/{m1} c_resolves_s2={rc2}/{m2} t_resolves_s={rc3}/{m3}")
+    if not all(kr) or (rc1, rc2, rc3) != (HOST_REPLY_OK,) * 3 or not (m1 and m2 and m3):
+        failures.append("C0: key ring entries or resolution of S / S2")
+        for o in sessions:
+            o.destroy()
+        ctl.close()
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+
+    # two-way warm-up before the datagram steps: every sender's ratchet session
+    # is established (it has the receiver's reply) and sends Existing Session
+    # messages. Until then each message is a New Session, and a router drops a
+    # New Session that arrives within 200 ms of the previous one
+    # (INCOMING_SESSIONS_MINIMAL_INTERVAL, 'Garlic: Incoming sessions come too
+    # often'): the first local run lost criterion 2's datagram that way.
+    def warm(name, a, a_q, b, b_ident, nonce):
+        la, lb = f"dg1-w-{name}-a", f"dg1-w-{name}-b"
+        dg_send(a, sessions, b_ident, 18, la.encode(), nonce)
+        ok1 = e2_pump(sessions, 60, lambda: b.got(la) is not None)
+        e2_pump(sessions, 3)
+        dg_send(b, sessions, a_q["ident_full"], 18, lb.encode(), nonce + 1)
+        ok2 = e2_pump(sessions, 60, lambda: a.got(lb) is not None)
+        e2_pump(sessions, 3)
+        print(f"dg1_w_{name} to_receiver={ok1} reply={ok2}")
+        return ok1 and ok2
+
+    # S2 (control) gets no warm-up: criterion 9's datagram is C's first message
+    # to S2, a single New Session. In the second local run a warmed-up C-S2
+    # session lost that datagram after 70 s without traffic (S2's router:
+    # "Flags/static section AEAD verification failed"; see f9-results.md).
+    warm_ok = [warm("c_s", c, cp, s, s_ident, 9001), warm("t_s", t, tp, s, s_ident_t, 9003)]
+    if not all(warm_ok):
+        failures.append(f"C0: two-way warm-up {warm_ok}")
+
+    def needle(kind, q, outcome):
+        return f"I2CP: F-9: datagram{kind} from {q['ident_b32']}: {outcome}"
+
+    def step(name, sender, ident, proto, data, label, nonce, receiver, expect, log_needle):
+        """send, then pump every session for the whole window (30 s for a
+        datagram that must not arrive); returns (received, status, log lines)"""
+        tail = E2LogTail(srv_log)
+        t0 = dg_send(sender, sessions, ident, proto, data, nonce)
+        if expect:
+            e2_pump(sessions, 30, lambda: receiver.got(label) is not None)
+        else:
+            e2_pump(sessions, 30)
+        e2_pump(sessions, 5, lambda: (tail.poll(), log_needle in tail.text)[1])
+        tail.poll()
+        st = e4_final_status(sender, sessions, nonce, 5)
+        got = receiver.got(label) is not None
+        nlog = tail.text.count(log_needle)
+        f9 = len(re.findall(r"I2CP: F-9: datagram[23] from ", tail.text))  # per-datagram lines only
+        print(f"dg1_{name} send_local={hms(t0)} received={got} status={st} log_line={nlog} f9_lines={f9}")
+        if got != expect or nlog < (1 if log_needle.startswith("I2CP") else 0) or st != 4:
+            failures.append(f"{name}: received={got} (expected {expect}), status={st}, '{log_needle}' x{nlog}")
+        return got, st, nlog, f9
+
+    # 1-4 delivered and bound
+    step("p1", c, s_ident, 20, dg3(cp["hash"], b"dg1-p1-c-d3"), "dg1-p1-c-d3", 9101, s, True,
+         needle(3, cp, "bound"))
+    step("p2", c, s_ident, 19, dg2(helper, cp["keys"], cp["ident_full"], sp["hash"], b"dg1-p2-c-d2"),
+         "dg1-p2-c-d2", 9102, s, True, needle(2, cp, "bound"))
+    step("p3", t, s_ident_t, 18, b"dg1-p3-t-raw", "dg1-p3-t-raw", 9103, s, True, "dg1-none")
+    step("p4", t, s_ident_t, 20, dg3(tp["hash"], b"dg1-p4-t-d3"), "dg1-p4-t-d3", 9104, s, True,
+         needle(3, tp, "bound"))
+    # 5-6 C claims T: dropped by S, nothing back to C
+    step("n5", c, s_ident, 20, dg3(tp["hash"], b"dg1-n5-spoof-d3"), "dg1-n5-spoof-d3", 9105, s, False,
+         needle(3, tp, "key_mismatch"))
+    step("n6", c, s_ident, 19, dg2(helper, cp["keys"], tp["ident_full"], sp["hash"], b"dg1-n6-spoof-d2"),
+         "dg1-n6-spoof-d2", 9106, s, False, needle(2, tp, "key_mismatch"))
+    # 7 C's own datagrams still arrive
+    step("p7", c, s_ident, 20, dg3(cp["hash"], b"dg1-p7-c-d3"), "dg1-p7-c-d3", 9107, s, True,
+         needle(3, cp, "bound"))
+    # 9 control: S2 has no check, C's claim of T reaches S2's client
+    _, _, _, f9 = step("c9", c, s2_ident, 20, dg3(tp["hash"], b"dg1-c9-ctl-d3"), "dg1-c9-ctl-d3", 9109, s2, True,
+                       "dg1-none")
+    if f9:
+        failures.append(f"c9: {f9} F-9 line(s) for S2, which has no check")
+
+    for o in sessions:
+        o.destroy()
+    ctl.close()
+    if failures:
+        for f_ in failures:
+            print(f"  FAIL: {f_}")
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def write_trigger_and_wait_line(trigger_path, body, log_path, needle, timeout=10):
     """write a trigger file atomically (tmp + rename), then wait for the
     first line containing `needle` in log_path; returns (found, time, line)"""
@@ -2715,6 +2934,9 @@ if __name__ == "__main__":
     elif mode == "e4":
         rc = run_e4(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "dg1":
+        rc = run_dg1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

@@ -1,0 +1,990 @@
+From 322b16e25de7d228f185034f630549796afa399d Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 23:35:19 +0000
+Subject: [PATCH 12/12] F-9: Datagram2/3 sender check for I2CP sessions; I2CP
+ payload limit
+
+I2CP passes datagrams through: the client writes the datagram and the gzip
+header (ports in MTIME, protocol in OS), the router hands an inbound Data
+message to the client byte for byte. Protocols 19 and 20 therefore work over
+I2CP on 2.61.0 without a router change. What I2CP loses is the ECIES-X25519
+ratchet session the message came through. i2pd's DatagramDestination uses it
+to bind the claimed sender to the session's static key; an I2CP client
+cannot, so for it a Datagram3 fromhash is an unchecked claim and any
+allowlisted contact can send one with another contact's hash
+(docs/plans/f9-datagrams.md).
+
+1. Session option inim.requireDatagramSender (default false, upstream
+   behaviour). With it, I2CPDestination::HandleDataMessage checks protocols
+   19 and 20 before the payload reaches the client (InimDatagram.cpp):
+   - bound: the cached LeaseSet of the claimed identity lists the
+     delivering session's static key (Datagram2 and 3);
+   - signed: Datagram2 without a binding, the signature over this
+     Destination's hash (the specification's prelude; 2.61.0's
+     DatagramDestination signs the sender's hash, fixed in 3.0.0),
+     offline signatures included;
+   - dropped: key_mismatch (final, also for a valid Datagram2 signature),
+     no_leaseset and no_session (Datagram3), bad_signature, malformed.
+   The LeaseSet must be the claimed identity's own (the cache also holds
+   decrypted LeaseSets under their store hash), and comes from the cache
+   only: LeaseSetDestination::FindCachedLeaseSet never starts a lookup.
+   The payload must be one gzip member with FLG = 0 and nothing after it,
+   inflating to at most 64 KiB, so the client decodes the bytes the router
+   checked (zlib directly; GzipInflator's stored-block shortcut ignores FLG
+   and trailing bytes). Protocols 6, 17 and 18 pass as before.
+   Counters per outcome; no per-packet line in regular builds, at most one
+   drop summary per 60 s (as F-4); test-hook builds log one Debug line per
+   checked datagram for the stand.
+
+2. Backport of upstream de22c170 (master only, in no release): SendMsgTo
+   and SendMsg copied the SendMessage payload into a 62708-byte I2NP pool
+   buffer without a check, while I2CP allows 65535 bytes; a payload over
+   62718 bytes wrote past the buffer (AddressSanitizer: heap-buffer-overflow
+   WRITE of size 65000 in SendMsgTo). Now the largest payload is 62686
+   bytes; a larger one gets MessageStatus 5. HandleDataMessage checks
+   len >= 4 (as upstream master).
+
+Unit test test-datagram-sender: P1, D3-1..D3-9, D2-1..D2-9, G1..G7 (the
+check), I1..I10 (HandleDataMessage with and without the option, what
+reaches the client, no lookup), S1..S3 (payload limit). Mutations M1-M11
+killed. tests/.gitignore also lists test-leaseset-limits (missing since
+0011).
+---
+ libi2pd/Destination.cpp         |  13 +
+ libi2pd/Destination.h           |   4 +
+ libi2pd_client/I2CP.cpp         |  66 +++++
+ libi2pd_client/I2CP.h           |  19 ++
+ libi2pd_client/InimDatagram.cpp | 175 +++++++++++++
+ libi2pd_client/InimDatagram.h   |  73 ++++++
+ tests/.gitignore                |   2 +
+ tests/Makefile                  |   7 +-
+ tests/test-datagram-sender.cpp  | 420 ++++++++++++++++++++++++++++++++
+ 9 files changed, 778 insertions(+), 1 deletion(-)
+ create mode 100644 libi2pd_client/InimDatagram.cpp
+ create mode 100644 libi2pd_client/InimDatagram.h
+ create mode 100644 tests/test-datagram-sender.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 6e157fd0..787b1ddf 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -260,6 +260,19 @@ namespace client
+ 		return nullptr;
+ 	}
+ 
++	std::shared_ptr<const i2p::data::LeaseSet> LeaseSetDestination::FindCachedLeaseSet (const i2p::data::IdentHash& ident) const
++	{
++		// INIM fork F-9: no request, no erase (the cleanup timer removes expired entries)
++		std::shared_ptr<const i2p::data::LeaseSet> ls;
++		{
++			std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex);
++			auto it = m_RemoteLeaseSets.find (ident);
++			if (it != m_RemoteLeaseSets.end ())
++				ls = it->second;
++		}
++		return (ls && !ls->IsExpired ()) ? ls : nullptr;
++	}
++
+ 	std::shared_ptr<const i2p::data::LocalLeaseSet> LeaseSetDestination::GetLeaseSet ()
+ 	{
+ 		if (!m_Pool) return nullptr;
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index f744aa29..7fcd5a85 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -154,6 +154,10 @@ namespace client
+ 			std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
+ 			bool IsReady () const { return m_LeaseSet && !m_LeaseSet->IsExpired () && m_Pool->GetOutboundTunnels ().size () > 0; };
+ 			std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash& ident);
++			// INIM fork F-9: the cached LeaseSet stored under ident if not expired. Unlike
++			// FindLeaseSet it never starts a lookup: inbound traffic must not make the
++			// router ask floodfills for a hash the sender chose.
++			std::shared_ptr<const i2p::data::LeaseSet> FindCachedLeaseSet (const i2p::data::IdentHash& ident) const;
+ 			bool RequestDestination (const i2p::data::IdentHash& dest, RequestComplete requestComplete = nullptr);
+ 			bool RequestDestinationWithEncryptedLeaseSet (std::shared_ptr<const i2p::data::BlindedPublicKey> dest, RequestComplete requestComplete = nullptr);
+ 			void CancelDestinationRequest (const i2p::data::IdentHash& dest, bool notify = true);
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 95c19bc1..3c0d4056 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -33,6 +33,9 @@ namespace client
+ 		m_LeaseSetCreationTimer (service), m_ReadinessCheckTimer (service)
+ 	{
+ 		params.Get (INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, m_RequireClientAuthLeaseSet); // INIM fork F-12
++		params.Get (INIM_PARAM_REQUIRE_DATAGRAM_SENDER, m_RequireDatagramSender); // INIM fork F-9
++		if (m_RequireDatagramSender)
++			LogPrint (eLogInfo, "I2CP: F-9: datagram sender check on for ", m_Identity->GetIdentHash ().ToBase32 ());
+ 	}
+ 
+ 	void I2CPDestination::Start () // INIM: own Start so test-only hooks also run for I2CP sessions
+@@ -180,12 +183,61 @@ namespace client
+ 	void I2CPDestination::HandleDataMessage (const uint8_t * buf, size_t len,
+ 		i2p::garlic::ECIESX25519AEADRatchetSession * from)
+ 	{
++		if (len < 4) // as upstream master: len - 4 below must not wrap
++		{
++			LogPrint (eLogWarning, "I2CP: Data message is too short ", len);
++			return;
++		}
+ 		uint32_t length = bufbe32toh (buf);
+ 		if (length > len - 4) length = len - 4;
++		if (m_RequireDatagramSender && !CheckDatagramSenderAndCount (buf + 4, length, from))
++			return; // INIM fork F-9: dropped, nothing goes back to the sender
++		m_NumPayloadsToClient++;
+ 		if (m_Owner)
+ 			m_Owner->SendMessagePayloadMessage (buf + 4, length);
+ 	}
+ 
++	bool I2CPDestination::CheckDatagramSenderAndCount (const uint8_t * payload, size_t len,
++		i2p::garlic::ECIESX25519AEADRatchetSession * from)
++	{
++		// INIM fork F-9 (docs/plans/f9-datagrams.md). The cached LeaseSet only: an
++		// inbound datagram never starts a lookup.
++		i2p::data::IdentHash sender;
++		auto r = CheckDatagramSender (payload, len, from ? from->GetRemoteStaticKey () : nullptr,
++			GetIdentHash (),
++			[this](const i2p::data::IdentHash& ident) { return FindCachedLeaseSet (ident); },
++			m_DatagramScratch, &sender);
++		if (r == DatagramSenderCheck::NotChecked) return true;
++		m_DatagramChecks[(size_t)r]++;
++#ifdef INIM_TEST_HOOKS
++		// test-hook builds only: one line per checked datagram, for the stand
++		LogPrint (eLogDebug, "I2CP: F-9: datagram", payload[9] == PROTOCOL_TYPE_DATAGRAM2 ? "2" : "3",
++			" from ", sender.IsZero () ? std::string ("-") : sender.ToBase32 (), ": ", DatagramSenderCheckName (r));
++#endif
++		if (IsDatagramDelivered (r)) return true;
++		ReportDatagramDrops ();
++		return false;
++	}
++
++	void I2CPDestination::ReportDatagramDrops ()
++	{
++		// as F-4: no per-packet log line, at most one summary per
++		// INBOUND_DROP_REPORT_INTERVAL; the first drop after a quiet interval at once
++		auto ts = i2p::util::GetSecondsSinceEpoch ();
++		if (ts < m_LastDatagramReport + i2p::garlic::INBOUND_DROP_REPORT_INTERVAL) return;
++		uint64_t drops = 0;
++		for (size_t i = (size_t)DatagramSenderCheck::Malformed; i < (size_t)DatagramSenderCheck::Count; i++)
++			drops += m_DatagramChecks[i];
++		auto n = [this](DatagramSenderCheck r) { return GetNumDatagramChecks (r); };
++		LogPrint (eLogWarning, "I2CP: F-9: datagram sender check dropped ", drops - m_DatagramDropsReported,
++			" datagram(s) since last report; totals bound=", n (DatagramSenderCheck::Bound),
++			" signed=", n (DatagramSenderCheck::Signed), " malformed=", n (DatagramSenderCheck::Malformed),
++			" no_session=", n (DatagramSenderCheck::NoSession), " no_leaseset=", n (DatagramSenderCheck::NoLeaseSet),
++			" key_mismatch=", n (DatagramSenderCheck::KeyMismatch), " bad_signature=", n (DatagramSenderCheck::BadSignature));
++		m_LastDatagramReport = ts;
++		m_DatagramDropsReported = drops;
++	}
++
+ 	void I2CPDestination::CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >& tunnels)
+ 	{
+ 		boost::asio::post (GetService (), std::bind (&I2CPDestination::PostCreateNewLeaseSet, GetSharedFromThis (), tunnels));
+@@ -312,6 +364,15 @@ namespace client
+ 	void I2CPDestination::SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash& ident, uint32_t nonce)
+ 	{
+ 		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
++		if (len + 4 > msg->maxLen - msg->len) // 4 bytes length; backport of upstream de22c170
++		{
++			// INIM fork F-9: the I2CP limit (65535) is larger than an I2NP message
++			// (62708); before this check a larger payload overflowed the pool buffer
++			LogPrint (eLogError, "I2CP: Message payload of ", len, " bytes exceeds max I2NP message size");
++			if (m_Owner)
++				m_Owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusGuaranteedFailure);
++			return;
++		}
+ 		uint8_t * buf = msg->GetPayload ();
+ 		htobe32buf (buf, len);
+ 		memcpy (buf + 4, payload, len);
+@@ -453,6 +514,11 @@ namespace client
+ 		}
+ 		// create Data message
+ 		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
++		if (len + 4 > msg->maxLen - msg->len) // 4 bytes length; backport of upstream de22c170 (INIM fork F-9)
++		{
++			LogPrint (eLogError, "I2CP: Message payload of ", len, " bytes exceeds max I2NP message size");
++			return false; // caller falls back to SendMsgTo, which reports the failure
++		}
+ 		uint8_t * buf = msg->GetPayload ();
+ 		htobe32buf (buf, len);
+ 		memcpy (buf + 4, payload, len);
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index 94db60fb..eba481a0 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -17,12 +17,16 @@
+ #include <thread>
+ #include <map>
+ #include <unordered_map>
++#include <array>
++#include <atomic>
++#include <vector>
+ #include <boost/asio.hpp>
+ #include "util.h"
+ #include "Destination.h"
+ #include "Streaming.h"
+ #include "CryptoKey.h"
+ #include "InimLocalSocket.h"
++#include "InimDatagram.h"
+ 
+ namespace i2p
+ {
+@@ -116,6 +120,10 @@ namespace client
+ 			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
+ 			uint32_t GetClientLeaseSetPublished () const { return m_LastClientLeaseSetPublished; }; // INIM fork F-12: current Encrypted LS2 (0: none)
+ 			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
++			// INIM fork F-9: inim.requireDatagramSender; checks per outcome since the session started
++			bool IsDatagramSenderRequired () const { return m_RequireDatagramSender; };
++			uint64_t GetNumDatagramChecks (DatagramSenderCheck r) const { return m_DatagramChecks[(size_t)r]; };
++			uint64_t GetNumPayloadsToClient () const { return m_NumPayloadsToClient; }; // Data messages passed on (MessagePayload)
+ 
+ 		protected:
+ 
+@@ -138,6 +146,10 @@ namespace client
+ 				std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel, std::shared_ptr<const i2p::data::Lease> remoteLease);
+ 
+ 			void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> > tunnels);
++			// INIM fork F-9: true if the payload goes to the client; counts and reports
++			bool CheckDatagramSenderAndCount (const uint8_t * payload, size_t len,
++				i2p::garlic::ECIESX25519AEADRatchetSession * from);
++			void ReportDatagramDrops ();
+ 
+ 		private:
+ 
+@@ -149,6 +161,13 @@ namespace client
+ 			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
+ 			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
+ 			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
++			// INIM fork F-9, destination thread (the counters are read from any thread)
++			bool m_RequireDatagramSender = false;
++			std::array<std::atomic<uint64_t>, (size_t)DatagramSenderCheck::Count> m_DatagramChecks{};
++			uint64_t m_LastDatagramReport = 0; // seconds
++			uint64_t m_DatagramDropsReported = 0; // drop total at the last report
++			std::vector<uint8_t> m_DatagramScratch; // inflated datagram
++			std::atomic<uint64_t> m_NumPayloadsToClient{0};
+ 			boost::asio::steady_timer m_LeaseSetCreationTimer, m_ReadinessCheckTimer;
+ 			i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE> > m_I2NPMsgsPool;
+ 	};
+diff --git a/libi2pd_client/InimDatagram.cpp b/libi2pd_client/InimDatagram.cpp
+new file mode 100644
+index 00000000..5f452a60
+--- /dev/null
++++ b/libi2pd_client/InimDatagram.cpp
+@@ -0,0 +1,175 @@
++/*
++* INIM fork F-9: sender check of Datagram2 / Datagram3 for I2CP sessions,
++* see InimDatagram.h and docs/plans/f9-datagrams.md.
++*/
++
++#include <cstring>
++#include <zlib.h>
++#include "I2PEndian.h"
++#include "Destination.h"
++#include "Datagram.h"
++#include "InimDatagram.h"
++
++namespace i2p
++{
++namespace client
++{
++	const char * DatagramSenderCheckName (DatagramSenderCheck r)
++	{
++		switch (r)
++		{
++			case DatagramSenderCheck::NotChecked: return "not_checked";
++			case DatagramSenderCheck::Bound: return "bound";
++			case DatagramSenderCheck::Signed: return "signed";
++			case DatagramSenderCheck::Malformed: return "malformed";
++			case DatagramSenderCheck::NoSession: return "no_session";
++			case DatagramSenderCheck::NoLeaseSet: return "no_leaseset";
++			case DatagramSenderCheck::KeyMismatch: return "key_mismatch";
++			case DatagramSenderCheck::BadSignature: return "bad_signature";
++			default: return "unknown";
++		}
++	}
++
++	// Exactly one gzip member, nothing after it; 0 if not (or empty). zlib checks
++	// the header, CRC32 and ISIZE. i2pd's GzipInflator is not used here: its
++	// stored-block shortcut reads byte 10 as a deflate header whatever FLG says
++	// and ignores trailing bytes, so the client could decode other bytes than the
++	// router checked.
++	static size_t InflateOneMember (const uint8_t * in, size_t inLen, std::vector<uint8_t>& out)
++	{
++		out.resize (INIM_DATAGRAM_MAX_INFLATED);
++		z_stream z;
++		memset (&z, 0, sizeof (z));
++		if (inflateInit2 (&z, MAX_WBITS + 16) != Z_OK) return 0; // gzip wrapper only
++		z.next_in = const_cast<uint8_t *>(in);
++		z.avail_in = inLen;
++		z.next_out = out.data ();
++		z.avail_out = out.size ();
++		int err = inflate (&z, Z_FINISH);
++		size_t produced = out.size () - z.avail_out;
++		bool ok = (err == Z_STREAM_END) && !z.avail_in;
++		inflateEnd (&z);
++		return ok ? produced : 0;
++	}
++
++	// The X25519 static key ratchet sessions to this LeaseSet use (ECIES-X25519 and
++	// the ML-KEM hybrids); false for any other type, which has no such key.
++	static bool GetRatchetStaticKey (const i2p::data::LeaseSet& ls, uint8_t * key)
++	{
++		switch (ls.GetEncryptionType ())
++		{
++			case i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD:
++			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD:
++			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD:
++			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD:
++				ls.Encrypt (nullptr, key); // copies the public key
++				return true;
++			default:
++				return false;
++		}
++	}
++
++	// Bound if the cached LeaseSet of 'claimed' lists the session's static key.
++	// The LeaseSet must be the claimed identity's own: the cache also holds
++	// decrypted LeaseSets under their daily store hash (F-1).
++	static DatagramSenderCheck Bind (const i2p::data::IdentHash& claimed, const uint8_t * remoteStaticKey,
++		const DatagramLeaseSetFinder& findLeaseSet)
++	{
++		auto ls = findLeaseSet ? findLeaseSet (claimed) : nullptr;
++		if (!ls || ls->IsExpired () || ls->GetIdentHash () != claimed)
++			return DatagramSenderCheck::NoLeaseSet;
++		uint8_t key[32];
++		if (!GetRatchetStaticKey (*ls, key) || memcmp (key, remoteStaticKey, 32))
++			return DatagramSenderCheck::KeyMismatch;
++		return DatagramSenderCheck::Bound;
++	}
++
++	// options: Mapping, 2-byte size + content; false if it does not fit
++	static bool SkipOptions (const uint8_t * d, size_t dlen, size_t& offset)
++	{
++		if (offset + 2 > dlen) return false;
++		size_t size = bufbe16toh (d + offset);
++		offset += 2 + size;
++		return offset <= dlen;
++	}
++
++	static DatagramSenderCheck CheckDatagram2 (const uint8_t * d, size_t dlen,
++		const uint8_t * remoteStaticKey, const i2p::data::IdentHash& localIdent,
++		const DatagramLeaseSetFinder& findLeaseSet, i2p::data::IdentHash * sender)
++	{
++		// from (Destination), flags (2), [options], [offline signature], payload, signature
++		i2p::data::IdentityEx identity;
++		size_t identityLen = identity.FromBuffer (d, dlen);
++		if (!identityLen) return DatagramSenderCheck::Malformed;
++		if (sender) *sender = identity.GetIdentHash ();
++		size_t offset = identityLen;
++		if (offset + 2 > dlen) return DatagramSenderCheck::Malformed;
++		uint8_t flags = d[offset + 1]; offset += 2;
++		if ((flags & 0x0F) != 0x02) return DatagramSenderCheck::Malformed; // version
++		if ((flags & i2p::datagram::DATAGRAM2_FLAG_OPTIONS) && !SkipOptions (d, dlen, offset))
++			return DatagramSenderCheck::Malformed;
++		if (remoteStaticKey)
++		{
++			// as i2pd's own DatagramDestination: a binding replaces the signature check,
++			// a key mismatch is final
++			auto r = Bind (identity.GetIdentHash (), remoteStaticKey, findLeaseSet);
++			if (r != DatagramSenderCheck::NoLeaseSet) return r;
++		}
++		// no binding possible: verify the signature over the local ident hash (prelude),
++		// flags, options, offline signature and payload
++		std::shared_ptr<i2p::crypto::Verifier> transientVerifier;
++		size_t signatureLen = identity.GetSignatureLen ();
++		if (flags & i2p::datagram::DATAGRAM2_FLAG_OFFLINE_SIGNATURE)
++		{
++			transientVerifier = i2p::data::ProcessOfflineSignature (&identity, d, dlen, offset);
++			if (!transientVerifier) return DatagramSenderCheck::BadSignature; // invalid, expired or cut short
++			signatureLen = transientVerifier->GetSignatureLen ();
++		}
++		if (offset + signatureLen > dlen) return DatagramSenderCheck::Malformed;
++		std::vector<uint8_t> signedData (32 + dlen - identityLen - signatureLen);
++		memcpy (signedData.data (), localIdent, 32);
++		memcpy (signedData.data () + 32, d + identityLen, signedData.size () - 32);
++		const uint8_t * signature = d + dlen - signatureLen;
++		bool verified = transientVerifier ?
++			transientVerifier->Verify (signedData.data (), signedData.size (), signature) :
++			identity.Verify (signedData.data (), signedData.size (), signature);
++		return verified ? DatagramSenderCheck::Signed : DatagramSenderCheck::BadSignature;
++	}
++
++	static DatagramSenderCheck CheckDatagram3 (const uint8_t * d, size_t dlen,
++		const uint8_t * remoteStaticKey, const DatagramLeaseSetFinder& findLeaseSet,
++		i2p::data::IdentHash * sender)
++	{
++		// fromhash (32), flags (2), [options], payload; no signature
++		if (dlen < 34) return DatagramSenderCheck::Malformed;
++		uint8_t flags = d[33];
++		if ((flags & 0x0F) != 0x03) return DatagramSenderCheck::Malformed; // version
++		size_t offset = 34;
++		if ((flags & i2p::datagram::DATAGRAM3_FLAG_OPTIONS) && !SkipOptions (d, dlen, offset))
++			return DatagramSenderCheck::Malformed;
++		i2p::data::IdentHash claimed (d);
++		if (sender) *sender = claimed;
++		if (!remoteStaticKey) return DatagramSenderCheck::NoSession;
++		return Bind (claimed, remoteStaticKey, findLeaseSet);
++	}
++
++	DatagramSenderCheck CheckDatagramSender (const uint8_t * payload, size_t len,
++		const uint8_t * remoteStaticKey, const i2p::data::IdentHash& localIdent,
++		const DatagramLeaseSetFinder& findLeaseSet, std::vector<uint8_t>& scratch,
++		i2p::data::IdentHash * sender)
++	{
++		if (!payload || len < 10) return DatagramSenderCheck::NotChecked; // no gzip header, no protocol byte
++		uint8_t protocol = payload[9];
++		if (protocol != PROTOCOL_TYPE_DATAGRAM2 && protocol != PROTOCOL_TYPE_DATAGRAM3)
++			return DatagramSenderCheck::NotChecked;
++		// ID1 ID2 CM=deflate FLG=0: no extra field, name, comment or header CRC
++		if (payload[0] != 0x1f || payload[1] != 0x8b || payload[2] != 0x08 || payload[3] != 0x00)
++			return DatagramSenderCheck::Malformed;
++		size_t dlen = InflateOneMember (payload, len, scratch);
++		if (!dlen) return DatagramSenderCheck::Malformed;
++		if (protocol == PROTOCOL_TYPE_DATAGRAM2)
++			return CheckDatagram2 (scratch.data (), dlen, remoteStaticKey, localIdent, findLeaseSet, sender);
++		return CheckDatagram3 (scratch.data (), dlen, remoteStaticKey, findLeaseSet, sender);
++	}
++}
++}
+diff --git a/libi2pd_client/InimDatagram.h b/libi2pd_client/InimDatagram.h
+new file mode 100644
+index 00000000..7a889526
+--- /dev/null
++++ b/libi2pd_client/InimDatagram.h
+@@ -0,0 +1,73 @@
++/*
++* INIM fork F-9: Datagram2 (protocol 19) and Datagram3 (protocol 20) over I2CP.
++* See docs/plans/f9-datagrams.md.
++*
++* I2CP is a pass-through for datagrams: the client builds the datagram and the
++* gzip header (ports in MTIME, protocol in OS), the router wraps it in an I2NP
++* Data message and hands the bytes of an inbound one to the client. What I2CP
++* loses is the ECIES-X25519 ratchet session the message arrived on. i2pd's own
++* DatagramDestination uses it to bind the claimed sender to the session's
++* static key; an I2CP client cannot, so Datagram3's fromhash is unauthenticated
++* for it. With inim.requireDatagramSender the router makes that check for an
++* I2CP session and drops what it cannot prove.
++*/
++
++#ifndef INIM_DATAGRAM_H__
++#define INIM_DATAGRAM_H__
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <vector>
++#include "Identity.h"
++#include "LeaseSet.h"
++
++namespace i2p
++{
++namespace client
++{
++	// I2CP session option, default false (upstream behaviour: every Data message
++	// goes to the client unchecked)
++	const char INIM_PARAM_REQUIRE_DATAGRAM_SENDER[] = "inim.requireDatagramSender";
++
++	// largest inflated datagram the check reads; a gzip payload that inflates to
++	// more is malformed (an I2NP Data message carries at most 62 686 bytes)
++	const size_t INIM_DATAGRAM_MAX_INFLATED = 65536;
++
++	enum class DatagramSenderCheck: uint8_t
++	{
++		NotChecked = 0, // not protocol 19 or 20: delivered as before
++		Bound,          // the claimed sender's LeaseSet lists the delivering session's static key
++		Signed,         // Datagram2, no binding possible: the signature over the local ident hash verifies
++		Malformed,      // gzip or datagram structure invalid, wrong version nibble, too large
++		NoSession,      // Datagram3 not delivered by an ECIES-X25519 ratchet session
++		NoLeaseSet,     // Datagram3: no valid LeaseSet of the claimed identity
++		KeyMismatch,    // the claimed sender's LeaseSet key is not the session's static key
++		BadSignature,   // Datagram2 without a binding: offline or datagram signature fails
++		Count
++	};
++
++	inline bool IsDatagramDelivered (DatagramSenderCheck r) { return r <= DatagramSenderCheck::Signed; }
++	const char * DatagramSenderCheckName (DatagramSenderCheck r);
++
++	typedef std::function<std::shared_ptr<const i2p::data::LeaseSet> (const i2p::data::IdentHash&)> DatagramLeaseSetFinder;
++
++	// payload, len: the I2CP payload as the sender's client wrote it (gzip, header
++	// byte 9 = protocol). remoteStaticKey: the delivering ratchet session's static
++	// key, nullptr if the message did not come through one. localIdent: this
++	// destination (the Datagram2 signature prelude; the spec signs the target's
++	// hash). findLeaseSet: the destination's cached LeaseSet of an identity, nullptr
++	// if none; it must not start a lookup. sender: set to the claimed sender once it
++	// is parsed. scratch: the caller's buffer for the inflated datagram.
++	//
++	// Only protocols 19 and 20 are checked. Their payload must be exactly one gzip
++	// member with a plain 10-byte header (FLG = 0) and nothing after it, so that the
++	// client decodes the same bytes the router checked.
++	DatagramSenderCheck CheckDatagramSender (const uint8_t * payload, size_t len,
++		const uint8_t * remoteStaticKey, const i2p::data::IdentHash& localIdent,
++		const DatagramLeaseSetFinder& findLeaseSet, std::vector<uint8_t>& scratch,
++		i2p::data::IdentHash * sender = nullptr);
++}
++}
++
++#endif
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 69494e83..227dfdf8 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -18,3 +18,5 @@
+ /test-control
+ /test-i2cp-unix
+ /test-events
++/test-datagram-sender
++/test-leaseset-limits
+diff --git a/tests/Makefile b/tests/Makefile
+index 3644b86e..d37678c5 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -10,7 +10,8 @@ TESTS = \
+ 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+-	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits
++	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
++	test-datagram-sender
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -75,6 +76,10 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+ test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-9: Datagram2/3 sender check and payload limit on I2CP sessions (libi2pdclient)
++test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork E-6: LeaseSet size limits (F-12 cap, VerifySignature, DatabaseStore sizing)
+ test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+diff --git a/tests/test-datagram-sender.cpp b/tests/test-datagram-sender.cpp
+new file mode 100644
+index 00000000..4d212deb
+--- /dev/null
++++ b/tests/test-datagram-sender.cpp
+@@ -0,0 +1,420 @@
++// INIM fork F-9: Datagram2 / Datagram3 over I2CP (docs/plans/f9-test-matrix.md).
++// No tunnels, no network: the datagrams are built here as an I2CP client would
++// (gzip with ports in MTIME and the protocol in OS), the remote LeaseSets are
++// standard LS2 signed by their Destinations, the delivering ratchet session is
++// an ECIESX25519AEADRatchetSession with the sender's static key.
++//  P1      protocols 6, 17, 18: not checked
++//  D3-1..9 Datagram3: bound; spoofed fromhash (another contact's session); no
++//          session; no LeaseSet; fromhash = a store hash the cache uses; options;
++//          bad options / version / length; expired LeaseSet; ElGamal LeaseSet
++//  D2-1..9 Datagram2: bound (signature not needed); key mismatch is final; no
++//          LeaseSet -> signature over the local hash; i2pd 2.61.0's prelude (the
++//          sender's hash) refused; signed for another target refused; tampered;
++//          options; offline signature valid / expired
++//  G1..G7  gzip: FLG != 0, trailing byte, second member, bad CRC, deflate,
++//          inflates beyond 64 KiB, bad magic / too short
++//  I1..I8  I2CPDestination::HandleDataMessage with and without
++//          inim.requireDatagramSender: what reaches the client, counters
++//  S1..S3  SendMsgTo payload size limit (backport of upstream de22c170)
++#include <cassert>
++#include <cstring>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++#include <openssl/rand.h>
++#include "Crypto.h"
++#include "Gzip.h"
++#include "I2PEndian.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Timestamp.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "I2CP.h"
++#include "InimDatagram.h"
++
++using namespace i2p::data;
++using i2p::client::DatagramSenderCheck;
++using i2p::client::CheckDatagramSender;
++
++static const uint8_t P_STREAMING = 6, P_DG1 = 17, P_RAW = 18, P_DG2 = 19, P_DG3 = 20;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// a remote standard LS2 of 'keys' listing one encryption key, signed by the Destination,
++// as the router caches it (parsed, signature verified)
++static std::shared_ptr<LeaseSet> RemoteLS (const PrivateKeys& keys, uint16_t keyType, const std::vector<uint8_t>& pub,
++	uint32_t published, uint16_t ttl = 600)
++{
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> b (identity->GetFullLen ());
++	identity->ToBuffer (b.data (), b.size ());
++	auto put16 = [&b](uint16_t v) { b.push_back (v >> 8); b.push_back (v); };
++	auto put32 = [&](uint32_t v) { put16 (v >> 16); put16 (v); };
++	put32 (published); put16 (ttl); put16 (0); put16 (0); // flags, properties
++	b.push_back (1); put16 (keyType); put16 (pub.size ());
++	b.insert (b.end (), pub.begin (), pub.end ());
++	b.push_back (1); // one lease: gateway 32, tunnel id 4, end (s) 4
++	uint8_t gw[32]; RAND_bytes (gw, 32);
++	b.insert (b.end (), gw, gw + 32); put32 (1000); put32 (published + ttl);
++	std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_STANDARD_LEASESET2);
++	sb.insert (sb.end (), b.begin (), b.end ());
++	std::vector<uint8_t> sig (keys.GetSignatureLen ());
++	keys.Sign (sb.data (), sb.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	auto ls = std::make_shared<LeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, b.data (), b.size ());
++	assert (ls->GetIdentHash () == identity->GetIdentHash ());
++	return ls;
++}
++
++static std::vector<uint8_t> Pub (const i2p::crypto::X25519Keys& k)
++{
++	return std::vector<uint8_t> (k.GetPublicKey (), k.GetPublicKey () + 32);
++}
++
++// I2CP payload: stored gzip, FLG = 0, ports in MTIME, protocol in OS
++static std::vector<uint8_t> Gz (uint8_t protocol, const std::vector<uint8_t>& d)
++{
++	std::vector<uint8_t> out (d.size () + 23);
++	size_t n = GzipNoCompression ({{d.data (), d.size ()}}, out.data (), out.size ());
++	assert (n == out.size ());
++	htobe16buf (out.data () + 4, 1234); htobe16buf (out.data () + 6, 5678);
++	out[9] = protocol;
++	return out;
++}
++
++// the same with deflate
++static std::vector<uint8_t> GzDeflate (uint8_t protocol, const std::vector<uint8_t>& d)
++{
++	GzipDeflator deflator;
++	std::vector<uint8_t> out (d.size () + 1024);
++	size_t n = deflator.Deflate (d.data (), d.size (), out.data (), out.size ());
++	assert (n > 0);
++	out.resize (n);
++	htobe16buf (out.data () + 4, 1234); htobe16buf (out.data () + 6, 5678);
++	out[9] = protocol;
++	return out;
++}
++
++static std::vector<uint8_t> Options ()
++{
++	i2p::util::Mapping m;
++	m.Insert ("k", "v");
++	std::vector<uint8_t> buf (64);
++	buf.resize (m.ToBuffer (buf.data (), buf.size ()));
++	assert (buf.size () > 2);
++	return buf;
++}
++
++static std::vector<uint8_t> Payload (size_t n = 100)
++{
++	std::vector<uint8_t> p (n);
++	RAND_bytes (p.data (), n);
++	return p;
++}
++
++// Datagram3: fromhash, flags (version 3), [options], payload
++static std::vector<uint8_t> DG3 (const IdentHash& from, const std::vector<uint8_t>& payload,
++	bool withOptions = false, uint8_t version = 0x03)
++{
++	std::vector<uint8_t> d ((const uint8_t *)from, (const uint8_t *)from + 32);
++	d.push_back (0x00); d.push_back (version | (withOptions ? 0x10 : 0x00));
++	if (withOptions) { auto o = Options (); d.insert (d.end (), o.begin (), o.end ()); }
++	d.insert (d.end (), payload.begin (), payload.end ());
++	return d;
++}
++
++struct Offline
++{
++	uint32_t expires;
++	uint8_t priv[64], pub[32];
++};
++
++// Datagram2: from, flags (version 2), [options], [offline signature], payload, signature
++// over prelude || flags || options || offline || payload; prelude = 'target' (spec:
++// the target's hash)
++static std::vector<uint8_t> DG2 (const PrivateKeys& keys, const IdentHash& prelude,
++	const std::vector<uint8_t>& payload, bool withOptions = false, const Offline * offline = nullptr)
++{
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> d (identity->GetFullLen ());
++	identity->ToBuffer (d.data (), d.size ());
++	size_t signedFrom = d.size ();
++	d.push_back (0x00); d.push_back (0x02 | (withOptions ? 0x10 : 0x00) | (offline ? 0x20 : 0x00));
++	if (withOptions) { auto o = Options (); d.insert (d.end (), o.begin (), o.end ()); }
++	if (offline)
++	{
++		size_t off = d.size ();
++		d.resize (off + 6);
++		htobe32buf (d.data () + off, offline->expires);
++		htobe16buf (d.data () + off + 4, SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
++		d.insert (d.end (), offline->pub, offline->pub + 32);
++		std::vector<uint8_t> offsig (keys.GetSignatureLen ());
++		keys.Sign (d.data () + off, 6 + 32, offsig.data ());
++		d.insert (d.end (), offsig.begin (), offsig.end ());
++	}
++	d.insert (d.end (), payload.begin (), payload.end ());
++	std::vector<uint8_t> signedData ((const uint8_t *)prelude, (const uint8_t *)prelude + 32);
++	signedData.insert (signedData.end (), d.begin () + signedFrom, d.end ());
++	std::vector<uint8_t> sig (64);
++	if (offline)
++	{
++		std::unique_ptr<i2p::crypto::Signer> signer (PrivateKeys::CreateSigner (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, offline->priv));
++		signer->Sign (signedData.data (), signedData.size (), sig.data ());
++	}
++	else
++		keys.Sign (signedData.data (), signedData.size (), sig.data ());
++	d.insert (d.end (), sig.begin (), sig.end ());
++	return d;
++}
++
++int main ()
++{
++	uint32_t now = i2p::util::GetSecondsSinceEpoch ();
++	auto local = NewKeys (), alice = NewKeys (), bob = NewKeys (), carol = NewKeys (), eve = NewKeys ();
++	const IdentHash L = local.GetPublic ()->GetIdentHash ();
++	const IdentHash A = alice.GetPublic ()->GetIdentHash ();
++	const IdentHash B = bob.GetPublic ()->GetIdentHash ();
++	const IdentHash C = carol.GetPublic ()->GetIdentHash ();
++	const IdentHash E = eve.GetPublic ()->GetIdentHash ();
++	i2p::crypto::X25519Keys kA, kB, kC, kE;
++	kA.GenerateKeys (); kB.GenerateKeys (); kC.GenerateKeys (); kE.GenerateKeys ();
++	IdentHash storeHashA; RAND_bytes (storeHashA, 32);
++
++	std::map<IdentHash, std::shared_ptr<const LeaseSet> > cache;
++	cache[A] = RemoteLS (alice, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, Pub (kA), now);
++	cache[B] = RemoteLS (bob, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, Pub (kB), now);
++	cache[storeHashA] = cache[A]; // F-1 caches a decrypted LeaseSet under its store hash too
++	auto find = [&cache](const IdentHash& h) -> std::shared_ptr<const LeaseSet>
++		{ auto it = cache.find (h); return it != cache.end () ? it->second : nullptr; };
++	std::vector<uint8_t> scratch;
++	auto check = [&](const std::vector<uint8_t>& p, const i2p::crypto::X25519Keys * session, IdentHash * sender = nullptr)
++		{ return CheckDatagramSender (p.data (), p.size (), session ? session->GetPublicKey () : nullptr, L, find, scratch, sender); };
++	auto pl = Payload ();
++
++	// P1 other protocols are not checked, whatever they carry
++	for (uint8_t proto: {P_STREAMING, P_DG1, P_RAW})
++		assert (check (Gz (proto, DG3 (A, pl)), &kB) == DatagramSenderCheck::NotChecked);
++	std::cout << "P1 protocols 6, 17, 18: not checked" << std::endl;
++
++	// D3 Datagram3
++	{
++		IdentHash sender;
++		assert (check (Gz (P_DG3, DG3 (A, pl)), &kA, &sender) == DatagramSenderCheck::Bound && sender == A);
++		std::cout << "D3-1 Alice's datagram3 on Alice's session: bound" << std::endl;
++		assert (check (Gz (P_DG3, DG3 (A, pl)), &kB, &sender) == DatagramSenderCheck::KeyMismatch && sender == A);
++		std::cout << "D3-2 fromhash Alice on Bob's session (spoof): key_mismatch" << std::endl;
++		assert (check (Gz (P_DG3, DG3 (A, pl)), nullptr) == DatagramSenderCheck::NoSession);
++		std::cout << "D3-3 no ratchet session: no_session" << std::endl;
++		assert (check (Gz (P_DG3, DG3 (C, pl)), &kC) == DatagramSenderCheck::NoLeaseSet);
++		std::cout << "D3-4 no LeaseSet of the claimed sender: no_leaseset" << std::endl;
++		assert (check (Gz (P_DG3, DG3 (storeHashA, pl)), &kA) == DatagramSenderCheck::NoLeaseSet);
++		std::cout << "D3-5 fromhash = a store hash the cache uses: no_leaseset" << std::endl;
++		assert (check (Gz (P_DG3, DG3 (A, pl, true)), &kA) == DatagramSenderCheck::Bound);
++		std::cout << "D3-6 with options: bound" << std::endl;
++		auto badOpts = DG3 (A, {}, true); badOpts.resize (34 + 2); htobe16buf (badOpts.data () + 34, 1000);
++		assert (check (Gz (P_DG3, badOpts), &kA) == DatagramSenderCheck::Malformed);
++		assert (check (Gz (P_DG3, DG3 (A, pl, false, 0x02)), &kA) == DatagramSenderCheck::Malformed);
++		std::vector<uint8_t> shortDg ((const uint8_t *)A, (const uint8_t *)A + 32); shortDg.push_back (0);
++		assert (check (Gz (P_DG3, shortDg), &kA) == DatagramSenderCheck::Malformed);
++		std::cout << "D3-7 options past the end, version 2 on protocol 20, 33 bytes: malformed" << std::endl;
++		cache[C] = RemoteLS (carol, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, Pub (kC), now - 2000);
++		assert (cache[C]->IsExpired ());
++		assert (check (Gz (P_DG3, DG3 (C, pl)), &kC) == DatagramSenderCheck::NoLeaseSet);
++		cache.erase (C);
++		std::cout << "D3-8 expired LeaseSet: no_leaseset" << std::endl;
++		std::vector<uint8_t> elg (256); RAND_bytes (elg.data (), elg.size ());
++		cache[E] = RemoteLS (eve, CRYPTO_KEY_TYPE_ELGAMAL, elg, now);
++		assert (cache[E]->GetEncryptionType () == CRYPTO_KEY_TYPE_ELGAMAL);
++		assert (check (Gz (P_DG3, DG3 (E, pl)), &kE) == DatagramSenderCheck::KeyMismatch);
++		cache.erase (E);
++		std::cout << "D3-9 ElGamal-only LeaseSet: key_mismatch" << std::endl;
++	}
++
++	// D2 Datagram2
++	{
++		auto garbage = DG2 (alice, L, pl); garbage[garbage.size () - 1] ^= 0xFF;
++		assert (check (Gz (P_DG2, garbage), &kA) == DatagramSenderCheck::Bound);
++		std::cout << "D2-1 Alice on Alice's session: bound (signature not needed, as i2pd's DatagramDestination)" << std::endl;
++		assert (check (Gz (P_DG2, DG2 (alice, L, pl)), &kB) == DatagramSenderCheck::KeyMismatch);
++		std::cout << "D2-2 valid signature on Bob's session, Alice's LeaseSet cached: key_mismatch is final" << std::endl;
++		IdentHash sender;
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl)), &kB, &sender) == DatagramSenderCheck::Signed && sender == C);
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl)), nullptr) == DatagramSenderCheck::Signed);
++		std::cout << "D2-3 no LeaseSet / no session: signature over the local hash verified: signed" << std::endl;
++		assert (check (Gz (P_DG2, DG2 (carol, C, pl)), nullptr) == DatagramSenderCheck::BadSignature);
++		std::cout << "D2-4 prelude = the sender's own hash (i2pd 2.61.0 DatagramDestination): bad_signature" << std::endl;
++		assert (check (Gz (P_DG2, DG2 (carol, B, pl)), nullptr) == DatagramSenderCheck::BadSignature);
++		std::cout << "D2-5 signed for another target (replay to us): bad_signature" << std::endl;
++		auto t = DG2 (carol, L, pl); t[t.size () - 70] ^= 0x01; // a payload byte
++		assert (check (Gz (P_DG2, t), nullptr) == DatagramSenderCheck::BadSignature);
++		std::cout << "D2-6 payload byte flipped: bad_signature" << std::endl;
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl, true)), nullptr) == DatagramSenderCheck::Signed);
++		std::cout << "D2-7 with options: signed" << std::endl;
++		Offline off;
++		PrivateKeys::GenerateSigningKeyPair (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, off.priv, off.pub);
++		off.expires = now + 3600;
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl, false, &off)), nullptr) == DatagramSenderCheck::Signed);
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl, true, &off)), nullptr) == DatagramSenderCheck::Signed);
++		off.expires = now - 10;
++		assert (check (Gz (P_DG2, DG2 (carol, L, pl, false, &off)), nullptr) == DatagramSenderCheck::BadSignature);
++		std::cout << "D2-8 offline signature: valid signed, expired bad_signature" << std::endl;
++		auto v3 = DG2 (carol, L, pl); v3[carol.GetPublic ()->GetFullLen () + 1] = 0x03;
++		assert (check (Gz (P_DG2, v3), nullptr) == DatagramSenderCheck::Malformed);
++		auto cut = DG2 (carol, L, {}); cut.resize (200);
++		assert (check (Gz (P_DG2, cut), nullptr) == DatagramSenderCheck::Malformed);
++		std::cout << "D2-9 version 3 on protocol 19, cut inside the Destination: malformed" << std::endl;
++	}
++
++	// G gzip framing: the client must decode exactly the bytes the router checked
++	{
++		auto good = Gz (P_DG3, DG3 (A, pl));
++		// a valid gzip member with a file name (FLG.FNAME): zlib reads it, the check refuses it
++		std::vector<uint8_t> g (good.begin (), good.begin () + 10);
++		g[3] = 0x08; g.push_back ('x'); g.push_back (0);
++		g.insert (g.end (), good.begin () + 10, good.end ());
++		assert (check (g, &kA) == DatagramSenderCheck::Malformed);
++		std::cout << "G1 FLG != 0 (valid member with FNAME): malformed" << std::endl;
++		g = good; g.push_back (0);
++		assert (check (g, &kA) == DatagramSenderCheck::Malformed);
++		std::cout << "G2 a byte after the member: malformed" << std::endl;
++		g = good; auto second = Gz (P_DG3, DG3 (B, pl)); g.insert (g.end (), second.begin (), second.end ());
++		assert (check (g, &kA) == DatagramSenderCheck::Malformed);
++		std::cout << "G3 a second gzip member: malformed" << std::endl;
++		g = good; g[g.size () - 8] ^= 0x01; // CRC32
++		assert (check (g, &kA) == DatagramSenderCheck::Malformed);
++		std::cout << "G4 bad CRC32: malformed" << std::endl;
++		assert (check (GzDeflate (P_DG3, DG3 (A, pl)), &kA) == DatagramSenderCheck::Bound);
++		assert (check (GzDeflate (P_DG2, DG2 (carol, L, pl)), nullptr) == DatagramSenderCheck::Signed);
++		std::cout << "G5 deflate-compressed: bound / signed" << std::endl;
++		std::vector<uint8_t> big (i2p::client::INIM_DATAGRAM_MAX_INFLATED + 1, 0);
++		memcpy (big.data (), A, 32); big[32] = 0; big[33] = 0x03;
++		auto bomb = GzDeflate (P_DG3, big);
++		assert (bomb.size () < 1024);
++		assert (check (bomb, &kA) == DatagramSenderCheck::Malformed);
++		big.resize (i2p::client::INIM_DATAGRAM_MAX_INFLATED);
++		assert (check (GzDeflate (P_DG3, big), &kA) == DatagramSenderCheck::Bound);
++		std::cout << "G6 inflates to 64 KiB + 1: malformed; exactly 64 KiB: bound" << std::endl;
++		g = good; g[0] = 0x1e;
++		assert (check (g, &kA) == DatagramSenderCheck::Malformed);
++		g.assign ({0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0}); // 9 bytes, no protocol byte
++		assert (check (g, &kA) == DatagramSenderCheck::NotChecked);
++		std::cout << "G7 bad magic on protocol 20: malformed; 9 bytes: not checked" << std::endl;
++	}
++
++	// I I2CPDestination::HandleDataMessage
++	class TestDestination: public i2p::client::I2CPDestination
++	{
++		public:
++			using I2CPDestination::I2CPDestination;
++			using I2CPDestination::HandleDataMessage; // protected in I2CPDestination
++	};
++	auto data = [](const std::vector<uint8_t>& p)
++		{ std::vector<uint8_t> m (4); htobe32buf (m.data (), p.size ()); m.insert (m.end (), p.begin (), p.end ()); return m; };
++	{
++		boost::asio::io_context service;
++		i2p::util::Mapping off, on;
++		on.Insert (i2p::client::INIM_PARAM_REQUIRE_DATAGRAM_SENDER, "true");
++		auto plain = std::make_shared<TestDestination> (service, nullptr, local.GetPublic (), true, true, off);
++		auto dest = std::make_shared<TestDestination> (service, nullptr, local.GetPublic (), true, true, on);
++		assert (!plain->IsDatagramSenderRequired () && dest->IsDatagramSenderRequired ());
++		IdentHash blinded; RAND_bytes (blinded, 32);
++		auto lsA = std::const_pointer_cast<LeaseSet> (cache[A]);
++		plain->InsertRemoteLeaseSetForTest (blinded, storeHashA, lsA);
++		dest->InsertRemoteLeaseSetForTest (blinded, storeHashA, lsA); // under A and under its store hash
++		auto sA = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false);
++		sA->SetRemoteStaticKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, kA.GetPublicKey ());
++		auto sB = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false);
++		sB->SetRemoteStaticKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, kB.GetPublicKey ());
++		auto spoof = data (Gz (P_DG3, DG3 (A, pl)));
++		auto n = [&dest](DatagramSenderCheck r) { return dest->GetNumDatagramChecks (r); };
++
++		plain->HandleDataMessage (spoof.data (), spoof.size (), sB.get ());
++		assert (plain->GetNumPayloadsToClient () == 1);
++		for (int i = 0; i < (int)DatagramSenderCheck::Count; i++)
++			assert (plain->GetNumDatagramChecks ((DatagramSenderCheck)i) == 0);
++		std::cout << "I1 option off: the spoofed datagram3 reaches the client unchecked (upstream)" << std::endl;
++
++		auto bound = data (Gz (P_DG3, DG3 (A, pl)));
++		dest->HandleDataMessage (bound.data (), bound.size (), sA.get ());
++		assert (dest->GetNumPayloadsToClient () == 1 && n (DatagramSenderCheck::Bound) == 1);
++		std::cout << "I2 option on: Alice's datagram3 on Alice's session reaches the client" << std::endl;
++		dest->HandleDataMessage (spoof.data (), spoof.size (), sB.get ());
++		assert (dest->GetNumPayloadsToClient () == 1 && n (DatagramSenderCheck::KeyMismatch) == 1);
++		std::cout << "I3 option on: fromhash Alice on Bob's session dropped (key_mismatch)" << std::endl;
++		dest->HandleDataMessage (bound.data (), bound.size (), nullptr);
++		assert (dest->GetNumPayloadsToClient () == 1 && n (DatagramSenderCheck::NoSession) == 1);
++		std::cout << "I4 option on: no ratchet session dropped (no_session)" << std::endl;
++		auto raw = data (Gz (P_RAW, pl));
++		dest->HandleDataMessage (raw.data (), raw.size (), nullptr);
++		assert (dest->GetNumPayloadsToClient () == 2);
++		std::cout << "I5 option on: raw (18) passes, not counted" << std::endl;
++		auto signedC = data (Gz (P_DG2, DG2 (carol, L, pl)));
++		dest->HandleDataMessage (signedC.data (), signedC.size (), sB.get ());
++		assert (dest->GetNumPayloadsToClient () == 3 && n (DatagramSenderCheck::Signed) == 1);
++		auto forBob = data (Gz (P_DG2, DG2 (carol, B, pl)));
++		dest->HandleDataMessage (forBob.data (), forBob.size (), sB.get ());
++		assert (dest->GetNumPayloadsToClient () == 3 && n (DatagramSenderCheck::BadSignature) == 1);
++		std::cout << "I6 option on: Carol's datagram2 for us reaches the client (signed), one for Bob does not" << std::endl;
++		uint8_t tiny[3] = {0, 0, 0};
++		dest->HandleDataMessage (tiny, sizeof (tiny), sA.get ());
++		auto lying = bound; htobe32buf (lying.data (), 1000000); // length beyond the buffer: clipped as upstream
++		dest->HandleDataMessage (lying.data (), lying.size (), sA.get ());
++		assert (dest->GetNumPayloadsToClient () == 4 && n (DatagramSenderCheck::Bound) == 2);
++		std::cout << "I7 Data message of 3 bytes ignored; length field beyond the buffer clipped" << std::endl;
++		auto viaStore = data (Gz (P_DG3, DG3 (storeHashA, pl)));
++		dest->HandleDataMessage (viaStore.data (), viaStore.size (), sA.get ());
++		assert (dest->GetNumPayloadsToClient () == 4 && n (DatagramSenderCheck::NoLeaseSet) == 1);
++		std::cout << "I8 option on: fromhash = Alice's store hash (in the real cache) dropped (no_leaseset)" << std::endl;
++		assert (!dest->FindCachedLeaseSet (C) && dest->FindCachedLeaseSet (A) == lsA);
++		assert (service.poll () == 0); // the checks started nothing (no lookup)
++		service.restart ();
++		std::cout << "I9 FindCachedLeaseSet: cached / absent, nothing posted" << std::endl;
++		// a LeaseSet that expires within 5 s: FindLeaseSet would request it again
++		auto dave = NewKeys ();
++		const IdentHash D = dave.GetPublic ()->GetIdentHash ();
++		i2p::crypto::X25519Keys kD; kD.GenerateKeys ();
++		auto lsD = RemoteLS (dave, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, Pub (kD), i2p::util::GetSecondsSinceEpoch () - 596);
++		assert (!lsD->IsExpired () && lsD->ExpiresSoon ());
++		IdentHash blindedD, storeHashD; RAND_bytes (blindedD, 32); RAND_bytes (storeHashD, 32);
++		dest->InsertRemoteLeaseSetForTest (blindedD, storeHashD, lsD);
++		auto sD = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false);
++		sD->SetRemoteStaticKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, kD.GetPublicKey ());
++		auto fromD = data (Gz (P_DG3, DG3 (D, pl)));
++		dest->HandleDataMessage (fromD.data (), fromD.size (), sD.get ());
++		assert (dest->GetNumPayloadsToClient () == 5 && n (DatagramSenderCheck::Bound) == 3);
++		assert (service.poll () == 0); // no lookup of the sender's hash
++		service.restart ();
++		dest->FindLeaseSet (D); // positive control: the upstream lookup does post one
++		assert (service.poll () == 1);
++		std::cout << "I10 sender's LeaseSet expires within 5 s: bound, no lookup started (FindLeaseSet would)" << std::endl;
++	}
++
++	// S SendMsgTo: the I2CP limit (65535) is above the I2NP limit (62708)
++	{
++		boost::asio::io_context service;
++		i2p::util::Mapping params;
++		auto dest = std::make_shared<TestDestination> (service, nullptr, local.GetPublic (), true, true, params);
++		const size_t maxPayload = i2p::I2NP_MAX_MESSAGE_SIZE - (i2p::I2NP_HEADER_SIZE + 2) - 4; // 62686
++		std::vector<uint8_t> p (65000, 0x5A);
++		service.poll (); service.restart ();
++		dest->SendMsgTo (p.data (), maxPayload, A, 1);
++		assert (service.poll () == 1); // the path ran on: no LeaseSet, the request completes with nullptr
++		service.restart ();
++		std::cout << "S1 " << maxPayload << " bytes: sent on (request posted)" << std::endl;
++		dest->SendMsgTo (p.data (), maxPayload + 1, A, 2);
++		assert (service.poll () == 0);
++		service.restart ();
++		std::cout << "S2 " << maxPayload + 1 << " bytes: refused before the copy" << std::endl;
++		dest->SendMsgTo (p.data (), p.size (), A, 3); // before de22c170: memcpy past the pool buffer
++		assert (service.poll () == 0);
++		std::cout << "S3 65000 bytes: refused before the copy" << std::endl;
++	}
++
++	std::cout << "test-datagram-sender: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

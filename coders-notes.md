@@ -4,14 +4,15 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-09)
+## State (2026-12-10)
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
   0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets),
-  0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`)
+  0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`),
+  0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  eight unit tests pass.
+  ten unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -28,8 +29,12 @@ record.
 - E-6: passed, CI run of record 48338477670, 24/24 modes, capacity T ≤ 82
   (`e6_largest_verified_T=82 ls_len=3991`, [results](docs/plans/e6-results.md)).
   Branch `l2/e6-capacity` merged and deleted; the L1 proposal (LeaseSet size
-  limits) waits for the main reviewer as fork patch 0011, F-9 moves to 0012.
-  Then F-9 (main reviewer); E-5, E-7 in parallel (L2).
+  limits) landed as fork patch 0011 (CI run 48384100104).
+- F-9: patch 0012 implemented (sender check `inim.requireDatagramSender`,
+  `FindCachedLeaseSet`, I2CP payload limit), unit test `test-datagram-sender`,
+  stand mode `dg1` (25 modes); local PASS, CI run of record pending
+  ([results](docs/plans/f9-results.md)). Then E-3 (L2, probe helpers `dg_gzip`,
+  `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel; F-7 next in L1.
 - test-control C7 (F-8) is racy: it asserts that writing `hello` succeeds
   after connecting with a wrong uid, but the server may close first and the
   write then fails with EPIPE. Seen only under AddressSanitizer or CPU load
@@ -89,6 +94,12 @@ record.
 - The `ctl*` modes connect as user `nobody` (S3): as root through `runuser`,
   otherwise through `sudo -n`. Without either the check fails, it never
   passes silently.
+- F-9: a datagram the core sends is one gzip member with FLG = 0 (Python's
+  `gzip.compress(data, mtime=0)` is), Datagram2 signed over the TARGET's
+  ident hash. With `inim.requireDatagramSender` a Datagram3 is delivered only
+  if the receiver holds the sender's LeaseSet (bundled with the sender's own
+  messages, or resolved); the router never looks it up. `dg1` uses the E-4
+  start window (no start in [23:20, 00:00:30) UTC).
 - After changing a fork header, `make clean` before building: the Makefile
   does not always rebuild objects in other directories, and a mixed build
   crashed at shutdown.

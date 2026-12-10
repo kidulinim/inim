@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) is implemented, its CI run of record is pending. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -13,11 +13,11 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **E-6 PASSED** — Encrypted LeaseSet capacity T ≤ 82, 24/24 modes in CI ([results](docs/plans/e6-results.md)) |
-| Next | **F-9** (Datagram2/3 over I2CP, needed for E-3 and ADR-002); see Parallel work |
+| Next | **F-9 CI run of record** (patch `0012`, implemented: unit test, mutations, local `dg1` PASS); then E-3 and ADR-002; see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **15 of 150 (10 %)** |
-| Latest status audit | 2026-12-08 ([register](docs/PROJECT-STATUS.md)) |
+| Latest status audit | 2026-12-10 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
 
@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, ten patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, twelve patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -54,8 +54,10 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0007` F-12 (ADR-018) — the router accepts an Encrypted LeaseSet that the core built and signed with per-client DH auth: it reads it through the self entry, checks signature, identity, key and the UTC day, and publishes it under the right store hash; anything else is refused;
   - `0008` F-8 — I2CP on a Unix socket (mode `0600`, same uid only; TCP only with `i2cp.tcp = true`; `socketpair` for an embedded router) and the INIM control channel next to it: strict CBOR frames, key ring and allowlist changed at run time in the destination's thread ([results](docs/plans/f8-results.md), [criteria](docs/plans/f8-test-matrix.md));
   - `0009` F-5 — events on the control channel (readiness, LeaseSet published / verified, session up / down, drop totals) after `subscribe`; the router's check of its published Encrypted LeaseSet now compares the floodfill's copy (ADR-018 fact 6). Implemented, CI run of record pending ([design](docs/plans/f5-events.md), [results](docs/plans/f5-results.md), [criteria](docs/plans/f5-test-matrix.md));
-  - `0010` test-only reply path of `DatabaseLookup` for the E-1 stand, compiled only with `-DINIM_TEST_HOOKS`: E-1 cases 5 and 6 now tell the client's lookups from the server's own publish verification ([note](docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`: 23 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0010` test-only reply path of `DatabaseLookup` for the E-1 stand, compiled only with `-DINIM_TEST_HOOKS`: E-1 cases 5 and 6 now tell the client's lookups from the server's own publish verification ([note](docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached));
+  - `0011` E-6 — LeaseSet size limits: DatabaseStore messages sized to the LeaseSet (upstream backport), `LeaseSet2::VerifySignature` without writing before its buffer, F-12 refuses an Encrypted LeaseSet over 4040 bytes ([results](docs/plans/e6-results.md));
+  - `0012` F-9 — Datagram2/3 over I2CP: I2CP passes them through; with the session option `inim.requireDatagramSender` a Datagram2/3 reaches the core only with a router-proven sender (bound to the delivering ratchet session's static key through the sender's LeaseSet, or a Datagram2 signature over the target's hash); spoofed senders dropped and counted; I2CP payload limit (upstream backport: a 63–65 KB `SendMessage` overflowed the router's buffer). Implemented, CI run of record pending ([design](docs/plans/f9-datagrams.md), [results](docs/plans/f9-results.md), [criteria](docs/plans/f9-test-matrix.md)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`: 25 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -70,8 +72,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-5 CI run of record** — the suite on the F-5 commit; then AC-P1-F05 and AC-P1-F02 become COMPLETE ([design](docs/plans/f5-events.md), [test matrix](docs/plans/f5-test-matrix.md), [results](docs/plans/f5-results.md)).
-2. **F-9** — Datagram2/3 over I2CP; it opens E-3 (datagram vs streaming) and with it ADR-002, which the Phase 1 gate needs.
+1. **F-9 CI run of record** — the suite (25 modes) on the F-9 commit; then AC-P1-F09 becomes COMPLETE ([design](docs/plans/f9-datagrams.md), [test matrix](docs/plans/f9-test-matrix.md), [results](docs/plans/f9-results.md)).
+2. **E-3** — Datagram2/3 vs streaming on top of F-9 (the `dg1` probe already builds both formats); it decides ADR-002, which the Phase 1 gate needs.
 3. E-3…E-10 (Appendix C), F-6, F-7, F-10, Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
 
@@ -81,8 +83,8 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | E-6 router fixes, patch `0011` (proposal ready: branch `l1/e6-limits-proposal`), then F-9, patch `0012` (main reviewer; F-5 in `main` and verified, run 48239812765) | F-7, F-6: after F-9, one at a time |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9; E-9 after F-7; E-8 after the JNI target |
+| **L1 fork** — i2pd patches, serial | F-9, patch `0012`: implemented, CI run of record pending (main reviewer) | F-7, F-6: after F-9's run of record, one at a time |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9's run of record; E-9 after F-7; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:
@@ -108,7 +110,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
-| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, E-2, E-4, F-1, F-2, F-4, F-5, F-8, F-11, F-12, ADR-018 done (11/33 criteria) |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-8, F-11, F-12, ADR-018 done (12/33 criteria); F-9 implemented |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
 | 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
@@ -150,9 +152,9 @@ Evidence rules for experiments and tests:
 ```text
 docs/spec/       Technical specification (v0.11)
 docs/adr/        Architecture Decision Records
-docs/plans/      Experiment matrices, results, design notes (E-1..E-4, F-4..F-8, ADR-018)
+docs/plans/      Experiment matrices, results, design notes (E-1..E-6, F-4..F-9, ADR-018)
 docs/            Status register, verification notes
-i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (23 stand modes)
+i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (25 stand modes)
 tools/           Repository tooling (release keys)
 crates/          Rust core, transport and bindings (from Phase 2)
 android/         Android app (from Phase 7)

@@ -1,6 +1,6 @@
 # PROJECT-STATUS — acceptance-criteria register
 
-**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-07
+**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-10
 
 This register is the source of the completion figures in the [README](../README.md).
 Who can code what in parallel: [Parallel work](#parallel-work--what-can-be-coded-independently-now).
@@ -15,9 +15,9 @@ open-ended and not counted.
 |---|---|
 | Criteria complete | **15 of 150 → 10 %** (`floor(100 × 15 / 150)`) |
 | Effort-weighted estimate | **≈ 8 %** ((2×0.7 + 12×0.58) / 104 = 8.0 %, phase weights below) |
-| In progress / verification pending | 6 (5 IN PROGRESS + B-06) |
+| In progress / verification pending | 7 (5 IN PROGRESS + B-06 + F-09) |
 | Blocked | 0 |
-| Not started / not verified | 129 (125 NOT STARTED + 4 NOT VERIFIED) |
+| Not started / not verified | 128 (124 NOT STARTED + 4 NOT VERIFIED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -55,7 +55,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | Item | Register IDs | Lane | Depends on | Touches |
 |---|---|---|---|---|
 | **F-5** — events on the control channel, `leaseset_verified`, type-5 verification fix | AC-P1-F05 (+ F-2 confirmation event) | L1 fork | F-8 merged | i2pd patch `0009`, stand modes `ev1`/`ev2` — **in commit; CI run 48097667452: `ev1`/`ev2` PASS, `case5` failed on an E-1 measurement fault (srv's own verification lookup counted), fixed by test-only patch `0010` and attribution by reply path (2026-12-09); CI rerun pending** |
-| **F-9** — Datagram2/3 over I2CP | AC-P1-F09 | L1 fork | F-5 in `main` (L1 is serial) | i2pd patch `0012` (`0010` went to the E-1 measurement fix, `0011` to the E-6 router fixes), stand modes — **taken by the main reviewer**, after the F-5 run |
+| **F-9** — Datagram2/3 over I2CP | AC-P1-F09 | L1 fork | F-5 in `main` (L1 is serial) | i2pd patch `0012`, stand mode `dg1` — **implemented: unit test `test-datagram-sender`, mutations M1–M11 killed, local `dg1` PASS; CI run of record pending** ([f9-results.md](plans/f9-results.md)) |
 | **E-5** — runtime revoke: time to effect, cached LeaseSet, active sessions | AC-P1-E05 | L2 stand | F-5 in `main` (`leaseset_verified`, `session_down` give the times) | own stand mode(s) only |
 | **E-2** — key ring with ≥ 20 remote Destinations | AC-P1-E02 | L2 stand | F-8 merged (keys set over the control channel) | own stand mode(s) only — **done: mode `e2`, COMPLETE (CI run 47915914631)** |
 | **E-4** — server reply to a client whose LeaseSet it cannot decrypt | AC-P1-E04 | L2 stand | — | mode `e4` — **done: COMPLETE (CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765), 23/23); no router change needed** |
@@ -69,9 +69,9 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | Item | Register IDs | Waits for |
 |---|---|---|
-| E-3 — datagram vs streaming, then ADR-002 | AC-P1-E03, AC-P1-G01 | F-9 |
-| E-10 — datagram ≥ 8 KB, MTU | AC-P1-E10 | F-9; scope by owner (AC-P1-G03) |
-| F-7 — strip unused surfaces | AC-P1-F07 | L1 free (after F-9) |
+| E-3 — datagram vs streaming, then ADR-002 | AC-P1-E03, AC-P1-G01 | F-9's run of record (patch `0012` implemented; the `dg1` probe builds Datagram2/3) |
+| E-10 — datagram ≥ 8 KB, MTU | AC-P1-E10 | F-9's run of record (largest I2CP payload 62 686 bytes); scope by owner (AC-P1-G03) |
+| F-7 — strip unused surfaces | AC-P1-F07 | L1 free (after F-9's run of record) |
 | E-9 — traffic audit, incl. interop with stock i2pd routers (owner, 2026-12-07) | AC-P1-E09 | F-7 |
 | F-6 — runtime transit policy | AC-P1-F06 | L1 free (after F-7) |
 | F-10 rest — reproducible build, Android JNI target | AC-P1-F10 | parallel to L1 if it adds build files only (no i2pd source change); an i2pd change queues in L1 |
@@ -145,7 +145,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P1-F06 | App. A F-6 | Runtime transit policy | NOT STARTED |  |
 | AC-P1-F07 | App. A F-7 | Strip unused surfaces (proxies, SAM/BOB, address-book subscriptions, web console) | NOT STARTED |  |
 | AC-P1-F08 | App. A F-8 | I2CP and control channel over Unix socket / pipe, no TCP listener | **COMPLETE** | patch 0008; unit tests `test-cbor` (K1–K9), `test-control` (C1–C9), `test-i2cp-unix` (U1–U6), mutations M1–M7 killed; stand `ctl1`, `ctl2` ([f8-results.md](plans/f8-results.md), incl. the pre-push check); criteria [f8-test-matrix.md](plans/f8-test-matrix.md); CI [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196) 19/19 modes PASS, `runs/4d4732682fed3596b6f2a10b594064703e708445/e1/47875968196-1/` |
-| AC-P1-F09 | App. A F-9 | Datagram2/3 over I2CP | NOT STARTED | [TV]: no protocol dispatch in I2CP.cpp |
+| AC-P1-F09 | App. A F-9 | Datagram2/3 over I2CP | IMPLEMENTED — VERIFICATION PENDING | [TV] closed: I2CP passes protocols 19/20 through (no dispatch by design); what it lost was the ratchet session behind each message. Patch 0012: session option `inim.requireDatagramSender` (sender bound to the delivering session's static key through its cached LeaseSet, or Datagram2 signature over the target's hash; drops counted), `FindCachedLeaseSet`, I2CP payload limit (backport of upstream `de22c170`). Unit test `test-datagram-sender` (P1–S3), mutations M1–M11 killed; stand `dg1` local PASS ([f9-results.md](plans/f9-results.md)); criteria [f9-test-matrix.md](plans/f9-test-matrix.md); design [f9-datagrams.md](plans/f9-datagrams.md); CI run of record pending |
 | AC-P1-F10 | App. A F-10 | Reproducible builds, Android JNI target, pinned base, rebased series | IN PROGRESS | CI workflow `build-i2pd-fork`; pinned base + series + CI done; reproducible build and JNI target not started |
 | AC-P1-F11 | App. A F-11 | I2CP lookup of blinded (b33) destinations with the session key ring; re-resolution after expiry | **COMPLETE** | patch 0002; [e1-results.md](plans/e1-results.md); CI `e1` (see e1-results.md, Evidence of record) |
 | AC-P1-F12 | ADR-018 (spec v0.12 proposed) | I2CP ingestion of a client-built Encrypted LS2 with per-client DH auth: outer signature, blinded key of the identity for the published day, expiry within that day, inner layer read with the self entry, inner LS2 of this identity listing the session key; store hash of that day; refused otherwise; not-newer refused; `inim.requireClientAuthLeaseSet` | **COMPLETE** | patch 0007; `test-i2cp-els` L1–L10, I1–I5, mutations M1–M7 killed; stand `els1`, `els2`, `elsdeny`, `elsrevoke` PASS ([adr018-results.md](plans/adr018-results.md)); criteria [adr018-test-matrix.md](plans/adr018-test-matrix.md); CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) 17/17 modes PASS, `runs/6789e52891d6cf27757177ec350d907ee7a89cde/e1/47778299808-1/` |
@@ -388,3 +388,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-09 | 1 | E-6 closed out (L2): stand mode `e6` PASSED in CI run 48338477670 (commit 28e0354, 24/24 modes PASS, V1-V8 ok, evidence runs/28e0354.../e1/48338477670-1/e6-20261209T173008Z/, e6_largest_verified_T=82 ls_len=3991); AC-P1-E06 -> COMPLETE; e6-results.md Verdict PASSED with run of record. L1 proposal 0011 (found in branch l1/e6-limits-proposal, tree 58ccc949) awaits the main reviewer decision. Tallies 15/150 (10 %), in progress 6 (5 IN PROGRESS + B-06), not started/verified 129 (125 NOT STARTED + 4 NOT VERIFIED), Phase 1 12/33 (~58 %), effort formula Phase 1 0.58 (8.0 %). Criteria text unchanged. |
 | 2026-12-09 | 1 | L1 proposal from E-6 (branch `l1/e6-limits-proposal`, on top of `l2/e6-capacity`): patch `0011` — DatabaseStore messages sized to the LeaseSet (backport of upstream `117364a0`, in no release up to 3.0.0.1), `LeaseSet2::VerifySignature` without `buf[-1]` (before the heap allocation on the I2CP path; still in upstream master), F-12 refuses an Encrypted LeaseSet2 over 4040 bytes; unit test `test-leaseset-limits` (workflow, V2). F-9 moves to `0012` (as `0010` moved it before). Evidence in [e6-results.md](plans/e6-results.md) (AddressSanitizer runs, unit tests). No register status moves: AC-P1-F12 stays COMPLETE (the cap is a stricter refusal, covered by the new unit test and by `e6`). The main reviewer may keep `0011` for F-9 instead; then this patch lands after it as `0012` unchanged unless F-9 touches `tests/Makefile`. |
 | 2026-12-09 | 1 | L1 proposal patch 0011 (LeaseSet size limits from E-6) landed in main (branch l1/e6-limits-proposal, commit e26f605): CI run 48384100104 on the branch (build 6 min / e1 111 min), 11 patches (V1/V4), test-leaseset-limits: all checks passed in both builds, 24/24 modes PASS, e6_largest_verified_T=82 ls_len=3991. F-9 moves to 0012. No register status moves (AC-P1-F12 stays COMPLETE). Criteria text unchanged. |
+| 2026-12-10 | 1 | F-9 implemented (L1, main reviewer): fork patch `0012` — I2CP passes protocols 19/20 through, so the [TV] closes as present; session option `inim.requireDatagramSender` binds a Datagram2/3 sender to the delivering ratchet session's static key through its cached LeaseSet (or verifies a Datagram2 signature over the target's hash) and drops the rest, counted; `FindCachedLeaseSet` (no lookup on inbound traffic); backport of upstream `de22c170` (I2CP payload over 62 686 bytes refused; before, a heap overflow). Unit test `test-datagram-sender`, mutations M1–M11 killed, ASan before/after for the payload limit; stand mode `dg1` (criteria [f9-test-matrix.md](plans/f9-test-matrix.md), fixed before the first run), CI suite 25 modes, V2/V5/V7/V8 extended. AC-P1-F09 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (local evidence in [f9-results.md](plans/f9-results.md)); COMPLETE only with the CI run of record. Tallies: complete 15 / 150 unchanged; in progress / pending 6 → 7; not started 125 → 124. ADR-002 gets the F-9 facts (no decision). No criteria text changed. |

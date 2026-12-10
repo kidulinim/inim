@@ -22,6 +22,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | `0006` | F-4 | The allowlist options are read by `LeaseSetDestination`, so I2CP sessions (`I2CPDestination`, the INIM path) get them; before, only `ClientDestination` read them ([ADR-018](../docs/adr/ADR-018-encrypted-leaseset-construction.md), fact 5). | `tests/test-allowlist` check 5; `elsdeny` |
 | `0009` | F-5 | Events on the INIM control channel after `subscribe {dest, events?}`: `ready` (IsReady changes), `leaseset_published` (DeliveryStatus, not a proof), `leaseset_verified` / `leaseset_verify_failed` (the floodfill's copy byte-equal or not), `session_up` / `session_down` (ECIES session map), `drops` (F-4 totals at the log cadence). Fixes upstream's type-5 publish verification, which compared the router's own buffer (ADR-018 fact 6). `DestinationEventListener` runs in the destination's thread; a control connection with 4 096 queued frames is closed. [Design](../docs/plans/f5-events.md). | `tests/test-events` (E1–E6); stand modes `ev1`, `ev2` |
 | `0010` | — (test only) | Compiled only with `-DINIM_TEST_HOOKS`: the floodfill's debug line `NetDb: DatabaseLookup for <key> received flags=F` gains ` reply tunnel <id> via <gateway>`, and a destination logs `Destination: DatabaseLookup for <key> sent to <floodfill> reply tunnel <id> via <gateway>` before it sends a LeaseSet lookup. A reply tunnel belongs to one router, so the stand can tell whose lookup a floodfill saw. E-1 cases 5 and 6 need this: srv's own publish verification looks up the same store hash ([matrix note](../docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached)). Regular builds: upstream line unchanged, nothing new. | `e1-selftest.sh` T140–T153; `case5` and `case6` positive controls |
+| `0012` | F-9 | Datagram2/3 over I2CP ([design](../docs/plans/f9-datagrams.md)). I2CP passes datagrams through, so protocols 19/20 work without a router change; what I2CP loses is the ratchet session a message came through. Session option `inim.requireDatagramSender`: before a Datagram2/3 reaches the client, the router binds the claimed sender to the delivering session's static key through the sender's cached LeaseSet (`bound`), or verifies a Datagram2 signature over this Destination's hash (`signed`); `key_mismatch`, `no_leaseset`, `no_session`, `bad_signature`, `malformed` are dropped and counted (one summary line per 60 s at most). One gzip member with FLG = 0 only. `FindCachedLeaseSet`: no lookup on inbound traffic. Backport of upstream `de22c170`: a `SendMessage` payload over 62 686 bytes is refused (before, over 62 718 bytes overflowed the I2NP buffer). | `tests/test-datagram-sender` (P1–S3, mutations M1–M11); stand mode `dg1` |
 | `0011` | E-6 | LeaseSet size limits found by E-6 ([results](../docs/plans/e6-results.md)): DatabaseStore messages sized to the LeaseSet (backport of upstream `117364a0`, in no release up to 3.0.0.1; before it a LeaseSet over 4037 bytes overflowed the publishing router's heap, over 4073 the answering floodfill's); `LeaseSet2::VerifySignature` verifies over a copy instead of writing `buf[-1]` (before the allocation on the I2CP path; still in upstream master); F-12 refuses an Encrypted LeaseSet2 over 4040 bytes, the largest i2pd floodfills flood (INIM format: T ≤ 83 client entries + leases). | `test-leaseset-limits` (size formula; guard-page ingestion and read; F-12 cap at T = 83/84; DatabaseStore of a 4071-byte LeaseSet within its buffer) |
 | `0008` | F-8 | I2CP and the INIM control channel over local sockets. `i2cp.unixsocket` puts I2CP on a Unix socket (mode `0600`, peer uid must equal the router's); the TCP listener exists only with `i2cp.tcp = true` (default false), and `i2cp.enabled` without either stops the router. `AdoptSocket (fd)` takes a `socketpair` end from an embedding app. The control channel (`inim.control.unixsocket` or `AdoptSocket`) carries length-prefixed strict deterministic CBOR (ADR-003 profile): `hello`, then `keyring.set` / `keyring.remove` (F-1), `allowlist.set` / `allowlist.add` / `allowlist.remove` (F-4) and `status` on a local destination, each run in the destination's thread (ADR-008). [Design](../docs/plans/f8-control-channel.md). | `tests/test-cbor` (K1–K9), `tests/test-control` (C1–C9), `tests/test-i2cp-unix` (U1–U6); stand modes `ctl1`, `ctl2` |
 | `0007` | F-12 | I2CP ingestion of an Encrypted LeaseSet2 built and signed by the client with per-client DH auth (ADR-018). The router reads the inner layer with the session's ECIES-X25519 LeaseSet key, which the client lists as one client-auth entry (self entry). It accepts only if: the outer signature and this identity's blinded key for the published UTC day verify, the expiry stays within that day, the inner layer is a standard LS2 of this identity listing the session key, and per-client auth is present when required. The store hash is that day's; otherwise nothing is published. A not-newer `published` is refused. Option `inim.requireClientAuthLeaseSet` refuses every other LeaseSet type. | `tests/test-i2cp-els` (L1–L10, I1–I5); `els1`, `els2`, `elsdeny`, `elsrevoke` |
@@ -38,7 +39,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-5 | done — patch 0009, verified by CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765): 23/23 modes PASS ([criteria](../docs/plans/f5-test-matrix.md), [results](../docs/plans/f5-results.md)); the `case5` measurement fault of run 48097667452 was fixed by `0010` |
 | F-6, F-7 | not started |
 | F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) |
-| F-9 | not started — Datagram2/3 handlers exist in upstream `DatagramDestination`, but `I2CP.cpp` has no protocol dispatch |
+| F-9 | implemented — patch 0012 (sender check `inim.requireDatagramSender`, I2CP payload limit), unit test and stand mode `dg1`; CI run of record pending ([criteria](../docs/plans/f9-test-matrix.md), [results](../docs/plans/f9-results.md)) |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
 | F-12 | done — patch 0007 (ADR-018, accepted 2026-12-07 by the owner), verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808): 17/17 modes PASS ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |
 
@@ -47,7 +48,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 - `patches/` — the series, applied in order with `git am` on the pinned base.
 - `scripts/apply-patches.sh` — sequential `git am`; prints `OK: N patch(es) applied` and the applied ids.
 - `scripts/ci-evidence.sh` — validates a run and records it in the `ci-evidence` branch.
-- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the stand and runner: E-1 modes, the F-4 modes `f4allow`, `f4deny`, `f4revoke`, the ADR-018 modes `els1`, `els2`, `elsdeny`, `elsrevoke` (srv's Destination as an I2CP session that builds its Encrypted LeaseSet2; `e1-keyhelper build-els` stands in for the core), the F-8 modes `ctl1`, `ctl2` (I2CP and the control channel on Unix sockets only), the E-2 mode `e2` (one client session whose key ring holds 24 peers, set over the control channel; 25 owner sessions on srv), the E-4 mode `e4` (owner sessions on srv and cli; the server replies to a client whose Encrypted LeaseSet it cannot decrypt, until the client's bundled LeaseSet expires), and the E-6 mode `e6` (srv's owner session republishes with T = 4, 16, 32, 64, 82 client entries + leases; each version resolved on cli with a credential only that version lists; `E6_POINTS` for local over-limit research runs).
+- `scripts/e1-*.sh`, `e1-probe.py`, `e1-keyhelper.cpp`, `ci-e1-cases.sh` — the stand and runner: E-1 modes, the F-4 modes `f4allow`, `f4deny`, `f4revoke`, the ADR-018 modes `els1`, `els2`, `elsdeny`, `elsrevoke` (srv's Destination as an I2CP session that builds its Encrypted LeaseSet2; `e1-keyhelper build-els` stands in for the core), the F-8 modes `ctl1`, `ctl2` (I2CP and the control channel on Unix sockets only), the E-2 mode `e2` (one client session whose key ring holds 24 peers, set over the control channel; 25 owner sessions on srv), the E-4 mode `e4` (owner sessions on srv and cli; the server replies to a client whose Encrypted LeaseSet it cannot decrypt, until the client's bundled LeaseSet expires), the E-6 mode `e6` (srv's owner session republishes with T = 4, 16, 32, 64, 82 client entries + leases; each version resolved on cli with a credential only that version lists; `E6_POINTS` for local over-limit research runs), and the F-9 mode `dg1` (owner sessions S with `inim.requireDatagramSender` and S2 without on srv, C and T on cli; Datagram2/3 built by the probe; C's claim of T's identity dropped by S, delivered by S2).
 - `scripts/inimctl.py` — control-channel client (CBOR profile, framing, `hello` / `req`); `--selftest` checks it against RFC 8949 vectors.
 - `UPSTREAM.md` — pinned base and rebase rules.
 
@@ -63,8 +64,10 @@ make -j"$(nproc)"                                        # regular build
 #   make clean && make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS"
 cd tests && make test-keyring-revocation test-keyring-preload test-allowlist \
      test-i2cp-els test-cbor test-control test-i2cp-unix test-events \
+     test-leaseset-limits test-datagram-sender \
   && for t in test-keyring-revocation test-keyring-preload test-allowlist \
-       test-i2cp-els test-cbor test-control test-i2cp-unix test-events; do ./$t || break; done
+       test-i2cp-els test-cbor test-control test-i2cp-unix test-events \
+       test-leaseset-limits test-datagram-sender; do ./$t || break; done
 ```
 
 Requires a C++20 compiler, Boost (program_options), OpenSSL, zlib. After a
@@ -75,17 +78,17 @@ include it are not always rebuilt, and a mixed build can crash at shutdown.
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the stand suite (24 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6). Each run is
+builds the test-hook image and runs the stand suite (25 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6, 1 F-9). Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:
 
 - V1 — `OK: N patch(es) applied` with N = number of files in `patches/`
-- V2 — all eight unit-test markers present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket, events)
+- V2 — all ten unit-test markers present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket, events, LeaseSet limits, datagram sender)
 - V3 — no `No rule to make target`
 - V4 — `Applying:` count equals N
 - V5 — every patched source file compiled
 - V6 — hook symbols (`0003`, `0005`) absent in the regular build, present in the test-hook build
-- V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2`, `e4` and `e6`: the store hash derived from `srv.keys` matches the F-12 accept line)
+- V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2`, `e4`, `e6` and `dg1`: the store hash derived from `srv.keys` matches the F-12 accept line)
 - V8 — each stand mode has its required marker lines and no FAIL line
 
 A workflow that is green while a validator fails is recorded as `invalid`.
@@ -117,6 +120,23 @@ Both socket files are created with mode `0600`; the router accepts only
 connections from its own uid. An embedded router takes `socketpair` ends
 through `I2CPServer::AdoptSocket` and `InimControlServer::AdoptSocket`
 instead. Protocol: [f8-control-channel.md](../docs/plans/f8-control-channel.md).
+
+## F-9: Datagram2/3 sender check
+
+```ini
+# I2CP session option (CreateSession), next to inim.allowlist and inim.requireClientAuthLeaseSet
+inim.requireDatagramSender = true
+```
+
+With it, a Datagram2 (protocol 19) or Datagram3 (20) reaches the client only
+if its claimed sender is proven: the router holds that identity's LeaseSet and
+it lists the static key of the ratchet session the message came through, or
+(Datagram2 only, no binding possible) the signature over this Destination's
+hash verifies. The payload must be one gzip member with FLG = 0. Other
+protocols pass unchanged. Drops send nothing back; totals in at most one
+`I2CP: F-9: datagram sender check dropped …` line per 60 s. The largest
+`SendMessage` payload is 62 686 bytes. Contract for the core:
+[f9-datagrams.md §3](../docs/plans/f9-datagrams.md#3-contract-for-the-core-proposed-710--adr-002-at-the-next-spec-revision).
 
 ## F-12: an Encrypted LeaseSet2 built by the client (ADR-018)
 

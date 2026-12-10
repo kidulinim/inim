@@ -29,10 +29,23 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     of upstream `117364a0`, 2026-11-30, in no release yet: 2.61.0, 3.0.0, 3.0.0.1 have the
     bug); `LeaseSet2::VerifySignature` without `buf[-1]`; F-12 refuses an Encrypted LeaseSet2
     over 4040 bytes; unit test.
+12. `0012` — F-9 Datagram2/3 over I2CP: sender check for I2CP sessions
+    (`inim.requireDatagramSender`), `FindCachedLeaseSet`; backport of upstream
+    `de22c170` (I2CP `SendMessage` payload limit, 2026-11-13, master only, in no
+    release); unit test.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-9 (Datagram2/3 over I2CP, patch `0012`), then F-7, F-6;
-E-2…E-10 per the Phase 1 plan.
+test. Next: F-7, then F-6; E-3…E-10 per the Phase 1 plan.
+
+Already fixed upstream after 2.61.0, met by F-9
+([f9-datagrams.md](../docs/plans/f9-datagrams.md) §1.3):
+
+- 2.61.0's `DatagramDestination` signs and verifies Datagram2 over the sender's
+  own hash; the specification signs the target's hash. Fixed in 3.0.0
+  (`3d14e955`, `f58f9e28`, `88000140`); not on the INIM path, not backported.
+- `I2CPDestination::SendMsgTo` / `SendMsg` copied a `SendMessage` payload of up
+  to 65 535 bytes into a 62 708-byte I2NP buffer. Fixed in master
+  (`de22c170`, in no release); backported in `0012`.
 
 Upstream-relevant findings, not reported upstream yet:
 

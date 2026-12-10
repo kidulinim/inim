@@ -94,12 +94,12 @@ jobs:
           test -x ./i2pd
           ./i2pd --version | grep -F 'i2pd version 2.61.0'
 
-      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits)
+      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits, F-9 datagram sender)
         id: unittests
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -109,6 +109,7 @@ jobs:
           ./test-i2cp-unix | tee -a ../../build.log
           ./test-events | tee -a ../../build.log
           ./test-leaseset-limits | tee -a ../../build.log
+          ./test-datagram-sender | tee -a ../../build.log
 
       - name: Hook symbol absent in regular build (V6a)
         id: hookabsent
@@ -158,7 +159,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -168,6 +169,7 @@ jobs:
           ./test-i2cp-unix | tee -a ../../build.log
           ./test-events | tee -a ../../build.log
           ./test-leaseset-limits | tee -a ../../build.log
+          ./test-datagram-sender | tee -a ../../build.log
 
       - name: Upload build log (compiler, stderr, patch ids, tests)
         if: always()
@@ -205,7 +207,7 @@ jobs:
   e1:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 150  # case6 ~17-21 min, e4 ~17 min; 23 modes 103 min in run 48239812765, 24 with e6 ~110 min
+    timeout-minutes: 165  # case6 ~17-21 min, e4 ~17 min; 23 modes 103 min in run 48239812765, 24 with e6 ~110 min, 25 with dg1 ~120 min
     permissions:
       contents: write
     steps:
@@ -252,7 +254,7 @@ jobs:
           set -o pipefail
           chmod +x i2pd-fork/scripts/e1-selftest.sh
           bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
-      - name: Run E-1, F-4, ADR-018, F-8, F-5, E-2, E-4 and E-6 stand cases (24 modes, ci-e1-cases.sh)
+      - name: Run E-1, F-4, ADR-018, F-8, F-5, E-2, E-4, E-6 and F-9 stand cases (25 modes, ci-e1-cases.sh)
         id: cases
         run: |
           set -o pipefail
