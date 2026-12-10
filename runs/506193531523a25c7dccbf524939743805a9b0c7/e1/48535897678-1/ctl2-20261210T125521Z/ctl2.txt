@@ -1,0 +1,91 @@
+F-8 ctl2: b33=ueoijfydqo7kuohhcawyoidmf3li6k66jigoguvmfswkefsc5g5jgb3w.b32.i2p
+srv_identity=jcbvkw5josejem6sjh36bmgjwxwh54m52rluosmingake6wceq6a
+S1_tcp_srv_7655=refused
+S2_mode_srv_i2cp=0600 socket=True
+S3a_srv_i2cp=connect_err=EACCES
+S3b_srv_i2cp=closed_no_reply restored_mode=0600
+S2_mode_srv_ctl=0600 socket=True
+S3a_srv_ctl=connect_err=EACCES
+S3b_srv_ctl=closed_no_reply restored_mode=0600
+S4_srv_hello=v=1 impl=i2pd-inim f8ops=6/6 ops=8
+nobody_uid=65534
+S1_tcp_cli_7654=refused
+S2_mode_cli_i2cp=0600 socket=True
+S3a_cli_i2cp=connect_err=EACCES
+S3b_cli_i2cp=closed_no_reply restored_mode=0600
+S2_mode_cli_ctl=0600 socket=True
+S3a_cli_ctl=connect_err=EACCES
+S3b_cli_ctl=closed_no_reply restored_mode=0600
+S4_cli_hello=v=1 impl=i2pd-inim f8ops=6/6 ops=8
+nobody_uid=65534
+  [owner] -> CreateLeaseSet2 (2 leases)
+  [owner] session status=1 sessionID=4385 ls_sent=True
+owner_published=1796907477
+owner_f12_line=12:57:57@922/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq, published 1796907477, expires 1796908077
+type5_on_floodfills=2/2 store_hash=aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq
+ctl_allowlist_set=ok {'enabled': True}
+ctl_allowlist_add=ok {'allowed': 1}
+  [owner] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=13375 ls_sent=True
+ctl_keyring_set_a=ok {}
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=12:58:07 result=0
+ping_send_time_local=12:58:07
+owner_received_ping=True owner_rx_time_local=12:58:07
+  [owner] -> CreateLeaseSet2 (4 leases)
+pong_send_time_local=12:58:10
+client_received_pong=True client_rx_time_local=12:58:10
+removal_time_local=12:58:12
+ctl_allowlist_remove=ok {'allowed': 0, 'revoked': 1, 'ecies_sessions': [1, 0]}
+allowlist_remove_ecies_sessions=1->0 revoked=1
+session_a_destroyed_time_local=12:58:14
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] session status=1 sessionID=8885 ls_sent=True
+ctl_keyring_set_b=ok {}
+  [B] <- HostReply result=0 ident_len=391 (resolve-b)
+resolve_b_time_local=12:58:22 result=0
+ping2_send_time_local=12:58:22
+  [B] -> CreateLeaseSet2 (4 leases)
+  [B] -> CreateLeaseSet2 (5 leases)
+owner_received_ping2=False
+ctl_status=ok {'drops': {'elgamal': 0, 'anonymous': 0, 'auth_failed': 0, 'not_allowlisted': 1}, 'ready': True, 'allowlist': {'keys': 0, 'enabled': True}, 'ecies_sessions': 0}
+status_not_allowlisted=1
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-8 criteria (f8-test-matrix.md) ----
+  OK(ctl2): 0: no test hooks configured (no inim.test.* in srv cli i2pd.conf)
+  OK(ctl2): S1: srv TCP 7655 refused
+  OK(ctl2): S1/S3: srv.log: unix listeners, no TCP I2CP line, uid 65534 refused on both sockets
+  OK(ctl2): S2: srv i2cp socket mode 0600
+  OK(ctl2): S3: srv i2cp: other user refused by the file mode (EACCES)
+  OK(ctl2): S3: srv i2cp: other user closed by the router's peer-uid check, no reply
+  OK(ctl2): S2: srv ctl socket mode 0600
+  OK(ctl2): S3: srv ctl: other user refused by the file mode (EACCES)
+  OK(ctl2): S3: srv ctl: other user closed by the router's peer-uid check, no reply
+  OK(ctl2): S4: srv control hello v=1
+  OK(ctl2): S1: cli TCP 7654 refused
+  OK(ctl2): S1/S3: cli.log: unix listeners, no TCP I2CP line, uid 65534 refused on both sockets
+  OK(ctl2): S2: cli i2cp socket mode 0600
+  OK(ctl2): S3: cli i2cp: other user refused by the file mode (EACCES)
+  OK(ctl2): S3: cli i2cp: other user closed by the router's peer-uid check, no reply
+  OK(ctl2): S2: cli ctl socket mode 0600
+  OK(ctl2): S3: cli ctl: other user refused by the file mode (EACCES)
+  OK(ctl2): S3: cli ctl: other user closed by the router's peer-uid check, no reply
+  OK(ctl2): S4: cli control hello v=1
+  f12: accept 1796907477 aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq
+  f12: accept 1796907487 aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq
+  f12: accept 1796907490 aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=aih5ry3ngbqssbrahcjijpc54mv5bsw3qkpead526bns3mxj3tmq
+  OK(ctl2): 0: no allowlist option on the owner session (the allowlist comes from the control channel only)
+  OK(ctl2): 1: allowlist.set true -> enabled, allowlist.add -> allowed=1 (srv.log InimControl line for the owner session)
+  OK(ctl2): 2: ctl2-ping reached the owner and ctl2-pong reached the client
+  OK(ctl2): 3: allowlist.remove -> allowed=0, revoked=1, ecies_sessions=1->0
+  OK(ctl2): 4: ctl2-ping2 from session B not received; status drops.not_allowlisted=1
+  drop_report[ping2..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  per-packet NS failure lines[ping2..]=0 (expect 0)
+  OK(ctl2): 5: F-4 drop line not_allowlisted=1, lines=1, no per-packet failure lines
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
