@@ -32,7 +32,7 @@ record.
   limits) landed as fork patch 0011 (CI run 48384100104).
 - F-9: patch 0012 implemented (sender check `inim.requireDatagramSender`,
   `FindCachedLeaseSet`, I2CP payload limit), unit test `test-datagram-sender`,
-  stand mode `dg1` (25 modes); local PASS, CI run of record pending
+  stand mode `dg1` (25 modes); local PASS, CI run 48447136011 PASS (25/25, `dg1` all criteria)
   ([results](docs/plans/f9-results.md)). Then E-3 (L2, probe helpers `dg_gzip`,
   `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel; F-7 next in L1.
 - test-control C7 (F-8) is racy: it asserts that writing `hello` succeeds

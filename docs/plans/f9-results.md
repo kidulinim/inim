@@ -1,7 +1,7 @@
 # F-9 results — Datagram2 and Datagram3 over I2CP
 
-**Verdict: IMPLEMENTED — VERIFICATION PENDING.** Unit test, mutations and the
-local stand run pass; the CI run of record is still to come.
+**Verdict: PASSED.** Unit test (with ASan), mutations M1–M11 killed, the
+local stand runs and full CI 25/25 (incl. `dg1`) pass on the run of record.
 
 - **Design:** [`f9-datagrams.md`](f9-datagrams.md).
 - **Criteria:** [`f9-test-matrix.md`](f9-test-matrix.md), fixed before the
@@ -18,6 +18,13 @@ local stand run pass; the CI run of record is still to come.
 | Evidence | CI job `e1`; raw logs in the `ci-evidence` branch, `runs/<commit>/e1/<run-id>/dg1-<time>/` |
 
 ## Evidence of record
+`ce31d2e` is the code commit as delivered (patch `0012` applied with `git am`, tree
+`2d073e4c34b893efe419bed7a84d9fe07ae182d2`), merged to `main` unchanged.
+
+| Run | Code | Result |
+|---|---|---|
+| CI [48447136011](https://github.com/kidulinim/inim/actions/runs/48447136011) (run of record) | `ce31d2ec2d2892252c54778ea626bcbf6b770adf` | `success`. **25/25 modes PASSED** — build 6 min, e1 116 min; 12 patches (`patches.sha256`), 10 unit tests including `test-datagram-sender`: all checks passed in both builds; V1–V8 ok. `dg1` PASS with all criteria (0–9, C0, V7): 4 `bound` (C 3, T 1), 2 `key_mismatch` (C claiming T), drop report `key_mismatch=1`, on(S)=1 on(S2)=0, control 9 no F-9 line; raw logs `runs/ce31d2ec…/e1/48447136011-1/dg1-20261210T031444Z/` in the `ci-evidence` branch |
+
 
 Pending: the CI run on the commit in `main`.
 
@@ -106,4 +113,4 @@ Checks on the delivered commit (fresh clone of the branch):
   `InimDatagram.cpp`), V7 and V8 (`dg1` markers) ok. V6 needs the CI steps'
   own marker lines, which a local build log does not have.
 
-Not run locally: the whole 25-mode suite; the CI run of record does it.
+Not run locally: the whole 25-mode suite; the CI run of record did it (25/25 above).

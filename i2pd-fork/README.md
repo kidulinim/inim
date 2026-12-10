@@ -39,7 +39,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-5 | done — patch 0009, verified by CI run [48239812765](https://github.com/kidulinim/inim/actions/runs/48239812765): 23/23 modes PASS ([criteria](../docs/plans/f5-test-matrix.md), [results](../docs/plans/f5-results.md)); the `case5` measurement fault of run 48097667452 was fixed by `0010` |
 | F-6, F-7 | not started |
 | F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) |
-| F-9 | implemented — patch 0012 (sender check `inim.requireDatagramSender`, I2CP payload limit), unit test and stand mode `dg1`; CI run of record pending ([criteria](../docs/plans/f9-test-matrix.md), [results](../docs/plans/f9-results.md)) |
+| F-9 | PASSED — patch 0012 (sender check `inim.requireDatagramSender`, I2CP payload limit), unit test `test-datagram-sender` (ASan clean, M1–M11 killed) and stand mode `dg1`; CI run of record 48447136011, 25/25 modes, V1–V8 ok ([criteria](../docs/plans/f9-test-matrix.md), [results](../docs/plans/f9-results.md)) |
 | F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
 | F-12 | done — patch 0007 (ADR-018, accepted 2026-12-07 by the owner), verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808): 17/17 modes PASS ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |
 
