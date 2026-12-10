@@ -1,0 +1,283 @@
+09:44:27@593/[1;36minfo[0m - Log: Logging level set to debug
+09:44:27@593/[1;32mnone[0m - i2pd v2.61.0 (0.9.70) starting...
+09:44:27@593/[1;34mdebug[0m - FS: Main config file: /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/i2pd.conf
+09:44:27@593/[1;34mdebug[0m - FS: Data directory: /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/data
+09:44:27@593/[1;34mdebug[0m - FS: Certificates directory: /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/data/certificates
+09:44:27@593/[1;36minfo[0m - Transports: Accepting incoming connections at port 20111
+09:44:27@593/[1;36minfo[0m - Daemon: Router configured as floodfill
+09:44:27@593/[1;34mdebug[0m - Tunnel: Max number of transit tunnels set to 50000
+09:44:27@593/[1;36minfo[0m - Daemon: Bandwidth set to 1000000KBps
+09:44:27@593/[1;36minfo[0m - Daemon: Using system limit in 65536 max open files
+09:44:27@593/[1;36minfo[0m - Daemon: Starting NetDB
+09:44:27@593/[1;33mwarn[0m - Family: Can't load family certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/data/certificates/family
+09:44:27@593/[1;36minfo[0m - NetDb: 0 routers loaded (0 floodfils)
+09:44:27@593/[1;33mwarn[0m - Reseed: Can't load reseed certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/data/certificates/reseed
+09:44:27@593/[1;34mdebug[0m - Reseed: Processing file ff1.router.info 391 bytes
+09:44:27@593/[1;33mwarn[0m - Profiling: No profile yet for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:27@593/[1;36minfo[0m - NetDb: RouterInfo added: 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:27@593/[1;36minfo[0m - Daemon: Starting Transports
+09:44:27@593/[1;36minfo[0m - Daemon: SSU2 disabled
+09:44:27@593/[1;36minfo[0m - NTCP2: Proxy is not used
+09:44:27@593/[1;41mcritical[0m - NTCP2: Failed to bind to v4 port 20111bind: Address already in use [system:98 at /usr/include/boost/asio/detail/reactive_socket_service.hpp:161 in function 'bind']
+09:44:27@593/[1;36minfo[0m - Daemon: Transports started
+09:44:27@593/[1;36minfo[0m - Daemon: Starting Tunnels
+09:44:27@593/[1;36minfo[0m - Daemon: Starting Router context
+09:44:27@593/[1;36minfo[0m - Daemon: Starting Client
+09:44:27@593/[1;36minfo[0m - Destination: Parameters for tunnel set to: 3 inbound (3 hops), 3 outbound (3 hops), 40 tags
+09:44:27@593/[1;34mdebug[0m - TestKeyRingPreload: inim.test.keyring not set, nothing to load
+09:44:27@593/[1;33mwarn[0m - Addressbook: Can't open /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/data/addressbook/addresses.csv
+09:44:27@593/[1;31merror[0m - Addressbook: Resetting eTags
+09:44:27@593/[1;36minfo[0m - Addressbook: Loading subscriptions from config
+09:44:27@593/[1;36minfo[0m - Addressbook: 1 subscriptions urls loaded
+09:44:27@593/[1;34mdebug[0m - Clients: Tunnels config file: /home/runner/work/inim/inim/e1-mat/e1-logs/e6-20261210T094209Z/wdir/ff1/tunnels.conf
+09:44:27@593/[1;36minfo[0m - Clients: 0 I2P client tunnels created
+09:44:27@593/[1;36minfo[0m - Clients: 0 I2P server tunnels created
+09:44:29@430/[1;34mdebug[0m - Tunnel: Creating zero hops inbound tunnel
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:34@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:34@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:34@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:34@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:37@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:39@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:40@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:42@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:43@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:44@430/[1;33mwarn[0m - Tunnel: Can't find any router, skip creating tunnel
+09:44:45@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:47@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:48@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:49@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:44:49@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:44:49@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:44:49@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:44:50@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:51@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:53@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:55@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:56@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:58@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:44:59@430/[1;33mwarn[0m - Tunnel: Can't find any router, skip creating tunnel
+09:44:59@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:01@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:03@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:04@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:04@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:04@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:04@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:06@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:07@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:09@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:11@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:12@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:14@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:14@430/[1;33mwarn[0m - Tunnel: Can't find any router, skip creating tunnel
+09:45:15@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:17@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:19@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:19@430/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:45:19@430/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+09:45:19@430/[1;31merror[0m - Tunnels: Can't select next hop for 2KBnQppZPtCIpGAmr0nCcoaz-G0BU5v7twdcvflCLhI=
+09:45:19@430/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+09:45:20@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:22@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:22@878/[1;36minfo[0m - NetDbReq: Exploring new 9 routers ...
+09:45:23@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:25@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:27@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:28@839/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:45:29@430/[1;33mwarn[0m - Tunnel: Can't find any router, skip creating tunnel
+09:45:29@593/[1;36minfo[0m - Daemon: Shutting down
+09:45:29@593/[1;36minfo[0m - Daemon: Stopping Client
+09:45:29@593/[1;36minfo[0m - Clients: Stopping AddressBook
+09:45:29@593/[1;33mwarn[0m - Addressbook: Not saving empty addressbook
+09:45:29@593/[1;36minfo[0m - Clients: Stopping UDP Tunnels
+09:45:29@593/[1;36minfo[0m - Clients: Stopping UDP Tunnels timers
+09:45:29@593/[1;36minfo[0m - Clients: Stopping Destinations
+09:45:29@593/[1;34mdebug[0m - Destination: Stopping destination 2rzvp7nsgaarm5fh2lk4opll4helgmp2vuoqeaqrkzo54vv3s7xq.b32.i2p
+09:45:29@593/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination
+09:45:29@593/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination by ports
+09:45:29@593/[1;34mdebug[0m - Destination: -> Stopping Datagram Destination
+09:45:29@593/[1;34mdebug[0m - Destination: -> Stopping done
+09:45:29@593/[1;36minfo[0m - Clients: Stopping Destinations - Clear
+09:45:29@593/[1;36minfo[0m - Clients: Stopping SharedLocalDestination
+09:45:29@593/[1;36minfo[0m - Daemon: Stopping Router context
+09:45:29@593/[1;36minfo[0m - Daemon: Stopping Tunnels
+09:45:29@593/[1;36minfo[0m - Daemon: Stopping Transports
+09:45:29@593/[1;36minfo[0m - Daemon: Stopping NetDB

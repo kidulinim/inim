@@ -1,0 +1,50 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261210T092646Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 19998)
+[e1-stand]   launched ff2 (pid 20000)
+[e1-stand]   launched srv (pid 20002)
+[e1-stand]   launched cli (pid 20004)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261210T092646Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261210T092646Z/wdir/ff2/data/router.info
+reseed.zip size: 1018
+reseed-ff1.zip size: 519 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 20098)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 20120)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (10s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (15s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (20s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (25s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (30s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (35s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (40s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (45s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (50s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (55s)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=1 (60s)
+[e1-stand] ff pair gate FAILED: a floodfill does not see the other one as usable
+--- ff1: connection events ---
+09:29:14@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:16@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:17@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:19@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:20@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:22@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:24@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:25@68/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+--- ff2: connection events ---
+09:29:17@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:18@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:20@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:21@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:23@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:25@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:29:25@2/[1;36minfo[0m - Transports: No compatible addresses available
+09:29:25@467/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+E1_STAND_FAILED

@@ -1,0 +1,180 @@
+09:01:47@440/[1;36minfo[0m - Log: Logging level set to debug
+09:01:47@440/[1;32mnone[0m - i2pd v2.61.0 (0.9.70) starting...
+09:01:47@440/[1;34mdebug[0m - FS: Main config file: /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/i2pd.conf
+09:01:47@440/[1;34mdebug[0m - FS: Data directory: /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/data
+09:01:47@440/[1;34mdebug[0m - FS: Certificates directory: /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/data/certificates
+09:01:47@440/[1;36minfo[0m - Transports: Accepting incoming connections at port 20112
+09:01:47@440/[1;36minfo[0m - Daemon: Router configured as floodfill
+09:01:47@440/[1;34mdebug[0m - Tunnel: Max number of transit tunnels set to 50000
+09:01:47@440/[1;36minfo[0m - Daemon: Bandwidth set to 1000000KBps
+09:01:47@440/[1;36minfo[0m - Daemon: Using system limit in 65536 max open files
+09:01:47@440/[1;36minfo[0m - Daemon: Starting NetDB
+09:01:47@440/[1;33mwarn[0m - Family: Can't load family certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/data/certificates/family
+09:01:47@440/[1;36minfo[0m - NetDb: 0 routers loaded (0 floodfils)
+09:01:47@440/[1;33mwarn[0m - Reseed: Can't load reseed certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/data/certificates/reseed
+09:01:47@440/[1;34mdebug[0m - Reseed: Processing file ff1.router.info 392 bytes
+09:01:47@440/[1;33mwarn[0m - Profiling: No profile yet for PxdUN2kbue9xAn-zh5YcDi0EYzdPjOwyecdsjvrao-0=
+09:01:47@440/[1;36minfo[0m - NetDb: RouterInfo added: PxdUN2kbue9xAn-zh5YcDi0EYzdPjOwyecdsjvrao-0=
+09:01:47@440/[1;34mdebug[0m - Reseed: Processing file ff2.router.info 394 bytes
+09:01:47@440/[1;33mwarn[0m - Profiling: No profile yet for xpqsjFZelxxVVL9gti5HL8uGmKgiSK9K-nv5~ux2EfM=
+09:01:47@440/[1;36minfo[0m - NetDb: RouterInfo added: xpqsjFZelxxVVL9gti5HL8uGmKgiSK9K-nv5~ux2EfM=
+09:01:47@440/[1;36minfo[0m - Daemon: Starting Transports
+09:01:47@440/[1;36minfo[0m - Daemon: SSU2 disabled
+09:01:47@440/[1;36minfo[0m - NTCP2: Proxy is not used
+09:01:47@440/[1;41mcritical[0m - NTCP2: Failed to bind to v4 port 20112bind: Address already in use [system:98 at /usr/include/boost/asio/detail/reactive_socket_service.hpp:161 in function 'bind']
+09:01:47@440/[1;36minfo[0m - Daemon: Transports started
+09:01:47@440/[1;36minfo[0m - Daemon: Starting Tunnels
+09:01:47@440/[1;36minfo[0m - Daemon: Starting Router context
+09:01:47@440/[1;36minfo[0m - Daemon: Starting Client
+09:01:47@440/[1;36minfo[0m - Destination: Parameters for tunnel set to: 3 inbound (3 hops), 3 outbound (3 hops), 40 tags
+09:01:47@440/[1;34mdebug[0m - TestKeyRingPreload: inim.test.keyring not set, nothing to load
+09:01:47@440/[1;33mwarn[0m - Addressbook: Can't open /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/data/addressbook/addresses.csv
+09:01:47@440/[1;31merror[0m - Addressbook: Resetting eTags
+09:01:47@440/[1;36minfo[0m - Addressbook: Loading subscriptions from config
+09:01:47@440/[1;36minfo[0m - Addressbook: 1 subscriptions urls loaded
+09:01:47@440/[1;34mdebug[0m - Clients: Tunnels config file: /home/runner/work/inim/inim/e1-mat/e1-logs/elsdeny-20261210T090109Z/wdir/ff2/tunnels.conf
+09:01:47@440/[1;36minfo[0m - Clients: 0 I2P client tunnels created
+09:01:47@440/[1;36minfo[0m - Clients: 0 I2P server tunnels created
+09:01:49@993/[1;34mdebug[0m - Tunnel: Creating zero hops inbound tunnel
+09:01:49@993/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+09:01:49@870/[1;34mdebug[0m - NTCP2: Connecting to 127.0.0.1:20111 (PxdU)
+09:01:49@827/[1;34mdebug[0m - NTCP2: Connected to 127.0.0.1:20111 (PxdU)
+09:01:49@827/[1;33mwarn[0m - NTCP2: SessionCreated read error: End of file
+09:01:49@827/[1;34mdebug[0m - NTCP2: Couldn't shutdown socket: Transport endpoint is not connected
+09:01:49@827/[1;34mdebug[0m - NTCP2: Session with 127.0.0.1:20111 (PxdU) terminated
+09:01:57@357/[1;36minfo[0m - Router: Publishing our RouterInfo to PxdU. reply token=3185663565
+09:01:58@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:01:59@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:00@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:01@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:03@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:04@993/[1;34mdebug[0m - Tunnel: Creating one hop inbound tunnel
+09:02:04@993/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+09:02:05@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:06@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:08@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:09@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:11@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:13@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:14@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:16@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:17@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:19@993/[1;34mdebug[0m - Tunnel: Creating one hop inbound tunnel
+09:02:19@993/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+09:02:19@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:21@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:22@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:24@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:25@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:27@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:29@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:29@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:30@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:32@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:33@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 932682732 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 1086687227 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 2021369920 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 2593662915 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 2682701620 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3956228416 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 1266254823 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 1569336508 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3099827835 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3146853174 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3215232364 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3383989608 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Pending build request 3773941220 timeout, deleted
+09:02:34@993/[1;34mdebug[0m - Tunnel: Creating one hop inbound tunnel
+09:02:34@993/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+09:02:35@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:37@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:38@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:40@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:41@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:42@985/[1;36minfo[0m - NetDbReq: Exploring new 9 routers ...
+09:02:43@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:44@993/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+09:02:45@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:46@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:48@461/[1;36minfo[0m - NetDb: Saved 1 new/updated routers
+09:02:48@357/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+09:02:49@440/[1;36minfo[0m - Daemon: Shutting down
+09:02:49@440/[1;36minfo[0m - Daemon: Stopping Client
+09:02:49@440/[1;36minfo[0m - Clients: Stopping AddressBook
+09:02:49@440/[1;33mwarn[0m - Addressbook: Not saving empty addressbook
+09:02:49@440/[1;36minfo[0m - Clients: Stopping UDP Tunnels
+09:02:49@440/[1;36minfo[0m - Clients: Stopping UDP Tunnels timers
+09:02:49@440/[1;36minfo[0m - Clients: Stopping Destinations
+09:02:49@440/[1;34mdebug[0m - Destination: Stopping destination lk6xwhmvsri2cammxsmgngkexpmxpzjv2lo6yhg4jiyidbfhbx3a.b32.i2p
+09:02:49@440/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination
+09:02:49@440/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination by ports
+09:02:49@440/[1;34mdebug[0m - Destination: -> Stopping Datagram Destination
+09:02:49@440/[1;34mdebug[0m - Destination: -> Stopping done
+09:02:49@440/[1;36minfo[0m - Clients: Stopping Destinations - Clear
+09:02:49@440/[1;36minfo[0m - Clients: Stopping SharedLocalDestination
+09:02:49@440/[1;36minfo[0m - Daemon: Stopping Router context
+09:02:49@440/[1;36minfo[0m - Daemon: Stopping Tunnels
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 2515132770 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 2775039440 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 2970267850 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 3276723853 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 3593163601 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 3793780094 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 4059929478 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 372531900 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 799456830 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 1409776394 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 2865667753 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 3279548269 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 3878612037 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Pending build request 4124352734 timeout, deleted
+09:02:49@993/[1;34mdebug[0m - Tunnel: Creating one hop inbound tunnel
+09:02:49@993/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+09:02:49@440/[1;36minfo[0m - Daemon: Stopping Transports
+09:02:49@440/[1;36minfo[0m - Daemon: Stopping NetDB

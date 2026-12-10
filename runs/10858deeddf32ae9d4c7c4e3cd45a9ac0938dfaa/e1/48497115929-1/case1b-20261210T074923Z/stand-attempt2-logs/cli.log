@@ -1,0 +1,164 @@
+07:51:08@403/[1;36minfo[0m - Log: Logging level set to debug
+07:51:08@403/[1;32mnone[0m - i2pd v2.61.0 (0.9.70) starting...
+07:51:08@403/[1;34mdebug[0m - FS: Main config file: /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/i2pd.conf
+07:51:08@403/[1;34mdebug[0m - FS: Data directory: /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/data
+07:51:08@403/[1;34mdebug[0m - FS: Certificates directory: /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/data/certificates
+07:51:08@403/[1;36minfo[0m - Transports: Accepting incoming connections at port 20114
+07:51:08@403/[1;34mdebug[0m - Tunnel: Max number of transit tunnels set to 25000
+07:51:08@403/[1;36minfo[0m - Daemon: Bandwidth set to 1000000KBps
+07:51:08@403/[1;36minfo[0m - Daemon: Using system limit in 65536 max open files
+07:51:08@403/[1;36minfo[0m - Daemon: Starting NetDB
+07:51:08@403/[1;33mwarn[0m - Family: Can't load family certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/data/certificates/family
+07:51:08@403/[1;36minfo[0m - NetDb: 0 routers loaded (0 floodfils)
+07:51:08@403/[1;33mwarn[0m - Reseed: Can't load reseed certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/data/certificates/reseed
+07:51:08@403/[1;41mcritical[0m - Reseed: Can't open file /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/reseed.zip
+07:51:08@403/[1;33mwarn[0m - Reseed: Failed to reseed from /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/reseed.zip
+07:51:08@403/[1;36minfo[0m - Daemon: Starting Transports
+07:51:08@403/[1;36minfo[0m - Daemon: SSU2 disabled
+07:51:08@403/[1;36minfo[0m - NTCP2: Proxy is not used
+07:51:08@403/[1;41mcritical[0m - NTCP2: Failed to bind to v4 port 20114bind: Address already in use [system:98 at /usr/include/boost/asio/detail/reactive_socket_service.hpp:161 in function 'bind']
+07:51:08@403/[1;36minfo[0m - Daemon: Transports started
+07:51:08@403/[1;36minfo[0m - Daemon: Starting Tunnels
+07:51:08@403/[1;36minfo[0m - Daemon: Starting Router context
+07:51:08@403/[1;36minfo[0m - Daemon: Starting Client
+07:51:08@403/[1;36minfo[0m - Destination: Parameters for tunnel set to: 3 inbound (3 hops), 3 outbound (3 hops), 40 tags
+07:51:08@709/[1;36minfo[0m - Destination: Key ring entry set for sa5ZAhdJ5o~xUMn1wRooWa~4eEI9-PISj~CuvNsb534=
+07:51:08@709/[1;36minfo[0m - TestKeyRingPreload: /home/runner/work/inim/inim/e1-mat/keyring.json: 1 entry(ies) registered, 0 rejected
+07:51:08@403/[1;33mwarn[0m - Addressbook: Can't open /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/data/addressbook/addresses.csv
+07:51:08@403/[1;31merror[0m - Addressbook: Resetting eTags
+07:51:08@403/[1;36minfo[0m - Addressbook: Loading subscriptions from config
+07:51:08@403/[1;36minfo[0m - Addressbook: 1 subscriptions urls loaded
+07:51:08@403/[1;34mdebug[0m - Clients: Tunnels config file: /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T074923Z/wdir/cli/tunnels.conf
+07:51:08@403/[1;36minfo[0m - Clients: 0 I2P client tunnels created
+07:51:08@403/[1;36minfo[0m - Clients: 0 I2P server tunnels created
+07:51:08@403/[1;36minfo[0m - Clients: Starting I2CP at 127.0.0.1:7654
+07:51:08@403/[1;41mcritical[0m - Clients: Exception in I2CP: bind: Address already in use [system:98 at /usr/include/boost/asio/detail/reactive_socket_service.hpp:161 in function 'bind']
+07:51:10@82/[1;34mdebug[0m - Tunnel: Creating zero hops inbound tunnel
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:15@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:15@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:15@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:15@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:18@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:20@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:20@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:20@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:20@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:20@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:21@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:23@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:25@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:25@82/[1;33mwarn[0m - Tunnel: Can't find any router, skip creating tunnel
+07:51:26@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:28@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:29@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:30@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:30@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:30@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:30@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:31@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:33@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:34@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create outbound tunnel, no peers available
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:35@82/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+07:51:35@82/[1;36minfo[0m - Tunnels: Can't select first hop for a tunnel. Trying already connected
+07:51:35@82/[1;31merror[0m - Tunnels: Can't select next hop for eykddoIYVlvnCLDB8th0lY5~ibtcXKPE5RjmABEJSrU=
+07:51:35@82/[1;31merror[0m - Tunnels: Can't create inbound tunnel, no peers available
+07:51:36@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:37@880/[1;36minfo[0m - Router: Can't find floodfill to publish our RouterInfo
+07:51:38@403/[1;36minfo[0m - Daemon: Shutting down
+07:51:38@403/[1;36minfo[0m - Daemon: Stopping Client
+07:51:38@403/[1;36minfo[0m - Clients: Stopping AddressBook
+07:51:38@403/[1;33mwarn[0m - Addressbook: Not saving empty addressbook
+07:51:38@403/[1;36minfo[0m - Clients: Stopping UDP Tunnels
+07:51:38@403/[1;36minfo[0m - Clients: Stopping UDP Tunnels timers
+07:51:38@403/[1;36minfo[0m - Clients: Stopping Destinations
+07:51:38@403/[1;34mdebug[0m - Destination: Stopping destination qyrju4dlldi4qwenkfghoaes5bycruoqjhghmt2iiagi4ou4b3la.b32.i2p
+07:51:38@403/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination
+07:51:38@403/[1;34mdebug[0m - Destination: -> Stopping Streaming Destination by ports
+07:51:38@403/[1;34mdebug[0m - Destination: -> Stopping Datagram Destination
+07:51:38@403/[1;34mdebug[0m - Destination: -> Stopping done
+07:51:38@403/[1;36minfo[0m - Clients: Stopping Destinations - Clear
+07:51:38@403/[1;36minfo[0m - Clients: Stopping SharedLocalDestination
+07:51:38@403/[1;36minfo[0m - Daemon: Stopping Router context
+07:51:38@403/[1;36minfo[0m - Daemon: Stopping Tunnels
+07:51:38@403/[1;36minfo[0m - Daemon: Stopping Transports
+07:51:38@403/[1;36minfo[0m - Daemon: Stopping NetDB
