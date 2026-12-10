@@ -1,0 +1,66 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T163620Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 4311)
+[e1-stand]   launched ff2 (pid 4313)
+[e1-stand]   launched srv (pid 4315)
+[e1-stand]   launched cli (pid 4317)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T163620Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case1b-20261210T163620Z/wdir/ff2/data/router.info
+reseed.zip size: 1019
+reseed-ff1.zip size: 519 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 4412)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 4435)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 4472)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 4494)
+[e1-stand] mesh wait: session lines=21 (10/90s)
+[e1-stand] mesh wait: session lines=21 (20/90s)
+[e1-stand] mesh wait: session lines=21 (30/90s)
+[e1-stand] mesh wait: session lines=21 (40/90s)
+[e1-stand] mesh wait: session lines=21 (50/90s)
+[e1-stand] mesh wait: session lines=21 (60/90s)
+[e1-stand] mesh wait: session lines=21 (70/90s)
+[e1-stand] mesh wait: session lines=21 (80/90s)
+[e1-stand] mesh wait: session lines=21 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+16:38:36@140/[1;34mdebug[0m - NTCP2: I2NP
+16:38:36@140/[1;34mdebug[0m - NTCP2: Block type 254 of size 16
+16:38:36@140/[1;34mdebug[0m - NTCP2: Padding
+--- ff2 ---
+16:38:36@946/[1;34mdebug[0m - NTCP2: Sent length 471
+16:38:36@946/[1;34mdebug[0m - NTCP2: Next frame sent 164
+16:38:36@946/[1;34mdebug[0m - NTCP2: Next frame sent 473
+--- srv ---
+16:38:36@109/[1;34mdebug[0m - NTCP2: I2NP
+16:38:36@109/[1;34mdebug[0m - NTCP2: Block type 254 of size 2
+16:38:36@109/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+16:38:34@179/[1;34mdebug[0m - NTCP2: I2NP
+16:38:34@179/[1;34mdebug[0m - NTCP2: Block type 254 of size 33
+16:38:34@179/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=c6xgltd3qrxuwfeyvxmlgt2csrzw3w3ngcqq4lr2utjj2vfgjp7q ident_b64_4=F65l ident_b64_full=F65lzHuEb0sUmK3Ys09ClHNt220woQ4uOqTSnVSmS~8= 
+  ff2: identity full length: 391 ident_b32=ozrx7sog3tqv62ytwgsmjbsc67wiqe4v22k34xuvfqknjwzda2ia ident_b64_4=dmN/ ident_b64_full=dmN~ycbc4V9rE7GkxIZC9-yIE5XWlb5elSwU1NsjBpA= 
+  srv: identity full length: 391 ident_b32=aizkx5nm42gci632kvy3xr5hwddum42rn2bqswp3ydgn62quf4qa ident_b64_4=AjKr ident_b64_full=AjKr9azmjCR7elVxu8ensMdGc1FugwlZ-8DM32oULyA= 
+  cli: identity full length: 391 ident_b32=aki22prv3nyr2nufmqkvuihanlhon7cst3h6xln545thfflki54q ident_b64_4=ApGt ident_b64_full=ApGtPjXbcR02hWQVWiDgas7m~FKez-utvedmcpVqR3k= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=66 sessions=21
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 16:37:56: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=66 sessions=21 type-5=2/2
+E1_STAND_READY

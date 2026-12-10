@@ -1,0 +1,69 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261210T165644Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 7957)
+[e1-stand]   launched ff2 (pid 7959)
+[e1-stand]   launched srv (pid 7961)
+[e1-stand]   launched cli (pid 7963)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261210T165644Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261210T165644Z/wdir/ff2/data/router.info
+reseed.zip size: 1022
+reseed-ff1.zip size: 522 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 8056)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 8079)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] srv LeaseSet key seed planted as destinations/d2mpstwkdq36ewofifctyycyonw2ju4ofsfcdn3hh7ngtbcr4oca.4.dat
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 8118)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 8141)
+[e1-stand] mesh wait: session lines=18 (10/90s)
+[e1-stand] mesh wait: session lines=18 (20/90s)
+[e1-stand] mesh wait: session lines=18 (30/90s)
+[e1-stand] mesh wait: session lines=18 (40/90s)
+[e1-stand] mesh wait: session lines=18 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+16:59:03@636/[1;34mdebug[0m - NTCP2: Next frame sent 1093
+16:59:03@636/[1;34mdebug[0m - NTCP2: Sent length 1083
+16:59:03@636/[1;34mdebug[0m - NTCP2: Next frame sent 1085
+--- ff2 ---
+16:59:03@304/[1;34mdebug[0m - NTCP2: Padding
+16:59:03@304/[1;34mdebug[0m - NTCP2: Sent length 1117
+16:59:03@304/[1;34mdebug[0m - NTCP2: Next frame sent 1119
+--- srv ---
+16:59:03@996/[1;34mdebug[0m - NTCP2: I2NP
+16:59:03@996/[1;34mdebug[0m - NTCP2: Block type 254 of size 32
+16:59:03@996/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+16:59:03@854/[1;34mdebug[0m - NTCP2: Padding
+16:59:03@854/[1;34mdebug[0m - NTCP2: Sent length 1091
+16:59:03@854/[1;34mdebug[0m - NTCP2: Next frame sent 1093
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=2yo7klyifpssb2tp3t74cp52yfqlvhsuso2euu4suia3ten4unbq ident_b64_4=1h31 ident_b64_full=1h31Lwgr5SDqb9z~wT-6wWC6nlSTtEpTkqIBuZG8o0M= 
+  ff2: identity full length: 391 ident_b32=chaewgqbzmw2ok4iv3iz37nbyiklrbiikeeuis4ffsy2cqdxy5pa ident_b64_4=EcBL ident_b64_full=EcBLGgHLLacriK7Rnf2hwhS4hQhRCURLhSyxoUB3x14= 
+  srv: identity full length: 391 ident_b32=7t5ihllnvaamkp3ox7rmndhigpwv4uldppblmevi2gp5727ztyna ident_b64_4=/PqD ident_b64_full=~PqDrW2oAMU~br~ixozoM-1eUWN7wrYSqNGf3-v5nho= 
+  cli: identity full length: 391 ident_b32=v5fxakc4j6lsm6fcdsthlofttmvxykacqlq5diruwdu4nhe6cjna ident_b64_4=r0tw ident_b64_full=r0twKFxPlyZ4ohymdbizmyt8KAKC4dGiNLDpxpyeElo= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=68 sessions=18
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 floodfills: 2/2 (5s)
+[e1-stand] 'Can't find floodfill' after 16:58:20: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=68 sessions=18 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/case5nc-20261210T165644Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2

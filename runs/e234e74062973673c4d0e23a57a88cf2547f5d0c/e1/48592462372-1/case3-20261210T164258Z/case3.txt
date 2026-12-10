@@ -1,0 +1,45 @@
+E-1 case: host=127.0.0.1 port=7654 b33=3ctf7a7u3lx3sxc4vojgn25swpwun3ixdtf2lwkpxdnjvvos35qknpul.b32.i2p budget=60s expect=fail
+probe_identity=dy4hh2e2z5jg5glzxgdf3umjihixo2hbefoz3sncjjf5jcfuoxda
+srv_identity=ndpiajhgrq72ft75vbzuhppwyex522253ha622er466izuack44q
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=5577
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1796921129)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1796921136)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1796921143)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1796921150)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1796921157)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1796921164)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1796921171)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1796921178)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1796921185)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1796921192)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- fail-closed reason extraction (round 10 item 5.1) ----
+16:45:28@299/[1;33mwarn[0m - Destination: F-1: no key ring entry for UwWnrvqshJGQWUoqPRiA6VXQ-810xJN~i7K~xSqgZfw=, decrypting without a key (spec v0.10: fail closed)
+16:45:28@299/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+16:45:28@299/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+16:45:34@299/[1;33mwarn[0m - Destination: F-1: no key ring entry for UwWnrvqshJGQWUoqPRiA6VXQ-810xJN~i7K~xSqgZfw=, decrypting without a key (spec v0.10: fail closed)
+16:45:34@299/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+16:45:34@299/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+16:45:40@299/[1;33mwarn[0m - Destination: F-1: no key ring entry for UwWnrvqshJGQWUoqPRiA6VXQ-810xJN~i7K~xSqgZfw=, decrypting without a key (spec v0.10: fail closed)
+16:45:40@299/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+16:45:40@299/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+16:45:46@299/[1;33mwarn[0m - Destination: F-1: no key ring entry for UwWnrvqshJGQWUoqPRiA6VXQ-810xJN~i7K~xSqgZfw=, decrypting without a key (spec v0.10: fail closed)
+16:45:46@299/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+16:45:46@299/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+  OK(NC): fail-closed reason lines present
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
