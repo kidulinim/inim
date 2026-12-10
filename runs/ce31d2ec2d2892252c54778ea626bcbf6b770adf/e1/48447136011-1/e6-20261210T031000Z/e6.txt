@@ -1,0 +1,48 @@
+E-6 e6: points T=[4, 16, 32, 64, 82] (T = entries incl. self + 2 leases), LS = 711 + 40*T bytes
+srv_identity=4nuwy2kw2wqpbm3nd3cl7vsqbwufaxy63vsqpmyk3ktwsuilfsgq
+  [S] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (1 leases)
+  [S] status=1 ls_sent=True  [A] status=1 ls_sent=True
+  [S] leases offered in the last RequestVariableLeaseSet: 3
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1796872364)
+  [S] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+  [S] -> CreateLeaseSet2 (4 leases)
+ctl_keyring_remove_T04=ok {'removed': False, 'ecies_sessions': [0, 0]}
+ctl_keyring_set_T04=ok {}
+e6_T04 time_local=03:13:00 ls_len=871 expected=871 leases=2 accepted=True published=1796872364 ff_stores=2/2 publish_s=16 keyring_ok=True resolve_result=0 identity_match=True resolve_ms=22
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1796872380)
+  [S] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (4 leases)
+  [S] -> CreateLeaseSet2 (4 leases)
+ctl_keyring_remove_T16=ok {'removed': True, 'ecies_sessions': [0, 0]}
+ctl_keyring_set_T16=ok {}
+e6_T16 time_local=03:13:34 ls_len=1351 expected=1351 leases=2 accepted=True published=1796872380 ff_stores=2/2 publish_s=34 keyring_ok=True resolve_result=0 identity_match=True resolve_ms=2
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1796872415)
+  [S] -> CreateLeaseSet2 (4 leases)
+  [S] -> CreateLeaseSet2 (4 leases)
+ctl_keyring_remove_T32=ok {'removed': True, 'ecies_sessions': [0, 0]}
+ctl_keyring_set_T32=ok {}
+e6_T32 time_local=03:13:59 ls_len=1991 expected=1991 leases=2 accepted=True published=1796872415 ff_stores=2/2 publish_s=26 keyring_ok=True resolve_result=0 identity_match=True resolve_ms=2
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1796872440)
+ctl_keyring_remove_T64=ok {'removed': True, 'ecies_sessions': [0, 0]}
+ctl_keyring_set_T64=ok {}
+e6_T64 time_local=03:14:20 ls_len=3271 expected=3271 leases=2 accepted=True published=1796872440 ff_stores=2/2 publish_s=20 keyring_ok=True resolve_result=0 identity_match=True resolve_ms=2
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1796872460)
+ctl_keyring_remove_T82=ok {'removed': True, 'ecies_sessions': [0, 0]}
+ctl_keyring_set_T82=ok {}
+e6_T82 time_local=03:14:40 ls_len=3991 expected=3991 leases=2 accepted=True published=1796872460 ff_stores=2/2 publish_s=20 keyring_ok=True resolve_result=0 identity_match=True resolve_ms=2
+e6_largest_verified_T=82 ls_len=3991
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- E-6 criteria (e6-test-matrix.md) ----
+  OK(e6): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  OK(e6): C0: every F-12 accept line is S's store hash (peers=1 covered=1 unknown=0 refused=0 noinner=0 missing=-, 12 accepted versions)
+srv_store_hash=ryay57nesa5ob7hjfkqtsjdqfhysbizpgg26hc3aortkq7pfc2ya
+  OK(e6): 1: LeaseSet size = 711 + 40*T bytes with 2 leases at every point (T = 4 16 32 64 82)
+  OK(e6): 2: every version accepted by F-12 and stored on 2/2 floodfills
+  OK(e6): 3: every version resolved with its own credential only (key ring over the control channel)
+  OK(e6): 4: no 'too long' / 'Too many clients' line in any router log
+  OK(e6): 5: largest point verified end to end: T = 82, LS 3991 bytes
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
