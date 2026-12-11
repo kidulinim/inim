@@ -12,7 +12,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-9 PASSED** — Datagram2/3 sender check, 25/25 modes in CI ([results](docs/plans/f9-results.md)) |
+| Last milestone | **F-9 + hardening PASSED** — `0012` sender check + `0013` static-key hardening, 25/25 modes in CI run 48592462372 ([results](docs/plans/f9-results.md)) |
 | Next | **E-3 and ADR-002** (L2/F future); then F-7 and F-6 (L1 fork, after F-9); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |

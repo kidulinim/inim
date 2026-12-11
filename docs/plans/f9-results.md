@@ -10,9 +10,9 @@ local stand runs and full CI 25/25 (incl. `dg1`) pass on the run of record.
 | Field | Value |
 |---|---|
 | i2pd base | 2.61.0, commit `635b013a612ff47278ef02acf8580a28e10e26c5` (pinned) |
-| Fork patches | `i2pd-fork/patches/0001–0012`; F-9 = `0012` |
+| Fork patches | `i2pd-fork/patches/0001–0013`; F-9 = `0012`, hardening `0013` |
 | Toolchain | g++ 13.3.0 (Ubuntu 24.04), Boost 1.83, OpenSSL 3.0.13 |
-| Unit tests | `tests/test-datagram-sender` (P1–S3), both builds; the nine earlier fork tests unchanged and passing |
+| Unit tests | `tests/test-datagram-sender` (P1–S3) and `tests/test-ratchet-static-key`, both builds; the nine earlier fork tests unchanged and passing (11 total) |
 | Stand | E-1 loopback network (netid 77), F-8 setup: I2CP and control channel on Unix sockets. Owner sessions S (`inim.requireDatagramSender`) and S2 on `srv`, C and T on `cli` |
 | Runner | `e1-run.sh dg1`; CI suite 25 modes (`dg1` added); rule self-test `e1-selftest.sh` 156 checks (unchanged) |
 | Evidence | CI job `e1`; raw logs in the `ci-evidence` branch, `runs/<commit>/e1/<run-id>/dg1-<time>/` |
@@ -23,7 +23,8 @@ local stand runs and full CI 25/25 (incl. `dg1`) pass on the run of record.
 
 | Run | Code | Result |
 |---|---|---|
-| CI [48447136011](https://github.com/kidulinim/inim/actions/runs/48447136011) (run of record) | `ce31d2ec2d2892252c54778ea626bcbf6b770adf` | `success`. **25/25 modes PASSED** — build 6 min, e1 116 min; 12 patches (`patches.sha256`), 10 unit tests including `test-datagram-sender`: all checks passed in both builds; V1–V8 ok. `dg1` PASS with all criteria (0–9, C0, V7): 4 `bound` (C 3, T 1), 2 `key_mismatch` (C claiming T), drop report `key_mismatch=1`, on(S)=1 on(S2)=0, control 9 no F-9 line; raw logs `runs/ce31d2ec…/e1/48447136011-1/dg1-20261210T031444Z/` in the `ci-evidence` branch |
+| CI [48592462372](https://github.com/kidulinim/inim/actions/runs/48592462372) (run of record) | `e234e74062973673c4d0e23a57a88cf2547f5d0c` | `success`. **25/25 modes PASS, V1–V8 ok, 13 patches, 11 unit tests all checks passed in both builds. Covers `0012` (F-9) + `0013` (hardening, static key read only for X25519) + the e1 harness fix (stand stopped on every exit, port + leak guards). All 25 stands READY on the first start, no `HARNESS LEAK`, no `E1_STAND_PORTS_BUSY`; `elsrevoke` criterion 1 PASSED** (raw logs `evidence branch, `runs/e234e74062973673c4d0e23a57a88cf2547f5d0c/e1/48592462372-1/` |
+| CI [48447136011](https://github.com/kidulinim/inim/actions/runs/48447136011) (F-9 only, superseded) | `ce31d2ec2d2892252c54778ea626bcbf6b770adf` | `success`. **25/25 modes PASSED** — build 6 min, e1 116 min; 12 patches (`patches.sha256`), 10 unit tests including `test-datagram-sender`: all checks passed in both builds; V1–V8 ok. `dg1` PASS with all criteria (0–9, C0, V7): 4 `bound` (C 3, T 1), 2 `key_mismatch` (C claiming T), drop report `key_mismatch=1`, on(S)=1 on(S2)=0, control 9 no F-9 line; raw logs `runs/ce31d2ec…/e1/48447136011-1/dg1-20261210T031444Z/` in the `ci-evidence` branch |
 
 
 Pending: the CI run on the commit in `main`.
