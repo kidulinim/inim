@@ -1,0 +1,44 @@
+E-1 case4/5: host=127.0.0.1 port=7654 b33=hciwol7tv4o34qprdjyl5e53g7a6jouns56mtrfolg6crydctymecpm7.b32.i2p budget=90s with_trigger=True with_send=True
+srv_identity=utrm7t6tt6zstvq3kt2cz2ssv66tled6hycfafc4s7spousb63qq
+  <- SetDate type=33
+  <- SessionStatus status=1 sessionID=18096
+  -> CreateLeaseSet2 (type 41, 1 leases) in reply to RequestVariableLeaseSet
+resolve1_send_time_local=12:56:22
+  -> HostLookup resolve1 (reqId=1796993789)
+  <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=12:56:23
+  -> SendMessage streaming SYN (recvStreamID=0x652d14ef, 479 bytes)
+  <- MessageStatus status=1 (SYN)
+  <- MessageStatus status=4 (SYN)
+  <- MessagePayload protocol=6 len=217
+syn_send_time_local=12:56:23
+session_established_time_local=12:56:23
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=4
+send1_time_local=12:56:23 statuses=[1, 4]
+  -> HostLookup resolve2-before-removal (reqId=1796993820)
+  <- HostReply result=0 ident_len=391 (resolve2-before-removal)
+resolve2_time_local=12:56:53
+removal_time_local=12:56:53 hook_result=removed
+  -> SendMessage raw_len=28
+  <- MessageStatus status=1
+  <- MessageStatus status=21
+send2_time_local=12:56:54 statuses=[1, 21]
+  -> HostLookup resolve-after-removal (reqId=1796993851)
+  <- HostReply result=1 ident_len=0 (resolve-after-removal)
+resolve_final_time_local=12:57:24 result=1
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 4/5 log criteria (round 15 section 2, round 16 trap 3) ----
+  store_hash=izu67ws667uajyojwm5oe7nicxhmu3qnc6rztvhy3tsceivv5ova send1=12:56:23 send2=12:56:54 resolve1=12:56:23 resolve2=12:56:53 removal=12:56:53
+  rx_in_window[send1..+15s]=1 (expect >=1)
+  rx_in_window[removal..+30s]=0 (expect 0)
+ok
+  OK(case4): hook line result=removed, ecies_sessions regressed (live session revoked)
+  OK(case4): ratchet session established before removal (srv answered the streaming SYN)
+  OK(case4): srv used the seeded LeaseSet key (file byte-identical, no 'Creating new temporary keys')
+  OK(case4): LeaseSet cache evicted
+  OK(case4): post-removal resolve fail-closed (no key ring entry)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

@@ -1,0 +1,24 @@
+F-4 f4deny: b33=2ga6wnxsft6t4lgnrr4xf6katlunrkrworpnnlpcuzrxv6w4lqpfyvin.b32.i2p
+srv_identity=ufs6tjq4kfpb436crjp7clnoz7svvekfcu7bplvj2jvftgmjvkpq
+probe_static_key_b64=45dt2cRn1iZf8OPCmZzF823fktRnPXonbt7YjalUdBY=
+  [A] <- SessionStatus status=1 sessionID=37049
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=13:36:20 result=0
+  [A] -> CreateLeaseSet2 (4 leases)
+syn_send_time_local=13:36:20 established=False reply_time_local=
+send1_time_local=13:36:50 statuses=[1, 4]
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- F-4 srv-side criteria (f4-test-matrix.md) ----
+  syn=13:36:20 send1=13:36:50 removal= send3=
+  OK(f4deny): srv allowlist enabled with 1 key
+  rx_in_window[send1..+15s]=0
+  drop_report[syn..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(f4deny): F-4 dropped the probe's New Session(s): not_allowlisted=1
+  OK(f4deny): no srv receipt of send1 (drop shown by the counter line)
+  OK(f4deny): drop counter lines=1 (rate-limited)
+  per-packet NS failure lines[syn..]=0 (expect 0)
+  OK(f4deny): no per-packet failure lines for the dropped sessions
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

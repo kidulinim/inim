@@ -1,0 +1,41 @@
+ADR-018 elsrevoke: b33=qh3xnwpvn5p3pzrllk5ic4dpcvjakoocfghlsb56ztncgdzf46gsc53c.b32.i2p
+srv_identity=keffi6oj52jmbiufgsbrsgiwd2rkhz6ctuvzuhpwr6gvtk6fvrqa
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=60418 ls_sent=True
+owner_published=1796997138
+owner_f12_line=13:52:18@559/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa, published 1796997138, expires 1796997738
+type5_on_floodfills=2/2 store_hash=k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=23431 ls_sent=True
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=13:52:24 result=0
+ping_send_time_local=13:52:25
+owner_received_ping=True owner_rx_time_local=13:52:25
+  [owner] -> CreateLeaseSet2 (unsolicited republish, published=1796997147)
+republish_time_local=13:52:27
+republish_published=1796997147
+republish_f12_line=13:52:27@559/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa, published 1796997147, expires 1796997747
+  [A] -> CreateLeaseSet2 (2 leases)
+republish_confirmed=True confirm_time_local=13:52:47
+session_a_destroyed_time_local=13:52:47
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] session status=1 sessionID=21767 ls_sent=True
+  [B] <- HostReply result=1 ident_len=0 (resolve-b)
+resolve_b_time_local=13:52:53 result=1
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1796997138 k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa
+  f12: accept 1796997147 k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=k5nahbnf4hn3ubrrwqnmrfw7gs3wmdyv6lld2qptlgctuhwxgnxa
+  OK(elsrevoke): C1: 2 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(elsrevoke): C2: I2CP session allowlist enabled with 1 key
+  OK(elsrevoke): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(elsrevoke): 1: session A resolved and the ping reached the owner
+  OK(elsrevoke): 2: unsolicited republish accepted once (published 1796997147 > 1796997138)
+  OK(elsrevoke): 3: publish confirmation after the republish
+  OK(elsrevoke): 4: fresh session B fail-closed after the republish (result=1, client excluded)
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
