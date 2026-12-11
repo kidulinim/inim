@@ -12,7 +12,8 @@ record.
   0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`),
   0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check),
   0013 (hardening: LeaseSet static key only for X25519 key types),
-  0014 (F-7: stripped surfaces)
+  0014 (F-7: stripped surfaces), 0015 (F-8 amendment: start errors
+  stop the router)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
   twelve unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
@@ -39,7 +40,8 @@ record.
   `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel.
 - F-9 + `0013` + e1 harness fix: CI run of record 48592462372 (25/25).
 - F-7: patch 0014 in commit, local PASS; CI run of record pending
-  ([results](docs/plans/f7-results.md)). Then F-6 in L1, E-9 in L2.
+  ([results](docs/plans/f7-results.md)); the same run verifies 0015 (F-8
+  amendment, owner decision 2026-12-11). Then F-6 in L1, E-9 in L2.
 - test-control C7 (F-8) race fixed in 0014 (seen once more locally on
   2026-12-11): the `hello` after a wrong-uid connect is sent best effort, the
   check is that the connection closes without data (25/25 under full CPU load).
@@ -51,7 +53,10 @@ record.
   them, never set one to true.
 - `ThrowFatal` does nothing on Linux: an error reported only with it does not
   stop the router. For a refusal that must stop it, return false from
-  `Daemon_Singleton::start` before NetDB (as F-7 does).
+  `Daemon_Singleton::start` before NetDB (as F-7 and 0015 do). Since 0015 an
+  I2CP or control-channel start error stops the router: a stand router whose
+  socket path is taken or in a missing directory exits 1 — look for
+  `INIM fork F-8:` in its log.
 - After changing `filelist.mk` delete `libi2pdclient.a` (or `make clean`):
   `ar -r` never removes a member, so a dropped source stays in the archive.
 - Floodfill lookups of a store hash are not all the client's: srv verifies

@@ -40,6 +40,7 @@ the same symbol and surface checks; CMake `WITH_UPNP=ON` stops at configure.
 |---|---|
 | regular | 65 checks passed; listeners: NTCP2 port, `i2cp.sock`, `ctl.sock`, nothing else |
 | `-DINIM_TEST_HOOKS` | 62 checks passed (3 runs) |
+| both images with `0015` (rows D1–D8 of the F-8 amendment added to the same script) | 99 (regular) / 96 (test-hook) checks passed |
 | `0001–0013` regular image (control, stock defaults) | fails A2, A3, A6, A7, A8 and every B row: TCP 4444, 4447, 7070, 7656 and UDP 7655 listening, `addressbook/` created, two local destinations at shutdown, no option refused |
 
 The first test-hook run lost the F-7 log line in 3 of 8 refusals (stderr

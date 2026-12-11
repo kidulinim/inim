@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""INIM fork F-7 runtime check (docs/plans/f7-test-matrix.md, rows A, B, C).
+"""INIM fork F-7 runtime check (docs/plans/f7-test-matrix.md, rows A, B, C)
+and the F-8 start refusals of patch 0015 (docs/plans/f8-test-matrix.md, rows D).
 
 Starts the router binary offline -- netid 77, loopback only, no reseed, no
 peers -- and checks which surfaces it opens:
@@ -11,7 +12,11 @@ peers -- and checks which surfaces it opens:
   B  every option that asks for a stripped surface stops the router with a
      non-zero exit before NetDB starts, and names the option;
   C  tunnels.conf: refused / ignored in regular builds; in test-hook builds
-     only server tunnels are created.
+     only server tunnels are created;
+  D  (F-8, patch 0015) I2CP or the control channel that cannot start stops
+     the router: before NetDB for the listen policy and the socket paths,
+     right after the client context for the rest; nothing of another process
+     is deleted; stale sockets are still replaced.
 
 usage: f7-surface-check.py --i2pd PATH --build regular|hooks [--keep]
 Prints OK/FAIL lines and finally
@@ -68,13 +73,15 @@ def free_port():
 class Router:
     """One offline router in its own short temp dir (Unix socket paths < 108)."""
 
-    def __init__(self, i2pd, tag, extra_conf="", extra_args=(), keep=False):
+    def __init__(self, i2pd, tag, extra_conf="", extra_args=(), keep=False, i2cp=None, ctl=None, prepare=None):
+        """i2cp / ctl: socket path, "" to leave the option out, None for the default;
+        prepare(self): called after the paths are set, before the router starts"""
         self.dir = tempfile.mkdtemp(prefix=f"f7{tag}.", dir="/tmp")
         self.tag = tag
         self.keep = keep
         self.port = free_port()
-        self.i2cp = os.path.join(self.dir, "i2cp.sock")
-        self.ctl = os.path.join(self.dir, "ctl.sock")
+        self.i2cp = os.path.join(self.dir, "i2cp.sock") if i2cp is None else i2cp
+        self.ctl = os.path.join(self.dir, "ctl.sock") if ctl is None else ctl
         self.log = os.path.join(self.dir, "i2pd.log")
         self.datadir = os.path.join(self.dir, "data")
         os.makedirs(self.datadir)
@@ -96,9 +103,11 @@ reseed.threshold = 0
 ntcp2.enabled = true
 ssu2.enabled = false
 i2cp.enabled = true
-i2cp.unixsocket = {self.i2cp}
-inim.control.unixsocket = {self.ctl}
+{f"i2cp.unixsocket = {self.i2cp}" if self.i2cp else ""}
+{f"inim.control.unixsocket = {self.ctl}" if self.ctl else ""}
 {extra_conf}""")
+        if prepare:
+            prepare(self)
         self.out = open(os.path.join(self.dir, "stdout"), "w")
         self.proc = subprocess.Popen([i2pd, f"--conf={conf}", f"--datadir={self.datadir}", *extra_args],
                                      stdout=self.out, stderr=subprocess.STDOUT)
@@ -341,6 +350,92 @@ def check_tunnels(i2pd, build, keep):
             os.unlink(conf.name)
 
 
+def stale_socket(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(path)
+    s.close()  # the file stays, nobody listens
+
+
+def check_start_refusals(i2pd, keep):
+    """D rows: F-8 start errors stop the router (patch 0015)."""
+    holders = []
+
+    def regular_file(attr):
+        def prep(r):
+            with open(getattr(r, attr), "w") as f:
+                f.write("keep me")
+        return prep
+
+    def live_socket(attr):
+        def prep(r):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.bind(getattr(r, attr))
+            s.listen(64)  # never accepts: a full backlog would block connect()
+            holders.append(s)
+        return prep
+
+    def refused(cid, label, before_netdb, check_after=None, **kw):
+        r = Router(i2pd, "d", keep=keep, **kw)
+        try:
+            rc = r.wait_exit(40)
+            ok(rc is not None and rc != 0, cid, f"{label}: router stops with a non-zero exit (rc={rc})")
+            out, log = r.text("stdout"), r.text()
+            ok("INIM fork F-8" in out, cid, f"{label}: stderr has the F-8 line")
+            ok("INIM fork F-8" in log, cid, f"{label}: log has the F-8 line")
+            started = "Daemon: Starting NetDB" in log
+            if before_netdb:
+                ok(not started, cid, f"{label}: stopped before NetDB")
+            else:
+                ok(started and "Daemon: Shutting down" in log, cid, f"{label}: stopped after the client context, with a clean shutdown")
+            if check_after:
+                check_after(r)
+        finally:
+            r.stop()
+            r.cleanup()
+
+    def file_kept(attr):
+        def chk(r):
+            try:
+                with open(getattr(r, attr)) as f:
+                    kept = f.read() == "keep me"
+            except OSError:
+                kept = False
+            ok(kept, "D", f"the regular file at the {attr} path is untouched")
+        return chk
+
+    def holder_alive(r):
+        s = holders[-1]
+        path = s.getsockname()
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(5)
+        try:
+            c.connect(path)
+            alive = True
+        except OSError:
+            alive = False
+        c.close()
+        ok(alive and os.path.exists(path), "D", "the other process's socket still exists and answers")
+        s.close()
+
+    refused("D1", "i2cp.enabled without i2cp.unixsocket or i2cp.tcp", True, i2cp="")
+    refused("D2", "i2cp.unixsocket is a regular file", True, prepare=regular_file("i2cp"), check_after=file_kept("i2cp"))
+    refused("D3", "another process listens on i2cp.unixsocket", True, prepare=live_socket("i2cp"), check_after=holder_alive)
+    refused("D4", "inim.control.unixsocket is a regular file", True, prepare=regular_file("ctl"), check_after=file_kept("ctl"))
+    refused("D5", "another process listens on inim.control.unixsocket", True, prepare=live_socket("ctl"), check_after=holder_alive)
+    missing = "/tmp/f8-missing-dir-%d" % os.getpid()
+    refused("D6", "i2cp.unixsocket in a missing directory", False, i2cp=f"{missing}/i2cp.sock")
+    refused("D7", "inim.control.unixsocket in a missing directory", False, ctl=f"{missing}/ctl.sock")
+
+    # D8: stale sockets at both paths are replaced; the router starts and both answer
+    r = Router(i2pd, "d", keep=keep, prepare=lambda rr: (stale_socket(rr.i2cp), stale_socket(rr.ctl)))
+    try:
+        ok(r.wait_ready(), "D8", "stale sockets at both paths: router starts")
+        ok(r.proc.poll() is None and i2cp_getdate(r.i2cp), "D8", "I2CP answers on the replaced socket")
+    finally:
+        r.stop()
+        r.cleanup()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--i2pd", required=True)
@@ -352,6 +447,7 @@ def main():
     for opt in STRIPPED_BOOL:
         check_refused(a.i2pd, "B", opt, extra_conf=f"{opt} = true\n", keep=a.keep, names=(opt,))
     check_tunnels(a.i2pd, a.build, a.keep)
+    check_start_refusals(a.i2pd, a.keep)
     if failures:
         print(f"f7-surface-check ({a.build}): {failures} of {checks} checks FAILED")
         sys.exit(1)

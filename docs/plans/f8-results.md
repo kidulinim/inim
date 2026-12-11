@@ -140,3 +140,30 @@ After this run two lines changed, both re-checked locally (`test-i2cp-unix`,
 - **Results:** `e1-selftest.sh` **ALL PASS (124)**; 7/7 unit tests `all checks passed` (keyring-revocation, keyring-preload, allowlist, i2cp-els, cbor, control, i2cp-unix); `e1-run.sh case1` RC=0; `ctl1` and `ctl2` — all PASS except S3a (the `nobody` file-layer check: `ctl1` 2 lines, `ctl2` 4 lines — i2cp and ctl sockets of the cli and srv routers).
 - **Reason:** in proot the kernel sees a single real uid for all stand processes, so Unix socket file permissions are not enforced at connect time — the check reaches the router's peer-uid layer (`closed_no_reply`) instead of `EACCES`. Confirmed by a micro-test independent of the stand: socket `0600` owned by uid 0, `runuser -u nobody connect()` -> `CONNECT_OK`.
 - **Conclusion:** S3a is checked in CI only. On the GitHub runner it passes with `connect_err=EACCES` on every S3a line (verified in the run of record).
+
+## Amendment — patch `0015`: start errors stop the router (local, 2026-12-11)
+
+Criteria: [`f8-test-matrix.md`](f8-test-matrix.md), section "Amendment".
+Evidence of record: the F-7 CI run (patches `0014` + `0015`), pending.
+
+| Check | Regular | `-DINIM_TEST_HOOKS` |
+|---|---|---|
+| `test-i2cp-unix` (U1–U8) | all checks passed | all checks passed |
+| 12 unit tests | 12/12 | 12/12 |
+| `f7-surface-check.py`, rows D1–D8 included | 99 checks passed | 96 checks passed |
+| e1 stand, 6 modes (`case1`, `ctl1`, `els1`, `ev1`, `f4allow`, `dg1`) | — | all PASS, each on the first stand start; no router log has an `INIM fork F-8` line |
+
+Before the fix, on the `0001–0014` regular image: I2CP enabled without a path,
+and a regular file at `i2cp.unixsocket`, each left the router running for 10 s
+and more without I2CP (critical log line only). With `0015`: exit status 1
+before NetDB (D1–D5), or right after the client context with a clean shutdown
+(D6, D7); the regular file and the other process's socket untouched.
+
+Mutations M8–M11 all killed: M8 → D1–D5 "stopped before NetDB" red; M9 → D6,
+D7 red (the router keeps running); M10 → U7 red, and D2/D4 red (the router
+would delete the regular file); M11 → U8 red, D4/D5 red.
+
+The first mutation run hung in the checker, not the router: the "other
+process" socket was held with a backlog of 1 and never accepted, and a blocking
+`connect` to a full Unix socket waits forever. The checker now listens with a
+backlog of 64 and connects with a 5 s timeout.

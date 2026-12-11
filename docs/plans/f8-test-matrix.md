@@ -132,3 +132,43 @@ comes from the control channel only).
 - **Android `socketpair` wiring in JNI** (F-10). It is covered here by U2 and
   the `AdoptSocket` unit tests.
 - **Windows named pipes.**
+
+## Amendment — patch `0015`: start errors stop the router (2026-12-11)
+
+Owner decision 2026-12-11 (ADR-008). Criteria fixed before the first CI run
+that contains `0015`; that run is the F-7 run of record (patches `0014` and
+`0015` together). AC-P1-F08 stays COMPLETE; the amendment is verified when
+that run has `test-i2cp-unix: all checks passed` and
+`f7-surface-check (regular|hooks): all checks passed` in `build.log` in both
+images, and 25/25 e1 modes PASS.
+
+### Unit — `tests/test-i2cp-unix` (both builds)
+
+| # | Required |
+|---|---|
+| U7 | `UnixSocketPathError`: an absent path and a stale socket → ""; a regular file → "not a socket"; a live socket → "another process listens"; empty or too long → refused; the check deletes nothing (the regular file keeps its content, the stale socket stays) |
+| U8 | `LocalServersStartError`: nothing configured, valid paths, `i2cp.tcp` without a path, a stale socket → ""; I2CP enabled without a path or TCP → names I2CP and `i2cp.unixsocket`; a bad I2CP path → names I2CP only; a bad control path → names the control channel only; both bad → both named; I2CP off → its path is not checked |
+
+### Runtime — rows D of `i2pd-fork/scripts/f7-surface-check.py` (both images)
+
+The real binary, offline, as in the F-7 surface check.
+
+| # | Required |
+|---|---|
+| D1 | `i2cp.enabled` without `i2cp.unixsocket` and `i2cp.tcp` → exit ≠ 0, the F-8 line on stderr and in the log, stopped before NetDB |
+| D2 | `i2cp.unixsocket` is a regular file → as D1; the file is untouched |
+| D3 | Another process listens on `i2cp.unixsocket` → as D1; its socket still exists and answers |
+| D4 | `inim.control.unixsocket` is a regular file → as D2 |
+| D5 | Another process listens on `inim.control.unixsocket` → as D3 |
+| D6 | `i2cp.unixsocket` in a missing directory → exit ≠ 0 after the client context, with `Daemon: Shutting down` (clean shutdown), F-8 line on stderr and in the log |
+| D7 | `inim.control.unixsocket` in a missing directory → as D6 |
+| D8 | Stale sockets at both paths → the router starts; I2CP answers on the replaced socket |
+
+### Mutations (local, before the first run)
+
+| Mutant | Change | Expected red |
+|---|---|---|
+| M8 | Pre-NetDB check disabled | D1–D5 (stopped only after NetDB) |
+| M9 | Stop after the client context disabled | D6, D7 (router keeps running) |
+| M10 | The path check accepts a regular file | U7; D2, D4 (the router would delete the file) |
+| M11 | The control path not checked before NetDB | U8; D4, D5 |

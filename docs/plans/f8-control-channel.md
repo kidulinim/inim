@@ -29,11 +29,25 @@ Rules:
 
 - **No TCP by default.** If `i2cp.enabled = true`, the I2CP server needs
   `i2cp.unixsocket` or `i2cp.tcp = true`, otherwise the router refuses to
-  start. When `i2cp.unixsocket` is set, the TCP listener is not opened at all.
+  start (exit status 1, before NetDB; patch `0015`, see "Start errors" below).
+  When `i2cp.unixsocket` is set, the TCP listener is not opened at all.
 - **Socket files.** Each file is created with mode `0600` (umask 0177 at bind,
   then `chmod`). An existing path is removed only if it is a socket that
   nobody answers on. A path that is not a socket, or a socket that answers,
-  stops the router with an error.
+  stops the router with an error, before NetDB; nothing at that path is
+  touched (patch `0015`).
+- **Start errors (amendment, patch `0015`, owner decision 2026-12-11).** Every
+  start error of I2CP or the control channel stops the router with exit status
+  1 and one line on stderr and in the log (`INIM fork F-8: …`). The listen
+  policy and both socket paths are checked in `Daemon_Singleton::start` before
+  NetDB (`LocalServersStartError`, which uses the same `UnixSocketPathError`
+  as `ListenUnixSocket`); an error found only when the servers start (a missing
+  directory, an I2CP TCP port in use, a race) is recorded by `ClientContext`
+  (`GetLocalServersError`) and the router stops right after the client
+  context, with a clean shutdown. Patch `0008` reported these errors only with
+  `ThrowFatal`, which does nothing on Linux: the router kept running without
+  that server ([f7-surfaces.md §4](f7-surfaces.md)). Criteria: U7, U8, D1–D8
+  in [`f8-test-matrix.md`](f8-test-matrix.md).
 - **Peer check.** On accept, the peer's uid (`SO_PEERCRED`) must equal the
   router's effective uid; otherwise the connection is closed and logged with
   the uid only. File mode and peer uid are two separate layers. An adopted

@@ -43,6 +43,10 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     ([f7-surfaces.md](../docs/plans/f7-surfaces.md)). On a rebase, upstream changes to
     the removed files need no merge; changes to `ClientContext.cpp` around the removed
     proxy/SAM/BOB/tunnel code are dropped, not merged.
+15. `0015` — F-8 amendment (owner decision 2026-12-11): a start error of I2CP or the
+    control channel stops the router (before NetDB for the listen policy and socket
+    paths, after the client context otherwise); `UnixSocketPathError`,
+    `LocalServersStartError`; unit tests U7, U8.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: F-6; E-3…E-10 per the Phase 1 plan.

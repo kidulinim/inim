@@ -45,7 +45,9 @@ Inside the i2pd tree after `make`. Last line is the V6 marker.
 The real binary, offline: netid 77, `host = 127.0.0.1`, no reseed URLs,
 `reseed.threshold = 0`, SSU2 off, I2CP and the control channel on Unix
 sockets, `loglevel = debug`, each start in a fresh temp dir. Sockets come from
-`/proc/<pid>/fd` and `/proc/<pid>/net/*` (no `ss` needed).
+`/proc/<pid>/fd` and `/proc/<pid>/net/*` (no `ss` needed). The same script
+also runs rows D1–D8 of the F-8 amendment (patch `0015`,
+[`f8-test-matrix.md`](f8-test-matrix.md)).
 
 | # | Check |
 |---|---|
