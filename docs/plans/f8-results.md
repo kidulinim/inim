@@ -144,7 +144,7 @@ After this run two lines changed, both re-checked locally (`test-i2cp-unix`,
 ## Amendment — patch `0015`: start errors stop the router (local, 2026-12-11)
 
 Criteria: [`f8-test-matrix.md`](f8-test-matrix.md), section "Amendment".
-Evidence of record: the F-7 CI run (patches `0014` + `0015`), pending.
+Evidence of record: the F-7 CI run of record [48783172815](https://github.com/kidulinim/inim/actions/runs/48783172815) (patches `0014` + `0015`): success, 25/25 modes, V1–V8 ok; test-i2cp-unix U7–U8 and f7-surface-check D1–D8 passed in both images (raw logs `runs/6a41ab3b296cbea584f3157e5f1556a8b0d6193a/e1/48783172815-1/`)
 
 | Check | Regular | `-DINIM_TEST_HOOKS` |
 |---|---|---|

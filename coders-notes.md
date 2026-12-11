@@ -39,7 +39,7 @@ record.
   ([results](docs/plans/f9-results.md)). Then E-3 (L2, probe helpers `dg_gzip`,
   `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel.
 - F-9 + `0013` + e1 harness fix: CI run of record 48592462372 (25/25).
-- F-7: patch 0014 in commit, local PASS; CI run of record pending
+- F-7 + F-8 amendment (0015): passed, CI run of record 48783172815, 25/25 modes
   ([results](docs/plans/f7-results.md)); the same run verifies 0015 (F-8
   amendment, owner decision 2026-12-11). Then F-6 in L1, E-9 in L2.
 - test-control C7 (F-8) race fixed in 0014 (seen once more locally on

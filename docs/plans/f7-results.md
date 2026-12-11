@@ -6,9 +6,7 @@ Design: [`f7-surfaces.md`](f7-surfaces.md). Criteria:
 
 ## Evidence of record
 
-Pending: the CI run on the commit in `main` (build job: V2 and V6 with the F-7
-markers; e1 job: 25 modes). AC-P1-F07 stays IMPLEMENTED — VERIFICATION
-PENDING until then.
+CI [48783172815](https://github.com/kidulinim/inim/actions/runs/48783172815) (run of record) on commit `6a41ab3b296cbea584f3157e5f1556a8b0d6193a`, branch `l1/f7-surfaces`, merged to `main` unchanged: `success`, `build` 7 min / `e1` 116 min. **25/25 modes PASS, V1–V8 ok, 15 patches, 12 unit tests both images** — `test-stripped-surfaces: all checks passed (115 checks)` x2, `test-i2cp-unix: all checks passed` (U1–U8) x2, `OK: F-7 surfaces absent in regular build` and `OK: F-7 surfaces absent in INIM_TEST_HOOKS build (server tunnels present)`, `f7-surface-check (regular): all checks passed (99 checks)`, `f7-surface-check (hooks): all checks passed (96 checks)` (D1–D8 included). Raw logs `ci-evidence` branch, `runs/6a41ab3b296cbea584f3157e5f1556a8b0d6193a/e1/48783172815-1/`
 
 ## Local verification (2026-12-11)
 

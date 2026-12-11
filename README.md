@@ -12,8 +12,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-9 + hardening PASSED** — `0012` sender check + `0013` static-key hardening, 25/25 modes in CI run 48592462372 ([results](docs/plans/f9-results.md)) |
-| Next | **F-7 CI run of record** (L1, patches `0014` F-7 + `0015` F-8 amendment, local PASS); **E-3 and ADR-002** (L2); then F-6 (L1) and E-9 (L2, after F-7); see Parallel work |
+| Last milestone | **F-7 + F-8 amendment PASSED** — surfaces stripped (`0014`) and start errors stop the router (`0015`), 25/25 modes in CI run 48783172815 ([results](docs/plans/f7-results.md)) |
+| Next | **F-6** (L1, next in the fork lane) and **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **16 of 150 (10 %)** |
@@ -84,7 +84,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-7, patch `0014` (+ F-8 amendment `0015`): in commit, local PASS, CI run of record pending (F-9 + `0013`: PASSED, run 48592462372) | F-6: next in L1 after F-7 |
+| **L1 fork** — i2pd patches, serial | F-7, patch `0014` (+ F-8 amendment `0015`): **PASSED**, 25/25 in CI run 48783172815 | F-6: next in L1 |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9's run of record; E-9 after F-7's run of record; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
