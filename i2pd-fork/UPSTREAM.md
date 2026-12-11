@@ -36,9 +36,16 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
 13. `0013` — hardening: a remote LeaseSet's static key is read only for X25519-based key
     types (`GetRatchetStaticKey`) in `Datagram.cpp`, `Streaming.cpp` and
     `Destination.cpp`; unit test.
+14. `0014` — F-7: proxies, SAM, BOB, web console, I2PControl, UPnP not built; no
+    shared local destination; address book off; `tunnels.conf` server tunnels only in
+    `-DINIM_TEST_HOOKS` images; options for stripped surfaces refused before NetDB; link
+    order and `Log::Run` drain fixed; unit test, build check, surface check
+    ([f7-surfaces.md](../docs/plans/f7-surfaces.md)). On a rebase, upstream changes to
+    the removed files need no merge; changes to `ClientContext.cpp` around the removed
+    proxy/SAM/BOB/tunnel code are dropped, not merged.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-7, then F-6; E-3…E-10 per the Phase 1 plan.
+test. Next: F-6; E-3…E-10 per the Phase 1 plan.
 
 Already fixed upstream after 2.61.0, met by F-9
 ([f9-datagrams.md](../docs/plans/f9-datagrams.md) §1.3):
@@ -68,6 +75,19 @@ Upstream-relevant findings, not reported upstream yet:
   LeaseSet2 from an I2CP client reads and writes one byte before it (AddressSanitizer;
   a crash with memory tagging or a guard page). Still in upstream master. Fixed in `0011`
   ([e6-results.md](../docs/plans/e6-results.md)).
+- `Log::Run` leaves its loop when `Stop ()` clears `m_IsRunning` and does not drain
+  the queue, so a line appended just before `Stop ()` can be lost (also when the
+  thread has not run `Reopen ()` yet). Seen with F-7's refusal line (3 of 8 lost in
+  one run; 20 of 20 lost in the unit test's L1 without the fix). Fixed in `0014`
+  (drain after the loop); a one-line upstream candidate.
+- `ThrowFatal` does nothing on Linux (no throw function set; only the Win32 and Haiku
+  daemons set one), so a "fatal" start error of I2CP, SAM, BOB, tunnels or the web
+  console logs and the router keeps running without that service
+  ([f7-surfaces.md §4](../docs/plans/f7-surfaces.md)). F-7 (`0014`) and the F-8
+  start errors (`0015`) stop the router from `Daemon_Singleton::start` instead.
+- The `i2pd` link order (`libi2pd.a` before `libi2pdclient.a`) resolves only because
+  the web console pulls Destination and Streaming in first. Not a bug upstream (the
+  console is always built there); `0014` links the client library first.
 
 ## Rules (F-10)
 

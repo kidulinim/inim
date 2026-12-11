@@ -4,16 +4,17 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-10)
+## State (2026-12-11)
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
   0007 (F-12, ADR-018), 0008 (F-8, I2CP and control channel on Unix sockets),
   0009 (F-5, events), 0010 (E-1 test-only: reply path of `DatabaseLookup`),
   0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check),
-  0013 (hardening: LeaseSet static key only for X25519 key types)
+  0013 (hardening: LeaseSet static key only for X25519 key types),
+  0014 (F-7: stripped surfaces)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  eleven unit tests pass.
+  twelve unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -35,14 +36,24 @@ record.
   `FindCachedLeaseSet`, I2CP payload limit), unit test `test-datagram-sender`,
   stand mode `dg1` (25 modes); local PASS, CI run 48447136011 PASS (25/25, `dg1` all criteria)
   ([results](docs/plans/f9-results.md)). Then E-3 (L2, probe helpers `dg_gzip`,
-  `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel; F-7 next in L1.
-- test-control C7 (F-8) is racy: it asserts that writing `hello` succeeds
-  after connecting with a wrong uid, but the server may close first and the
-  write then fails with EPIPE. Seen only under AddressSanitizer or CPU load
-  (1 in 15 runs, with or without the L1 patch); CI builds pass. Do not fix
-  now: fix when the next patch touches tests/test-control.cpp, or at once if
-  it fails in CI. Fix is simple: in C7 send without the assert and check only
-  that the connection closes without data.
+  `dg2`, `dg3`, `dg_send` in `e1-probe.py`), E-5, E-7 in parallel.
+- F-9 + `0013` + e1 harness fix: CI run of record 48592462372 (25/25).
+- F-7: patch 0014 in commit, local PASS; CI run of record pending
+  ([results](docs/plans/f7-results.md)). Then F-6 in L1, E-9 in L2.
+- test-control C7 (F-8) race fixed in 0014 (seen once more locally on
+  2026-12-11): the `hello` after a wrong-uid connect is sent best effort, the
+  check is that the connection closes without data (25/25 under full CPU load).
+- F-7 (0014): there is no shared local destination and no tunnels.conf in the
+  regular image. Never add code that needs `GetSharedLocalDestination ()` (it
+  returns null) or a client tunnel; stand-only needs go behind
+  `INIM_TEST_HOOKS`, server tunnels only. An option for a stripped surface
+  stops the router (exit 1) — keep `e1-stand.sh`'s `… = false` lines or drop
+  them, never set one to true.
+- `ThrowFatal` does nothing on Linux: an error reported only with it does not
+  stop the router. For a refusal that must stop it, return false from
+  `Daemon_Singleton::start` before NetDB (as F-7 does).
+- After changing `filelist.mk` delete `libi2pdclient.a` (or `make clean`):
+  `ar -r` never removes a member, so a dropped source stays in the archive.
 - Floodfill lookups of a store hash are not all the client's: srv verifies
   its own publication with a lookup of the same hash. In stand checks, use
   `dblookup_requesters` (exact, by reply path, hooks build) when a lookup

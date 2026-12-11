@@ -71,12 +71,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + F-7 surface check regular/hooks): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -101,9 +101,9 @@ else
   # V5 (round 7 item 3): at least one compiler line per source file changed by
   # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files;
   # F-8: InimCbor|InimControl|InimLocalSocket|ClientContext; F-5: TunnelPool;
-  # F-9: InimDatagram; 0013: Datagram, Streaming).
+  # F-9: InimDatagram; 0013: Datagram, Streaming; F-7: InimSurfaces, Daemon, Log).
   v5=ok
-  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming; do
+  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming InimSurfaces Daemon Log; do
     # the patch hunks modify "$src.cpp" under some directory; we require the
     # build log to contain at least one compile/mention line for that file.
     if ! grep -q "$src\.cpp" "$LOG_FILE"; then
@@ -141,8 +141,16 @@ else
     v6=FAIL
     echo "V6 allowlist test-hook markers missing (patch 0005) -- FAIL" >&2
   fi
+  # F-7 (patch 0014): f7-build-check.sh in both images -- stripped sources
+  # not in libi2pdclient.a / obj/daemon, no symbols, UPnP refused; server
+  # tunnels present only in the test-hook image.
+  if ! grep -q 'OK: F-7 surfaces absent in regular build' "$LOG_FILE" || \
+     ! grep -q 'OK: F-7 surfaces absent in INIM_TEST_HOOKS build (server tunnels present)' "$LOG_FILE"; then
+    v6=FAIL
+    echo "V6 F-7 build-check markers missing (patch 0014) -- FAIL" >&2
+  fi
   if [ "$v6" = ok ]; then
-    echo "V6 INIM_TEST_HOOKS build markers all present -- ok"
+    echo "V6 INIM_TEST_HOOKS and F-7 build markers all present -- ok"
   fi
   # V7 (round 10 item 4): e1 evidence isolation -- for every copied case*.txt,
   # srv_identity must match 'Local address' in the SAME run dir's srv.log.
