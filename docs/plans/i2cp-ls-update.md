@@ -44,18 +44,48 @@ stand-in owners already keep `published` strictly increasing for that case
 ## Criteria — stand mode `lsq1` (fixed before the first run)
 
 A session H on cli (I2CP over the Unix socket; inbound length 1, 3 inbound
-tunnels, 1 outbound). The probe holds its answer to the first request.
+tunnels, 1 zero-hop outbound — *amended, see below; was: outbound length 1*).
+The probe holds its answer to the first request.
 
 | # | Check |
 |---|---|
 | 0 | The first RequestVariableLeaseSet for H arrives within 90 s |
 | 1 | While the probe holds the answer (at most 8 s; the router ends the session after 10 s), cli.log shows `I2CP: LeaseSet is being created, update queued` |
 | 2 | After the answer a second request arrives within 10 s, with at least 2 leases and at least as many as the first; cli.log has `I2CP: Queued LeaseSet update, requesting a new LeaseSet` |
-| 3 | The session stays up: in the 20 s after the second answer no `LeaseSet creation timeout expired` in cli.log, no SessionStatus other than created/updated, at most one further request (no request loop) |
+| 3 | The session stays up: in the 20 s after the second answer no `LeaseSet creation timeout expired` in cli.log, no SessionStatus other than created/updated, and no request loop: the further requests are no more than the inbound tunnels cli created since the probe's first answer *(amended, see below; was: at most one further request)* |
 
 Plus V7 (srv identity via `Local address`) and the secret scan, as in every
 mode. The F-6 run of record carries both patches: AC-P1-F06 needs `lsq1`
 PASS as one of the stand modes, and `e6` PASS with its criteria unchanged.
+
+### Amendment after the first CI run (48956980581, commit acc331e) — owner decision required
+
+That run was red on `lsq1` row 3 only; the fix itself worked there (rows 0–2:
+first request 1 lease, update queued, second request 0.0 s after the answer
+with 2 leases), and `e6` hit the race again and passed through `0017` (first
+request 1 lease, then 3). The criterion was wrong, not the router:
+
+- **Row 3** allowed at most one further request in 20 s. cli's pool built two
+  more inbound tunnels 15 s later (`Inbound tunnel 2219506948 / 2945323661 has
+  been created`, 11:33:00); each correctly caused one request (3, then 4
+  leases). New row 3: *the further requests in the 20 s are no more than the
+  inbound tunnels cli created since the probe's first answer* (each new tunnel
+  may cause one request; a request loop needs none), plus the unchanged
+  creation-timeout and status checks. On that run's cli.log: 2 requests,
+  2 new tunnels.
+- **Setup of rows 1–2**: a local rerun with the first setup showed the other
+  flaw: all three inbound tunnels were built before the session had an
+  outbound tunnel, `PostCreateNewLeaseSet` waited on its readiness timer, and
+  each update re-armed that timer, so the three updates became one request
+  (3 leases) and nothing was queued — rows 1 and 2 failed although the fix was
+  in. The session now uses a zero-hop outbound tunnel (`outbound.length=0`),
+  which exists at once, so every inbound tunnel's update reaches
+  `PostCreateNewLeaseSet` on its own and the later ones meet the held request.
+  The checks of rows 0–2 are unchanged.
+
+A loop mutation proves the new row 3 still catches a loop: MQ3 (request again
+after every installed LeaseSet) — 3970 further requests in 20 s against 0 new
+tunnels, row 3 red.
 
 ### Mutations (local, before the first run)
 
@@ -63,6 +93,7 @@ PASS as one of the stand modes, and `e6` PASS with its criteria unchanged.
 |---|---|---|
 | MQ1 | upstream behaviour: the update is dropped, not queued | rows 1, 2 |
 | MQ2 | queued, but `LeaseSet2Created` does not request again | row 2 |
+| MQ3 | (with the amendment) request again after every installed LeaseSet: a loop | row 3 |
 
 ## Results
 

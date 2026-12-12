@@ -117,6 +117,21 @@ The full set of 26 modes runs in CI.
   `limits.transittunnels` [TV]: verified here (all three are what `transit.set`
   sets); the note can close at the next spec revision.
 
+## Second CI run: 48956980581 (commit acc331e, red)
+
+- build job: success, V1–V6 ok; `OK: 17 patch(es) applied`.
+- e1 job: 26 of 27 modes passed, `tr1` and `e6` among them — and `e6` hit the
+  upstream race again: S's first request carried 1 lease, `0017` asked again
+  and S answered with 3 (srv.log: `update queued` ×2, `Queued LeaseSet update`
+  ×1). The fix works in CI.
+- V8 FAIL on `lsq1` row 3 alone: two further requests in 20 s where the row
+  allowed one; cli.log shows two new inbound tunnels at that second, one
+  request each — correct behaviour, a wrong criterion. A local rerun then
+  showed a second flaw of `lsq1`'s setup (rows 1–2 can find nothing queued
+  when the outbound tunnel comes last). Both are amended in
+  [i2cp-ls-update.md](i2cp-ls-update.md) (owner decision required); F-6's
+  criteria are untouched.
+
 ## Patch 0017 — local verification (2026-12-12)
 
 Criteria: [i2cp-ls-update.md](i2cp-ls-update.md), fixed before the first run.
@@ -143,3 +158,14 @@ Both images build with `0001–0017`; every unit test passes in both (the 13
 of the CI list among them). The 17 patches applied with `git am` on a fresh
 checkout of `635b013a` give the working tree (`cfec1b63`), `git diff --check`
 clean. The full set of 27 modes runs in CI.
+
+### `lsq1` after the amendment
+
+| Run | Result |
+|---|---|
+| fix, 3 runs | PASS ×3, the same picture each time: first request 1 lease; `update queued` ×2 within 0.5 s; second request 0.0 s after the answer with 3 leases; no further request, session up |
+| MQ1 (upstream behaviour) | killed: rows 1, 2 |
+| MQ2 (queued, not requested again) | killed: row 2 |
+| MQ3 (request after every installed LeaseSet: a loop) | killed: row 3 — 4592 further requests in 20 s against 2 new inbound tunnels |
+
+All on the first stand start. `0017` itself is unchanged since run 48956980581.

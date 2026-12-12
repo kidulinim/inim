@@ -50,7 +50,7 @@ Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
   frame: [4B big-endian payload-len][1B type][payload]
 """
-import base64, gzip, hashlib, os, select, socket, struct, subprocess, sys, time
+import base64, gzip, hashlib, os, re, select, socket, struct, subprocess, sys, time
 
 # case6 frozen no-delivery window parameters (round 19 midnight review).
 # HOLD_INTERVAL_SECS: how long we wait before resolve2/send4 (>
@@ -2988,8 +2988,12 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         kf = os.path.join(keydir, "h.keys")
         subprocess.check_output([helper, "gen", kf])
         tail = E2LogTail(p["cli_log_path"])
+        # zero-hop outbound tunnel: it exists at once, so each inbound tunnel's
+        # update reaches PostCreateNewLeaseSet on its own -- with no outbound
+        # tunnel yet the readiness timer folds them into one request and nothing
+        # is queued (amendment after CI run 48956980581)
         h = HoldSession("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "H",
-                        opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=1;"
+                        opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=0;"
                              "inbound.quantity=3;outbound.quantity=1")
         h.hold = True
         # 0
@@ -3004,6 +3008,8 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         crit(1, queued in tail.text,
              f"'{queued}' x{tail.text.count(queued)} within {time.time() - t1:.1f} s of the first request")
         # 2
+        tail.poll()
+        mark = len(tail.text)   # row 3 counts the inbound tunnels cli creates from here on
         h.release()
         t_ans = time.time()
         e2_pump([h], 10, lambda: len(h.rvls) >= 2)
@@ -3013,15 +3019,18 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         crit(2, len(h.rvls) >= 2 and n2 >= 2 and n2 >= n1 and again in tail.text,
              f"second request {'%.1f s after the answer' % dt if dt is not None else 'none within 10 s'}: "
              f"{n2} leases (first {n1}); '{again}' x{tail.text.count(again)}")
-        # 3
+        # 3 (amended after CI run 48956980581: a new inbound tunnel may cause one
+        # request; a request loop would need none -- docs/plans/i2cp-ls-update.md)
         before = len(h.rvls)
         e2_pump([h], 20)
         tail.poll()
         extra = len(h.rvls) - before
+        new_tunnels = len(re.findall(r"Tunnel: Inbound tunnel \d+ has been created", tail.text[mark:]))
         timeout_line = "LeaseSet creation timeout expired" in tail.text
         bad_status = [x for x in h.statuses if x not in (1, 2)]
-        crit(3, not timeout_line and not bad_status and extra <= 1,
-             f"20 s after: further requests={extra}, statuses={h.statuses}, creation timeout line={timeout_line}")
+        crit(3, not timeout_line and not bad_status and extra <= new_tunnels,
+             f"20 s after: further requests={extra}, new inbound tunnels since the first answer={new_tunnels}, "
+             f"statuses={h.statuses}, creation timeout line={timeout_line}")
     except Exception as ex:
         print(f"  FAIL: exception {type(ex).__name__}: {ex}")
         return 1

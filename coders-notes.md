@@ -46,7 +46,14 @@ record.
 - F-6 (0016): implemented (unit test `test-transit`, stand mode `tr1`). First
   CI run 48940194123 red: `e6` hit an upstream I2CP race (LeaseSet update
   dropped while the client creates one), fixed by 0017 with stand mode `lsq1`
-  ([plan](docs/plans/i2cp-ls-update.md)); 27 modes; CI run of record pending
+  ([plan](docs/plans/i2cp-ls-update.md)); 27 modes. Second run 48956980581 red
+  on `lsq1` row 3 only (criterion too strict; `e6` hit the race and passed
+  through 0017); `lsq1` amended (row 3, zero-hop outbound), owner decision.
+  CI run of record pending
+- An I2CP session without an outbound tunnel folds all LeaseSet updates into
+  one request (`PostCreateNewLeaseSet` re-arms its readiness timer); a stand
+  check that needs separate updates gives the session a zero-hop outbound
+  tunnel (`outbound.length=0`)
   ([results](docs/plans/f6-results.md)). Router-level control operations
   (`transit.*`, `router.*`) take no `dest` — a `dest` key is `bad_args`;
   destination operations still require it. `hello` lists twelve operations:
