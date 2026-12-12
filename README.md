@@ -12,8 +12,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-7 + F-8 amendment PASSED** — surfaces stripped (`0014`) and start errors stop the router (`0015`), 25/25 modes in CI run 48783172815 ([results](docs/plans/f7-results.md)) |
-| Next | **F-6** (L1): patch `0016` + fixes `0017` (I2CP) and `0018` (logger stop), CI run of record pending; **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
+| Last milestone | **F-6 PASSED** — runtime transit policy `0016` + fixes `0017` (I2CP LeaseSet) and `0018` (logger stop), 27/27 modes in CI run [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) ([results](docs/plans/f6-results.md)) |
+| Next | **F-10** (L1); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **16 of 150 (10 %)** |
@@ -77,7 +77,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-6 CI run of record** — the suite (27 modes, with `tr1` and `lsq1`) on the commit with patches `0016`–`0018`; then AC-P1-F06 becomes COMPLETE ([design](docs/plans/f6-transit-policy.md), [test matrix](docs/plans/f6-test-matrix.md), [0017](docs/plans/i2cp-ls-update.md), [results](docs/plans/f6-results.md)).
+1. **F-10** (L1) — the next fork track step; AC-P1-F06 is COMPLETE (F-6 run of record [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), results in [f6-results.md](docs/plans/f6-results.md)).
 2. **E-3** — Datagram2/3 vs streaming on top of F-9 (the `dg1` probe already builds both formats); it decides ADR-002, which the Phase 1 gate needs.
 3. E-3…E-10 (Appendix C), F-10, Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
@@ -88,7 +88,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-6, patch `0016` (runtime transit policy, stand mode `tr1`) + `0017` (I2CP LeaseSet update no longer lost, stand mode `lsq1`) + `0018` (logger stop races): CI run of record pending; F-7 (`0014` + `0015`) PASSED in run 48783172815 | F-10 rest (an i2pd change queues here) |
+| **L1 fork** — i2pd patches, serial | F-6 done (patches `0016` + `0017` + `0018`, run [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875)); F-10 next | F-10, then whatever the queue holds |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9's run of record; E-9 after F-7's run of record; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 

@@ -53,6 +53,8 @@ record.
   Third run 48976767152 red in the build job: a router refusing to start
   hung in `Log::Stop ()` (upstream lost wakeup), fixed by 0018
   ([plan](docs/plans/log-stop.md)). CI run of record pending
+- F-6 run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) (commit 9cc50cf) passed, 27/27 modes with tr1,
+  lsq1, e6; AC-P1-F06 COMPLETE.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot

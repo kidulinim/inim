@@ -97,4 +97,4 @@ tunnels, row 3 red.
 
 ## Results
 
-See [f6-results.md](f6-results.md), section "Patch 0017".
+Run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), commit `9cc50cf`, `lsq1` PASS with the amended row 3 and the zero-length outbound setup; `e6` PASS (`0017` caught the race in CI). See [f6-results.md](f6-results.md), section "Patch 0017".

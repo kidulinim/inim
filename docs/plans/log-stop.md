@@ -56,6 +56,10 @@ The test cannot force the old window; with the upstream wait it hung about
 once in 3·10⁴ cycles here, so 150 000 cycles catch it in practically every
 run, and the fixed code never hung.
 
+## Results
+
+Run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), commit `9cc50cf`: `test-log-stop: all checks passed (3 checks)` twice (one per image) in build; regular and hooks images clean.
+
 ## Results (local, 2026-12-12)
 
 - D3 scenario, 100 runs with `0001–0018` (regular image): 0 hangs, exit in

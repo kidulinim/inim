@@ -6,9 +6,7 @@ Design: [`f6-transit-policy.md`](f6-transit-policy.md). Criteria:
 
 ## Evidence of record
 
-Pending: the CI run on the commit that carries `0016`, `0017` and `0018`
-(27 modes with `tr1` and `lsq1`, V1–V8; V2 needs `test-transit: all checks
-passed` and `test-log-stop: all checks passed` twice each, one per image).
+Run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) on commit `9cc50cf` (carries `0016`, `0017` and `0018`): `build` 7 min / `e1` 123 min; 27/27 modes PASS (including `tr1`, `lsq1`, `e6`), V1–V8 ok, 18 patches. Evidence: `runs/9cc50cf5bd88c7829f687633fa4b0f7b3fe6f28a/e1/48985755875-1/`; `test-transit: all checks passed (210 checks)` twice and `test-log-stop: all checks passed (3 checks)` twice, one per image; `f7-surface-check` 99 (regular) / 96 (hooks). In `tr1.txt`: `OK(tr1): 0:` … `10:`, `OK(tr1): srv.log: 3 policy changes applied …`; in `lsq1.txt`: `OK(lsq1): 0:` … `3:` (row 3: `further requests=2, new inbound tunnels …=2`, N ≤ M), `OK(lsq1): cli.log:` and PASS; in `e6.txt`: 2 leases at every point (T = 4 16 32 64 82) — the `0017` fix worked in CI.
 
 ## First CI run: 48940194123 (commit 3149158, red)
 
