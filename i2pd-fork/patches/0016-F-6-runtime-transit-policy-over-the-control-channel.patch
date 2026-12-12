@@ -1,0 +1,1044 @@
+From c90d366a9f4661f7bba6d1da0da700c057c060b3 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 05:35:27 +0000
+Subject: [PATCH] F-6: runtime transit policy over the control channel
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Spec v0.11 §7.7 and App. A F-6: the core turns transit on and off and sets
+the share and the transit-tunnel limit while the router runs, and learns
+whether the router applied them. In 2.61.0 only the web console and
+I2PControl changed these at run time; F-7 removed both. Design:
+docs/plans/f6-transit-policy.md; criteria: docs/plans/f6-test-matrix.md.
+
+Router (libi2pd):
+- RouterContext::m_AcceptsTunnels and m_ShareRatio and
+  Tunnels::m_MaxNumTransitTunnels are atomics: the transit thread reads them
+  per build request record, the router thread (and the SIGINT handler, for
+  the graceful shutdown) writes them. Tunnels::GetCongestionLevel loads the
+  limit once.
+- TransitTunnels keeps an atomic copy of its list size (read from other
+  threads, e.g. the daemon's shutdown loop) and counts the build request
+  records it answered: accepted (a transit tunnel was created) and declined
+  (any refusal).
+- RouterContext::SetTransitPolicy (accepts, share, maxTunnels, done) and
+  GetTransitState (done) run in the router's thread: store, recompute the
+  congestion cap at once (UpdateCongestion: G while transit is off), read
+  back, call done with TransitState. Inline without a router service.
+  Running transit tunnels are not cut; RouterInfo goes out on its schedule.
+
+Control channel (libi2pd_client/InimControl):
+- Router-level operations, no dest (a dest key is bad_args): transit.get;
+  transit.set {enabled, share 0..100, max_tunnels 1..100000} answering with
+  the state read back in the router thread; router.subscribe [events] with
+  a snapshot; router.unsubscribe. hello lists twelve operations.
+- Event {t:"ev", ev:"transit", seq, enabled, share, max_tunnels, reason},
+  reason "control" after a transit.set that changed the policy (after its
+  response) or "router" when the router changed it itself. Router-side
+  changes are found by a 1 s timer in the control thread (nothing may be
+  called from the signal handler); it pauses while a transit.set is in
+  flight. seq shares the connection's F-5 counter.
+
+Tests: tests/test-transit T1-T9 (operations, state fields, applied values,
+15 malformed requests refused with the router unchanged, events to
+subscribers only, no event without a change, the router's own change
+reported within 3 s, unsubscribe, one seq with destination events);
+tests/test-control C1 expects twelve operations.
+---
+ libi2pd/RouterContext.cpp      |  43 ++++
+ libi2pd/RouterContext.h        |  27 ++-
+ libi2pd/TransitTunnel.cpp      |   9 +
+ libi2pd/TransitTunnel.h        |   9 +-
+ libi2pd/Tunnel.h               |   8 +-
+ libi2pd_client/InimControl.cpp | 180 ++++++++++++++++-
+ libi2pd_client/InimControl.h   |  20 ++
+ tests/Makefile                 |   6 +-
+ tests/test-control.cpp         |  10 +-
+ tests/test-transit.cpp         | 358 +++++++++++++++++++++++++++++++++
+ 10 files changed, 659 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test-transit.cpp
+
+diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
+index 571bc77f..1e861ab6 100644
+--- a/libi2pd/RouterContext.cpp
++++ b/libi2pd/RouterContext.cpp
+@@ -754,6 +754,49 @@ namespace i2p
+ 		m_ShareRatio = percents;
+ 	}
+ 
++	RouterContext::TransitState RouterContext::ReadTransitState () const
++	{
++		TransitState s;
++		s.accepts = AcceptsTunnels ();
++		s.share = m_ShareRatio;
++		s.maxTunnels = i2p::tunnel::tunnels.GetMaxNumTransitTunnels ();
++		s.transitTunnels = i2p::tunnel::tunnels.CountTransitTunnels ();
++		s.congestion = m_RouterInfo.GetCongestion ();
++		s.bandwidth = m_BandwidthLimit;
++		s.accepted = i2p::tunnel::tunnels.GetNumTransitTunnelsAccepted ();
++		s.declined = i2p::tunnel::tunnels.GetNumTransitTunnelsDeclined ();
++		return s;
++	}
++
++	void RouterContext::SetTransitPolicy (bool accepts, int share, uint32_t maxTunnels,
++		std::function<void (const TransitState&)> done)
++	{
++		auto apply = [this, accepts, share, maxTunnels, done](bool running)
++		{
++			SetAcceptsTunnels (accepts);
++			SetShareRatio (share);
++			i2p::tunnel::tunnels.SetMaxNumTransitTunnels (maxTunnels);
++			if (running)
++				UpdateCongestion (); // the cap in our RouterInfo now, not at the next 11 min tick
++			LogPrint (eLogInfo, "Router: Transit policy: ", accepts ? "accept" : "decline",
++				", share ", m_ShareRatio.load (), "%, max ", i2p::tunnel::tunnels.GetMaxNumTransitTunnels (), " tunnels");
++			if (done) done (ReadTransitState ());
++		};
++		if (m_Service)
++			boost::asio::post (m_Service->GetService (), [apply]() { apply (true); });
++		else
++			apply (false);
++	}
++
++	void RouterContext::GetTransitState (std::function<void (const TransitState&)> done)
++	{
++		if (!done) return;
++		if (m_Service)
++			boost::asio::post (m_Service->GetService (), [this, done]() { done (ReadTransitState ()); });
++		else
++			done (ReadTransitState ());
++	}
++
+ 	bool RouterContext::IsUnreachable () const
+ 	{
+ 		return m_RouterInfo.GetCaps () & i2p::data::RouterInfo::eUnreachable;
+diff --git a/libi2pd/RouterContext.h b/libi2pd/RouterContext.h
+index ab87e148..4bfe3737 100644
+--- a/libi2pd/RouterContext.h
++++ b/libi2pd/RouterContext.h
+@@ -13,6 +13,8 @@
+ #include <string>
+ #include <memory>
+ #include <unordered_set>
++#include <atomic>
++#include <functional>
+ #include <boost/asio.hpp>
+ #include "Identity.h"
+ #include "RouterInfo.h"
+@@ -168,8 +170,27 @@ namespace garlic
+ 			void SetBandwidth (int limit); /* in kilobytes */
+ 			void SetBandwidth (char L); /* by letter */
+ 			void SetShareRatio (int percents); // 0 - 100
++			int GetShareRatio () const { return m_ShareRatio; }; // INIM fork F-6
+ 			bool AcceptsTunnels () const { return m_AcceptsTunnels; };
++			// lock-free atomic store: the SIGINT handler calls this (graceful shutdown)
+ 			void SetAcceptsTunnels (bool acceptsTunnels) { m_AcceptsTunnels = acceptsTunnels; };
++
++			// INIM fork F-6: transit policy at run time (docs/plans/f6-transit-policy.md).
++			// Both post into the router's thread and call done there with the state read
++			// back after the change; without a running router service (unit tests) they
++			// run inline and leave the RouterInfo alone.
++			struct TransitState
++			{
++				bool accepts;
++				int share; // percent of the bandwidth limit
++				uint32_t maxTunnels;
++				size_t transitTunnels; // running now
++				i2p::data::RouterInfo::Congestion congestion; // the cap in our RouterInfo
++				uint64_t bandwidth; // KBps
++				uint64_t accepted, declined; // transit build request records since start
++			};
++			void SetTransitPolicy (bool accepts, int share, uint32_t maxTunnels, std::function<void (const TransitState&)> done);
++			void GetTransitState (std::function<void (const TransitState&)> done);
+ 			int GetCongestionLevel (bool longTerm) const;
+ 			bool SupportsV6 () const { return m_RouterInfo.IsV6 (); };
+ 			bool SupportsV4 () const { return m_RouterInfo.IsV4 (); };
+@@ -239,6 +260,7 @@ namespace garlic
+ 			void ScheduleCongestionUpdate ();
+ 			void HandleCongestionUpdateTimer (const boost::system::error_code& ecode);
+ 			void UpdateCongestion ();
++			TransitState ReadTransitState () const; // INIM fork F-6
+ 			void ScheduleCleanupTimer ();
+ 			void HandleCleanupTimer (const boost::system::error_code& ecode);
+ 
+@@ -249,10 +271,11 @@ namespace garlic
+ 			std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> m_Decryptor, m_TunnelDecryptor;
+ 			std::shared_ptr<i2p::garlic::RouterIncomingRatchetSession> m_ECIESSession;
+ 			uint64_t m_LastUpdateTime; // in seconds
+-			bool m_AcceptsTunnels, m_IsFloodfill;
++			std::atomic<bool> m_AcceptsTunnels; // INIM fork F-6: read by the transit thread
++			bool m_IsFloodfill;
+ 			uint64_t m_StartupTime; // monotonic seconds
+ 			uint64_t m_BandwidthLimit; // allowed bandwidth
+-			int m_ShareRatio;
++			std::atomic<int> m_ShareRatio; // INIM fork F-6
+ 			RouterStatus m_Status, m_StatusV6;
+ 			RouterError m_Error, m_ErrorV6;
+ 			bool m_Testing, m_TestingV6;
+diff --git a/libi2pd/TransitTunnel.cpp b/libi2pd/TransitTunnel.cpp
+index 82548e17..69dfc7d0 100644
+--- a/libi2pd/TransitTunnel.cpp
++++ b/libi2pd/TransitTunnel.cpp
+@@ -223,6 +223,7 @@ namespace tunnel
+ 			m_Thread = nullptr;
+ 		}
+ 		m_TransitTunnels.clear ();
++		m_NumTransitTunnels = 0; // INIM fork F-6
+ 	}
+ 
+ 	void TransitTunnels::Run ()
+@@ -418,6 +419,8 @@ namespace tunnel
+ 						retCode = 30;
+ 				}
+ 
++				// INIM fork F-6: count our record's answer
++				if (retCode) m_NumDeclined++; else m_NumAccepted++;
+ 				// encrypt reply
+ 				uint8_t nonce[12];
+ 				memset (nonce, 0, 12);
+@@ -566,6 +569,8 @@ namespace tunnel
+ 				else
+ 					retCode = 30; // always reject with bandwidth reason (30)
+ 
++				// INIM fork F-6: count our record's answer
++				if (retCode) m_NumDeclined++; else m_NumAccepted++;
+ 				// replace record to reply
+ 				memset (record + ECIES_BUILD_RESPONSE_RECORD_OPTIONS_OFFSET, 0, 2); // no options
+ 				record[ECIES_BUILD_RESPONSE_RECORD_RET_OFFSET] = retCode;
+@@ -636,7 +641,10 @@ namespace tunnel
+ 	bool TransitTunnels::AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel)
+ 	{
+ 		if (tunnels.AddTunnel (tunnel))
++		{
+ 			m_TransitTunnels.push_back (tunnel);
++			m_NumTransitTunnels = m_TransitTunnels.size (); // INIM fork F-6
++		}
+ 		else
+ 		{
+ 			LogPrint (eLogError, "TransitTunnel: Tunnel with id ", tunnel->GetTunnelID (), " already exists");
+@@ -664,6 +672,7 @@ namespace tunnel
+ 				it++;
+ 			}
+ 		}
++		m_NumTransitTunnels = m_TransitTunnels.size (); // INIM fork F-6
+ 	}
+ 
+ 	int TransitTunnels::GetTransitTunnelsExpirationTimeout ()
+diff --git a/libi2pd/TransitTunnel.h b/libi2pd/TransitTunnel.h
+index ea0d4cf6..0bfa3d71 100644
+--- a/libi2pd/TransitTunnel.h
++++ b/libi2pd/TransitTunnel.h
+@@ -13,6 +13,7 @@
+ #include <list>
+ #include <mutex>
+ #include <memory>
++#include <atomic>
+ #include "Crypto.h"
+ #include "Queue.h"
+ #include "I2NPProtocol.h"
+@@ -137,7 +138,11 @@ namespace tunnel
+ 			void Stop ();
+ 			void PostTransitTunnelBuildMsg  (std::shared_ptr<I2NPMessage>&& msg);
+ 
+-			size_t GetNumTransitTunnels () const { return m_TransitTunnels.size (); }
++			// INIM fork F-6: an atomic copy of the list size (the list belongs to the
++			// transit thread), and the records answered since start
++			size_t GetNumTransitTunnels () const { return m_NumTransitTunnels; }
++			uint64_t GetNumAccepted () const { return m_NumAccepted; }
++			uint64_t GetNumDeclined () const { return m_NumDeclined; }
+ 			int GetTransitTunnelsExpirationTimeout ();
+ 
+ 		private:
+@@ -156,6 +161,8 @@ namespace tunnel
+ 			volatile bool m_IsRunning;
+ 			std::unique_ptr<std::thread> m_Thread;
+ 			std::list<std::shared_ptr<TransitTunnel> > m_TransitTunnels;
++			std::atomic<size_t> m_NumTransitTunnels{0}; // INIM fork F-6
++			std::atomic<uint64_t> m_NumAccepted{0}, m_NumDeclined{0}; // INIM fork F-6
+ 			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_TunnelBuildMsgQueue;
+ 			std::mt19937 m_Rng;
+ 
+diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
+index cb579279..43590f9d 100644
+--- a/libi2pd/Tunnel.h
++++ b/libi2pd/Tunnel.h
+@@ -18,6 +18,7 @@
+ #include <thread>
+ #include <mutex>
+ #include <memory>
++#include <atomic>
+ #include <random>
+ #include "util.h"
+ #include "Queue.h"
+@@ -251,7 +252,10 @@ namespace tunnel
+ 
+ 			void SetMaxNumTransitTunnels (uint32_t maxNumTransitTunnels);
+ 			uint32_t GetMaxNumTransitTunnels () const { return m_MaxNumTransitTunnels; };
+-			int GetCongestionLevel() const { return m_MaxNumTransitTunnels ? CONGESTION_LEVEL_FULL * m_TransitTunnels.GetNumTransitTunnels () / m_MaxNumTransitTunnels : CONGESTION_LEVEL_FULL; }
++			int GetCongestionLevel() const { uint32_t m = m_MaxNumTransitTunnels; return m ? CONGESTION_LEVEL_FULL * m_TransitTunnels.GetNumTransitTunnels () / m : CONGESTION_LEVEL_FULL; }
++			// INIM fork F-6: transit build request records answered since start
++			uint64_t GetNumTransitTunnelsAccepted () const { return m_TransitTunnels.GetNumAccepted (); };
++			uint64_t GetNumTransitTunnelsDeclined () const { return m_TransitTunnels.GetNumDeclined (); };
+ 			std::mt19937& GetRng () { return m_Rng; }
+ 
+ 		private:
+@@ -317,7 +321,7 @@ namespace tunnel
+ 			std::list<std::shared_ptr<TunnelPool>> m_Pools;
+ 			std::shared_ptr<TunnelPool> m_ExploratoryPool;
+ 			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_Queue;
+-			uint32_t m_MaxNumTransitTunnels;
++			std::atomic<uint32_t> m_MaxNumTransitTunnels; // INIM fork F-6: set at run time
+ 			// count of tunnels for total TCSR algorithm
+ 			int m_TotalNumSuccesiveTunnelCreations, m_TotalNumFailedTunnelCreations;
+ 			double m_TunnelCreationSuccessRate;
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+index 220b33a5..fe60e6b0 100644
+--- a/libi2pd_client/InimControl.cpp
++++ b/libi2pd_client/InimControl.cpp
+@@ -9,6 +9,8 @@
+ #include <unistd.h>
+ #include "Log.h"
+ #include "version.h"
++#include "RouterContext.h"
++#include "Tunnel.h"
+ 
+ namespace i2p
+ {
+@@ -22,6 +24,7 @@ namespace client
+ 		{
+ 			const char * name;
+ 			std::vector<std::string> required, optional; // besides t, id, op, dest
++			bool router = false; // F-6: router-level, no dest (a dest key is bad_args)
+ 		};
+ 
+ 		const std::vector<OpSpec>& OpSpecs ()
+@@ -33,8 +36,12 @@ namespace client
+ 				{ "allowlist.set", { "enabled" }, {} },
+ 				{ "keyring.remove", { "blinded" }, {} },
+ 				{ "keyring.set", { "blinded", "key" }, { "static" } },
++				{ "router.subscribe", {}, { "events" }, true }, // F-6
++				{ "router.unsubscribe", {}, {}, true }, // F-6
+ 				{ "status", {}, {} },
+ 				{ "subscribe", {}, { "events" } }, // F-5
++				{ "transit.get", {}, {}, true }, // F-6
++				{ "transit.set", { "enabled", "max_tunnels", "share" }, {}, true }, // F-6
+ 				{ "unsubscribe", {}, {} } // F-5
+ 			};
+ 			return specs;
+@@ -93,6 +100,25 @@ namespace client
+ 			return Value::Array ().Push (Value::Uint (a)).Push (Value::Uint (b));
+ 		}
+ 
++		// F-6: the transit state as a result map (transit.get, transit.set, router.subscribe)
++		Value TransitValue (const i2p::RouterContext::TransitState& s)
++		{
++			const char * congestion = "low";
++			switch (s.congestion)
++			{
++				case i2p::data::RouterInfo::eMediumCongestion: congestion = "medium"; break;
++				case i2p::data::RouterInfo::eHighCongestion: congestion = "high"; break;
++				case i2p::data::RouterInfo::eRejectAll: congestion = "reject_all"; break;
++				default: break;
++			}
++			auto r = Ok ();
++			r.Set ("enabled", Value::Bool (s.accepts)).Set ("share", Value::Uint (s.share))
++			 .Set ("max_tunnels", Value::Uint (s.maxTunnels)).Set ("transit_tunnels", Value::Uint (s.transitTunnels))
++			 .Set ("congestion", Value::Text (congestion)).Set ("bandwidth", Value::Uint (s.bandwidth))
++			 .Set ("accepted", Value::Uint (s.accepted)).Set ("declined", Value::Uint (s.declined));
++			return r;
++		}
++
+ 		// Runs in the destination's own thread (ADR-008 rule).
+ 		Value RunOp (const std::string& op, Args& a, std::shared_ptr<LeaseSetDestination> dest)
+ 		{
+@@ -192,6 +218,11 @@ namespace client
+ 		return it != bits.end () ? it->second : 0;
+ 	}
+ 
++	uint32_t InimRouterEventBitByName (const std::string& name)
++	{
++		return name == "transit" ? eInimRouterEvTransit : 0;
++	}
++
+ 	// INIM fork F-5: the listener set on a destination by "subscribe". Called in the
+ 	// destination thread; builds the event and posts it to the control thread, where
+ 	// it goes to every connection subscribed to this destination and event. After
+@@ -436,13 +467,19 @@ namespace client
+ 		for (const auto& it: msg.GetMap ())
+ 		{
+ 			const auto& k = it.first;
+-			if (k == "t" || k == "id" || k == "op" || k == "dest") continue;
++			if (k == "t" || k == "id" || k == "op") continue;
++			if (k == "dest" && !spec->router) continue; // F-6: router ops take no dest
+ 			if (std::find (spec->required.begin (), spec->required.end (), k) == spec->required.end () &&
+ 				std::find (spec->optional.begin (), spec->optional.end (), k) == spec->optional.end ())
+ 				argsOk = false;
+ 		}
+ 		for (const auto& k: spec->required)
+ 			if (!msg.Get (k)) argsOk = false;
++		if (spec->router)
++		{
++			HandleRouterRequest (id, op, msg, argsOk);
++			return;
++		}
+ 		auto args = std::make_shared<Args> ();
+ 		if (argsOk) argsOk = GetBstr32 (msg.Get ("dest"), args->dest, false);
+ 		if (argsOk)
+@@ -527,6 +564,100 @@ namespace client
+ 			});
+ 	}
+ 
++	// INIM fork F-6: router-level requests. transit.set and transit.get run in the
++	// router's own thread (RouterContext::SetTransitPolicy / GetTransitState); the
++	// result is the state read back there -- the "router-confirmed" result.
++	void InimControlSession::HandleRouterRequest (uint64_t id, const std::string& op, Value& msg, bool argsOk)
++	{
++		bool enabled = false;
++		uint64_t share = 0, maxTunnels = 0;
++		uint32_t events = 0;
++		if (argsOk && op == "transit.set")
++		{
++			const Value * e = msg.Get ("enabled"), * s = msg.Get ("share"), * m = msg.Get ("max_tunnels");
++			argsOk = e && e->IsBool () && s && s->IsUint () && m && m->IsUint ();
++			if (argsOk)
++			{
++				enabled = e->GetBool (); share = s->GetUint (); maxTunnels = m->GetUint ();
++				argsOk = share <= 100 && maxTunnels >= 1 && maxTunnels <= INIM_CONTROL_MAX_TRANSIT_TUNNELS;
++			}
++		}
++		else if (argsOk && op == "router.subscribe")
++		{
++			const Value * e = msg.Get ("events");
++			if (!e)
++				events = eInimRouterEvAll;
++			else if (!e->IsArray () || e->GetArray ().empty ())
++				argsOk = false;
++			else
++				for (const auto& it: e->GetArray ())
++				{
++					uint32_t bit = it.IsText () ? InimRouterEventBitByName (it.GetText ()) : 0;
++					if (!bit || (events & bit)) { argsOk = false; break; } // unknown or repeated
++					events |= bit;
++				}
++		}
++		msg.Wipe ();
++		if (!argsOk)
++		{
++			LogPrint (eLogWarning, "InimControl: ", op, ": bad arguments");
++			SendResult (id, Error ("bad_args"));
++			return;
++		}
++		if (op == "router.unsubscribe") // control thread only
++		{
++			m_RouterEvents = 0;
++			LogPrint (eLogInfo, "InimControl: router.unsubscribe -> ok");
++			SendResult (id, Ok ());
++			return;
++		}
++
++		uint64_t seq = ++m_NextSeq;
++		auto timer = std::make_shared<boost::asio::deadline_timer> (m_Owner.GetService ());
++		timer->expires_from_now (boost::posix_time::seconds (INIM_CONTROL_REQUEST_TIMEOUT));
++		m_Pending[seq] = timer;
++		auto self = shared_from_this ();
++		timer->async_wait ([self, seq, id, op](const boost::system::error_code& ec)
++			{
++				if (ec) return;
++				self->Finish (seq, id, op, "router", Error ("stopped"));
++			});
++		auto poster = m_Poster;
++		if (op == "transit.set")
++		{
++			// the watcher waits until the result is back; if it never comes (the router
++			// service already stopped: shutdown) the request times out and the watcher
++			// stays paused, which no longer matters then
++			m_Owner.m_TransitSetsInFlight++;
++			i2p::context.SetTransitPolicy (enabled, (int)share, (uint32_t)maxTunnels,
++				[self, poster, seq, id, op](const i2p::RouterContext::TransitState& s)
++				{
++					// router thread
++					auto result = TransitValue (s);
++					bool accepts = s.accepts; int sh = s.share; uint32_t mx = s.maxTunnels;
++					poster->Post ([self, seq, id, op, result, accepts, sh, mx]()
++						{
++							self->m_Owner.m_TransitSetsInFlight--;
++							self->Finish (seq, id, op, "router", result); // the response first,
++							self->m_Owner.OnTransitPolicy (accepts, sh, mx, "control"); // then the event
++						});
++				});
++		}
++		else // transit.get, router.subscribe
++		{
++			i2p::context.GetTransitState ([self, poster, seq, id, op, events](const i2p::RouterContext::TransitState& s)
++				{
++					// router thread
++					auto result = TransitValue (s);
++					std::function<void ()> onOk;
++					if (op == "router.subscribe") // before the response: no event precedes it
++						onOk = [self, events]() { self->m_RouterEvents = events; };
++					poster->Post ([self, seq, id, op, result, onOk]()
++						{ self->Finish (seq, id, op, "router", result, onOk); });
++				});
++		}
++	}
++
+ 	void InimControlSession::Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, Value result,
+ 		std::function<void ()> onOk)
+ 	{
+@@ -554,6 +685,13 @@ namespace client
+ 		Send (ev);
+ 	}
+ 
++	void InimControlSession::SendRouterEvent (uint32_t bit, Value ev)
++	{
++		if (!(m_RouterEvents & bit) || m_Closing) return;
++		ev.Set ("seq", Value::Uint (++m_EventSeq)); // one sequence with the F-5 events
++		Send (ev);
++	}
++
+ 	void InimControlSession::SendResult (uint64_t id, Value result)
+ 	{
+ 		result.Set ("t", Value::Text ("res")).Set ("id", Value::Uint (id));
+@@ -640,7 +778,12 @@ namespace client
+ 	void InimControlServer::Start ()
+ 	{
+ 		if (IsRunning ()) return;
++		// F-6: the policy at start is the baseline the watcher compares with
++		m_LastTransit.accepts = i2p::context.AcceptsTunnels ();
++		m_LastTransit.share = i2p::context.GetShareRatio ();
++		m_LastTransit.maxTunnels = i2p::tunnel::tunnels.GetMaxNumTransitTunnels ();
+ 		StartIOService ();
++		boost::asio::post (GetIOService (), [this]() { ScheduleTransitWatch (); });
+ 		if (!m_UnixPath.empty ())
+ 			boost::asio::post (GetIOService (), [this]() { Accept (); });
+ 	}
+@@ -655,6 +798,7 @@ namespace client
+ 		m_Acceptor.cancel (ec);
+ 		m_Acceptor.close (ec);
+ 		StopIOService ();
++		m_TransitWatch = nullptr; // F-6: the control thread has stopped
+ 		for (auto& it: m_Sessions) it->Shutdown ();
+ 		m_Sessions.clear ();
+ 		if (!m_UnixPath.empty ())
+@@ -676,6 +820,40 @@ namespace client
+ 			s->SendEvent (dest, bit, ev);
+ 	}
+ 
++	// INIM fork F-6: a transit policy change found by the watcher (reason "router")
++	// or applied by transit.set (reason "control"). Only changes are reported.
++	void InimControlServer::OnTransitPolicy (bool accepts, int share, uint32_t maxTunnels, const char * reason)
++	{
++		if (accepts == m_LastTransit.accepts && share == m_LastTransit.share && maxTunnels == m_LastTransit.maxTunnels)
++			return;
++		m_LastTransit.accepts = accepts; m_LastTransit.share = share; m_LastTransit.maxTunnels = maxTunnels;
++		LogPrint (eLogInfo, "InimControl: transit policy changed (", reason, "): ", accepts ? "accept" : "decline",
++			", share ", share, "%, max ", maxTunnels);
++		auto ev = Value::Map ();
++		ev.Set ("t", Value::Text ("ev")).Set ("ev", Value::Text ("transit")).Set ("enabled", Value::Bool (accepts))
++		  .Set ("share", Value::Uint (share)).Set ("max_tunnels", Value::Uint (maxTunnels)).Set ("reason", Value::Text (reason));
++		std::vector<std::shared_ptr<InimControlSession> > sessions (m_Sessions.begin (), m_Sessions.end ()); // Send may close one
++		for (auto& s: sessions)
++			s->SendRouterEvent (eInimRouterEvTransit, ev);
++	}
++
++	// The router may change the policy itself: the SIGINT handler turns transit off
++	// for the graceful shutdown. Nothing may be called from a signal handler, so the
++	// control thread compares the three atomics once a second.
++	void InimControlServer::ScheduleTransitWatch ()
++	{
++		if (!m_TransitWatch) m_TransitWatch.reset (new boost::asio::steady_timer (GetIOService ()));
++		m_TransitWatch->expires_after (std::chrono::seconds (INIM_CONTROL_TRANSIT_WATCH_INTERVAL));
++		m_TransitWatch->async_wait ([this](const boost::system::error_code& ecode)
++			{
++				if (ecode) return;
++				if (!m_TransitSetsInFlight)
++					OnTransitPolicy (i2p::context.AcceptsTunnels (), i2p::context.GetShareRatio (),
++						i2p::tunnel::tunnels.GetMaxNumTransitTunnels (), "router");
++				ScheduleTransitWatch ();
++			});
++	}
++
+ 	void InimControlServer::Accept ()
+ 	{
+ 		auto socket = std::make_shared<LocalStreamSocket> (GetIOService ());
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+index eb1c1889..01578da7 100644
+--- a/libi2pd_client/InimControl.h
++++ b/libi2pd_client/InimControl.h
+@@ -47,6 +47,15 @@ namespace client
+ 	};
+ 	uint32_t InimEventBitByName (const std::string& name); // 0 if unknown
+ 
++	// INIM fork F-6: router-level events (router.subscribe), no dest
++	enum InimRouterEventBit: uint32_t
++	{
++		eInimRouterEvTransit = 1, eInimRouterEvAll = 1
++	};
++	uint32_t InimRouterEventBitByName (const std::string& name); // 0 if unknown
++	const uint32_t INIM_CONTROL_MAX_TRANSIT_TUNNELS = 100000; // transit.set max_tunnels: 1 ... this
++	const int INIM_CONTROL_TRANSIT_WATCH_INTERVAL = 1; // seconds; router-side transit changes
++
+ 	class InimControlServer;
+ 	class InimEventSink;
+ 
+@@ -79,12 +88,14 @@ namespace client
+ 			void HandleBody (const boost::system::error_code& ecode, std::size_t len);
+ 			void HandleMessage (i2p::inim::cbor::Value& msg);
+ 			void HandleRequest (i2p::inim::cbor::Value& msg);
++			void HandleRouterRequest (uint64_t id, const std::string& op, i2p::inim::cbor::Value& msg, bool argsOk); // F-6
+ 			void Send (const i2p::inim::cbor::Value& msg, bool closeAfter = false);
+ 			void SendError (const std::string& err, const std::string& msg, bool closeAfter);
+ 			void SendResult (uint64_t id, i2p::inim::cbor::Value result); // map with ok/err set by the caller
+ 			void Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, i2p::inim::cbor::Value result,
+ 				std::function<void ()> onOk = nullptr);
+ 			void SendEvent (const i2p::data::IdentHash& dest, uint32_t bit, i2p::inim::cbor::Value ev); // F-5, control thread
++			void SendRouterEvent (uint32_t bit, i2p::inim::cbor::Value ev); // F-6, control thread
+ 			void WriteNext ();
+ 			void Shutdown (); // server Stop, control thread already stopped
+ 
+@@ -100,6 +111,7 @@ namespace client
+ 			uint64_t m_NextSeq = 0;
+ 			std::map<i2p::data::IdentHash, uint32_t> m_Subscriptions; // F-5: destination -> event bits; control thread
+ 			uint64_t m_EventSeq = 0; // F-5: per connection
++			uint32_t m_RouterEvents = 0; // F-6: router.subscribe event bits; control thread
+ 			std::map<uint64_t, std::shared_ptr<boost::asio::deadline_timer> > m_Pending; // request seq -> timeout; control thread
+ 
+ 		friend class InimControlServer;
+@@ -132,6 +144,9 @@ namespace client
+ 			void StartSession (std::shared_ptr<LocalStreamSocket> socket);
+ 			void Resolve (const i2p::data::IdentHash& ident, DestinationHandler handler) { m_Resolver (ident, handler); };
+ 			void DispatchEvent (const i2p::data::IdentHash& dest, uint32_t bit, i2p::inim::cbor::Value ev); // F-5, control thread
++			// F-6, control thread: report a transit policy change to router subscribers
++			void OnTransitPolicy (bool accepts, int share, uint32_t maxTunnels, const char * reason);
++			void ScheduleTransitWatch ();
+ 			std::shared_ptr<i2p::garlic::DestinationEventListener> CreateEventSink (const i2p::data::IdentHash& dest);
+ 
+ 		private:
+@@ -142,6 +157,11 @@ namespace client
+ 			uid_t m_AllowedUid;
+ 			std::set<std::shared_ptr<InimControlSession> > m_Sessions; // control thread only
+ 			std::shared_ptr<InimControlPoster> m_Poster;
++			// F-6, control thread: the last transit policy reported, the transit.set
++			// requests in flight (the watcher waits for them), the watcher's timer
++			struct { bool accepts = true; int share = 100; uint32_t maxTunnels = 0; } m_LastTransit;
++			int m_TransitSetsInFlight = 0;
++			std::unique_ptr<boost::asio::steady_timer> m_TransitWatch;
+ 
+ 		friend class InimControlSession;
+ 		friend class InimEventSink;
+diff --git a/tests/Makefile b/tests/Makefile
+index 0b7894ed..c0dfa944 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -11,7 +11,7 @@ TESTS = \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+-	test-datagram-sender test-ratchet-static-key test-stripped-surfaces
++	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -110,6 +110,10 @@ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-6: runtime transit policy over the control channel
++test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-control.cpp b/tests/test-control.cpp
+index 36571ea6..8deb54e5 100644
+--- a/tests/test-control.cpp
++++ b/tests/test-control.cpp
+@@ -162,13 +162,15 @@ int main ()
+ 		assert (Text (r, "t") == "hello" && Uint (r, "v") == 1 && Text (r, "impl") == "i2pd-inim");
+ 		assert (Text (r, "ver") != "<none>");
+ 		auto ops = r.Get ("ops");
+-		// F-8: six operations; F-5 (patch 0009) adds subscribe and unsubscribe
+-		assert (ops && ops->IsArray () && ops->GetArray ().size () == 8);
++		// F-8: six operations; F-5 (patch 0009) adds subscribe and unsubscribe;
++		// F-6 (patch 0016) the four router-level ones
++		assert (ops && ops->IsArray () && ops->GetArray ().size () == 12);
+ 		std::set<std::string> got;
+ 		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
+ 		assert (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
+-			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe" }));
+-		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, the six F-8 operations + subscribe, unsubscribe (F-5)" << std::endl;
++			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe",
++			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe" }));
++		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, the six F-8 operations + subscribe, unsubscribe (F-5) + 4 transit/router (F-6)" << std::endl;
+ 	}
+ 	// C2
+ 	{
+diff --git a/tests/test-transit.cpp b/tests/test-transit.cpp
+new file mode 100644
+index 00000000..5b6cdaaa
+--- /dev/null
++++ b/tests/test-transit.cpp
+@@ -0,0 +1,358 @@
++// INIM fork F-6: runtime transit policy over the control channel
++// (docs/plans/f6-test-matrix.md T1-T9). In process, over socketpair; the global
++// RouterContext and Tunnels without a running router service, so
++// SetTransitPolicy and GetTransitState run inline.
++#include <cassert>
++#include <chrono>
++#include <future>
++#include <iostream>
++#include <memory>
++#include <set>
++#include <thread>
++#include <sys/socket.h>
++#include <unistd.h>
++#include "Destination.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "Identity.h"
++#include "Log.h"
++#include "RouterContext.h"
++#include "Tunnel.h"
++#include "InimCbor.h"
++#include "InimControl.h"
++#include "inim-test-sock.h"
++
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++
++static int g_Checks = 0;
++#define CHECK(x) do { assert (x); g_Checks++; } while (0)
++
++static void SendMsg (int fd, const Value& v)
++{
++	std::vector<uint8_t> body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	uint32_t len = body.size ();
++	uint8_t h[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
++	assert (WriteAll (fd, h, 4));
++	assert (WriteAll (fd, body.data (), body.size ()));
++}
++
++static bool Recv (int fd, Value& out, int timeoutMs = 5000)
++{
++	uint8_t h[4];
++	if (ReadAll (fd, h, 4, timeoutMs) != 1) return false;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	assert (len > 0 && len <= 65535);
++	std::vector<uint8_t> body (len);
++	if (ReadAll (fd, body.data (), len, timeoutMs) != 1) return false;
++	std::string err;
++	assert (i2p::inim::cbor::Decode (body.data (), body.size (), out, err));
++	return true;
++}
++
++static std::string Text (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return (v && v->IsText ()) ? v->GetText () : std::string ("<none>");
++}
++
++static bool IsUintField (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return v && v->IsUint ();
++}
++
++static uint64_t Uint (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	assert (v && v->IsUint ());
++	return v->GetUint ();
++}
++
++static bool Bool (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	assert (v && v->IsBool ());
++	return v->GetBool ();
++}
++
++static bool IsOk (const Value& m)
++{
++	auto v = m.Get ("ok");
++	return v && v->IsBool () && v->GetBool ();
++}
++
++static Value Req (uint64_t id, const std::string& op)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (id)).Set ("op", Value::Text (op));
++	return m;
++}
++
++static Value Set (uint64_t id, bool enabled, uint64_t share, uint64_t maxTunnels)
++{
++	auto m = Req (id, "transit.set");
++	m.Set ("enabled", Value::Bool (enabled)).Set ("share", Value::Uint (share)).Set ("max_tunnels", Value::Uint (maxTunnels));
++	return m;
++}
++
++static Value Call (int fd, const Value& req)
++{
++	SendMsg (fd, req);
++	Value r;
++	assert (Recv (fd, r));
++	assert (Text (r, "t") == "res");
++	assert (Uint (r, "id") == req.Get ("id")->GetUint ());
++	return r;
++}
++
++static bool IsBadArgs (const Value& r)
++{
++	return !IsOk (r) && Text (r, "err") == "bad_args";
++}
++
++struct Conn
++{
++	int fd = -1;
++	Conn (i2p::client::InimControlServer& srv)
++	{
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		fd = sv[1];
++		auto m = Value::Map ();
++		m.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (1));
++		SendMsg (fd, m);
++		Value r; assert (Recv (fd, r));
++		assert (Text (r, "t") == "hello");
++		hello = r;
++	}
++	~Conn () { if (fd >= 0) close (fd); }
++	Value hello;
++};
++
++// run f in the destination's thread and wait (the session map belongs to it)
++static void RunInDest (boost::asio::io_context& service, std::function<void ()> f)
++{
++	std::promise<void> done;
++	boost::asio::post (service, [&]() { f (); done.set_value (); });
++	done.get_future ().wait ();
++}
++
++struct Policy { bool accepts; int share; uint32_t maxTunnels; };
++
++static Policy RouterPolicy ()
++{
++	return { i2p::context.AcceptsTunnels (), i2p::context.GetShareRatio (),
++		i2p::tunnel::tunnels.GetMaxNumTransitTunnels () };
++}
++
++static bool SamePolicy (const Policy& a, const Policy& b)
++{
++	return a.accepts == b.accepts && a.share == b.share && a.maxTunnels == b.maxTunnels;
++}
++
++// the state fields of transit.get / transit.set / router.subscribe results
++static void CheckState (const Value& r, const Policy& p)
++{
++	CHECK (IsOk (r));
++	CHECK (Bool (r, "enabled") == p.accepts);
++	CHECK (Uint (r, "share") == (uint64_t)p.share);
++	CHECK (Uint (r, "max_tunnels") == p.maxTunnels);
++	for (const char * k: { "transit_tunnels", "bandwidth", "accepted", "declined" })
++		CHECK (IsUintField (r, k));
++	auto c = Text (r, "congestion");
++	CHECK (c == "low" || c == "medium" || c == "high" || c == "reject_all");
++	CHECK (r.GetMap ().size () == 11); // t, id, ok + the eight state fields
++}
++
++static void CheckEvent (const Value& ev, const Policy& p, const char * reason, uint64_t seq)
++{
++	CHECK (Text (ev, "t") == "ev" && Text (ev, "ev") == "transit");
++	CHECK (Bool (ev, "enabled") == p.accepts);
++	CHECK (Uint (ev, "share") == (uint64_t)p.share);
++	CHECK (Uint (ev, "max_tunnels") == p.maxTunnels);
++	CHECK (Text (ev, "reason") == reason);
++	CHECK (Uint (ev, "seq") == seq);
++	CHECK (!ev.Get ("dest")); // a router event
++}
++
++int main ()
++{
++	char logTemplate[] = "/tmp/test-transit-log-XXXXXX";
++	int logFd = mkstemp (logTemplate); assert (logFd >= 0); close (logFd);
++	i2p::log::Logger ().SendTo (logTemplate);
++	i2p::log::Logger ().SetLogLevel ("debug");
++	i2p::log::Logger ().Start ();
++
++	// a destination for T9 (F-5 events share the connection's seq)
++	boost::asio::io_context destService;
++	auto work = boost::asio::make_work_guard (destService);
++	std::thread destThread ([&destService]() { destService.run (); });
++	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	auto dest = std::make_shared<i2p::client::ClientDestination> (destService, keys, false, nullptr);
++	auto ident = dest->GetIdentHash ();
++	std::vector<uint8_t> destId (ident.data (), ident.data () + 32);
++
++	// the policy the router starts with (i2pd defaults)
++	i2p::context.SetAcceptsTunnels (true);
++	i2p::context.SetShareRatio (100);
++	i2p::tunnel::tunnels.SetMaxNumTransitTunnels (25000);
++	const Policy start = RouterPolicy ();
++
++	i2p::client::InimControlServer srv ("", [dest, ident](const i2p::data::IdentHash& h,
++		i2p::client::InimControlServer::DestinationHandler handler)
++		{
++			handler (h == ident ? std::static_pointer_cast<i2p::client::LeaseSetDestination> (dest) : nullptr);
++		});
++	srv.Start ();
++
++	// T1
++	{
++		Conn c (srv);
++		auto ops = c.hello.Get ("ops");
++		CHECK (ops && ops->IsArray () && ops->GetArray ().size () == 12);
++		std::set<std::string> got;
++		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
++		CHECK (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
++			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe",
++			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe" }));
++		CHECK (srv.GetOps ().size () == 12);
++		std::cout << "T1 hello lists 12 operations: F-8, F-5 and transit.get, transit.set, router.subscribe, router.unsubscribe" << std::endl;
++	}
++
++	// T2
++	{
++		Conn c (srv);
++		auto r = Call (c.fd, Req (1, "transit.get"));
++		CheckState (r, start);
++		CHECK (Uint (r, "transit_tunnels") == i2p::tunnel::tunnels.CountTransitTunnels ());
++		CHECK (Uint (r, "accepted") == i2p::tunnel::tunnels.GetNumTransitTunnelsAccepted ());
++		CHECK (Uint (r, "declined") == i2p::tunnel::tunnels.GetNumTransitTunnelsDeclined ());
++		CHECK (Uint (r, "bandwidth") == i2p::context.GetBandwidthLimit ());
++		std::cout << "T2 transit.get: enabled, share, max_tunnels, transit_tunnels, congestion, bandwidth, accepted, declined" << std::endl;
++	}
++
++	// T3
++	{
++		Conn c (srv);
++		auto r = Call (c.fd, Set (1, false, 20, 300));
++		CheckState (r, { false, 20, 300 });
++		CHECK (SamePolicy (RouterPolicy (), { false, 20, 300 }));
++		r = Call (c.fd, Req (2, "transit.get"));
++		CheckState (r, { false, 20, 300 });
++		r = Call (c.fd, Set (3, true, 100, 25000));
++		CheckState (r, start);
++		CHECK (SamePolicy (RouterPolicy (), start));
++		std::cout << "T3 transit.set applies enabled, share, max_tunnels to the router and returns them read back" << std::endl;
++	}
++
++	// T4
++	{
++		Conn c (srv);
++		uint64_t id = 10;
++		std::vector<Value> bad;
++		{ auto m = Req (id, "transit.set"); m.Set ("share", Value::Uint (50)).Set ("max_tunnels", Value::Uint (10)); bad.push_back (m); }
++		{ auto m = Req (id, "transit.set"); m.Set ("enabled", Value::Bool (false)).Set ("max_tunnels", Value::Uint (10)); bad.push_back (m); }
++		{ auto m = Req (id, "transit.set"); m.Set ("enabled", Value::Bool (false)).Set ("share", Value::Uint (50)); bad.push_back (m); }
++		{ auto m = Set (id, false, 50, 10); m.Set ("extra", Value::Uint (1)); bad.push_back (m); }
++		{ auto m = Set (id, false, 50, 10); m.Set ("dest", Value::Bytes (destId)); bad.push_back (m); }
++		bad.push_back (Set (id, false, 101, 10));
++		bad.push_back (Set (id, false, 50, 0));
++		bad.push_back (Set (id, false, 50, 100001));
++		{ auto m = Set (id, false, 50, 10); m.Set ("enabled", Value::Uint (0)); bad.push_back (m); }
++		{ auto m = Set (id, false, 50, 10); m.Set ("share", Value::Nint (1)); bad.push_back (m); }
++		{ auto m = Req (id, "transit.get"); m.Set ("dest", Value::Bytes (destId)); bad.push_back (m); }
++		{ auto m = Req (id, "router.subscribe"); m.Set ("events", Value::Array ().Push (Value::Text ("ready"))); bad.push_back (m); }
++		{ auto m = Req (id, "router.subscribe"); m.Set ("events", Value::Array ().Push (Value::Text ("transit")).Push (Value::Text ("transit"))); bad.push_back (m); }
++		{ auto m = Req (id, "router.subscribe"); m.Set ("events", Value::Array ()); bad.push_back (m); }
++		{ auto m = Req (id, "router.unsubscribe"); m.Set ("dest", Value::Bytes (destId)); bad.push_back (m); }
++		for (auto& m: bad)
++		{
++			m.Set ("id", Value::Uint (++id));
++			auto r = Call (c.fd, m);
++			CHECK (IsBadArgs (r));
++			CHECK (SamePolicy (RouterPolicy (), start));
++		}
++		CHECK (bad.size () == 15);
++		// limits themselves are accepted
++		CheckState (Call (c.fd, Set (++id, true, 0, 1)), { true, 0, 1 });
++		CheckState (Call (c.fd, Set (++id, true, 100, 100000)), { true, 100, 100000 });
++		CheckState (Call (c.fd, Set (++id, true, 100, 25000)), start);
++		std::cout << "T4 15 malformed requests -> bad_args, router unchanged; share 0/100, max_tunnels 1/100000 accepted" << std::endl;
++	}
++
++	// T5, T6, T7, T8
++	{
++		Conn a (srv), b (srv);
++		auto r = Call (a.fd, Req (1, "router.subscribe"));
++		CheckState (r, start); // the snapshot
++		r = Call (b.fd, Set (1, false, 30, 500));
++		CheckState (r, { false, 30, 500 });
++		Value ev;
++		CHECK (Recv (a.fd, ev, 3000));
++		CheckEvent (ev, { false, 30, 500 }, "control", 1);
++		CHECK (!Recv (b.fd, ev, 1500)); // B did not subscribe
++		std::cout << "T5 router.subscribe snapshot; transit.set on B -> event on A (reason control, seq 1), none on B" << std::endl;
++
++		r = Call (b.fd, Set (2, false, 30, 500));
++		CheckState (r, { false, 30, 500 });
++		CHECK (!Recv (a.fd, ev, 2500)); // also no watcher event: nothing changed
++		std::cout << "T6 transit.set with the current values -> no event" << std::endl;
++
++		i2p::context.SetAcceptsTunnels (true); // as the router itself would, not over the channel
++		CHECK (Recv (a.fd, ev, 3000));
++		CheckEvent (ev, { true, 30, 500 }, "router", 2);
++		i2p::context.SetAcceptsTunnels (false); // the SIGINT handler's change
++		CHECK (Recv (a.fd, ev, 3000));
++		CheckEvent (ev, { false, 30, 500 }, "router", 3);
++		CHECK (!Recv (a.fd, ev, 1500)); // one event per change
++		std::cout << "T7 the router's own change (SetAcceptsTunnels) -> event reason router within 3 s, seq 2, 3" << std::endl;
++
++		r = Call (a.fd, Req (2, "router.unsubscribe"));
++		CHECK (IsOk (r) && r.GetMap ().size () == 3);
++		r = Call (b.fd, Set (3, true, 100, 25000));
++		CheckState (r, start);
++		CHECK (!Recv (a.fd, ev, 2500));
++		std::cout << "T8 router.unsubscribe -> no further event" << std::endl;
++	}
++
++	// T9
++	{
++		Conn c (srv);
++		auto m = Req (1, "subscribe");
++		m.Set ("dest", Value::Bytes (destId));
++		auto r = Call (c.fd, m);
++		CHECK (IsOk (r));
++		auto e = Req (2, "router.subscribe");
++		e.Set ("events", Value::Array ().Push (Value::Text ("transit")));
++		r = Call (c.fd, e);
++		CheckState (r, start);
++		i2p::data::Tag<32> k; k.Randomize ();
++		RunInDest (destService, [&]() // F-5 event session_up, seq 1
++			{ dest->AddECIESx25519Session (k, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false)); });
++		Value ev;
++		CHECK (Recv (c.fd, ev, 3000));
++		CHECK (Text (ev, "ev") == "session_up" && Uint (ev, "seq") == 1 && ev.Get ("dest"));
++		i2p::context.SetShareRatio (40); // router event, seq 2
++		CHECK (Recv (c.fd, ev, 3000));
++		CheckEvent (ev, { true, 40, 25000 }, "router", 2);
++		RunInDest (destService, [&]() { dest->RevokeECIESx25519Session (k); }); // session_down, seq 3
++		CHECK (Recv (c.fd, ev, 3000));
++		CHECK (Text (ev, "ev") == "session_down" && Uint (ev, "seq") == 3);
++		i2p::context.SetShareRatio (100);
++		CHECK (Recv (c.fd, ev, 3000));
++		CheckEvent (ev, start, "router", 4);
++		std::cout << "T9 destination and router events on one connection share one seq: 1, 2, 3, 4" << std::endl;
++	}
++
++	srv.Stop ();
++	work.reset ();
++	destService.stop ();
++	destThread.join ();
++	i2p::log::Logger ().Stop ();
++	unlink (logTemplate);
++	std::cout << "test-transit: all checks passed (" << g_Checks << " checks)" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

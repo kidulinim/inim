@@ -37,6 +37,10 @@ Modes:
          F-9: Datagram2/3 over I2CP with inim.requireDatagramSender on S
          (srv), a spoofed sender dropped, a session without the option as
          control; see docs/plans/f9-test-matrix.md.
+  tr1  - 0 <b33name> <helper> <cli-keys> <srv-keys> <ptr.json>
+         F-6: srv's transit policy changed over its control channel; I2CP
+         sessions on cli with explicitPeers = srv show whether srv accepts or
+         declines; see docs/plans/f6-test-matrix.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -2910,6 +2914,244 @@ def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeou
                 return True, removal_time_local, result_word
     return False, removal_time_local, ""
 
+def tr_ri(path):
+    """srv's router.info: (router hash in I2P base64, caps), or (None, None)
+    while the file is missing or half written. Parsed here by the RouterInfo
+    layout -- identity (387 bytes + certificate payload), published, the
+    addresses, peer size, then the properties as an I2P mapping
+    (len key '=' len value ';') -- because e1-parse-ri.py is a diagnostic
+    printer that does not split mapping entries."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        ident_len = 387 + struct.unpack(">H", data[385:387])[0]
+        ident = hashlib.sha256(data[:ident_len]).digest()
+        o = ident_len + 8                         # published
+        n = data[o]; o += 1
+        for _ in range(n):
+            o += 1 + 8                            # cost, date
+            o += 1 + data[o]                      # transport style
+            o += 2 + struct.unpack(">H", data[o:o + 2])[0]   # options
+        o += 1                                    # peer size (0)
+        size = struct.unpack(">H", data[o:o + 2])[0]; o += 2
+        end = o + size
+        props = {}
+        while o < end:
+            kl = data[o]; k = data[o + 1:o + 1 + kl]; o += 1 + kl
+            if data[o:o + 1] != b"=":
+                return None, None
+            o += 1
+            vl = data[o]; v = data[o + 1:o + 1 + vl]; o += 1 + vl
+            if data[o:o + 1] != b";":
+                return None, None
+            o += 1
+            props[k.decode()] = v.decode()
+        if o != end or "caps" not in props:
+            return None, None
+        return base64.b64encode(ident).decode().replace("+", "-").replace("/", "~"), props["caps"]
+    except Exception:
+        return None, None
+
+
+def run_tr1(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """F-6 stand mode (docs/plans/f6-test-matrix.md, rows 0-10). srv's
+    transit policy is changed over its control channel; I2CP sessions on cli
+    with explicitPeers = srv (length 1) make every build request go to srv,
+    so srv's accepted/declined counters answer whether the policy holds.
+    Prints tr_cN=ok|fail lines for e1-run.sh."""
+    import inimctl, shutil, signal, tempfile
+    with open(params_path) as f:
+        p = json.load(f)
+    srv_ident_b32 = derive_ident(helper, srvkeys)
+    print("F-6 tr1: runtime transit policy on srv")
+    print(f"srv_identity={srv_ident_b32}")
+    results = {}
+
+    def crit(n, ok, detail):
+        results[n] = ok
+        print(f"tr_c{n}={'ok' if ok else 'fail'} {detail}")
+
+    def hms():
+        return time.strftime("%H:%M:%S", time.localtime())
+
+    def st(r):
+        """the transit state fields of a result, for the log"""
+        if not r:
+            return "none"
+        return " ".join(f"{k}={r.get(k)}" for k in ("enabled", "share", "max_tunnels", "transit_tunnels",
+                                                   "congestion", "accepted", "declined"))
+
+    srv_hash, caps0 = None, None
+    end = time.time() + 30
+    while time.time() < end and not srv_hash:
+        srv_hash, caps0 = tr_ri(p["srv_router_info"])
+        if not srv_hash:
+            time.sleep(1)
+    if not srv_hash:
+        print("  FAIL: srv's router.info unreadable")
+        return 1
+    print(f"srv_router_caps_start={caps0}")
+    keydir = tempfile.mkdtemp(prefix="inim-tr1-")
+    sessions = []
+    ctl = None
+    try:
+        def open_session(tag):
+            kf = os.path.join(keydir, tag + ".keys")
+            subprocess.check_output([helper, "gen", kf])
+            opts = ("i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=1;"
+                    f"inbound.quantity=2;outbound.quantity=2;explicitPeers={srv_hash}")
+            s_ = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), tag, opts=opts)
+            sessions.append(s_)
+            print(f"  [{tag}] opened {hms()} (explicitPeers = srv, length 1, 2+2 tunnels)")
+            return s_
+
+        def get(label):
+            return ctl_call(ctl, label, "transit.get")
+
+        def tset(label, enabled, share, max_tunnels):
+            return ctl_call(ctl, label, "transit.set", enabled=enabled, share=share, max_tunnels=max_tunnels)
+
+        def settle(sec):
+            pump(list(sessions) + [ctl], sec)
+
+        def wait_caps(want_g, budget=10):
+            caps = None
+            end_ = time.time() + budget
+            while time.time() < end_:
+                _, caps = tr_ri(p["srv_router_info"])
+                if caps is not None and (("G" in caps) == want_g):
+                    return True, caps
+                pump(list(sessions) + [ctl], 1)
+            return False, caps
+
+        def tev(reason, **want):
+            def pred(e):
+                return (e.get("ev") == "transit" and e.get("reason") == reason
+                        and all(e.get(k) == v for k, v in want.items()))
+            return ev_wait(ctl, sessions, pred, 5)
+
+        def declines(base, budget=60):
+            """service everything until srv's declined has grown by 2 over base"""
+            last = [None]
+            end_ = time.time() + budget
+            while time.time() < end_:
+                pump(list(sessions) + [ctl], 3)
+                r_ = ctl.req("transit.get")
+                last[0] = r_
+                if r_.get("ok") and r_.get("declined", 0) >= base["declined"] + 2:
+                    break
+            return last[0]
+
+        ctl = inimctl.CtlClient(p["srv_ctl"])
+        h = ctl.hello()
+        # 0
+        ops = set(h.get("ops", []))
+        r0 = get("get0")
+        sub = ctl_call(ctl, "router_subscribe", "router.subscribe")
+        want_ops = {"transit.get", "transit.set", "router.subscribe", "router.unsubscribe"}
+        crit(0, want_ops <= ops and len(ops) == 12 and r0 and r0.get("enabled") is True and r0.get("share") == 100
+             and sub and all(sub.get(k) == r0.get(k) for k in ("enabled", "share", "max_tunnels")),
+             f"ops={len(ops)} transit_ops={len(want_ops & ops)}/4; get: {st(r0)}; snapshot: {st(sub)}")
+        if not (r0 and sub):
+            return 1
+        # 1
+        p1 = open_session("P1")
+        ok1 = ready_pumped(p1, [s_ for s_ in sessions if s_ is not p1] + [ctl], 90)
+        r1 = get("get1")
+        crit(1, ok1 and r1 and r1["accepted"] >= r0["accepted"] + 2 and r1["transit_tunnels"] >= 2,
+             f"P1 ready={ok1} at {hms()}; accepted {r0['accepted']}->{(r1 or {}).get('accepted')}, transit_tunnels={(r1 or {}).get('transit_tunnels')}")
+        # 2
+        r2 = tset("set_off", False, 100, 25000)
+        e2 = tev("control", enabled=False, share=100, max_tunnels=25000)
+        crit(2, bool(r2) and r2.get("enabled") is False and r2.get("congestion") == "reject_all" and e2 is not None,
+             f"response: {st(r2)}; event: {ev_line('srv', e2) if e2 else 'none'}")
+        # 3
+        g3, caps3 = wait_caps(True)
+        crit(3, g3, f"router.info caps={caps3} (cap G expected within 10 s)")
+        # 4
+        settle(1)
+        b4 = get("base_off")   # a record in flight before the change is counted by now
+        p2 = open_session("P2")
+        r4 = declines(b4) if b4 else None
+        crit(4, bool(b4) and bool(r4) and r4["declined"] >= b4["declined"] + 2 and r4["accepted"] == b4["accepted"]
+             and not p2.ls_sent,
+             f"transit off: declined {(b4 or {}).get('declined')}->{(r4 or {}).get('declined')}, accepted {(b4 or {}).get('accepted')}->{(r4 or {}).get('accepted')}, P2 ready={p2.ls_sent} at {hms()}")
+        # 5
+        r5 = tset("set_on50", True, 50, 25000)
+        e5 = tev("control", enabled=True, share=50, max_tunnels=25000)
+        g5, caps5 = wait_caps(False)
+        crit(5, bool(r5) and r5.get("enabled") is True and r5.get("share") == 50
+             and r5.get("congestion") != "reject_all" and e5 is not None and g5,
+             f"response: {st(r5)}; event: {ev_line('srv', e5) if e5 else 'none'}; router.info caps={caps5}")
+        # 6
+        ok6 = ready_pumped(p2, [s_ for s_ in sessions if s_ is not p2] + [ctl], 90)
+        r6 = get("get6")
+        crit(6, ok6 and bool(r5) and bool(r6) and r6["accepted"] > r5["accepted"],
+             f"P2 ready={ok6} at {hms()}; accepted {(r5 or {}).get('accepted')}->{(r6 or {}).get('accepted')}")
+        # 7
+        pre7 = (r6 or {}).get("transit_tunnels", 0)
+        r7 = tset("set_max1", True, 50, 1)
+        e7 = tev("control", enabled=True, share=50, max_tunnels=1)
+        settle(1)
+        b7 = get("base_max1")
+        p3 = open_session("P3")
+        r7b = declines(b7) if b7 else None
+        crit(7, pre7 >= 1 and bool(r7) and r7.get("max_tunnels") == 1 and e7 is not None and bool(b7) and bool(r7b)
+             and r7b["declined"] >= b7["declined"] + 2 and r7b["accepted"] == b7["accepted"] and not p3.ls_sent,
+             f"transit_tunnels={pre7}; response: {st(r7)}; event: {'yes' if e7 else 'none'}; "
+             f"declined {(b7 or {}).get('declined')}->{(r7b or {}).get('declined')}, accepted {(b7 or {}).get('accepted')}->{(r7b or {}).get('accepted')}, P3 ready={p3.ls_sent}")
+        # 8
+        bad = ctl.req("transit.set", enabled=True, share=101, max_tunnels=25000)
+        r8 = get("get8")
+        crit(8, not bad.get("ok") and bad.get("err") == "bad_args" and bool(r8)
+             and (r8.get("enabled"), r8.get("share"), r8.get("max_tunnels")) == (True, 50, 1),
+             f"share 101 -> {bad.get('err')}; then {st(r8)}")
+        # 9
+        r9 = get("get9")
+        tt9 = (r9 or {}).get("transit_tunnels", 0)
+        e9 = None
+        detail9 = ""
+        if tt9 >= 1:
+            with open(p["srv_pid_file"]) as f:
+                srv_pid = int(f.read().strip())
+            print(f"sigint_time_local={hms()} srv_pid={srv_pid}")
+            os.kill(srv_pid, signal.SIGINT)
+            try:
+                e9 = tev("router", enabled=False)
+            except Exception as ex:   # the router closed the channel
+                detail9 = f"; control channel: {ex}"
+        crit(9, tt9 >= 1 and e9 is not None,
+             f"transit_tunnels={tt9} before SIGINT; event: {ev_line('srv', e9) if e9 else 'none'}{detail9}")
+        # 10
+        seqs = [e.get("seq") for e in ctl.events]
+        trs = [(e.get("ev"), e.get("reason")) for e in ctl.events]
+        for e in ctl.events:
+            print(ev_line("srv", e))
+        crit(10, seqs == [1, 2, 3, 4] and trs == [("transit", "control")] * 3 + [("transit", "router")]
+             and not any("dest" in e for e in ctl.events),
+             f"seq={seqs} events={trs}")
+    except Exception as ex:
+        print(f"  FAIL: exception {type(ex).__name__}: {ex}")
+        return 1
+    finally:
+        for s_ in sessions:
+            try:
+                s_.sock.close()
+            except OSError:
+                pass
+        if ctl:
+            ctl.close()
+        shutil.rmtree(keydir, ignore_errors=True)
+    missing = [n for n in range(11) if n not in results]
+    for n in missing:
+        print(f"tr_c{n}=fail not evaluated")
+    if missing or not all(results.values()):
+        print("  FAIL: tr1: " + ", ".join(str(n) for n in range(11) if not results.get(n)))
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -2934,6 +3176,9 @@ if __name__ == "__main__":
     elif mode == "e4":
         rc = run_e4(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "tr1":
+        rc = run_tr1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "dg1":
         rc = run_dg1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

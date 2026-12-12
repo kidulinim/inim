@@ -25,7 +25,8 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/p4.json" "$E1MAT/allowlistctl.enable" "$E1MAT/allowlistctl.trigger" \
       "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json" \
       "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat" \
-      "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json"
+      "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json" \
+      "$E1MAT/srv-ctl.enable" "$E1MAT/ptr.json"
 # E-2 materials (created only by the e2 block below)
 rm -f "$E1MAT/pe2.json" "$E1MAT/e2-ls.dat" "$E1MAT/e2-expected.txt" "$E1MAT/e2-f12scan.txt" "$E1MAT"/e2-peer-*.keys
 # E-4 materials (created only by the e4 block below)
@@ -417,6 +418,29 @@ EOF
   echo "[e1-run] E-6: S (srv.keys) republishes at T = $E6_POINTS; sockets in $CTL_SOCKDIR"
 fi
 
+# F-6 stand mode tr1 (docs/plans/f6-test-matrix.md): srv keeps its server
+# tunnel and gets the INIM control channel only (marker srv-ctl.enable); cli
+# runs I2CP on its Unix socket. The probe changes srv's transit policy and
+# opens sessions on cli whose tunnels go through srv (explicitPeers); srv's
+# router.info shows the congestion cap, srv.pid takes the SIGINT of row 9.
+if [ "$CASE" = tr1 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-ctl.enable"
+  cat > "$E1MAT/ptr.json" <<EOF
+{
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "srv_ctl": "$CTL_SOCKDIR/srv-ctl.sock",
+  "srv_router_info": "$WDIR/srv/data/router.info",
+  "srv_pid_file": "$WDIR/srv.pid",
+  "srv_log_path": "$WDIR/srv.stdout"
+}
+EOF
+  echo "[e1-run] F-6: srv control channel and cli I2CP in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -518,8 +542,9 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1)
-    # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|tr1)
+    # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
+    # F-6 (tr1) resolves nothing
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -701,6 +726,7 @@ case "$CASE" in
   e4) PROBE_LAST="$E1MAT/pe4.json";;
   e6) PROBE_LAST="$E1MAT/pe6.json";;
   dg1) PROBE_LAST="$E1MAT/pdg.json";;
+  tr1) PROBE_LAST="$E1MAT/ptr.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
@@ -722,6 +748,8 @@ if [ "$CASE" = e6 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E6_CREDS="$E6_CREDS" E1_E6_LS_PRIV="$E6_LS_PRIV"
 fi
+# F-6: cli's I2CP and srv's control channel from ptr.json
+[ "$CASE" = tr1 ] && { PROBE_HOST=-; PROBE_PORT=0; }
 # F-9: same; the four owner LeaseSet keys and the credentials for S and S2
 if [ "$CASE" = dg1 ]; then
   PROBE_HOST=-; PROBE_PORT=0
@@ -1588,6 +1616,32 @@ case "$CASE" in
     fi
     ;;
 esac
+
+# F-6 stand mode (docs/plans/f6-test-matrix.md): the probe's tr_cN lines plus
+# srv.log: the policy changes applied in the router thread, and the graceful
+# shutdown the SIGINT of row 9 started
+if [ "$CASE" = tr1 ]; then
+  CL="$LOGDIR/$CASE.txt"; CSRV="$WDIR/srv.stdout"
+  { echo ""; echo "---- F-6 criteria (f6-test-matrix.md) ----"; } >> "$CL"
+  t_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  t_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  for n in $(seq 0 10); do
+    line=$(grep -a "^tr_c$n=" "$CL" | head -1)
+    case "$line" in
+      "tr_c$n=ok "*) t_ok "$n: ${line#tr_c$n=ok }";;
+      *) t_fail "$n: ${line:-no result line}";;
+    esac
+  done
+  np=$(grep -ac "Router: Transit policy: " "$CSRV")
+  nc=$(grep -ac "InimControl: transit policy changed (control)" "$CSRV")
+  nr=$(grep -ac "InimControl: transit policy changed (router)" "$CSRV")
+  ng=$(grep -ac "Graceful shutdown after" "$CSRV")
+  if [ "$np" = 3 ] && [ "$nc" = 3 ] && [ "$nr" = 1 ] && [ "$ng" = 1 ]; then
+    t_ok "srv.log: 3 policy changes applied in the router thread, 3 reported (control), 1 (router) after the graceful shutdown began"
+  else
+    t_fail "srv.log: applied=$np control=$nc router=$nr graceful=$ng (expected 3 3 1 1)"
+  fi
+fi
 
 # E-4 stand mode (docs/plans/e4-test-matrix.md): criteria from the probe's
 # markers and the router logs

@@ -71,12 +71,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + F-7 surface check regular/hooks): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit in both images + F-7 surface check regular/hooks): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit in both images + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -160,7 +160,7 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
           els*|ctl2*|ev*|e2*|e4*|e6*|dg1*)
@@ -190,7 +190,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -217,7 +217,7 @@ else
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
     # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 tr1}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -270,6 +270,8 @@ else
         e6)        need="OK(V7)|OK(e6): 0:|OK(e6): C0:|OK(e6): 1:|OK(e6): 2:|OK(e6): 3:|OK(e6): 4:|OK(e6): 5:|PASS (scenario expectations" ;;
         # F-9 stand mode (docs/plans/f9-test-matrix.md)
         dg1)       need="OK(V7)|OK(dg1): 0:|OK(dg1): C0:|OK(dg1): 1:|OK(dg1): 2:|OK(dg1): 3:|OK(dg1): 4:|OK(dg1): 5:|OK(dg1): 6:|OK(dg1): 7:|OK(dg1): 8:|OK(dg1): 9:|PASS (scenario expectations" ;;
+        # F-6 stand mode (docs/plans/f6-test-matrix.md)
+        tr1)       need="OK(V7)|OK(tr1): 0:|OK(tr1): 1:|OK(tr1): 2:|OK(tr1): 3:|OK(tr1): 4:|OK(tr1): 5:|OK(tr1): 6:|OK(tr1): 7:|OK(tr1): 8:|OK(tr1): 9:|OK(tr1): 10:|OK(tr1): srv.log:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

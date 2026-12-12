@@ -4,7 +4,7 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-11)
+## State (2026-12-12)
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
@@ -13,9 +13,9 @@ record.
   0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check),
   0013 (hardening: LeaseSet static key only for X25519 key types),
   0014 (F-7: stripped surfaces), 0015 (F-8 amendment: start errors
-  stop the router)
+  stop the router), 0016 (F-6: runtime transit policy)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  twelve unit tests pass.
+  thirteen unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -42,6 +42,23 @@ record.
 - F-7 + F-8 amendment (0015): passed, CI run of record 48783172815, 25/25 modes
   ([results](docs/plans/f7-results.md)); the same run verifies 0015 (F-8
   amendment, owner decision 2026-12-11). Then F-6 in L1, E-9 in L2.
+- F-6 (0016): implemented, local PASS (unit test `test-transit`, stand mode
+  `tr1`, 26 modes in CI); CI run of record pending
+  ([results](docs/plans/f6-results.md)). Router-level control operations
+  (`transit.*`, `router.*`) take no `dest` — a `dest` key is `bad_args`;
+  destination operations still require it. `hello` lists twelve operations:
+  a test that pins the list (test-control C1, test-transit T1) changes with
+  every new operation.
+- A stand check that needs build requests to reach one router must not rely
+  on normal peer selection: after one decline the builder marks that peer bad
+  for 5.5 min (`PEER_PROFILE_DECLINED_RECENTLY_INTERVAL`). `tr1` uses I2CP
+  sessions with `explicitPeers` (no profile check, every hop is that router).
+- `e1-parse-ri.py` is a diagnostic printer: it does not split the RouterInfo
+  property mapping, so it never prints a usable `caps` line. For caps or the
+  router hash in a check use `tr_ri` in `e1-probe.py`.
+- On SIGINT a router with no transit tunnels finishes its graceful shutdown
+  within a second and closes the control channel; the `transit` event
+  (`reason` `router`) arrives only when transit tunnels keep it waiting.
 - test-control C7 (F-8) race fixed in 0014 (seen once more locally on
   2026-12-11): the `hello` after a wrong-uid connect is sent best effort, the
   check is that the connection closes without data (25/25 under full CPU load).

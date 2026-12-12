@@ -140,6 +140,12 @@ CONF
       echo "i2cp.tcp = true" >> "$WDIR/$name/i2pd.conf"
     fi
   fi
+  # F-6 stand mode tr1 (e1-run.sh, marker srv-ctl.enable): srv keeps its
+  # server tunnel and gets only the INIM control channel, in the ctl.enable
+  # socket directory
+  if [ "$name" = srv ] && [ "$i2cp" != true ] && [ -f "$E1MAT/srv-ctl.enable" ] && [ -f "$E1MAT/ctl.enable" ]; then
+    echo "inim.control.unixsocket = $(head -1 "$E1MAT/ctl.enable")/srv-ctl.sock" >> "$WDIR/$name/i2pd.conf"
+  fi
   # E-1 test-only key-ring preload for the client (INIM_TEST_HOOKS builds only)
   if [ "$name" = cli ] && [ -f "$E1MAT/keyring.json" ]; then
     echo "inim.test.keyring = $E1MAT/keyring.json" >> "$WDIR/$name/i2pd.conf"

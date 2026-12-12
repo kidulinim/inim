@@ -13,3 +13,11 @@ Transit tunnels are a user option (spec 7.7). Share percentage user-controllable
 
 ## Verification
 E-8 (Android resource use: transit on/off, battery) and F-6 runtime update confirmation event.
+
+F-6 part implemented in fork patch `0016` (2026-12-12): `transit.set` answers
+with the state read back in the router thread (the "router-confirmed" result of
+spec §7.7; `bad_args` or `stopped` is "failed"), and the `transit` event reports
+every change, also the router's own (graceful shutdown). The values map to
+`notransit`, `share` and `limits.transittunnels` as above; running transit tunnels
+are not cut (E-8 measures whether the mobile rule needs that). Criteria and results:
+[f6-test-matrix.md](../plans/f6-test-matrix.md), [f6-results.md](../plans/f6-results.md).

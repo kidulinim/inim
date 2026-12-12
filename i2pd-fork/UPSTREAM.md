@@ -47,9 +47,15 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     control channel stops the router (before NetDB for the listen policy and socket
     paths, after the client context otherwise); `UnixSocketPathError`,
     `LocalServersStartError`; unit tests U7, U8.
+16. `0016` — F-6 runtime transit policy over the control channel: `transit.get`,
+    `transit.set`, `router.subscribe`, `transit` event; `m_AcceptsTunnels`, share and
+    transit limit atomic; accepted/declined counters in `TransitTunnels`; unit test
+    ([f6-transit-policy.md](../docs/plans/f6-transit-policy.md)). On a rebase, keep the
+    two counter lines right after the final `retCode` in both
+    `HandleBuildRequestRecords` paths (short and long records).
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-6; E-3…E-10 per the Phase 1 plan.
+test. Next: F-10 rest; E-3…E-10 per the Phase 1 plan.
 
 Already fixed upstream after 2.61.0, met by F-9
 ([f9-datagrams.md](../docs/plans/f9-datagrams.md) §1.3):
@@ -89,6 +95,15 @@ Upstream-relevant findings, not reported upstream yet:
   console logs and the router keeps running without that service
   ([f7-surfaces.md §4](../docs/plans/f7-surfaces.md)). F-7 (`0014`) and the F-8
   start errors (`0015`) stop the router from `Daemon_Singleton::start` instead.
+- Data races on the transit settings: `RouterContext::m_AcceptsTunnels` is a plain
+  `bool` written by the SIGINT handler (graceful shutdown) and read by the transit
+  thread for every build request record; `m_ShareRatio` and
+  `Tunnels::m_MaxNumTransitTunnels` were changed at run time by the web console and
+  I2PControl while the transit thread read them; `TransitTunnels::GetNumTransitTunnels`
+  returns `std::list::size ()` of a list only the transit thread changes, called from the
+  daemon's shutdown loop and the congestion code. Harmless in practice on x86, undefined
+  behaviour by the standard. Fixed in `0016` (atomics, an atomic copy of the size); a small
+  upstream candidate.
 - The `i2pd` link order (`libi2pd.a` before `libi2pdclient.a`) resolves only because
   the web console pulls Destination and Streaming in first. Not a bug upstream (the
   console is always built there); `0014` links the client library first.
