@@ -1,0 +1,54 @@
+F-6 tr1: runtime transit policy on srv
+srv_identity=ted5dmvjdzh4rzgcqjfleelh3oglah66msqiaijmji23salifuqq
+srv_router_caps_start=X
+ctl_get0=ok {'share': 100, 'enabled': True, 'accepted': 13, 'declined': 0, 'bandwidth': 1000000, 'congestion': 'low', 'max_tunnels': 25000, 'transit_tunnels': 13}
+ctl_router_subscribe=ok {'share': 100, 'enabled': True, 'accepted': 13, 'declined': 0, 'bandwidth': 1000000, 'congestion': 'low', 'max_tunnels': 25000, 'transit_tunnels': 13}
+tr_c0=ok ops=12 transit_ops=4/4; get: enabled=True share=100 max_tunnels=25000 transit_tunnels=13 congestion=low accepted=13 declined=0; snapshot: enabled=True share=100 max_tunnels=25000 transit_tunnels=13 congestion=low accepted=13 declined=0
+  [P1] opened 08:18:14 (explicitPeers = srv, length 1, 2+2 tunnels)
+  [P1] -> CreateLeaseSet2 (1 leases)
+  [P1] session status=1 sessionID=20517 ls_sent=True
+ctl_get1=ok {'share': 100, 'enabled': True, 'accepted': 15, 'declined': 0, 'bandwidth': 1000000, 'congestion': 'low', 'max_tunnels': 25000, 'transit_tunnels': 15}
+tr_c1=ok P1 ready=True at 08:18:35; accepted 13->15, transit_tunnels=15
+ctl_set_off=ok {'share': 100, 'enabled': False, 'accepted': 15, 'declined': 0, 'bandwidth': 1000000, 'congestion': 'reject_all', 'max_tunnels': 25000, 'transit_tunnels': 15}
+tr_c2=ok response: enabled=False share=100 max_tunnels=25000 transit_tunnels=15 congestion=reject_all accepted=15 declined=0; event: ev srv seq=1 transit enabled=False max_tunnels=25000 reason=control share=100
+tr_c3=ok router.info caps=XG (cap G expected within 10 s)
+ctl_base_off=ok {'share': 100, 'enabled': False, 'accepted': 15, 'declined': 0, 'bandwidth': 1000000, 'congestion': 'reject_all', 'max_tunnels': 25000, 'transit_tunnels': 15}
+  [P2] opened 08:18:36 (explicitPeers = srv, length 1, 2+2 tunnels)
+tr_c4=ok transit off: declined 0->2, accepted 15->15, P2 ready=False at 08:18:40
+ctl_set_on50=ok {'share': 50, 'enabled': True, 'accepted': 15, 'declined': 2, 'bandwidth': 1000000, 'congestion': 'low', 'max_tunnels': 25000, 'transit_tunnels': 15}
+tr_c5=ok response: enabled=True share=50 max_tunnels=25000 transit_tunnels=15 congestion=low accepted=15 declined=2; event: ev srv seq=2 transit enabled=True max_tunnels=25000 reason=control share=50; router.info caps=X
+  [P2] -> CreateLeaseSet2 (1 leases)
+  [P2] session status=1 sessionID=16246 ls_sent=True
+ctl_get6=ok {'share': 50, 'enabled': True, 'accepted': 17, 'declined': 2, 'bandwidth': 1000000, 'congestion': 'low', 'max_tunnels': 25000, 'transit_tunnels': 11}
+tr_c6=ok P2 ready=True at 08:18:55; accepted 15->17
+ctl_set_max1=ok {'share': 50, 'enabled': True, 'accepted': 17, 'declined': 2, 'bandwidth': 1000000, 'congestion': 'high', 'max_tunnels': 1, 'transit_tunnels': 11}
+ctl_base_max1=ok {'share': 50, 'enabled': True, 'accepted': 17, 'declined': 2, 'bandwidth': 1000000, 'congestion': 'high', 'max_tunnels': 1, 'transit_tunnels': 11}
+  [P3] opened 08:18:57 (explicitPeers = srv, length 1, 2+2 tunnels)
+tr_c7=ok transit_tunnels=11; response: enabled=True share=50 max_tunnels=1 transit_tunnels=11 congestion=high accepted=17 declined=2; event: yes; declined 2->4, accepted 17->17, P3 ready=False
+ctl_get8=ok {'share': 50, 'enabled': True, 'accepted': 17, 'declined': 4, 'bandwidth': 1000000, 'congestion': 'high', 'max_tunnels': 1, 'transit_tunnels': 11}
+tr_c8=ok share 101 -> bad_args; then enabled=True share=50 max_tunnels=1 transit_tunnels=11 congestion=high accepted=17 declined=4
+ctl_get9=ok {'share': 50, 'enabled': True, 'accepted': 17, 'declined': 4, 'bandwidth': 1000000, 'congestion': 'high', 'max_tunnels': 1, 'transit_tunnels': 11}
+sigint_time_local=08:19:00 srv_pid=21170
+tr_c9=ok transit_tunnels=11 before SIGINT; event: ev srv seq=4 transit enabled=False max_tunnels=1 reason=router share=50
+ev srv seq=1 transit enabled=False max_tunnels=25000 reason=control share=100
+ev srv seq=2 transit enabled=True max_tunnels=25000 reason=control share=50
+ev srv seq=3 transit enabled=True max_tunnels=1 reason=control share=50
+ev srv seq=4 transit enabled=False max_tunnels=1 reason=router share=50
+tr_c10=ok seq=[1, 2, 3, 4] events=[('transit', 'control'), ('transit', 'control'), ('transit', 'control'), ('transit', 'router')]
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-6 criteria (f6-test-matrix.md) ----
+  OK(tr1): 0: ops=12 transit_ops=4/4; get: enabled=True share=100 max_tunnels=25000 transit_tunnels=13 congestion=low accepted=13 declined=0; snapshot: enabled=True share=100 max_tunnels=25000 transit_tunnels=13 congestion=low accepted=13 declined=0
+  OK(tr1): 1: P1 ready=True at 08:18:35; accepted 13->15, transit_tunnels=15
+  OK(tr1): 2: response: enabled=False share=100 max_tunnels=25000 transit_tunnels=15 congestion=reject_all accepted=15 declined=0; event: ev srv seq=1 transit enabled=False max_tunnels=25000 reason=control share=100
+  OK(tr1): 3: router.info caps=XG (cap G expected within 10 s)
+  OK(tr1): 4: transit off: declined 0->2, accepted 15->15, P2 ready=False at 08:18:40
+  OK(tr1): 5: response: enabled=True share=50 max_tunnels=25000 transit_tunnels=15 congestion=low accepted=15 declined=2; event: ev srv seq=2 transit enabled=True max_tunnels=25000 reason=control share=50; router.info caps=X
+  OK(tr1): 6: P2 ready=True at 08:18:55; accepted 15->17
+  OK(tr1): 7: transit_tunnels=11; response: enabled=True share=50 max_tunnels=1 transit_tunnels=11 congestion=high accepted=17 declined=2; event: yes; declined 2->4, accepted 17->17, P3 ready=False
+  OK(tr1): 8: share 101 -> bad_args; then enabled=True share=50 max_tunnels=1 transit_tunnels=11 congestion=high accepted=17 declined=4
+  OK(tr1): 9: transit_tunnels=11 before SIGINT; event: ev srv seq=4 transit enabled=False max_tunnels=1 reason=router share=50
+  OK(tr1): 10: seq=[1, 2, 3, 4] events=[('transit', 'control'), ('transit', 'control'), ('transit', 'control'), ('transit', 'router')]
+  OK(tr1): srv.log: 3 policy changes applied in the router thread, 3 reported (control), 1 (router) after the graceful shutdown began
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
