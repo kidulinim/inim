@@ -54,6 +54,12 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     two counter lines right after the final `retCode` in both
     `HandleBuildRequestRecords` paths (short and long records).
 
+17. `0017` — I2CP: a LeaseSet update that arrives while the client creates a LeaseSet is
+    queued and requested again after the answer
+    ([i2cp-ls-update.md](../docs/plans/i2cp-ls-update.md)). **Upstream candidate**: the
+    drop is in 2.61.0 and in the current `openssl` branch (2026-12-12); not a security
+    issue, can be reported publicly.
+
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: F-10 rest; E-3…E-10 per the Phase 1 plan.
 
@@ -95,6 +101,11 @@ Upstream-relevant findings, not reported upstream yet:
   console logs and the router keeps running without that service
   ([f7-surfaces.md §4](../docs/plans/f7-surfaces.md)). F-7 (`0014`) and the F-8
   start errors (`0015`) stop the router from `Daemon_Singleton::start` instead.
+- `I2CPDestination::PostCreateNewLeaseSet` drops every LeaseSet update that arrives
+  while the client is creating a LeaseSet (`I2CP: LeaseSet is being created`) and never
+  asks again: the LeaseSet keeps the leases of the first request (often one) until the
+  next tunnel event, up to 10 minutes. Fixed in `0017` (queued, requested after the
+  answer); the same few lines would fix upstream.
 - Data races on the transit settings: `RouterContext::m_AcceptsTunnels` is a plain
   `bool` written by the SIGINT handler (graceful shutdown) and read by the transit
   thread for every build request record; `m_ShareRatio` and

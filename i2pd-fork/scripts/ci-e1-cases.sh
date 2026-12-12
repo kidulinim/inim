@@ -31,8 +31,9 @@ E1MAT="${E1MAT:-$PWD/e1-mat}"
 # exported E1_CASES does not reach it). E-2 (e2) joined with its own matrix
 # (docs/plans/e2-test-matrix.md), E-4 (e4) with docs/plans/e4-test-matrix.md;
 # F-5 added `ev1`/`ev2` (docs/plans/f5-test-matrix.md); E-6 (e6) with
-# docs/plans/e6-test-matrix.md; F-6 added `tr1` (docs/plans/f6-test-matrix.md).
-CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 tr1}"
+# docs/plans/e6-test-matrix.md; F-6 added `tr1` (docs/plans/f6-test-matrix.md),
+# patch 0017 `lsq1` (docs/plans/i2cp-ls-update.md).
+CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 tr1 lsq1}"
 export E1_CASES="$CASES"
 
 echo "[ci-e1] using binary: $I2PD"

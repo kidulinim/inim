@@ -13,7 +13,8 @@ record.
   0011 (E-6 LeaseSet size limits), 0012 (F-9, Datagram2/3 sender check),
   0013 (hardening: LeaseSet static key only for X25519 key types),
   0014 (F-7: stripped surfaces), 0015 (F-8 amendment: start errors
-  stop the router), 0016 (F-6: runtime transit policy)
+  stop the router), 0016 (F-6: runtime transit policy), 0017 (I2CP: a
+  LeaseSet update during the client's creation is queued, not lost)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
   thirteen unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
@@ -42,8 +43,10 @@ record.
 - F-7 + F-8 amendment (0015): passed, CI run of record 48783172815, 25/25 modes
   ([results](docs/plans/f7-results.md)); the same run verifies 0015 (F-8
   amendment, owner decision 2026-12-11). Then F-6 in L1, E-9 in L2.
-- F-6 (0016): implemented, local PASS (unit test `test-transit`, stand mode
-  `tr1`, 26 modes in CI); CI run of record pending
+- F-6 (0016): implemented (unit test `test-transit`, stand mode `tr1`). First
+  CI run 48940194123 red: `e6` hit an upstream I2CP race (LeaseSet update
+  dropped while the client creates one), fixed by 0017 with stand mode `lsq1`
+  ([plan](docs/plans/i2cp-ls-update.md)); 27 modes; CI run of record pending
   ([results](docs/plans/f6-results.md)). Router-level control operations
   (`transit.*`, `router.*`) take no `dest` — a `dest` key is `bad_args`;
   destination operations still require it. `hello` lists twelve operations:

@@ -41,6 +41,10 @@ Modes:
          F-6: srv's transit policy changed over its control channel; I2CP
          sessions on cli with explicitPeers = srv show whether srv accepts or
          declines; see docs/plans/f6-test-matrix.md.
+  lsq1 - 0 <b33name> <helper> <cli-keys> <srv-keys> <plsq.json>
+         patch 0017: the probe holds its answer to the first
+         RequestVariableLeaseSet; the update queued meanwhile must be
+         requested again; see docs/plans/i2cp-ls-update.md.
 
 Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
@@ -2914,6 +2918,130 @@ def write_trigger_and_wait_hook(trigger_path, cli_log_path, trigger_body, timeou
                 return True, removal_time_local, result_word
     return False, removal_time_local, ""
 
+class HoldSession(F4Session):
+    """F4Session that can hold its answer to a RequestVariableLeaseSet (stand
+    mode lsq1). rvls lists (time, leases) of every request; while hold is set
+    the next request is kept in held instead of being answered."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.rvls = []
+        self.statuses = []
+        self.hold = False
+        self.held = None
+
+    def read(self, timeout=1.0):
+        r, _, _ = select.select([self.sock], [], [], timeout)
+        if not r:
+            return None, None
+        try:
+            mtype, payload = read_frame(self.sock, timeout=2)
+        except (socket.timeout, OSError):
+            return None, None
+        if mtype == T_REQUEST_VARIABLE_LEASESET:
+            n = payload[2] if len(payload) >= 3 else 0
+            self.rvls.append((time.time(), n))
+            stamp = time.strftime("%H:%M:%S", time.localtime())
+            if self.hold and self.held is None:
+                self.held = payload
+                print(f"  [{self.tag}] <- RequestVariableLeaseSet #{len(self.rvls)} ({n} leases) at {stamp}, answer held")
+            else:
+                self.answer_rvl(payload)
+                self.ls_sent = True
+                print(f"  [{self.tag}] <- RequestVariableLeaseSet #{len(self.rvls)} ({n} leases) at {stamp}, answered")
+            return mtype, None
+        if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
+            if self.session_id is None:
+                self.session_id = struct.unpack(">H", payload[:2])[0]
+            self.status = payload[2]
+            self.statuses.append(payload[2])
+        return mtype, payload
+
+    def release(self):
+        """answer the held request"""
+        payload, self.held, self.hold = self.held, None, False
+        self.answer_rvl(payload)
+        self.ls_sent = True
+        print(f"  [{self.tag}] -> CreateLeaseSet2 for the held request at {time.strftime('%H:%M:%S', time.localtime())}")
+
+
+def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """Patch 0017 stand mode (docs/plans/i2cp-ls-update.md, rows 0-3): a
+    LeaseSet update that comes while the client creates a LeaseSet is queued
+    and requested again after the answer. Prints lq_cN=ok|fail lines."""
+    import shutil, tempfile
+    with open(params_path) as f:
+        p = json.load(f)
+    print("lsq1: LeaseSet update queued while the client creates one (patch 0017)")
+    print(f"srv_identity={derive_ident(helper, srvkeys)}")
+    queued = "I2CP: LeaseSet is being created, update queued"
+    again = "I2CP: Queued LeaseSet update, requesting a new LeaseSet"
+    results = {}
+
+    def crit(n, ok, detail):
+        results[n] = ok
+        print(f"lq_c{n}={'ok' if ok else 'fail'} {detail}")
+
+    keydir = tempfile.mkdtemp(prefix="inim-lsq1-")
+    h = None
+    try:
+        kf = os.path.join(keydir, "h.keys")
+        subprocess.check_output([helper, "gen", kf])
+        tail = E2LogTail(p["cli_log_path"])
+        h = HoldSession("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "H",
+                        opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=1;"
+                             "inbound.quantity=3;outbound.quantity=1")
+        h.hold = True
+        # 0
+        e2_pump([h], 90, lambda: h.held is not None)
+        crit(0, h.held is not None, f"first request: {h.rvls[0][1] if h.rvls else 'none'} leases")
+        if h.held is None:
+            return 1
+        t1, n1 = h.rvls[0]
+        # 1
+        e2_pump([h], max(0.0, t1 + 8 - time.time()), lambda: (tail.poll(), queued in tail.text)[1])
+        tail.poll()
+        crit(1, queued in tail.text,
+             f"'{queued}' x{tail.text.count(queued)} within {time.time() - t1:.1f} s of the first request")
+        # 2
+        h.release()
+        t_ans = time.time()
+        e2_pump([h], 10, lambda: len(h.rvls) >= 2)
+        tail.poll()
+        n2 = h.rvls[1][1] if len(h.rvls) >= 2 else 0
+        dt = h.rvls[1][0] - t_ans if len(h.rvls) >= 2 else None
+        crit(2, len(h.rvls) >= 2 and n2 >= 2 and n2 >= n1 and again in tail.text,
+             f"second request {'%.1f s after the answer' % dt if dt is not None else 'none within 10 s'}: "
+             f"{n2} leases (first {n1}); '{again}' x{tail.text.count(again)}")
+        # 3
+        before = len(h.rvls)
+        e2_pump([h], 20)
+        tail.poll()
+        extra = len(h.rvls) - before
+        timeout_line = "LeaseSet creation timeout expired" in tail.text
+        bad_status = [x for x in h.statuses if x not in (1, 2)]
+        crit(3, not timeout_line and not bad_status and extra <= 1,
+             f"20 s after: further requests={extra}, statuses={h.statuses}, creation timeout line={timeout_line}")
+    except Exception as ex:
+        print(f"  FAIL: exception {type(ex).__name__}: {ex}")
+        return 1
+    finally:
+        if h:
+            try:
+                h.sock.close()
+            except OSError:
+                pass
+        shutil.rmtree(keydir, ignore_errors=True)
+    missing = [n for n in range(4) if n not in results]
+    for n in missing:
+        print(f"lq_c{n}=fail not evaluated")
+    if missing or not all(results.values()):
+        print("  FAIL: lsq1: " + ", ".join(str(n) for n in range(4) if not results.get(n)))
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 def tr_ri(path):
     """srv's router.info: (router hash in I2P base64, caps), or (None, None)
     while the file is missing or half written. Parsed here by the RouterInfo
@@ -3176,6 +3304,9 @@ if __name__ == "__main__":
     elif mode == "e4":
         rc = run_e4(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "lsq1":
+        rc = run_lsq1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "tr1":
         rc = run_tr1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

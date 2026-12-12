@@ -1,0 +1,92 @@
+From 48e31eba3daefaae5b6f9df5ad27182608193a5d Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 08:35:50 +0000
+Subject: [PATCH] I2CP: queue a LeaseSet update that comes while the client
+ creates one
+
+I2CPDestination::PostCreateNewLeaseSet sends RequestVariableLeaseSet and
+sets m_IsCreatingLeaseSet until the client answers. Upstream drops every
+LeaseSet update that arrives meanwhile ("I2CP: LeaseSet is being created")
+and never asks again, so the LeaseSet keeps the leases of the first request
+-- often one lease, from the first inbound tunnel -- until the next tunnel
+event, up to the tunnel lifetime. Present in 2.61.0 and in the current
+upstream openssl branch. Found by the INIM F-6 CI run 48940194123 (stand
+mode e6: the owner's LeaseSet stayed at one lease).
+
+- An update during a creation sets m_LeaseSetUpdatePending (atomic) and logs
+  "I2CP: LeaseSet is being created, update queued".
+- When the client's LeaseSet is installed (LeaseSetCreated, LeaseSet2Created,
+  solicited or not), a queued update asks for a new LeaseSet with the pool's
+  current tunnels through the destination's normal update path
+  (SetLeaseSetUpdated (true)) and logs "I2CP: Queued LeaseSet update,
+  requesting a new LeaseSet". A refused LeaseSet installs and requests
+  nothing; the creation timer still ends the session as before.
+
+Criteria and stand mode lsq1: docs/plans/i2cp-ls-update.md (INIM repo).
+---
+ libi2pd_client/I2CP.cpp | 19 ++++++++++++++++++-
+ libi2pd_client/I2CP.h   |  4 ++++
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index a8950c40..d8a751da 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -247,7 +247,11 @@ namespace client
+ 	{
+ 		if (m_IsCreatingLeaseSet)
+ 		{
+-			LogPrint (eLogInfo, "I2CP: LeaseSet is being created");
++			// INIM fork (patch 0017): upstream dropped this update for good, so the
++			// LeaseSet the client had been asked for (often one lease, from the first
++			// tunnel) stayed published until the next tunnel event, up to 10 minutes
++			m_LeaseSetUpdatePending = true;
++			LogPrint (eLogInfo, "I2CP: LeaseSet is being created, update queued");
+ 			return;
+ 		}
+ 		m_ReadinessCheckTimer.cancel ();
+@@ -309,6 +313,18 @@ namespace client
+ 		ls->SetExpirationTime (m_LeaseSetExpirationTime);
+ 		m_NumLeaseSetsInstalled++;
+ 		SetLeaseSet (ls);
++		RequestQueuedLeaseSetUpdate ();
++	}
++
++	void I2CPDestination::RequestQueuedLeaseSetUpdate ()
++	{
++		// INIM fork (patch 0017): after the client's LeaseSet is installed, an update
++		// queued meanwhile asks for a new one with the pool's current tunnels
++		if (m_LeaseSetUpdatePending.exchange (false))
++		{
++			LogPrint (eLogInfo, "I2CP: Queued LeaseSet update, requesting a new LeaseSet");
++			SetLeaseSetUpdated (true);
++		}
+ 	}
+ 
+ 	void I2CPDestination::LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len)
+@@ -359,6 +375,7 @@ namespace client
+ 		m_LeaseSetCreationTimer.cancel ();
+ 		m_NumLeaseSetsInstalled++;
+ 		SetLeaseSet (ls);
++		RequestQueuedLeaseSetUpdate ();
+ 	}
+ 
+ 	void I2CPDestination::SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash& ident, uint32_t nonce)
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index eba481a0..cc3c1dfe 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -158,6 +158,10 @@ namespace client
+ 			std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey> > m_EncryptionKeys; // last is most preferable
+ 			uint64_t m_LeaseSetExpirationTime;
+ 			bool m_IsCreatingLeaseSet, m_IsSameThread;
++			// INIM fork: a LeaseSet update came while the client was creating one;
++			// requested again once the client has answered (patch 0017)
++			std::atomic<bool> m_LeaseSetUpdatePending{false};
++			void RequestQueuedLeaseSetUpdate ();
+ 			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
+ 			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
+ 			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
+-- 
+2.43.0
+

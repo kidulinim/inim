@@ -26,7 +26,7 @@ rm -f "$E1MAT/keyremove.enable" "$E1MAT/keyremove.trigger" \
       "$E1MAT/cli-ls.dat" "$E1MAT/pf4.json" \
       "$E1MAT/srv-i2cp.enable" "$E1MAT/pels.json" "$E1MAT/owner-ls.dat" "$E1MAT/other-ls.dat" \
       "$E1MAT/ctl.enable" "$E1MAT/pctl.json" "$E1MAT/keyring.json" \
-      "$E1MAT/srv-ctl.enable" "$E1MAT/ptr.json"
+      "$E1MAT/srv-ctl.enable" "$E1MAT/ptr.json" "$E1MAT/plsq.json"
 # E-2 materials (created only by the e2 block below)
 rm -f "$E1MAT/pe2.json" "$E1MAT/e2-ls.dat" "$E1MAT/e2-expected.txt" "$E1MAT/e2-f12scan.txt" "$E1MAT"/e2-peer-*.keys
 # E-4 materials (created only by the e4 block below)
@@ -441,6 +441,23 @@ EOF
   echo "[e1-run] F-6: srv control channel and cli I2CP in $CTL_SOCKDIR"
 fi
 
+# Patch 0017 stand mode lsq1 (docs/plans/i2cp-ls-update.md): cli runs I2CP on
+# its Unix socket; the probe holds its answer to the first
+# RequestVariableLeaseSet and reads cli's log for the queued update.
+if [ "$CASE" = lsq1 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  cat > "$E1MAT/plsq.json" <<EOF
+{
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_log_path": "$WDIR/cli.stdout"
+}
+EOF
+  echo "[e1-run] lsq1: cli I2CP in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -542,9 +559,9 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|tr1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|tr1|lsq1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
-    # F-6 (tr1) resolves nothing
+    # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -727,6 +744,7 @@ case "$CASE" in
   e6) PROBE_LAST="$E1MAT/pe6.json";;
   dg1) PROBE_LAST="$E1MAT/pdg.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
+  lsq1) PROBE_LAST="$E1MAT/plsq.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
@@ -750,6 +768,8 @@ if [ "$CASE" = e6 ]; then
 fi
 # F-6: cli's I2CP and srv's control channel from ptr.json
 [ "$CASE" = tr1 ] && { PROBE_HOST=-; PROBE_PORT=0; }
+# patch 0017: cli's I2CP from plsq.json
+[ "$CASE" = lsq1 ] && { PROBE_HOST=-; PROBE_PORT=0; }
 # F-9: same; the four owner LeaseSet keys and the credentials for S and S2
 if [ "$CASE" = dg1 ]; then
   PROBE_HOST=-; PROBE_PORT=0
@@ -1640,6 +1660,30 @@ if [ "$CASE" = tr1 ]; then
     t_ok "srv.log: 3 policy changes applied in the router thread, 3 reported (control), 1 (router) after the graceful shutdown began"
   else
     t_fail "srv.log: applied=$np control=$nc router=$nr graceful=$ng (expected 3 3 1 1)"
+  fi
+fi
+
+# Patch 0017 stand mode (docs/plans/i2cp-ls-update.md): the probe's lq_cN lines
+# plus cli.log: the update queued during the held answer and requested again
+if [ "$CASE" = lsq1 ]; then
+  CL="$LOGDIR/$CASE.txt"; CCLI="$WDIR/cli.stdout"
+  { echo ""; echo "---- patch 0017 criteria (i2cp-ls-update.md) ----"; } >> "$CL"
+  q_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  q_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  for n in 0 1 2 3; do
+    line=$(grep -a "^lq_c$n=" "$CL" | head -1)
+    case "$line" in
+      "lq_c$n=ok "*) q_ok "$n: ${line#lq_c$n=ok }";;
+      *) q_fail "$n: ${line:-no result line}";;
+    esac
+  done
+  nq=$(grep -ac "I2CP: LeaseSet is being created, update queued" "$CCLI")
+  na=$(grep -ac "I2CP: Queued LeaseSet update, requesting a new LeaseSet" "$CCLI")
+  nt=$(grep -ac "LeaseSet creation timeout expired" "$CCLI")
+  if [ "$nq" -ge 1 ] && [ "$na" -ge 1 ] && [ "$nt" = 0 ]; then
+    q_ok "cli.log: update queued x$nq, requested again x$na, no creation timeout"
+  else
+    q_fail "cli.log: queued=$nq requested=$na timeout=$nt (expected >=1 >=1 0)"
   fi
 fi
 

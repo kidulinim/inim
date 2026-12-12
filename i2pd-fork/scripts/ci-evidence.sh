@@ -160,7 +160,7 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
           els*|ctl2*|ev*|e2*|e4*|e6*|dg1*)
@@ -190,7 +190,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -217,7 +217,7 @@ else
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
     # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 tr1}; do
+    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 tr1 lsq1}; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -272,6 +272,8 @@ else
         dg1)       need="OK(V7)|OK(dg1): 0:|OK(dg1): C0:|OK(dg1): 1:|OK(dg1): 2:|OK(dg1): 3:|OK(dg1): 4:|OK(dg1): 5:|OK(dg1): 6:|OK(dg1): 7:|OK(dg1): 8:|OK(dg1): 9:|PASS (scenario expectations" ;;
         # F-6 stand mode (docs/plans/f6-test-matrix.md)
         tr1)       need="OK(V7)|OK(tr1): 0:|OK(tr1): 1:|OK(tr1): 2:|OK(tr1): 3:|OK(tr1): 4:|OK(tr1): 5:|OK(tr1): 6:|OK(tr1): 7:|OK(tr1): 8:|OK(tr1): 9:|OK(tr1): 10:|OK(tr1): srv.log:|PASS (scenario expectations" ;;
+        # patch 0017 stand mode (docs/plans/i2cp-ls-update.md)
+        lsq1)      need="OK(V7)|OK(lsq1): 0:|OK(lsq1): 1:|OK(lsq1): 2:|OK(lsq1): 3:|OK(lsq1): cli.log:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
       esac
       old_ifs=$IFS; IFS='|'

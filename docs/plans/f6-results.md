@@ -6,8 +6,24 @@ Design: [`f6-transit-policy.md`](f6-transit-policy.md). Criteria:
 
 ## Evidence of record
 
-Pending: the CI run on the commit that carries `0016` (26 modes with `tr1`,
-V1–V8; V2 needs `test-transit: all checks passed` twice, one per image).
+Pending: the CI run on the commit that carries `0016` and `0017` (27 modes
+with `tr1` and `lsq1`, V1–V8; V2 needs `test-transit: all checks passed`
+twice, one per image).
+
+## First CI run: 48940194123 (commit 3149158, red)
+
+- build job: success, V1–V6 ok; `OK: 16 patch(es) applied`, `test-transit`
+  in both images.
+- e1 job: 25 of 26 modes passed, `tr1` among them; V8 FAIL because `e6`
+  failed criteria 1 and 5: at every point `leases=1` and the LeaseSet 40 bytes
+  short (`ls_len=831 expected=871` at T = 4).
+- Cause: an upstream I2CP race, not F-6. srv's first inbound tunnel for the
+  owner session came milliseconds before the second; the request to the
+  client carried one lease and i2pd dropped the following updates
+  (`I2CP: LeaseSet is being created` ×4 in srv.log at 08:08:00) without asking
+  again. In the green runs both tunnels were ready before the request.
+  Details and fix: [i2cp-ls-update.md](i2cp-ls-update.md), patch `0017`.
+- Not rerun as is: the race would stay and hit later runs.
 
 ## Local verification (2026-12-12)
 
@@ -100,3 +116,30 @@ The full set of 26 modes runs in CI.
 - Spec §7.7 marks the mapping to `notransit`, `share` and
   `limits.transittunnels` [TV]: verified here (all three are what `transit.set`
   sets); the note can close at the next spec revision.
+
+## Patch 0017 — local verification (2026-12-12)
+
+Criteria: [i2cp-ls-update.md](i2cp-ls-update.md), fixed before the first run.
+
+| Check | Result |
+|---|---|
+| `lsq1` with `0017` | PASS on the first stand start: first request 1 lease, held; `update queued` already logged; after the answer the second request came at once with 3 leases; no further request in 20 s, session up. The same picture as srv in run 48940194123, now repaired |
+| MQ1 (upstream behaviour) | killed: rows 1, 2 (first request 2 leases, no second request although the pool had 3) |
+| MQ2 (queued, not requested again) | killed: row 2 |
+| Restored tree | builds a binary byte-identical to the one `lsq1` passed with |
+
+Regression with `0001–0017` (test-hook image), modes whose owners now may
+get a second request right after their answer:
+
+| Mode | Result | Stand starts | Time |
+|---|---|---|---|
+| `e6` | PASS — the race occurred here too: S's first request carried 1 lease, `0017` asked again at once and S answered with 2; all five points 711 + 40·T with 2 leases, T = 82 verified | 1 | 266 s |
+| `els1` | PASS | 1 | 170 s |
+| `elsrevoke` | PASS | 1 | 206 s |
+| `e2` | PASS | 1 | 251 s |
+| `dg1` | PASS | 1 | 272 s |
+
+Both images build with `0001–0017`; every unit test passes in both (the 13
+of the CI list among them). The 17 patches applied with `git am` on a fresh
+checkout of `635b013a` give the working tree (`cfec1b63`), `git diff --check`
+clean. The full set of 27 modes runs in CI.

@@ -233,7 +233,7 @@ jobs:
   e1:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 165  # case6 ~17-21 min, e4 ~17 min; 23 modes 103 min in run 48239812765, 24 with e6 ~110 min, 25 with dg1 ~120 min, 26 with tr1 ~128 min
+    timeout-minutes: 165  # case6 ~17-21 min, e4 ~17 min; 23 modes 103 min in run 48239812765, 24 with e6 ~110 min, 25 with dg1 ~120 min, 26 with tr1 ~128 min, 27 with lsq1 ~131 min
     permissions:
       contents: write
     steps:
@@ -280,7 +280,7 @@ jobs:
           set -o pipefail
           chmod +x i2pd-fork/scripts/e1-selftest.sh
           bash i2pd-fork/scripts/e1-selftest.sh 2>&1 | tee e1-selftest.log
-      - name: Run E-1, F-4, ADR-018, F-8, F-5, E-2, E-4, E-6, F-9 and F-6 stand cases (26 modes, ci-e1-cases.sh)
+      - name: Run E-1, F-4, ADR-018, F-8, F-5, E-2, E-4, E-6, F-9, F-6 and patch 0017 stand cases (27 modes, ci-e1-cases.sh)
         id: cases
         run: |
           set -o pipefail
