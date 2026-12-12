@@ -6,9 +6,9 @@ Design: [`f6-transit-policy.md`](f6-transit-policy.md). Criteria:
 
 ## Evidence of record
 
-Pending: the CI run on the commit that carries `0016` and `0017` (27 modes
-with `tr1` and `lsq1`, V1–V8; V2 needs `test-transit: all checks passed`
-twice, one per image).
+Pending: the CI run on the commit that carries `0016`, `0017` and `0018`
+(27 modes with `tr1` and `lsq1`, V1–V8; V2 needs `test-transit: all checks
+passed` and `test-log-stop: all checks passed` twice each, one per image).
 
 ## First CI run: 48940194123 (commit 3149158, red)
 
@@ -169,3 +169,32 @@ clean. The full set of 27 modes runs in CI.
 | MQ3 (request after every installed LeaseSet: a loop) | killed: row 3 — 4592 further requests in 20 s against 2 new inbound tunnels |
 
 All on the first stand start. `0017` itself is unchanged since run 48956980581.
+
+## Third CI run: 48976767152 (commit 8a5b622, red in the build job)
+
+- Fork patches the same 17 as in run 48956980581 (whose build job passed);
+  the commit changed only the `lsq1` probe and docs.
+- `f7-surface-check` (regular) D3 failed: the router refused to start as it
+  should (F-8 line in stderr and log, before NetDB) and then never exited.
+  98 of 99 checks passed; no stand run (e1 needs the build job).
+- Cause: two upstream races in `Log::Stop ()` (lost wakeup; flush racing the
+  logging thread), hit when the logger stops right after it starts. Locally
+  the D3 scenario hung in 2 of 40 runs. Fix: fork patch `0018`
+  ([log-stop.md](log-stop.md)).
+
+## Patch 0018 — local verification (2026-12-12)
+
+Details and criteria: [log-stop.md](log-stop.md). D3 scenario 100 runs:
+0 hangs; `test-log-stop` in both images; mutations ML1, ML3 killed (ML2
+explained there); all unit tests and both F-7 checks pass in both images;
+18 patches applied fresh give the working tree (`11ae045a`).
+
+Stand regression with `0001–0018` (test-hook image):
+
+| Mode | Result | Stand starts | Time |
+|---|---|---|---|
+| `case1` | PASS | 1 | 161 s |
+| `tr1` | PASS | 1 | 231 s |
+| `lsq1` (amended) | PASS | 1 | 180 s |
+
+The full set of 27 modes runs in CI.

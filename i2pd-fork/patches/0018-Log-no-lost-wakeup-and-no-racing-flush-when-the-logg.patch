@@ -1,0 +1,252 @@
+From b2fba05821df3e0f287155d99102c20556430069 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 14:02:40 +0000
+Subject: [PATCH] Log: no lost wakeup and no racing flush when the logger stops
+
+Two upstream races in Log::Stop (), both hit when Stop () follows Start ()
+closely -- as when a router refuses to start (F-8, patch 0015):
+
+- Lost wakeup: Log::Run checked m_IsRunning and then waited on the queue
+  without a condition; Queue::WakeUp () notified without the queue mutex.
+  A Stop () between the check and the wait was lost and Stop () joined the
+  logging thread forever. INIM CI run 48976767152: f7-surface-check D3, a
+  router that refused to start never exited; locally 2 hangs in 40 runs of
+  that scenario.
+- Racing flush: Stop () flushed m_LogStream (or called closelog ()) in the
+  calling thread while the logging thread could still write to it or
+  replace it in Reopen (): crashes and lost lines in a fast Start/Stop loop.
+
+Fix: Queue::WaitUntil (stop) waits for an element or stop () under the
+queue mutex and WakeUp () notifies under it; Log::Run waits with
+WaitUntil (!m_IsRunning); m_IsRunning is std::atomic<bool> (was volatile
+bool); Stop () joins the logging thread before flushing or closing.
+
+tests/test-log-stop: 150000 Start/Stop cycles with lines queued right
+before each Stop (), a watchdog fails the test if a Stop () does not return
+within 10 s; every queued line must be in the file.
+---
+ libi2pd/Log.cpp         | 27 ++++++++-----
+ libi2pd/Log.h           |  3 +-
+ libi2pd/Queue.h         | 16 +++++++-
+ tests/Makefile          |  6 ++-
+ tests/test-log-stop.cpp | 84 +++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 123 insertions(+), 13 deletions(-)
+ create mode 100644 tests/test-log-stop.cpp
+
+diff --git a/libi2pd/Log.cpp b/libi2pd/Log.cpp
+index 622830bd..03a009b1 100644
+--- a/libi2pd/Log.cpp
++++ b/libi2pd/Log.cpp
+@@ -91,6 +91,18 @@ namespace log {
+ 
+ 	void Log::Stop ()
+ 	{
++		// INIM fork (patch 0018): stop and join the logging thread first. Upstream
++		// flushed m_LogStream (or called closelog ()) here while that thread could
++		// still write to it or replace it in Reopen () -- a crash or lost lines when
++		// Stop () follows Start () closely, as when a router refuses to start.
++		m_IsRunning = false;
++		m_Queue.WakeUp ();
++		if (m_Thread)
++		{
++			m_Thread->join ();
++			delete m_Thread;
++			m_Thread = nullptr;
++		}
+ 		switch (m_Destination)
+ 		{
+ #ifndef _WIN32
+@@ -106,14 +118,6 @@ namespace log {
+ 				/* do nothing */
+ 				break;
+ 		}
+-		m_IsRunning = false;
+-		m_Queue.WakeUp ();
+-		if (m_Thread)
+-		{
+-			m_Thread->join ();
+-			delete m_Thread;
+-			m_Thread = nullptr;
+-		}
+ 	}
+ 
+ 	std::string str_tolower(std::string s) {
+@@ -201,8 +205,11 @@ namespace log {
+ 			while ((msg = m_Queue.Get ()))
+ 				Process (msg);
+ 			if (m_LogStream) m_LogStream->flush();
+-			if (m_IsRunning)
+-				m_Queue.Wait ();
++			// INIM fork (patch 0018): upstream checked m_IsRunning here and then waited
++			// without a condition; a Stop () between the two was a lost wakeup and
++			// Stop () joined this thread forever (a router refusing to start hung in
++			// ~5 % of runs, f7-surface-check D3)
++			m_Queue.WaitUntil ([this]() { return !m_IsRunning; });
+ 		}
+ 		// INIM fork F-7: write what was queued before Stop (). Without this a line
+ 		// appended just before Stop () is lost -- e.g. the reason a router refuses
+diff --git a/libi2pd/Log.h b/libi2pd/Log.h
+index 18592c9e..a957bcfc 100644
+--- a/libi2pd/Log.h
++++ b/libi2pd/Log.h
+@@ -17,6 +17,7 @@
+ #include <chrono>
+ #include <memory>
+ #include <thread>
++#include <atomic>
+ #include <functional>
+ #include "Queue.h"
+ 
+@@ -62,7 +63,7 @@ namespace log {
+ 			i2p::util::Queue<std::shared_ptr<LogMsg> > m_Queue;
+ 			bool m_HasColors;
+ 			std::string m_TimeFormat;
+-			volatile bool m_IsRunning;
++			std::atomic<bool> m_IsRunning; // INIM fork (patch 0018): read under the queue mutex in Run
+ 			std::thread * m_Thread;
+ 
+ 		private:
+diff --git a/libi2pd/Queue.h b/libi2pd/Queue.h
+index 02630eb0..ebac8e5e 100644
+--- a/libi2pd/Queue.h
++++ b/libi2pd/Queue.h
+@@ -90,7 +90,21 @@ namespace util
+ 				return m_Queue.size ();
+ 			}
+ 
+-			void WakeUp () { m_NonEmpty.notify_all (); };
++			// INIM fork (patch 0018): wait until an element is queued or stop () is
++			// true, both checked under the queue mutex; with WakeUp () taking the same
++			// mutex a stop request cannot slip in between the check and the wait
++			template<typename Pred>
++			void WaitUntil (Pred stop)
++			{
++				std::unique_lock<std::mutex> l(m_QueueMutex);
++				m_NonEmpty.wait (l, [this, &stop]() { return !m_Queue.empty () || stop (); });
++			}
++
++			void WakeUp ()
++			{
++				std::unique_lock<std::mutex> l(m_QueueMutex); // INIM fork (patch 0018), see WaitUntil
++				m_NonEmpty.notify_all ();
++			}
+ 
+ 			Element Get ()
+ 			{
+diff --git a/tests/Makefile b/tests/Makefile
+index c0dfa944..ffeba714 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -11,7 +11,7 @@ TESTS = \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+-	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit
++	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -114,6 +114,10 @@ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) .
+ test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0018: Log::Stop () returns (no lost wakeup)
++test-log-stop: test-log-stop.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-log-stop.cpp b/tests/test-log-stop.cpp
+new file mode 100644
+index 00000000..b7d5df57
+--- /dev/null
++++ b/tests/test-log-stop.cpp
+@@ -0,0 +1,84 @@
++// INIM fork patch 0018: Log::Stop () returns. Upstream Log::Run checked
++// m_IsRunning and then waited on the queue without a condition; a Stop ()
++// between the two was a lost wakeup and Stop () joined the logging thread
++// forever. Seen as a router that refused to start (F-8) and never exited.
++#include <atomic>
++#include <cassert>
++#include <chrono>
++#include <cstdio>
++#include <fstream>
++#include <iostream>
++#include <sstream>
++#include <string>
++#include <thread>
++#include <unistd.h>
++#include "Log.h"
++
++static int g_Checks = 0;
++#define CHECK(x) do { assert (x); g_Checks++; } while (0)
++
++int main ()
++{
++	char path[] = "/tmp/test-log-stop-XXXXXX";
++	int fd = mkstemp (path); assert (fd >= 0); close (fd);
++	auto& log = i2p::log::Logger ();
++	log.SendTo (path);
++	log.SetLogLevel ("debug");
++
++	const int cycles = 150000; // the old check-then-wait hung about once in 3*10^4 cycles here (locally, 2 cores)
++	std::atomic<int> done{0};
++	std::atomic<bool> finished{false};
++	// a lost wakeup hangs Stop () for good: fail instead of hanging the CI job
++	std::thread watchdog ([&]()
++		{
++			int last = -1;
++			auto since = std::chrono::steady_clock::now ();
++			while (!finished)
++			{
++				std::this_thread::sleep_for (std::chrono::milliseconds (200));
++				int now = done;
++				if (now != last) { last = now; since = std::chrono::steady_clock::now (); continue; }
++				if (std::chrono::steady_clock::now () - since > std::chrono::seconds (10))
++				{
++					std::cerr << "test-log-stop: FAIL: Log::Stop () did not return within 10 s (cycle "
++						<< now << " of " << cycles << ")" << std::endl;
++					_exit (1);
++				}
++			}
++		});
++
++	long maxStopUs = 0;
++	for (int i = 0; i < cycles; i++)
++	{
++		log.Start ();
++		for (int k = 0; k <= i % 4; k++)
++			LogPrint (eLogInfo, "test-log-stop cycle ", i, " line ", k);
++		auto t0 = std::chrono::steady_clock::now ();
++		log.Stop ();
++		long us = std::chrono::duration_cast<std::chrono::microseconds> (std::chrono::steady_clock::now () - t0).count ();
++		if (us > maxStopUs) maxStopUs = us;
++		done++;
++	}
++	finished = true;
++	watchdog.join ();
++	CHECK (done == cycles);
++	std::cout << "L1 " << cycles << " Start/Stop cycles, each with 1-4 lines queued right before Stop (): all returned, longest Stop () "
++		<< maxStopUs / 1000.0 << " ms" << std::endl;
++
++	// every line queued before a Stop () is written (the F-7 drain still holds)
++	std::ifstream in (path);
++	std::stringstream ss; ss << in.rdbuf ();
++	const std::string text = ss.str ();
++	int lines = 0;
++	for (size_t p = text.find ("test-log-stop cycle "); p != std::string::npos; p = text.find ("test-log-stop cycle ", p + 1))
++		lines++;
++	int expected = 0;
++	for (int i = 0; i < cycles; i++) expected += i % 4 + 1;
++	CHECK (lines == expected);
++	CHECK (text.find ("test-log-stop cycle " + std::to_string (cycles - 1) + " line ") != std::string::npos);
++	std::cout << "L2 all " << expected << " queued lines are in the log file, the last cycle's included" << std::endl;
++
++	unlink (path);
++	std::cout << "test-log-stop: all checks passed (" << g_Checks << " checks)" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

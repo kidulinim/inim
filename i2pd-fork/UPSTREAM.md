@@ -60,6 +60,11 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     drop is in 2.61.0 and in the current `openssl` branch (2026-12-12); not a security
     issue, can be reported publicly.
 
+18. `0018` — logger: no lost wakeup in `Log::Run`/`Queue`, `Log::Stop ()` joins before
+    flushing ([log-stop.md](../docs/plans/log-stop.md)). **Upstream candidate**, not a
+    security issue; `Queue::WakeUp ()` now takes the queue mutex — on a rebase check
+    that no caller holds it.
+
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: F-10 rest; E-3…E-10 per the Phase 1 plan.
 
@@ -101,6 +106,11 @@ Upstream-relevant findings, not reported upstream yet:
   console logs and the router keeps running without that service
   ([f7-surfaces.md §4](../docs/plans/f7-surfaces.md)). F-7 (`0014`) and the F-8
   start errors (`0015`) stop the router from `Daemon_Singleton::start` instead.
+- `Log::Stop ()` can hang forever: `Log::Run` checks `m_IsRunning` and then waits on
+  the queue without a condition, and `Queue::WakeUp ()` notifies without the queue
+  mutex, so a stop in between is lost; `Stop ()` also flushes the stream while the
+  logging thread may write to it or reopen it. Rare in a long-running router, frequent
+  when the logger stops right after starting. Fixed in `0018`.
 - `I2CPDestination::PostCreateNewLeaseSet` drops every LeaseSet update that arrives
   while the client is creating a LeaseSet (`I2CP: LeaseSet is being created`) and never
   asks again: the LeaseSet keeps the leases of the first request (often one) until the

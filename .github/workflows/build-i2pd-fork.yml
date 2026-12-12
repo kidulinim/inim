@@ -99,7 +99,7 @@ jobs:
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -113,6 +113,7 @@ jobs:
           ./test-ratchet-static-key | tee -a ../../build.log
           ./test-stripped-surfaces | tee -a ../../build.log
           ./test-transit | tee -a ../../build.log
+          ./test-log-stop | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -172,7 +173,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -186,6 +187,7 @@ jobs:
           ./test-ratchet-static-key | tee -a ../../build.log
           ./test-stripped-surfaces | tee -a ../../build.log
           ./test-transit | tee -a ../../build.log
+          ./test-log-stop | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks

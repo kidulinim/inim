@@ -14,9 +14,10 @@ record.
   0013 (hardening: LeaseSet static key only for X25519 key types),
   0014 (F-7: stripped surfaces), 0015 (F-8 amendment: start errors
   stop the router), 0016 (F-6: runtime transit policy), 0017 (I2CP: a
-  LeaseSet update during the client's creation is queued, not lost)
+  LeaseSet update during the client's creation is queued, not lost),
+  0018 (logger stop: no lost wakeup, no racing flush)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  thirteen unit tests pass.
+  fourteen unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -49,7 +50,12 @@ record.
   ([plan](docs/plans/i2cp-ls-update.md)); 27 modes. Second run 48956980581 red
   on `lsq1` row 3 only (criterion too strict; `e6` hit the race and passed
   through 0017); `lsq1` amended (row 3, zero-hop outbound), owner decision.
-  CI run of record pending
+  Third run 48976767152 red in the build job: a router refusing to start
+  hung in `Log::Stop ()` (upstream lost wakeup), fixed by 0018
+  ([plan](docs/plans/log-stop.md)). CI run of record pending
+- A hang at process exit: attach gdb (`thread apply all bt`) to the hung
+  process before killing it; `d3loop`-style loops over one scenario
+  (dozens of runs) show rare hangs a single CI run cannot
 - An I2CP session without an outbound tunnel folds all LeaseSet updates into
   one request (`PostCreateNewLeaseSet` re-arms its readiness timer); a stand
   check that needs separate updates gives the session a zero-hop outbound

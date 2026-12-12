@@ -13,7 +13,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **F-7 + F-8 amendment PASSED** — surfaces stripped (`0014`) and start errors stop the router (`0015`), 25/25 modes in CI run 48783172815 ([results](docs/plans/f7-results.md)) |
-| Next | **F-6** (L1): patch `0016` + I2CP fix `0017`, CI run of record pending (first run red on `e6`, fixed by `0017`); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
+| Next | **F-6** (L1): patch `0016` + fixes `0017` (I2CP) and `0018` (logger stop), CI run of record pending; **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **16 of 150 (10 %)** |
@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, thirteen patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, eighteen patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -57,8 +57,12 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0010` test-only reply path of `DatabaseLookup` for the E-1 stand, compiled only with `-DINIM_TEST_HOOKS`: E-1 cases 5 and 6 now tell the client's lookups from the server's own publish verification ([note](docs/plans/e1-test-matrix.md#case-5--key-removed-while-a-leaseset-is-cached));
   - `0011` E-6 — LeaseSet size limits: DatabaseStore messages sized to the LeaseSet (upstream backport), `LeaseSet2::VerifySignature` without writing before its buffer, F-12 refuses an Encrypted LeaseSet over 4040 bytes ([results](docs/plans/e6-results.md));
   - `0012` F-9 — Datagram2/3 over I2CP: I2CP passes them through; with the session option `inim.requireDatagramSender` a Datagram2/3 reaches the core only with a router-proven sender (bound to the delivering ratchet session's static key through the sender's LeaseSet, or a Datagram2 signature over the target's hash); spoofed senders dropped and counted; I2CP payload limit (upstream backport: a 63–65 KB `SendMessage` overflowed the router's buffer). PASSED in CI run 48447136011 ([design](docs/plans/f9-datagrams.md), [results](docs/plans/f9-results.md), [criteria](docs/plans/f9-test-matrix.md));
-  - `0013` hardening — the static key of a remote LeaseSet is read only for X25519-based key types (datagrams, streaming, LeaseSets from a ratchet session); unit test `test-ratchet-static-key`.
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`: 25 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0013` hardening — the static key of a remote LeaseSet is read only for X25519-based key types (datagrams, streaming, LeaseSets from a ratchet session); unit test `test-ratchet-static-key`;
+  - `0014` F-7 — unused surfaces not built (HTTP/SOCKS proxies, SAM, BOB, web console, I2PControl, UPnP, shared destination, address book); `0015` F-8 amendment — an I2CP or control-channel start error stops the router. PASSED in CI run 48783172815 ([results](docs/plans/f7-results.md));
+  - `0016` F-6 — runtime transit policy over the control channel (`transit.get`, `transit.set` with the state read back in the router thread, `transit` event); stand mode `tr1` ([design](docs/plans/f6-transit-policy.md), [results](docs/plans/f6-results.md));
+  - `0017` I2CP fix — a LeaseSet update that comes while the client creates a LeaseSet is queued, not lost; stand mode `lsq1` ([plan](docs/plans/i2cp-ls-update.md));
+  - `0018` logger fix — `Log::Stop ()` without a lost wakeup or a racing flush (a router refusing to start sometimes never exited); unit test `test-log-stop` ([plan](docs/plans/log-stop.md)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, F-6 `tr1`, `0017` `lsq1`: 27 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -73,7 +77,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-6 CI run of record** — the suite (27 modes, with `tr1` and `lsq1`) on the commit with patches `0016` and `0017`; then AC-P1-F06 becomes COMPLETE ([design](docs/plans/f6-transit-policy.md), [test matrix](docs/plans/f6-test-matrix.md), [0017](docs/plans/i2cp-ls-update.md), [results](docs/plans/f6-results.md)).
+1. **F-6 CI run of record** — the suite (27 modes, with `tr1` and `lsq1`) on the commit with patches `0016`–`0018`; then AC-P1-F06 becomes COMPLETE ([design](docs/plans/f6-transit-policy.md), [test matrix](docs/plans/f6-test-matrix.md), [0017](docs/plans/i2cp-ls-update.md), [results](docs/plans/f6-results.md)).
 2. **E-3** — Datagram2/3 vs streaming on top of F-9 (the `dg1` probe already builds both formats); it decides ADR-002, which the Phase 1 gate needs.
 3. E-3…E-10 (Appendix C), F-10, Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
@@ -84,7 +88,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-6, patch `0016` (runtime transit policy, stand mode `tr1`) + `0017` (I2CP LeaseSet update no longer lost, stand mode `lsq1`): CI run of record pending (first run red on `e6`); F-7 (`0014` + `0015`) PASSED in run 48783172815 | F-10 rest (an i2pd change queues here) |
+| **L1 fork** — i2pd patches, serial | F-6, patch `0016` (runtime transit policy, stand mode `tr1`) + `0017` (I2CP LeaseSet update no longer lost, stand mode `lsq1`) + `0018` (logger stop races): CI run of record pending; F-7 (`0014` + `0015`) PASSED in run 48783172815 | F-10 rest (an i2pd change queues here) |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9's run of record; E-9 after F-7's run of record; E-8 after the JNI target |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
