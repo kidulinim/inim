@@ -1,0 +1,21 @@
+lsq1: LeaseSet update queued while the client creates one (patch 0017)
+srv_identity=fsqexfohlidlt632lrkabzdmuuzokvboqw4sctfjdxeoyym5v2tq
+  [H] <- RequestVariableLeaseSet #1 (1 leases) at 11:32:45, answer held
+lq_c0=ok first request: 1 leases
+lq_c1=ok 'I2CP: LeaseSet is being created, update queued' x1 within 0.0 s of the first request
+  [H] -> CreateLeaseSet2 for the held request at 11:32:45
+  [H] <- RequestVariableLeaseSet #2 (2 leases) at 11:32:45, answered
+lq_c2=ok second request 0.0 s after the answer: 2 leases (first 1); 'I2CP: Queued LeaseSet update, requesting a new LeaseSet' x1
+  [H] <- RequestVariableLeaseSet #3 (3 leases) at 11:33:00, answered
+  [H] <- RequestVariableLeaseSet #4 (4 leases) at 11:33:00, answered
+lq_c3=fail 20 s after: further requests=2, statuses=[1], creation timeout line=False
+  FAIL: lsq1: 3
+
+---- patch 0017 criteria (i2cp-ls-update.md) ----
+  OK(lsq1): 0: first request: 1 leases
+  OK(lsq1): 1: 'I2CP: LeaseSet is being created, update queued' x1 within 0.0 s of the first request
+  OK(lsq1): 2: second request 0.0 s after the answer: 2 leases (first 1); 'I2CP: Queued LeaseSet update, requesting a new LeaseSet' x1
+  FAIL(lsq1): 3: lq_c3=fail 20 s after: further requests=2, statuses=[1], creation timeout line=False
+  OK(lsq1): cli.log: update queued x2, requested again x2, no creation timeout
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

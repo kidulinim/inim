@@ -1,0 +1,55 @@
+F-5 ev1: b33=hl5xdwkrxt4j7bdv3qvnmtwa7ghbwzc2ya4w6stuapm7he5todvy4zhl.b32.i2p
+srv_identity=fgp2rlj74xmmcwgdemswlhzvil33gku3v7dhyle67fh56v4ovgsq
+ev_c1=ok ok=True ready=False leaseset=none ls_sent_before=False
+  [owner] -> CreateLeaseSet2 (2 leases)
+  [owner] session status=1 sessionID=25909 ls_sent=True
+owner_f12_store_hash=j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+owner_published_v1=1797072818
+ev_c2=ok ev srv seq=1 ready inbound=2 outbound=3 ready=True
+ev_c3=ok v1=1797072818 ev srv seq=2 leaseset_published published=1797072818 store_hash=j6uykv45lxjd f12_store_hash=j6uykv45lxjd
+ev_c4=ok ev srv seq=3 leaseset_verified published=1797072818 store_hash=j6uykv45lxjd
+  [owner] -> CreateLeaseSet2 (unsolicited republish, published=1797072825)
+owner_published_v2=1797072825 republish_time_local=10:53:45
+  [owner] -> CreateLeaseSet2 (3 leases)
+  [owner] -> CreateLeaseSet2 (4 leases)
+  [owner] -> CreateLeaseSet2 (5 leases)
+  [owner] -> CreateLeaseSet2 (7 leases)
+  [owner] -> CreateLeaseSet2 (6 leases)
+  [owner] -> CreateLeaseSet2 (6 leases)
+ev_c5=ok v2=1797072825 ev srv seq=4 leaseset_published published=1797072848 store_hash=j6uykv45lxjd | ev srv seq=6 leaseset_verified published=1797072864 store_hash=j6uykv45lxjd
+  ev srv seq=1 ready inbound=2 outbound=3 ready=True
+  ev srv seq=2 leaseset_published published=1797072818 store_hash=j6uykv45lxjd
+  ev srv seq=3 leaseset_verified published=1797072818 store_hash=j6uykv45lxjd
+  ev srv seq=4 leaseset_published published=1797072848 store_hash=j6uykv45lxjd
+  ev srv seq=5 leaseset_published published=1797072864 store_hash=j6uykv45lxjd
+  ev srv seq=6 leaseset_verified published=1797072864 store_hash=j6uykv45lxjd
+ev_c6=ok 5 LeaseSet events, owner published [1797072818, 1797072825, 1797072833, 1797072834, 1797072848, 1797072849, 1797072863, 1797072864]
+ev_c7=ok seq=[1, 2, 3, 4, 5, 6]
+ev1_confirmed_published=1797072864
+ev1_v2=1797072825
+ev_c9=ok unsubscribe ok=True status ok=True ready=True
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-5 criteria (f5-test-matrix.md) ----
+  f12: accept 1797072818 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072825 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072833 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072834 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072848 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072849 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072863 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: accept 1797072864 j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=j6uykv45lxjdpjrqqmt2oiky44t2aiz5syeqlvcibeg5klz3ix7q
+  OK(ev1): 1: ok=True ready=False leaseset=none ls_sent_before=False
+  OK(ev1): 2: ev srv seq=1 ready inbound=2 outbound=3 ready=True
+  OK(ev1): 3: v1=1797072818 ev srv seq=2 leaseset_published published=1797072818 store_hash=j6uykv45lxjd f12_store_hash=j6uykv45lxjd
+  OK(ev1): 4: ev srv seq=3 leaseset_verified published=1797072818 store_hash=j6uykv45lxjd
+  OK(ev1): 5: v2=1797072825 ev srv seq=4 leaseset_published published=1797072848 store_hash=j6uykv45lxjd | ev srv seq=6 leaseset_verified published=1797072864 store_hash=j6uykv45lxjd
+  OK(ev1): 6: 5 LeaseSet events, owner published [1797072818, 1797072825, 1797072833, 1797072834, 1797072848, 1797072849, 1797072863, 1797072864]
+  OK(ev1): 7: seq=[1, 2, 3, 4, 5, 6]
+  OK(ev1): 9: unsubscribe ok=True status ok=True ready=True
+  OK(ev1): 8: srv.log F-5 lines: 2 store acknowledgement(s) with published >= 1797072825, verified 1797072864
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
