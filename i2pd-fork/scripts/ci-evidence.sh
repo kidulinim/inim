@@ -25,6 +25,11 @@
 #       per expected case, each case*.txt carries its PASS markers and no
 #       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
 #       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/
+#   V9  F-10 (f10 job, f10.log): the Android library libinim_i2pd.so built from
+#       the pinned, checksummed sources and its checks A2-A8 passed
+#   V10 F-10 (f10 job, f10.log): the Linux i2pd and the Android library each
+#       built twice under different conditions and identical (R1-R3)
+#       V9/V10 run when JOB_NAME=f10 or F10_EXPECTED=1 and fail closed then.
 # If any check fails the record is written as overall: invalid regardless of
 # what the actions runner reports. Default status is "unconfirmed", not
 # "success". This is called *even on red runs* (if: always()).
@@ -48,6 +53,8 @@ S_BUILD="${S_BUILD:-not_run}"
 S_TESTS="${S_TESTS:-not_run}"
 S_SELFTEST="${S_SELFTEST:-}"
 S_CASES="${S_CASES:-}"
+S_F10="${S_F10:-}"
+F10_LOG="${F10_LOG:-f10.log}"
 JOB_NAME="${JOB_NAME:-build}"
 PUSH="${PUSH:-1}"
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -71,12 +78,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-embed: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop in both images + F-7 surface check regular/hooks): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop in both images + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -101,9 +108,10 @@ else
   # V5 (round 7 item 3): at least one compiler line per source file changed by
   # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files;
   # F-8: InimCbor|InimControl|InimLocalSocket|ClientContext; F-5: TunnelPool;
-  # F-9: InimDatagram; 0013: Datagram, Streaming; F-7: InimSurfaces, Daemon, Log).
+  # F-9: InimDatagram; 0013: Datagram, Streaming; F-7: InimSurfaces, Daemon, Log;
+  # F-10: InimEmbed, Config).
   v5=ok
-  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming InimSurfaces Daemon Log; do
+  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming InimSurfaces Daemon Log InimEmbed Config; do
     # the patch hunks modify "$src.cpp" under some directory; we require the
     # build log to contain at least one compile/mention line for that file.
     if ! grep -q "$src\.cpp" "$LOG_FILE"; then
@@ -292,12 +300,45 @@ else
   elif [ "${E1_EXPECTED:-0}" = "1" ]; then
     v8=FAIL
   fi
-  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ] || [ "$v8" = "FAIL" ]; then
+  # V9/V10 (F-10): the f10 job's log. Skipped in other jobs, fail closed in f10.
+  v9=skipped; v10=skipped
+  if [ "$JOB_NAME" = f10 ] || [ "${F10_EXPECTED:-0}" = "1" ]; then
+    if [ ! -f "$F10_LOG" ]; then
+      v9=FAIL; v10=FAIL; echo "V9/V10 $F10_LOG missing -- FAIL" >&2
+    else
+      v9=ok
+      for m in 'OK: NDK 29.0.14206865' \
+               'OK: openssl-3.5.10.tar.gz sha256 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03' \
+               'OK: boost_1_89_0.tar.gz sha256 9de758db755e8330a01d995b0a24d09798048400ac25c03fc5ea9be364b13c93' \
+               'OK: i2pd libraries (libi2pdembed.a: InimEmbed.o, Daemon.o; no UnixDaemon.o)' \
+               'OK: AArch64 ELF shared library' \
+               'OK: SONAME libinim_i2pd.so, NEEDED only system libraries' \
+               'OK: no TEXTREL' \
+               'OK: exported symbols are the 8 inim_router_* functions only' \
+               'OK: LOAD segments aligned to 16 KB' \
+               'OK: no build, NDK, tree or home path in the library' \
+               'OK: libinim_i2pd.so arm64-v8a sha256 '; do
+        grep -qF "$m" "$F10_LOG" || { v9=FAIL; echo "V9 marker '$m' missing in $F10_LOG -- FAIL" >&2; }
+      done
+      [ "$v9" = ok ] && echo "V9 F-10 Android library markers (A1-A8) -- ok"
+      v10=ok
+      for m in 'OK: F-10 reproducible: Linux i2pd ' \
+               'OK: F-10 reproducible: libinim_i2pd.so arm64-v8a ' \
+               'OK: R3 Linux: neither build directory in i2pd' \
+               'OK: R3 Android: no build directory and no NDK path in the library' \
+               'OK: F-10 reproducibility check (all)'; do
+        grep -qF "$m" "$F10_LOG" || { v10=FAIL; echo "V10 marker '$m' missing in $F10_LOG -- FAIL" >&2; }
+      done
+      if grep -q '^FAIL' "$F10_LOG"; then v10=FAIL; echo "V10 FAIL line in $F10_LOG -- FAIL" >&2; fi
+      [ "$v10" = ok ] && echo "V10 F-10 reproducible builds (R1-R3) -- ok"
+    fi
+  fi
+  if [ "$v1" = "FAIL" ] || [ "$v2" = "FAIL" ] || [ "$v3" = "FAIL" ] || [ "$v4" = "FAIL" ] || [ "$v5" = "FAIL" ] || [ "$v6" = "FAIL" ] || [ "$v7" = "FAIL" ] || [ "$v8" = "FAIL" ] || [ "$v9" = "FAIL" ] || [ "$v10" = "FAIL" ]; then
     overall="invalid"
-    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7 V8=$v8"
+    evidence_notes="$evidence_notes V1=$v1 V2=$v2 V3=$v3 V4=$v4 V5=$v5 V6=$v6 V7=$v7 V8=$v8 V9=$v9 V10=$v10"
     echo "evidence validation FAILED -- record marked invalid (job status was: $JOB_OVERALL)" >&2
   else
-    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7 V8=$v8"
+    evidence_notes="$evidence_notes V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=$v7 V8=$v8 V9=$v9 V10=$v10"
     echo "evidence validation PASS"
   fi
 fi
@@ -322,6 +363,9 @@ fi
   if [ -n "$S_CASES" ]; then
     echo "  e1_cases: $S_CASES"
   fi
+  if [ -n "$S_F10" ]; then
+    echo "  f10_android_and_repro: $S_F10"
+  fi
   echo "evidence_validation:$evidence_notes"
   echo "overall: $overall"
 } > result.txt
@@ -344,6 +388,8 @@ else
 fi
 if [ "$JOB_NAME" = build ]; then
   tests_cell="$S_TESTS"
+elif [ "$JOB_NAME" = f10 ]; then
+  tests_cell="f10:${S_F10:-not_run}"
 else
   tests_cell="$JOB_NAME:${S_CASES:-not_run}"
 fi
@@ -372,6 +418,11 @@ publish_once() {
     cp ../result.txt ../build.log ../patches.sha256 "$DEST/"
   else
     cp ../result.txt ../patches.sha256 "$DEST/"
+  fi
+  # F-10: the f10 job's log and the library's checksums
+  if [ "$JOB_NAME" = f10 ] && [ -f "../$F10_LOG" ]; then
+    cp "../$F10_LOG" "$DEST/"
+    [ -f ../f10-android/SHA256SUMS ] && cp ../f10-android/SHA256SUMS "$DEST/libinim_i2pd.SHA256SUMS"
   fi
   # E-1 case evidence (V7/V8 layout): the run dirs verified above.
   if [ -d "../$E1_DIR" ]; then

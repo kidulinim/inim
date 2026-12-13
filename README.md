@@ -13,11 +13,11 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **F-6 PASSED** — runtime transit policy `0016` + fixes `0017` (I2CP LeaseSet) and `0018` (logger stop), 27/27 modes in CI run [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) ([results](docs/plans/f6-results.md)) |
-| Next | **F-10** (L1); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
+| Next | **F-10** (L1): patch `0019` (embedded router), Android library `libinim_i2pd.so` and reproducible builds implemented, CI run of record pending ([design](docs/plans/f10-embedded-android.md)); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 9 %** of the project (effort estimate); criteria register: **18 of 150 (12 %)** |
-| Latest status audit | 2026-12-12 ([register](docs/PROJECT-STATUS.md)) |
+| Latest status audit | 2026-12-13 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
 
@@ -77,7 +77,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-10** (L1) — the next fork track step; AC-P1-F06 is COMPLETE (F-6 run of record [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), results in [f6-results.md](docs/plans/f6-results.md)).
+1. **F-10 CI run of record** — jobs `build` (`test-embed` in both images), `e1` (27 modes) and `f10` (Android library, reproducible builds) on the commit with patch `0019`; then AC-P1-F10 becomes COMPLETE ([design](docs/plans/f10-embedded-android.md), [criteria](docs/plans/f10-test-matrix.md), [results](docs/plans/f10-results.md)).
 2. **E-3** — Datagram2/3 vs streaming on top of F-9 (the `dg1` probe already builds both formats); it decides ADR-002, which the Phase 1 gate needs.
 3. E-3…E-10 (Appendix C), F-10, Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
@@ -88,8 +88,8 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-6 done (patches `0016` + `0017` + `0018`, run [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875)); F-10 next | F-10, then whatever the queue holds |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-5 (revoke timing), E-7 (restart), B-02 | E-3, E-10 after F-9's run of record; E-9 after F-7's run of record; E-8 after the JNI target |
+| **L1 fork** — i2pd patches, serial | F-10: patch `0019` + `build-android.sh` + `f10-repro-check.sh` implemented, CI run of record pending | whatever the queue holds after F-10 |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-3 (datagram vs streaming, decides ADR-002; planned: main reviewer), E-5 (revoke timing), E-7 (restart), E-9 (traffic audit), B-02 | E-10 after the owner's scope decision; E-8 after F-10's run of record and a device |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:

@@ -54,7 +54,7 @@ jobs:
             echo "=== compiler ==="
             g++ --version
             echo "=== make ==="
-            make --version | head -1
+            make --version | sed -n 1p  # sed reads all input: no SIGPIPE under pipefail
           } | tee build.log
 
       - name: Fetch clean i2pd 2.61.0 (pinned commit)
@@ -94,12 +94,12 @@ jobs:
           test -x ./i2pd
           ./i2pd --version | grep -F 'i2pd version 2.61.0'
 
-      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits, F-9 datagram sender, LeaseSet static key, F-7 stripped surfaces)
+      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits, F-9 datagram sender, LeaseSet static key, F-7 stripped surfaces, F-6 transit, log stop, F-10 embedded router)
         id: unittests
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -114,6 +114,7 @@ jobs:
           ./test-stripped-surfaces | tee -a ../../build.log
           ./test-transit | tee -a ../../build.log
           ./test-log-stop | tee -a ../../build.log
+          ./test-embed | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -173,7 +174,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -188,6 +189,7 @@ jobs:
           ./test-stripped-surfaces | tee -a ../../build.log
           ./test-transit | tee -a ../../build.log
           ./test-log-stop | tee -a ../../build.log
+          ./test-embed | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks
@@ -315,4 +317,100 @@ jobs:
           # Same shared core as the build job: it validates build.log (V1-V6,
           # downloaded from the build job so 'Applying:' is counted exactly
           # once), checks e1/ isolation (V7) and commits runs/<sha>/e1/.
+          i2pd-fork/scripts/ci-evidence.sh
+
+  # F-10 (docs/plans/f10-test-matrix.md A1-A8, R1-R3): the Android library
+  # libinim_i2pd.so (embedded router, C API daemon/InimEmbed.h) from pinned
+  # sources, and reproducible builds -- the Linux i2pd and the Android library
+  # each built twice from scratch under different paths, times, locales, umasks
+  # and job counts, compared byte for byte. Contract with ci-evidence.sh: the
+  # build job's build.log covers V1-V6; this job writes f10.log (V9 Android
+  # markers, V10 reproducibility markers) and F10_EXPECTED=1 makes both fail
+  # closed if f10.log or a marker is missing.
+  f10:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90  # locally (2 cores): Linux build ~6 min, Android build ~5 min, each twice; whole job ~25 min
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build.log from the build job (V1-V6 evidence)
+        uses: actions/download-artifact@v4
+        with:
+          name: build-log
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev curl
+      - name: Install Android NDK 29.0.14206865
+        id: ndk
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          grep Pkg.Revision "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
+      - name: Cache dependency archives (checked by SHA-256 in build-android.sh)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/inim-android-deps
+          key: inim-android-deps-${{ hashFiles('i2pd-fork/scripts/build-android.sh') }}
+      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+        id: fetch
+        env:
+          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+      - name: Apply patch series
+        id: patches
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          bash ../i2pd-fork/scripts/apply-patches.sh | tee ../f10-patches.log
+      - name: Android library and reproducible builds (V9, V10)
+        id: f10
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          echo "=== F-10: toolchain ===" | tee ../f10.log
+          { g++ --version | sed -n 1p; make --version | sed -n 1p; } | tee -a ../f10.log
+          bash ../i2pd-fork/scripts/f10-repro-check.sh "$RUNNER_TEMP/f10" all 2>&1 | tee -a ../f10.log
+          echo "=== F-10: build A of the Android library (build-android.sh) ===" | tee -a ../f10.log
+          cat "$RUNNER_TEMP/f10/android-a.log" >> ../f10.log
+          mkdir -p ../f10-android
+          cp -r "$RUNNER_TEMP/f10/android-a/arm64-v8a" "$RUNNER_TEMP/f10/android-a/InimEmbed.h" \
+            "$RUNNER_TEMP/f10/android-a/SHA256SUMS" ../f10-android/
+      - name: Upload the Android library (libinim_i2pd.so, InimEmbed.h, SHA256SUMS)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libinim_i2pd-arm64-v8a
+          path: f10-android/
+          if-no-files-found: ignore
+      - name: Record evidence (F10_EXPECTED=1, runs/<sha>/f10/)
+        if: always()
+        env:
+          WF_NAME: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          OVERALL: ${{ job.status }}
+          JOB_NAME: f10
+          F10_EXPECTED: '1'
+          S_DEPS: ${{ steps.deps.outcome }}
+          S_FETCH: ${{ steps.fetch.outcome }}
+          S_PATCHES: ${{ steps.patches.outcome }}
+          S_BUILD: ${{ steps.f10.outcome }}
+          S_F10: ${{ steps.f10.outcome }}
+          CLONE_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          set -o pipefail
+          chmod +x i2pd-fork/scripts/ci-evidence.sh
           i2pd-fork/scripts/ci-evidence.sh

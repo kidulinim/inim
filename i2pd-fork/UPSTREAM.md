@@ -65,8 +65,19 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     security issue; `Queue::WakeUp ()` now takes the queue mutex — on a rebase check
     that no caller holds it.
 
+19. `0019` — F-10 embedded router: C API `daemon/InimEmbed.h` (`libi2pdembed.a`, not in
+    the binary), `i2cp.embedded` (I2CP without a listener, adopted sockets only; I2CPServer
+    keeps a work guard) and `inim.control.embedded`; option and config errors throw
+    `ParseError` instead of `exit ()` in embedded mode; `-ffile-prefix-map=$(CURDIR)=.` for
+    every object; `InimControl.h` includes `boost/asio/deadline_timer.hpp` (Boost 1.89);
+    unit test ([f10-embedded-android.md](../docs/plans/f10-embedded-android.md)). With it
+    `scripts/build-android.sh` (libinim_i2pd.so) and `scripts/f10-repro-check.sh`. On a
+    rebase: `Daemon_Singleton::init`/`start` are the embedded router's path too, so an
+    upstream change there reaches the library; new `exit ()` calls in `Config.cpp` need
+    the `SetEmbedded` branch. The prefix map is a possible small upstream change.
+
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-10 rest; E-3…E-10 per the Phase 1 plan.
+test. Next: F-10's CI run of record; E-3…E-10 per the Phase 1 plan.
 
 Already fixed upstream after 2.61.0, met by F-9
 ([f9-datagrams.md](../docs/plans/f9-datagrams.md) §1.3):

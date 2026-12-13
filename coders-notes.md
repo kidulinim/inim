@@ -4,7 +4,7 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-12)
+## State (2026-12-13)
 
 - Fork: patches 0001 (F-1), 0002 (F-11), 0003 (E-1 test hooks), 0004 (F-4
   allowlist), 0005 (F-4 test hook), 0006 (F-4 options for I2CP sessions),
@@ -15,9 +15,10 @@ record.
   0014 (F-7: stripped surfaces), 0015 (F-8 amendment: start errors
   stop the router), 0016 (F-6: runtime transit policy), 0017 (I2CP: a
   LeaseSet update during the client's creation is queued, not lost),
-  0018 (logger stop: no lost wakeup, no racing flush)
+  0018 (logger stop: no lost wakeup, no racing flush), 0019 (F-10: embedded
+  router, C API `daemon/InimEmbed.h`, no listener, no exit on option errors)
   on i2pd 2.61.0 `635b013a`. Regular and `-DINIM_TEST_HOOKS` builds clean,
-  fourteen unit tests pass.
+  fifteen unit tests pass.
 - E-1: passed, CI run of record 47624809544 ([results](docs/plans/e1-results.md)).
 - F-4: passed, CI run of record 47668564077 ([results](docs/plans/f4-results.md)).
 - ADR-018 (accepted 2026-12-07 by the owner; the core builds the Encrypted
@@ -55,6 +56,13 @@ record.
   ([plan](docs/plans/log-stop.md)). CI run of record pending
 - F-6 run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) (commit 9cc50cf) passed, 27/27 modes with tr1,
   lsq1, e6; AC-P1-F06 COMPLETE.
+- F-10 (0019 + `build-android.sh` + `f10-repro-check.sh`): implemented; local:
+  `test-embed` 73 checks in both images, mutations M1–M8 killed, Android
+  library built and checked (A1–A8), Linux binary and Android library each
+  built twice, identical; the `build` and `f10` job steps green locally,
+  stand modes case1, ctl1, els1, dg1, lsq1, tr1 PASS
+  ([results](docs/plans/f10-results.md)). CI job `f10` added (V9, V10); CI
+  run of record pending.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot
@@ -171,3 +179,23 @@ record.
 - After changing a fork header, `make clean` before building: the Makefile
   does not always rebuild objects in other directories, and a mixed build
   crashed at shutdown.
+- F-10, embedded router (patch 0019): one router per process, started once;
+  a test that needs a failed start runs it in a child process (`test-embed`
+  N1, N5, N6). An idle asio `io_context` without a work guard returns from
+  `run ()` and never runs a posted handler: any server that can have no
+  pending accept needs `RunnableServiceWithWork`. A test of that must connect
+  after an idle period, not right after the start (a race hid the bug once).
+- Android build (`build-android.sh`): OpenSSL's Configure wants the NDK's own
+  `clang` first in `PATH`; `Makefile.linux` recognizes clang only by a `CXX`
+  starting with `clang` (the script's wrappers); `--exclude-libs,ALL` hides
+  the API too (it is in an archive) — the version script does the hiding;
+  Boost 1.89 needs `boost/asio/deadline_timer.hpp` included explicitly. A full
+  build takes ~5 min on 2 cores; archives are cached in
+  `~/.cache/inim-android-deps` and checked by SHA-256.
+- In a workflow step with `set -o pipefail`, do not pipe a command into
+  `head`: `head` exits after its lines and the writer can die of SIGPIPE
+  (status 141, the step fails). It depends on timing, so it shows up rarely;
+  use `sed -n 1p`, which reads all its input. `ar -r` never removes old
+  members: after a build with other flags (hooks) rebuild from `make clean`,
+  or a test can link stale objects (`test-stripped-surfaces` failed locally
+  in such a mixed tree and passed in a clean build).

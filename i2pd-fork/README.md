@@ -25,6 +25,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | `0012` | F-9 | Datagram2/3 over I2CP ([design](../docs/plans/f9-datagrams.md)). I2CP passes datagrams through, so protocols 19/20 work without a router change; what I2CP loses is the ratchet session a message came through. Session option `inim.requireDatagramSender`: before a Datagram2/3 reaches the client, the router binds the claimed sender to the delivering session's static key through the sender's cached LeaseSet (`bound`), or verifies a Datagram2 signature over this Destination's hash (`signed`); `key_mismatch`, `no_leaseset`, `no_session`, `bad_signature`, `malformed` are dropped and counted (one summary line per 60 s at most). One gzip member with FLG = 0 only. `FindCachedLeaseSet`: no lookup on inbound traffic. Backport of upstream `de22c170`: a `SendMessage` payload over 62 686 bytes is refused (before, over 62 718 bytes overflowed the I2NP buffer). | `tests/test-datagram-sender` (P1–S3, mutations M1–M11); stand mode `dg1` |
 | `0013` | hardening | A remote LeaseSet's static key is read only for X25519-based key types (`i2p::data::GetRatchetStaticKey`). Six call sites read it with `Encrypt (nullptr, key)`, valid only for those types: `Datagram.cpp` (Datagram1/2/3), `Streaming.cpp` (FROM check, CLOSE/RESET check), `Destination.cpp` (LeaseSet2 from a ratchet session). Any other type, or an all-zero key, is a mismatch there. INIM's I2CP path was not exposed (only an X25519 key, F-4); this closes the stock surfaces still in the fork until F-7. | `tests/test-ratchet-static-key` (K1–K4, D1–D3, G1–G4, S1); each covered site reverted → SIGSEGV in the test |
 | `0014` | F-7 | Nothing but INIM's Destination ([design](../docs/plans/f7-surfaces.md)). Not built: HTTP/SOCKS proxies, SAM, BOB, web console, I2PControl, UPnP (`make USE_UPNP=yes` / CMake `WITH_UPNP` stop with an error). No shared local destination (an I2CP lookup before `CreateSession` gets a null reply). Address book off: b32/b33 parsing only, no storage, download or lookup. `tunnels.conf` server tunnels only in `-DINIM_TEST_HOOKS` images (the e1 stand's srv); the regular image has no tunnels code. An option that asks for a stripped surface (`httpproxy`, `socksproxy`, `sam`, `bob`, `http`, `i2pcontrol`, `upnp`, `addressbook` `.enabled`; regular image: `tunconf`, `tunnelsdir`) stops the router before NetDB with exit 1 and one line naming them. Also: `i2pd` links the client library first; `Log::Run` drains its queue at stop; `test-control` C7 race fixed. | `tests/test-stripped-surfaces` (both images), `scripts/f7-build-check.sh` and `scripts/f7-surface-check.py` in CI ([criteria](../docs/plans/f7-test-matrix.md), [results](../docs/plans/f7-results.md)) |
+| `0019` | F-10 | Embedded router ([design](../docs/plans/f10-embedded-android.md)): C API `daemon/InimEmbed.h` (`inim_router_start`, `inim_router_i2cp_connect`, `inim_router_control_connect`, `inim_router_set_online`, `inim_router_stop`, …) in `libi2pdembed.a`; `i2cp.embedded` and `inim.control.embedded` (no listener, socketpair ends only); `I2CPServer` keeps a work guard (an adopt-only server never served); option and config errors throw instead of `exit ()` in embedded mode; every object compiled with `-ffile-prefix-map` (reproducible builds). Android library and reproducibility: `scripts/build-android.sh`, `scripts/f10-repro-check.sh`. | `tests/test-embed` (both images); CI job `f10` (V9, V10) |
 | `0018` | Logger fix | `Log::Stop ()` no longer hangs (lost wakeup: `Run` checked `m_IsRunning`, then waited without condition) and no longer flushes while the logging thread writes; a router refusing to start (F-8) sometimes never exited ([plan](../docs/plans/log-stop.md)). Found by the F-6 CI run 48976767152 (D3). | `tests/test-log-stop` (both images) |
 | `0017` | I2CP fix | A LeaseSet update that comes while the client creates a LeaseSet is queued and requested again after the client's answer; upstream drops it, and the LeaseSet keeps the leases of the first request (often one) until the next tunnel event ([plan](../docs/plans/i2cp-ls-update.md)). Found by the F-6 CI run 48940194123 (`e6`). | stand mode `lsq1` (holds the client's answer) |
 | `0016` | F-6 | Runtime transit policy over the control channel ([design](../docs/plans/f6-transit-policy.md)). Router-level operations (no `dest`): `transit.get`; `transit.set` {`enabled`, `share` 0–100, `max_tunnels` 1–100 000} applied in the router thread, the answer is the state read back there (router-confirmed); `router.subscribe` / `router.unsubscribe`; event `transit` (`reason` `control` or `router`, e.g. the graceful shutdown on SIGINT). The congestion cap (`G` while transit is off) is recomputed at once; running transit tunnels are not cut. `m_AcceptsTunnels`, the share and the transit limit are atomics; the transit thread counts accepted and declined build request records. | `tests/test-transit` T1–T9 (both images); stand mode `tr1` ([criteria](../docs/plans/f6-test-matrix.md), [results](../docs/plans/f6-results.md)) |
@@ -47,7 +48,7 @@ Secret (b33) destinations. The fork adds that and hardens I2CP access.
 | F-7 | PASSED — patch 0014 (proxies/SAM/BOB/web console/I2PControl/UPnP/shared destination/address book removed; tunnels.conf only in test images) + patch `0015` (F-8 amendment: an I2CP or control-channel start error stops the router); 12 unit tests both images, `f7-surface-check` 99/96; CI run of record https://github.com/kidulinim/inim/actions/runs/48783172815, 25/25 modes, V1–V8 ok ([criteria](../docs/plans/f7-test-matrix.md), [results](../docs/plans/f7-results.md)) |
 | F-8 | done — patch 0008, verified by CI run [47875968196](https://github.com/kidulinim/inim/actions/runs/47875968196): 19/19 modes PASS ([criteria](../docs/plans/f8-test-matrix.md), [results](../docs/plans/f8-results.md)) Amended by `0015` (start errors stop the router, owner decision 2026-12-11), re-verified in the F-7 run of record. |
 | F-9 | PASSED — patch 0012 (sender check `inim.requireDatagramSender`, I2CP payload limit) + patch 0013 hardening (static key read only for X25519-based key types); unit tests `test-datagram-sender` (ASan clean, M1–M11 killed) and `test-ratchet-static-key`, stand mode `dg1`; CI run of record 48592462372, 25/25 modes, V1–V8 ok ([criteria](../docs/plans/f9-test-matrix.md), [results](../docs/plans/f9-results.md)) |
-| F-10 | in progress — pinned base, maintained series and CI done; reproducible builds and Android JNI target pending |
+| F-10 | implemented — pinned base, maintained series and CI done earlier; patch 0019 (embedded router, C API, no listener) + `build-android.sh` (`libinim_i2pd.so`, arm64-v8a, API 26) + `f10-repro-check.sh` (Linux binary and Android library built twice, identical); unit test `test-embed`; CI run of record pending ([criteria](../docs/plans/f10-test-matrix.md), [results](../docs/plans/f10-results.md)) |
 | F-12 | done — patch 0007 (ADR-018, accepted 2026-12-07 by the owner), verified by CI run [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808): 17/17 modes PASS ([criteria](../docs/plans/adr018-test-matrix.md), [results](../docs/plans/adr018-results.md)) |
 
 ## Layout
@@ -93,18 +94,21 @@ the build stays in the archive (`f7-build-check.sh` N1 would show it).
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the stand suite (25 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6, 1 F-9). Each run is
+builds the test-hook image and runs the stand suite (27 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6, 1 F-9, 1 F-6, 1 `lsq1`); job `f10`
+builds the Android library and checks reproducible builds. Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:
 
 - V1 — `OK: N patch(es) applied` with N = number of files in `patches/`
-- V2 — all eleven unit-test markers present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket, events, LeaseSet limits, datagram sender, LeaseSet static key)
+- V2 — every unit-test marker present (key-ring revocation, preload, allowlist, I2CP Encrypted LeaseSet, CBOR, control channel, I2CP over a Unix socket, events, LeaseSet limits, datagram sender, LeaseSet static key, stripped surfaces; transit, log stop and embedded router in both images; F-7 surface check in both images)
 - V3 — no `No rule to make target`
 - V4 — `Applying:` count equals N
 - V5 — every patched source file compiled
 - V6 — hook symbols (`0003`, `0005`) absent in the regular build, present in the test-hook build
 - V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2`, `e4`, `e6` and `dg1`: the store hash derived from `srv.keys` matches the F-12 accept line)
 - V8 — each stand mode has its required marker lines and no FAIL line
+- V9 — job `f10`: the Android library built from the pinned, checksummed sources, its checks A1–A8 passed (one `OK:` line each) ([criteria](../docs/plans/f10-test-matrix.md))
+- V10 — job `f10`: the Linux `i2pd` and the Android library each built twice under different conditions, identical (R1–R3)
 
 A workflow that is green while a validator fails is recorded as `invalid`.
 
@@ -135,6 +139,26 @@ Both socket files are created with mode `0600`; the router accepts only
 connections from its own uid. An embedded router takes `socketpair` ends
 through `I2CPServer::AdoptSocket` and `InimControlServer::AdoptSocket`
 instead. Protocol: [f8-control-channel.md](../docs/plans/f8-control-channel.md).
+
+## F-10: the embedded router and the Android library
+
+```c
+#include "InimEmbed.h"   /* libi2pdembed.a on Linux; libinim_i2pd.so on Android */
+const char * opts[] = { "--log=file", "--logfile=/data/.../router.log", "--netid=2" };
+char err[256];
+if (inim_router_start ("/data/.../router", 3, opts, err, sizeof err) != 0) { /* err says why */ }
+int i2cp = inim_router_i2cp_connect ();     /* one end of a socketpair; close () ends it */
+int ctl  = inim_router_control_connect ();  /* the control channel, same framing as F-8 */
+inim_router_set_online (0);                 /* the platform's view of the network */
+inim_router_stop ();                        /* closes both; one start per process */
+```
+
+No listener of any kind besides the router's own transports. The datadir holds
+the router's state and `certificates/`. Android library, from the patched tree:
+`ANDROID_NDK_HOME=<NDK 29.0.14206865> bash ../i2pd-fork/scripts/build-android.sh <out>`
+→ `<out>/arm64-v8a/libinim_i2pd.so`, `InimEmbed.h`, `SHA256SUMS`. Reproducibility:
+`bash ../i2pd-fork/scripts/f10-repro-check.sh <work> [linux|android|all]`.
+Design and limits: [f10-embedded-android.md](../docs/plans/f10-embedded-android.md).
 
 ## F-9: Datagram2/3 sender check
 

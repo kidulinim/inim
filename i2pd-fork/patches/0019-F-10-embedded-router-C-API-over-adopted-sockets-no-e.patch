@@ -1,0 +1,1383 @@
+From ff79a839adf8ad66c3710d13f4e227f4ab7dd13b Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:00:00 +0000
+Subject: [PATCH] F-10: embedded router (C API over adopted sockets), no exit
+ on option errors
+
+INIM fork F-10 (spec Appendix A F-10, 10.1; ADR-008; INIM
+docs/plans/f10-embedded-android.md): the router as a library inside the
+app's process -- on Android the INIM core's service -- and objects that do
+not depend on the build directory.
+
+- daemon/InimEmbed.h, InimEmbed.cpp: a C API, so the caller (the INIM core,
+  Rust) needs no C++ ABI. inim_router_start (datadir, options) runs
+  Daemon_Singleton::init and ::start -- the path of the i2pd binary, with
+  the F-7 refusal and the F-8 start checks -- and sets i2cp.enabled,
+  i2cp.embedded and inim.control.embedded. inim_router_i2cp_connect and
+  inim_router_control_connect make a socketpair, hand one end to the router
+  (AdoptSocket) and return the other. inim_router_set_online,
+  inim_router_is_running, inim_router_stop. One router per process, started
+  once (i2pd's configuration is process-wide). The options the API sets, or
+  that would open a listener, are refused. The API is libi2pdembed.a
+  (InimEmbed.o, Daemon.o; UnixDaemon.o on Linux for the Daemon macro), not
+  part of the i2pd binary.
+- i2cp.embedded: I2CP without a listener, adopted sockets only (a new
+  I2CPServer constructor); it excludes i2cp.unixsocket and i2cp.tcp
+  (I2CPListenPolicyError and the pre-NetDB check of patch 0015). I2CPServer
+  now keeps a work guard (RunnableServiceWithWork): with no pending accept
+  the I2CP thread left run () and an adopted connection was never served.
+  Start and Stop skip the closed acceptor (cancel () throws on it).
+- inim.control.embedded: the control channel in its adopt-only mode (an
+  empty path, which the server supports since patch 0008); it excludes
+  inim.control.unixsocket.
+- i2p::config::SetEmbedded: in embedded mode an option or config-file
+  error, --help and --version throw ParseError instead of printing and
+  calling exit (): a bad option must not end the app's process.
+- ClientContext: GetI2CPServer () (non-const) and GetInimControl () for
+  AdoptSocket.
+- libi2pd_client/InimControl.h includes boost/asio/deadline_timer.hpp:
+  Boost 1.89 (the Android build) no longer pulls it in through asio.hpp.
+- Makefile: every object is compiled with -ffile-prefix-map=$(CURDIR)=.,
+  so the build directory is in no __FILE__ string (Boost.Asio error
+  locations) and in no debug info (reproducible builds).
+
+tests/test-embed: an offline router (netid 77, reseed off, NTCP2 on
+127.0.0.1) in the test's process. N1-N7: refusals return -1 and never end
+the process (checked in child processes), refused options name themselves,
+a listener asked for in i2pd.conf is refused before NetDB. E1-E8: start,
+I2CP and control connections also after the I2CP thread was idle, close-on-
+exec, no TCP listener besides NTCP2 and no named Unix socket, set_online,
+stop closes every connection and returns, no restart in the process, the
+log names the embedded servers. 73 checks.
+---
+ .gitignore                         |   1 +
+ Makefile                           |  25 +-
+ daemon/InimEmbed.cpp               | 267 +++++++++++++++++
+ daemon/InimEmbed.h                 |  88 ++++++
+ filelist.mk                        |   4 +-
+ libi2pd/Config.cpp                 |  15 +
+ libi2pd/Config.h                   |  15 +
+ libi2pd_client/ClientContext.cpp   |  32 +-
+ libi2pd_client/ClientContext.h     |   5 +
+ libi2pd_client/I2CP.cpp            |  22 +-
+ libi2pd_client/I2CP.h              |  10 +-
+ libi2pd_client/InimControl.h       |   1 +
+ libi2pd_client/InimLocalSocket.cpp |  12 +-
+ libi2pd_client/InimLocalSocket.h   |   4 +-
+ tests/.gitignore                   |   1 +
+ tests/Makefile                     |  12 +-
+ tests/test-embed.cpp               | 454 +++++++++++++++++++++++++++++
+ 17 files changed, 948 insertions(+), 20 deletions(-)
+ create mode 100644 daemon/InimEmbed.cpp
+ create mode 100644 daemon/InimEmbed.h
+ create mode 100644 tests/test-embed.cpp
+
+diff --git a/.gitignore b/.gitignore
+index 75bd6abb..5cf1a49b 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -8,6 +8,7 @@ netDb
+ /libi2pd.a
+ /libi2pdclient.a
+ /libi2pdlang.a
++/libi2pdembed.a
+ /libi2pd.so
+ /libi2pdclient.so
+ /libi2pdlang.so
+diff --git a/Makefile b/Makefile
+index cf7101f1..b875fb80 100644
+--- a/Makefile
++++ b/Makefile
+@@ -18,6 +18,7 @@ SHLIB_CLIENT := libi2pdclient.$(SHARED_SUFFIX)
+ ARLIB_CLIENT := libi2pdclient.a
+ SHLIB_WRAP := libi2pdwrapper.$(SHARED_SUFFIX)
+ ARLIB_WRAP := libi2pdwrapper.a
++ARLIB_EMBED := libi2pdembed.a
+ I2PD := i2pd
+ 
+ LIB_SRC_DIR := libi2pd
+@@ -87,10 +88,25 @@ LIB_CLIENT_OBJS += $(patsubst %.cpp,obj/%.o,$(LIB_CLIENT_SRC))
+ LANG_OBJS       += $(patsubst %.cpp,obj/%.o,$(LANG_SRC))
+ DAEMON_OBJS     += $(patsubst %.cpp,obj/%.o,$(DAEMON_SRC))
+ WRAP_LIB_OBJS   += $(patsubst %.cpp,obj/%.o,$(WRAP_LIB_SRC))
++
++# INIM fork F-10: the embedded router (daemon/InimEmbed.h, C API) is the Daemon and
++# the API, without main (i2pd.cpp). On Linux the Daemon macro in Daemon.cpp needs
++# UnixDaemon.cpp; Android (the NDK target triple contains "android", built with
++# -DANDROID) has its own dummy in Daemon.h.
++EMBED_SRC := $(DAEMON_SRC_DIR)/InimEmbed.cpp $(DAEMON_SRC_DIR)/Daemon.cpp
++ifeq (, $(findstring android, $(SYS)))
++  EMBED_SRC += $(DAEMON_SRC_DIR)/UnixDaemon.cpp
++endif
++EMBED_OBJS := $(patsubst %.cpp,obj/%.o,$(EMBED_SRC))
++DEPS += $(EMBED_OBJS:.o=.d)
++
++# INIM fork F-10 (reproducible builds): the build directory does not end up in the
++# objects (__FILE__ of Boost.Asio error locations, the debug info's compilation dir)
++INIM_REPRO_FLAGS := -ffile-prefix-map=$(CURDIR)=.
+ DEPS            += $(LIB_OBJS:.o=.d) $(LIB_CLIENT_OBJS:.o=.d) $(LANG_OBJS:.o=.d) $(DAEMON_OBJS:.o=.d) $(WRAP_LIB_OBJS:.o=.d)
+ 
+ ## Build all code (libi2pd, libi2pdclient, libi2pdlang), link it to .a and build binary
+-all: $(ARLIB) $(ARLIB_CLIENT) $(ARLIB_LANG) $(I2PD)
++all: $(ARLIB) $(ARLIB_CLIENT) $(ARLIB_LANG) $(ARLIB_EMBED) $(I2PD)
+ 
+ mk_obj_dir:
+ 	@mkdir -p obj/$(LIB_SRC_DIR)
+@@ -114,7 +130,7 @@ wrapper: api_client $(SHLIB_WRAP) $(ARLIB_WRAP)
+ ## custom FLAGS to work at build-time.
+ 
+ obj/%.o: %.cpp | mk_obj_dir
+-	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(DEFINES) $(INCFLAGS) -c -o $@ $<
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INIM_REPRO_FLAGS) $(DEFINES) $(INCFLAGS) -c -o $@ $<
+ 
+ # '-' is 'ignore if missing' on first run
+ -include $(DEPS)
+@@ -154,13 +170,16 @@ $(ARLIB_CLIENT): $(LIB_CLIENT_OBJS)
+ $(ARLIB_WRAP): $(WRAP_LIB_OBJS)
+ 	$(AR) -r $@ $^
+ 
++$(ARLIB_EMBED): $(EMBED_OBJS)
++	$(AR) -r $@ $^
++
+ $(ARLIB_LANG): $(LANG_OBJS)
+ 	$(AR) -r $@ $^
+ 
+ clean:
+ 	$(RM) -r obj
+ 	$(RM) -r docs/generated
+-	$(RM) $(I2PD) $(SHLIB) $(ARLIB) $(SHLIB_CLIENT) $(ARLIB_CLIENT) $(SHLIB_LANG) $(ARLIB_LANG) $(SHLIB_WRAP) $(ARLIB_WRAP)
++	$(RM) $(I2PD) $(SHLIB) $(ARLIB) $(SHLIB_CLIENT) $(ARLIB_CLIENT) $(SHLIB_LANG) $(ARLIB_LANG) $(SHLIB_WRAP) $(ARLIB_WRAP) $(ARLIB_EMBED)
+ 
+ strip: $(I2PD) $(SHLIB) $(SHLIB_CLIENT) $(SHLIB_LANG)
+ 	strip $^
+diff --git a/daemon/InimEmbed.cpp b/daemon/InimEmbed.cpp
+new file mode 100644
+index 00000000..8c8d5875
+--- /dev/null
++++ b/daemon/InimEmbed.cpp
+@@ -0,0 +1,267 @@
++/*
++* INIM fork F-10: the embedded router (daemon/InimEmbed.h).
++*
++* The router starts through Daemon_Singleton::init and ::start, the same path
++* as the i2pd binary (the F-7 surface refusal and the F-8 start checks
++* included), with i2cp.embedded and inim.control.embedded set: I2CP and the
++* control channel have no listener and take socketpair ends through
++* AdoptSocket. i2p::config::SetEmbedded (true) turns option and config-file
++* errors into exceptions instead of exit ().
++*
++* This file is part of the INIM i2pd fork, licensed under BSD3 like i2pd.
++*/
++
++#include "InimEmbed.h"
++
++#include <algorithm>
++#include <cstring>
++#include <exception>
++#include <mutex>
++#include <string>
++#include <vector>
++#include <fcntl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "Daemon.h"
++#include "Config.h"
++#include "Log.h"
++#include "version.h"
++#include "Transports.h"
++#include "ClientContext.h"
++#include "I2CP.h"
++#include "InimControl.h"
++#include "InimLocalSocket.h"
++#include "InimSurfaces.h"
++
++namespace
++{
++	// Daemon_Singleton's own init/start/stop, without the platform parts of the
++	// i2pd binary (fork, pid file, signal handlers, rlimits)
++	class EmbeddedRouter: public i2p::util::Daemon_Singleton
++	{
++		public:
++			EmbeddedRouter () {}
++			~EmbeddedRouter () {}
++	};
++
++	EmbeddedRouter& Router ()
++	{
++		static EmbeddedRouter router;
++		return router;
++	}
++
++	enum class State { Fresh, Running, Used }; // Used: stopped, or a start failed after it touched i2pd state
++	std::mutex g_Mutex; // start, stop, connect and set_online one at a time
++	State g_State = State::Fresh;
++
++	const char * const kRefused[] =
++	{
++		"datadir", "daemon", "service", "i2cp.enabled", "i2cp.embedded", "i2cp.unixsocket", "i2cp.tcp",
++		"inim.control.embedded", "inim.control.unixsocket", "help", "h", "version"
++	};
++
++	void SetError (char * err, size_t errlen, const std::string& msg)
++	{
++		if (!err || !errlen) return;
++		size_t n = std::min (msg.size (), errlen - 1);
++		memcpy (err, msg.data (), n);
++		err[n] = 0;
++	}
++
++	// "--name=value", "-name", "--name" -> "name"; "" for a value ("debug")
++	std::string OptionName (const char * arg)
++	{
++		std::string a (arg);
++		if (a.size () < 2 || a[0] != '-') return "";
++		size_t from = a[1] == '-' ? 2 : 1;
++		auto eq = a.find ('=', from);
++		return a.substr (from, eq == std::string::npos ? std::string::npos : eq - from);
++	}
++
++	int NewSocketPair (int sv[2])
++	{
++#ifdef SOCK_CLOEXEC
++		return socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv);
++#else
++		if (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
++		fcntl (sv[0], F_SETFD, FD_CLOEXEC);
++		fcntl (sv[1], F_SETFD, FD_CLOEXEC);
++		return 0;
++#endif
++	}
++
++	int Connect (bool i2cp)
++	{
++		std::lock_guard<std::mutex> l (g_Mutex);
++		if (g_State != State::Running) return -1;
++		int sv[2];
++		if (NewSocketPair (sv) != 0) return -1;
++		try
++		{
++			if (i2cp)
++			{
++				auto server = i2p::client::context.GetI2CPServer ();
++				if (!server) { close (sv[0]); close (sv[1]); return -1; }
++				server->AdoptSocket (sv[0]); // takes ownership
++			}
++			else
++			{
++				auto server = i2p::client::context.GetInimControl ();
++				if (!server) { close (sv[0]); close (sv[1]); return -1; }
++				server->AdoptSocket (sv[0]); // takes ownership
++			}
++		}
++		catch (std::exception& e)
++		{
++			LogPrint (eLogError, "InimEmbed: cannot hand over a connection: ", e.what ());
++			close (sv[1]); // the router may own sv[0] already
++			return -1;
++		}
++		return sv[1];
++	}
++}
++
++extern "C"
++{
++
++int inim_router_api_version (void)
++{
++	return INIM_EMBED_API_VERSION;
++}
++
++const char * inim_router_version (void)
++{
++	return I2PD_VERSION;
++}
++
++int inim_router_start (const char * datadir, int argc, const char * const * argv, char * err, size_t errlen)
++{
++	std::lock_guard<std::mutex> l (g_Mutex);
++	if (g_State == State::Running)
++	{
++		SetError (err, errlen, "the router is already running");
++		return -1;
++	}
++	if (g_State == State::Used)
++	{
++		SetError (err, errlen, "a router was started in this process before; a new router needs a new process");
++		return -1;
++	}
++	// checks that leave i2pd untouched: the caller may correct them and call again
++	struct stat st;
++	if (!datadir || !*datadir || stat (datadir, &st) != 0 || !S_ISDIR (st.st_mode))
++	{
++		SetError (err, errlen, std::string ("datadir is not an existing directory: ") + (datadir ? datadir : "(null)"));
++		return -1;
++	}
++	if (argc < 0 || (argc > 0 && !argv))
++	{
++		SetError (err, errlen, "bad argc/argv");
++		return -1;
++	}
++	for (int i = 0; i < argc; i++)
++	{
++		if (!argv[i])
++		{
++			SetError (err, errlen, "argv[" + std::to_string (i) + "] is NULL");
++			return -1;
++		}
++		auto name = OptionName (argv[i]);
++		for (const char * r: kRefused)
++			if (name == r)
++			{
++				SetError (err, errlen, "option " + std::string (argv[i]) +
++					" is refused: inim_router_start sets the embedded mode itself (INIM fork F-10)");
++				return -1;
++			}
++	}
++
++	// from here on i2pd's process-wide state is touched: no second attempt
++	g_State = State::Used;
++	std::vector<std::string> args { "inim-router" };
++	for (int i = 0; i < argc; i++) args.emplace_back (argv[i]);
++	args.emplace_back ("--i2cp.enabled=true");
++	args.emplace_back ("--i2cp.embedded=true");
++	args.emplace_back ("--inim.control.embedded=true");
++	std::vector<char *> cargs;
++	for (auto& a: args) cargs.push_back (a.data ());
++	cargs.push_back (nullptr);
++
++	try
++	{
++		i2p::config::SetEmbedded (true); // option and config errors throw, no exit ()
++		auto& router = Router ();
++		router.setDataDir (datadir);
++		if (!router.init ((int)args.size (), cargs.data ()))
++		{
++			SetError (err, errlen, "router init failed");
++			return -1;
++		}
++		if (!router.start ())
++		{
++			// the reason Daemon_Singleton::start refused, if it was one of its checks
++			std::string why = i2p::client::StrippedSurfacesError ();
++			if (why.empty ()) why = i2p::client::LocalServersStartError ();
++			if (why.empty ()) why = i2p::client::context.GetLocalServersError ();
++			if (why.empty ()) why = "the router did not start (transports?), see its log";
++			i2p::log::Logger ().Stop (); // still running after a transport failure
++			SetError (err, errlen, why);
++			return -1;
++		}
++	}
++	catch (std::exception& e)
++	{
++		SetError (err, errlen, e.what ());
++		return -1;
++	}
++	catch (...)
++	{
++		SetError (err, errlen, "unknown exception");
++		return -1;
++	}
++	LogPrint (eLogInfo, "InimEmbed: router running, embedded (INIM fork F-10)");
++	g_State = State::Running;
++	return 0;
++}
++
++int inim_router_i2cp_connect (void)
++{
++	return Connect (true);
++}
++
++int inim_router_control_connect (void)
++{
++	return Connect (false);
++}
++
++void inim_router_set_online (int online)
++{
++	std::lock_guard<std::mutex> l (g_Mutex);
++	if (g_State != State::Running) return;
++	i2p::transport::transports.SetOnline (online != 0);
++}
++
++int inim_router_is_running (void)
++{
++	std::lock_guard<std::mutex> l (g_Mutex);
++	return g_State == State::Running ? 1 : 0;
++}
++
++void inim_router_stop (void)
++{
++	std::lock_guard<std::mutex> l (g_Mutex);
++	if (g_State != State::Running) return;
++	g_State = State::Used;
++	try
++	{
++		Router ().stop ();
++	}
++	catch (...)
++	{
++		// the threads are stopped as far as stop () got; nothing to report to C
++	}
++}
++
++}
+diff --git a/daemon/InimEmbed.h b/daemon/InimEmbed.h
+new file mode 100644
+index 00000000..5420e6ea
+--- /dev/null
++++ b/daemon/InimEmbed.h
+@@ -0,0 +1,88 @@
++/*
++* INIM fork F-10: the i2pd fork as a library inside the app's process
++* (Android: the INIM core's service; spec 10.1, ADR-008).
++*
++* A C API, so the caller (the INIM core, Rust) needs no C++ ABI and the
++* library can carry its own static C++ runtime. The router has no I2CP or
++* control-channel listener: every connection is one end of a socketpair the
++* router adopts, the other end goes to the caller (spec 3: I2CP over an
++* in-process pipe, never an open TCP port). Frontends never call this API;
++* only the core does (spec 3, hard rules).
++*
++* One router per process, started at most once: i2pd keeps its configuration
++* and its subsystems in process-wide state, so after inim_router_stop () or a
++* failed inim_router_start () a new router needs a new process.
++*
++* This file is part of the INIM i2pd fork, licensed under BSD3 like i2pd.
++*/
++
++#ifndef INIM_EMBED_H__
++#define INIM_EMBED_H__
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#if defined(__GNUC__) || defined(__clang__)
++#define INIM_EMBED_API __attribute__((visibility("default")))
++#else
++#define INIM_EMBED_API
++#endif
++
++#define INIM_EMBED_API_VERSION 1
++
++/* INIM_EMBED_API_VERSION of the library */
++INIM_EMBED_API int inim_router_api_version (void);
++
++/* i2pd version of the router, e.g. "2.61.0" */
++INIM_EMBED_API const char * inim_router_version (void);
++
++/*
++ * Start the router in this process and return when it runs (0), or -1 with a
++ * NUL-terminated reason in err (when err != NULL and errlen > 0).
++ *
++ * datadir: an existing directory for the router's state (router.keys,
++ * netDb, ...) and its certificates/ (reseed and family certificates of the
++ * fork's contrib/certificates, unless --certsdir points elsewhere); an
++ * i2pd.conf in it is read.
++ * argv[0..argc-1]: options as on the i2pd command line ("--name=value" or
++ * "--name" "value"), without a program name.
++ *
++ * The call sets i2cp.enabled, i2cp.embedded and inim.control.embedded; these
++ * and --datadir, --daemon, --service, --i2cp.unixsocket, --i2cp.tcp,
++ * --inim.control.unixsocket, --help, -h and --version are refused. An option
++ * or config-file error is returned as -1, never ends the process.
++ */
++INIM_EMBED_API int inim_router_start (const char * datadir, int argc, const char * const * argv,
++	char * err, size_t errlen);
++
++/*
++ * A new connection to I2CP (i2cp) or to the INIM control channel (control):
++ * socketpair (AF_UNIX, SOCK_STREAM), close-on-exec; the router adopts one end,
++ * the caller owns the returned fd and ends the connection with close ().
++ * The router closes its end when it stops. -1 when the router is not running.
++ * Write with MSG_NOSIGNAL (or ignore SIGPIPE): a write after the router closed
++ * its end raises SIGPIPE otherwise.
++ */
++INIM_EMBED_API int inim_router_i2cp_connect (void);
++INIM_EMBED_API int inim_router_control_connect (void);
++
++/* The platform's view of the network (Android: ConnectivityManager): 0 offline,
++ * anything else online. Ignored when the router is not running. */
++INIM_EMBED_API void inim_router_set_online (int online);
++
++/* 1 between a successful inim_router_start () and inim_router_stop (), else 0 */
++INIM_EMBED_API int inim_router_is_running (void);
++
++/* Stop the router and return when its threads have stopped; every I2CP and
++ * control connection is closed (the caller's ends read EOF). Does nothing when
++ * the router is not running. */
++INIM_EMBED_API void inim_router_stop (void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/filelist.mk b/filelist.mk
+index 0e236178..15dfe0f3 100644
+--- a/filelist.mk
++++ b/filelist.mk
+@@ -38,4 +38,6 @@ LANG_SRC = $(wildcard $(LANG_SRC_DIR)/*.cpp)
+ 
+ WRAP_LIB_SRC = $(wildcard $(WRAP_SRC_DIR)/*.cpp)
+ 
+-DAEMON_SRC = $(filter-out $(INIM_F7_NOT_BUILT),$(wildcard $(DAEMON_SRC_DIR)/*.cpp))
++# INIM fork F-10: daemon/InimEmbed.cpp is the embedded router's C API; it goes into
++# libi2pdembed.a (see Makefile), not into the i2pd binary
++DAEMON_SRC = $(filter-out $(INIM_F7_NOT_BUILT) $(DAEMON_SRC_DIR)/InimEmbed.cpp,$(wildcard $(DAEMON_SRC_DIR)/*.cpp))
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index 23a94553..fdc2ced4 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -26,6 +26,10 @@ using namespace boost::program_options;
+ namespace i2p {
+ namespace config {
+ 	options_description m_OptionsDesc;
++	static bool s_Embedded = false; // INIM fork F-10: see SetEmbedded
++
++	void SetEmbedded (bool embedded) { s_Embedded = embedded; }
++	bool IsEmbedded () { return s_Embedded; }
+ 	variables_map m_Options;
+ 
+ #if defined(_WIN32)
+@@ -223,6 +227,7 @@ namespace config {
+ 			("i2cp.singlethread", value<bool>()->default_value(true),          "Destinations run in the I2CP server's thread")
+ 			("i2cp.unixsocket", value<std::string>()->default_value(""),       "INIM fork F-8: I2CP on this Unix socket path (mode 0600, same uid only); no TCP then")
+ 			("i2cp.tcp", value<bool>()->default_value(false),                  "INIM fork F-8: allow the TCP listener (i2cp.address:i2cp.port); off by default")
++			("i2cp.embedded", value<bool>()->default_value(false),             "INIM fork F-10: I2CP only on sockets the embedding app hands over (socketpair); no listener, excludes i2cp.unixsocket and i2cp.tcp")
+ 			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
+ 		;
+@@ -239,6 +244,7 @@ namespace config {
+ 		options_description inim("INIM options");
+ 		inim.add_options()
+ 			("inim.control.unixsocket", value<std::string>()->default_value(""), "INIM fork F-8: control channel on this Unix socket path (mode 0600, same uid only)")
++			("inim.control.embedded", value<bool>()->default_value(false),       "INIM fork F-10: control channel only on sockets the embedding app hands over (socketpair); excludes inim.control.unixsocket")
+ 			;
+ 
+ 		options_description i2pcontrol("I2PControl options");
+@@ -473,11 +479,16 @@ namespace config {
+ 		}
+ 		catch (boost::program_options::error& e)
+ 		{
++			if (s_Embedded) // INIM fork F-10
++				throw ParseError (std::string ("Error while parsing arguments: ") + e.what ());
+ 			ThrowFatal ("Error while parsing arguments: ", e.what());
+ 			std::cerr << "args: " << e.what() << std::endl;
+ 			exit(EXIT_FAILURE);
+ 		}
+ 
++		if (s_Embedded && (m_Options.count("help") || m_Options.count("h") || m_Options.count("version")))
++			throw ParseError ("--help and --version are not available in an embedded router"); // INIM fork F-10
++
+ 		if (!ignoreUnknown && (m_Options.count("help") || m_Options.count("h")))
+ 		{
+ 			std::cout << "i2pd version " << I2PD_VERSION << " (" << I2P_VERSION << ")" << std::endl;
+@@ -511,6 +522,8 @@ namespace config {
+ 
+ 		if (!config.is_open())
+ 		{
++			if (s_Embedded) // INIM fork F-10
++				throw ParseError ("Missing or unreadable config file: " + path);
+ 			ThrowFatal ("Missing or unreadable config file: ", path);
+ 			std::cerr << "missing/unreadable config file: " << path << std::endl;
+ 			exit(EXIT_FAILURE);
+@@ -522,6 +535,8 @@ namespace config {
+ 		}
+ 		catch (boost::program_options::error& e)
+ 		{
++			if (s_Embedded) // INIM fork F-10
++				throw ParseError (std::string ("Error while parsing config file ") + path + ": " + e.what ());
+ 			ThrowFatal ("Error while parsing config file: ", e.what());
+ 			std::cerr << e.what() << std::endl;
+ 			exit(EXIT_FAILURE);
+diff --git a/libi2pd/Config.h b/libi2pd/Config.h
+index 79463e65..e018a63f 100644
+--- a/libi2pd/Config.h
++++ b/libi2pd/Config.h
+@@ -10,6 +10,7 @@
+ #define CONFIG_H
+ 
+ #include <string>
++#include <stdexcept>
+ #include <boost/program_options/options_description.hpp>
+ #include <boost/program_options/variables_map.hpp>
+ 
+@@ -121,6 +122,20 @@ namespace config {
+ 	 * @return true if value set to default, false otherwise
+ 	 */
+ 	bool IsDefault(const char *name);
++
++	/**
++	 * INIM fork F-10: an embedded router lives in the app's process and must not
++	 * end it. With SetEmbedded (true), ParseCmdline and ParseConfig throw
++	 * ParseError where they would print and call exit (): an option error, a
++	 * missing config file, --help, --version.
++	 */
++	class ParseError: public std::runtime_error
++	{
++		public:
++			explicit ParseError (const std::string& what): std::runtime_error (what) {}
++	};
++	void SetEmbedded (bool embedded);
++	bool IsEmbedded ();
+ }
+ }
+ 
+diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
+index 5123f5a4..7a41a7e8 100644
+--- a/libi2pd_client/ClientContext.cpp
++++ b/libi2pd_client/ClientContext.cpp
+@@ -55,7 +55,8 @@ namespace client
+ 		bool i2cp; i2p::config::GetOption("i2cp.enabled", i2cp);
+ 		std::string i2cpUnix; i2p::config::GetOption("i2cp.unixsocket", i2cpUnix);
+ 		bool i2cpTcp; i2p::config::GetOption("i2cp.tcp", i2cpTcp);
+-		auto i2cpPolicy = I2CPListenPolicyError (i2cp, i2cpUnix, i2cpTcp); // INIM fork F-8
++		bool i2cpEmbedded; i2p::config::GetOption("i2cp.embedded", i2cpEmbedded); // INIM fork F-10
++		auto i2cpPolicy = I2CPListenPolicyError (i2cp, i2cpUnix, i2cpTcp, i2cpEmbedded); // INIM fork F-8, F-10
+ 		if (!i2cpPolicy.empty ())
+ 		{
+ 			LogPrint(eLogCritical, "Clients: ", i2cpPolicy);
+@@ -65,7 +66,14 @@ namespace client
+ 		else if (i2cp)
+ 		{
+ 			bool singleThread; i2p::config::GetOption("i2cp.singlethread", singleThread);
+-			if (!i2cpUnix.empty ())
++			if (i2cpEmbedded)
++			{
++				// INIM fork F-10: no listener; the embedding app hands over socketpair ends
++				LogPrint(eLogInfo, "Clients: Starting I2CP, embedded (adopted sockets only)");
++				m_I2CPServer = new I2CPServer (singleThread);
++				m_I2CPServer->Start ();
++			}
++			else if (!i2cpUnix.empty ())
+ 			{
+ 				LogPrint(eLogInfo, "Clients: Starting I2CP on unix socket ", i2cpUnix);
+ 				try
+@@ -103,7 +111,25 @@ namespace client
+ 
+ 		// INIM fork F-8: control channel (Unix socket only, never TCP)
+ 		std::string controlUnix; i2p::config::GetOption("inim.control.unixsocket", controlUnix);
+-		if (!controlUnix.empty ())
++		bool controlEmbedded; i2p::config::GetOption("inim.control.embedded", controlEmbedded); // INIM fork F-10
++		if (controlEmbedded && !controlUnix.empty ())
++		{
++			std::string msg = "INIM fork F-8: control channel did not start: inim.control.embedded excludes inim.control.unixsocket";
++			LogPrint(eLogCritical, "Clients: ", msg);
++			m_LocalServersError += (m_LocalServersError.empty () ? "" : "; ") + msg;
++		}
++		else if (controlEmbedded)
++		{
++			// INIM fork F-10: AdoptSocket only (the server keeps a work guard)
++			LogPrint(eLogInfo, "Clients: Starting INIM control channel, embedded (adopted sockets only)");
++			m_InimControl = new InimControlServer ("",
++				[this](const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler)
++				{
++					FindDestinationForControl (ident, handler);
++				});
++			m_InimControl->Start ();
++		}
++		else if (!controlUnix.empty ())
+ 		{
+ 			LogPrint(eLogInfo, "Clients: Starting INIM control channel on unix socket ", controlUnix);
+ 			try
+diff --git a/libi2pd_client/ClientContext.h b/libi2pd_client/ClientContext.h
+index f94b785f..962370c3 100644
+--- a/libi2pd_client/ClientContext.h
++++ b/libi2pd_client/ClientContext.h
+@@ -106,6 +106,11 @@ namespace client
+ 
+ 			AddressBook& GetAddressBook () { return m_AddressBook; };
+ 			const I2CPServer * GetI2CPServer () const { return m_I2CPServer; };
++			// INIM fork F-10: the servers an embedding app hands sockets to (AdoptSocket);
++			// nullptr when not started. Not thread-safe against Start/Stop: the caller
++			// (daemon/InimEmbed.cpp) serializes them.
++			I2CPServer * GetI2CPServer () { return m_I2CPServer; };
++			InimControlServer * GetInimControl () { return m_InimControl; };
+ 			// INIM fork F-8 (patch 0015): why I2CP or the control channel did not start
+ 			// in the last Start (); "" when both started or are not configured.
+ 			// Daemon_Singleton::start stops the router when it is not empty.
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index d8a751da..8dff5690 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -1314,16 +1314,19 @@ namespace client
+ 		}
+ 	}
+ 
+-	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp)
++	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp, bool embedded)
+ 	{
+ 		if (!enabled) return "";
++		if (embedded) // INIM fork F-10
++			return (unixPath.empty () && !tcp) ? "" :
++				"i2cp.embedded excludes i2cp.unixsocket and i2cp.tcp (INIM fork F-10: an embedded router has no I2CP listener)";
+ 		if (!unixPath.empty ()) return ""; // Unix socket only; TCP is not opened
+ 		if (tcp) return "";
+ 		return "I2CP is enabled without i2cp.unixsocket; TCP needs i2cp.tcp = true (INIM fork F-8: no TCP listener by default)";
+ 	}
+ 
+ 	I2CPServer::I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread):
+-		RunnableService ("I2CP"), m_IsSingleThread (isSingleThread),
++		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
+ 		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
+ 			boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address(interface), port))),
+ 		m_AllowedUid (geteuid ())
+@@ -1332,7 +1335,7 @@ namespace client
+ 	}
+ 
+ 	I2CPServer::I2CPServer (const std::string& unixPath, bool isSingleThread):
+-		RunnableService ("I2CP"), m_IsSingleThread (isSingleThread),
++		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
+ 		m_Acceptor (GetIOService ()), m_UnixPath (unixPath), m_AllowedUid (geteuid ())
+ 	{
+ 		ListenUnixSocket (m_Acceptor, m_UnixPath); // throws on a non-socket path or a live socket
+@@ -1340,6 +1343,15 @@ namespace client
+ 		InitHandlers ();
+ 	}
+ 
++	I2CPServer::I2CPServer (bool isSingleThread):
++		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
++		m_Acceptor (GetIOService ()), m_AllowedUid (geteuid ())
++	{
++		// INIM fork F-10: the acceptor stays closed; connections come only through AdoptSocket
++		LogPrint (eLogInfo, "I2CP: embedded, no listener; adopted sockets only");
++		InitHandlers ();
++	}
++
+ 	void I2CPServer::InitHandlers ()
+ 	{
+ 		memset (m_MessagesHandlers, 0, sizeof (m_MessagesHandlers));
+@@ -1364,13 +1376,13 @@ namespace client
+ 
+ 	void I2CPServer::Start ()
+ 	{
+-		Accept ();
++		if (m_Acceptor.is_open ()) Accept (); // INIM fork F-10: embedded has no acceptor
+ 		StartIOService ();
+ 	}
+ 
+ 	void I2CPServer::Stop ()
+ 	{
+-		m_Acceptor.cancel ();
++		if (m_Acceptor.is_open ()) m_Acceptor.cancel (); // INIM fork F-10: cancel throws on a closed acceptor
+ 		if (!m_UnixPath.empty ())
+ 		{
+ 			boost::system::error_code ec;
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index cc3c1dfe..2d96c44d 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -47,7 +47,9 @@ namespace client
+ 	// INIM fork F-8: I2CP is reachable only through a local socket unless TCP
+ 	// is explicitly enabled. Returns an empty string if the combination is
+ 	// allowed, otherwise the reason the router refuses to start.
+-	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp);
++	// INIM fork F-10: embedded (i2cp.embedded) has no listener at all and takes
++	// only sockets the embedding app adopts; it excludes a Unix path and TCP.
++	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp, bool embedded = false);
+ 
+ 	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
+ 	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
+@@ -259,12 +261,15 @@ namespace client
+ 	};
+ 	typedef void (I2CPSession::*I2CPMessageHandler)(const uint8_t * buf, size_t len);
+ 
+-	class I2CPServer: private i2p::util::RunnableService
++	// INIM fork F-10: a work guard keeps the I2CP thread in run () when no accept
++	// is pending (embedded: adopted sockets only), as for the control channel
++	class I2CPServer: private i2p::util::RunnableServiceWithWork
+ 	{
+ 		public:
+ 
+ 			I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread);
+ 			I2CPServer (const std::string& unixPath, bool isSingleThread); // INIM fork F-8: Unix socket, mode 0600, peer uid checked
++			explicit I2CPServer (bool isSingleThread); // INIM fork F-10: embedded, no listener, AdoptSocket only
+ 			~I2CPServer ();
+ 			void AdoptSocket (int fd); // INIM fork F-8: connected AF_UNIX stream fd (socketpair end, embedded router)
+ 			// INIM fork F-8: find the destination of the I2CP session with this ident
+@@ -273,6 +278,7 @@ namespace client
+ 			void FindDestinationAsync (const i2p::data::IdentHash& ident,
+ 				std::function<void (std::shared_ptr<LeaseSetDestination>)> handler);
+ 			bool IsUnix () const { return !m_UnixPath.empty (); };
++			bool IsEmbedded () const { return !m_Acceptor.is_open (); }; // INIM fork F-10
+ 			void SetAllowedUid (uid_t uid) { m_AllowedUid = uid; }; // INIM fork F-8: tests
+ 
+ 			void Start ();
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+index 01578da7..4ad3685d 100644
+--- a/libi2pd_client/InimControl.h
++++ b/libi2pd_client/InimControl.h
+@@ -21,6 +21,7 @@
+ #include <vector>
+ #include <sys/types.h>
+ #include <boost/asio.hpp>
++#include <boost/asio/deadline_timer.hpp> // F-10: Boost 1.89 (the Android build) no longer has it in asio.hpp
+ #include "util.h"
+ #include "Identity.h"
+ #include "Destination.h"
+diff --git a/libi2pd_client/InimLocalSocket.cpp b/libi2pd_client/InimLocalSocket.cpp
+index 82228cb4..86b92923 100644
+--- a/libi2pd_client/InimLocalSocket.cpp
++++ b/libi2pd_client/InimLocalSocket.cpp
+@@ -121,18 +121,20 @@ namespace client
+ #endif
+ 
+ 	std::string LocalServersStartError (bool i2cpEnabled, const std::string& i2cpUnix,
+-		bool i2cpTcp, const std::string& controlUnix)
++		bool i2cpTcp, const std::string& controlUnix, bool i2cpEmbedded, bool controlEmbedded)
+ 	{
+ 		std::string err;
+ 		if (i2cpEnabled)
+ 		{
+-			auto e = I2CPListenPolicyError (i2cpEnabled, i2cpUnix, i2cpTcp);
++			auto e = I2CPListenPolicyError (i2cpEnabled, i2cpUnix, i2cpTcp, i2cpEmbedded);
+ 			if (e.empty () && !i2cpUnix.empty ())
+ 				e = UnixSocketPathError (i2cpUnix);
+ 			if (!e.empty ())
+ 				err = "I2CP cannot start: " + e;
+ 		}
+-		if (!controlUnix.empty ())
++		if (controlEmbedded && !controlUnix.empty ()) // INIM fork F-10
++			err += (err.empty () ? "" : "; ") + std::string ("control channel cannot start: inim.control.embedded excludes inim.control.unixsocket");
++		else if (!controlUnix.empty ())
+ 		{
+ 			auto e = UnixSocketPathError (controlUnix);
+ 			if (!e.empty ())
+@@ -148,7 +150,9 @@ namespace client
+ 		std::string i2cpUnix; i2p::config::GetOption ("i2cp.unixsocket", i2cpUnix);
+ 		bool i2cpTcp = false; i2p::config::GetOption ("i2cp.tcp", i2cpTcp);
+ 		std::string controlUnix; i2p::config::GetOption ("inim.control.unixsocket", controlUnix);
+-		return LocalServersStartError (i2cp, i2cpUnix, i2cpTcp, controlUnix);
++		bool i2cpEmbedded = false; i2p::config::GetOption ("i2cp.embedded", i2cpEmbedded); // INIM fork F-10
++		bool controlEmbedded = false; i2p::config::GetOption ("inim.control.embedded", controlEmbedded);
++		return LocalServersStartError (i2cp, i2cpUnix, i2cpTcp, controlUnix, i2cpEmbedded, controlEmbedded);
+ 	}
+ 
+ }
+diff --git a/libi2pd_client/InimLocalSocket.h b/libi2pd_client/InimLocalSocket.h
+index 5ed5d008..3d00d5e2 100644
+--- a/libi2pd_client/InimLocalSocket.h
++++ b/libi2pd_client/InimLocalSocket.h
+@@ -29,8 +29,10 @@ namespace client
+ 	// error of I2CP or the control channel stops the router. This is what can be
+ 	// checked before NetDB: the I2CP listen policy and both socket paths.
+ 	// "" when both can start; otherwise one line naming each failing server.
++	// INIM fork F-10: embedded I2CP excludes a path and TCP, an embedded control
++	// channel excludes a path.
+ 	std::string LocalServersStartError (bool i2cpEnabled, const std::string& i2cpUnix,
+-		bool i2cpTcp, const std::string& controlUnix);
++		bool i2cpTcp, const std::string& controlUnix, bool i2cpEmbedded = false, bool controlEmbedded = false);
+ 	std::string LocalServersStartError (); // the same from i2p::config
+ 
+ 	// Remove the socket file created by ListenUnixSocket (only if it is a socket).
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 401191d4..e61713eb 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -22,3 +22,4 @@
+ /test-leaseset-limits
+ /test-ratchet-static-key
+ /test-stripped-surfaces
++/test-embed
+diff --git a/tests/Makefile b/tests/Makefile
+index ffeba714..3daa25bf 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -11,7 +11,8 @@ TESTS = \
+ 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+-	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop
++	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
++	test-embed
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -40,6 +41,9 @@ $(LIBI2PD):
+ ../libi2pdlang.a:
+ 	@echo "Building libi2pdlang.a ..." && cd .. && $(MAKE) libi2pdlang.a
+ 
++../libi2pdembed.a:
++	@echo "Building libi2pdembed.a ..." && cd .. && $(MAKE) libi2pdembed.a
++
+ test-http-%: test-http-%.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+@@ -123,3 +127,9 @@ run: $(TESTS)
+ 
+ clean:
+ 	rm -f $(TESTS)
++
++# INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
++# router in the test's process; the libraries in a group (lang and client refer back)
++test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
++		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a -Wl,--end-group $(LDLIBS)
+diff --git a/tests/test-embed.cpp b/tests/test-embed.cpp
+new file mode 100644
+index 00000000..0757fb7d
+--- /dev/null
++++ b/tests/test-embed.cpp
+@@ -0,0 +1,454 @@
++// INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h),
++// docs/plans/f10-test-matrix.md rows N1-N7 and E1-E8.
++// A real router in this process, offline: netid 77, reseed off, NTCP2 on
++// 127.0.0.1 only. The refusals that must not end the process (N1, N2, N5, N6)
++// run in child processes: i2pd's configuration may be set up once per process,
++// and a child that exit ()s instead of returning -1 shows a wrong status.
++#include <cassert>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <iostream>
++#include <set>
++#include <sstream>
++#include <string>
++#include <thread>
++#include <vector>
++#include <dirent.h>
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <signal.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include "InimEmbed.h"
++#include "Config.h"
++#include "I2CP.h"
++#include "InimCbor.h"
++#include "Transports.h"
++#include "inim-test-sock.h"
++
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++
++static int g_Checks = 0;
++#define CHECK(x) do { assert (x); g_Checks++; } while (0)
++
++static const int RETURNED = 42; // a child's status when the call returned as expected
++
++static std::string g_Root;
++
++static std::string MakeDir (const std::string& name)
++{
++	std::string d = g_Root + "/" + name;
++	assert (mkdir (d.c_str (), 0700) == 0);
++	return d;
++}
++
++static void WriteFile (const std::string& path, const std::string& text)
++{
++	std::ofstream f (path);
++	f << text;
++}
++
++static std::string ReadFile (const std::string& path)
++{
++	std::ifstream f (path);
++	std::stringstream s; s << f.rdbuf ();
++	return s.str ();
++}
++
++static bool Exists (const std::string& p) { struct stat st; return lstat (p.c_str (), &st) == 0; }
++
++static int FreePort ()
++{
++	int s = socket (AF_INET, SOCK_STREAM, 0);
++	sockaddr_in a; memset (&a, 0, sizeof (a));
++	a.sin_family = AF_INET; a.sin_addr.s_addr = htonl (INADDR_LOOPBACK); a.sin_port = 0;
++	assert (bind (s, (sockaddr *)&a, sizeof (a)) == 0);
++	socklen_t len = sizeof (a);
++	assert (getsockname (s, (sockaddr *)&a, &len) == 0);
++	close (s);
++	return ntohs (a.sin_port);
++}
++
++// the offline router of tests/f7-surface-check, as i2pd.conf in the datadir
++static void OfflineConf (const std::string& datadir, int port, const std::string& extra = "")
++{
++	std::stringstream c;
++	c << "log = file\nlogfile = " << datadir << "/router.log\nloglevel = info\n"
++	  << "netid = 77\nhost = 127.0.0.1\nport = " << port << "\nipv4 = true\nipv6 = false\nnat = false\n"
++	  << "reservedrange = false\nreseed.urls =\nreseed.yggurls =\nreseed.threshold = 0\n"
++	  << "ntcp2.enabled = true\nssu2.enabled = false\n" << extra;
++	WriteFile (datadir + "/i2pd.conf", c.str ());
++}
++
++static int Start (const std::string& datadir, const std::vector<std::string>& args, std::string& err)
++{
++	std::vector<const char *> argv;
++	for (auto& a: args) argv.push_back (a.c_str ());
++	char buf[1024];
++	buf[0] = 0;
++	int rc = inim_router_start (datadir.empty () ? nullptr : datadir.c_str (), (int)argv.size (),
++		argv.empty () ? nullptr : argv.data (), buf, sizeof (buf));
++	err = buf;
++	return rc;
++}
++
++// f in a child process; its exit status, -1 if it died of a signal
++template<typename F>
++static int InChild (F f)
++{
++	fflush (stdout);
++	pid_t pid = fork ();
++	assert (pid >= 0);
++	if (pid == 0)
++	{
++		int rc = f ();
++		fflush (stdout);
++		_exit (rc);
++	}
++	int st = 0;
++	assert (waitpid (pid, &st, 0) == pid);
++	return WIFEXITED (st) ? WEXITSTATUS (st) : -1;
++}
++
++static bool Has (const std::string& s, const std::string& part) { return s.find (part) != std::string::npos; }
++
++// protocol byte + GetDate; true if SetDate (type 33) comes back
++static bool GetDateExchange (int fd)
++{
++	const char * ver = "0.9.66";
++	uint8_t msg[1 + 5 + 1 + 6];
++	msg[0] = i2p::client::I2CP_PROTOCOL_BYTE;
++	uint32_t len = 1 + 6;
++	msg[1] = len >> 24; msg[2] = len >> 16; msg[3] = len >> 8; msg[4] = len;
++	msg[5] = i2p::client::I2CP_GET_DATE_MESSAGE;
++	msg[6] = 6; memcpy (msg + 7, ver, 6);
++	if (!WriteAll (fd, msg, sizeof (msg))) return false;
++	uint8_t h[5];
++	if (ReadAll (fd, h, 5, 10000) != 1) return false;
++	uint32_t plen = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	if (h[4] != i2p::client::I2CP_SET_DATE_MESSAGE || plen < 9 || plen > 64) return false;
++	std::vector<uint8_t> p (plen);
++	return ReadAll (fd, p.data (), plen, 10000) == 1;
++}
++
++static void SendMsg (int fd, const Value& v)
++{
++	std::vector<uint8_t> body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	uint32_t len = body.size ();
++	uint8_t h[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
++	assert (WriteAll (fd, h, 4));
++	assert (WriteAll (fd, body.data (), body.size ()));
++}
++
++static bool Recv (int fd, Value& out, int timeoutMs = 10000)
++{
++	uint8_t h[4];
++	if (ReadAll (fd, h, 4, timeoutMs) != 1) return false;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	if (len == 0 || len > 65535) return false;
++	std::vector<uint8_t> body (len);
++	if (ReadAll (fd, body.data (), len, timeoutMs) != 1) return false;
++	std::string err;
++	return i2p::inim::cbor::Decode (body.data (), body.size (), out, err);
++}
++
++static std::string Text (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return (v && v->IsText ()) ? v->GetText () : std::string ("<none>");
++}
++
++// inodes of this process's sockets
++static std::set<std::string> OwnSocketInodes ()
++{
++	std::set<std::string> inodes;
++	DIR * d = opendir ("/proc/self/fd");
++	assert (d);
++	while (auto e = readdir (d))
++	{
++		char target[256];
++		std::string link = std::string ("/proc/self/fd/") + e->d_name;
++		ssize_t n = readlink (link.c_str (), target, sizeof (target) - 1);
++		if (n <= 0) continue;
++		target[n] = 0;
++		std::string t (target);
++		if (t.rfind ("socket:[", 0) == 0) inodes.insert (t.substr (8, t.size () - 9));
++	}
++	closedir (d);
++	return inodes;
++}
++
++// local ports of this process's listening TCP sockets (/proc/net/tcp, tcp6: state 0A)
++static std::set<int> OwnTcpListeners (const std::set<std::string>& inodes)
++{
++	std::set<int> ports;
++	for (const char * table: { "/proc/net/tcp", "/proc/net/tcp6" })
++	{
++		std::ifstream f (table);
++		std::string line;
++		std::getline (f, line); // header
++		while (std::getline (f, line))
++		{
++			std::istringstream s (line);
++			std::string sl, local, remote, st, txrx, tr, retr, uid, timeout, inode;
++			s >> sl >> local >> remote >> st >> txrx >> tr >> retr >> uid >> timeout >> inode;
++			if (st != "0A" || !inodes.count (inode)) continue;
++			ports.insert ((int)strtol (local.substr (local.find (':') + 1).c_str (), nullptr, 16));
++		}
++	}
++	return ports;
++}
++
++// this process's Unix sockets bound to a name (/proc/net/unix: a path column)
++static int OwnNamedUnixSockets (const std::set<std::string>& inodes)
++{
++	int n = 0;
++	std::ifstream f ("/proc/net/unix");
++	std::string line;
++	std::getline (f, line);
++	while (std::getline (f, line))
++	{
++		std::istringstream s (line);
++		std::string num, ref, proto, flags, type, st, inode, path;
++		s >> num >> ref >> proto >> flags >> type >> st >> inode >> path;
++		if (inodes.count (inode) && !path.empty ()) n++;
++	}
++	return n;
++}
++
++int main ()
++{
++	alarm (300); // a hang fails the test
++	char rootTemplate[] = "/tmp/test-embed-XXXXXX";
++	g_Root = mkdtemp (rootTemplate);
++	assert (!g_Root.empty ());
++
++	// E0
++	{
++		CHECK (inim_router_api_version () == INIM_EMBED_API_VERSION && INIM_EMBED_API_VERSION == 1);
++		CHECK (std::string (inim_router_version ()) == "2.61.0");
++		std::cout << "E0 api version 1, router version 2.61.0" << std::endl;
++	}
++
++	// N7: nothing runs before a start
++	{
++		CHECK (inim_router_is_running () == 0);
++		CHECK (inim_router_i2cp_connect () == -1);
++		CHECK (inim_router_control_connect () == -1);
++		inim_router_set_online (0);
++		inim_router_stop ();
++		CHECK (inim_router_is_running () == 0);
++		std::cout << "N7 before start: is_running 0, i2cp/control connect -1, set_online and stop do nothing" << std::endl;
++	}
++
++	// N3, N4: refused before i2pd's state is touched (the same process may start later)
++	{
++		std::string err;
++		auto dir = MakeDir ("n3");
++		for (const char * opt: { "--i2cp.unixsocket=/tmp/x.sock", "--i2cp.tcp=true", "--inim.control.unixsocket=/tmp/c.sock",
++			"--i2cp.enabled=false", "--i2cp.embedded=false", "--inim.control.embedded=false", "--datadir=/tmp",
++			"--daemon", "--service", "--help", "-h", "--version", "-version" })
++		{
++			CHECK (Start (dir, { "--loglevel=info", opt }, err) == -1);
++			CHECK (Has (err, opt) && Has (err, "refused"));
++		}
++		CHECK (Start (g_Root + "/absent", {}, err) == -1 && Has (err, "not an existing directory"));
++		CHECK (Start ("", {}, err) == -1 && Has (err, "not an existing directory"));
++		WriteFile (g_Root + "/a-file", "x");
++		CHECK (Start (g_Root + "/a-file", {}, err) == -1 && Has (err, "not an existing directory"));
++		CHECK (inim_router_is_running () == 0);
++		std::cout << "N3 the 13 options the API sets or forbids are refused with their name" << std::endl;
++		std::cout << "N4 datadir absent, empty or a file: refused" << std::endl;
++	}
++
++	// N1: an unknown option ends a child with -1 returned, not with exit ()
++	{
++		auto dir = MakeDir ("n1");
++		int st = InChild ([&dir]()
++			{
++				std::string err;
++				int rc = Start (dir, { "--no-such-option=1" }, err);
++				if (rc != -1 || !Has (err, "Error while parsing arguments")) return 1;
++				// the second attempt in the same process is refused
++				if (Start (dir, {}, err) != -1 || !Has (err, "new process")) return 2;
++				return inim_router_is_running () == 0 ? RETURNED : 3;
++			});
++		CHECK (st == RETURNED);
++		std::cout << "N1 unknown option: -1 with the parse error, process alive; a second start refused" << std::endl;
++	}
++
++	// N2: --help and --version in i2p::config throw in embedded mode (behind the API's refusal)
++	{
++		for (const char * opt: { "--help", "--version" })
++		{
++			int st = InChild ([opt]()
++				{
++					i2p::config::Init ();
++					i2p::config::SetEmbedded (true);
++					std::vector<std::string> args { "inim-router", opt };
++					std::vector<char *> argv;
++					for (auto& a: args) argv.push_back (a.data ());
++					argv.push_back (nullptr);
++					try { i2p::config::ParseCmdline (2, argv.data ()); }
++					catch (i2p::config::ParseError& e) { return Has (e.what (), "not available") ? RETURNED : 1; }
++					return 2;
++				});
++			CHECK (st == RETURNED);
++		}
++		std::cout << "N2 i2p::config embedded: --help and --version throw ParseError, no exit" << std::endl;
++	}
++
++	// N5: a bad i2pd.conf in the datadir
++	{
++		auto dir = MakeDir ("n5");
++		WriteFile (dir + "/i2pd.conf", "no.such.option = 1\n");
++		int st = InChild ([&dir]()
++			{
++				std::string err;
++				int rc = Start (dir, {}, err);
++				return (rc == -1 && Has (err, "Error while parsing config file")) ? RETURNED : 1;
++			});
++		CHECK (st == RETURNED);
++		std::cout << "N5 unknown option in i2pd.conf: -1 with the config error, process alive" << std::endl;
++	}
++
++	// N6: i2pd.conf asks for a listener: the F-8 start check refuses it (embedded excludes it)
++	{
++		auto dir = MakeDir ("n6");
++		std::string sock = dir + "/i2cp.sock", ctl = dir + "/ctl.sock";
++		OfflineConf (dir, FreePort (), "i2cp.unixsocket = " + sock + "\ninim.control.unixsocket = " + ctl + "\n");
++		int st = InChild ([&dir]()
++			{
++				std::string err;
++				int rc = Start (dir, {}, err);
++				if (rc != -1) return 1;
++				if (!Has (err, "i2cp.embedded excludes i2cp.unixsocket and i2cp.tcp")) return 2;
++				if (!Has (err, "inim.control.embedded excludes inim.control.unixsocket")) return 3;
++				return inim_router_is_running () == 0 ? RETURNED : 4;
++			});
++		CHECK (st == RETURNED);
++		CHECK (!Exists (sock) && !Exists (ctl));
++		auto log = ReadFile (dir + "/router.log");
++		CHECK (!Has (log, "Starting NetDB")); // refused before NetDB
++		std::cout << "N6 i2pd.conf with i2cp.unixsocket and inim.control.unixsocket: -1 naming both, no socket files, before NetDB" << std::endl;
++	}
++
++	// E1: start
++	auto dir = MakeDir ("router");
++	int port = FreePort ();
++	OfflineConf (dir, port);
++	{
++		std::string err;
++		auto t0 = std::chrono::steady_clock::now ();
++		int rc = Start (dir, { "--loglevel", "debug" }, err);
++		if (rc != 0) std::cerr << "start: " << err << std::endl;
++		CHECK (rc == 0);
++		CHECK (inim_router_is_running () == 1);
++		auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now () - t0).count ();
++		std::cout << "E1 start: 0, running (" << ms << " ms)" << std::endl;
++	}
++
++	// E2
++	{
++		std::string err;
++		CHECK (Start (dir, {}, err) == -1 && Has (err, "already running"));
++		CHECK (inim_router_is_running () == 1);
++		std::cout << "E2 a second start while running: -1" << std::endl;
++	}
++
++	// E3: I2CP over handed-over sockets, also after the I2CP thread had nothing to
++	// do (no listener, no session): the idle server must still take connections
++	std::this_thread::sleep_for (std::chrono::seconds (1));
++	int i2cp1 = -1, i2cp2 = -1;
++	{
++		int first = inim_router_i2cp_connect ();
++		CHECK (first >= 0);
++		CHECK ((fcntl (first, F_GETFD) & FD_CLOEXEC) != 0);
++		CHECK (GetDateExchange (first));
++		close (first); // the session ends, the I2CP thread is idle again
++		std::this_thread::sleep_for (std::chrono::seconds (1));
++		i2cp1 = inim_router_i2cp_connect ();
++		i2cp2 = inim_router_i2cp_connect ();
++		CHECK (i2cp1 >= 0 && i2cp2 >= 0 && i2cp1 != i2cp2);
++		CHECK (GetDateExchange (i2cp1));
++		CHECK (GetDateExchange (i2cp2));
++		std::cout << "E3 I2CP connections (close-on-exec) 1 s after start and 1 s after the last session ended: GetDate -> SetDate on each" << std::endl;
++	}
++
++	// E4: control channel
++	std::this_thread::sleep_for (std::chrono::seconds (1));
++	int ctl = inim_router_control_connect ();
++	{
++		CHECK (ctl >= 0);
++		auto hello = Value::Map ();
++		hello.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (1));
++		SendMsg (ctl, hello);
++		Value r;
++		CHECK (Recv (ctl, r));
++		CHECK (Text (r, "t") == "hello" && Text (r, "impl") == "i2pd-inim");
++		auto req = Value::Map ();
++		req.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (7)).Set ("op", Value::Text ("transit.get"));
++		SendMsg (ctl, req);
++		Value res;
++		CHECK (Recv (ctl, res));
++		auto ok = res.Get ("ok"), id = res.Get ("id");
++		CHECK (Text (res, "t") == "res" && id && id->IsUint () && id->GetUint () == 7 && ok && ok->IsBool () && ok->GetBool ());
++		std::cout << "E4 control connection: hello (impl i2pd-inim), transit.get ok" << std::endl;
++	}
++
++	// E5: no listener besides the router's own NTCP2 port, no named Unix socket
++	{
++		auto inodes = OwnSocketInodes ();
++		auto listeners = OwnTcpListeners (inodes);
++		CHECK (listeners == std::set<int> ({ port }));
++		CHECK (OwnNamedUnixSockets (inodes) == 0);
++		CHECK (!Exists (dir + "/i2cp.sock") && !Exists (dir + "/ctl.sock"));
++		std::cout << "E5 listening TCP ports of this process: only NTCP2 " << port << "; no named Unix socket" << std::endl;
++	}
++
++	// E6
++	{
++		inim_router_set_online (0);
++		CHECK (!i2p::transport::transports.IsOnline ());
++		inim_router_set_online (1);
++		CHECK (i2p::transport::transports.IsOnline ());
++		std::cout << "E6 set_online (0) -> offline, set_online (1) -> online" << std::endl;
++	}
++
++	// E7: stop
++	{
++		auto t0 = std::chrono::steady_clock::now ();
++		inim_router_stop ();
++		auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now () - t0).count ();
++		CHECK (ms < 30000);
++		CHECK (inim_router_is_running () == 0);
++		CHECK (ClosedWithoutData (i2cp1, 5000) && ClosedWithoutData (i2cp2, 5000));
++		CHECK (ClosedWithoutData (ctl, 5000));
++		close (i2cp1); close (i2cp2); close (ctl);
++		CHECK (inim_router_i2cp_connect () == -1 && inim_router_control_connect () == -1);
++		std::string err;
++		CHECK (Start (dir, {}, err) == -1 && Has (err, "new process"));
++		inim_router_stop (); // again: nothing
++		std::cout << "E7 stop returns (" << ms << " ms); the router closed all three connections; connect -1; no restart" << std::endl;
++	}
++
++	// E8: the router log names the embedded servers
++	{
++		auto log = ReadFile (dir + "/router.log");
++		CHECK (Has (log, "I2CP: embedded, no listener; adopted sockets only"));
++		CHECK (Has (log, "Starting INIM control channel, embedded (adopted sockets only)"));
++		CHECK (Has (log, "InimEmbed: router running, embedded (INIM fork F-10)"));
++		CHECK (!Has (log, "listening on unix socket"));
++		std::cout << "E8 router log: embedded I2CP and control channel, no Unix listener" << std::endl;
++	}
++
++	std::cout << "test-embed: all checks passed (" << g_Checks << " checks)" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+
