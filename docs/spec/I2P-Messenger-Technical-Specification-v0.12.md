@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
-**Version:** 0.11 (supersedes v0.10)
-**Date:** 2026-12-03
+**Version:** 0.12 (supersedes v0.11)
+**Date:** 2026-12-13
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -13,6 +13,7 @@
 - MUST / SHOULD / MAY are normative.
 - **[V]** = verified against a public upstream source on 2026-11-13 (sources in Appendix F). Re-verify against the pinned revision before implementing.
 - **[TV]** = to verify (Phase 0/1) before relying on it. A coder MUST NOT treat a [TV] statement as fact.
+- **[M]** = measured on the pinned fork or the pinned engine in a recorded experiment or test (report linked in the text). Supersedes [V]/[TV] for that statement.
 - "Peer" = another INIM core instance, human-operated or agent-operated. The protocol does not distinguish them.
 
 ### 0.2 What changed in v0.5
@@ -89,14 +90,33 @@
 | App. C E-1, §15.1 | "Key removed" is tested on an **established two-way session**. One-way traffic never establishes an ECIES-X25519 session (i2pd registers an outbound session only after the peer's NewSessionReply) and therefore cannot test session closing. | E-1: the first case-4 runs revoked nothing (`0→0`) because no session existed. |
 | Process | A criterion that is the **absence** of a log line or event is valid only together with positive evidence that the checked code path ran (a counter, a byte-identical file, a marker line). Test fixtures that a test plants (keys, files) are verified positively as used. | E-1: an absence check passed vacuously because it searched for the wrong identifier, and a planted key was silently never used. |
 
+### 0.9 What changed in v0.12 (owner decisions of 2026-12-13; Phase 1 results)
+
+| Area | Change | Reason |
+|---|---|---|
+| §4, §5.2, §6, App. D ADR-001 | **Marmot/MLS engine: the current MDK engine** (`cgka-engine`, `cgka-traits`, `storage-sqlite`) pinned by **git tag and commit** (`v0.23.0` at this revision), replacing `mdk-core` 0.8. Protocol: the **Marmot specification (v2)** at the commit the pinned MDK tag implements, replacing "MIP-00..03". | Upstream replaced `mdk-core` and the MIP files on 2026-07-02; `mdk-core` 0.8.0 is a closed line with open OpenMLS advisories (GHSA-rrmv-c79f-cf5r, GHSA-w62v-gv48-63rh). The new engine has built-in commit convergence, pluggable transport and atomic storage. ([p0-pins.md](../plans/p0-pins.md)) |
+| §6.1, §6.3, App. D ADR-021 | INIM defines a **Marmot transport binding for I2P** (the extension point Marmot v2 defines for transports); Nostr relay transport is never used. | Marmot v2 separates transport bindings from the protocol (`transports/README.md`). |
+| §6.7, ADR-004 | **Commit ordering by the engine's convergence** (publish-before-apply, canonical branch selection); INIM's own CR-1…CR-4 rules are withdrawn and replaced by verification requirements. | The engine implements what §6.7 was missing; E-0 and Phase 3 verify it over INIM's transport. |
+| §5.4 (new), §6.5, §10, §11, §15 | **Profiles**: self-declared name/about as a signed Nostr kind-0 event, exchanged only inside established MLS conversations; local petnames; never fetched or published. | Owner request; no relays, no clearnet. |
+| §6.6, §19, ADR-020 | Relays and hubs are **I2P services**; their addresses travel in an I2P routing app component (id allocated upstream), never in Nostr relay fields. INIM objects carry no relay list. | Marmot v2 makes Nostr routing (`0x8004`) optional; large groups need hubs (Phase 12). |
+| §9, ADR-007 | **Store of record split**: the engine's SQLCipher database holds MLS state and messages; the INIM database holds identity, contacts, transport and delivery state, keyed by Marmot message id. | `mdk-sqlite-storage` 0.8 could not share a transaction; the new storage is atomic per processed message (ADR-007 option D, owner decision). |
+| §4, ADR-003 | Deterministic CBOR profile **accepted** for every INIM-own structure (owner). | Already used by the fork control channel (F-8) and the core. |
+| §4 | Toolchain: the pinned MDK tag's Rust version (1.97.1 at `v0.23.0`); `rusqlite` line follows the engine (0.41). | One libsqlite3-sys per build. |
+| App. A F-2/F-3/F-12, §7.9, §7.10, App. B | ADR-018 Option A written in: the core builds the Encrypted LeaseSet over I2CP; the fork verifies and publishes it (F-12); confirmation = F-5 `leaseset_verified`. | ADR-018 accepted 2026-12-07; CI-verified. |
+| §6.5 step 3, App. C E-4 | [TV] closed: the server can reply by identity from the client's LeaseSet bundled in its own messages, until that LeaseSet expires. Enrollment under the F-4 allowlist needs a rule (open, ADR-005). | E-4 [M]. |
+| §7.5, App. C E-6 | Capacity **T ≤ 82** (client entries + self entry + leases) per Encrypted LeaseSet; padding of the total in buckets (F-3, core). | E-6 [M]. |
+| §7.4, App. A F-9 | Datagram2/3 over I2CP present; router-side sender check `inim.requireDatagramSender`; largest I2CP payload 62 686 bytes. | F-9 [M]. |
+| §7.7 | Transit mapping to `notransit` / `share` / `limits.transittunnels` verified; runtime change through the control channel (F-6). | F-6 [M]. |
+| App. A F-10 | "Android JNI library target" reads as a native library with a C API called by the core; no JNI bindings. | F-10 design (ADR-008). |
+
 ---
 
 ## 1. Goal
 
 Build a privacy-focused messenger, Android first, with:
 
-- End-to-end encryption using the Marmot/MLS design used by WhiteNoise, implemented through MDK on OpenMLS.
-- Nostr-compatible identity (secp256k1 `nsec` / `npub`). Importing an existing Nostr key is a **deliberate feature**: any human or agent holding a Nostr private key can open an account and communicate while hiding their network location behind I2P.
+- End-to-end encryption using the Marmot protocol (MLS) used by WhiteNoise, implemented through the MDK engine on OpenMLS.
+- Nostr-compatible identity (secp256k1 `nsec` / `npub`) as address book entry, login and signing key. Importing an existing Nostr key is a **deliberate feature**: any human or agent holding a Nostr private key can open an account and communicate while hiding their network location behind I2P. Nostr is used for identity, signatures and data formats only — never Nostr relays or any clearnet service.
 - All messenger traffic exclusively through I2P, over Secret (encrypted) LeaseSets with per-client authorization.
 - Operation with **no relays and no servers of any kind**. Optional I2P-hosted relays later (§19).
 - Direct peer-to-peer delivery with a durable sender outbox.
@@ -105,7 +125,7 @@ Build a privacy-focused messenger, Android first, with:
 
 **Layering (unchanged principle):** I2P protects the network path and restricts who may connect. MLS protects content and group membership. Neither replaces the other. The implementation MUST preserve both.
 
-**Protocol reuse rule:** Reuse Marmot (MIP-00..03) identity, credentials, KeyPackages, Welcome, group data extension, commit/epoch handling, and message encryption **as produced by MDK**, unmodified. Do not invent group cryptography, credential formats, or key mechanisms. Anything INIM adds (§6.2–6.6) consists of signatures made with existing keys over domain-separated bytes and of MLS-protected application messages; it adds no new primitives. Adaptations require an ADR.
+**Protocol reuse rule:** Reuse the Marmot specification (pinned commit) — identity, credentials, account identity proofs, KeyPackages, Welcome, app components, commit/epoch handling and convergence, message encryption — **as produced by the pinned MDK engine**, unmodified. Do not invent group cryptography, credential formats, or key mechanisms. Anything INIM adds (§5.4, §6.2–6.6) consists of a Marmot transport binding for I2P (the extension point Marmot defines for transports), signatures made with existing keys over domain-separated bytes, and MLS-protected application messages; it adds no new primitives. Adaptations require an ADR.
 
 **Scope of "no clearnet":** The rule applies to the messaging layer and to every application component: no clearnet messaging, push, STUN/TURN, relay, update check, analytics, or fallback. The I2P router's own link layer (NTCP2/SSU2 between routers) and first-run reseed necessarily use the underlying internet; this is documented to users, and an offline reseed path MUST be provided (§7.8). The application never fetches updates over the clearnet: releases are distributed as signed artifacts through GitHub (manual download) and, later, over I2P (§10.1).
 
@@ -149,7 +169,7 @@ Build a privacy-focused messenger, Android first, with:
                                │ local IPC: Unix socket / named pipe + token (desktop/headless)
 ┌──────────────────────────────▼────────────────────────────────┐
 │ INIM core (Rust) — single owner of a profile                  │
-│  identity · marmot (MDK/OpenMLS) · storage (SQLCipher)        │
+│  identity · marmot (MDK cgka-engine) · storage (SQLCipher ×2) │
 │  protocol (frames, outbox/inbox, ACK, sync) · enrollment      │
 │  group-mesh · permissions/approvals · api                     │
 │  transport: I2pTransport  ── inim-i2cp client crate           │
@@ -176,25 +196,25 @@ Build a privacy-focused messenger, Android first, with:
 
 | Layer | Decision | Notes |
 |---|---|---|
-| Language | Rust 2024, MSRV ≥ 1.90 | MDK 0.8 requires Rust ≥ 1.90 [V] |
-| Marmot/MLS engine | **MDK** (`mdk-core`, `mdk-storage-traits`) on **OpenMLS** | MIT licensed [V]. Pin exact versions (mdk-core 0.8.0, openmls 0.8.1 were current at review [V]). **Do not copy code from whitenoise-rs (AGPL-3.0) [V].** |
-| Protocol revision | Marmot MIP-00..03 at a pinned commit of `marmot-protocol/marmot` | MIPs are in "Review" status [V]; pin and diff on every upgrade |
-| Ciphersuite | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` | Only required Marmot suite [V] |
-| Identity | secp256k1, NIP-19 bech32 `nsec`/`npub`, BIP-340 Schnorr | |
-| Async | `tokio` | OpenMLS/MDK storage is **synchronous**: run database work on dedicated blocking threads |
-| Storage | **`rusqlite` with `bundled-sqlcipher`** | `sqlx` dropped (ADR-007). MLS state, inbox/outbox and app tables share one DB and one transaction. If `mdk-sqlite-storage` can run on SQLCipher, use it; otherwise implement `mdk-storage-traits` on our DB **[TV]** |
+| Language | Rust 2024 | Toolchain = the Rust version of the pinned MDK tag (1.97.1 at `v0.23.0`). INIM crates that do not link MDK keep MSRV 1.90 [M: `build-core` msrv job] |
+| Marmot/MLS engine | **MDK engine**: `cgka-engine` (OpenMLS group state machine and commit convergence), `cgka-traits`, `storage-sqlite` from `github.com/marmot-protocol/mdk`, pinned by **git tag + commit** (`v0.23.0`, `64d29df9`, at this revision) | MIT [V]. Not published on crates.io; releases are git tags with an upgrade guide each. INIM links only these crates — never `transport-nostr*`, `nostr-directory`, `marmot-session`, `marmot-app`, `marmot-observability`. **Do not copy code from whitenoise-rs (AGPL-3.0) [V].** |
+| OpenMLS | the revision the pinned MDK tag pins (git `d8f4c85c` = 0.10.0-rc.1 at `v0.23.0`) | Never chosen independently of the MDK tag |
+| Protocol revision | **Marmot specification (v2)** at the commit the pinned MDK tag implements (`marmot-protocol/marmot`; determined in E-0 and recorded in `DEPENDENCIES.md`) | "Adopted" docs; diff on every upgrade |
+| Ciphersuite | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (0x0001) | The required Marmot suite [V]. Post-quantum suites only after an ADR |
+| Identity | secp256k1, NIP-19 bech32 `nsec`/`npub`, BIP-340 Schnorr | §5 |
+| Nostr | Keys, NIP-19, NIP-01 event format and signatures (Marmot account proofs, profile kind 0, Marmot objects where the binding uses them), NIP-44/NIP-59 where the engine needs them | **No relays, no directory, no clearnet** |
+| Async | `tokio` in the daemon only | The core library and the engine are synchronous; database work runs on blocking threads |
+| Storage | **`rusqlite` with SQLCipher**, the line the MDK tag uses (0.41 at `v0.23.0`) | Two SQLCipher databases per profile: the engine's (`storage-sqlite`) and INIM's (§9.1, ADR-007) |
 | Bindings | `uniffi` → Kotlin | |
 | Android UI | Kotlin + Jetpack Compose, Material 3, minSdk 26 | |
-| I2P router | **INIM i2pd fork**, base version pinned (BSD-3-Clause) | Appendix A |
-| I2P control | **I2CP** via our `inim-i2cp` Rust client crate | SAM not used (it cannot express F-1..F-4 either) |
-| I2P data plane | Datagram2 / Datagram3 / raw (default) or streaming (fallback) | ADR-002, §7.4 |
-| INIM-own wire structures | CBOR (deterministic encoding) | Freeze in ADR-003. Marmot events stay as Nostr event JSON, byte-for-byte as MDK produces them |
-| Logging | `tracing` | Never log secrets, plaintext, auth keys, invite contents, or contact lists |
+| I2P router | **INIM i2pd fork**, base pinned (BSD-3-Clause) | Appendix A |
+| I2P control | **I2CP** via our `inim-i2cp` Rust client crate + the INIM control channel (F-8) | SAM not used |
+| I2P data plane | Datagram2 / Datagram3 / raw (default) or streaming (fallback) | ADR-002 (E-3), §7.4 |
+| INIM-own wire structures | **CBOR, deterministic profile of ADR-003 (accepted)** | Marmot objects stay byte-for-byte as the engine produces them |
+| Logging | `tracing` | Never log secrets, plaintext, auth keys, invite contents, profiles or contact lists |
 | Agent protocol | JSON-RPC 2.0 over JSON-Lines; MCP server on top | §10 |
 
-All versions (crates, MIP commit, i2pd fork base, MLS version, cipher suite, CBOR profile) go into `DEPENDENCIES.md`. Upgrades require the compatibility tests in §15.
-
----
+All versions (MDK tag and commit, OpenMLS revision, Marmot spec commit, i2pd fork base, ciphersuite, CBOR profile, crates) go into `DEPENDENCIES.md`. Upgrades of the MDK tag follow its upgrade guide, its storage migrations are one-way, and the §15 compatibility tests run before adoption.
 
 ## 5. Identity
 
@@ -203,49 +223,60 @@ All versions (crates, MIP commit, i2pd fork base, MLS version, cipher suite, CBO
 - Long-term Nostr-compatible secp256k1 key. `nsec` is exposed only through explicit, confirmed export.
 - Import of an existing `nsec` is supported by design (§1). Generating a fresh identity is the UI default for new users; the import path warns that the `npub` appears in every MLS credential, so all contacts and group members can link this messenger identity to that Nostr identity. I2P hides network location, not the `npub`.
 - The same profile is used by UI, CLI and agents through the owning core.
-- Optional later: external signer support (e.g., NIP-55 on Android) so the `nsec` never enters the app. The core needs Schnorr signing and NIP-44 ECDH (Welcome gift wraps), so the signer must offer both. ADR when scheduled.
+- Optional later: external signer support (e.g., NIP-55 on Android) so the `nsec` never enters the app. The core needs Schnorr signing (account identity proofs, profile events, cards) and NIP-44 ECDH where the I2P binding seals Welcomes with the account key (ADR-021), so the signer must offer both. ADR when scheduled.
 
-### 5.2 Marmot identity and MLS credentials [V]
+### 5.2 Marmot identity and MLS credentials [V: Marmot spec `foundation/identity.md`]
 
-- MLS credential type is `BasicCredential` whose identity is the 32-byte Nostr public key.
-- **MLS signing keys are separate from the Nostr key** (Ed25519 in the default suite). Compromise of the Nostr key does not by itself expose past MLS content; each device is a separate MLS leaf.
-- The binding between npub and MLS participant is the one defined upstream: the KeyPackage is carried in a Nostr event signed by the npub, and the credential carries the npub. Reuse it exactly; add interoperability tests that create and verify credentials and KeyPackage events with MDK.
+- The Marmot account identity is the raw 32-byte x-only secp256k1 public key (the npub's key). MLS credential type is `BasicCredential` whose identity is exactly those 32 bytes.
+- **MLS signing keys are separate from the Nostr key** (Ed25519 in the default suite). Every member LeafNode carries the group's required **account identity proof** component (`marmot.member.account-identity-proof.v2`, `0x8009`; draft v3 `0x8011`): the Nostr key authorizes the leaf's MLS signature key. Compromise of the Nostr key does not by itself expose past MLS content.
+- The binding is the one the engine implements; INIM never adds its own. Interoperability tests use the engine's conformance vectors.
+- One device per profile until multi-device (Phase 13+), which then follows Marmot's device rules.
 - The permanent `npub` MUST NOT change when MLS signing keys or device state rotate.
 
 ### 5.3 Contact states
 
 Distinguish and display three independent states: **Card imported**, **Transport authorized**, **MLS conversation established**. A scanned QR is never "verified" by itself. Optional out-of-band verification uses a Short Authentication String (§6.5, step 7).
 
----
+### 5.4 Profile (self-declared, never published)
+
+A profile is what a user says about themselves: optional, untrusted, and only ever seen by people the user is already in an MLS conversation with.
+
+- **Content:** a NIP-01 **kind-0 metadata event** signed by the npub, content JSON with `name` (≤ 64 chars), `display_name` (≤ 64), `about` (≤ 256) and INIM's `automated` (bool, §10.5). Every other field (`picture`, `banner`, `website`, `lud16`, `nip05`, …) is dropped: they are clearnet URLs or identifiers the core must never dereference. Event ≤ 2 KB. An avatar is a later feature (Phase 9, delivered as an encrypted file inside MLS, never as a URL).
+- **Nostr-compatible:** the format is kind 0, so a user who imports an existing Nostr identity can paste their existing kind-0 event; the core verifies its signature against the profile's npub, keeps the allowed fields and re-signs only if the user edits it. The core never fetches it from relays.
+- **Distribution:** never in the ContactCard (a card may be public, a QR may be photographed) and never published. Sent as an MLS application message `profile.update` (§6.3 kind registry, ADR-003) into each established 1:1 conversation, after establishment and on change; into groups per the user's setting (default: on). The Invitation may carry only an optional `inviter_name` hint so the invitee knows who invited them; it is shown as unverified.
+- **Receiving:** keep the newest valid event per npub (`created_at`, signature, size, allowed fields); an older or invalid one is ignored, never an error to the sender.
+- **Display:** a **local petname** set by the user always wins and is never shared. Otherwise the self-declared name is shown marked as unverified together with a short fingerprint of the npub; two contacts with the same name are always shown with fingerprints. Names are untrusted data (§10.5) for agents and the UI alike.
+- Formats and limits go into ADR-005; tests in §15.1.
 
 ## 6. Marmot-over-I2P profile (relay-less)
 
 ### 6.1 Principle and compatibility level
 
-INIM uses MDK as its Marmot engine and keeps the **Marmot event objects** (KeyPackage, Welcome inside gift wrap, group events) in their upstream form, carrying them as signed blobs inside INIM frames over I2P instead of publishing them to Nostr relays.
+INIM uses the MDK engine as its Marmot implementation and keeps every Marmot object (KeyPackages, Welcomes, group messages, app components, account identity proofs) exactly as the engine produces it. What Marmot leaves to a **transport binding** — envelope bytes, delivery addresses, publish/fetch rules, duplicate handling, pre-peel validation, metadata exposure (Marmot `transports/README.md` checklist) — INIM defines once for I2P: **the INIM I2P binding** (ADR-021, `docs/transport-i2p.md`). It is written to the Marmot transport checklist so that it could be proposed upstream.
 
-Event kinds currently used by MDK [V]: KeyPackage kind **30443** (addressable; legacy **443** accepted on read), Welcome rumor kind **444** delivered inside a NIP-59 gift wrap (kind **1059**), group events kind **445** (content = `base64(nonce ‖ ChaCha20-Poly1305(MLS message))`, key derived from the MLS exporter secret, published under a fresh ephemeral key, routed by the `h` tag = `nostr_group_id`), group data extension type **0xF2EE**.
+Compatibility statement (MUST appear in user-facing docs): INIM is **content-compatible** with Marmot (same MLS groups, credentials, account proofs, KeyPackages, app payloads and components) but **not wire-compatible** with clients that use the Nostr binding (WhiteNoise), which require Nostr relays. INIM implements no bridge to Nostr relays or WhiteNoise: every such path is clearnet and contradicts §1.
 
-Compatibility statement (MUST appear in user-facing docs): INIM is **content-compatible** with Marmot (same MLS groups, credentials, KeyPackages and event encodings) but **not wire-compatible** with WhiteNoise clients, which require Nostr relays. INIM will not implement any bridge to Nostr relays or WhiteNoise: every such path is clearnet and contradicts §1.
+Rules for integrating the engine:
 
-Integration traps to check **[TV]**:
-- MDK group creation may take a relay list. INIM MUST pass an empty list if allowed; if MDK requires a non-empty value, record an ADR and use a value no client will try to dial.
-- MIP-04 (encrypted media) uses Blossom HTTP servers. It is **unusable as specified** under the no-clearnet rule; only its encryption/metadata format may be reused (§6.9).
-- Marmot kind-445 publication with ephemeral keys, and gift-wrap timestamp randomization, are relay-side-metadata protections. Keep them (MDK emits them); do not "optimize" them away.
+- **No relay list anywhere** [M: p0-pins.md §0, ADR-020]: INIM never creates the Nostr routing component (`0x8004`) or any relay URL, and refuses groups, Welcomes and KeyPackages that require one (`relay_list_not_inim`).
+- **Media:** Marmot encrypted-media components may be reused for their encryption and metadata format only; Blossom or any HTTP server is never used (§6.9).
+- **Only the engine layer is linked** (§4); nothing that opens network connections.
+- Metadata protections the engine applies (ephemeral keys, padding, timestamps) are kept; the binding does not strip them.
 
 ### 6.2 Roles Marmot gives to relays and how INIM replaces them
 
-| Relay role in Marmot | INIM replacement |
+| Relay role in the Nostr binding | INIM replacement |
 |---|---|
-| Publish/fetch KeyPackages (kinds 30443/443, relay list 10051) | KeyPackage events delivered in Enrollment and on `KP_FETCH` over an authorized channel (§6.4) |
-| Store and order group events | Direct fan-out + member-held event logs + commit ordering rules CR-1..CR-4 (§6.7) |
-| Deliver Welcome (gift wrap) | Direct frame to the invitee over the authorized channel (§6.5) |
-| Offline buffer | Sender outbox now; member-as-relay sync (§6.8); I2P relays later (§19) |
+| Publish/fetch KeyPackages | KeyPackages delivered in Enrollment and on `KP_FETCH` over an authorized channel (§6.4) |
+| Carry group messages; total order of commits | Direct fan-out over I2P; the engine's convergence picks the canonical branch (§6.7); member-held logs (§6.8) |
+| Deliver Welcome (gift wrap to the account inbox) | Direct frame to the invitee over the authorized channel; the binding's inbox sealer (ADR-021) |
+| Offline buffer | Sender outbox now; member-as-relay sync (§6.8); I2P hubs later (§19) |
 | Discovery of other members' endpoints | MLS-carried transport offers (§6.6) |
+| Profiles (kind 0 on relays) | `profile.update` inside MLS conversations (§5.4) |
 
 ### 6.3 Frames
 
-INIM's own wire object. Version, type and ids are the only clear fields outside the Marmot event.
+INIM's own wire object, CBOR (ADR-003, accepted). Version, type and ids are the only clear fields outside the Marmot payload.
 
 ```rust
 struct Frame {
@@ -260,32 +291,34 @@ struct Frame {
 | Type | Body |
 |---|---|
 | `HELLO` | protocol versions, features, max frame size |
-| `EVENT` | one Marmot event as Nostr JSON (30443 / 1059-wrapped 444 / 445) |
-| `ACK` | list of frame ids + level (`RECEIVED` or `DELIVERED`) + optional `(epoch, epoch_auth_trunc)` |
-| `KP_FETCH` / `KP_RESP` | request/response for a KeyPackage event |
-| `SYNC_REQ` / `SYNC_RESP` | missing-commit/event range for a group (§6.8) |
+| `EVENT` | one Marmot transport message of the INIM I2P binding (group message or Welcome delivery), bytes as the binding defines them (ADR-021) |
+| `ACK` | list of frame ids + level (`RECEIVED` or `DELIVERED`) + optional `(epoch, epoch_auth_trunc)` for diagnostics |
+| `KP_FETCH` / `KP_RESP` | request/response for a KeyPackage |
+| `SYNC_REQ` / `SYNC_RESP` | missing messages for a group (§6.8) |
 | `ENROLL_REQ` / `ENROLL_RESP` | contact enrollment (§6.5) |
 | `PING` | liveness |
+
+INIM application payloads inside MLS (not frames) are Marmot app events with INIM kinds registered in ADR-003: `transport.offer`, `transport.rotate`, `card.update`, `profile.update`, read receipts.
 
 Requirements:
 
 - No `sender_npub`, conversation id, file name, call type or plaintext in the frame. The sender's identity is established by MLS processing, never by a frame field.
-- The only conversation-linked routing datum visible to a peer is the Marmot `h` tag. It is exposed only to authorized peers inside I2P. Document it.
-- Maximum frame size and fragmentation: I2P datagram payloads should stay near 8–10 KB **[TV]**; frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit. Welcome messages grow with group size (MDK notes problems above ~150 members on relays [V]); fragmentation removes that limit but large groups remain constrained by §6.6.
+- The only conversation-linked routing datum visible to a peer is the binding's group delivery address (ADR-021). It is exposed only to authorized peers inside I2P. Document it.
+- Maximum frame size and fragmentation: the largest I2CP `SendMessage` payload is 62 686 bytes [M: F-9]; the practical datagram size comes from E-10. Frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit. Welcome sizes grow with group size (E-0 measures 2, 32, 100 members).
 - Frames from a destination that is not allowlisted are dropped before parsing, except as allowed in §7.6 (migration).
 - Fuzz the parser (§15).
 
 ### 6.4 KeyPackages without relays
 
-- Each client keeps a pool of single-use KeyPackages (default 20, refill threshold 8) plus one last-resort KeyPackage, as MDK/OpenMLS define.
+- KeyPackage lifecycle (pool, last-resort package, rotation, validity) follows the engine and the pinned Marmot spec.
 - A **separate KeyPackage is issued per authorized peer** where practical, so that a peer cannot consume or enumerate the pool used for others.
-- Delivery: inside `ENROLL_REQ/RESP`, and on demand via `KP_FETCH` from an authorized peer.
-- Private material for a KeyPackage is deleted from storage when a Welcome consumes it (OpenMLS storage-deletion rules; document flash-storage limits, §9.2).
-- Expired or invalid KeyPackages are rejected per upstream rules; the peer is asked for a fresh one.
+- Delivery: inside `ENROLL_REQ/RESP`, and on demand via `KP_FETCH` from an authorized peer. Never published.
+- Private material for a KeyPackage is deleted from storage when a Welcome consumes it (engine/OpenMLS deletion rules; document flash-storage limits, §9.2).
+- Invalid or expired KeyPackages are rejected per upstream rules (the engine also refuses known non-conforming capability advertisements); the peer is asked for a fresh one.
 
 ### 6.5 Contact establishment: Card, Invitation, Enrollment
 
-**Objects** (formats in ADR-005; all signatures are BIP-340 by the npub over canonical CBOR with a domain-separation prefix such as `"INIM/card/v1"`; this is an INIM extension, not part of Marmot, and MUST be documented as such):
+**Objects** (formats in ADR-005; all signatures are BIP-340 by the npub over deterministic CBOR (ADR-003) with a domain-separation prefix such as `"INIM/card/v1"`; this is an INIM extension, not part of Marmot, and MUST be documented as such):
 
 ```text
 ContactCard   (no secrets; may be public)
@@ -297,7 +330,8 @@ ContactCard   (no secrets; may be public)
 Invitation    (SECRET until consumed or expired)
   v, ContactCard (inviter), invite_id[16],
   bootstrap_auth_priv   // X25519 client-auth key for the inviter's Destination
-  expires_at, policy_hint, sig (by inviter npub over all fields)
+  expires_at, policy_hint, inviter_name? (optional hint, ≤ 64 chars, shown unverified, §5.4),
+  sig (by inviter npub over all fields)
   Encodings: QR, and a text URI  inim://i/<base64url(cbor)>  (agents cannot scan QR)
 ```
 
@@ -308,10 +342,11 @@ A ContactCard alone grants nothing: without an authorized client key the Encrypt
 1. **Alice creates the Invitation.** She generates `ik` (X25519), authorizes `ik_pub` in her Destination's client list with label `invite:<id>` and `expires_at` (default: 10 min for in-person QR, 24 h for remote link), and signs the Invitation. Outstanding invitations are limited (default 8) because each consumes a client-list slot (§7.5).
 2. **Bob imports it.** He verifies Alice's signature and expiry. He generates `kBA` (client key for **Alice's** Destination; private half stays on Bob forever) and `kAB` (client key for **Bob's** Destination), authorizes `kAB_pub` on his own Destination with label `bootstrap:<id>` and a short expiry, and creates a KeyPackage event.
 3. **Bob → Alice `ENROLL_REQ`**, sent using `ik`: `invite_id`, Bob's ContactCard, `kBA_pub`, `kAB_priv` ⟶ (bootstrap, reverse direction), Bob's KeyPackage event, nonce, signature by Bob's npub over `(domain, invite_id, alice_npub, alice_dest, bob_card, kBA_pub, nonce)`.
-   *Why `kAB_priv` is sent:* Alice cannot reach Bob until Bob has authorized an Alice key, and a reply over Bob's Encrypted LeaseSet needs exactly that. Whether a server can reply to a client with an unknown encrypted LeaseSet is [TV] (E-4); this design does not depend on the answer.
-4. **Alice validates:** invitation valid/unexpired/unused; both signatures; the connecting Destination equals `bob_card.dest`; KeyPackage is valid and its credential identity equals `bob_npub`. Policy: `auto_accept` (agents, trusted contexts) or `ask` (human default; shows Bob's npub, requires confirmation). She then authorizes `kBA_pub` (label `contact:<bob_npub>`), marks the invitation consumed (first confirmed npub wins; later attempts fail), and stores `kAB_priv` in the key ring for Bob's Destination.
-5. **Alice → Bob `ENROLL_RESP`**, via a new connection using `kAB_priv`: accept, Alice's card (echo), signature, and, per Marmot, **creates the 1:1 MLS group with Bob's KeyPackage** and sends the Welcome (gift-wrapped) as an `EVENT`. Alice removes `ik` after the first frame from Bob that arrives *after* `ENROLL_REQ` (it can only have used `kBA`, since `ik` is no longer needed once `kBA` is published) or after a 10-minute grace period.
-6. **Bob processes the Welcome** (validates group data extension, admins, membership); the conversation becomes *established* only after MLS processing and persistence succeed (§8.4). Bob sends an `ACK`.
+   *Why `kAB_priv` is sent:* Alice cannot reach Bob until Bob has authorized an Alice key, and a reply over Bob's Encrypted LeaseSet needs exactly that. [M: E-4] A server *can* reply by identity, using the client's inner LeaseSet that the router bundles in the client's own messages, until that LeaseSet expires (then `NoLeaseSet`); it can never resolve the client's b33. Enrollment therefore does not rely on that window for anything but the immediate `ENROLL_RESP`.
+   **Open (ADR-005, before Phase 4):** with the F-4 allowlist on, Alice's router drops Bob's first New Session because Bob's static key is unknown [E-4 finding]. Options: (a) while an invitation is outstanding, a narrow F-4 exception that admits unknown static keys only for sessions whose first payload decrypts as an `ENROLL_REQ` under `ik`, rate-limited; (b) a separate short-lived enrollment Destination per profile (no allowlist, accepts only `ENROLL_REQ`), its LeaseSet encrypted with `ik`; the main Destination keeps a strict allowlist. Option (b) is the L3 recommendation.
+4. **Alice validates:** invitation valid/unexpired/unused; both signatures; the connecting Destination equals `bob_card.dest`; KeyPackage is valid (engine validation incl. the account identity proof) and its credential identity equals `bob_npub`. Policy: `auto_accept` (agents, trusted contexts) or `ask` (human default; shows Bob's npub, requires confirmation). She then authorizes `kBA_pub` (label `contact:<bob_npub>`), marks the invitation consumed (first confirmed npub wins; later attempts fail), and stores `kAB_priv` in the key ring for Bob's Destination.
+5. **Alice → Bob `ENROLL_RESP`**, via a new connection using `kAB_priv`: accept, Alice's card (echo), signature, and **creates the 1:1 MLS group with Bob's KeyPackage** (engine `create_group`) and sends the Welcome as an `EVENT` (binding's inbox delivery). Alice removes `ik` after the first frame from Bob that arrives *after* `ENROLL_REQ` (it can only have used `kBA`, since `ik` is no longer needed once `kBA` is published) or after a 10-minute grace period.
+6. **Bob processes the Welcome** (engine validation: app components, admins, membership, account proofs); the conversation becomes *established* only after MLS processing and persistence succeed (§8.4). Bob sends an `ACK`. Both sides then send `profile.update` (§5.4).
 7. **Optional SAS:** both sides derive a 6-digit code from `H(invite_id, alice_npub, bob_npub, alice_dest, bob_dest, kBA_pub)` and may compare it out of band. Recommended for remote invitations.
 8. **Credential rotation:** within 1 hour of establishment, each side replaces credentials it did not generate. Alice generates `kAB'` (a client key for Bob's Destination) and sends `kAB'_pub` in an MLS application message (`transport.rotate`); Bob authorizes it, confirms in MLS, Alice switches, Bob removes `kAB`. After this, **no private authorization key has ever been transmitted except the bootstrap ones, and those are revoked**. Unrotated bootstrap credentials are auto-revoked at expiry.
 
@@ -349,7 +384,8 @@ Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured nu
 #### Tier B — hub-hosted MLS groups
 
 - Members authorize and connect **only to the group's hubs** (a few Secret-LeaseSet services, §19), never to each other. No N×(N−1) mesh; members do not learn each other's Destinations (a privacy gain over Tier A).
-- Every member is still a full MLS client: same Marmot credentials, KeyPackages, Welcome, kind-445 events and application messages as MDK produces. Hubs store and fan out opaque `EVENT` frames, serve `SYNC`, and never hold MLS secrets.
+- The hubs' I2P addresses (b33) and their policy are signed group state in an **I2P routing app component** (working name `marmot.transport.i2p.routing.v1`; id allocated in Marmot's registry, never picked locally), updated by admin commits. Never a Nostr relay field. Hub credentials are never in group state: each member holds its own client key for a hub.
+- Every member is still a full MLS client: same Marmot credentials, KeyPackages, Welcome, group messages and application messages as the engine produces. Hubs store and fan out opaque `EVENT` frames, serve `SYNC`, and never hold MLS secrets.
 - Commits come only from admins and are **batched** (commit window, e.g. 5–60 s) so that join/leave churn does not produce one epoch per event. A Welcome includes the full ratchet tree (roughly linear in group size) and is delivered as a bulk transfer (fragmented frames or a bulk stream), not as a single datagram.
 - A hub learns member Destinations, timing, frame sizes and the `h` tag; it learns no content. The group creator can run their own hub on a headless INIM node; others may volunteer.
 - Cap is determined by E-11 (memory for the tree, Welcome size, commit processing time on a mid-range phone at 100 / 1 000 / 5 000 / 10 000 members with the pinned OpenMLS).
@@ -361,27 +397,28 @@ Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured nu
 - Candidate designs (decided in ADR-016 after E-11/E-12): (i) **Light MLS** (IETF drafts): most members are light clients that cannot commit, handshake messages are public, hubs track public group state; requires an extension that OpenMLS/MDK are not known to support **[TV]** and departs from Marmot; (ii) **epoch-keyed symmetric channels** with rekey on removal (Concord-style): scalable, but weaker per-member forward secrecy and post-compromise security than MLS.
 - Whichever is chosen, the UI and docs MUST state the weaker or different guarantees of Tier C groups in plain terms. No Tier C group is described as having MLS-grade properties unless it does.
 
-### 6.7 Commit ordering and forks (the missing Delivery Service)
+### 6.7 Commit ordering and forks
 
-MLS needs a single agreed order of commits per epoch. Marmot relies on relays and client-side handling; INIM has neither. Rules, to be formalized and model-checked in ADR-004:
+MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own rules (CR-1…CR-4). The pinned engine implements this as part of Marmot: **publish-before-apply** (a local change is staged, published, and applied only after the caller confirms publication) and **distributed convergence** (every honest client that receives the same valid messages lands on the same canonical branch, independent of arrival order; recovery states for branches that lost). INIM uses it unmodified. INIM's requirements:
 
-- **CR-1 Committers.** Only group admins (as defined in the Marmot group data extension **[TV: confirm admin semantics in MIP-01]**) create commits. Non-admins send MLS proposals (e.g., Update for key rotation); admins commit them. In 1:1 groups both parties are admins; the creator is the tie-break winner.
-- **CR-2 Hold before merge.** A committer stages its commit (OpenMLS pending commit), delivers it, and merges only after ACK from every currently reachable member or after `commit_hold` (default 30 s), whichever is later. Sending application messages in the new epoch waits for the merge.
-- **CR-3 Conflict.** If a different commit with the same parent epoch arrives while one is staged, the commit with the lowest `SHA-256(commit bytes)` wins. The loser clears its pending commit, processes the winner, and re-submits its proposals.
-- **CR-4 Fork detection.** `ACK` frames carry `(epoch, truncated epoch_authenticator)`. A mismatch marks the group `FORKED`: sending stops, the user/agent is notified, and recovery is by re-adding the diverged member from the majority branch. State is never silently rolled back.
-- OpenMLS parameters (`max_past_epochs`, out-of-order tolerance, forward distance) are set in the INIM profile and recorded in `DEPENDENCIES.md`.
+- **Delivery confirmation:** the binding reports "published" to the engine only when the transport accepted the frame for every reachable member (§8); never on local queueing alone.
+- **Visibility:** engine recovery or divergence states (`Recovering`, `Unrecoverable`) are surfaced as the group status `FORKED`: sending stops, the user/agent is notified (`group_forked`), state is never silently rolled back.
+- **ACK diagnostics:** `ACK` frames may carry `(epoch, truncated epoch_authenticator)` so a divergence is visible early in logs and status.
+- **Admins:** who may commit follows Marmot's admin policy component; in 1:1 groups both parties are admins.
+- Engine parameters that bound history (past-epoch window, retained history) are set in the INIM profile and recorded in `DEPENDENCIES.md`.
 - Outbox stores **final ciphertext**. Retries resend identical bytes; the core never re-encrypts (that would advance the ratchet and create a new logical message).
+- ADR-004 records the mapping and the verification: E-0 (concurrent commits converge over INIM's transport) and the Phase 3 fault tests (delay, duplication, partition, crash).
 
 ### 6.8 Catch-up and member-as-relay
 
-- Every member keeps an encrypted log of recent group events (commits and application ciphertexts) for `sync_window` (default 14 days or 5000 events). The blobs are already encrypted to the group, so serving them to any authorized member discloses nothing new.
-- On reconnect, a member sends `SYNC_REQ(group, from_epoch, have_ids)` to any reachable member and processes `SYNC_RESP` through normal MLS rules. Missing or stale state yields a recoverable error, never a bypass of MLS validation.
-- Event forwarding ("gossip"): any member may send an `EVENT` it holds to any member that lacks it. Receivers deduplicate by event id. Fan-out is bounded (ADR-006) to prevent amplification.
+- The engine keeps the inbound transport records it needs for convergence replay; INIM keeps, per group, an encrypted log of recent group messages it can serve (`sync_window`, default 14 days or 5000 messages). The blobs are already encrypted to the group, so serving them to any authorized member discloses nothing new.
+- On reconnect, a member sends `SYNC_REQ(group, have_ids, since)` to any reachable member and ingests `SYNC_RESP` through the engine like any other delivery. Missing or stale state yields a recoverable error, never a bypass of MLS validation.
+- Message forwarding ("gossip"): any member may send a group message it holds to any member that lacks it. Receivers deduplicate by message id. Fan-out is bounded (ADR-006) to prevent amplification.
 
 ### 6.9 Files (after text MVP; design now)
 
 - Transfer negotiation, keys and metadata travel in MLS application messages.
-- Reuse the **encryption and metadata format** of MIP-04 where compatible (ChaCha20-Poly1305 with per-file keys) **[TV]**, but **never Blossom or any HTTP server**. Content moves over the authorized I2P path as chunks.
+- Reuse the **encryption and metadata format** of Marmot's encrypted-media component (`marmot.group.encrypted-media.v2`) where compatible **[TV]**, but **never Blossom or any HTTP server**. Content moves over the authorized I2P path as chunks. Profile avatars (§5.4) use the same mechanism.
 - Chunked, resumable, selectively acknowledged transfer at the application layer (this is why datagram-first is viable, §7.4). Per-chunk integrity, whole-file hash, size limits, disk-space checks, safe filenames, cancel/retry/resume. A future relay never sees keys or plaintext. File-transfer ADR (ADR-010) is required before coding.
 - Voice messages are files and ship with this phase.
 
@@ -404,7 +441,7 @@ MLS needs a single agreed order of commits per epoch. Marmot relies on relays an
 
 Every connection uses the Encrypted LeaseSet (type 5) with per-client DH authorization. Ordinary LeaseSets are not a fallback; the core refuses to start a session that is not in this mode and the failure is visible to the user.
 
-I2CP option names present in the i2pd source at 2.58 **[V]**: `i2cp.leaseSetType`, `i2cp.leaseSetEncType`, `i2cp.leaseSetAuthType` (1 = DH, 2 = PSK), `i2cp.leaseSetClient.dh.nnn`, `i2cp.leaseSetClient.psk.nnn`, `i2cp.leaseSetPrivKey`. The I2P spec also lists `i2cp.leaseSetSecret` (blinding secret) [V for the spec, **[TV]** for i2pd]. Direction, lifecycle and runtime-update behavior of each option must be established by the Appendix B mapping and E-1..E-5 before any claim is made.
+Over I2CP the core builds and signs the Encrypted LeaseSet itself (ADR-018, accepted; fork F-12 verifies and publishes it) [M: ADR-018 CI run 47778299808]. I2CP option names present in the i2pd source at 2.58 **[V]**: `i2cp.leaseSetType`, `i2cp.leaseSetEncType`, `i2cp.leaseSetAuthType` (1 = DH, 2 = PSK), `i2cp.leaseSetClient.dh.nnn`, `i2cp.leaseSetClient.psk.nnn`, `i2cp.leaseSetPrivKey`. The I2P spec also lists `i2cp.leaseSetSecret` (blinding secret) [V for the spec, **[TV]** for i2pd]. Direction, lifecycle and runtime-update behavior of each option must be established by the Appendix B mapping and E-1..E-5 before any claim is made.
 
 ### 7.2 One persistent Destination per profile
 
@@ -427,16 +464,17 @@ Options:
 | Calls | Raw/Datagram3 are the natural fit | Poor (head-of-line blocking) | Poor |
 | Sender authentication | Datagram2: authenticated + replay prevention (I2P ≥ 0.9.66) [V]; Datagram3: repliable, unauthenticated, small [V] | Streaming signs SYN | Same |
 | Work | Verify/extend Datagram2/3 in the fork; implement frame reliability (needed anyway, §8) | Implement the streaming protocol in Rust | Becomes a private SAM-like API; weakens router replaceability |
-| Risk | No built-in congestion control; MTU ~8–10 KB [TV]; i2pd support for protocols 19/20 is [TV] | Large implementation, tuning | Lock-in |
+| Risk | No built-in congestion control; usable datagram size from E-10 (largest I2CP payload 62 686 bytes [M: F-9]); protocols 19/20 pass through I2CP with a router-side sender check (`inim.requireDatagramSender`) [M: F-9] | Large implementation, tuning | Lock-in |
 
 **Proposed:** A for messages, files and calls; keep B as a compatible fallback only if E-3 shows datagram reliability is inadequate. Final decision by experiment E-3 (first-message latency cold/warm, p50/p95 delivery time, loss, throughput, behavior with revoked credentials). The `I2pTransport` contract (§7.10) is written so either choice fits.
 
-Whatever is chosen, the sender of every inbound unit must be an **authenticated Destination** that maps to an authorized contact (§7.6). Datagram3 alone is not sufficient for control frames.
+Whatever is chosen, the sender of every inbound unit must be an **authenticated Destination** that maps to an authorized contact (§7.6). With `inim.requireDatagramSender` the router delivers a Datagram2/3 only with a router-proven sender (F-9); the core still checks the contact's static keys (§7.6). A first message to a peer that may not hold the sender's LeaseSet (enrollment) is a Datagram2. Encoding rules for the core: [f9-datagrams.md §3](../plans/f9-datagrams.md).
 
 ### 7.5 Encrypted LeaseSet capacity and metadata
 
-- The number of authorized clients is visible in the encrypted LeaseSet and the entry list has a size limit. The fork pads the client list with dummy entries to size buckets (F-3). Measure the real maximum (E-6) and publish it; it bounds contacts-per-profile, outstanding invitations, and group-mesh size.
-- If a profile needs more peers than one LeaseSet can hold, introduce additional "lanes" (more Destinations) through an ADR; do not silently exceed the limit.
+- [M: E-6] An Encrypted LeaseSet of an INIM Destination is `711 + 40·T` bytes, T = client entries (incl. the self entry) + leases. **T ≤ 82** on the pinned fork (83 is the network limit of this format). Everything that takes a client slot — contacts, outstanding invitations, Tier A mesh peers — shares `82 − 1 − L` slots, L = leases; the core fixes `L_max` (e.g. 3) so the budget is constant.
+- The core pads the **total T** (client entries + leases) with dummy entries to size buckets (F-3, core requirement since ADR-018). Default buckets {16, 32, 64, 82}; a single bucket (always 82) hides the count completely at ~4 KB per publish and lookup — owner choice (App. E).
+- If a profile needs more peers than one LeaseSet can hold, introduce additional "lanes" (more Destinations) through an ADR; never a larger LeaseSet.
 
 ### 7.6 Inbound policy
 
@@ -458,7 +496,7 @@ transit.max_tunnels          u32    cap on participating tunnels
 transit.mobile_conditions    unmetered-and-charging-only (default true on Android when enabled)
 ```
 
-- Map to i2pd `notransit`, `share` and `limits.transittunnels` **[TV]**. Runtime change without restart is fork requirement F-6; otherwise the UI says a router restart is required.
+- Mapped to i2pd `notransit`, `share` and `limits.transittunnels` [M: F-6]. Runtime change without restart over the control channel (`transit.set`, router-confirmed state; F-6).
 - UI text MUST explain the trade-off: transit helps the network and adds cover traffic, but costs battery and data, and a router that carries no transit may be distinguishable from one that does **[TV: router caps in RouterInfo]**.
 - Tunnel length defaults to 3 hops; values below 2 require an explicit expert setting. Tunnel quantities on Android are tuned in E-8.
 
@@ -478,7 +516,7 @@ Two separate operations, as in v0.4:
 **B. Revoking a contact's access to my Destination:**
 
 1. Identify the credential and the Destination bound to that contact.
-2. Remove the client entry and republish the LeaseSet (built by the core over I2CP, ADR-018; via F-2 on the embedded path), and wait for a network **confirmation**.
+2. Remove the client entry and republish the LeaseSet (built by the core over I2CP, ADR-018), and wait for a network **confirmation**: the F-5 event `leaseset_verified` with the new `published` value (the floodfill's copy is byte-equal). Until then an old copy may still be served; the window is measured in E-5.
 3. Remove the contact's ECIES static key set from the allowlist (F-4) and close its active sessions and tag sets (F-4). Removing a client key does not terminate existing sessions or cached LeaseSets. Session closing is keyed by the contact's static key set: the set is registered with the router together with the contact's key-ring entry (F-1, over F-8) and with the F-4 allowlist; a session keyed by any other static key cannot be closed. E-1 case 4 measured both sides: with the key known, the established session is closed and the next send fails with `NoLeaseSet`; without it, the next message is still delivered after the key-ring entry was removed.
 4. Delete the revoked credential material (the key ring entry for *my* access to them, and the pending state), clear transient copies.
 5. Persist the revocation in `revocations` so a restore or restart never resurrects it.
@@ -519,7 +557,7 @@ pub trait I2pTransport: Send + Sync + 'static {
 }
 ```
 
-Result types MUST distinguish "requested", "router-confirmed" and "failed". A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
+Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
 
 ---
 
@@ -552,8 +590,8 @@ Do not equate RECEIVED, DELIVERED and READ. Read receipts are not themselves ack
 
 ### 8.4 Ordering and state integrity
 
-- MLS epoch/ordering follows MDK/OpenMLS and §6.7. Late or out-of-order messages are displayed by the documented rule (sender timestamp inside MLS payload for display; receive order for processing).
-- MLS state transitions and the corresponding message-processing result commit in **one** database transaction. A transition is never applied twice after retry or restart. Failed validation = fail closed.
+- MLS epoch/ordering follows the engine and §6.7. Late or out-of-order messages are displayed by the documented rule (sender timestamp inside MLS payload for display; receive order for processing).
+- MLS state transitions and the corresponding message-processing result commit in **one** database transaction — inside the engine's storage, which is the store of record for MLS state and messages (ADR-007 option D). INIM's delivery state (frames, ACK levels) is keyed by the Marmot message id and every INIM step is idempotent, so a crash between the engine's commit and INIM's row is repaired by reconciliation, never by re-processing. A transition is never applied twice after retry or restart. Failed validation = fail closed. Verified by crash-injection tests (E-0, Phase 3).
 - A conversation is *established* only after Welcome processing and persistence succeed.
 
 ### 8.5 Groups
@@ -564,20 +602,25 @@ Sender fan-out to each reachable member, independent per-member state, gossip/sy
 
 ## 9. Storage and key safety
 
-### 9.1 Database
+### 9.1 Databases
 
-SQLCipher via `rusqlite`. Tables (at least): `identity`, `contacts`, `peer_auth` (npub ↔ Destination ↔ credential labels), `key_ring` (credentials I hold for others; encrypted), `invitations`, `conversations`, `messages`, `mls_state` (through MDK storage traits), `key_packages`, `outbox`, `inbox`, `group_event_log`, `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. The schema supports multiple participants and future devices. Migrations are transactional and tested on existing profiles.
+Two SQLCipher databases per profile, both in the profile directory (0700), keys derived from the profile's root key (§9.3):
+
+- **Engine database** (`storage-sqlite`, schema and migrations owned by the MDK tag): MLS state, groups, KeyPackages, inbound transport records, the message timeline. One-way migrations; downgrades unsupported.
+- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, profile event, petname, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `outbox` / `inbox` (frames and delivery state, keyed by Marmot message id), `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`.
+
+INIM tables never duplicate engine state (no INIM `mls_state`, `messages`, `conversations` or `key_packages` tables). The schema supports multiple participants and future devices. Migrations are transactional and tested on existing profiles.
 
 ### 9.2 MLS state integrity
 
-- Rust core only; atomic with message metadata; verify on load; stop on corruption; never roll back an epoch silently.
+- Rust core only; MLS state and messages atomic inside the engine storage (§8.4); verify on load; stop on corruption; never roll back an epoch silently.
 - Follow OpenMLS rules for deleting obsolete secrets; document the limits of real deletion on flash storage and in backups.
 - Crash-injection tests around commit, message persistence, ACK and revocation.
 - Run blocking DB access on dedicated threads; serialize mutations per group in the core.
 
 ### 9.3 Key management
 
-- Random database key, wrapped by Android Keystore. Optional passphrase (Argon2id) unlock. Biometrics only authorize use of a protected key; they are not the key and not a backup mechanism.
+- Random profile root key, wrapped by one protector: Android Keystore (platform), passphrase (Argon2id), key file or inherited fd (§9.3 headless). Each database key is derived from the root key with HKDF-SHA256 and a distinct label (`INIM/db/core/v1`, `INIM/db/engine/v1`). Biometrics only authorize use of a protected key; they are not the key and not a backup mechanism. [M: Phase 2 core, `crates/inim-core`]
 - Lock timeout and explicit lock; best-effort memory clearing; documented behavior after reboot, biometric changes, reinstall, Keystore invalidation.
 - **Headless/agent profiles:** unattended unlock is allowed from a key file (mode 0600), an inherited file descriptor, or an OS keyring; env-var secrets are discouraged. The mode is explicit in the profile and shown in `info`.
 - Credentials in `key_ring` and invitation secrets are encrypted at rest inside the database and never logged.
@@ -619,6 +662,8 @@ inim daemon start|stop|status
 inim unlock | lock
 inim info                                  # app, identity, storage, transport, transit, groups
 inim identity show | import | export       # export needs explicit confirmation
+inim profile show | set --name … --about … | import-kind0 <json>
+inim contacts rename <npub> <petname>      # local only
 inim invite create [--ttl 10m] | list | revoke <id>
 inim invite accept <inim://i/...>
 inim contacts list | show <npub> | revoke <npub>
@@ -640,6 +685,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state.
 - **Typed outcomes:** every mutating call returns what happened (`queued`, `delivered`, `pending_router_confirmation`, `needs_approval`), never a bare "ok".
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.
+- **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.
 - **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
 - **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by contact/conversation, with rate limits), `contacts.manage`, `invite.create`, `invite.accept`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability.
 - **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy.
@@ -657,7 +703,7 @@ Thin layer over the Agent API: same permissions, no bypass. Tools such as `inim_
 - Agents never receive `nsec` unless explicitly granted `identity.export` by the owner.
 - Autonomous enrollment (`auto_accept`) is off by default and must be enabled per profile; the default for new agent profiles is `ask` resolved by a supervisor.
 - Outgoing rate limits and per-contact send scopes apply by default.
-- Optional self-declaration: a profile may flag itself `automated` in its ContactCard; it is informational only.
+- Optional self-declaration: a profile may flag itself `automated` (§5.4); it is informational only.
 
 ### 10.6 Shared-core diagram
 
@@ -672,7 +718,7 @@ MCP      ─┘
 
 ## 11. Core API (minimum)
 
-`initialize`, `unlock`, `lock`, `info`, `describe`, `generate_identity`, `import_identity`, `get_own_profile`, `create_invitation`, `list_invitations`, `revoke_invitation`, `accept_invitation`, `list_contacts`, `revoke_contact_transport_access`, `rotate_transport_credential`, `create_conversation` (1:1 / group), `group_add_member`, `group_remove_member`, `send_message`, `list_messages`, `wait_events` / `observe_events`, `list_approvals`, `resolve_approval`, `set_transit_policy`, `get_transport_status`, `grant_agent_capability`, `revoke_agent_capability`.
+`initialize`, `unlock`, `lock`, `info`, `describe`, `generate_identity`, `import_identity`, `export_identity`, `get_own_profile`, `set_own_profile`, `set_contact_petname`, `create_invitation`, `list_invitations`, `revoke_invitation`, `accept_invitation`, `list_contacts`, `revoke_contact_transport_access`, `rotate_transport_credential`, `create_conversation` (1:1 / group), `group_add_member`, `group_remove_member`, `send_message`, `list_messages`, `wait_events` / `observe_events`, `list_approvals`, `resolve_approval`, `set_transit_policy`, `get_transport_status`, `grant_agent_capability`, `revoke_agent_capability`.
 
 Mutating MLS state or transport authorization returns explicit typed outcomes; local acceptance is not remote delivery or completed revocation. Extend later with file and call APIs without breaking these.
 
@@ -680,7 +726,7 @@ Mutating MLS state or transport authorization returns explicit typed outcomes; l
 
 ## 12. Versioning and compatibility
 
-Version independently: wire protocol (Frame), ContactCard/Invitation formats, database schema, Core/Agent API, Marmot profile (MIP commit + MDK version), fork configuration contract.
+Version independently: wire protocol (Frame), the INIM I2P binding (ADR-021), ContactCard/Invitation/profile formats, INIM database schema, Core/Agent API, Marmot profile (MDK tag + commit, Marmot spec commit), fork configuration contract. An MDK upgrade follows the tag's upgrade guide; its storage migrations are one-way, so an upgrade is tested on a copy of a real profile first.
 
 Capability negotiation in `HELLO`. Unsupported mandatory features produce an explicit error. **No downgrade** to public LeaseSets or clearnet. Migrations preserve identity, Destination keys, conversations and MLS state. Upstream changes (MDK, MIPs, OpenMLS, i2pd base) need a compatibility review and tests before adoption.
 
@@ -688,35 +734,33 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 
 ## 13. Implementation phases
 
-**Phase 0 — Pinning, ADRs, experiment plan.** Pin MDK/OpenMLS/MIP commit/i2pd base. Write ADR-001…009 skeletons. Resolve all [TV] items that block Phase 1.
+**Phase 0 — Pinning, ADRs, experiment plan.** Pin the MDK tag and commit, the Marmot spec commit and the i2pd base. ADR skeletons. Resolve [TV] items that block Phase 1. **E-0**: the MDK engine over an INIM transport stand-in without any Nostr transport crate (1:1, group, concurrent commits, crash, no relay list, Welcome sizes) — decides the engine pin (ADR-001).
 
 **Phase 1 — Fork and transport proof of concept (experiments E-1…E-9, Appendix C).** Two independent routers, Encrypted LeaseSet with per-client DH auth, key ring, runtime authorize/revoke, datagram vs streaming, reply path, LeaseSet capacity, restart, traffic audit. *Gate: ADR-002 decided; Appendix B filled with verified behavior.*
 
 **Phase 2 — Core skeleton, identity, storage, daemon + minimal CLI.** `inimd`, `inim info`, identity import/export, SQLCipher, Keystore abstraction, migrations, lock/unlock.
 
-**Phase 3 — Marmot engine over a simulated transport.** MDK integration, KeyPackage pool, 1:1 and group creation, Welcome/commit/application messages, persistence, MLS+message transactions, CR-1…CR-4 under injected delay/duplication/partition, byte-level interoperability vectors against MDK/WhiteNoise events (credentials, KeyPackages, Welcome, kind-445).
+**Phase 3 — Marmot engine over a simulated transport.** The INIM I2P binding (ADR-021) over an in-process transport; KeyPackages; 1:1 and group creation; Welcome/commit/application messages; profiles (§5.4); persistence with the store-of-record split (ADR-007 D); convergence under injected delay/duplication/partition; crash injection around send, ingest and ACK; byte-level vectors against the engine's conformance vectors.
 
-**Phase 4 — Enrollment and real I2P transport.** ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`; two real routers.
+**Phase 4 — Enrollment and real I2P transport.** ContactCard, Invitation, Enrollment (incl. the ADR-005 enrollment rule under F-4), credential rotation, allowlist, `transport.offer`, LeaseSet construction and padding in the core (ADR-018, F-3); two real routers.
 
 **Phase 5 — Messaging reliability.** Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart, offline, lost-ACK, duplicate tests. *Gate: the MVP acceptance criteria that do not need Android (§15.3).*
 
 **Phase 6 — Agent API and MCP.** JSON-RPC, schema, events/cursors, idempotency, capabilities, approvals, audit, agent guide. Agents become the e2e test driver from here on.
 
-**Phase 7 — Android MVP.** Onboarding, Invitation QR, contacts, chat, status, notifications, lifecycle, transit option, recovery.
+**Phase 7 — Android MVP.** Onboarding, Invitation QR, contacts with petnames and profiles, chat, status, notifications, lifecycle, transit option, recovery.
 
-**Phase 8 — Private groups hardening.** Mesh enrollment, gossip, sync from members, admin commits and failover, member removal and its isolation tests, fork recovery.
+**Phase 8 — Private groups hardening.** Mesh enrollment, gossip, sync from members, admin commits, member removal and its isolation tests, divergence recovery.
 
-**Phase 9 — Files and voice messages** (ADR-010).
+**Phase 9 — Files and voice messages** (ADR-010); profile avatars.
 
 **Phase 10 — Real-time calls** (feasibility experiment first; ADR-011).
 
 **Phase 11 — Security hardening.** Threat-model review, fuzzing, crash recovery, backup/restore, revocation audits, external review.
 
-**Phase 12 — I2P-hosted relays and group hubs (§19), Tier B groups.** Experiments E-11/E-12 run earlier (they can start in Phase 3) so that ADR-016 is ready before this phase.
+**Phase 12 — I2P-hosted relays and group hubs (§19), Tier B groups.** I2P routing app component; experiments E-11/E-12 run earlier (they can start in Phase 3) so that ADR-016 is ready before this phase.
 
-**Phase 13+ — Tier C community groups (ADR-016), public groups and discovery, multi-device, pure-Rust router, external signer.** Each through its own specification/ADR without weakening existing guarantees.
-
----
+**Phase 13+ — Tier C community groups (ADR-016), public groups and discovery, multi-device (Marmot device rules), pure-Rust router, external signer, post-quantum ciphersuites.** Each through its own specification/ADR without weakening existing guarantees.
 
 ## 14. Security requirements and threat model
 
@@ -738,13 +782,14 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 | Malicious or curious I2P router/peers on path | MLS end-to-end; I2P layers; metadata minimized |
 | Unauthorized I2P client | Encrypted LeaseSet + per-client auth + Destination allowlist |
 | Invitation intercepted (photo of QR, link leak) | Short TTL, single use, first confirmed npub wins, `ask` policy, SAS for remote invites, bootstrap rotation |
-| Contact/bundle substitution | Signed cards/invitations, npub in KeyPackage credential, explicit confirmation |
+| Contact/bundle substitution | Signed cards/invitations, npub in KeyPackage credential with account identity proof, explicit confirmation |
+| Display-name impersonation | Profiles self-declared and marked unverified; local petnames; npub fingerprints shown on name collisions (§5.4) |
 | Hostile group member learns Destinations | Disclosed at join; `ask`/`never` policies; cannot connect without approval |
 | LeaseSet client-count leak | Padding buckets (F-3); published capacity limit |
 | Another Android app reaching I2CP | Embedded router / Unix socket; no open TCP port (F-8) |
 | Stolen device/database | SQLCipher, Keystore-wrapped key, lock |
 | MLS state corruption / rollback | Transactions, integrity checks, fail closed, rollback detection |
-| Commit race / group fork | CR-1…CR-4, epoch authenticator in ACKs, `FORKED` state |
+| Commit race / group fork | Engine convergence (publish-before-apply, canonical branch), `FORKED` status surfaced, epoch info in ACKs |
 | Compromised Agent API client | Capabilities, expiry, rate limits, approvals, audit |
 | **Prompt injection through message content** | `untrusted` marking, quoting in MCP, no auto-execution, send scopes |
 | Replay/duplicate | Frame ids, Datagram2 replay prevention, dedup, idempotency keys |
@@ -785,14 +830,16 @@ No protection against compromised endpoints or malware on an unlocked device; pa
 | Duplicate frame / duplicate MLS ciphertext | No visible duplicate; re-ACK |
 | Lost ACK | Retry with identical bytes; dedup |
 | Offline recipient, reconnect | Queued, then delivered |
-| Commit conflict (CR-3) and hold (CR-2) | Deterministic winner; no fork |
-| Fork detection (CR-4) | `FORKED`, sending halts, recovery works |
+| Concurrent commits in one epoch; publish-before-apply | All members converge on one branch; nothing applied before publication is confirmed |
+| Divergence that cannot converge | `FORKED`, sending halts, recovery works |
 | Catch-up from another member | Missing epochs recovered via MLS rules |
 | Group removal | Removed member cannot decrypt new epoch |
 | Group removal isolation | Other conversations and Destinations unaffected |
 | Transport offer under `ask`/`never` | No authorization without approval |
-| Marmot byte vectors | MDK/WhiteNoise-produced KeyPackages, Welcomes, 445 events verified |
-| No relay list leakage | Group data contains no dialable relay |
+| Marmot byte vectors | Engine conformance vectors (KeyPackages, Welcomes, group messages, account proofs) verified |
+| No relay list leakage | No group, KeyPackage or Welcome carries a relay URL or the Nostr routing component |
+| Profiles | Valid / tampered / older / oversize kind-0 events: newest valid kept, others ignored; URL fields dropped; names marked untrusted; petname wins |
+| Engine crash safety | Process kill during send, ingest and ACK: no lost or doubled message, no epoch applied twice |
 | Concurrent clients on one profile | No MLS race or DB corruption |
 | Agent permission denial; approval flow; idempotent send | Rejected / queued / one message |
 | Prompt-injection tagging | Every message `untrusted`; MCP output quoted |
@@ -822,7 +869,7 @@ Unit, transport integration (≥ 2 independent routers), Marmot integration, end
 
 ## 16. Documentation deliverables
 
-This specification; `DEPENDENCIES.md` with exact pins and provenance; Marmot-over-I2P profile (frames, CR rules); ContactCard/Invitation/Enrollment formats and state machines; i2pd fork change list and Appendix B verified mapping; authorization creation/rotation/revocation procedure; wire/ACK protocol; CLI and Agent API reference with JSON Schema and agent guide; key management/backup/recovery guide; threat model; two-router dev guide; ADRs (Appendix D).
+This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I2P transport binding (ADR-021, written to Marmot's transport checklist); Marmot-over-I2P profile (frames, convergence mapping); ContactCard/Invitation/Enrollment formats and state machines; i2pd fork change list and Appendix B verified mapping; authorization creation/rotation/revocation procedure; wire/ACK protocol; CLI and Agent API reference with JSON Schema and agent guide; key management/backup/recovery guide; threat model; two-router dev guide; ADRs (Appendix D).
 
 ---
 
@@ -847,7 +894,10 @@ This specification; `DEPENDENCIES.md` with exact pins and provenance; Marmot-ove
 | Topic | Decision |
 |---|---|
 | Identity | Nostr secp256k1; import supported deliberately |
-| MLS/Marmot | MDK on OpenMLS; MIP-00..03 pinned; content-compatible, not relay-wire-compatible |
+| MLS/Marmot | MDK engine (`cgka-engine` + `storage-sqlite`) pinned by git tag; Marmot spec (v2) pinned by commit; content-compatible, not relay-wire-compatible |
+| Nostr | Identity, signatures, formats (kind 0 profiles, Marmot objects); never relays or directories |
+| Profiles | Self-declared kind 0, only inside MLS conversations; local petnames win |
+| Serialization | Deterministic CBOR (ADR-003) for INIM-own structures |
 | Relays | None required; I2P-hosted relays later |
 | Transport | Encrypted LeaseSets + per-client DH auth only |
 | Router | INIM i2pd fork via I2CP; replaceable behind `I2pTransport` |
@@ -855,9 +905,9 @@ This specification; `DEPENDENCIES.md` with exact pins and provenance; Marmot-ove
 | Destination | One persistent per profile |
 | Authorization | Per-peer, client-generated keys; bootstrap creds short-lived and rotated |
 | Group transport | MLS-carried `transport.offer`; policy `ask`/`auto`/`never` |
-| Commit ordering | CR-1…CR-4 |
+| Commit ordering | Engine convergence (ADR-004 maps and verifies) |
 | Revocation vs group removal | Separate operations |
-| Storage | `rusqlite` + SQLCipher; single owner daemon |
+| Storage | SQLCipher ×2 (engine store of record + INIM transport/contacts), single owner daemon |
 | Transit | User option (on/off, share %) |
 | Agents | First-class; JSON-RPC + MCP; untrusted-content rule |
 | Android | Embedded core and router; no open I2CP port |
@@ -874,7 +924,7 @@ Not built in v0.5, but the design MUST NOT preclude it:
 
 - The outbox targets a `DeliveryTarget` (`Peer` | `Relay`) abstraction; today only `Peer` exists.
 - Reserve frame types `MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`, and a `KP_PUBLISH/KP_LOOKUP` pair (the relay analogue of Marmot's KeyPackage publication).
-- A relay is itself a Secret-LeaseSet service. Depositors and fetchers are individually authorized clients; it stores only opaque frames (already MLS-encrypted); it never holds MLS secrets or file keys.
+- A relay is itself a Secret-LeaseSet service — an I2P service, never a Nostr relay. Depositors and fetchers are individually authorized clients; it stores only opaque frames (already MLS-encrypted); it never holds MLS secrets or file keys. Where group state names relays or hubs, it uses the I2P routing app component (§6.6), never a Nostr relay field.
 - Open questions for ADR-012: authorization and abuse control, quotas and retention, deletion, who a relay learns about (depositor/fetcher Destinations), and incentives for volunteers.
 - Member-as-relay (§6.8) is the interim mechanism and its frames are designed to be reused by relays.
 - **Group hub role (Tier B/C, §6.6):** a hub is a relay bound to one or more groups. Reserve frame types `HUB_JOIN`, `HUB_EVENT`, `HUB_SYNC`. Members hold a client credential for the hub only. The hub fans out opaque frames, keeps the event log for catch-up, and may be run by the group creator on a headless node. Hubs can be replicated; ADR-016 decides how members choose among hubs and how a hub's disappearance is survived (members must be able to re-home to another hub using their own event log).
@@ -888,16 +938,17 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | ID | Requirement | Why |
 |---|---|---|
 | F-1 | **Key ring (no legacy shared-key mode, eviction of cached LeaseSet and routing session on removal):** register client-auth private keys per remote Destination, keyed by the blinded-key identity (`SHA256(sigtype ‖ signing pubkey)`, as carried by b33), at runtime; when resolving that Destination's Encrypted LeaseSet the router derives the key from the request's blinded key (`requestedBlindedKey`), never from the rotating store hash; keys are zeroized on removal; lookups return a copy, not a raw pointer; each entry also carries the contact's ECIES static key set, and removal closes the sessions and tag sets keyed by that set (the routing-session eviction depends on it) | Stock `i2cp.leaseSetPrivKey` is a session-wide single key; per-contact credentials need N keys without N sessions |
-| F-2 | (Embedded `ClientDestination` path only; over I2CP the core builds the LS, ADR-018) Add/remove/replace authorized client entries at runtime; republish the LeaseSet; emit a **confirmation event** only on real network acknowledgement | Revocation must be provable, not assumed |
-| F-3 | (Same scope as F-2; over I2CP the core pads) Pad the client list with dummy entries in size buckets | Hide the real contact count |
+| F-2 | Fork part (ADR-018): accept an unsolicited client-built LeaseSet as a republish (F-12) and emit the confirmation event `leaseset_verified` only when the floodfill's copy is byte-equal (F-5). The client list is built by the core | Revocation must be provable, not assumed |
+| F-3 | Core requirement (ADR-018): pad the total T (client entries + leases) to buckets (§7.5); the fork accepts any count up to the format limit | Hide the real contact count |
 | F-4 | Router-level allowlist keyed by remote ECIES static public key(s), checked in the New Session handler before payload delivery; zero-static-key sessions dropped; `close sessions/tagsets of key X` on revoke | Instant refusal; stale cached LeaseSets |
-| F-5 | Events over the control channel (CBOR, F-8): tunnel readiness, LeaseSet published, peer connect/drop, auth failure counters | Visible status, no polling the web console |
+| F-5 | Events over the control channel (CBOR, F-8): readiness, `leaseset_published` (sent, not a proof), `leaseset_verified` / `leaseset_verify_failed` (floodfill copy byte-equal or not), session up/down, drop counters | Visible status, no polling the web console |
 | F-6 | Runtime transit policy (enable, share %, max tunnels) | §7.7 |
 | F-7 | Strip everything not needed: proxies, SAM/BOB, address-book subscriptions, web console beyond a local diagnostic socket, tunnels.conf defaults | Only INIM traffic |
 | F-8 | I2CP and the control channel over Unix socket / in-process pipe; no TCP listener by default | Other apps must not reach I2CP (it has no authentication) |
-| F-9 | Datagram2 (protocol 19) and Datagram3 (20) over I2CP, if not present **[TV]** | ADR-002 |
+| F-9 | Datagram2 (protocol 19) and Datagram3 (20) over I2CP [M: present]; router-side sender check `inim.requireDatagramSender`; I2CP payload limit | ADR-002 |
 | F-11 | I2CP lookup of blinded (b33) destinations using the session's own F-1 key ring (no fallback to the shared local destination), returning the resolved Destination to the session so `SendMsgTo` works; the core re-issues it after expiry and rotation | Stock I2CP cannot resolve Secret Destinations |
-| F-10 | Reproducible builds, Android JNI library target, pinned upstream base, patch series kept rebased | Maintenance |
+| F-10 | Reproducible builds, Android native library target (router as a library with a C API called by the core over FFI; no JNI bindings, ADR-008), pinned upstream base, patch series kept rebased | Maintenance |
+| F-12 | I2CP ingestion of a client-built Encrypted LS2 with per-client DH auth: signature, blinded key of the day, expiry within that day, inner layer read with the self entry, store hash of that day; anything else refused; `inim.requireClientAuthLeaseSet` (ADR-018) | The core builds the LeaseSet (§7.1) |
 
 ---
 
@@ -908,10 +959,13 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | `i2cp.leaseSetType` (5 = encrypted) | Owner session | [V] | Mandatory; reject sessions without it |
 | `i2cp.leaseSetEncType` | Both | [V] | ECIES-X25519 (4) default |
 | `i2cp.leaseSetAuthType` (1 = DH) | Owner session | [V] | Mandatory 1 |
-| `i2cp.leaseSetClient.dh.nnn` | Owner session | [V] | Runtime update? Republish timing? Slot reuse? |
+| `i2cp.leaseSetClient.dh.nnn` | Owner session | [V] | Not used over I2CP: the core builds the client list (ADR-018) |
 | `i2cp.leaseSetClient.psk.nnn` | Owner session | [V] | Not used |
 | `i2cp.leaseSetPrivKey` | Client side | [V] | One key per session; replaced by F-1; **rejected** by the INIM fork |
-| `i2cp.leaseSetSecret` | Both | [TV] in i2pd | Blinding secret; useful as additional layer |
+| `i2cp.leaseSetSecret` | Both | absent in 2.61.0 | Blinding secret; out of scope unless the fork adds it |
+| `inim.requireClientAuthLeaseSet` | Owner session (fork) | [M: F-12] | Refuses every LeaseSet that is not a client-built Encrypted LS2 with DH auth |
+| `inim.allowlist`, `inim.allowlist.key.nnn` | Owner session (fork) | [M: F-4, also for I2CP sessions] | Inbound allowlist by ECIES static key; changed at run time over the control channel (F-8) |
+| `inim.requireDatagramSender` | Session (fork) | [M: F-9] | Datagram2/3 only with a router-proven sender |
 
 Each row requires: observed behavior on the pinned fork, a two-router test, and log evidence that does not expose secrets.
 
@@ -921,12 +975,13 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 
 | ID | Question | Pass criterion |
 |---|---|---|
+| E-0 (Phase 0) | MDK engine over an INIM transport stand-in, no Nostr transport crate: 1:1 and group, concurrent commits, crash safety, no relay list, Welcome sizes | Engine pin decided (ADR-001); criteria in `e0-test-matrix.md` |
 | E-1 | Secret LeaseSet with DH auth between two independent routers works end-to-end; cases: right key, wrong key, no key, key removed with a cached LeaseSet (cache evicted), key removed after an **established two-way session** (session closed), LeaseSet expired (core re-resolves), LeaseSet without client auth (core rejects); key ring filled by a test-only preload file | Authorized connects; unauthorized fails; after key removal no further delivery, also over an established session; no secrets in logs |
 | E-2 | Key ring (F-1) with ≥ 20 remote Destinations on one session | Correct key per peer |
 | E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | Decides ADR-002 |
-| E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | Documented; Enrollment works either way |
+| E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | [M] Yes, by identity, until the client's bundled LeaseSet expires (§6.5 step 3) |
 | E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | Matches §7.9 claims or the claims are corrected |
-| E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | Capacity published |
+| E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | [M] T ≤ 82; padding of the total in buckets (§7.5) |
 | E-7 | Router/core restart persistence of Destination and authorization | No key regeneration |
 | E-8 | Android resource use: tunnel quantities, transit on/off, battery | Defaults chosen |
 | E-9 | Traffic audit | Only router links, reseed, INIM data |
@@ -938,7 +993,7 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 
 ## Appendix D — ADR index
 
-001 Upstream pinning · 018 Encrypted LeaseSet construction in the core (I2CP) vs embedded ClientDestination · 002 Data plane (datagram vs streaming) · 003 Serialization and INIM application kind registry · 004 Commit ordering and fork recovery · 005 Card/Invitation/Enrollment formats, state machine, migration · 006 Group mesh and gossip bounds · 007 Storage provider and key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P.
+001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment under F-4, migration · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P.
 
 ---
 
@@ -954,13 +1009,16 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 
 1. Whether and when to move the release keys to a hardware token (§10.1 sets the rules; the owner holds the keys on their own computer for now).
 2. If Marmot/WhiteNoise still have no large-group design when Phase 12 starts: choose between Light MLS and epoch-keyed channels (ADR-016), including which guarantees are acceptable for communities of 10⁴+ members.
+3. LeaseSet padding (F-3, §7.5): four buckets {16, 32, 64, 82} or one bucket (always 82).
+4. Enrollment under the F-4 allowlist (§6.5 step 3): narrow exception or separate enrollment Destination (ADR-005).
+5. Whether E-10 belongs to the Phase 1 exit gate.
 
 ---
 
 ## Appendix F — Sources used for [V] statements (checked 2026-11-13)
 
 - Marmot "Build with Marmot": https://whitenoise-web.vercel.app/build (event kinds, ciphersuite, identity model, MIP status, Welcome size note)
-- MDK constants: https://docs.rs/crate/mdk-core/latest/source/src/constant.rs (kind 30443, legacy 443, extension 0xF2EE, default ciphersuite)
+- MDK constants (closed `mdk-core` line, superseded in v0.12): https://docs.rs/crate/mdk-core/latest/source/src/constant.rs
 - MDK repository: https://github.com/marmot-protocol/mdk (OpenMLS-based, SQLCipher-backed storage, agent-control crate)
 - Marmot credentials: https://marmot-protocol.github.io/marmot-ts/core/credentials.html (BasicCredential, 32-byte npub)
 - i2pd option constants: https://sources.debian.org/src/i2pd/2.58.0-1/libi2pd/Destination.h
@@ -971,6 +1029,13 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 - MLS RFC 9420 (scale "two to thousands"): https://www.rfc-editor.org/rfc/rfc9420
 - Light MLS drafts: https://www.ietf.org/archive/id/draft-kiefer-mls-light-00.html
 
+Added in v0.12 (checked 2026-12-13):
+
+- MDK repository and tags (engine `cgka-engine`, `storage-sqlite`, upgrade guides `docs/integration/`): https://github.com/marmot-protocol/mdk (tag `v0.23.0`, commit `64d29df9`; `mdk-core` crates removed in `9db9dbc0`, 2026-07-02)
+- Marmot specification v2 (identity, transports checklist, app component registry): https://github.com/marmot-protocol/marmot (MIP files removed in `c47436a6`, 2026-07-02)
+- OpenMLS security advisories: https://github.com/openmls/openmls/security/advisories
+- Phase 1 reports in this repository: E-1, E-2, E-4, E-6, F-4…F-9, ADR-018 (`docs/plans/`)
+
 ---
 
-**Single source of truth for the coding agent.** Implement phase by phase. Use MDK for Marmot/MLS and do not modify its cryptography. Keep MLS membership and I2P authorization separate. Never put a long-lived private authorization key on the wire. Do not bypass Secret LeaseSets. Do not put protocol logic in frontends. Treat message content as untrusted data. Verify every [TV] item against the pinned fork and real two-router tests before claiming it works.
+**Single source of truth for the coding agent.** Implement phase by phase. Use the pinned MDK engine for Marmot/MLS and do not modify it. Keep MLS membership and I2P authorization separate. Never put a long-lived private authorization key on the wire. Do not bypass Secret LeaseSets. Do not put protocol logic in frontends. Treat message content as untrusted data. Verify every [TV] item against the pinned fork and real two-router tests before claiming it works.
