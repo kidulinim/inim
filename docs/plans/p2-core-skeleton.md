@@ -13,7 +13,7 @@ Phase 2. Criteria: [p2-test-matrix.md](p2-test-matrix.md). Pins:
 | `inim-ipc` | lib | JSON-RPC 2.0 over JSON-Lines: wire types, method table, error codes, owner token, blocking client |
 | `inimd` | bin | owner daemon: profile lock, unattended unlock, Unix socket, dispatch on blocking threads, idle lock, signals |
 | `inim-cli` | bin `inim` | thin client: `daemon start/stop/status`, `init`, `unlock`, `lock`, `info`, `identity show/generate/import/export`, `audit`, `describe`, `--format json` |
-| `inim-mdk-pin` | lib + tests | ADR-001 pin check (MDK 0.8.0, OpenMLS 0.8.3), [TV] items of §4/§6.1 |
+| `inim-mls` | lib + tests | (since 2026-12-14, replaces the Path 1 pin crate `inim-mdk-pin`) Marmot layer on MDK `v0.23.0`; E-0 ([e0-test-matrix.md](e0-test-matrix.md)) |
 
 `inim-core` has no async runtime: the same code runs in `inimd` and, through
 UniFFI, in the Android app (Phase 7). The daemon serializes every call on one

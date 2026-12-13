@@ -13,7 +13,7 @@ appear as `... ok` in `test.log`.
 | AC-P2-D02 `inim info` | C14, E1 (text and JSON), D4 (`unlock.mode` shown) |
 | AC-P2-D03 identity import/export | C1–C3, C9, E1, E2, I1–I5 |
 | AC-P2-D04 SQLCipher | S1–S4, C12, P5 |
-| AC-P2-D05 Keystore abstraction | K1–K8, C6, C7, C8 |
+| AC-P2-D05 Keystore abstraction | K1–K9, C6, C7, C8 |
 | AC-P2-D06 migrations | G1–G8 |
 | AC-P2-D07 lock/unlock | C4, C5, C10, D3, D4, D5, E3 |
 
@@ -66,6 +66,7 @@ appear as `... ok` in `test.log`.
 | K6 | `keystore::tests::kek_file_permissions` | created 0600, never overwrites, 0640 refused, symlink refused |
 | K7 | `keystore::tests::platform_protector` | other platform key or alias refused |
 | K8 | `keystore::tests::kek_file_permissions` (root part) | key file owned by another uid refused — **runs only as root**; unprivileged runs print `K8 SKIPPED` (validator C6 checks the line is there exactly when uid ≠ 0) |
+| K9 | `keystore::tests::hkdf_db_keys` | added 2026-12-14 with the two-database split (ADR-007 D, spec §9.3): HKDF-SHA256 matches RFC 5869 test case 3; the `INIM/db/core/v1` and `INIM/db/engine/v1` keys differ from each other and from the root key |
 | S1 | `storage::tests::create_reopen_wrong_key` | new file encrypted, 0600; reopen reads data; wrong key → `bad_secret`; create over existing → `already_initialized` |
 | S2 | `storage::tests::plaintext_database_refused` | plain SQLite file → `storage_integrity` |
 | S3 | `storage::tests::corrupted_page_detected` | one flipped byte in the last page → `storage_integrity` from `cipher_integrity_check` |

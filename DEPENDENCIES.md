@@ -12,24 +12,31 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 | Item | Pin | Status |
 |---|---|---|
 | Rust edition | 2024 | PINNED (specification §4) |
-| Rust MSRV | ≥ 1.90 (mdk-core 0.8 requirement **[V]**) | PINNED (specification §4); `rust-version = "1.90"` in `crates/Cargo.toml`, CI job `msrv` |
+| Rust toolchain | **1.97.1** — the MDK tag's (`rust-toolchain.toml` at `v0.23.0`); `crates/rust-toolchain.toml` | PINNED with the MDK tag (ADR-001) |
+| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-core`, `inim-ipc`, `inimd`, `inim-cli`); `inim-mls` 1.97 | CI job `msrv` |
 
-## Marmot / MLS engine
+## Marmot / MLS engine (ADR-001, accepted)
 
-Pinning check: `crates/inim-mdk-pin` (ADR-001), review in
-[docs/plans/p0-pins.md](docs/plans/p0-pins.md). Versions below are enforced by
-`crates/Cargo.lock` and test P1.
+Verified by E-0 ([e0-results.md](docs/plans/e0-results.md)); E0-1a checks the
+sources below in `crates/Cargo.lock`.
 
 | Crate / artifact | Pin | Provenance | Status |
 |---|---|---|---|
-| `mdk-core` | **=0.8.0** | crates.io; published from marmot-protocol/mdk `575ae29d` (`.cargo_vcs_info.json`); **last release of a closed line**: upstream replaced the `mdk-*` crates by a new engine on 2026-07-02 (`9db9dbc0`; current: git tag `v0.23.0`, not on crates.io) | Path 1 of ADR-001, checked by the pin test — owner chooses the path ([p0-pins.md](docs/plans/p0-pins.md) §0) |
-| `mdk-storage-traits`, `mdk-memory-storage`, `mdk-sqlite-storage` | **=0.8.0** | crates.io; published from mdk `729fec96` | PINNED by the pin test — owner confirmation pending |
-| `openmls` | **=0.8.3** | crates.io (2026-10-22), newest of the 0.8 line, inside mdk-core 0.8.0's range `^0.8.1` (0.9 is outside it). Fixes over 0.8.1: GHSA-gc79-23g3-8g52 (High), GHSA-94v4-rg25-x625, GHSA-p276-g3f3-wwgh. **Still open on the 0.8 line**: GHSA-rrmv-c79f-cf5r, GHSA-w62v-gv48-63rh (fixed only in 0.9.0, not backported) | Path 1 — proposed amendment to ADR-001, owner decision |
-| `openmls_traits` / `openmls_rust_crypto` / `openmls_basic_credential` | 0.5.0 / 0.5.1 / 0.5.0 | crates.io; same as mdk-core 0.8.0's lockfile | PINNED by the pin test |
-| `nostr` | 0.44.8 | crates.io; mdk-core requires `^0.44` (its lockfile: 0.44.2) | Cargo.lock |
-| Marmot protocol (MIP-00..03) | **commit `0a827b750b5f20df56dadc2ea8a15cf3aa372704`** (2026-03-31, "Fix MIP-03 minimum encrypted content length") | github.com/marmot-protocol/marmot | CANDIDATE — replaces `f825024f`, which is the post-MIP "v2 spec" (MIP files removed 2026-07-02, `c47436a6`). Delta: MIP-01 extension v3 (`387fe67`, disappearing messages) is not implemented by MDK 0.8.0. Owner confirms (AC-P0-02) |
-| MLS ciphersuite | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (only required Marmot suite **[V]**; KeyPackage tag `0x0001` checked by P2) | RFC 9420 / MDK default | PINNED (specification §4) |
-| Relay list in Marmot objects | `wss://inim.invalid` (RFC 6761) | MDK 0.8.0 refuses empty relay lists (P4) | PROPOSED — ADR-020 |
+| `cgka-engine`, `cgka-traits`, `storage-sqlite` (+ `marmot-forensics`, `media-store`, `fs-private`) | **MDK tag `v0.23.0`**, commit `64d29df981a28d20c9280ecf49edb779ec225d73` (2026-12-09) | github.com/marmot-protocol/mdk, MIT; not on crates.io (`publish = false`) | PINNED |
+| `openmls` (+ `openmls_traits`, crypto providers) | git `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562` (0.10.0-rc.1) | the commit the MDK tag pins; never moved on its own | PINNED |
+| `libsqlite3-sys` (SQLCipher) | git rusqlite `0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58` → `sqlcipher-src` 420.0.0 = **SQLCipher 4.20.0**, SQLite 3.54.1 | MDK's `[patch.crates-io]` (RUSTSEC-2026-0502), mirrored in `crates/Cargo.toml` | PINNED |
+| `hax-lib-macros` | git cryspen/hax `8f9cb576e58f6cc7e9ed249a7d4439b0f7ed0da7` | MDK's `[patch.crates-io]`, mirrored | PINNED |
+| `nostr` | git nostrdevkit/nostr `4904ffb85f60178375a1dda659a61793f36f03b8` (0.45.7) | the MDK tag's revision; the core uses the same one (one `nostr` per build). Protocol library only | PINNED |
+| Marmot specification | **v2**, read at `487afcd1a8e32a7a256a3f701fba23275f381f5f` (last commit before the MDK tag) | github.com/marmot-protocol/marmot; MDK names no spec commit per tag — a reading base, diffed on every tag move | PINNED (reading base) |
+| MLS ciphersuite | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`) | Marmot required suite | PINNED |
+| Group app components INIM creates | `0x0001` component list, `0x8001` group profile, `0x8003` admin policy, `0x800c` lifecycle (the engine's defaults) | E0-5 | never `0x8004` Nostr routing (ADR-020); INIM's own components take ids ≥ `0xF000` |
+| Engine crates never linked | `transport-*`, `marmot-session`, `marmot-app`, `marmot-observability`, `nostr-directory`, any relay/pool/SDK crate | E0-1b | — |
+
+Engine behaviour INIM relies on (host contract H1–H5, ADR-007): convergence
+cutoff 1 000 ms; background work bounded to 500 ms per call; queued sends
+behind a pending convergence; SQLCipher memory security on (process-wide).
+Superseded: `mdk-core` 0.8.0 / `openmls` 0.8.3 / MIP `0a827b7` (Path 1,
+closed — [p0-pins.md](docs/plans/p0-pins.md)).
 
 **Do not copy code from `whitenoise-rs`** (AGPL-3.0 licensed — and this repository is
 AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency only.
@@ -45,42 +52,45 @@ AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency
 
 | Item | Pin | Status |
 |---|---|---|
-| `rusqlite` + `bundled-sqlcipher` | **rusqlite 0.37.0 / libsqlite3-sys 0.35.0**, SQLCipher **4.6.1 community** (bundled), crypto: system libcrypto (feature `vendored-openssl` builds OpenSSL for Android) | PINNED by Cargo.lock; the line is forced by mdk-sqlite-storage 0.8.0 (`links = "sqlite3"`, one libsqlite3-sys per build) — ADR-007 |
-| SQLCipher parameters | raw 32-byte key (`x'…'`), `cipher_compatibility = 4`, `temp_store = MEMORY`, WAL, `synchronous = FULL`, `secure_delete = ON` | same key parameters as mdk-sqlite-storage 0.8.0 (pin test P5) |
-| `mdk-sqlite-storage` on SQLCipher | runs on SQLCipher **[V: P5]**; keeps its connection private → no shared transaction with INIM tables | ADR-007 decides before Phase 3 |
-| Passphrase KDF | Argon2id v1.3, 64 MiB, t = 3, p = 1, 16-byte salt (crate `argon2` 0.5.3) | ADR-007 (draft) |
-| DB-key wrap | XChaCha20-Poly1305 (`chacha20poly1305` 0.10.1), AD = CBOR `INIM/dbkey-wrap/v1` | ADR-007 (draft) |
-| CBOR | deterministic encoding for INIM-own wire structures; Rust implementation `crates/inim-cbor` (vectors shared with `inimctl.py --selftest`) | PINNED (specification §4, ADR-003 freezes the profile) |
+| `rusqlite` + SQLCipher | **rusqlite 0.41.1**, feature `bundled-sqlcipher-vendored-openssl`; `libsqlite3-sys` from the MDK patch (SQLCipher 4.20.0) | PINNED by Cargo.lock; the line follows the MDK tag (`links = "sqlite3"`: one per build) — ADR-007 |
+| SQLCipher parameters (INIM database) | raw 32-byte key (`x'…'`), `cipher_compatibility = 4`, `temp_store = MEMORY`, WAL, `synchronous = FULL`, `secure_delete = ON` | ADR-007 |
+| Database keys | HKDF-SHA256 from the profile root key: `INIM/db/core/v1`, `INIM/db/engine/v1` (`hkdf` 0.12.4) | ADR-007, spec §9.3 |
+| Passphrase KDF | Argon2id v1.3, 64 MiB, t = 3, p = 1, 16-byte salt (crate `argon2` 0.5.3) | ADR-007 |
+| Root-key wrap | XChaCha20-Poly1305 (`chacha20poly1305` 0.10.1), AD = CBOR `INIM/dbkey-wrap/v1` | ADR-007 |
+| CBOR | deterministic encoding for INIM-own structures; `crates/inim-cbor` (vectors shared with `inimctl.py --selftest`) | ADR-003 accepted |
 
 ## Protocol profile
 
 | Item | Value |
 |---|---|
-| Marmot event kinds (MDK) | KeyPackage 30443 (legacy 443 accepted on read), Welcome rumor 444 in gift wrap 1059, group events 445 |
-| Group data extension | type `0xF2EE` |
-| Compatibility | content-compatible with Marmot; **not** wire-compatible with WhiteNoise clients |
+| App payload | Marmot app event (JSON, Nostr-style id over author, `created_at`, kind, tags, content); chat kind 9; INIM fixes `created_at` at send time (logical message id) |
+| Transport binding | INIM I2P binding (ADR-021): raw MLS bytes, content-derived transport ids, Welcomes inside the I2P session |
+| Compatibility | content-compatible with Marmot v2; **not** wire-compatible with WhiteNoise clients (different transport) |
 
 ## Rust crates (supporting)
 
-Workspace `crates/` (Phase 2). Exact versions are in `crates/Cargo.lock`
-(committed); the direct dependencies as resolved on 2026-12-13:
+Workspace `crates/`. Exact versions are in `crates/Cargo.lock` (committed,
+aligned with the MDK tag's lockfile where both use a crate); the direct
+dependencies as resolved on 2026-12-14:
 
 | Crate | Version | Use |
 |---|---|---|
-| `tokio` | 1.54.2 | daemon runtime (inimd only; inim-core is synchronous) |
-| `clap` | 4.6.10 | CLI / daemon arguments |
-| `serde` / `serde_json` | 1.0.230 / 1.0.157 | JSON-RPC (local IPC) |
+| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous) |
+| `clap` | 4.6.1 | CLI / daemon arguments |
+| `serde` / `serde_json` | 1.0.228 / 1.0.157 | JSON-RPC (local IPC) |
 | `argon2` | 0.5.3 | passphrase KDF |
 | `chacha20poly1305` | 0.10.1 | DB-key wrap |
-| `sha2` | 0.10.9 | migration checksums |
+| `sha2` | 0.10.9 | migration checksums, transport ids |
+| `hkdf` | 0.12.4 | database keys |
+| `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`) |
 | `getrandom` | 0.3.4 | key, salt, nonce, token generation |
-| `zeroize` / `subtle` | 1.9.2 / 2.6.1 | secret wiping, constant-time compares |
-| `rustix` | 1.1.6 | euid, umask, `O_NOFOLLOW`, signals in tests |
+| `zeroize` / `subtle` | 1.9.0 / 2.6.1 | secret wiping, constant-time compares |
+| `rustix` | 1.1.4 | euid, umask, `O_NOFOLLOW`, signals in tests |
 | `rpassword` | 7.5.5 | hidden terminal prompts |
 | `tracing` / `tracing-subscriber` | 0.1.44 / 0.3.23 | logs (never secrets) |
 | `thiserror` | 2.0.21 | error types |
 | `hex` | 0.4.3 | encodings |
 | `tempfile` | 3.27.0 | tests only |
 
-Every version that ships goes into this file. MSRV 1.90 is checked by the
-`build-core` workflow (job `msrv`, `cargo +1.90.0 build --locked`).
+Every version that ships goes into this file. MSRV 1.90 of the engine-free
+crates is checked by the `build-core` workflow (job `msrv`).

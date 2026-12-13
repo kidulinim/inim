@@ -1,9 +1,13 @@
 # Phase 0 — MDK / OpenMLS / Marmot pins (ADR-001 pinning check)
 
 Register: AC-P0-01 (MDK / OpenMLS pinned with provenance), AC-P0-02 (Marmot
-revision pinned with a compatibility review). Lane L3. Test:
-`crates/inim-mdk-pin/tests/pins.rs` (rows P1–P5 below), run by the
-`build-core` workflow. Criteria fixed before the first CI run.
+revision pinned with a compatibility review). Lane L3.
+
+**Outcome (2026-12-14):** the owner chose Path 2 (2026-12-13); E-0 passed
+locally ([e0-results.md](e0-results.md)); ADR-001 accepted on MDK `v0.23.0`.
+The Path 1 pin test `crates/inim-mdk-pin` (rows P1–P5 in §5) was removed with
+that decision; its pin check is E0-1a/E0-1b. Sections 1–5 stay as the record
+of why Path 1 was closed.
 
 Review date: 2026-12-13 (revised the same day after a second look at the
 upstream repositories). Sources: the published crates (`cargo fetch`, the
@@ -122,6 +126,8 @@ in use follows. A newer text needs the newer engine (Path 2).
 
 Local run 2026-12-13 (x86_64, rustc 1.97.0 and 1.90.0): P1–P5 PASS; the
 whole workspace builds and its 69 tests pass on Rust 1.90.0 (MSRV).
+Superseded 2026-12-14 (Path 2): the crate and its rows are gone; E0-1 checks
+the new pins.
 
 ## 6. Path 2 facts checked locally (2026-12-13)
 
@@ -137,9 +143,12 @@ Not checked yet (the E-0 evaluation below): running two engines over an INIM
 transport with no Nostr crate linked; enrollment with an INIM ContactCard;
 Welcome size over I2P datagrams; the convergence rules against ADR-004.
 
-## 7. Proposed evaluation E-0 (before Phase 3, lane L3)
+## 7. Evaluation E-0 (lane L3) — done
 
-Criteria to be fixed in `e0-test-matrix.md` before its first run:
+Fixed as [e0-test-matrix.md](e0-test-matrix.md) before the first run; the
+crate is `crates/inim-mls` (named `inim-mls-spike` here first: it is the
+crate Phase 3 grows). Results: [e0-results.md](e0-results.md). The outline as
+proposed:
 
 1. `crates/inim-mls-spike` depends on `cgka-engine`, `cgka-traits`,
    `storage-sqlite` at `v0.23.0` (git tag, commit pinned in Cargo.lock) and on

@@ -1,49 +1,62 @@
 # ADR-001: Upstream pinning
 
-Status: draft (Phase 0) — decide before Phase 1; pinning check done 2026-12-13, amendment proposed (below)
+Status: **accepted** — Path 2 chosen by the owner 2026-12-13; E-0 local pass
+2026-12-14 ([e0-results.md](../plans/e0-results.md)); the `build-core` CI run
+of record closes AC-P0-01/02.
 
 ## Context
-The spec (§4) requires exact pins for MDK, OpenMLS, the Marmot MIP commit and the i2pd fork base, tracked in DEPENDENCIES.md. MIPs are in "Review" status; upstream moves under us.
+The spec (§4) requires exact pins for the Marmot engine, OpenMLS, the Marmot
+specification revision and the i2pd fork base, tracked in `DEPENDENCIES.md`.
+Upstream moves under us.
 
-## Decision (confirmed 2026-11-14)
-- mdk-core 0.8.0 + mdk-storage-traits 0.8.0 (crates.io).
-- openmls: the version resolved by mdk-core 0.8.0's own dependency tree (0.8.1 at spec review; 0.9.2 exists). Do not upgrade openmls independently of mdk-core.
-- Marmot protocol: commit f825024f7eb92157d12a0b8985bc6c5db5531d6d (master @ 2026-11-09). Diff MIPs on every upgrade.
-- i2pd fork base: **2.61.0** (owner decision). The I2CP option names and Datagram2/3 (proto 19/20) handlers were then verified present in the 2.61.0 sources (docs/verification/i2pd-2.61.0-phase0.md). `i2cp.leaseSetSecret` is absent in 2.61.0 — out of scope unless the fork adds it.
+## Decision
 
-## Proposed amendment (2026-12-13, lane L3 pinning check — owner decides)
+- **Engine: MDK `v0.23.0`** (`marmot-protocol/mdk`, git tag, commit
+  `64d29df981a28d20c9280ecf49edb779ec225d73`, MIT): crates `cgka-engine`,
+  `cgka-traits`, `storage-sqlite` (and what they bring: `marmot-forensics`,
+  `media-store`, `fs-private`). Not on crates.io: pinned by tag in
+  `crates/Cargo.toml`, the commit checked by test E0-1a.
+- **OpenMLS**: the commit the MDK tag pins (`d8f4c85cd43e8ee62723e4ba1d28ec618dd90562`,
+  0.10.0-rc.1). Never upgraded independently of the MDK tag.
+- **MDK's `[patch.crates-io]`** mirrored in `crates/Cargo.toml` (a patch in a
+  dependency's workspace does not apply to consumers): `libsqlite3-sys` from
+  rusqlite `0f1ab7393ae5…` (SQLCipher 4.20.0), `hax-lib-macros` from hax
+  `8f9cb576e58f…`. Kept in step with every MDK tag.
+- **Nostr library**: the revision the MDK tag uses (`nostrdevkit/nostr`
+  `4904ffb85f60…`, 0.45.7); the INIM core uses the same one, so the build has
+  one `nostr`. Protocol library only — no relay, pool or SDK crate (E0-1b).
+- **Toolchain**: the MDK tag's (1.97.1, `crates/rust-toolchain.toml`).
+  Engine-free crates keep MSRV 1.90.
+- **Marmot specification**: v2. MDK does not state which spec commit a tag
+  implements; INIM reads the spec at `487afcd1a8e32a7a256a3f701fba23275f381f5f`
+  (the last commit before the tag) and diffs it on every tag move. Not a
+  conformance claim.
+- **i2pd fork base: 2.61.0** (owner decision, unchanged). The I2CP option
+  names and Datagram2/3 (proto 19/20) handlers were verified present in the
+  2.61.0 sources (docs/verification/i2pd-2.61.0-phase0.md).
 
-Pinning check: `crates/inim-mdk-pin` (tests P1–P5), review
-[p0-pins.md](../plans/p0-pins.md).
+### Why Path 2 (history)
+The 2026-11-14 pins (`mdk-core` 0.8.0, OpenMLS 0.8.x, Marmot commit
+`f825024f`) did not fit together: on 2026-07-02 upstream replaced `mdk-core`
+by a new engine and the MIPs by the v2 spec, so 0.8.0 is the last release of
+a closed line (OpenMLS advisories GHSA-rrmv-c79f-cf5r and GHSA-w62v-gv48-63rh
+fixed only in 0.9.0, not backported; Nostr relay fields required in group
+data). Review: [p0-pins.md](../plans/p0-pins.md). Path 1 (stay) is closed.
 
-**Root finding.** On 2026-07-02 upstream replaced both pinned artifacts:
-`marmot-protocol/mdk` dropped the `mdk-core` crates for a new engine
-(`cgka-engine`, `storage-sqlite`, …; releases as git tags, `v0.23.0` on
-2026-12-09, not on crates.io), and `marmot-protocol/marmot` replaced the MIPs
-by a v2 spec. `mdk-core` 0.8.0 is the last release of a closed line.
-
-Decision needed — choose one path, never mix its halves:
-
-1. **Stay on the closed line**: `mdk-core` =0.8.0, `openmls` =0.8.3 (the
-   newest 0.8 release, inside mdk-core's `^0.8.1`; 0.8.1 is affected by
-   GHSA-gc79-23g3-8g52, High), MIP-00..03 at `0a827b7` (the text MDK 0.8.0
-   implements; `f825024f` is the v2 spec). Open for good: GHSA-rrmv-c79f-cf5r
-   and GHSA-w62v-gv48-63rh (pre-auth DoS, fixed only in OpenMLS 0.9.0, not
-   backported). ADR-020 placeholder needed; ADR-007 option A.
-2. **Move to the current engine** (recommended for evaluation): MDK `v0.23.0`
-   tag (`cgka-engine` + `storage-sqlite`), its pinned OpenMLS commit, the
-   Marmot v2 spec commit it implements. Needs: an evaluation experiment before
-   Phase 3 (transport-agnostic use without Nostr relays, crash injection),
-   spec v0.12 (§4 stack, toolchain 1.97.1 at `v0.23.0`, §6 profile, §9.1 tables, ADR-004 rules
-   replaced by engine convergence), git-tag pinning instead of crates.io.
-
-The pin test keeps Path 1 buildable until the owner decides; Phase 2 code is
-independent of the choice except the `rusqlite` line.
+## Moving the pin
+A new MDK tag is adopted only with: the tag's changelog and breaking-change
+list reviewed; `[patch.crates-io]` and the toolchain mirrored; the spec diff
+from the previous reading base; E-0 rows rerun (all must pass); the §15
+compatibility tests. Commit and tag recorded in `DEPENDENCIES.md`.
 
 ## Consequences
-- Every upgrade needs the §15 compatibility tests first.
-- License audit: MDK/OpenMLS are MIT [V]; do NOT copy code from whitenoise-rs (AGPL-3.0).
+- The engine API moves between tags (breaking changes are listed per tag;
+  WhiteNoise follows them). INIM keeps all engine calls in `crates/inim-mls`
+  so a tag move touches one crate.
+- License audit: MDK/OpenMLS are MIT [V]; do NOT copy code from whitenoise-rs
+  (AGPL-3.0).
 
 ## Verification
-- `cargo build` of an mdk smoke test on MSRV 1.90.
-- MIP diff between pinned commit and previous pin goes into the PR description.
+- E0-1a/E0-1b (lockfile sources, one `nostr`, one `libsqlite3-sys`, no
+  transport or relay crate, no async runtime in the engine closure).
+- E0-2…E0-6 behaviour over INIM's transport stand-in ([e0-test-matrix.md](../plans/e0-test-matrix.md)).

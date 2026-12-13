@@ -1,6 +1,6 @@
 # ADR-007: Storage provider and key management
 
-Status: draft (Phase 0) — decide before Phase 2; Phase 2 choices implemented 2026-12-13 (below), owner confirmation pending
+Status: **accepted** — option D (owner, 2026-12-13); host contract H1–H5 verified by E-0 (2026-12-14, local; CI run of record pending). Phase 2 key management implemented 2026-12-13.
 
 ## Context
 OpenMLS/MDK storage is synchronous; atomic MLS+message transactions are required (spec 4, 9).
@@ -90,5 +90,39 @@ line is closed and that MDK's own `BEGIN IMMEDIATE` blocks nesting.
 (21 tests) and record-write atomicity tests (48) pass at `v0.23.0`; INIM's
 own crash tests of option D are E-0 criterion 4.
 
+## Decision (2026-12-14): option D and the host contract
+
+Two SQLCipher databases per profile, keys derived from the profile root key
+with HKDF-SHA256 (`INIM/db/core/v1`, `INIM/db/engine/v1`;
+`inim_core::keystore::derive_db_key`). rusqlite **0.41** (the MDK tag's
+line; one `libsqlite3-sys` per build). The engine database is the store of
+record for MLS state, messages and **outbound fanouts**; the INIM database
+holds identity, contacts, transport credentials and delivery bookkeeping,
+keyed by Marmot ids, and never duplicates engine state.
+
+The host contract (spec §6.7; code `crates/inim-mls/src/host.rs`; tests
+E0-2…E0-4 in [e0-test-matrix.md](../plans/e0-test-matrix.md)):
+
+| | Duty | How (engine API at `v0.23.0`) |
+|---|---|---|
+| H1 | Freeze before the first send | `OutboundFanout::stage` (one endpoint per recipient) + `put_outbound_fanout`; invites: `bind_sealed_welcomes(sealed, Some(&fanout))` in one transaction; target marked attempting (`mark_attempt_started_at`) and persisted before it is sent to. Recipients of a commit = the **committed** roster (`committed_roster`), not the projected one |
+| H2 | Confirm on the first ACK | `mark_target_accepted`; pending commit → `confirm_published_fanout`; regenerated queued message → `set_queued_intent` at freeze, `confirm_queued_outbound_intent` on the first ACK; owed Welcomes from `outstanding_sent_welcomes`, `mark_sent_welcome_delivered` on their ACK |
+| H3 | Receive | `ingest` (group messages), `join_welcome` (Welcomes), ACK only after it returned; project `list_pending_application_events` into the INIM database idempotently by app event id, then `delete_pending_application_events` |
+| H4 | Restart | open, `hydrate_all_stored_groups` (rolls back unfrozen commits: `PendingCommitRecovered`; keeps frozen ones), re-send every non-terminal fanout (frozen bytes), owed Welcomes, re-project pending events |
+| H5 | Scheduler | per group: `advance_convergence`; freeze and send what it releases; publish `drain_auto_publish` / `drain_auto_proposals`; next wakeup = min(`prepare_convergence_cutoff_delay_ms`, poll while `has_queued_outbound_intents` or `has_pending_convergence_inputs`, `scheduled_self_remove_auto_commit_delay_ms`, now if `leave_redrive_owed`); schedule groups from `drain_pending_convergence_groups` |
+
+What E-0 showed (results: [e0-results.md](../plans/e0-results.md)): with
+H1–H5, 15 SIGKILLs during a 60-step exchange (and 150 in exploratory runs)
+lose and duplicate nothing; without H5 queued messages stay in the engine
+forever; without the committed-roster rule a removed member never learns the
+removal.
+
+**SQLCipher memory security** is on in the engine (MDK's production default;
+mlock and wipe of SQLite memory, process-wide, so it covers the INIM
+database too). Engine database creation ≈ 1.6 s, reopen ≈ 60 ms; best effort
+on Android (mlock budget). Kept.
+
 ## Verification
-Crash-injection tests around commit, message persistence, ACK, revocation (9.2). Blocking DB access on dedicated threads; per-group mutation serialization.
+E-0 rows E0-2…E0-4 (contract, crash at every boundary, SIGKILL stress);
+Phase 3 repeats them over real frames. Blocking DB access on dedicated
+threads; per-group mutation serialization.

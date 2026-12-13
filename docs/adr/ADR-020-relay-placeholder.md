@@ -72,10 +72,14 @@ clearnet, and on Path 1 the field accepts only `ws://`/`wss://` URLs anyway.
 What a hub-hosted group needs in its signed state is the hubs' I2P addresses
 (b33) and the policy around them, updated by admin commits — the same shape
 as Marmot v2's Nostr routing component, for another transport. On Path 2 that
-is an app component of its own (working name
-`marmot.transport.i2p.routing.v1`), with an id allocated in Marmot's
-registry (private-use ids `0x8000…` are assigned by upstream; picking one
-ourselves risks a collision). Credentials never go into group state: every
+is an app component of its own (working name `inim.transport.i2p.routing.v1`)
+with an id in the **application-owned range ≥ `0xF000`**
+(`APP_OWNED_APP_COMPONENT_ID_START` in `cgka-traits`): the protocol never
+assigns ids there, so INIM fixes one without upstream allocation and without
+collision risk (the `0x8000…` ids are the protocol's own; INIM never picks
+one of those). Registering the component upstream later is optional.
+Correction of 2026-12-14: an earlier text said the id had to be allocated
+upstream. Credentials never go into group state: every
 member still holds its own client key for a hub (§19). Designed with
 ADR-012 / ADR-016 before Phase 12; this ADR only keeps the field free of
 Nostr URLs until then. On Path 1 there is no field for it at all, which is
@@ -89,3 +93,6 @@ Nostr-routed Marmot groups", and KeyPackages no longer carry relays. INIM
 groups are I2P-routed, so they carry no relay list at all. This ADR then
 becomes one rule: INIM never creates `0x8004`, and refuses groups, Welcomes
 and KeyPackages that require it (fail closed, same reasons 2 and 5).
+E0-5 checks it: no `0x8004` (nor `0x8002` Blossom image, `0x8006` QUIC
+stream, `0x8007` avatar URL) in any group E-0 creates, no URL scheme in any
+KeyPackage, Welcome, commit or message [M: E-0].
