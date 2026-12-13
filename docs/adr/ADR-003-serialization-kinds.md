@@ -32,6 +32,13 @@ Proposed as the profile for every INIM-own structure (cards, frames, §6.3);
 the owner confirms or revises it before Phase 2 code exists. Signatures keep
 the domain-separation rule above.
 
+Phase 2 (lane L3, 2026-12-13) uses this profile unchanged for the profile
+header `profile.cbor` and the associated data of the DB-key wrap
+(`INIM/dbkey-wrap/v1`), through the Rust implementation `crates/inim-cbor`,
+which passes the same vectors (RFC 8949 Appendix A, `inimctl.py --selftest`
+encodings and all 31 refusals of K1–K9). Owner confirmation of the profile is
+still the open item of this ADR.
+
 ## Reserved type table
 | Type | Status |
 |---|---|
