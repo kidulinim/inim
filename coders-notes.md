@@ -122,7 +122,12 @@ record.
   and at least `e1-run.sh case1` on a fresh checkout of the commit being pushed;
   name that SHA in the report.
 - A status change updates the register row, its tallies and the README
-  dashboard in the same commit.
+  dashboard (the **Completion** row and the audit date, as in the register's
+  header) in the same commit.
+- A close-out commit holds only the files it means to change: check
+  `git status` and `git diff --cached --stat` before committing. Local run
+  outputs (`e1-mat/`, `e1-summary.txt`, copies of `e1` logs) never go into the
+  repository; CI evidence lives on the `ci-evidence` branch.
 - Criteria for a new experiment go into its matrix before the first run and are
   not revised after it.
 - Pipes into `grep -q` under `set -o pipefail` are order-dependent (the writer

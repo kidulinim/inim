@@ -21,3 +21,7 @@ every change, also the router's own (graceful shutdown). The values map to
 `notransit`, `share` and `limits.transittunnels` as above; running transit tunnels
 are not cut (E-8 measures whether the mobile rule needs that). Criteria and results:
 [f6-test-matrix.md](../plans/f6-test-matrix.md), [f6-results.md](../plans/f6-results.md).
+
+Verified (F-6 part): CI run of record
+[48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), commit `9cc50cf`, 27/27
+modes, stand mode `tr1` rows 0–10 OK; AC-P1-F06 COMPLETE. The E-8 part is open.

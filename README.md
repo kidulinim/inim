@@ -16,8 +16,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Next | **F-10** (L1); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 8 %** of the project (effort estimate); criteria register: **16 of 150 (10 %)** |
-| Latest status audit | 2026-12-11 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 9 %** of the project (effort estimate); criteria register: **18 of 150 (12 %)** |
+| Latest status audit | 2026-12-12 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
 
