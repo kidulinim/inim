@@ -24,7 +24,7 @@ replaced both:
   `traits`, `marmot-session`, `marmot-app`, Nostr transport crates, UniFFI and
   C bindings, `wn` CLI, `wn-agent`. Releases are git tags (`v0.23.0`,
   `64d29df9`, 2026-12-09); `publish = false`, nothing on crates.io. MIT.
-  Rust toolchain 1.100.1. OpenMLS pinned to a git commit of `main`
+  Toolchain at `v0.23.0`: Rust 1.97.1 (master: 1.100.1). OpenMLS pinned to a git commit of `main`
   (`d8f4c85c`) that carries the 0.9.1/0.9.2 fixes and dependency advisories
   no OpenMLS release has together yet.
 - `marmot-protocol/marmot`: commit `c47436a6` "Replace Marmot docs with v2
@@ -44,7 +44,7 @@ consistent answers, one per engine; the two halves must never be mixed:
 | Relay list (§6.1 trap) | mandatory → ADR-020 placeholder | Nostr routing is an optional app component (`0x8004`, "required only for Nostr-routed groups") → no relay list at all |
 | Atomic MLS + message (§8.4, ADR-007) | not provided by MDK 0.8 storage; INIM must write its own storage | engine storage shares one connection for MLS and app state by design |
 | Commit ordering (§6.7, ADR-004) | INIM writes CR-1…CR-4 itself | engine convergence (formal models, conformance simulator) |
-| Cost | small now, growing later (frozen, unpatched) | evaluation first; big unreleased API; MSRV 1.100; spec change (v0.12) |
+| Cost | small now, growing later (frozen, unpatched) | evaluation first; big unreleased API (a 0.x minor every few days); toolchain 1.97.1 at `v0.23.0`; spec change (v0.12) |
 
 The L3 lane recommends **evaluating Path 2 before Phase 3** (an experiment
 like E-1: build `cgka-engine` + `storage-sqlite` at `v0.23.0` with an
@@ -120,5 +120,41 @@ in use follows. A newer text needs the newer engine (Path 2).
 | P4 | `p4_empty_relay_list_refused` | an empty-relays KeyPackage is refused (parse and create_group); a group created with no relays produces a Welcome the receiver refuses |
 | P5 | `p5_sqlcipher_interop_and_shared_file` | `MdkSqliteStorage::new_with_key` writes an encrypted file with ≥ 1 OpenMLS key package; the core's `Storage::open` opens it with the same key and applies migration 1; MDK and INIM tables coexist; MDK reopens it; a wrong key is refused |
 
-Local run 2026-12-13 (x86_64, rustc 1.97.0): P1–P5 PASS. Path 2 could not be
-built here (toolchain 1.100.1 not reachable from this environment).
+Local run 2026-12-13 (x86_64, rustc 1.97.0 and 1.90.0): P1–P5 PASS; the
+whole workspace builds and its 69 tests pass on Rust 1.90.0 (MSRV).
+
+## 6. Path 2 facts checked locally (2026-12-13)
+
+| Check | Result |
+|---|---|
+| Version history | `v0.8.0` 2026-05-04 = last `mdk-core`; `v0.9.0` 2026-07-04 = first release of the new engine; then `v0.10.0` (09-16) … `v0.23.0` (12-09): 14 minor releases in under three months, each with an upgrade guide (0.x minors may break the API) |
+| Build | `cargo build -p cgka-engine -p storage-sqlite --locked` at `v0.23.0` (`64d29df9`) with Rust 1.97.1: OK (4 min 26 s on 2 cores) |
+| Dependencies of engine + storage | no async runtime, no network client, no keyring: `cgka-traits`, OpenMLS `0.10.0-rc.1` (git `d8f4c85c`), `nostr` (identity only), `rusqlite` 0.41.1 with SQLCipher, `hpke-rs`, `chacha20poly1305`. Nostr transport lives in separate crates (`transport-nostr*`) |
+| Transport seam | `cgka_traits::TransportPeeler` (wrap/peel group messages), `InboxSealer` (Welcome delivery), `TransportMessage { id, payload, timestamp, causal_deps, source, envelope }`; upstream tests already run the engine with mock peelers |
+| Crash safety | `cargo test -p cgka-engine --features test-crash-hooks --test crash_recovery_sqlite`: 21 passed (process kill at fixed crash points over encrypted file-backed SQLite, reopen, hydrate); `--test engine record_write_atomicity`: 48 passed |
+
+Not checked yet (the E-0 evaluation below): running two engines over an INIM
+transport with no Nostr crate linked; enrollment with an INIM ContactCard;
+Welcome size over I2P datagrams; the convergence rules against ADR-004.
+
+## 7. Proposed evaluation E-0 (before Phase 3, lane L3)
+
+Criteria to be fixed in `e0-test-matrix.md` before its first run:
+
+1. `crates/inim-mls-spike` depends on `cgka-engine`, `cgka-traits`,
+   `storage-sqlite` at `v0.23.0` (git tag, commit pinned in Cargo.lock) and on
+   no `transport-nostr*`, `marmot-session` or `marmot-app` crate (checked in
+   `cargo tree`).
+2. An INIM peeler and sealer over an in-process bus (the stand-in for I2P
+   datagrams): Alice creates a 1:1 group, Bob joins by Welcome, messages both
+   ways; then a 3-member group with invite and remove; the removed member
+   cannot read the next epoch.
+3. Two admins commit in the same epoch: all members converge on one branch
+   without INIM code (replaces ADR-004's CR-3 if it holds).
+4. Process kill during ingest and during send, reopen: no lost or doubled
+   message, no epoch applied twice (§8.4), with INIM's transport rows kept by
+   event id (ADR-007 option D).
+5. No relay list and no `0x8004` component in any group, KeyPackage or
+   Welcome the spike creates (ADR-020, Path 2).
+6. Size of a Welcome for 2, 32 and 100 members (input for E-10 / §6.3
+   fragmentation).

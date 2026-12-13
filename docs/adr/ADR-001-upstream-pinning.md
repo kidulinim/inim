@@ -34,7 +34,7 @@ Decision needed — choose one path, never mix its halves:
    tag (`cgka-engine` + `storage-sqlite`), its pinned OpenMLS commit, the
    Marmot v2 spec commit it implements. Needs: an evaluation experiment before
    Phase 3 (transport-agnostic use without Nostr relays, crash injection),
-   spec v0.12 (§4 stack, MSRV 1.100, §6 profile, §9.1 tables, ADR-004 rules
+   spec v0.12 (§4 stack, toolchain 1.97.1 at `v0.23.0`, §6 profile, §9.1 tables, ADR-004 rules
    replaced by engine convergence), git-tag pinning instead of crates.io.
 
 The pin test keeps Path 1 buildable until the owner decides; Phase 2 code is

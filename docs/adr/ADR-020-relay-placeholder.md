@@ -61,6 +61,26 @@ value, record an ADR and use a value no client will try to dial").
   clients that support such relays. Only `.invalid` is guaranteed never to
   resolve.
 
+## Large groups: relays and hubs (spec §6.6, §19)
+
+Tier B/C groups will need relays and group hubs. In INIM those are **I2P
+services** (Secret-LeaseSet Destinations with per-client authorization,
+§19), not Nostr relays. Their addresses must never go into a Nostr relay
+field: a `wss://` list tells every Marmot client to connect over the
+clearnet, and on Path 1 the field accepts only `ws://`/`wss://` URLs anyway.
+
+What a hub-hosted group needs in its signed state is the hubs' I2P addresses
+(b33) and the policy around them, updated by admin commits — the same shape
+as Marmot v2's Nostr routing component, for another transport. On Path 2 that
+is an app component of its own (working name
+`marmot.transport.i2p.routing.v1`), with an id allocated in Marmot's
+registry (private-use ids `0x8000…` are assigned by upstream; picking one
+ourselves risks a collision). Credentials never go into group state: every
+member still holds its own client key for a hub (§19). Designed with
+ADR-012 / ADR-016 before Phase 12; this ADR only keeps the field free of
+Nostr URLs until then. On Path 1 there is no field for it at all, which is
+one more reason for Path 2.
+
 ## Path 2 (current engine, Marmot v2 spec)
 
 The v2 spec moves the relay list into the app component

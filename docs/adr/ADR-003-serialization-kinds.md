@@ -1,6 +1,6 @@
 # ADR-003: Serialization and INIM application kind registry
 
-Status: draft (Phase 0) — freeze before Phase 2; CBOR profile decided for the F-8 control channel (2026-12-07), proposed for all INIM-own structures
+Status: CBOR profile **accepted for all INIM-own structures** (owner, 2026-12-13); frame-type registry still draft
 
 ## Context
 INIM-own wire structures need one canonical encoding; Marmot events must stay byte-for-byte as MDK produces them (Nostr event JSON).
@@ -36,8 +36,24 @@ Phase 2 (lane L3, 2026-12-13) uses this profile unchanged for the profile
 header `profile.cbor` and the associated data of the DB-key wrap
 (`INIM/dbkey-wrap/v1`), through the Rust implementation `crates/inim-cbor`,
 which passes the same vectors (RFC 8949 Appendix A, `inimctl.py --selftest`
-encodings and all 31 refusals of K1–K9). Owner confirmation of the profile is
-still the open item of this ADR.
+encodings and all 31 refusals of K1–K9). The owner confirmed the profile on
+2026-12-13.
+
+## Alternatives considered (recorded 2026-12-13)
+
+| Encoding | Deterministic bytes for signatures | Why not chosen |
+|---|---|---|
+| Canonical JSON (RFC 8785 JCS) | yes, with care (number and Unicode rules) | binary keys need base64; larger; number canonicalisation is a known source of interop bugs |
+| TLS presentation language (`tls_codec`, as MLS itself) | yes, by construction | no field names or optional fields: every format change is a new struct version; no decoder in the fork's C++ yet |
+| Protocol Buffers | no: the spec allows several valid encodings of one message | signatures over re-encoded data break |
+| MessagePack | not by default; a canonical subset would have to be defined | same work as the CBOR profile, smaller ecosystem of strict decoders |
+| postcard / bincode | yes for one schema | Rust-only formats; schema drift breaks silently; no C++ side |
+| Nostr event JSON | fixed by NIP-01 | right for Marmot events (kept byte-for-byte); wrong for INIM frames and the router control channel |
+
+CBOR was chosen because one strict profile already runs on both sides of
+the router boundary (C++ fork, F-8) and in Rust, it carries field names and
+optional fields, and its RFC 8949 §4.2 deterministic mode gives one encoding
+per value.
 
 ## Reserved type table
 | Type | Status |

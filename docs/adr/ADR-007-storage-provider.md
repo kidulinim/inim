@@ -85,5 +85,10 @@ L3 recommendation:
 Earlier today this ADR recommended B. That was wrong: it missed that the
 line is closed and that MDK's own `BEGIN IMMEDIATE` blocks nesting.
 
+**Owner, 2026-12-13:** with the current engine, option D. Supporting facts
+(p0-pins.md §6): the engine's own crash-kill suite over encrypted SQLite
+(21 tests) and record-write atomicity tests (48) pass at `v0.23.0`; INIM's
+own crash tests of option D are E-0 criterion 4.
+
 ## Verification
 Crash-injection tests around commit, message persistence, ACK, revocation (9.2). Blocking DB access on dedicated threads; per-group mutation serialization.
