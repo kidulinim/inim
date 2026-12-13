@@ -1,0 +1,42 @@
+F-4 f4revoke: b33=sbyw75ws4liqtxla6yfpls3anj6ab23yyvluoi6ygkzb7s24f47uiqzj.b32.i2p
+srv_identity=z2otwkiqxqmfoswvg3zkkacgbvqgyj6vkpz2pave45k5v4gakzvq
+probe_static_key_b64=X2hAcuiue7kbn5FfSU525UIRHU7N-JolxTSf6v4OBH8=
+  [A] <- SessionStatus status=1 sessionID=27464
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=19:12:51 result=0
+syn_send_time_local=19:12:51 established=True reply_time_local=19:12:51
+send1_time_local=19:12:51 statuses=[1, 4]
+removal_time_local=19:13:02 hook_line_found=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (4 leases)
+send2_time_local=19:13:05 statuses=[1, 4]
+session_a_destroyed_time_local=19:13:15
+  [B] <- SessionStatus status=1 sessionID=2743
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] -> CreateLeaseSet2 (2 leases)
+  [B] <- HostReply result=0 ident_len=391 (resolve-b)
+resolve_b_time_local=19:13:21 result=0
+  [B] -> CreateLeaseSet2 (3 leases)
+  [B] -> CreateLeaseSet2 (5 leases)
+syn_b_send_time_local=19:13:21 established_b=False
+send3_time_local=19:13:51 statuses=[1, 4]
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- F-4 srv-side criteria (f4-test-matrix.md) ----
+  syn=19:12:51 send1=19:12:51 removal=19:13:02 send3=19:13:51
+  OK(f4revoke): srv allowlist enabled with 1 key
+  rx_in_window[send1..+15s]=1
+  OK(f4revoke): srv received send1 before the removal
+f4_hook_check: keys=1 for=X2hAcuiu allowed=1->0 ecies_sessions=1->0
+f4_hook_check: OK
+  OK(f4revoke): hook: key removed and the live session revoked
+  rx_in_window[removal..+30s]=0 (expect 0)
+  OK(f4revoke): no srv receipt in [removal..+30s]
+  drop_report[removal..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(f4revoke): new session from the removed key dropped: not_allowlisted=1
+  rx_in_window[send3..+15s]=0 (expect 0)
+  OK(f4revoke): no srv receipt of send3 (session B)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

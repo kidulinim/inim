@@ -1,0 +1,79 @@
+F-9 dg1: S=duhi2fhz44fqdlsey4r5augc3oqg4jw4555c2f7jxhsi4o23khiq (check on) S2=woiasjatzzjxwb7lvkycfxttqu4dx2dmsuqvpce4swfsqyuacykq (check off) C=fy235rxr4wr2fxc4vfred7efdfvwc6p4q2mhpxvtfxmdncevndda T=3ina5hurllcohkjnilbpz2wb3ajboxi33kzrdo2hj7yxc3eqih2a
+srv_identity=duhi2fhz44fqdlsey4r5augc3oqg4jw4555c2f7jxhsi4o23khiq
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (2 leases)
+  [S2] -> CreateLeaseSet2 (1 leases)
+  [S2] -> CreateLeaseSet2 (3 leases)
+  [C] -> CreateLeaseSet2 (1 leases)
+  [C] -> CreateLeaseSet2 (3 leases)
+  [T] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (3 leases)
+  [C] -> CreateLeaseSet2 (3 leases)
+dg1_owner_S ident=duhi2fhz44fqdlsey4r5augc3oqg4jw4555c2f7jxhsi4o23khiq status=1 f12=accepted
+dg1_owner_S2 ident=woiasjatzzjxwb7lvkycfxttqu4dx2dmsuqvpce4swfsqyuacykq status=1 f12=accepted
+dg1_owner_C ident=fy235rxr4wr2fxc4vfred7efdfvwc6p4q2mhpxvtfxmdncevndda status=1 f12=accepted
+dg1_owner_T ident=3ina5hurllcohkjnilbpz2wb3ajboxi33kzrdo2hj7yxc3eqih2a status=1 f12=accepted
+dg1_ff S_and_S2_on_all_floodfills=True
+ctl_keyring_set_C_S=ok {}
+ctl_keyring_set_C_S2=ok {}
+ctl_keyring_set_T_S=ok {}
+  [S] -> CreateLeaseSet2 (4 leases)
+  [T] -> CreateLeaseSet2 (3 leases)
+dg1_c0 keyring_ok=True c_resolves_s=0/True c_resolves_s2=0/True t_resolves_s=0/True
+  [S2] -> CreateLeaseSet2 (4 leases)
+  [S2] -> CreateLeaseSet2 (5 leases)
+dg1_w_c_s to_receiver=True reply=True
+  [C] -> CreateLeaseSet2 (4 leases)
+dg1_w_t_s to_receiver=True reply=True
+dg1_p1 send_local=20:06:14 received=True status=4 log_line=1 f9_lines=1
+dg1_p2 send_local=20:06:14 received=True status=4 log_line=1 f9_lines=1
+  [C] -> CreateLeaseSet2 (5 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+  [T] -> CreateLeaseSet2 (4 leases)
+  [T] -> CreateLeaseSet2 (5 leases)
+dg1_p3 send_local=20:06:14 received=True status=4 log_line=0 f9_lines=0
+dg1_p4 send_local=20:06:19 received=True status=4 log_line=1 f9_lines=1
+dg1_n5 send_local=20:06:19 received=False status=4 log_line=1 f9_lines=1
+dg1_n6 send_local=20:06:50 received=False status=4 log_line=1 f9_lines=1
+dg1_p7 send_local=20:07:20 received=True status=4 log_line=1 f9_lines=1
+dg1_c9 send_local=20:07:20 received=True status=4 log_line=0 f9_lines=0
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-9 criteria (f9-test-matrix.md) ----
+  OK(dg1): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  f12 srv: accept 1797192345 yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  f12 srv: accept 1797192350 yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  f12 srv: accept 1797192350 zbqdn7ktkl6i2z5sq7l65ck4znlghfylg6lx6k7uyhldodjrb6ra
+  f12 srv: accept 1797192351 zbqdn7ktkl6i2z5sq7l65ck4znlghfylg6lx6k7uyhldodjrb6ra
+  f12 srv: accept 1797192360 yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  f12 srv: accept 1797192361 yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  f12 srv: accept 1797192365 zbqdn7ktkl6i2z5sq7l65ck4znlghfylg6lx6k7uyhldodjrb6ra
+  f12 srv: accept 1797192366 zbqdn7ktkl6i2z5sq7l65ck4znlghfylg6lx6k7uyhldodjrb6ra
+  f12 srv: accept 1797192375 yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  f12 srv: refused 0
+  f12 srv: noinner 0
+  f12 cli: accept 1797192355 u3kq3m5fkq3qg34fydfko5s7hpm3buuecd254zjpkzdekpc56kgq
+  f12 cli: accept 1797192360 u3kq3m5fkq3qg34fydfko5s7hpm3buuecd254zjpkzdekpc56kgq
+  f12 cli: accept 1797192360 m54kgcalngcxcdc7gvd3z37mcartmo346v6r62o6t3ippjmlaw3a
+  f12 cli: accept 1797192361 u3kq3m5fkq3qg34fydfko5s7hpm3buuecd254zjpkzdekpc56kgq
+  f12 cli: accept 1797192361 m54kgcalngcxcdc7gvd3z37mcartmo346v6r62o6t3ippjmlaw3a
+  f12 cli: accept 1797192370 u3kq3m5fkq3qg34fydfko5s7hpm3buuecd254zjpkzdekpc56kgq
+  f12 cli: accept 1797192375 u3kq3m5fkq3qg34fydfko5s7hpm3buuecd254zjpkzdekpc56kgq
+  f12 cli: accept 1797192375 m54kgcalngcxcdc7gvd3z37mcartmo346v6r62o6t3ippjmlaw3a
+  f12 cli: accept 1797192376 m54kgcalngcxcdc7gvd3z37mcartmo346v6r62o6t3ippjmlaw3a
+  f12 cli: refused 0
+  f12 cli: noinner 0
+  OK(dg1): C0: each router accepted only its own owners' LeaseSets; srv: peers=2 covered=2 unknown=0 refused=0 noinner=0 missing=-; cli: peers=2 covered=2 unknown=0 refused=0 noinner=0 missing=-; S and S2 on every floodfill; key ring set, C and T resolved S, C resolved S2; two-way warm-up C-S, T-S
+srv_store_hash=yjdzub5ds2hclamu2obf337grjkhhhafrdqjgupsjmysoq7r7jhq
+  OK(dg1): 1: C's Datagram3 (fromhash C) reached S's client; srv: datagram3 from C: bound
+  OK(dg1): 2: C's Datagram2 (from C, signed for S) reached S's client; srv: datagram2 from C: bound
+  OK(dg1): 3: T's raw datagram reached S's client (S holds T's LeaseSet)
+  OK(dg1): 4: T's Datagram3 (fromhash T) reached S's client; srv: datagram3 from T: bound
+  OK(dg1): 5: C's Datagram3 with fromhash T: not delivered in 30 s, MessageStatus 4 at C; srv: datagram3 from T: key_mismatch
+  OK(dg1): 6: C's Datagram2 with from T (signed by C): not delivered in 30 s, MessageStatus 4 at C; srv: datagram2 from T: key_mismatch
+  OK(dg1): 7: C's next Datagram3 (fromhash C) reached S's client after the drops
+  srv F-9 lines: on(S)=1 on(S2)=0 bound=4 (C 3, T 1) key_mismatch(T)=2 all=6 report_key_mismatch=1
+  OK(dg1): 8: srv.log: check on for S only; 6 checked datagrams (4 bound: 3 from C, 1 from T; 2 key_mismatch claiming T); drop report line with key_mismatch=1
+  OK(dg1): 9: control: the same claim of T to S2 (no option) reached S2's client, no F-9 line
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
