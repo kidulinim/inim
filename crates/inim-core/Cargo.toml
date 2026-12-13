@@ -1,0 +1,42 @@
+[package]
+name = "inim-core"
+description = "INIM core: profile ownership, identity, SQLCipher storage, key protection, lock/unlock (spec §5, §9; Phase 2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Build OpenSSL (SQLCipher's crypto provider) from source instead of linking
+# the system libcrypto; needed for Android cross-builds (Phase 7, ADR-008).
+vendored-openssl = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+# Test-only helpers (cheap Argon2 parameters, a software platform keystore).
+# Never enabled in shipped binaries; CI checks that inimd/inim build without it.
+test-support = []
+
+[dependencies]
+inim-cbor.workspace = true
+rusqlite.workspace = true
+nostr.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
+subtle.workspace = true
+hex.workspace = true
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+inim-core = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true

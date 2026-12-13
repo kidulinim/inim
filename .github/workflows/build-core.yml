@@ -1,0 +1,128 @@
+name: build-core
+# INIM Rust core CI (lane L3: crates/ only; docs/PROJECT-STATUS.md → Parallel
+# work). Independent of build-i2pd-fork: it never touches i2pd-fork/ and an L3
+# branch reruns only this workflow.
+#
+# Jobs:
+#   msrv  — `cargo build --locked` of every target on Rust 1.90 (spec §4 MSRV)
+#   core  — stable toolchain: fmt, clippy -D warnings, all tests (unit,
+#           lifecycle, daemon process, CLI end to end, ADR-001 pin test),
+#           release build of inimd + inim without test-only code; then the
+#           record goes to the ci-evidence branch under
+#           runs/<sha>/core/<run id>-<attempt>/ with validation C1–C6
+#           (crates/ci/core-evidence.sh), also on red runs.
+#
+# workflow_dispatch only, like build-i2pd-fork: one run per SHA.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  msrv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config
+      - name: Rust 1.90.0
+        run: |
+          set -o pipefail
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup run 1.90.0 rustc --version
+      - name: Build all targets on the MSRV
+        working-directory: crates
+        run: |
+          set -o pipefail
+          cargo +1.90.0 build --workspace --all-targets --locked 2>&1 | tee ../msrv.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msrv-log
+          path: msrv.log
+          if-no-files-found: warn
+
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: msrv
+    if: always()
+    # contents: write only for the final evidence step (ci-evidence branch, never main).
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config
+
+      - name: Record toolchain
+        run: |
+          set -o pipefail
+          rustup component add rustfmt clippy
+          { rustc --version; cargo --version; cargo clippy --version; cc --version | head -1; id -u; } | tee toolchain.txt
+
+      - name: rustfmt
+        id: fmt
+        working-directory: crates
+        run: |
+          set -o pipefail
+          cargo fmt --all --check 2>&1 | tee ../fmt.log
+
+      - name: clippy
+        id: clippy
+        working-directory: crates
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee ../clippy.log
+
+      - name: Tests
+        id: tests
+        working-directory: crates
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee ../test.log
+          # K8 prints its skip line only without capture; C6 checks it.
+          cargo test -p inim-core --lib --locked keystore::tests::kek_file_permissions -- --nocapture 2>&1 | tee -a ../test.log
+
+      - name: Release build without test-only code
+        id: release
+        working-directory: crates
+        run: |
+          set -o pipefail
+          cargo build --release --locked -p inimd -p inim-cli 2>&1 | tee ../release.log
+          for b in inimd inim; do
+            n=$(strings "target/release/$b" | grep -c -E 'software-test|insecure_for_tests' || true)
+            echo "release $b test-support markers: $n" | tee -a ../release.log
+            test "$n" = 0
+          done
+          sha256sum target/release/inimd target/release/inim | tee -a ../release.log
+
+      - name: Record evidence to ci-evidence branch
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OVERALL: ${{ job.status }}
+          S_MSRV: ${{ needs.msrv.result }}
+          S_FMT: ${{ steps.fmt.outcome }}
+          S_CLIPPY: ${{ steps.clippy.outcome }}
+          S_TESTS: ${{ steps.tests.outcome }}
+          S_RELEASE: ${{ steps.release.outcome }}
+          CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          set -o pipefail
+          sh crates/ci/core-evidence.sh

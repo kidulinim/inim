@@ -1,0 +1,652 @@
+//! `inim` — thin client of the owner daemon (spec §10.2; AC-P2-D02).
+//!
+//! The CLI never opens the database (§3): it reads the owner token, talks
+//! JSON-RPC to `inimd` over the profile's socket and prints the result.
+//! Secrets are read from the terminal (hidden) or, for scripts and agents,
+//! from stdin; never from the command line (argv is visible to other users
+//! of the host).
+//!
+//! Exit status: 0 ok · 1 error reported by the daemon · 2 usage ·
+//! 3 daemon not running / unreachable · 4 confirmation not given.
+
+use std::io::{BufRead, IsTerminal, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use clap::{Parser, Subcommand, ValueEnum};
+use inim_ipc::{
+    AuditParams, Client, ClientError, ExportIdentityParams, ImportIdentityParams, InitializeParams,
+    NoParams, UnlockParams,
+};
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Mode {
+    Passphrase,
+    Keyfile,
+    Fd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Platform {
+    Headless,
+    Desktop,
+}
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "inim",
+    version,
+    about = "INIM command-line client (talks to inimd)"
+)]
+struct Cli {
+    /// Profile directory (default: $XDG_DATA_HOME/inim/profiles/default).
+    #[arg(long, env = "INIM_PROFILE", global = true)]
+    profile: Option<PathBuf>,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = Format::Text, global = true)]
+    format: Format,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Debug, Subcommand)]
+enum Cmd {
+    /// Start, stop or query the owner daemon.
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonCmd,
+    },
+    /// Create the profile (database, header, unlock mode).
+    Init {
+        /// Unlock mode (spec §9.3). keyfile/fd are for headless and agent profiles.
+        #[arg(long, value_enum, default_value_t = Mode::Passphrase)]
+        unlock: Mode,
+        /// keyfile/fd: absolute path of the key file to create (mode 0600).
+        #[arg(long)]
+        keyfile: Option<PathBuf>,
+        /// Idle auto-lock in seconds (0 = never). Default: 900 for passphrase, 0 otherwise.
+        #[arg(long)]
+        lock_timeout: Option<u64>,
+        /// Read the passphrase from the first line of stdin instead of the terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+    },
+    /// Unlock the profile.
+    Unlock {
+        /// Read the passphrase from the first line of stdin.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Send the content of this key file (fd mode, or keyfile mode after a lock).
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+    },
+    /// Lock the profile (close the database, drop key material).
+    Lock,
+    /// App, profile, unlock mode, identity, storage, transport, transit, groups.
+    Info,
+    /// Identity: show, generate, import (nsec), export (confirmed).
+    Identity {
+        #[command(subcommand)]
+        action: IdentityCmd,
+    },
+    /// Recent security-relevant actions (no secrets).
+    Audit {
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    /// Methods and error codes of the daemon's API.
+    Describe,
+}
+
+#[derive(Debug, Subcommand)]
+enum DaemonCmd {
+    /// Start inimd for this profile in the background (log: <profile>/inimd.log).
+    Start {
+        #[arg(long, value_enum, default_value_t = Platform::Headless)]
+        platform: Platform,
+    },
+    /// Lock the profile and stop inimd.
+    Stop,
+    /// Is inimd running for this profile, and in which state?
+    Status,
+}
+
+#[derive(Debug, Subcommand)]
+enum IdentityCmd {
+    /// Show the npub.
+    Show,
+    /// Create a new identity (once per profile).
+    Generate,
+    /// Import an existing nsec (once per profile). Read from the terminal, or stdin with --stdin.
+    Import {
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Print the nsec. Needs --confirm, or typing EXPORT at the terminal.
+    Export {
+        #[arg(long)]
+        confirm: bool,
+    },
+}
+
+#[derive(Debug)]
+enum Fail {
+    Usage(String),
+    NotRunning(String),
+    Rpc(inim_ipc::RpcError),
+    NotConfirmed,
+    Other(String),
+}
+
+impl From<ClientError> for Fail {
+    fn from(e: ClientError) -> Self {
+        match e {
+            ClientError::Connect(e) => Fail::NotRunning(e.to_string()),
+            ClientError::Rpc(r) => Fail::Rpc(r),
+            other => Fail::Other(other.to_string()),
+        }
+    }
+}
+
+const CLIENT_NAME: &str = concat!("inim-cli/", env!("CARGO_PKG_VERSION"));
+/// Unlock with the default Argon2id parameters takes about a second; a slow
+/// device may take longer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn profile_dir(cli: &Cli) -> Result<PathBuf, Fail> {
+    cli.profile
+        .clone()
+        .or_else(inim_core::profile::default_profile_dir)
+        .ok_or_else(|| Fail::Usage("no --profile and no $HOME / $XDG_DATA_HOME".into()))
+}
+
+fn connect(dir: &Path) -> Result<Client, Fail> {
+    let paths = inim_core::ProfilePaths::new(dir);
+    let token = inim_ipc::read_token(&paths.token()).map_err(|e| {
+        Fail::NotRunning(format!(
+            "no daemon token for {} ({e}); start it with `inim daemon start`",
+            dir.display()
+        ))
+    })?;
+    let mut c = Client::connect(&paths.socket(), CALL_TIMEOUT).map_err(|e| {
+        Fail::NotRunning(format!(
+            "inimd is not reachable for {} ({e}); start it with `inim daemon start`",
+            dir.display()
+        ))
+    })?;
+    c.hello(&token, CLIENT_NAME)?;
+    Ok(c)
+}
+
+fn read_secret_line_stdin() -> Result<Zeroizing<String>, Fail> {
+    let mut s = Zeroizing::new(String::new());
+    std::io::stdin()
+        .lock()
+        .read_line(&mut s)
+        .map_err(|e| Fail::Other(format!("stdin: {e}")))?;
+    let t = Zeroizing::new(s.trim_end_matches(['\n', '\r']).to_owned());
+    if t.is_empty() {
+        return Err(Fail::Usage("empty input on stdin".into()));
+    }
+    Ok(t)
+}
+
+fn prompt_hidden(prompt: &str) -> Result<Zeroizing<String>, Fail> {
+    rpassword::prompt_password(prompt)
+        .map(Zeroizing::new)
+        .map_err(|e| {
+            Fail::Usage(format!(
+                "cannot read from the terminal ({e}); use --passphrase-stdin / --stdin"
+            ))
+        })
+}
+
+fn new_passphrase(from_stdin: bool) -> Result<Zeroizing<String>, Fail> {
+    if from_stdin {
+        return read_secret_line_stdin();
+    }
+    let a = prompt_hidden("New passphrase: ")?;
+    let b = prompt_hidden("Repeat passphrase: ")?;
+    if a.as_str() != b.as_str() {
+        return Err(Fail::Usage("passphrases differ".into()));
+    }
+    if a.is_empty() {
+        return Err(Fail::Usage("empty passphrase".into()));
+    }
+    Ok(a)
+}
+
+fn find_inimd() -> PathBuf {
+    if let Some(p) = std::env::var_os("INIMD").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let sibling = exe.with_file_name("inimd");
+        if sibling.exists() {
+            return sibling;
+        }
+    }
+    PathBuf::from("inimd")
+}
+
+fn log_tail(path: &Path) -> String {
+    let mut s = String::new();
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let _ = f.read_to_string(&mut s);
+    }
+    s.lines()
+        .rev()
+        .take(5)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn daemon_start(dir: &Path, platform: Platform) -> Result<Value, Fail> {
+    if let Ok(mut c) = connect(dir) {
+        let v = c.call("info", &NoParams {})?;
+        return Ok(
+            serde_json::json!({ "started": false, "already_running": true, "state": v["state"] }),
+        );
+    }
+    inim_core::profile::ensure_private_dir(dir).map_err(|e| Fail::Other(e.to_string()))?;
+    let log_path = inim_core::ProfilePaths::new(dir).log();
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&log_path)
+        .map_err(|e| Fail::Other(format!("{}: {e}", log_path.display())))?;
+    let log2 = log.try_clone().map_err(|e| Fail::Other(e.to_string()))?;
+    let mut child = Command::new(find_inimd())
+        .arg("--profile")
+        .arg(dir)
+        .arg("--platform")
+        .arg(match platform {
+            Platform::Headless => "headless",
+            Platform::Desktop => "desktop",
+        })
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log2)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| {
+            Fail::Other(format!(
+                "cannot start inimd ({e}); set INIMD=/path/to/inimd"
+            ))
+        })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(Fail::Other(format!(
+                "inimd exited ({status}); last log lines:\n{}",
+                log_tail(&log_path)
+            )));
+        }
+        if let Ok(mut c) = connect(dir) {
+            let v = c.call("info", &NoParams {})?;
+            return Ok(serde_json::json!({
+                "started": true,
+                "pid": child.id(),
+                "state": v["state"],
+                "log": log_path,
+            }));
+        }
+        if Instant::now() > deadline {
+            return Err(Fail::Other(format!(
+                "inimd did not become ready in 15 s; last log lines:\n{}",
+                log_tail(&log_path)
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn daemon_stop(dir: &Path) -> Result<Value, Fail> {
+    let mut c = connect(dir)?;
+    c.call("shutdown", &NoParams {})?;
+    let sock = inim_core::ProfilePaths::new(dir).socket();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while sock.exists() {
+        if Instant::now() > deadline {
+            return Err(Fail::Other("inimd did not stop within 15 s".into()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(serde_json::json!({ "stopped": true }))
+}
+
+fn run(cli: &Cli) -> Result<Value, Fail> {
+    let dir = profile_dir(cli)?;
+    match &cli.cmd {
+        Cmd::Daemon { action } => match action {
+            DaemonCmd::Start { platform } => daemon_start(&dir, *platform),
+            DaemonCmd::Stop => daemon_stop(&dir),
+            DaemonCmd::Status => {
+                let mut c = connect(&dir)?;
+                let v = c.call("info", &NoParams {})?;
+                Ok(
+                    serde_json::json!({ "running": true, "state": v["state"], "profile": v["profile"] }),
+                )
+            }
+        },
+        Cmd::Init {
+            unlock,
+            keyfile,
+            lock_timeout,
+            passphrase_stdin,
+        } => {
+            let mut c = connect(&dir)?;
+            let p = match unlock {
+                Mode::Passphrase => {
+                    let pw = new_passphrase(*passphrase_stdin)?;
+                    InitializeParams {
+                        mode: "passphrase".into(),
+                        passphrase: Some(pw.to_string()),
+                        keyfile: None,
+                        lock_timeout_s: *lock_timeout,
+                    }
+                }
+                Mode::Keyfile | Mode::Fd => {
+                    let kf = keyfile.as_ref().ok_or_else(|| {
+                        Fail::Usage("--keyfile PATH is required for this mode".into())
+                    })?;
+                    let kf = std::path::absolute(kf).map_err(|e| Fail::Usage(e.to_string()))?;
+                    InitializeParams {
+                        mode: if *unlock == Mode::Keyfile {
+                            "keyfile"
+                        } else {
+                            "fd"
+                        }
+                        .into(),
+                        passphrase: None,
+                        keyfile: Some(kf.to_string_lossy().into_owned()),
+                        lock_timeout_s: *lock_timeout,
+                    }
+                }
+            };
+            Ok(c.call("initialize", &p)?)
+        }
+        Cmd::Unlock {
+            passphrase_stdin,
+            key_file,
+        } => {
+            let mut c = connect(&dir)?;
+            let p = if let Some(kf) = key_file {
+                let kek = inim_core::keystore::read_kek_file(kf)
+                    .map_err(|e| Fail::Other(e.to_string()))?;
+                UnlockParams {
+                    passphrase: None,
+                    key_material: Some(inim_core::keystore::format_kek(&kek).to_string()),
+                }
+            } else {
+                let info = c.call("info", &NoParams {})?;
+                let mode = info["unlock"]["mode"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                match mode.as_str() {
+                    "passphrase" => {
+                        let pw = if *passphrase_stdin {
+                            read_secret_line_stdin()?
+                        } else {
+                            prompt_hidden("Passphrase: ")?
+                        };
+                        UnlockParams {
+                            passphrase: Some(pw.to_string()),
+                            key_material: None,
+                        }
+                    }
+                    _ => UnlockParams::default(),
+                }
+            };
+            Ok(c.call("unlock", &p)?)
+        }
+        Cmd::Lock => Ok(connect(&dir)?.call("lock", &NoParams {})?),
+        Cmd::Info => Ok(connect(&dir)?.call("info", &NoParams {})?),
+        Cmd::Describe => Ok(connect(&dir)?.call("describe", &NoParams {})?),
+        Cmd::Audit { limit } => Ok(connect(&dir)?.call(
+            "list_audit_log",
+            &AuditParams {
+                limit: Some(*limit),
+            },
+        )?),
+        Cmd::Identity { action } => {
+            let mut c = connect(&dir)?;
+            match action {
+                IdentityCmd::Show => Ok(c.call("get_own_profile", &NoParams {})?),
+                IdentityCmd::Generate => Ok(c.call("generate_identity", &NoParams {})?),
+                IdentityCmd::Import { stdin } => {
+                    let nsec = if *stdin {
+                        read_secret_line_stdin()?
+                    } else {
+                        eprintln!(
+                            "warning: {}",
+                            inim_core::identity::IMPORT_LINKABILITY_WARNING
+                        );
+                        prompt_hidden("nsec: ")?
+                    };
+                    Ok(c.call(
+                        "import_identity",
+                        &ImportIdentityParams {
+                            nsec: nsec.to_string(),
+                        },
+                    )?)
+                }
+                IdentityCmd::Export { confirm } => {
+                    let mut ok = *confirm;
+                    if !ok && std::io::stdin().is_terminal() {
+                        eprint!(
+                            "Your nsec controls this identity everywhere it is used. Type EXPORT to print it: "
+                        );
+                        let _ = std::io::stderr().flush();
+                        let mut s = String::new();
+                        let _ = std::io::stdin().lock().read_line(&mut s);
+                        ok = s.trim() == "EXPORT";
+                    }
+                    match c.call("export_identity", &ExportIdentityParams { confirm: ok }) {
+                        Err(ClientError::Rpc(r))
+                            if r.app_code() == Some("confirmation_required") =>
+                        {
+                            Err(Fail::NotConfirmed)
+                        }
+                        other => Ok(other?),
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- text output -----------------------------------------------------------------
+
+fn s(v: &Value) -> String {
+    match v {
+        Value::String(x) => x.clone(),
+        Value::Null => "-".into(),
+        other => other.to_string(),
+    }
+}
+
+fn render_info(v: &Value) -> String {
+    let mut out = Vec::new();
+    out.push(format!(
+        "INIM core {} (spec {})",
+        s(&v["app"]["core_version"]),
+        s(&v["app"]["spec"])
+    ));
+    out.push(format!(
+        "profile    {} (id {}, {})",
+        s(&v["profile"]["path"]),
+        s(&v["profile"]["id"]),
+        s(&v["profile"]["platform"])
+    ));
+    out.push(format!("state      {}", s(&v["state"])));
+    let u = &v["unlock"];
+    if u.is_object() {
+        let mut line = format!("unlock     {}", s(&u["mode"]));
+        if u["kdf"].is_object() {
+            line += &format!(
+                " (Argon2id m={} KiB t={} p={})",
+                s(&u["kdf"]["m_kib"]),
+                s(&u["kdf"]["t"]),
+                s(&u["kdf"]["p"])
+            );
+        }
+        if u["keyfile"].is_string() {
+            line += &format!(", key file {}", s(&u["keyfile"]));
+        }
+        match u["lock_timeout_s"].as_u64() {
+            Some(0) | None => line += ", no auto-lock",
+            Some(t) => {
+                line += &format!(", auto-lock after {t} s");
+                if let Some(left) = u["idle_lock_in_s"].as_u64() {
+                    line += &format!(" (in {left} s)");
+                }
+            }
+        }
+        out.push(line);
+    }
+    let id = &v["identity"];
+    out.push(match id["status"].as_str() {
+        Some("present") => format!("identity   {} ({})", s(&id["npub"]), s(&id["origin"])),
+        Some(other) => format!("identity   {other}"),
+        None => "identity   -".into(),
+    });
+    let st = &v["storage"];
+    out.push(format!(
+        "storage    SQLCipher {}, schema {}/{}, {} bytes",
+        s(&st["cipher_version"]),
+        s(&st["schema_version"]),
+        s(&st["schema_supported"]),
+        s(&st["db_bytes"])
+    ));
+    out.push(format!(
+        "transport  {} — {}",
+        s(&v["transport"]["status"]),
+        s(&v["transport"]["detail"])
+    ));
+    let t = &v["transit"];
+    out.push(format!(
+        "transit    {}, share {} % ({}, {})",
+        if t["enabled"].as_bool() == Some(true) {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        s(&t["share_percent"]),
+        s(&t["source"]),
+        if t["applied"].as_bool() == Some(true) {
+            "applied"
+        } else {
+            "not applied"
+        }
+    ));
+    out.push(format!(
+        "groups     {} — {}",
+        s(&v["groups"]["count"]),
+        s(&v["groups"]["detail"])
+    ));
+    out.join("\n")
+}
+
+fn render_text(cmd: &Cmd, v: &Value) -> String {
+    match cmd {
+        Cmd::Info => render_info(v),
+        Cmd::Identity {
+            action: IdentityCmd::Export { .. },
+        } => s(&v["nsec"]),
+        Cmd::Identity { action } => {
+            let id = if v["identity"]["npub"].is_string() {
+                &v["identity"]
+            } else {
+                v
+            };
+            let mut out = match (action, id["npub"].as_str()) {
+                (_, Some(npub)) => format!("{npub} ({})", s(&id["origin"])),
+                (IdentityCmd::Show, None) => {
+                    "no identity yet (inim identity generate | import)".into()
+                }
+                _ => serde_json::to_string_pretty(v).unwrap_or_default(),
+            };
+            if let Some(w) = v["warning"].as_str() {
+                out += &format!("\nwarning: {w}");
+            }
+            out
+        }
+        Cmd::Audit { .. } => v
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|e| {
+                        format!(
+                            "{}  {:<20} {:<8} {}",
+                            s(&e["at"]),
+                            s(&e["action"]),
+                            s(&e["outcome"]),
+                            e["detail"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default(),
+        _ => serde_json::to_string_pretty(v).unwrap_or_default(),
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(&cli) {
+        Ok(v) => {
+            let text = match cli.format {
+                Format::Json => serde_json::to_string_pretty(&v).unwrap_or_default(),
+                Format::Text => render_text(&cli.cmd, &v),
+            };
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(f) => {
+            let (code, json, msg) = match f {
+                Fail::Usage(m) => (2u8, serde_json::json!({ "code": "usage", "message": m }), m),
+                Fail::NotRunning(m) => (
+                    3,
+                    serde_json::json!({ "code": "daemon_not_running", "message": m }),
+                    m,
+                ),
+                Fail::NotConfirmed => {
+                    let m = "export not confirmed (use --confirm or type EXPORT)".to_string();
+                    (
+                        4,
+                        serde_json::json!({ "code": "confirmation_required", "message": m }),
+                        m,
+                    )
+                }
+                Fail::Rpc(r) => {
+                    let m = r.to_string();
+                    (1, serde_json::to_value(&r).unwrap_or(Value::Null), m)
+                }
+                Fail::Other(m) => (1, serde_json::json!({ "code": "client", "message": m }), m),
+            };
+            if cli.format == Format::Json {
+                println!("{}", serde_json::json!({ "error": json }));
+            }
+            eprintln!("inim: {msg}");
+            ExitCode::from(code)
+        }
+    }
+}

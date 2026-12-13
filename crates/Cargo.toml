@@ -1,0 +1,78 @@
+# INIM Rust core workspace (lane L3, spec §4, §13 Phase 2).
+#
+# Rules (docs/PROJECT-STATUS.md → Parallel work):
+#   - this workspace touches nothing under i2pd-fork/;
+#   - every version that ships is recorded in DEPENDENCIES.md;
+#   - Cargo.lock is committed; `cargo update` only together with the pin test
+#     (crates/inim-mdk-pin/tests/pins.rs) and a DEPENDENCIES.md change.
+[workspace]
+resolver = "3"
+members = [
+    "inim-cbor",
+    "inim-core",
+    "inim-ipc",
+    "inimd",
+    "inim-cli",
+    "inim-mdk-pin",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "AGPL-3.0-only"
+repository = "https://github.com/kidulinim/inim"
+publish = false
+
+[workspace.dependencies]
+inim-cbor = { path = "inim-cbor" }
+inim-core = { path = "inim-core" }
+inim-ipc = { path = "inim-ipc" }
+
+# Storage. rusqlite 0.37 / libsqlite3-sys 0.35 is the line mdk-sqlite-storage
+# 0.8.0 uses; `links = "sqlite3"` allows only one libsqlite3-sys in the graph,
+# so this version moves only together with MDK (ADR-007).
+rusqlite = { version = "0.37", default-features = false, features = ["bundled-sqlcipher"] }
+
+# Identity: the same nostr line as mdk-core 0.8.0 (NIP-19 nsec/npub, secp256k1).
+nostr = { version = "0.44", default-features = false, features = ["std"] }
+
+# Key protection (spec §9.3).
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+getrandom = "0.3"
+zeroize = { version = "1.8", features = ["zeroize_derive"] }
+subtle = "2.6"
+hex = "0.4"
+sha2 = "0.10"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+rpassword = "7"
+rustix = { version = "1", features = ["process", "fs"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stdout = "allow"
+unwrap_used = "warn"
+
+[profile.release]
+debug = false
+strip = "symbols"
+
+# Argon2id with the production parameters (64 MiB, t=3) takes ~10 s unoptimized;
+# the daemon and CLI tests use the real parameters, so optimize these in dev.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

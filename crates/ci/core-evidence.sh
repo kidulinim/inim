@@ -1,0 +1,191 @@
+#!/bin/sh
+# core-evidence.sh — validate and record a build-core run (lane L3) on the
+# ci-evidence branch under runs/<sha>/core/<run id>-<attempt>/. Runs from the
+# repository root, also on red runs. Never touches main or i2pd-fork/.
+#
+# "success" is declared only when the logs prove it (the job status alone is
+# not trusted, same rule as i2pd-fork/scripts/ci-evidence.sh):
+#   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md and
+#       docs/plans/p0-pins.md is listed as "... ok" (CRITERIA below is
+#       generated from those two tables; keep them in step)
+#   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
+#       "passed" count is at least MIN_TESTS (a vanished suite cannot pass)
+#   C3  clippy.log and fmt.log: no "error" / "warning:" lines
+#   C4  msrv job result is success (Rust 1.90 build --locked)
+#   C5  release.log: both binaries carry 0 test-support markers
+#   C6  test.log: the K8 skip line is present exactly when the runner is not
+#       root (toolchain.txt last line = uid), so the skip is never silent
+#
+# Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_RELEASE
+#      [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
+set -eu
+
+SHA="${SHA:-$(git rev-parse HEAD)}"
+OVERALL="${OVERALL:-unconfirmed}"
+RUN_URL="${RUN_URL:-}"
+PUSH="${PUSH:-1}"
+MIN_TESTS=69
+DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+CRITERIA="
+c1_c3_passphrase_profile_survives_restart
+c4_wrong_passphrase_throttled_and_audited
+c5_wrong_method_refused
+c6_keyfile_mode
+c7_fd_mode
+c8_platform_mode
+c9_export_confirmation_and_import_rules
+c10_idle_lock
+c11_init_rules_and_orphan_quarantine
+c12_header_db_mismatch
+c13_profile_dir_permissions
+c14_info_sections
+d1_access_control
+d2_single_owner
+d3_lifecycle_and_restart
+d4_keyfile_unattended
+d5_fd_mode
+d6_sigterm
+d7_line_limit
+e1_user_path
+e2_import
+e3_agent_keyfile_profile
+keystore::tests::passphrase_wrap_round_trip_and_wrong_secret
+keystore::tests::header_edits_fail_closed
+keystore::tests::protector_cbor_round_trip_and_shape
+keystore::tests::kdf_ceiling_enforced
+keystore::tests::kek_text_format
+keystore::tests::kek_file_permissions
+keystore::tests::platform_protector
+storage::tests::create_reopen_wrong_key
+storage::tests::plaintext_database_refused
+storage::tests::corrupted_page_detected
+storage::tests::upgrade_on_open
+storage::migrations::tests::shipped_list_is_contiguous
+storage::migrations::tests::fresh_database_reaches_latest
+storage::migrations::tests::upgrade_existing_profile_keeps_data
+storage::migrations::tests::failing_migration_rolls_back
+storage::migrations::tests::newer_database_refused
+storage::migrations::tests::edited_migration_refused
+storage::migrations::tests::user_version_mismatch_refused
+storage::migrations::tests::gapped_list_refused
+identity::tests::nip19_vector_round_trip
+identity::tests::npub_never_changes
+identity::tests::strict_parser
+identity::tests::export_without_identity
+identity::tests::tampered_public_key_detected
+tests::vectors_round_trip
+tests::refusals
+p1_lockfile_matches_pins
+p2_marmot_constants
+p3_one_to_one_with_placeholder_relay
+p4_empty_relay_list_refused
+p5_sqlcipher_interop_and_shared_file
+"
+
+overall="$OVERALL"
+notes=""
+fail() { overall="invalid"; notes="$notes $1"; echo "VALIDATION FAIL: $1" >&2; }
+
+# C1
+if [ -f test.log ]; then
+  for t in $CRITERIA; do
+    grep -q -E "^test (.*::)?$t \.\.\. ok$" test.log || fail "C1:$t"
+  done
+  # C2
+  grep -q -E 'FAILED|test result: FAILED' test.log && fail "C2:failed"
+  passed=$(grep -E '^test result: ok\.' test.log | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{s+=$1} END {print s+0}')
+  [ "$passed" -ge "$MIN_TESTS" ] || fail "C2:passed=$passed<$MIN_TESTS"
+else
+  fail "C1:no-test.log"
+  passed=0
+fi
+# C3
+for f in clippy.log fmt.log; do
+  [ -f "$f" ] || { fail "C3:no-$f"; continue; }
+  grep -q -E '^(error|warning)(\[|:)' "$f" && fail "C3:$f"
+done
+# C4
+[ "${S_MSRV:-not_run}" = success ] || fail "C4:msrv=${S_MSRV:-not_run}"
+# C5
+if [ -f release.log ]; then
+  [ "$(grep -c 'test-support markers: 0$' release.log)" = 2 ] || fail "C5:markers"
+else
+  fail "C5:no-release.log"
+fi
+# C6
+uid=$(tail -n 1 toolchain.txt 2>/dev/null || echo unknown)
+if [ "$uid" = 0 ]; then
+  grep -q 'K8 SKIPPED' test.log 2>/dev/null && fail "C6:skipped-as-root"
+else
+  grep -q 'K8 SKIPPED' test.log 2>/dev/null || fail "C6:skip-not-reported"
+fi
+
+if [ "$OVERALL" = success ] && [ "$overall" = success ]; then
+  :
+elif [ "$overall" != invalid ]; then
+  overall="$OVERALL"
+fi
+
+{
+  echo "commit: $SHA"
+  echo "date_utc: $DATE_UTC"
+  echo "workflow: build-core"
+  echo "run: $RUN_URL"
+  echo "overall: $overall"
+  echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} release=${S_RELEASE:-not_run}"
+  echo "tests_passed: $passed"
+  echo "validation:${notes:- C1-C6 ok}"
+} > result.txt
+cat result.txt
+
+RUN_ID="${GITHUB_RUN_ID:-${RUN_URL##*/}}"
+RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
+DEST="runs/$SHA/core/${RUN_ID:-local}-$RUN_ATTEMPT"
+row="| $SHA | $DATE_UTC | $overall | core:${S_TESTS:-not_run} | job=core$notes | $RUN_URL |"
+
+publish_once() {
+  rm -rf .evidence-workdir
+  git init -q .evidence-workdir
+  cd .evidence-workdir
+  git config user.name "inim-ci"
+  git config user.email "ci@inim.local"
+  git remote add origin "${CLONE_URL:-$(git -C .. remote get-url origin)}"
+  if git fetch -q origin ci-evidence; then
+    git checkout -q -b ci-evidence FETCH_HEAD
+  else
+    git checkout -q --orphan ci-evidence
+  fi
+  mkdir -p "$DEST"
+  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log; do
+    [ -f "../$f" ] && cp "../$f" "$DEST/"
+  done
+  if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
+    {
+      echo '# CI evidence index'
+      echo ''
+      echo 'Generated by CI (build-i2pd-fork and build-core). To verify any'
+      echo 'build/test claim for a commit: read `runs/<sha>/` in this branch.'
+      echo ''
+      echo '| commit | date_utc | overall | unit_tests | validation | run |'
+      echo '|---|---|---|---|---|---|'
+    } > STATUS.md
+  fi
+  { sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
+  mv STATUS.md.tmp STATUS.md
+  git add -A
+  git commit -q -m "evidence: $SHA core $overall ($DATE_UTC)"
+  if [ "$PUSH" = 1 ]; then
+    git push -q origin HEAD:ci-evidence
+  fi
+}
+
+pushed=0
+for try in 1 2 3 4; do
+  if ( publish_once ); then pushed=1; break; fi
+  echo "evidence push attempt $try failed -- retrying" >&2
+  sleep $((try * 3))
+done
+rm -rf .evidence-workdir
+[ "$pushed" = 1 ] || { echo "evidence NOT recorded" >&2; exit 1; }
+[ "$overall" = success ] || exit 1
