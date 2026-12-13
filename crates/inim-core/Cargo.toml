@@ -10,9 +10,6 @@ publish.workspace = true
 
 [features]
 default = []
-# Build OpenSSL (SQLCipher's crypto provider) from source instead of linking
-# the system libcrypto; needed for Android cross-builds (Phase 7, ADR-008).
-vendored-openssl = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
 # Test-only helpers (cheap Argon2 parameters, a software platform keystore).
 # Never enabled in shipped binaries; CI checks that inimd/inim build without it.
 test-support = []
@@ -28,6 +25,7 @@ zeroize.workspace = true
 subtle.workspace = true
 hex.workspace = true
 sha2.workspace = true
+hkdf.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

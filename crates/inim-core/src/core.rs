@@ -337,8 +337,10 @@ impl Core {
         // Database first, header last: a crash in between leaves a database
         // nobody can open (its key was never stored); the next initialize
         // quarantines it.
-        let (storage, report) = Storage::open(&self.paths.db(), &dek, true, now_unix())?;
+        let db_key = keystore::derive_db_key(&dek, keystore::DB_LABEL_CORE);
         drop(dek);
+        let (storage, report) = Storage::open(&self.paths.db(), &db_key, true, now_unix())?;
+        drop(db_key);
         if let Err(e) = header.store(&self.paths.header()) {
             let _ = storage.close();
             let _ = std::fs::remove_file(self.paths.db());
@@ -448,7 +450,9 @@ impl Core {
             }
             Err(e) => return Err(e),
         };
-        let (storage, report) = match Storage::open(&self.paths.db(), &dek, false, now_unix()) {
+        let db_key = keystore::derive_db_key(&dek, keystore::DB_LABEL_CORE);
+        drop(dek);
+        let (storage, report) = match Storage::open(&self.paths.db(), &db_key, false, now_unix()) {
             Ok(x) => x,
             // The header opened, so the key is right for this profile: a
             // database that refuses it is not this profile's database.
@@ -459,7 +463,7 @@ impl Core {
             }
             Err(e) => return Err(e),
         };
-        drop(dek);
+        drop(db_key);
         identity::verify(storage.conn())?;
         let failed_before = self.throttle.take();
         audit::record(

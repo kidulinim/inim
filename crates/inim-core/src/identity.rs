@@ -9,8 +9,8 @@
 //!   (§5.1), which is audited. It is never logged.
 //! - MLS signing keys are separate (§5.2) and belong to Phase 3 (MDK).
 
+use nostr::key::{Keys, PublicKey, SecretKey};
 use nostr::nips::nip19::{FromBech32, ToBech32};
-use nostr::{Keys, PublicKey, SecretKey};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -115,8 +115,14 @@ fn store(conn: &Connection, sk: &Key32, origin: Origin, now: u64) -> Result<Iden
 }
 
 pub fn generate(conn: &Connection, now: u64) -> Result<IdentityInfo> {
-    let keys = Keys::generate();
-    let sk = Key32::from_bytes(keys.secret_key().to_secret_bytes());
+    // OS randomness (the same source as every other key in the core); a
+    // value outside the secp256k1 scalar range (p ~ 2^-128) is drawn again.
+    let sk = loop {
+        let candidate = Key32::random()?;
+        if SecretKey::from_slice(candidate.expose()).is_ok() {
+            break candidate;
+        }
+    };
     store(conn, &sk, Origin::Generated, now)
 }
 
@@ -226,7 +232,7 @@ mod tests {
     fn tampered_public_key_detected() {
         let c = db();
         generate(&c, 1).expect("gen");
-        let other = Keys::generate().public_key();
+        let other = Keys::new(SecretKey::from_slice(&[7u8; 32]).expect("sk")).public_key();
         c.execute(
             "UPDATE identity SET public_key = ?1",
             [&other.to_bytes()[..]],

@@ -4,13 +4,15 @@ name: build-core
 # branch reruns only this workflow.
 #
 # Jobs:
-#   msrv  — `cargo build --locked` of every target on Rust 1.90 (spec §4 MSRV)
-#   core  — stable toolchain: fmt, clippy -D warnings, all tests (unit,
-#           lifecycle, daemon process, CLI end to end, ADR-001 pin test),
-#           release build of inimd + inim without test-only code; then the
-#           record goes to the ci-evidence branch under
-#           runs/<sha>/core/<run id>-<attempt>/ with validation C1–C6
-#           (crates/ci/core-evidence.sh), also on red runs.
+#   msrv  — `cargo build --locked` of every target of the crates without the
+#           MDK engine on Rust 1.90 (spec §4 MSRV)
+#   core  — the MDK tag's toolchain (crates/rust-toolchain.toml, 1.97.1):
+#           fmt, clippy -D warnings, all tests (unit, lifecycle, daemon
+#           process, CLI end to end, E-0 rows of e0-test-matrix.md with their
+#           measurements in e0-report.txt), release build of inimd + inim
+#           without test-only code; then the record goes to the ci-evidence
+#           branch under runs/<sha>/core/<run id>-<attempt>/ with validation
+#           C1–C7 (crates/ci/core-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
@@ -39,11 +41,11 @@ jobs:
           set -o pipefail
           rustup toolchain install 1.90.0 --profile minimal
           rustup run 1.90.0 rustc --version
-      - name: Build all targets on the MSRV
+      - name: Build all targets of the engine-free crates on the MSRV
         working-directory: crates
         run: |
           set -o pipefail
-          cargo +1.90.0 build --workspace --all-targets --locked 2>&1 | tee ../msrv.log
+          cargo +1.90.0 build -p inim-cbor -p inim-core -p inim-ipc -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,7 +55,7 @@ jobs:
 
   core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     needs: msrv
     if: always()
     # contents: write only for the final evidence step (ci-evidence branch, never main).
@@ -70,10 +72,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config
 
       - name: Record toolchain
+        working-directory: crates
         run: |
           set -o pipefail
-          rustup component add rustfmt clippy
-          { rustc --version; cargo --version; cargo clippy --version; cc --version | head -1; id -u; } | tee toolchain.txt
+          rustup show active-toolchain
+          { rustc --version; cargo --version; cargo clippy --version; cc --version | head -1; id -u; } | tee ../toolchain.txt
 
       - name: rustfmt
         id: fmt
@@ -92,6 +95,8 @@ jobs:
       - name: Tests
         id: tests
         working-directory: crates
+        env:
+          INIM_E0_REPORT: ${{ github.workspace }}/e0-report.txt
         run: |
           set -o pipefail
           cargo test --workspace --locked --no-fail-fast 2>&1 | tee ../test.log

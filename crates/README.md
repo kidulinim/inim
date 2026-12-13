@@ -1,10 +1,13 @@
 # INIM Rust core (`crates/`, lane L3)
 
-Phase 2 of spec v0.11 §13: the owner daemon, the CLI, identity, SQLCipher
-storage, key protection, migrations, lock/unlock. Design:
+Phase 2 of spec v0.12 §13 (the owner daemon, the CLI, identity, SQLCipher
+storage, key protection, migrations, lock/unlock) and the Marmot layer on the
+MDK engine, evaluated by E-0. Design:
 [docs/plans/p2-core-skeleton.md](../docs/plans/p2-core-skeleton.md) · criteria:
-[docs/plans/p2-test-matrix.md](../docs/plans/p2-test-matrix.md) · pins:
-[docs/plans/p0-pins.md](../docs/plans/p0-pins.md).
+[p2-test-matrix.md](../docs/plans/p2-test-matrix.md),
+[e0-test-matrix.md](../docs/plans/e0-test-matrix.md) · results:
+[e0-results.md](../docs/plans/e0-results.md) · pins:
+[DEPENDENCIES.md](../DEPENDENCIES.md), ADR-001.
 
 | Crate | What |
 |---|---|
@@ -13,17 +16,21 @@ storage, key protection, migrations, lock/unlock. Design:
 | `inim-ipc` | JSON-RPC 2.0 over JSON-Lines on the Unix socket; owner token; client |
 | `inimd` | owner daemon (one per profile) |
 | `inim-cli` | `inim` command-line client |
-| `inim-mdk-pin` | ADR-001 pin check: MDK 0.8.0 + OpenMLS 0.8.3, Marmot facts the spec relies on |
+| `inim-mls` | Marmot layer: MDK `v0.23.0` engine (`cgka-engine`, `storage-sqlite`) over INIM's transport binding (ADR-021 stand-in), Nostr-key account proofs, the host contract H1–H5 (`host.rs`, ADR-007); tests E0-1…E0-6 |
 
 ## Build and test
 
-Needs Rust ≥ 1.90, a C compiler and OpenSSL headers (`libssl-dev`; SQLCipher's
-crypto). For Android cross-builds: `--features inim-core/vendored-openssl`.
+Toolchain: `rust-toolchain.toml` selects Rust 1.97.1 (the MDK tag's; rustup
+installs it). The crates without the engine also build on 1.90. Needs a C
+compiler, `perl` and `make` (SQLCipher and a vendored OpenSSL are built from
+source, also for Android). Dependencies are optimized in dev builds (the
+engine and Argon2id are slow unoptimized); the first build takes a while.
 
 ```bash
 cd crates
 cargo build --workspace --locked
-cargo test --workspace --locked          # 69 tests incl. daemon + CLI end to end
+cargo test --workspace --locked          # 78 tests: Phase 2 (daemon, CLI end to end) + E-0
+cargo test -p inim-mls -- --nocapture    # E-0 with its measurements
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all --check
 ```
@@ -60,7 +67,8 @@ inim --profile /srv/inim/agent init --unlock keyfile --keyfile /srv/inim/agent.k
 - Nothing here touches `i2pd-fork/`; the fork is reached later only through
   I2CP and the control channel (Phase 4).
 - `Cargo.lock` is committed. Changing a pinned version changes
-  `inim-mdk-pin/tests/pins.rs` (P1) and `DEPENDENCIES.md` in the same commit.
+  `inim-mls/tests/e0_1.rs` (E0-1a) and `DEPENDENCIES.md` in the same commit;
+  moving the MDK tag follows ADR-001 "Moving the pin" (E-0 rerun).
 - Never log secrets: passphrases, keys, nsec, tokens live in `Key32` /
   `SecretString` / zeroize-on-drop parameter structs; the daemon logs method
   names and outcome codes only.

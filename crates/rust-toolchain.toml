@@ -1,0 +1,7 @@
+# The pinned MDK tag's toolchain (MDK v0.23.0: rust-toolchain.toml = 1.97.1).
+# Moves only together with the MDK tag (spec §4, ADR-001). Crates without the
+# engine keep MSRV 1.90 (build-core job msrv).
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

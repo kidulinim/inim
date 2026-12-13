@@ -1,0 +1,639 @@
+//! INIM's side of the engine contract, E-0 version (e0-test-matrix.md H1–H4).
+//!
+//! H1 freeze before the first send · H2 confirm on the first recipient's
+//! ACK · H3 ACK after `ingest`, project durable events idempotently ·
+//! H4 restart: hydrate, resume frozen fanouts, deliver owed Welcomes ·
+//! H5 scheduler: tick while the engine says work remains; publish what it
+//! produces by itself.
+//!
+//! The wire is abstract ([`Wire`]); Phase 3 puts INIM frames over I2P behind
+//! it. A recipient endpoint here is the member id; in Phase 3 it is the
+//! member's I2P destination (ADR-021).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use cgka_engine::{ConvergenceClock, Engine};
+use cgka_traits::engine::{
+    CgkaEngine, CreateGroupRequest, GroupEvent, OutboundWelcome, SendIntent, SendResult,
+};
+use cgka_traits::engine_state::PendingStateRef;
+use cgka_traits::error::EngineError;
+use cgka_traits::ingest::IngestOutcome;
+use cgka_traits::storage::{CommittedRosterStorage, MessageStorage, OutboundFanoutStorage};
+use cgka_traits::transport::{TransportEnvelope, TransportMessage};
+use cgka_traits::types::{GroupId, MemberId, MessageId};
+use cgka_traits::{
+    FanoutMlsState, FanoutTargetStatus, OutboundApplicationMessage, OutboundFanout,
+    TransportEndpoint, TransportPublishRequest, TransportPublishTarget,
+};
+use inim_core::Key32;
+use storage_sqlite::SqliteAccountStorage;
+
+/// Errors of the host layer. Messages carry no key material or content.
+#[derive(Debug)]
+pub enum HostError {
+    Engine(EngineError),
+    Storage(String),
+    Contract(String),
+}
+
+impl std::fmt::Display for HostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostError::Engine(e) => write!(f, "engine: {e}"),
+            HostError::Storage(e) => write!(f, "storage: {e}"),
+            HostError::Contract(e) => write!(f, "contract: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for HostError {}
+
+impl From<EngineError> for HostError {
+    fn from(e: EngineError) -> Self {
+        HostError::Engine(e)
+    }
+}
+
+impl From<cgka_traits::storage::StorageError> for HostError {
+    fn from(e: cgka_traits::storage::StorageError) -> Self {
+        HostError::Storage(e.to_string())
+    }
+}
+
+impl From<cgka_traits::TransportAdapterError> for HostError {
+    fn from(e: cgka_traits::TransportAdapterError) -> Self {
+        HostError::Contract(e.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, HostError>;
+
+/// Transmission of one frame to one recipient. Returns without waiting for
+/// the recipient: its ACK comes back through [`Host::on_ack`] /
+/// [`Host::on_welcome_ack`].
+pub trait Wire {
+    fn send(&mut self, from: &MemberId, to: &MemberId, msg: &TransportMessage);
+}
+
+const ENDPOINT_PREFIX: &str = "inim-member:";
+
+pub fn endpoint_for(member: &MemberId) -> TransportEndpoint {
+    TransportEndpoint(format!(
+        "{ENDPOINT_PREFIX}{}",
+        hex::encode(member.as_slice())
+    ))
+}
+
+pub fn member_of(endpoint: &TransportEndpoint) -> Result<MemberId> {
+    let hex_id = endpoint
+        .0
+        .strip_prefix(ENDPOINT_PREFIX)
+        .ok_or_else(|| HostError::Contract("foreign endpoint".into()))?;
+    hex::decode(hex_id)
+        .map(MemberId::new)
+        .map_err(|_| HostError::Contract("bad endpoint".into()))
+}
+
+/// What [`Host::receive`] did with a frame.
+#[derive(Debug)]
+pub enum Received {
+    /// Joined a group from a Welcome.
+    Joined(GroupId),
+    /// A Welcome for a group this device already joined from it.
+    DuplicateWelcome,
+    /// A group message, with the engine's outcome.
+    Ingested(IngestOutcome),
+}
+
+impl Received {
+    /// H3: whether the frame may be ACKed to its sender. Everything the
+    /// engine durably took (or durably knows it does not want) is ACKed;
+    /// a transient engine error is not, so the sender retries.
+    pub fn ackable(&self) -> bool {
+        match self {
+            Received::Joined(_) | Received::DuplicateWelcome => true,
+            Received::Ingested(o) => !matches!(o, IngestOutcome::TransportDeferred { .. }),
+        }
+    }
+}
+
+pub struct Host {
+    pub engine: Engine<SqliteAccountStorage>,
+    pub storage: SqliteAccountStorage,
+    pub id: MemberId,
+    pending_groups: Vec<GroupId>,
+}
+
+/// Re-check interval while queued intents or backlog remain.
+pub const QUEUE_POLL_MS: u64 = 200;
+
+/// The group a group message is addressed to. INIM never installs a Nostr
+/// routing component, so the transport group id is the MLS group id.
+fn group_of(msg: &TransportMessage) -> Result<GroupId> {
+    match &msg.envelope {
+        TransportEnvelope::GroupMessage { transport_group_id } => {
+            Ok(GroupId::new(transport_group_id.clone()))
+        }
+        TransportEnvelope::Welcome { .. } => {
+            Err(HostError::Contract("Welcome is not a group message".into()))
+        }
+    }
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("id", &hex::encode(self.id.as_slice()))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    /// H4, first half: open the encrypted engine database and hydrate every
+    /// stored group. Events produced by hydration (e.g.
+    /// `PendingCommitRecovered`) are left for the caller to drain.
+    pub fn open(
+        path: &Path,
+        root: &Key32,
+        nostr_secret: &Key32,
+        clock: Option<Arc<dyn ConvergenceClock>>,
+    ) -> Result<Host> {
+        let storage = crate::open_engine_storage(path, root).map_err(HostError::Storage)?;
+        let mut engine = crate::build_engine(storage.clone(), nostr_secret, clock)?;
+        engine.hydrate_all_stored_groups()?;
+        let id = engine.self_id();
+        Ok(Host {
+            engine,
+            storage,
+            id,
+            pending_groups: Vec::new(),
+        })
+    }
+
+    /// Founds a group (production profile: `FoundingGroupCreated`, no commit
+    /// to publish). The Welcomes are sealed and bound, then sent as owed.
+    pub fn create_group(
+        &mut self,
+        request: CreateGroupRequest,
+        wire: &mut dyn Wire,
+    ) -> Result<GroupId> {
+        let (gid, result) = self.engine.create_group(request)?;
+        let SendResult::FoundingGroupCreated { welcomes } = result else {
+            return Err(HostError::Contract(format!("create_group gave {result:?}")));
+        };
+        let sealed: Vec<_> = welcomes.iter().map(crate::seal_welcome).collect();
+        self.engine.bind_sealed_welcomes(&sealed, None)?;
+        self.deliver_owed_welcomes(wire)?;
+        Ok(gid)
+    }
+
+    /// Recipients of a group message: the **committed** roster (the epoch
+    /// the message is built on) without this device. Not the engine's
+    /// projected roster: right after `send(RemoveMembers)` the projection
+    /// already lacks the removed member, who must still receive the commit
+    /// that removes them; a projected invitee gets a Welcome, not the commit.
+    pub fn recipients(&self, gid: &GroupId) -> Result<Vec<MemberId>> {
+        let ids: Vec<MemberId> = match self.storage.committed_roster(gid)? {
+            Some(roster) => roster.members.ids().to_vec(),
+            None => self
+                .engine
+                .members(gid)?
+                .into_iter()
+                .map(|m| m.id)
+                .collect(),
+        };
+        Ok(ids.into_iter().filter(|m| m != &self.id).collect())
+    }
+
+    fn group_request(
+        &self,
+        gid: &GroupId,
+        msg: TransportMessage,
+    ) -> Result<TransportPublishRequest> {
+        let transport_group_id = match &msg.envelope {
+            TransportEnvelope::GroupMessage { transport_group_id } => transport_group_id.clone(),
+            TransportEnvelope::Welcome { .. } => {
+                return Err(HostError::Contract("Welcome is not a group message".into()));
+            }
+        };
+        let endpoints = self.recipients(gid)?.iter().map(endpoint_for).collect();
+        Ok(TransportPublishRequest {
+            account_id: self.id.clone(),
+            message: msg,
+            target: TransportPublishTarget::Group {
+                group_id: gid.clone(),
+                transport_group_id,
+                endpoints,
+            },
+            required_acks: 1,
+        })
+    }
+
+    /// H1 for a commit or an app message: the frozen fanout is written to
+    /// the engine database before anything is sent.
+    pub fn freeze_group(
+        &mut self,
+        gid: &GroupId,
+        msg: TransportMessage,
+        pending: Option<PendingStateRef>,
+        app: Option<OutboundApplicationMessage>,
+        now_ms: u64,
+    ) -> Result<OutboundFanout> {
+        let request = self.group_request(gid, msg)?;
+        let mut fanout = OutboundFanout::stage(request, pending, Some(gid.clone()), now_ms)?;
+        if let Some(app) = app {
+            fanout.set_application_message(app)?;
+        }
+        self.engine.put_outbound_fanout(&fanout)?;
+        Ok(fanout)
+    }
+
+    /// H1 for an invite: seal the Welcomes and freeze the commit in one
+    /// transaction. Welcomes are owed only after the commit confirms
+    /// (`outstanding_sent_welcomes`).
+    pub fn freeze_invite(
+        &mut self,
+        gid: &GroupId,
+        msg: TransportMessage,
+        pending: PendingStateRef,
+        welcomes: &[OutboundWelcome],
+        now_ms: u64,
+    ) -> Result<OutboundFanout> {
+        let request = self.group_request(gid, msg)?;
+        let fanout = OutboundFanout::stage(request, Some(pending), Some(gid.clone()), now_ms)?;
+        let sealed: Vec<_> = welcomes.iter().map(crate::seal_welcome).collect();
+        self.engine.bind_sealed_welcomes(&sealed, Some(&fanout))?;
+        Ok(fanout)
+    }
+
+    /// Sends the frozen bytes to every outstanding target, persisting
+    /// `Attempting` before each send (a restart then knows the target may
+    /// hold the event).
+    pub fn transmit(
+        &mut self,
+        fanout: &mut OutboundFanout,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<usize> {
+        let mut sent = 0;
+        for index in fanout.outstanding_target_indexes() {
+            let endpoint = fanout
+                .target_endpoint(index)
+                .cloned()
+                .ok_or_else(|| HostError::Contract("target index".into()))?;
+            let to = member_of(&endpoint)?;
+            fanout.mark_attempt_started_at(index, now_ms)?;
+            self.engine.put_outbound_fanout(fanout)?;
+            wire.send(&self.id, &to, &fanout.request().message);
+            sent += 1;
+        }
+        Ok(sent)
+    }
+
+    /// H2: `from` ACKed the frame `id`. The first ACK of a commit confirms
+    /// it; then the Welcomes it owes are delivered.
+    pub fn on_ack(&mut self, id: &MessageId, from: &MemberId, wire: &mut dyn Wire) -> Result<()> {
+        let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(()); // already finished: a duplicate ACK
+        };
+        let Some(index) = fanout.target_index_of(&endpoint_for(from)) else {
+            return Ok(());
+        };
+        let first_accept = !fanout
+            .target_statuses()
+            .iter()
+            .any(|s| matches!(s, FanoutTargetStatus::Accepted));
+        fanout.mark_target_accepted(index)?;
+        if first_accept && let Some(intent) = fanout.queued_intent_id().cloned() {
+            // Standalone regenerated message: retire its queued intent
+            // (group evolutions are retired by the confirmation below).
+            if matches!(fanout.mls_state(), FanoutMlsState::NotApplicable) {
+                self.engine.put_outbound_fanout(&fanout)?;
+                self.engine.confirm_queued_outbound_intent(&intent)?;
+            }
+        }
+        match fanout.mls_state() {
+            FanoutMlsState::Pending(pending) => {
+                self.engine.confirm_published_fanout(pending, &mut fanout)?;
+                self.deliver_owed_welcomes(wire)?;
+            }
+            _ => self.engine.put_outbound_fanout(&fanout)?,
+        }
+        if fanout.outstanding_target_indexes().is_empty()
+            && !matches!(fanout.mls_state(), FanoutMlsState::Pending(_))
+        {
+            self.engine.delete_outbound_fanout(id)?;
+        }
+        Ok(())
+    }
+
+    /// Sends every Welcome the engine says is owed (confirmed founding or
+    /// invite). Idempotent: the invitee treats a repeat as a duplicate.
+    pub fn deliver_owed_welcomes(&mut self, wire: &mut dyn Wire) -> Result<usize> {
+        let owed = self.engine.outstanding_sent_welcomes()?;
+        for (_, msg) in &owed {
+            let TransportEnvelope::Welcome { recipient } = &msg.envelope else {
+                return Err(HostError::Contract("owed Welcome without recipient".into()));
+            };
+            wire.send(&self.id, recipient, msg);
+        }
+        Ok(owed.len())
+    }
+
+    pub fn on_welcome_ack(&mut self, id: &MessageId) -> Result<()> {
+        self.engine.mark_sent_welcome_delivered(id)?;
+        Ok(())
+    }
+
+    /// H3: hand one received frame to the engine.
+    pub fn receive(&mut self, msg: TransportMessage) -> Result<Received> {
+        match &msg.envelope {
+            TransportEnvelope::Welcome { recipient } => {
+                if recipient != &self.id {
+                    return Ok(Received::Ingested(IngestOutcome::Ignored {
+                        category: cgka_traits::ingest::InputRejectionCategory::WrongRecipient,
+                    }));
+                }
+                let peeled = crate::unseal_welcome(&msg);
+                let id = msg.id.clone();
+                match self.engine.join_welcome(msg, peeled) {
+                    Ok(gid) => Ok(Received::Joined(gid)),
+                    Err(e) => {
+                        // A repeat of a Welcome this device already joined
+                        // from is a duplicate; anything else is an error.
+                        if self.storage.get_message(&id).is_ok() {
+                            Ok(Received::DuplicateWelcome)
+                        } else {
+                            Err(e.into())
+                        }
+                    }
+                }
+            }
+            TransportEnvelope::GroupMessage { .. } => {
+                Ok(Received::Ingested(self.engine.ingest(msg)?))
+            }
+        }
+    }
+
+    /// H3: project the engine's durable pending application events through
+    /// `sink` (which must be idempotent by message id and commit before it
+    /// returns), then delete them from the engine outbox.
+    pub fn project(
+        &mut self,
+        mut sink: impl FnMut(&GroupEvent) -> std::result::Result<(), String>,
+    ) -> Result<usize> {
+        let events = self.storage.list_pending_application_events()?;
+        let mut ids = Vec::with_capacity(events.len());
+        for event in &events {
+            sink(event).map_err(HostError::Storage)?;
+            if let GroupEvent::MessageReceived { message_id, .. } = event {
+                ids.push(message_id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            self.storage.delete_pending_application_events(&ids)?;
+        }
+        Ok(events.len())
+    }
+
+    /// H4, second half: re-send every frozen fanout's outstanding targets
+    /// with its frozen bytes, then the owed Welcomes.
+    pub fn resume(&mut self, now_ms: u64, wire: &mut dyn Wire) -> Result<usize> {
+        let mut sent = 0;
+        for mut fanout in self.engine.outbound_fanouts()? {
+            sent += self.transmit(&mut fanout, now_ms, wire)?;
+        }
+        sent += self.deliver_owed_welcomes(wire)?;
+        Ok(sent)
+    }
+
+    /// Prepares and freezes an app message (H1) without sending it.
+    /// `created_at` is fixed by the caller when the user sends, so a re-send
+    /// of the same logical message has the same app event id (returned).
+    /// The fanout is `None` when the engine queued the message behind a
+    /// pending convergence: the engine keeps the intent durably and
+    /// releases it from [`Self::advance`], which freezes and sends it.
+    pub fn stage_app(
+        &mut self,
+        gid: &GroupId,
+        created_at: u64,
+        content: &str,
+        now_ms: u64,
+    ) -> Result<(Option<OutboundFanout>, String)> {
+        let event = cgka_traits::app_event::MarmotAppEvent::new(
+            hex::encode(self.id.as_slice()),
+            created_at,
+            cgka_traits::app_event::MARMOT_APP_EVENT_KIND_CHAT,
+            vec![],
+            content.to_owned(),
+        );
+        let app_event_id = event.id.clone();
+        let payload = event
+            .encode()
+            .map_err(|e| HostError::Contract(e.to_string()))?;
+        let result = self.engine.send(SendIntent::AppMessage {
+            group_id: gid.clone(),
+            payload,
+            expected_epoch: None,
+            only_to_members: None,
+        })?;
+        let fanout = self.freeze_result(gid, result, now_ms)?;
+        Ok((fanout, app_event_id))
+    }
+
+    /// Sends an app message: [`Self::stage_app`] then transmit. Returns the
+    /// transport id (`None` while queued) and the app event id.
+    pub fn send_app(
+        &mut self,
+        gid: &GroupId,
+        created_at: u64,
+        content: &str,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<(Option<MessageId>, String)> {
+        let (fanout, app_event_id) = self.stage_app(gid, created_at, content, now_ms)?;
+        let id = match fanout {
+            Some(mut fanout) => {
+                self.transmit(&mut fanout, now_ms, wire)?;
+                Some(fanout.message_id().clone())
+            }
+            None => None,
+        };
+        Ok((id, app_event_id))
+    }
+
+    /// Prepares and freezes one group-evolution intent (H1) without
+    /// sending it. Returns the frozen fanout, or `None` when the engine
+    /// queued the intent (it is released by [`Self::advance`]).
+    pub fn stage_commit(
+        &mut self,
+        gid: &GroupId,
+        intent: SendIntent,
+        now_ms: u64,
+    ) -> Result<Option<OutboundFanout>> {
+        let result = self.engine.send(intent)?;
+        self.freeze_result(gid, result, now_ms)
+    }
+
+    fn freeze_result(
+        &mut self,
+        gid: &GroupId,
+        result: SendResult,
+        now_ms: u64,
+    ) -> Result<Option<OutboundFanout>> {
+        match result {
+            SendResult::GroupEvolution {
+                msg,
+                welcomes,
+                pending,
+            } => {
+                let fanout = if welcomes.is_empty() {
+                    self.freeze_group(gid, msg, Some(pending), None, now_ms)?
+                } else {
+                    self.freeze_invite(gid, msg, pending, &welcomes, now_ms)?
+                };
+                Ok(Some(fanout))
+            }
+            SendResult::ApplicationMessage {
+                msg,
+                group_id,
+                app_event_id,
+                source_epoch,
+                retention,
+                authority,
+            } => {
+                let app = OutboundApplicationMessage {
+                    group_id,
+                    app_event_id,
+                    source_epoch,
+                    retention,
+                    authority,
+                };
+                // A message regenerated from a queued intent names that
+                // intent in its fanout; the first ACK retires the intent.
+                let intent = self
+                    .engine
+                    .regenerated_queued_intent_for_message(&msg.id)
+                    .map(|(_, intent)| intent);
+                let request = self.group_request(gid, msg)?;
+                let mut fanout = OutboundFanout::stage(request, None, Some(gid.clone()), now_ms)?;
+                fanout.set_application_message(app)?;
+                if let Some(intent) = intent {
+                    fanout.set_queued_intent(intent)?;
+                }
+                self.engine.put_outbound_fanout(&fanout)?;
+                Ok(Some(fanout))
+            }
+            SendResult::Queued { .. } | SendResult::NoChange { .. } => Ok(None),
+            other => Err(HostError::Contract(format!(
+                "unexpected send result {other:?}"
+            ))),
+        }
+    }
+
+    /// Commit = stage (H1) + transmit.
+    pub fn commit(
+        &mut self,
+        gid: &GroupId,
+        intent: SendIntent,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<Option<MessageId>> {
+        match self.stage_commit(gid, intent, now_ms)? {
+            Some(mut fanout) => {
+                self.transmit(&mut fanout, now_ms, wire)?;
+                Ok(Some(fanout.message_id().clone()))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// One scheduler tick for `gid` (H5): advance convergence, freeze and
+    /// send what the engine releases (queued intents, automatic commits and
+    /// proposals), and return when the engine needs the next tick.
+    ///
+    /// `None` means idle. The engine bounds each call's background work
+    /// (500 ms), so a call can return before the work is done: the wakeup
+    /// stays armed while a convergence cutoff is pending, queued intents
+    /// remain, a SelfRemove auto-commit is scheduled, or a leave step is
+    /// owed — the engine's own scheduler duties.
+    pub fn advance(
+        &mut self,
+        gid: &GroupId,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<Option<u64>> {
+        for other in self.engine.drain_pending_convergence_groups() {
+            if !self.pending_groups.contains(&other) {
+                self.pending_groups.push(other);
+            }
+        }
+        self.pending_groups.retain(|g| g != gid);
+        for result in self.engine.advance_convergence(gid)? {
+            if let Some(mut fanout) = self.freeze_result(gid, result, now_ms)? {
+                self.transmit(&mut fanout, now_ms, wire)?;
+            }
+        }
+        self.publish_automatic(now_ms, wire)?;
+        self.next_wake(gid)
+    }
+
+    /// Commits and proposals the engine produced by itself (lifecycle
+    /// repair, SelfRemove auto-commits): frozen and sent like the host's own.
+    fn publish_automatic(&mut self, now_ms: u64, wire: &mut dyn Wire) -> Result<()> {
+        for auto in self.engine.drain_auto_publish() {
+            let gid = group_of(&auto.msg)?;
+            let mut fanout = if auto.welcomes.is_empty() {
+                self.freeze_group(&gid, auto.msg, Some(auto.pending), None, now_ms)?
+            } else {
+                self.freeze_invite(&gid, auto.msg, auto.pending, &auto.welcomes, now_ms)?
+            };
+            self.transmit(&mut fanout, now_ms, wire)?;
+        }
+        for msg in self.engine.drain_auto_proposals() {
+            let gid = group_of(&msg)?;
+            let mut fanout = self.freeze_group(&gid, msg, None, None, now_ms)?;
+            self.transmit(&mut fanout, now_ms, wire)?;
+        }
+        Ok(())
+    }
+
+    /// Milliseconds until `gid` needs the next [`Self::advance`]; `None` when
+    /// idle.
+    pub fn next_wake(&mut self, gid: &GroupId) -> Result<Option<u64>> {
+        let mut wake = self
+            .engine
+            .prepare_convergence_cutoff_delay_ms(gid)
+            .map_err(|e| HostError::Contract(format!("convergence: {e}")))?;
+        let mut arm = |ms: u64| wake = Some(wake.map_or(ms, |w| w.min(ms)));
+        if self.engine.has_queued_outbound_intents(gid)?
+            || self.engine.has_pending_convergence_inputs(gid)?
+        {
+            arm(QUEUE_POLL_MS);
+        }
+        if let Some(ms) = self
+            .engine
+            .scheduled_self_remove_auto_commit_delay_ms(gid)?
+        {
+            arm(ms);
+        }
+        if self.engine.leave_redrive_owed(gid)? {
+            arm(0);
+        }
+        Ok(wake)
+    }
+
+    /// Groups the engine asked to be scheduled (besides the one advanced).
+    pub fn take_pending_groups(&mut self) -> Vec<GroupId> {
+        std::mem::take(&mut self.pending_groups)
+    }
+
+    pub fn exporter(&self, gid: &GroupId) -> Result<Vec<u8>> {
+        let ctx = self.engine.group_context(gid)?;
+        ctx.exporter_secret("marmot/group-event", 32)
+            .map(|s| s.as_slice().to_vec())
+            .ok_or_else(|| HostError::Contract("no exporter secret".into()))
+    }
+}

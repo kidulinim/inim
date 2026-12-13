@@ -5,11 +5,10 @@
 //! - the 32-byte random database key is given as a raw key (`x'…'`), so
 //!   SQLCipher runs no passphrase KDF of its own: key derivation is the
 //!   keystore's job (Argon2id for passphrases);
-//! - the same connection parameters as mdk-sqlite-storage 0.8.0
-//!   (`cipher_compatibility = 4`, `temp_store = MEMORY`, SQLCipher presence
-//!   check, key check through `sqlite_master`), so MDK can open this file with
-//!   `MdkSqliteStorage::new_with_key` if ADR-007 chooses a shared file
-//!   (verified by `inim-mdk-pin`'s `sqlcipher_interop` test);
+//! - pinned SQLCipher parameters (`cipher_compatibility = 4`,
+//!   `temp_store = MEMORY`, SQLCipher presence check, key check through
+//!   `sqlite_master`). This is the INIM database; the engine keeps its own
+//!   (ADR-007 option D), keyed from the same root with another HKDF label;
 //! - verify on open, stop on corruption (§9.2): `cipher_integrity_check`
 //!   (page HMACs), `quick_check`, then the migration history;
 //! - WAL with `synchronous = FULL` (an MLS transition must survive power

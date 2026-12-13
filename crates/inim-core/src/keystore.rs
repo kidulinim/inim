@@ -459,6 +459,21 @@ impl PlatformKeystore for SoftwareKeystore {
     }
 }
 
+/// HKDF labels for the per-database keys (spec v0.12 §9.3).
+pub const DB_LABEL_CORE: &str = "INIM/db/core/v1";
+pub const DB_LABEL_ENGINE: &str = "INIM/db/engine/v1";
+
+/// Derives a per-database key from the profile root key:
+/// HKDF-SHA256(salt = none, IKM = root, info = label), 32 bytes.
+pub fn derive_db_key(root: &Key32, label: &str) -> Key32 {
+    let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, root.expose());
+    let mut out = Zeroizing::new([0u8; 32]);
+    // 32 bytes is far below HKDF-SHA256's 8160-byte limit: cannot fail.
+    hk.expand(label.as_bytes(), out.as_mut())
+        .expect("HKDF output length is valid");
+    Key32::from_bytes(*out)
+}
+
 fn random_array<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).map_err(|e| CoreError::Internal(format!("getrandom: {e}")))?;
@@ -650,6 +665,26 @@ mod tests {
         assert!(KdfParams::from_cbor(&k.to_cbor()).is_err());
         assert!(KdfParams::insecure_for_tests().check_floor().is_err());
         assert!(KdfParams::new_default().expect("rng").check_floor().is_ok());
+    }
+
+    /// RFC 5869 test case 3 (SHA-256, empty salt and info), then label
+    /// separation: two labels never give the same key.
+    #[test]
+    fn hkdf_db_keys() {
+        let ikm = [0x0bu8; 22];
+        let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, &ikm);
+        let mut okm = [0u8; 42];
+        hk.expand(&[], &mut okm).expect("expand");
+        assert_eq!(
+            hex::encode(okm),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+        );
+        let root = Key32::from_bytes([7; 32]);
+        let a = derive_db_key(&root, DB_LABEL_CORE);
+        let b = derive_db_key(&root, DB_LABEL_ENGINE);
+        assert!(!a.ct_eq(&b));
+        assert!(!a.ct_eq(&root));
+        assert!(a.ct_eq(&derive_db_key(&root, DB_LABEL_CORE)));
     }
 
     #[test]

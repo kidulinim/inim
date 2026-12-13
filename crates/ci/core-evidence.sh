@@ -6,15 +6,18 @@
 # "success" is declared only when the logs prove it (the job status alone is
 # not trusted, same rule as i2pd-fork/scripts/ci-evidence.sh):
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md and
-#       docs/plans/p0-pins.md is listed as "... ok" (CRITERIA below is
-#       generated from those two tables; keep them in step)
+#       docs/plans/e0-test-matrix.md is listed as "... ok" (CRITERIA below
+#       is generated from those two tables; keep them in step)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
 #       "passed" count is at least MIN_TESTS (a vanished suite cannot pass)
 #   C3  clippy.log and fmt.log: no "error" / "warning:" lines
-#   C4  msrv job result is success (Rust 1.90 build --locked)
+#   C4  msrv job result is success (Rust 1.90 build --locked of the crates
+#       without the engine; the workspace itself builds on the MDK tag's 1.97.1)
 #   C5  release.log: both binaries carry 0 test-support markers
 #   C6  test.log: the K8 skip line is present exactly when the runner is not
 #       root (toolchain.txt last line = uid), so the skip is never silent
+#   C7  e0-report.txt: the E-0 measurements were written (E0-1a, E0-1b,
+#       E0-2a, E0-2b, E0-3, E0-4a, E0-4e PASS, E0-5, E0-6 n=2/32/100)
 #
 # Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_RELEASE
 #      [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -24,7 +27,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=69
+MIN_TESTS=78
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -76,11 +79,20 @@ identity::tests::export_without_identity
 identity::tests::tampered_public_key_detected
 tests::vectors_round_trip
 tests::refusals
-p1_lockfile_matches_pins
-p2_marmot_constants
-p3_one_to_one_with_placeholder_relay
-p4_empty_relay_list_refused
-p5_sqlcipher_interop_and_shared_file
+keystore::tests::hkdf_db_keys
+e0_1a_pins
+e0_1b_no_transport_crates
+e0_2a_one_to_one
+e0_2b_group_invite_remove
+e0_2c_identity_binding
+e0_3_concurrent_commits_converge
+e0_4a_restart_after_ingest_before_projection
+e0_4b_crash_after_send_before_freeze
+e0_4c_crash_after_freeze_and_send_before_confirm
+e0_4d_app_message_frozen_not_sent
+e0_4e_sigkill_stress
+e0_5_no_nostr_routing_or_urls
+e0_6_welcome_sizes
 "
 
 overall="$OVERALL"
@@ -113,6 +125,14 @@ if [ -f release.log ]; then
 else
   fail "C5:no-release.log"
 fi
+# C7
+if [ -f e0-report.txt ]; then
+  for m in '^E0-1a ' '^E0-1b ' '^E0-2a ' '^E0-2b ' '^E0-3 ' '^E0-4a ' '^E0-4e .* PASS ' '^E0-5 ' '^E0-6 n=2:' '^E0-6 n=32:' '^E0-6 n=100:'; do
+    grep -q -E "$m" e0-report.txt || fail "C7:$m"
+  done
+else
+  fail "C7:no-e0-report.txt"
+fi
 # C6
 uid=$(tail -n 1 toolchain.txt 2>/dev/null || echo unknown)
 if [ "$uid" = 0 ]; then
@@ -135,7 +155,7 @@ fi
   echo "overall: $overall"
   echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} release=${S_RELEASE:-not_run}"
   echo "tests_passed: $passed"
-  echo "validation:${notes:- C1-C6 ok}"
+  echo "validation:${notes:- C1-C7 ok}"
 } > result.txt
 cat result.txt
 
@@ -157,7 +177,7 @@ publish_once() {
     git checkout -q --orphan ci-evidence
   fi
   mkdir -p "$DEST"
-  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log; do
+  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt; do
     [ -f "../$f" ] && cp "../$f" "$DEST/"
   done
   if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then

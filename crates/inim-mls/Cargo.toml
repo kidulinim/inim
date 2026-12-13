@@ -1,0 +1,30 @@
+[package]
+name = "inim-mls"
+description = "INIM's Marmot layer: the MDK engine over the INIM I2P binding (spec v0.12 §6; E-0, Phase 3)"
+version.workspace = true
+edition.workspace = true
+# The MDK tag's toolchain (rust-toolchain.toml at v0.23.0: 1.97.1).
+rust-version = "1.97"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cgka-engine.workspace = true
+cgka-traits.workspace = true
+storage-sqlite.workspace = true
+inim-core.workspace = true
+k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Same rev as the engine's OpenMLS (E0-2c builds a proof request).
+openmls_traits = { git = "https://github.com/openmls/openmls.git", rev = "d8f4c85cd43e8ee62723e4ba1d28ec618dd90562" }
+rusqlite.workspace = true
+
+[lints]
+workspace = true
