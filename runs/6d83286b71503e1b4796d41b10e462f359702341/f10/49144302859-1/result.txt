@@ -1,0 +1,15 @@
+workflow: build-i2pd-fork
+job: f10
+run: https://github.com/kidulinim/inim/actions/runs/49144302859
+commit: 6d83286b71503e1b4796d41b10e462f359702341
+date_utc: 2026-12-13T18:20:04Z
+steps:
+  checkout: success
+  install_deps: success
+  fetch_upstream: success
+  apply_patches: success
+  build: success
+  unit_tests: not_run
+  f10_android_and_repro: success
+evidence_validation: V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok
+overall: success
