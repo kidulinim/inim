@@ -1,0 +1,484 @@
+//! Persistence and crashes: P1 two databases, P2 projection, C1 restart at
+//! every boundary. AC-P3-D05, D06; docs/plans/p3-test-matrix.md.
+mod support;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use inim_core::keystore::{DB_LABEL_CORE, DB_LABEL_ENGINE, derive_db_key};
+use inim_core::storage::{Storage, is_plaintext_sqlite};
+use inim_mls::cgka_traits::storage::{GroupStorage, MessageStorage};
+use inim_node::db::MessageState;
+use inim_node::sim::{Partition, SimNet, key_of};
+use inim_node::{CrashPoint, NodeError, Npub};
+use support::*;
+
+fn engine_tables(net: &SimNet, name: &str) -> Vec<String> {
+    let n = &net.nodes[net.idx(name)];
+    let key = derive_db_key(&n.opts.root, DB_LABEL_ENGINE);
+    let c = rusqlite::Connection::open(&n.opts.engine_db).expect("open");
+    c.execute_batch(&format!(
+        "PRAGMA key = \"x'{}'\";",
+        hex::encode(key.expose())
+    ))
+    .expect("key");
+    let mut st = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .expect("query");
+    st.query_map([], |r| r.get(0))
+        .expect("rows")
+        .collect::<Result<Vec<String>, _>>()
+        .expect("tables")
+}
+
+#[test]
+fn p1_two_databases() {
+    let mut net = SimNet::new(&["alice", "bob"], 51).expect("net");
+    net.call("alice", |n, now| {
+        n.set_profile(
+            &inim_node::profile::ProfileFields {
+                name: Some("A".into()),
+                ..Default::default()
+            },
+            now,
+        )
+    })
+    .expect("profile");
+    let group = found(&mut net, "alice", &["bob"], &[]);
+    say_now(&mut net, "alice", &group, "before restart");
+    say_now(&mut net, "bob", &group, "before restart too");
+    assert!(net.settle(60_000).expect("settle"));
+    for name in ["alice", "bob"] {
+        let n = &net.nodes[net.idx(name)];
+        for path in [&n.opts.inim_db, &n.opts.engine_db] {
+            assert!(
+                !is_plaintext_sqlite(path).expect("read"),
+                "{} is encrypted",
+                path.display()
+            );
+        }
+        // The INIM database opens only with its HKDF key from the root key.
+        assert!(
+            Storage::open(
+                &n.opts.inim_db,
+                &derive_db_key(&n.opts.root, DB_LABEL_ENGINE),
+                false,
+                0
+            )
+            .is_err()
+        );
+        assert!(
+            Storage::open(
+                &n.opts.inim_db,
+                &derive_db_key(&n.opts.root, DB_LABEL_CORE),
+                false,
+                0
+            )
+            .is_ok()
+        );
+        assert!(inim_mls::open_engine_storage(&n.opts.engine_db, &key_of("wrong root")).is_err());
+    }
+    let inim: BTreeSet<String> = net
+        .n("alice")
+        .db()
+        .tables()
+        .expect("tables")
+        .into_iter()
+        .collect();
+    for t in ["peer_auth", "kp_issued", "messages", "profiles", "petnames"] {
+        assert!(inim.contains(t), "migration 0002 table {t}");
+    }
+    let engine: BTreeSet<String> = engine_tables(&net, "alice").into_iter().collect();
+    let shared: Vec<&String> = inim
+        .intersection(&engine)
+        .filter(|t| !t.starts_with("sqlite_"))
+        .collect();
+    assert!(
+        shared.is_empty(),
+        "no engine table in the INIM database: {shared:?}"
+    );
+    assert!(
+        inim.iter()
+            .all(|t| !t.contains("mls") && !t.contains("fanout") && !t.contains("transport")),
+        "{inim:?}"
+    );
+    // Clean restart of both.
+    let before: BTreeMap<&str, (usize, usize, usize)> = ["alice", "bob"]
+        .into_iter()
+        .map(|n| {
+            let node = net.n(n);
+            (
+                n,
+                (
+                    node.db().peers().expect("peers").len(),
+                    node.db().messages(&group).expect("messages").len(),
+                    node.host().storage.list_groups().expect("groups").len(),
+                ),
+            )
+        })
+        .collect();
+    let alice: Npub = net.npub("alice");
+    let kref = issued_ref(&net);
+    let issued_before = net.n("bob").db().kp_state(&kref).expect("kp");
+    for name in ["alice", "bob"] {
+        let i = net.idx(name);
+        net.restart(i).expect("restart");
+    }
+    for (n, b) in &before {
+        let node = net.n(n);
+        let after = (
+            node.db().peers().expect("peers").len(),
+            node.db().messages(&group).expect("messages").len(),
+            node.host().storage.list_groups().expect("groups").len(),
+        );
+        assert_eq!(&after, b, "{n} after restart");
+    }
+    assert_eq!(
+        net.n("bob").db().kp_state(&kref).expect("kp"),
+        issued_before
+    );
+    assert!(net.n("bob").profile(&alice).expect("db").is_some());
+    say_now(&mut net, "alice", &group, "after restart");
+    say_now(&mut net, "bob", &group, "after restart too");
+    assert!(net.settle(60_000).expect("settle"));
+    assert!(
+        texts(&mut net, "bob", &group)
+            .iter()
+            .any(|(_, t)| t == "after restart")
+    );
+    assert!(
+        texts(&mut net, "alice", &group)
+            .iter()
+            .any(|(_, t)| t == "after restart too")
+    );
+    report(&format!(
+        "P1 INIM and engine databases encrypted (SQLCipher, HKDF keys from the root key); INIM tables {:?} share nothing with the engine's {} tables; after a clean restart groups, peers, issued KeyPackages, messages and profiles are there and messaging continues",
+        inim,
+        engine.len()
+    ));
+    g0(&net, "p1");
+}
+
+/// The kp_ref of the KeyPackage Bob issued to Alice.
+fn issued_ref(net: &SimNet) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let k = frames(net, "bob", "alice", 0)
+        .into_iter()
+        .filter(|(_, f)| f.t == inim_wire::FrameType::KpResp)
+        .find_map(
+            |(_, f)| match inim_wire::KpResp::decode(&f.body).expect("resp").result {
+                inim_wire::KpResult::KeyPackage(k) => Some(k),
+                inim_wire::KpResult::Error(_) => None,
+            },
+        )
+        .expect("KP_RESP");
+    Sha256::digest(&k).into()
+}
+
+/// Two admins on opposite sides of a partition ({first admin, x} vs
+/// {second admin, y}) commit in the same epoch; each side applies its own
+/// branch. `witnesses` says who sends an app message on its side
+/// (witnesses of that branch). Then the partition heals.
+fn fork(seed: u64, witnesses: &[&str]) -> (SimNet, Vec<u8>) {
+    let names = ["alice", "bob", "carol", "dave"];
+    let mut net = SimNet::new(&names, seed).expect("net");
+    let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+    for n in names {
+        assert!(
+            net.n(n)
+                .host()
+                .storage
+                .list_pending_application_events()
+                .expect("outbox")
+                .is_empty(),
+            "{n}: GroupJoined deleted from the engine outbox"
+        );
+    }
+    let (ai, ci) = (net.idx("alice"), net.idx("carol"));
+    let now = net.now;
+    net.partitions.push(Partition {
+        from_ms: now,
+        until_ms: now + 120_000,
+        side: [ai, ci].into_iter().collect(),
+    });
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.run_for(30_000).expect("run");
+    for w in witnesses {
+        say_now(&mut net, w, &group, &format!("{w} on its branch"));
+    }
+    net.run_for(150_000).expect("run");
+    assert!(net.settle(900_000).expect("settle"));
+    (net, group)
+}
+
+#[test]
+fn p2_projection() {
+    let names = ["alice", "bob", "carol"];
+    let mut net = SimNet::new(&names, 52).expect("net");
+    let group = found(&mut net, "alice", &["bob", "carol"], &[]);
+    // GroupJoined events were projected and deleted from the engine outbox.
+    for n in names {
+        assert!(
+            net.n(n)
+                .host()
+                .storage
+                .list_pending_application_events()
+                .expect("outbox")
+                .is_empty(),
+            "{n}: GroupJoined deleted"
+        );
+    }
+    let mut t = net.now / 1000;
+    let mut sent = 0;
+    for round in 0..3 {
+        for n in names {
+            t += 1;
+            say(&mut net, n, &group, &format!("{n} {round}"), t);
+            sent += 1;
+        }
+        // A user re-sends one logical message (same created_at): stored once.
+        say(&mut net, "alice", &group, &format!("alice {round}"), t - 2);
+    }
+    assert!(net.settle(600_000).expect("settle"));
+    for n in names {
+        let rows = rows(&mut net, n, &group);
+        let incoming: Vec<_> = rows.iter().filter(|r| r.message_id.is_some()).collect();
+        let ids: BTreeSet<_> = incoming.iter().map(|r| r.message_id).collect();
+        let events: BTreeSet<_> = incoming.iter().map(|r| r.app_event_id.clone()).collect();
+        assert_eq!(ids.len(), incoming.len(), "{n}: one row per MLS message id");
+        assert_eq!(events.len(), incoming.len(), "{n}: one row per app event");
+        assert_eq!(
+            incoming.len(),
+            sent / names.len() * (names.len() - 1),
+            "{n}: every payload once"
+        );
+        assert!(
+            net.n(n)
+                .host()
+                .storage
+                .list_pending_application_events()
+                .expect("outbox")
+                .is_empty(),
+            "{n}: engine outbox empty after projection"
+        );
+        assert!(incoming.iter().all(|r| r.state == MessageState::Delivered));
+    }
+    report(&format!(
+        "P2 {sent} payloads (+3 re-sent logical messages): one messages row each per receiver, unique by MLS message id and app event id; engine outbox empty (MessageReceived and GroupJoined)"
+    ));
+    g0(&net, "p2");
+}
+
+/// P2's invalidation clause needs a payload delivered on a branch that
+/// later loses. Two admins on opposite sides of a partition commit in the
+/// same epoch; each side applies its own branch and delivers app messages
+/// on it. When the partition heals, MDK v0.23.0 leaves the competing commit
+/// `Buffered` and opens no new convergence pass, so no branch loses and the
+/// group stays split (see `fork_symmetric_witnesses_split`). Blocked
+/// upstream; the projection's handling of `AppMessageInvalidated` and of
+/// `EpochInvalidated` records at open is in place.
+#[test]
+#[ignore = "blocked upstream: MDK v0.23.0 does not reorg to a late divergent branch"]
+fn p2_invalidation() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let (mut net, group) = fork(52, &["alice", "bob", "dave"]);
+    assert_snapshots_equal(&mut net, &names, &group);
+    let alice = net.npub("alice");
+    let carol_rows = rows(&mut net, "carol", &group);
+    let invalidated = carol_rows
+        .iter()
+        .any(|r| r.author == alice && r.state == MessageState::Invalidated);
+    assert!(invalidated);
+}
+
+/// Upstream reproducer (not part of the matrix): two admins on opposite
+/// sides of a 2|2 partition each commit in the same epoch; both commits are
+/// confirmed and applied on their side, with app messages on both. After
+/// the heal every member holds the other side's commit `Buffered`, no
+/// convergence pass runs, and the group stays split for good (MDK v0.23.0;
+/// Marmot convergence.md: a later divergent edge inside the rollback
+/// horizon should start a pass and move the group to `Recovering`).
+/// Run with `--ignored`.
+#[test]
+#[ignore = "upstream reproducer: a partition fork never merges (MDK v0.23.0)"]
+fn fork_after_partition_never_merges() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let (mut net, group) = fork(55, &["alice", "carol", "bob", "dave"]);
+    let branch: Vec<String> = names
+        .iter()
+        .map(|n| snapshot(&mut net, n, &group).group_name)
+        .collect();
+    report(&format!("fork with 2+2 witnesses: branches {branch:?}"));
+    assert!(branch.iter().all(|b| b == &branch[0]), "split: {branch:?}");
+}
+
+/// Runs `f` until the node reaches the armed crash point; returns whether
+/// it crashed.
+fn crash_at(
+    net: &mut SimNet,
+    who: &str,
+    point: CrashPoint,
+    f: impl FnOnce(&mut SimNet) -> Result<(), NodeError>,
+) {
+    let i = net.idx(who);
+    net.node(i).arm_crash(point);
+    match f(net) {
+        Ok(()) | Err(NodeError::Crashed(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    for _ in 0..20_000 {
+        if !net.is_up(i) {
+            break;
+        }
+        if !net.step().expect("step") {
+            break;
+        }
+    }
+    assert!(!net.is_up(i), "{who} reached {point:?}");
+    net.start(i).expect("restart");
+}
+
+#[test]
+fn c1_restart_boundaries() {
+    let names = ["alice", "bob", "carol"];
+    let mut net = SimNet::new(&names, 53).expect("net");
+    let group = found(&mut net, "alice", &["bob"], &[]);
+    let mut sent: Vec<String> = Vec::new();
+    let mut t = net.now / 1000;
+    // 1. After `send`, before freezing: the send did not happen; the user's
+    // retry with the same created_at goes out once.
+    t += 1;
+    let ct = t;
+    crash_at(
+        &mut net,
+        "alice",
+        CrashPoint::AfterSendBeforeFreeze,
+        |net| {
+            net.call("alice", |n, now| n.send_text(&group, "c1-send", ct, now))
+                .map(|_| ())
+        },
+    );
+    say(&mut net, "alice", &group, "c1-send", ct);
+    sent.push("c1-send".into());
+    crash_at(
+        &mut net,
+        "alice",
+        CrashPoint::AfterSendBeforeFreeze,
+        |net| net.call("alice", |n, now| n.rename(&group, "r1", now)),
+    );
+    assert!(net.settle(600_000).expect("settle"));
+    // 2. After freezing, before the first fragment.
+    t += 1;
+    let ct = t;
+    crash_at(
+        &mut net,
+        "alice",
+        CrashPoint::AfterFreezeBeforeTransmit,
+        |net| {
+            net.call("alice", |n, now| n.send_text(&group, "c1-frozen", ct, now))
+                .map(|_| ())
+        },
+    );
+    sent.push("c1-frozen".into());
+    // 3. Between fragments.
+    let big = format!("c1-fragments {}", "f".repeat(20_000));
+    t += 1;
+    let ct = t;
+    crash_at(&mut net, "alice", CrashPoint::BetweenFragments, |net| {
+        net.call("alice", |n, now| n.send_text(&group, &big, ct, now))
+            .map(|_| ())
+    });
+    sent.push(big.clone());
+    assert!(net.settle(600_000).expect("settle"));
+    // 4. After ingest, before the ACK (at Bob).
+    t += 1;
+    let ct = t;
+    crash_at(&mut net, "bob", CrashPoint::AfterIngestBeforeAck, |net| {
+        net.call("alice", |n, now| n.send_text(&group, "c1-ingest", ct, now))
+            .map(|_| ())
+    });
+    sent.push("c1-ingest".into());
+    assert!(net.settle(600_000).expect("settle"));
+    // 5. After DELIVERED arrived, before confirming (a commit).
+    crash_at(
+        &mut net,
+        "alice",
+        CrashPoint::AfterDeliveredBeforeConfirm,
+        |net| net.call("alice", |n, now| n.rename(&group, "r5", now)),
+    );
+    assert!(net.settle(600_000).expect("settle"));
+    assert_eq!(snapshot(&mut net, "bob", &group).group_name, "r5");
+    // 6. After confirming, before the owed Welcome.
+    let carol = net.npub("carol");
+    crash_at(
+        &mut net,
+        "alice",
+        CrashPoint::AfterConfirmBeforeWelcome,
+        |net| {
+            net.call("alice", |n, now| n.invite(&group, &[carol], now))
+                .map(|_| ())
+        },
+    );
+    assert!(net.settle(600_000).expect("settle"));
+    // 7. A reassembly in progress at Bob: he restarts after two fragments.
+    let (ai, bi) = (net.idx("alice"), net.idx("bob"));
+    let big7 = format!("c1-reassembly {}", "g".repeat(20_000));
+    let since = net.log.len();
+    t += 1;
+    say(&mut net, "alice", &group, &big7, t);
+    sent.push(big7.clone());
+    for _ in 0..1000 {
+        net.step().expect("step");
+        let got = net.log[since..]
+            .iter()
+            .filter(|s| s.from == ai && s.to == Some(bi))
+            .count();
+        if got >= 2 {
+            break;
+        }
+    }
+    net.run_for(300).expect("run");
+    net.restart(bi).expect("restart");
+    assert!(net.settle(600_000).expect("settle"));
+
+    // Afterwards: every message exactly once at Bob, snapshots equal, fresh
+    // messages from each member arrive.
+    let at_bob: Vec<String> = texts(&mut net, "bob", &group)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect();
+    for m in &sent {
+        assert_eq!(
+            at_bob.iter().filter(|t| *t == m).count(),
+            1,
+            "{} once at Bob",
+            &m[..m.len().min(20)]
+        );
+    }
+    let e = assert_snapshots_equal(&mut net, &names, &group);
+    for (i, n) in names.iter().enumerate() {
+        say(&mut net, n, &group, &format!("fresh {n}"), t + 1 + i as u64);
+    }
+    assert!(net.settle(600_000).expect("settle"));
+    for n in names {
+        let got: Vec<String> = texts(&mut net, n, &group)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        for o in names.iter().filter(|o| **o != n) {
+            assert_eq!(
+                got.iter().filter(|t| **t == format!("fresh {o}")).count(),
+                1,
+                "{n} has fresh {o} once"
+            );
+        }
+    }
+    let crashes: Vec<u32> = net.nodes.iter().map(|n| n.crashes).collect();
+    report(&format!(
+        "C1 restarts at 7 boundaries (send/freeze, freeze/transmit, between fragments, ingest/ACK, DELIVERED/confirm, confirm/Welcome, mid-reassembly): {} messages each once at Bob, snapshots equal at epoch {e}, fresh messages from all three delivered once; crashes per node {crashes:?}",
+        sent.len()
+    ));
+    g0(&net, "c1");
+}
