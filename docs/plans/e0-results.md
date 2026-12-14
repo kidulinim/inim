@@ -7,7 +7,7 @@ measurements in `e0-report.txt`). Decision rule met → ADR-001 accepted on MDK
 and ADR-021.
 
 - **Criteria:** [e0-test-matrix.md](e0-test-matrix.md), committed before the
-  first run (`73bc447`).
+  first run (`5022b3a`, before the code commit).
 - **Code:** `crates/inim-mls` — `src/lib.rs` (stand-in binding: peeler, raw
   Welcome seal, Nostr proof signer, engine storage with the HKDF key),
   `src/host.rs` (H1–H5), `tests/e0_*.rs`, `tests/support/` (test network).

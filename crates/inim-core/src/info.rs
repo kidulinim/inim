@@ -38,7 +38,7 @@ impl AppSection {
         AppSection {
             name: "inim",
             core_version: env!("CARGO_PKG_VERSION"),
-            spec: "v0.11",
+            spec: "v0.12",
         }
     }
 }

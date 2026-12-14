@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0 results added 2026-12-14
+**Date:** 2026-12-13; E-0, E-3 and F-10 results added 2026-12-14
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -112,6 +112,8 @@
 | §6.6, §6.3 | Welcome ≈ 1.2 KB + 0.34 KB per member [M: E-0]: one I2CP payload (62 686 B) holds a Welcome up to about 180 members; larger groups need fragmented Welcome delivery. | E-0 [M]. |
 | §9.1 | The engine enables SQLCipher memory security (process-wide; covers the INIM database too): new engine database ≈ 1.6 s, reopen ≈ 60 ms on the reference machine; best effort on Android (mlock budget). | E-0 [M]; MDK default kept. |
 | §4 | Marmot specification snapshot `487afcd1` (last spec commit before the MDK tag); one `nostr` revision (the MDK tag's) in the build. | E-0. |
+| §7.4, App. C E-3, App. D | **ADR-002 decided: A, datagram-first** — Datagram3 with the router's sender check, Datagram2 for the retry; frame-layer requirements measured (one unit then wait for its `ACK` to a peer without a session, a retry timer on every unit, 8 × 4 KiB window). | E-3 [M], CI run 49144302859. |
+| App. A F-10 | Embedded router (fork patch `0019`, C API) and Android library `libinim_i2pd.so`, reproducible. | F-10 [M], CI run 49121345409. |
 
 ---
 
@@ -213,7 +215,7 @@ Build a privacy-focused messenger, Android first, with:
 | Android UI | Kotlin + Jetpack Compose, Material 3, minSdk 26 | |
 | I2P router | **INIM i2pd fork**, base pinned (BSD-3-Clause) | Appendix A |
 | I2P control | **I2CP** via our `inim-i2cp` Rust client crate + the INIM control channel (F-8) | SAM not used |
-| I2P data plane | Datagram2 / Datagram3 / raw (default) or streaming (fallback) | ADR-002 (E-3), §7.4 |
+| I2P data plane | Datagram3 with the router's sender check; Datagram2 for the retry; no streaming | ADR-002 decided (E-3 [M]), §7.4 |
 | INIM-own wire structures | **CBOR, deterministic profile of ADR-003 (accepted)** | Marmot objects stay byte-for-byte as the engine produces them |
 | Logging | `tracing` | Never log secrets, plaintext, auth keys, invite contents, profiles or contact lists |
 | Agent protocol | JSON-RPC 2.0 over JSON-Lines; MCP server on top | §10 |
@@ -467,7 +469,7 @@ Finding: I2CP is a message interface. TCP-style streaming is a separate library 
 
 Options:
 
-| | A. Datagram-first (proposed default) | B. Streaming over I2CP | C. Fork-provided stream endpoint |
+| | A. Datagram-first (**decided**) | B. Streaming over I2CP | C. Fork-provided stream endpoint |
 |---|---|---|---|
 | Fit for messages | Excellent: one datagram out, one ACK back, no handshake round trip | Connection setup costs round trips over multi-hop paths | Same as B |
 | Files | App-level chunking, selective ACK, simple rate control (already required by §6.9) | Built-in windowing | Same as B |
@@ -476,7 +478,7 @@ Options:
 | Work | Verify/extend Datagram2/3 in the fork; implement frame reliability (needed anyway, §8) | Implement the streaming protocol in Rust | Becomes a private SAM-like API; weakens router replaceability |
 | Risk | No built-in congestion control; usable datagram size from E-10 (largest I2CP payload 62 686 bytes [M: F-9]); protocols 19/20 pass through I2CP with a router-side sender check (`inim.requireDatagramSender`) [M: F-9] | Large implementation, tuning | Lock-in |
 
-**Proposed:** A for messages, files and calls; keep B as a compatible fallback only if E-3 shows datagram reliability is inadequate. Final decision by experiment E-3 (first-message latency cold/warm, p50/p95 delivery time, loss, throughput, behavior with revoked credentials). The `I2pTransport` contract (§7.10) is written so either choice fits.
+**Decided (ADR-002, E-3 [M], CI run 49144302859):** A for every unit — messages, control frames, file chunks and, later, calls. B is not implemented; C stays rejected. On the stand a datagram and its `ACK` answered faster than a stream message (warm p95 2–3 ms against ≈ 1 s; a new stream's first answer ≈ 0.3–1.3 s), a window of 8 × 4 KiB Datagram3 chunks moved 1 MiB as fast as streaming (3 768 against 2 766 KiB/s), and revocation stops both alike. Datagram3 with the router's sender check (`inim.requireDatagramSender`, always on) is the default unit; a frame not acknowledged in time is retried once as a Datagram2 (its signature proves the sender even when the receiver's copy of the sender's LeaseSet has expired). Frame-layer requirements [M: E-3]: to a peer without an established session send one unit and wait for its `ACK` (or at least 200 ms) before the next (a burst of first units loses all but one or two to the receiver's New Session limit); every unit has a retry timer (`MessageStatus` 4 means sent, not delivered); revocation is silent and shows only as missing `ACK`s; chunks above 4 KiB wait for E-10. The `I2pTransport` contract (§7.10) is unchanged.
 
 Whatever is chosen, the sender of every inbound unit must be an **authenticated Destination** that maps to an authorized contact (§7.6). With `inim.requireDatagramSender` the router delivers a Datagram2/3 only with a router-proven sender (F-9); the core still checks the contact's static keys (§7.6). A first message to a peer that may not hold the sender's LeaseSet (enrollment) is a Datagram2. Encoding rules for the core: [f9-datagrams.md §3](../plans/f9-datagrams.md).
 
@@ -913,7 +915,7 @@ This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I
 | Relays | None required; I2P-hosted relays later |
 | Transport | Encrypted LeaseSets + per-client DH auth only |
 | Router | INIM i2pd fork via I2CP; replaceable behind `I2pTransport` |
-| Data plane | Datagram-first (proposed); streaming fallback; ADR-002 |
+| Data plane | Datagram-first (decided, E-3): Datagram3 with sender check, Datagram2 retry; ADR-002 |
 | Destination | One persistent per profile |
 | Authorization | Per-peer, client-generated keys; bootstrap creds short-lived and rotated |
 | Group transport | MLS-carried `transport.offer`; policy `ask`/`auto`/`never` |
@@ -959,7 +961,7 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | F-8 | I2CP and the control channel over Unix socket / in-process pipe; no TCP listener by default | Other apps must not reach I2CP (it has no authentication) |
 | F-9 | Datagram2 (protocol 19) and Datagram3 (20) over I2CP [M: present]; router-side sender check `inim.requireDatagramSender`; I2CP payload limit | ADR-002 |
 | F-11 | I2CP lookup of blinded (b33) destinations using the session's own F-1 key ring (no fallback to the shared local destination), returning the resolved Destination to the session so `SendMsgTo` works; the core re-issues it after expiry and rotation | Stock I2CP cannot resolve Secret Destinations |
-| F-10 | Reproducible builds, Android native library target (router as a library with a C API called by the core over FFI; no JNI bindings, ADR-008), pinned upstream base, patch series kept rebased | Maintenance |
+| F-10 | Reproducible builds, Android native library target (router as a library with a C API called by the core over FFI; no JNI bindings, ADR-008), pinned upstream base, patch series kept rebased [M: patch `0019`, `libinim_i2pd.so` reproducible] | Maintenance |
 | F-12 | I2CP ingestion of a client-built Encrypted LS2 with per-client DH auth: signature, blinded key of the day, expiry within that day, inner layer read with the self entry, store hash of that day; anything else refused; `inim.requireClientAuthLeaseSet` (ADR-018) | The core builds the LeaseSet (§7.1) |
 
 ---
@@ -990,7 +992,7 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 | E-0 (Phase 0) | MDK engine over an INIM transport stand-in, no Nostr transport crate: 1:1 and group, concurrent commits, crash safety, no relay list, Welcome sizes | Engine pin decided (ADR-001); criteria in `e0-test-matrix.md`; local results 2026-12-14 all rows pass (`e0-results.md`), CI run of record pending |
 | E-1 | Secret LeaseSet with DH auth between two independent routers works end-to-end; cases: right key, wrong key, no key, key removed with a cached LeaseSet (cache evicted), key removed after an **established two-way session** (session closed), LeaseSet expired (core re-resolves), LeaseSet without client auth (core rejects); key ring filled by a test-only preload file | Authorized connects; unauthorized fails; after key removal no further delivery, also over an established session; no secrets in logs |
 | E-2 | Key ring (F-1) with ≥ 20 remote Destinations on one session | Correct key per peer |
-| E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | Decides ADR-002 |
+| E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | [M] A: datagram-first (ADR-002); frame-layer requirements in §7.4 |
 | E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | [M] Yes, by identity, until the client's bundled LeaseSet expires (§6.5 step 3) |
 | E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | Matches §7.9 claims or the claims are corrected |
 | E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | [M] T ≤ 82; padding of the total in buckets (§7.5) |
