@@ -70,10 +70,16 @@ type is dropped and counted.
 
 **EVENT body** — one transport message of the binding, CBOR map:
 `k` = 0 group message / 1 Welcome; `g` = the group delivery address
-(the MLS group id; only for `k` = 0); `m` = the MLS bytes, unchanged.
+(the MLS group id; only for `k` = 0); `m` = for a Welcome the MLS
+Welcome bytes, for a group message the MLS message wrapped under its epoch:
+`nonce(12) ‖ ChaCha20-Poly1305(key, nonce, mls, "inim/i2p/group-wrap/v1")` with key = the epoch's `MLS-Exporter("marmot", "group-event", 32)` (the key the engine gives every peeler) and nonce = the first 12 bytes of `SHA-256("inim/i2p/group-wrap/nonce/v1" ‖ key ‖ mls)`. A receiver that has not adopted that epoch's branch cannot open
+it; the engine then keeps the message (`TransportDeferred`, not ACKed) and
+tries it again against its candidate branches (the peeler contract; added
+2026-12-15, results finding 1).
 
 **Ids are recomputed by the receiver, never trusted from the wire.**
-- group message: `SHA-256("INIM/i2p/msg/v1" ‖ u64be(len m) ‖ m)` (as E-0);
+- group message: `SHA-256("INIM/i2p/msg/v1" ‖ u64be(len m) ‖ m)` over the
+  wrapped bytes (as E-0);
 - Welcome: `SHA-256("INIM/i2p/welcome/v1" ‖ u64be(32) ‖ recipient ‖ u64be(len m) ‖ m)`,
   recipient = the receiver's own account id. (E-0 also hashed the sender's
   local id, which the receiver cannot know; dropped.)

@@ -1,10 +1,11 @@
 //! INIM's Marmot layer (spec v0.12 §6): the pinned MDK engine
 //! (`cgka-engine` + `storage-sqlite`) over INIM's own transport binding.
 //!
-//! The binding (ADR-021, `docs/plans/p3-binding.md`): MLS bytes pass through
-//! unchanged inside INIM `EVENT` frames (`inim-wire`); transport ids are
-//! content-derived and recomputed by the receiver; Welcomes travel raw over
-//! the authorized I2P session (no inbox seal). Frames, fragmentation, ACK
+//! The binding (ADR-021, `docs/plans/p3-binding.md`): a group message is
+//! wrapped under its epoch's group-event exporter key ([`I2pPeeler`]) inside
+//! an INIM `EVENT` frame (`inim-wire`); transport ids are content-derived and
+//! recomputed by the receiver; Welcomes travel raw over the authorized I2P
+//! session (no inbox seal). Frames, fragmentation, ACK
 //! levels and retry are `inim-wire` and `inim-node`.
 //!
 //! What this crate never links: `transport-nostr*`, `nostr-directory`,
@@ -56,27 +57,94 @@ pub const INIM_APP_COMPONENTS: [AppComponentId; 3] = [
     GROUP_LIFECYCLE_COMPONENT_ID,
 ];
 
-/// Group-message side of the INIM I2P binding: the MLS message bytes are
-/// the payload; the id is content-derived, so a retry of the same
-/// ciphertext has the same id (spec §6.7 "retries resend identical bytes");
-/// the delivery address is the engine's transport group id (the MLS group id
-/// when no Nostr routing component exists, which INIM never creates).
+/// Snapshot key of `MLS-Exporter("marmot", "group-event", 32)`, the epoch
+/// key the engine hands every peeler (the key Marmot's own transports wrap
+/// group messages with).
+pub const GROUP_EVENT_KEY_LABEL: &str = "marmot/group-event";
+/// AEAD associated data of INIM's group wrap (domain separation).
+const GROUP_WRAP_AAD: &[u8] = b"inim/i2p/group-wrap/v1";
+const NONCE_LEN: usize = 12;
+
+/// Group-message side of the INIM I2P binding (ADR-021): the MLS message is
+/// wrapped as `nonce(12) ‖ ChaCha20-Poly1305(key, nonce, mls, aad)` with the
+/// epoch's group-event exporter key, as Marmot's transports do. The engine
+/// relies on that layer: a message sealed under an epoch or branch it has
+/// not adopted fails to peel (`DecryptFailed`), and the engine keeps it
+/// (`TransportDeferred`) and tries it against its candidate branches,
+/// instead of failing inside MLS for good (p3-results finding 1). The nonce
+/// is derived from the key and the MLS bytes, so a wrap is reproducible.
+/// The id is content-derived over the wrapped bytes, so a retry of the same
+/// bytes has the same id (spec §6.7); the delivery address is the engine's
+/// transport group id (the MLS group id when no Nostr routing component
+/// exists, which INIM never creates).
 #[derive(Debug, Default)]
 pub struct I2pPeeler;
+
+fn group_key(ctx: &GroupContextSnapshot) -> Result<&[u8], PeelerError> {
+    ctx.exporter_secret(GROUP_EVENT_KEY_LABEL)
+        .ok_or_else(|| PeelerError::MissingContext {
+            label: GROUP_EVENT_KEY_LABEL.into(),
+        })
+}
+
+/// `nonce ‖ AEAD(key, nonce, mls, GROUP_WRAP_AAD)`.
+pub fn wrap_group_bytes(key: &[u8], mls: &[u8]) -> Result<Vec<u8>, PeelerError> {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"inim/i2p/group-wrap/nonce/v1");
+    h.update(key);
+    h.update(mls);
+    let digest = h.finalize();
+    let nonce = &digest[..NONCE_LEN];
+    let cipher = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
+        .map_err(|e| PeelerError::WrapFailed(e.to_string()))?;
+    let ct = cipher
+        .encrypt(
+            chacha20poly1305::Nonce::from_slice(nonce),
+            Payload {
+                msg: mls,
+                aad: GROUP_WRAP_AAD,
+            },
+        )
+        .map_err(|_| PeelerError::WrapFailed("group wrap".into()))?;
+    let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
+    out.extend_from_slice(nonce);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+/// Opens [`wrap_group_bytes`]; `DecryptFailed` under any other key.
+pub fn unwrap_group_bytes(key: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, PeelerError> {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    let Some((nonce, ct)) = wrapped.split_at_checked(NONCE_LEN) else {
+        return Err(PeelerError::Malformed("group wrap too short".into()));
+    };
+    let cipher = chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
+        .map_err(|_| PeelerError::DecryptFailed)?;
+    cipher
+        .decrypt(
+            chacha20poly1305::Nonce::from_slice(nonce),
+            Payload {
+                msg: ct,
+                aad: GROUP_WRAP_AAD,
+            },
+        )
+        .map_err(|_| PeelerError::DecryptFailed)
+}
 
 impl TransportPeeler for I2pPeeler {
     fn peel_group_message(
         &self,
         msg: &PreparedGroupMessage<'_>,
-        _ctx: &GroupContextSnapshot,
+        ctx: &GroupContextSnapshot,
     ) -> Result<PeeledMessage, PeelerError> {
+        let bytes = unwrap_group_bytes(group_key(ctx)?, &msg.content)?;
         Ok(PeeledMessage {
             id: msg.message.id.clone(),
             group_id: None,
             sender: None,
-            content: PeeledContent::MlsMessage {
-                bytes: msg.message.payload.clone(),
-            },
+            content: PeeledContent::MlsMessage { bytes },
             origin: msg.message.clone(),
         })
     }
@@ -86,9 +154,10 @@ impl TransportPeeler for I2pPeeler {
         payload: &EncryptedPayload,
         ctx: &GroupContextSnapshot,
     ) -> Result<TransportMessage, PeelerError> {
+        let wrapped = wrap_group_bytes(group_key(ctx)?, &payload.ciphertext)?;
         Ok(TransportMessage {
-            id: MessageId::new(inim_wire::group_message_id(&payload.ciphertext).to_vec()),
-            payload: payload.ciphertext.clone(),
+            id: MessageId::new(inim_wire::group_message_id(&wrapped).to_vec()),
+            payload: wrapped,
             timestamp: Timestamp(0),
             causal_deps: vec![],
             source: TransportSource(SOURCE.into()),

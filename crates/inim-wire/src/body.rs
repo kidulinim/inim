@@ -58,7 +58,8 @@ pub enum EventKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventBody {
     pub kind: EventKind,
-    /// The MLS bytes, unchanged.
+    /// Group message: the MLS message wrapped under its epoch's key
+    /// (ADR-021 item 1); Welcome: the MLS Welcome bytes.
     pub m: Vec<u8>,
 }
 

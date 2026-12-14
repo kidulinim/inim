@@ -152,9 +152,8 @@ impl Link {
     /// due. A peer is silent when it has sent nothing since that frame's
     /// last attempt left (offline, or the network is split). Retries to a
     /// silent peer go out only with this frame's, in send order
-    /// (p3-binding §6), so that when the peer is back it gets the frames in
-    /// the order they were sent (a commit before its child: results
-    /// finding 1, case B).
+    /// (p3-binding §6): fewer retries while the peer is away, and when it is
+    /// back it gets the frames in the order they were sent.
     fn silent_heads(&self) -> BTreeMap<Npub, u64> {
         self.silent_heads_of(None)
     }

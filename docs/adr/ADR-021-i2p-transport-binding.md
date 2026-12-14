@@ -42,7 +42,14 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
 ## Decided for Phase 3 (2026-12-14; details in p3-binding.md)
 
 1. **Frames** (§6.3, ADR-003 profile): CBOR map `v`, `t`, `id`, `fr`, `b`;
-   `EVENT` body `{k: 0 group | 1 Welcome, g: group id (k = 0), m: MLS bytes}`.
+   `EVENT` body `{k: 0 group | 1 Welcome, g: group id (k = 0), m}`; for a
+   Welcome `m` is the MLS Welcome bytes; for a group message `m` is the MLS
+   message wrapped under its epoch: `nonce(12) ‖ ChaCha20-Poly1305(key, nonce, mls, "inim/i2p/group-wrap/v1")` with key = the epoch's `MLS-Exporter("marmot", "group-event", 32)` (the key the engine gives every peeler) and nonce = the first 12 bytes of `SHA-256("inim/i2p/group-wrap/nonce/v1" ‖ key ‖ mls)` (added 2026-12-15). The
+   engine's peeler contract requires that layer: a message sealed under an
+   epoch or branch the receiver has not adopted must fail to peel, so that
+   the engine keeps it and tries it against its candidate branches
+   (`TransportDeferred`); without it such a message failed inside MLS for
+   good (p3-results finding 1).
    Transport ids are **recomputed by the receiver** from `m` (Welcome:
    `SHA-256("INIM/i2p/welcome/v1" ‖ u64be(32) ‖ recipient ‖ u64be(len) ‖ m)`,
    recipient = the receiver's own account id); the `EVENT` frame id is the
@@ -58,9 +65,14 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    INIM side was projected; **H2 confirms on DELIVERED only**. DELIVERED
    carries `[epoch, 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖
    exporter("marmot/group-event"))]`; a sender counts `epoch_mismatch`.
-   Not acknowledged (the sender retries): engine errors,
-   `TransportDeferred`, and a group message for a group not joined yet
-   (`Ignored{UnknownGroup}` — its Welcome is still on the way; found by V1b).
+   Not acknowledged (the sender retries): engine errors, `ResourceRefused`
+   (dropped unpersisted at a retention cap), and a group message for a
+   group not joined yet (`Ignored{UnknownGroup}` — its Welcome is still on
+   the way; found by V1b). `TransportDeferred` is acknowledged since
+   2026-12-15: the engine keeps it durably (a `PeelDeferred` row, up to 32
+   epochs or 30 days) and processes it once it can open it, as a relay
+   holds what it cannot read (with the group wrap of item 1 a message of a
+   later epoch than the receiver's is `TransportDeferred`).
 4. **KeyPackages**: `KP_FETCH` / `KP_RESP` over the authorized session, a
    fresh KeyPackage per peer, idempotent by request id, ≤ 2 unconsumed per
    peer, never published; checked by the requester (identity = the peer's
@@ -84,14 +96,13 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    MDK `current-profile-required-set/v1` vector replayed over the binding;
    the transport checklist in [transport-i2p.md](../transport-i2p.md).
 
-**Found in Phase 3, open upstream**: when two admins on opposite sides of a
-partition each get their commit confirmed and applied, the healed group can
-stay split (MDK v0.23.0): the other branch's app messages are never counted
-as witnesses, and a rival child commit that arrives before its parent is
-dropped. Retries after a partition do not keep send order, so the binding
-meets the second case. Reproducers `crates/inim-mls/tests/upstream_partition_fork.rs`
-and `partition_fork_with_messages_stays_split`; matrix row V1 blocked, V1b
-covers the rest (p3-results.md, finding 1).
+**Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
+group wrap of item 1, a fork whose two commits were applied on opposite
+sides of a partition could stay split after the heal, and app messages of
+the winning branch could be lost: the binding passed raw MLS bytes, so the
+engine's handling of messages from branches it has not adopted never ran.
+Matrix row V4 (`crates/inim-mls/tests/partition_fork.rs`) covers it
+(p3-results.md, finding 1).
 
 ## Original open list (Phase 0)
 

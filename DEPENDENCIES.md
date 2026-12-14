@@ -64,7 +64,7 @@ AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency
 | Item | Value |
 |---|---|
 | App payload | Marmot app event (JSON, Nostr-style id over author, `created_at`, kind, tags, content); chat kind 9; INIM fixes `created_at` at send time (logical message id) |
-| Transport binding | INIM I2P binding (ADR-021, [transport-i2p.md](docs/transport-i2p.md)): frames (`inim-wire`, wire version 1, frame size 6 571 B, ≤ 64 fragments), raw MLS bytes, transport ids recomputed by the receiver, Welcomes inside the I2P session |
+| Transport binding | INIM I2P binding (ADR-021, [transport-i2p.md](docs/transport-i2p.md)): frames (`inim-wire`, wire version 1, frame size 6 571 B, ≤ 64 fragments), group messages wrapped under the epoch's group-event exporter key (ChaCha20-Poly1305), transport ids recomputed by the receiver, Welcomes inside the I2P session |
 | INIM app payloads | Marmot app kind 30078 with a `d` tag (`inim.profile.v1`, …; ADR-003) |
 | INIM app components | `0x8001`, `0x8003`, `0x800c` (+ leaf-only `0x8009`); never `0x8004` (set explicitly, `inim-mls` `INIM_APP_COMPONENTS`) |
 | Compatibility | content-compatible with Marmot v2; **not** wire-compatible with WhiteNoise clients (different transport) |
@@ -81,7 +81,7 @@ dependencies as resolved on 2026-12-14:
 | `clap` | 4.6.1 | CLI / daemon arguments |
 | `serde` / `serde_json` | 1.0.228 / 1.0.157 | JSON-RPC (local IPC) |
 | `argon2` | 0.5.3 | passphrase KDF |
-| `chacha20poly1305` | 0.10.1 | DB-key wrap |
+| `chacha20poly1305` | 0.10.1 | DB-key wrap; group-message wrap of the binding (`inim-mls`) |
 | `sha2` | 0.10.9 | migration checksums, transport ids |
 | `hkdf` | 0.12.4 | database keys |
 | `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`), profile events (`inim-node`) |

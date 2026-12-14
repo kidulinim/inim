@@ -1,32 +1,22 @@
-//! Upstream reproducer (MDK v0.23.0, not an INIM criterion): a fork whose
-//! two commits were each confirmed and applied on opposite sides of a 2|2
-//! partition stays split after the heal in two cases.
+//! V4 (AC-P3-D07): partition forks over INIM's binding at engine level.
+//! Four members, partition {alice, carol} | {bob, dave}; the two admins
+//! (alice, bob) each rename in epoch 1; each commit is confirmed by the
+//! member on its side and applied there. After the heal every member is on
+//! one branch and every message of that branch reaches every member.
 //!
-//! A. An application message sent on the other branch in the same epoch
-//!    number is returned as `Ignored{InvalidEncoding}` (a redelivery is a
-//!    `Duplicate`) and is never counted as a witness. A member sees
-//!    witnesses only for the branch it is on, so a side that posted keeps
-//!    its branch while the other side keeps its own by the tie-break: the
-//!    group stays split. And when the member later moves to that branch,
-//!    the message is never processed: it is lost at that member.
-//! B. A commit of a deeper rival branch that arrives before its parent is
-//!    dropped by the next convergence pass with no event; the parent,
-//!    arriving later, is evaluated alone and loses. Parent first, then the
-//!    child: the branch is re-evaluated and wins (`GroupStateRevalidated`).
+//! These scenarios once failed (results finding 1) while the binding passed
+//! raw MLS bytes: a message of a branch the receiver had not adopted failed
+//! inside MLS for good, so (A) it never counted as a witness and was lost if
+//! the receiver later moved to its branch, and (B) a child commit arriving
+//! before its parent was lost. The group wrap of ADR-021 item 1 makes such
+//! a message fail to peel instead; the engine keeps it and tries it against
+//! its candidate branches. The `a_*` and `b_*` tests are those cases, the
+//! `control_*` tests the ones that always merged.
 //!
-//! Marmot `protocol-core/convergence.md` counts a candidate branch's depth
-//! and witnesses inside the rollback horizon (`max_rewind_commits` = 5).
-//! The `a_*` and `b_*` tests assert that and fail today; the `control_*`
-//! tests pass today. Deterministic.
-//!
-//! Engine-level: the E-0 harness drives `cgka-engine` through the thin
-//! H1–H5 host (`inim_mls::host`) over an in-memory bus with a
-//! `ManualConvergenceClock` — no INIM frames, no I2P, no INIM node. A
-//! commit is confirmed on its first recipient's ACK (the analogue of a
-//! relay accepting the publication). Members: alice (founder), bob
-//! (admin), carol, dave; partition {alice, carol} | {bob, dave}; alice and
-//! bob each rename in epoch 1. Run with
-//! `cargo test -p inim-mls --test upstream_partition_fork -- --ignored --nocapture`.
+//! Engine-level: the E-0 harness drives `cgka-engine` through the thin H1–H5
+//! host (`inim_mls::host`, with INIM's peeler) over an in-memory bus with a
+//! `ManualConvergenceClock` — no INIM frames, no I2P, no INIM node. A commit
+//! is confirmed on its first recipient's ACK.
 mod support;
 
 use inim_mls::cgka_traits::engine::SendIntent;
@@ -367,16 +357,15 @@ fn run_timed(label: &str, steps: &[(&'static str, &'static str, usize, u64)]) ->
 
 /// A: everyone posts one message on its branch during the partition.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
 fn a_messages_on_both_branches() {
     assert!(run(true, true));
 }
 
 /// A: one message, on the branch the tie-break does not pick (carol, on
-/// alice's side). Alice counts it as a witness and stays; Bob and Dave
-/// cannot decrypt it and stay on Bob's branch by the tie-break.
+/// alice's side). Bob and Dave cannot open it under their branch; with raw
+/// MLS bytes it failed for good and the group stayed split, with the wrap
+/// it is kept, counts as a witness for Alice's branch, and all merge.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
 fn a_one_message_on_the_tie_break_losing_branch() {
     assert!(run_with(true, &["carol"]));
 }
@@ -385,9 +374,9 @@ fn a_one_message_on_the_tie_break_losing_branch() {
 
 /// B: Bob's branch is one commit deeper; at the heal its second commit
 /// reaches Alice and Carol before its first, each member converging in
-/// between (as a node does while it waits for the rest).
+/// between (as a node does while it waits for the rest). With raw MLS bytes
+/// the child was dropped and the group stayed split.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
 fn b_child_commit_before_its_parent() {
     assert!(run_schedule(
         "child first",
@@ -405,7 +394,6 @@ fn b_child_commit_before_its_parent() {
 /// B, the arrival times of an INIM node run (child first, parent 40–53 s
 /// later).
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
 fn b_child_first_node_timing() {
     assert!(run_timed(
         "child first, node timing",
@@ -470,12 +458,12 @@ fn winning_branch_message(deeper: bool) -> bool {
 
 /// A, the other side of it: Dave posts on Bob's branch, which wins the
 /// tie-break. His message reaches Alice and Carol while they are still on
-/// Alice's branch (same epoch number), so they ignore it
-/// (`InvalidEncoding`); after they move to Bob's branch it is readable but
-/// never processed (a redelivery is a `Duplicate`): lost at both.
+/// Alice's branch (same epoch number). With raw MLS bytes it failed for
+/// good (`Ignored{InvalidEncoding}`, a redelivery a `Duplicate`) and was
+/// lost at both after they moved; with the wrap it is kept and processed
+/// after the move.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
-fn a_message_on_the_winning_branch_lost_at_the_switch() {
+fn a_message_on_the_winning_branch_after_the_switch() {
     assert!(winning_branch_message(false));
 }
 
@@ -483,21 +471,18 @@ fn a_message_on_the_winning_branch_lost_at_the_switch() {
 
 /// Control: no application messages: merges (on Bob's branch).
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_no_messages() {
     assert!(run(true, false));
 }
 
 /// Control: the partition heals before either side applies its commit.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_healed_before_apply() {
     assert!(run(false, false));
 }
 
 /// Control: one message, on the branch the tie-break picks (dave): merges.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_one_message_on_the_tie_break_winning_branch() {
     assert!(run_with(true, &["dave"]));
 }
@@ -505,7 +490,6 @@ fn control_one_message_on_the_tie_break_winning_branch() {
 /// Control: Bob's branch one commit deeper, Alice posts on hers: merges on
 /// Bob's (the depth wins; one witness is no quorum).
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_deeper_rival() {
     assert!(run_deeper(true, &["alice"], 1));
 }
@@ -514,14 +498,12 @@ fn control_deeper_rival() {
 /// receivers' is buffered (`Buffered{epoch}`) and processed after they
 /// switch.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_message_on_the_deeper_winning_branch_kept() {
     assert!(winning_branch_message(true));
 }
 
 /// Control: child before parent, both delivered before any pass: merges.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_child_before_parent_in_one_pass() {
     assert!(run_full(true, &[], 1, true));
 }
@@ -529,14 +511,12 @@ fn control_child_before_parent_in_one_pass() {
 /// Control: parent first, then the child, each member converging in
 /// between: the parent loses at first, the child brings its branch back.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_parent_first_one_at_a_time() {
     assert!(run_all(true, &["alice"], 1, false, true));
 }
 
 /// Control: the arrival times of an INIM node run with the parent first.
 #[test]
-#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_parent_first_node_timing() {
     assert!(run_timed(
         "parent first, node timing",

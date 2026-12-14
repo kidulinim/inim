@@ -279,8 +279,7 @@ fn p2_projection() {
 /// one witness). Alice renames again (A2): Alice's branch is now deeper and
 /// Bob's has no witness quorum, so Carol moves to it and her row of Dave's
 /// message becomes `invalidated`. Every commit reaches Carol after its
-/// parent, so the outcome does not depend on arrival order (a child that
-/// arrives first is dropped upstream, results finding 1).
+/// parent, so the outcome does not depend on arrival order.
 #[test]
 fn p2_invalidation() {
     let names = ["alice", "bob", "carol", "dave"];
@@ -340,17 +339,13 @@ fn p2_invalidation() {
     g0(&net, "p2 invalidation");
 }
 
-/// Upstream reproducer through the node (not part of the matrix): two
-/// admins on opposite sides of a 2|2 partition each commit in the same
-/// epoch; both commits are confirmed and applied on their side, and every
-/// member posts on its branch. After the heal each member ignores the other
-/// branch's messages (`Ignored{InvalidEncoding}`), counts witnesses only for
-/// its own branch, and keeps it: the group stays split (MDK v0.23.0;
-/// results finding 1, engine-level reproducer
-/// `inim-mls/tests/upstream_partition_fork.rs`). Run with `--ignored`.
+/// V4 through the node: two admins on opposite sides of a 2|2 partition
+/// each commit in the same epoch; both commits are confirmed and applied on
+/// their side, and every member posts on its branch. After the heal every
+/// member is on one branch (with raw MLS bytes this stayed split: results
+/// finding 1).
 #[test]
-#[ignore = "upstream reproducer: a partition fork with messages on both branches stays split (MDK v0.23.0)"]
-fn partition_fork_with_messages_stays_split() {
+fn partition_fork_with_messages_merges() {
     let names = ["alice", "bob", "carol", "dave"];
     let (mut net, group) = fork(55, &["alice", "carol", "bob", "dave"]);
     let branch: Vec<String> = names

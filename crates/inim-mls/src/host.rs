@@ -111,12 +111,16 @@ pub enum Received {
 
 impl Received {
     /// H3: whether the frame may be ACKed to its sender. Everything the
-    /// engine durably took (or durably knows it does not want) is ACKed;
-    /// a transient engine error is not, so the sender retries.
+    /// engine durably took (or durably knows it does not want) is ACKed: a
+    /// `TransportDeferred` message is retained (a `PeelDeferred` row, up to
+    /// 32 epochs or 30 days) and processed once the engine can open it, as
+    /// a relay holds what it cannot read. Not ACKed, so the sender retries:
+    /// a transient engine error, and `ResourceRefused` (dropped unpersisted
+    /// at a retention cap; redelivery is the recovery path).
     pub fn ackable(&self) -> bool {
         match self {
             Received::Joined(_) | Received::DuplicateWelcome => true,
-            Received::Ingested(o) => !matches!(o, IngestOutcome::TransportDeferred { .. }),
+            Received::Ingested(o) => !matches!(o, IngestOutcome::ResourceRefused { .. }),
         }
     }
 }

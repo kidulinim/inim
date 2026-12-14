@@ -32,6 +32,7 @@ than 6 571 bytes was handed to the simulated transport.
 | B4 | D01 | `b4_ack_levels` | RECEIVED per fragment; DELIVERED only after `ingest`/`join_welcome` returned; a commit whose fragments were all RECEIVED but not ingested is not confirmed; confirmed on the first DELIVERED |
 | B5 | D01 | `b5_retry_policy` | dropped units are retried with identical bytes; attempt 1 Datagram3, attempt 2 Datagram2; delays 3 s, ×2, ±20 %, capped; to a cold peer the second unit leaves only after the first `ACK` or 200 ms; a retry resends only fragments not RECEIVED |
 | B6 | D01 | `link::tests::retries_in_send_order_after_silence` | to a peer silent since the last attempt of its oldest waiting frame, no other frame is retried ahead of that frame (each retry of a newer frame goes in the same burst, after it); when the peer is heard again every waiting frame leaves at once, in send order |
+| B7 | D01 | `b7_group_wrap` | a group message's `EVENT` body is the MLS message wrapped under its epoch's group-event exporter key (ADR-021 item 1): it opens under that key to the MLS bytes the receiver ingested, the wrap is reproducible, and it does not open under the next epoch's key |
 | K1 | D02 | `k1_fetch` | `KP_FETCH` → `KP_RESP`: the KeyPackage's identity is the responder's npub, Current profile, current capabilities, never advertises `0x8004` |
 | K2 | D02 | `k2_per_peer` | two peers get different KeyPackages; a repeated request id gets the same one; a third outstanding request from one peer gets an existing one (≤ 2 unconsumed per peer); KeyPackage bytes travel only to the peer they were issued to |
 | K3 | D02 | `k3_invalid_refused` | a KeyPackage for another npub, with tampered bytes, or with a proof by another key is refused (`kp_invalid`); no group is created with it |
@@ -47,6 +48,7 @@ than 6 571 bytes was handed to the simulated transport.
 | V1b | D07 | `v1b_fault_campaign_one_side` | V1's campaign (20 seeds × 5 nodes, same faults, partition, invite, removal, messages) with the renames by one admin, so no fork spans the partition: snapshots equal for every member; every message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
 | V2 | D07 | `v2_concurrent_commits` | two admins commit in the same epoch under delay and duplication; all members converge on one branch; nothing applied before its publication was confirmed (no epoch change at the committer before the first DELIVERED) |
 | V3 | D07 | `v3_partition_fork_deeper_branch_merges` | 5 seeds (`INIM_P3_V3_RUNS`), 4 nodes, 2\|2 partition for 120 s: the two admins rename in the same epoch, one side renames again (its branch deeper), the other side posts; after the heal every member is on the deeper branch and the delivered message on the other branch is `invalidated` |
+| V4 | D07 | `crates/inim-mls/tests/partition_fork.rs` (13 tests), `partition_fork_with_messages_merges` | a 2\|2 partition fork of two admins' commits, each applied on its side, merges after the heal onto one branch on every member, and every app message of that branch reaches every member: with messages on both branches, on either side of the tie-break, on the winning branch before the switch, and with a child commit arriving before its parent (with a convergence pass between) |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
 | X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
@@ -64,18 +66,22 @@ Rows marked "(= §15.1 …)" are the same criterion as that §15.1 row; C2 is
 Made while implementing, before any CI run; no row was relaxed after a run.
 
 - **V1b** added. V1 as written (renames from admins on both sides of the
-  partition, with messages) splits the group for good with MDK v0.23.0
-  (results, finding 1): V1 stays as it is, as an ignored test marked
-  blocked upstream; V1b covers everything else.
+  partition, with messages) split the group with the binding as first
+  written (results, finding 1): V1 stays as it is, as an ignored test;
+  V1b covers everything else.
 - **P2**: its last clause needs a branch that loses after delivery; it is
   its own test `p2_invalidation`. The other clauses are `p2_projection`.
   First written over a 2|2 partition fork and ignored as blocked upstream;
   rewritten the same day (no run of record yet) so that every commit
-  reaches the member after its parent, which avoids the upstream behavior
+  reaches the member after its parent, which avoided the binding's defect
   (results, finding 1, case B). The criterion is unchanged.
 - **B6, V3** added (2026-12-15, still before any run of record) with the
-  retry order to a silent peer (ADR-021 item 5), INIM's mitigation of
-  results finding 1, case B.
+  retry order to a silent peer (ADR-021 item 5).
+- **B7, V4** added (2026-12-15, still before any run of record) with the
+  group wrap (ADR-021 item 1, results finding 1). V4 is the former
+  upstream reproducer: the cases it showed were the binding's.
+- **V1** stays ignored, now as open in INIM (results finding 8), no longer
+  as blocked upstream.
 - **X3**: MDK `v0.23.0` has 34 portable scenario vectors, not 37 (the count
   had included other fixture kinds); "the other 36" → "the other".
 - **K3**: the engine refuses to build a KeyPackage whose proof is by

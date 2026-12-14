@@ -99,7 +99,13 @@ fn b1_event_mapping() {
     // history row carries the engine's id of the MLS message: SHA-256 of
     // the MLS bytes, the same on every member whatever the binding.
     assert_eq!(net.n("bob").stat("id_mismatch"), 0);
-    let mls_id: [u8; 32] = Sha256::digest(&ev.m).into();
+    let key = net
+        .n("bob")
+        .host()
+        .exporter(&inim_mls::cgka_traits::types::GroupId::new(group.clone()))
+        .expect("key");
+    let mls = inim_mls::unwrap_group_bytes(&key, &ev.m).expect("wrapped under the epoch key");
+    let mls_id: [u8; 32] = Sha256::digest(&mls).into();
     assert!(
         rows(&mut net, "bob", &group)
             .iter()
@@ -462,4 +468,54 @@ fn b5_retry_policy() {
         "B5 retry delays {delays:?} ms (D3/D2 alternating, identical bytes, cap {RETRY_CAP_MS}); cold gaps {cold_gaps:?} ms at 1 s one-way, {fast_gaps:?} ms at 30 ms; warm burst; selective resend {per:?}"
     ));
     g0(&net, "b5");
+}
+
+/// B7: a group message's `EVENT` body is the MLS message wrapped under its
+/// epoch's group-event exporter key: it opens to the MLS bytes the receiver
+/// ingested (the history row's id is their SHA-256) and fails under the
+/// next epoch's key.
+#[test]
+fn b7_group_wrap() {
+    use inim_mls::cgka_traits::types::GroupId;
+    let mut net = SimNet::new(&["alice", "bob"], 17).expect("net");
+    let group = found(&mut net, "alice", &["bob"], &[]);
+    let gid = GroupId::new(group.clone());
+    let key = net.n("bob").host().exporter(&gid).expect("key");
+    let since = net.log.len();
+    say_now(&mut net, "alice", &group, "wrapped");
+    assert!(net.settle(60_000).expect("settle"));
+    let bodies = event_bodies(&net, "alice", "bob", since);
+    let ev = bodies
+        .values()
+        .find(|b| matches!(b.kind, EventKind::Group { .. }))
+        .expect("group EVENT");
+    let mls = inim_mls::unwrap_group_bytes(&key, &ev.m).expect("opens under the epoch key");
+    assert_ne!(mls, ev.m, "the body is not the MLS bytes");
+    assert_eq!(ev.m.len(), mls.len() + 12 + 16, "nonce and tag");
+    let mls_id: [u8; 32] = Sha256::digest(&mls).into();
+    assert!(
+        rows(&mut net, "bob", &group)
+            .iter()
+            .any(|r| r.message_id == Some(mls_id))
+    );
+    assert!(
+        texts(&mut net, "bob", &group)
+            .iter()
+            .any(|(_, t)| t == "wrapped")
+    );
+    // Wrapping is reproducible (the nonce follows the key and the bytes).
+    assert_eq!(inim_mls::wrap_group_bytes(&key, &mls).expect("wrap"), ev.m);
+    // The next epoch's key does not open it.
+    net.call("alice", |n, now| n.rename(&group, "next", now))
+        .expect("rename");
+    assert!(net.settle(60_000).expect("settle"));
+    let next = net.n("bob").host().exporter(&gid).expect("key");
+    assert_ne!(next, key);
+    assert!(inim_mls::unwrap_group_bytes(&next, &ev.m).is_err());
+    report(&format!(
+        "B7 group message wrapped under the epoch key: body {} B = MLS {} B + 28; opens to the ingested MLS bytes, reproducible, refused under the next epoch's key",
+        ev.m.len(),
+        mls.len()
+    ));
+    g0(&net, "b7");
 }

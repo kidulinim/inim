@@ -222,10 +222,12 @@ impl HasGroup for inim_mls::host::Host {
 }
 
 /// V1 as written: renames from admins on both sides while the partition
-/// lasts, with messages. Blocked upstream: such a fork stays split (results
-/// finding 1; see V1b and `partition_fork_with_messages_stays_split`).
+/// lasts, with messages, an invite and a removal. Open in INIM (results
+/// finding 8): a member invited by a commit on the branch that loses is
+/// left on that branch, and a sender's own message on that branch is not
+/// marked invalidated.
 #[test]
-#[ignore = "blocked upstream: a partition fork with messages stays split (MDK v0.23.0)"]
+#[ignore = "open: an invite on a losing branch and own messages on it (results finding 8)"]
 fn v1_fault_campaign() {
     let mut splits = Vec::new();
     for seed in 1..=20u64 {
@@ -292,9 +294,7 @@ fn v2_concurrent_commits() {
 
 /// V1b (new row, fixed before its first run): V1's campaign with the
 /// concurrent renames on one side of the partition only, so that no fork
-/// spans the partition (V1 as written is blocked upstream: a partition fork
-/// with messages stays split, MDK v0.23.0, results finding 1; reproducer
-/// `partition_fork_with_messages_stays_split`).
+/// spans the partition (V1 as written is still open: results finding 8).
 #[test]
 fn v1b_fault_campaign_one_side() {
     let mut total = Outcome::default();
@@ -317,11 +317,8 @@ fn v1b_fault_campaign_one_side() {
 
 /// V3 (new row, fixed before its first run): a fork across a 2|2 partition
 /// in which Bob's side commits twice, so his branch is deeper, and Alice
-/// posts on hers. After the heal Bob's commits reach Alice and Carol; the
-/// link retries to a silent peer in send order, so the parent arrives
-/// before the child and every member selects Bob's deeper branch (an
-/// upstream engine drops a child that arrives first: results finding 1,
-/// case B). Carol's row of Alice's message becomes `invalidated`.
+/// posts on hers. After the heal every member selects Bob's deeper branch,
+/// and Carol's row of Alice's message becomes `invalidated`.
 #[test]
 fn v3_partition_fork_deeper_branch_merges() {
     let names = ["alice", "bob", "carol", "dave"];

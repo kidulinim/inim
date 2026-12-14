@@ -49,15 +49,14 @@ of Marmot v2, and INIM uses it as it is:
   of the lower committer, as convergence.md orders it, and no committer
   applies its commit before the first DELIVERED; C1/C2 crash and SIGKILL
   over real frames; V1b (one committer during a 2|3 partition) converges.
-- **Open upstream (Phase 3)**: two admins on opposite sides of a partition,
-  each confirmed by a member on its side, can stay split after the heal
-  (MDK v0.23.0): a pass runs, but the other branch's app messages are
-  never counted as witnesses (`Ignored{InvalidEncoding}`), and a rival
-  child commit that arrives before its parent is dropped. Matrix row V1 is
-  blocked until the engine handles it; reproducers
-  `crates/inim-mls/tests/upstream_partition_fork.rs` (engine level) and
-  `crates/inim-node/tests/persistence.rs::partition_fork_with_messages_stays_split`
-  (p3-results.md, finding 1).
+- **Partition forks (Phase 3, fixed in the binding 2026-12-15)**: two
+  admins on opposite sides of a partition, each confirmed by a member on
+  its side, stayed split after the heal and lost app messages while the
+  binding passed raw MLS bytes: the engine's handling of messages from
+  branches it has not adopted runs only when the transport layer fails for
+  them. Group messages are now wrapped under their epoch's key (ADR-021
+  item 1); matrix row V4 (`crates/inim-mls/tests/partition_fork.rs`, 13
+  scenarios) and V1 cover it (p3-results.md, finding 1).
 
 ## Group status shown to the user (Phase 3)
 Engine lifecycle `Unrecoverable` → **`FORKED`** (sending halts); `Recovering`

@@ -32,7 +32,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=111
+MIN_TESTS=126
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -109,6 +109,7 @@ b2_size_discipline
 b3_allowlist
 b4_ack_levels
 b5_retry_policy
+b7_group_wrap
 k1_fetch
 k2_per_peer
 k3_invalid_refused
@@ -124,6 +125,20 @@ c2_sigkill_stress
 v1b_fault_campaign_one_side
 v2_concurrent_commits
 v3_partition_fork_deeper_branch_merges
+a_messages_on_both_branches
+a_one_message_on_the_tie_break_losing_branch
+a_message_on_the_winning_branch_after_the_switch
+b_child_commit_before_its_parent
+b_child_first_node_timing
+control_no_messages
+control_healed_before_apply
+control_one_message_on_the_tie_break_winning_branch
+control_deeper_rival
+control_message_on_the_deeper_winning_branch_kept
+control_child_before_parent_in_one_pass
+control_parent_first_one_at_a_time
+control_parent_first_node_timing
+partition_fork_with_messages_merges
 x1_bip340
 x2_marmot_app_event
 x3_mdk_vectors
@@ -175,7 +190,7 @@ fi
 # C8
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
-           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' \
+           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
