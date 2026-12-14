@@ -1,0 +1,260 @@
+# Phase 3 — Marmot over a simulated transport: design
+
+Lane L3, `crates/` only. Spec v0.12 §13 Phase 3: the INIM I2P binding
+(ADR-021) over an in-process transport; KeyPackages; 1:1 and group creation;
+Welcome / commit / application messages; profiles (§5.4); persistence with the
+store-of-record split (ADR-007 D); convergence under injected delay,
+duplication and partition; crash injection around send, ingest and ACK;
+vectors against the engine's conformance vectors. Register AC-P3-D01…D09.
+Criteria: [p3-test-matrix.md](p3-test-matrix.md), fixed before the first run.
+
+This document decides ADR-021's open items 1, 3, 4, 5 and 6 (item 2 was
+decided by E-10) and the Phase 3 parts of ADR-003 and ADR-005. Inputs:
+E-0 ([e0-results.md](e0-results.md)), E-3 / ADR-002 (datagram-first), E-10
+([e10-results.md](e10-results.md), frame size 6 571 B), the Marmot spec at
+`487afcd1` (`transports/README.md` checklist, `foundation/application-messages.md`,
+`foundation/conformance.md`, `protocol-core/retained-history.md`), MDK `v0.23.0`.
+
+## 1. Shape of the code
+
+```
+inim-cbor   (exists)  deterministic CBOR (ADR-003 profile)
+inim-wire   (new)     frames §6.3: codec, type registry, bodies, ids,
+                      fragmentation and reassembly, size limits. No engine,
+                      no I/O; MSRV 1.90; fuzzable.
+inim-mls    (exists)  engine binding + host contract H1–H5 (ADR-007);
+                      gains the EVENT mapping and receiver-side ids.
+inim-node   (new)     the sans-IO node: frame layer (outbox from the engine's
+                      fanouts, retry, pacing, ACK levels, selective
+                      retransmit), KeyPackage exchange, groups, delivered
+                      messages, profiles. Feature `sim`: the in-process
+                      network with fault injection used by the tests.
+inim-core   (exists)  owns the INIM database schema: migration 0002 adds the
+                      Phase 3 tables.
+```
+
+**Sans-IO.** A node is a state machine: `on_datagram(from, bytes, now)` and
+`on_tick(now)` return what to send and when to wake next; nothing in it
+blocks, sleeps or opens sockets. The engine is synchronous already. Phase 4
+puts the same node behind the daemon (tokio, I2CP, the real
+`I2pTransport`, §7.10); Phase 3 drives it from a deterministic simulated
+network with virtual time, so every fault run is reproducible from its seed.
+
+**Peers.** A node knows its peers as `(npub, Destination hash)` pairs in the
+INIM database (`peers`). Phase 4 fills it through Enrollment; Phase 3 tests
+fill it directly. A frame from a Destination that is not a peer is dropped
+before parsing (§7.6). Fanout endpoints stay member ids
+(`inim-member:<hex>`, E-0); the node resolves the Destination when it sends,
+so a member's Destination can change without touching frozen fanouts.
+
+## 2. Frames (ADR-021 item 1; ADR-003 registry)
+
+Every datagram payload is one frame, a CBOR map in the ADR-003 profile:
+
+| Key | Value | Spec §6.3 |
+|---|---|---|
+| `v` | wire version, `1` | `v` |
+| `t` | frame type (table below) | `t` |
+| `id` | 16 bytes | `id` |
+| `fr` | `[index, count]`, only on fragments | `frag` |
+| `b` | body bytes | `body` |
+
+Type codes: `HELLO` 1, `EVENT` 2, `ACK` 3, `KP_FETCH` 4, `KP_RESP` 5,
+`SYNC_REQ` 6, `SYNC_RESP` 7, `ENROLL_REQ` 8, `ENROLL_RESP` 9, `PING` 10;
+reserved for relays (§19) 32–36 (`MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`,
+`KP_PUBLISH`, `KP_LOOKUP`) and for hubs 48–50 (`HUB_JOIN`, `HUB_EVENT`,
+`HUB_SYNC`). Phase 3 sends `EVENT`, `ACK`, `KP_FETCH`, `KP_RESP` and `PING`;
+it encodes and decodes all ten defined types. A frame with another `v` is
+refused with `protocol_mismatch` (no downgrade, §12); an unknown or reserved
+type is dropped and counted.
+
+**EVENT body** — one transport message of the binding, CBOR map:
+`k` = 0 group message / 1 Welcome; `g` = the group delivery address
+(the MLS group id; only for `k` = 0); `m` = the MLS bytes, unchanged.
+
+**Ids are recomputed by the receiver, never trusted from the wire.**
+- group message: `SHA-256("INIM/i2p/msg/v1" ‖ u64be(len m) ‖ m)` (as E-0);
+- Welcome: `SHA-256("INIM/i2p/welcome/v1" ‖ u64be(32) ‖ recipient ‖ u64be(len m) ‖ m)`,
+  recipient = the receiver's own account id. (E-0 also hashed the sender's
+  local id, which the receiver cannot know; dropped.)
+- The frame id of an `EVENT` is the first 16 bytes of that transport id. A
+  receiver that reassembles a body whose recomputed id does not start with
+  the frame id drops it without `ACK` (a mixed-up or corrupted fragment set
+  never reaches the engine). The same MLS message sent by another member
+  later (catch-up, Phase 8) has the same id and is deduplicated.
+- Control frames (`KP_FETCH`, `PING`, `HELLO`) take a random id; a retry
+  reuses it (§8.3).
+
+Bodies of the other types are in `inim-wire` (`ACK` §3, `KP_*` §4; `HELLO`:
+versions, features, max frame size; `PING`: empty). Nothing in a frame names
+a sender, conversation or content (§6.3): the group delivery address is the
+only conversation-linked datum, visible only to authorized peers inside I2P.
+
+## 3. Size and fragmentation (ADR-021 item 2, decided by E-10)
+
+- **No datagram above 6 571 bytes leaves the node** (the frame size of
+  record, n\* = 7 tunnel messages, valid for a Datagram2 retry as well). The
+  check sits in the send path, before the transport; above it the router may
+  drop silently while reporting success (E-10), so it is never relied on.
+- A frame whose encoding exceeds 6 571 B is fragmented: the `EVENT` body is
+  cut into pieces, every fragment carries the same `id` and `fr`. At most
+  **64 fragments** per frame (≈ 418 KB of body: a Welcome for about 1 200
+  members); a larger body is refused with `frame_too_large`. A bundled
+  LeaseSet (+≈ 760 B) only makes one datagram take 8 tunnel messages; no
+  margin is reserved for it (E-10).
+- Reassembly: per (peer, frame id), at most 8 frames in progress per peer and
+  4 MiB in total, 120 s after the last fragment; anything else is dropped and
+  counted. Fragments are deduplicated by index.
+
+## 4. ACK levels and confirmation (ADR-021 item 3)
+
+`ACK` body: a list of entries `{i: frame id, l: level, f?: [fragment indices]}`
+and an optional diagnostic `d: [epoch, 8 bytes]`.
+
+- **RECEIVED** (`l` = 0): the receiver holds these fragments (sent per
+  fragment, for selective retransmit). Also the answer to a `PING`.
+- **DELIVERED** (`l` = 1): `ingest` / `join_welcome` returned for the whole
+  frame — the engine committed it (H3). Sent again for every duplicate.
+- **H2 confirms on DELIVERED only**, from the first recipient; RECEIVED never
+  confirms a commit.
+- The diagnostic is `[epoch, first 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖
+  exporter("marmot/group-event"))]` of the receiver's group after ingest; a
+  sender that sees another value at the same epoch counts `epoch_mismatch`
+  (§6.7 "ACK diagnostics"). It reveals nothing about the key.
+- ACKs are not acknowledged; a lost ACK leads to a retry, which leads to a
+  new ACK (§8.3).
+
+## 5. KeyPackages without relays (ADR-021 item 4; spec §6.4)
+
+- `KP_FETCH` (empty body) from an authorized peer; `KP_RESP`
+  `{q: request id, k: KeyPackage bytes}` or `{q, e: error code}`.
+- **Per peer**: the responder issues a fresh KeyPackage for that peer and
+  records `(peer, request id, KeyPackage hash, bytes)` in `kp_issued`. The same
+  request id gets the same KeyPackage (idempotent retry); at most **2**
+  unconsumed KeyPackages per peer — a further request gets the newest
+  unconsumed one again. A peer never sees a KeyPackage issued to another.
+- The requester accepts a KeyPackage only if its credential identity equals
+  the peer's npub, it is a Current-profile KeyPackage advertising the
+  current capabilities, and it is unexpired; otherwise `kp_invalid` and it
+  asks again. The engine re-validates everything (account proof included)
+  when the KeyPackage is used.
+- Consumption: when a Welcome made from a KeyPackage is joined, the engine
+  consumes its private material; the issuer's record is marked consumed. An
+  issued KeyPackage not consumed within its lifetime is deleted
+  (`delete_key_package`).
+- Never published: KeyPackage bytes go only into `KP_RESP` (and, Phase 4,
+  `ENROLL_REQ`) to the peer they were issued to.
+- INIM's KeyPackages advertise only the components INIM implements
+  (`0x8001`, `0x8003`, `0x800c` and the leaf-only `0x8009`), never `0x8004`;
+  a group that requires the Nostr routing component therefore cannot add an
+  INIM member, and INIM never joins one (`relay_list_not_inim`, AC-T-23).
+
+## 6. Delivery: retry, pacing, give-up (ADR-021 item 5)
+
+The engine's frozen fanout (H1) is the outbox: it holds the bytes, the
+per-target status, attempt count and last attempt time. The node adds no
+outbox table; per-fragment progress lives in memory (after a restart every
+outstanding target gets all fragments again).
+
+| Rule | Value | Source |
+|---|---|---|
+| First retry | 3 s after the attempt | E-3, E-10 retry |
+| Backoff | ×2 per attempt, ±20 % jitter (deterministic from message id, target, attempt), cap 10 min | §8.3 |
+| Datagram kind | first attempt Datagram3, first retry Datagram2, then alternating | ADR-002 |
+| Cold peer (no frame received from it since start) | one unit in flight, ≥ 200 ms between units, until its first ACK | E-3 New Session limit |
+| Warm peer | up to 8 units in flight | E-3 window |
+| Selective retransmit | a retry resends only fragments not RECEIVED | §6.3 |
+| Secondary targets | after the first ACK the others are retried for 14 days (`sync_window`, §6.8), then abandoned (`abandon_secondary_targets`) | §6.8 |
+| Member left the group | its targets are abandoned | ADR-021 |
+| `KP_FETCH` | retried on the same schedule; gives up after 6 attempts with `kp_unavailable` | — |
+
+Retry is required even without loss: E-10's run of record lost one `ACK`
+(169/170) with every unit delivered.
+
+## 7. Store of record (ADR-007 D, refined)
+
+The **engine** database keeps MLS state, the frozen fanouts (outbox),
+inbound transport records for convergence (bounded by the engine's retained
+history) and the durable event outbox. It is not a chat history: the
+engine releases retained records (Marmot `retained-history.md`).
+
+The **INIM** database (migration 0002) keeps what belongs to the
+application and is not engine state:
+
+| Table | Holds | Key |
+|---|---|---|
+| `peers` | npub ↔ Destination hash, state | npub |
+| `kp_issued` | KeyPackages issued per peer (§5) | (peer, request id) |
+| `messages` | delivered Marmot app payloads (chat kind 9 and other kinds), author, epoch, state `delivered` / `invalidated` | MLS message id (unique), app event id |
+| `profiles` | newest valid kind-0 event per npub (§5.4) | npub |
+| `petnames` | local names, never shared | npub |
+
+This corrects spec §9.1 ("no INIM `messages` table"): the delivered payloads
+are the application's, the engine does not keep them. The projection (H3)
+writes `messages` / `profiles` idempotently by message id and only then
+deletes the events (`MessageReceived`, `GroupJoined`) from the engine's
+durable outbox. An `AppMessageInvalidated` event (a branch lost after
+delivery) marks the row `invalidated`; at restart rows still `delivered`
+whose engine record is `EpochInvalidated` are marked too.
+
+Group status shown to the user/agent: engine lifecycle `Unrecoverable` →
+`FORKED` (sending halts); `Recovering` → `recovering` (the engine repairs it
+and queues sends meanwhile); else `ok`.
+
+## 8. Profiles (§5.4; formats for ADR-005)
+
+- The profile is a NIP-01 kind-0 event signed by the npub; content JSON with
+  `name` (≤ 64 characters), `display_name` (≤ 64), `about` (≤ 256), INIM's
+  `automated` (bool). Every other field is dropped; event ≤ 2 048 bytes.
+- In MLS it travels as a Marmot app event of **kind 30078** (NIP-78
+  application data) with tag `["d", "inim.profile.v1"]`; content = the
+  signed kind-0 event JSON. INIM's other app payloads (`transport.offer`,
+  `transport.rotate`, `card.update`, read receipts) take the same kind with
+  their own `d` tag (`inim.<name>.v1`): one kind, no collision with kinds
+  Marmot allocates; ADR-003 keeps the registry.
+- Receiving: accepted only if the kind-0 signature verifies, its pubkey is
+  the MLS-authenticated sender, it is within limits and newer than the stored
+  one; otherwise ignored (counted, never an error to the sender).
+- Sending: after a 1:1 group is established and on every change; into groups
+  per setting (default on).
+- Display: petname if set; else the self-declared name marked unverified,
+  always with a short npub fingerprint (first 8 hex of the x-only key, grouped
+  4+4); two contacts with the same name both show fingerprints.
+- Import: a pasted kind-0 event of the own npub is verified, its allowed
+  fields kept; editing re-signs it.
+
+## 9. Welcome delivery
+
+Welcomes travel raw in an `EVENT` (`k` = 1) inside the authenticated I2P
+session (E-0); no inbox seal. This corrects spec §5.1 and §6.2, which still
+mention a sealer (kept available for hubs, Phase 12).
+
+## 10. Conformance (ADR-021 item 6)
+
+- **Binding byte vectors**: `crates/inim-wire/vectors/wire.v1.json` — every
+  frame type, `EVENT` bodies, ids, fragmentation of a fixed body, `ACK` and
+  `KP_*` bodies, and malformed inputs with their refusal; produced by the
+  Rust code, checked by an independent Python decoder
+  (`crates/ci/wire-vectors.py`).
+- **Account identity proofs**: the BIP-340 test vectors (sign with the given
+  aux randomness, verify) against the k256 code INIM signs proofs with; the
+  engine accepts INIM KeyPackages' proofs and refuses a KeyPackage whose proof
+  is for another key.
+- **Marmot app events**: the spec's canonical example (kind 1210, id
+  `126e4707…`) reproduced byte for byte.
+- **Engine conformance snapshots** (`conformance.md`, the engine's
+  `conformance_group_snapshot`, test feature only): after every Phase 3
+  scenario all members' snapshots are equal — the engine's own definition of
+  "the same canonical protocol state".
+- **MDK portable vectors**: of the 37 at `v0.23.0`, those that run under the
+  Current profile without multi-device (`current-profile-required-set/v1`)
+  are replayed over INIM's binding; the others use the legacy profile (debug
+  only, not INIM's) or account devices (Phase 13+). Listed in the results.
+- The Marmot transport checklist is answered in `docs/transport-i2p.md`.
+
+## 11. What Phase 3 does not do
+
+Enrollment, Cards, Invitations (Phase 4); I2CP and real routers (Phase 4);
+catch-up `SYNC_*` and gossip (Phase 8); hubs (Phase 12); the agent API
+(Phase 6). `FORKED` recovery by the user (AC-T-17) waits for a way to force
+`Unrecoverable` deliberately; Phase 3 only maps the state.
