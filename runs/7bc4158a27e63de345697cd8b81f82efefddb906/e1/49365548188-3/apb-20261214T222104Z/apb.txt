@@ -1,0 +1,112 @@
+Appendix B apb: S0=5ghso22fwgtshwqgxuscvjv3xhrxsye3nwqp3uheaxtrforbs5qa
+srv_store_hash=xdmznxtcyus5epsi3wmf7jgv6he655p6sxrxyna2djmk3sbyiaoq
+apb_dest C ident=w25jak5u2l7snkfcfozwjqz7ntn377fhigrzfvbuwowrisc6o5lq store_hash=h7qlgcwb2b7b76sluzoedxnsbsdhlm6cy72eyewq4vf3uy3iawuq
+apb_dest N ident=mvudagycyl34lobvie6n2gjszxkywlz3oos7utqmptffjxd2fpva store_hash=7476rwryjgibvm3nfe7lu465tnq2wxggs4scrdjwbcp7gbtts7va
+apb_dest R2a ident=64k4ao5jrlgywqrrrojsne7valqdut3qrolk7ttvntdhhwn4ij3q store_hash=xylltp2ksejik2x6jwu7le3s5ztmicfwfbdwm7uyby6zbgygyp2a
+apb_dest R2b ident=ar7kkthgwlqjpffzum6yeag3wdho33k7tds3mckz5ur2njtdn62q store_hash=eod2d7t4o3ygaeyxsit7xm5zdvvrdastn6msglsfuytwf4blorha
+apb_dest R3a ident=n33ggzhrv7xonrhfp6becpgzvrdg4xh4djnv7tmlkzb3yos2dufa store_hash=acupjx37eorrimry4abiu5fb6luui66n2eqx6slrxvym3znoq5na
+apb_dest R3b ident=ivwzkix4yhe6nuox23dtxlzth6dgh4dv3vdxohqtyilym42spklq store_hash=sttd3a32o2ky6pge7ixvg3goam2gyjsj67wujnnq45gqbb2klqdq
+apb_dest R4a ident=fvxc4abljrljxvhllid7qn4bx7sakq6ptinubajzz6cbb2hb4icq store_hash=hfb77uwtxt65imkhzdmt24liu25tpprtss43zxhyikipsi4vj3rq
+apb_dest R4b ident=yswl4gtjk2hhr4z7o6d7y7gwjfl4tbiczpkjjawgcsnka7hzrf5q store_hash=sneqbg6yhog3g5i2muxstlpbrgxv7h54nfr2fs6cd3vrmsydutza
+apb_dest R4c ident=htmwgypexluss5cjedi7kkhi5hl5u5ki5mkmjb2eos6xmk7xym4a store_hash=wgr6pj3gbgbmt2ehrsb53wrqpz63g4po6sakrbnw2msyopb4dina
+apb_dest S0 ident=5ghso22fwgtshwqgxuscvjv3xhrxsye3nwqp3uheaxtrforbs5qa store_hash=xdmznxtcyus5epsi3wmf7jgv6he655p6sxrxyna2djmk3sbyiaoq
+apb_dest S4 ident=y37itm57xwy5qdqk4y6zedje3k6cibo5jvwy7ohux5zwtiamkm3a store_hash=fjmvprnmfcebsbeux4jwr6hmwijglizonaf6iyt24d3mihp7z26a
+apb_dest S5 ident=6k3lpdyt7z6gvcgetoozb42t6fjyovovbsmi3bazd27ylxyechrq store_hash=qqrsgargckb7cus77gvpfejeq42wx6livkbpuenvgmodovof76ka
+apb_dest S7 ident=433v3ni2c55ehdcdk3anikjtz7k2uhrvlqcirzxs5mfqyyekk4cq store_hash=izub43ek6zu473rtnkc52hfz475pqbe4bpuflqqtnorkoursak2q
+apb_dest X ident=gawtklnx6y22vzzwruijmyxey5wre4scultqor33v4thmqndhzea store_hash=22dp577mbkemo2i47rt4xupgbptogmuq6l535sud2bze26wa4gda
+  [S0] -> CreateLeaseSet2 (1 leases)
+  [S0] -> CreateLeaseSet2 (2 leases)
+  [C] -> CreateLeaseSet2 (1 leases)
+  [S0] -> CreateLeaseSet2 (3 leases)
+ctl_keyring_set_C_S0=ok {}
+  [C] -> CreateLeaseSet2 (3 leases)
+apb_c0 s0_accepted=True s0_first_accept=True s0_on_all_floodfills=True c_accepted=True keyring_s0=True resolved_s0=True
+apb_datagram c_to_s0=True s0_to_c=True
+apb_x x1 status=4 refusal_lines=1 reason=inim.requireClientAuthLeaseSet_is_not_true_and_the_session_can_publish_its_LeaseSet_(i2cp.dontPublishLeaseSet_is_not_true)
+apb_x x2 status=4 refusal_lines=1 reason=inim.requireClientAuthLeaseSet_is_not_true_and_the_session_can_publish_its_LeaseSet_(i2cp.dontPublishLeaseSet_is_not_true)
+apb_x x3 status=4 refusal_lines=1 reason=inim.requireClientAuthLeaseSet_is_not_true_and_the_session_can_publish_its_LeaseSet_(i2cp.dontPublishLeaseSet_is_not_true)
+apb_x x4 status=4 refusal_lines=1 reason=i2cp.leaseSetType_is_not_5
+apb_x x5 status=4 refusal_lines=1 reason=i2cp.leaseSetAuthType_is_not_1_(DH)
+  [S0] -> CreateLeaseSet2 (4 leases)
+  [N] -> CreateLeaseSet2 (1 leases)
+apb_n status=1 ls_sent=True
+  [C] -> CreateLeaseSet2 (4 leases)
+  [C] -> CreateLeaseSet2 (5 leases)
+apb_reconf n_keep_private=2 n_make_public=3 n_refusal_lines=1 s0_require_false=2 s0_type3_refused_lines=1
+  [S0] -> CreateLeaseSet2 (5 leases)
+  [N] -> CreateLeaseSet2 (2 leases)
+  [R2a] -> CreateLeaseSet2 (1 leases)
+apb_r R2a ls_sent=True f12_lines=1 line=LeaseSet2_of_type_3_refused,_not_published:_inim.requireClientAuthLeaseSet_requires_an_Encrypted_LeaseSet2_with_per-client_DH_auth
+  [S0] -> CreateLeaseSet2 (4 leases)
+  [S0] -> CreateLeaseSet2 (4 leases)
+  [R2b] -> CreateLeaseSet2 (1 leases)
+apb_r R2b ls_sent=True f12_lines=1 line=LeaseSet_(type_1)_refused,_not_published:_inim.requireClientAuthLeaseSet_requires_an_Encrypted_LeaseSet2_with_per-client_DH_auth
+  [S0] -> CreateLeaseSet2 (5 leases)
+  [R3a] -> CreateLeaseSet2 (1 leases)
+apb_r R3a ls_sent=True f12_lines=1 line=Encrypted_LeaseSet2_refused,_not_published:_outer_signature,_blinded_key_or_inner_layer_invalid_(no_ECIES-X25519_LeaseSet_key_in_this_session)
+  [R3b] -> CreateLeaseSet2 (1 leases)
+apb_r R3b ls_sent=True f12_lines=1 line=Encrypted_LeaseSet2_refused,_not_published:_outer_signature,_blinded_key_or_inner_layer_invalid_(the_session's_ECIES-X25519_key_must_be_one_client-auth_entry)
+  [S0] -> CreateLeaseSet2 (4 leases)
+  [R4a] -> CreateLeaseSet2 (1 leases)
+  [S0] -> CreateLeaseSet2 (4 leases)
+apb_r R4a ls_sent=True f12_lines=1 line=Encrypted_LeaseSet2_refused,_not_published:_no_per-client_auth_(this_session_requires_DH_client_auth)
+  [R4b] -> CreateLeaseSet2 (1 leases)
+apb_r R4b ls_sent=True f12_lines=1 line=Encrypted_LeaseSet2_refused,_not_published:_outer_signature,_blinded_key_or_inner_layer_invalid_(the_session's_ECIES-X25519_key_must_be_one_client-auth_entry)
+  [R4c] -> CreateLeaseSet2 (1 leases)
+  [S0] -> CreateLeaseSet2 (4 leases)
+apb_r R4c ls_sent=True f12_lines=1 line=Encrypted_LeaseSet2_refused,_not_published:_per-client_auth_is_PSK,_not_DH_(this_session_requires_DH_client_auth)
+  [N] -> CreateLeaseSet2 (1 leases)
+  [N] -> CreateLeaseSet2 (1 leases)
+  [S4] -> CreateLeaseSet2 (1 leases)
+  [S4] -> CreateLeaseSet2 (2 leases)
+  [S5] -> CreateLeaseSet2 (1 leases)
+  [S4] -> CreateLeaseSet2 (3 leases)
+  [S5] -> CreateLeaseSet2 (2 leases)
+  [S4] -> CreateLeaseSet2 (4 leases)
+  [S4] -> CreateLeaseSet2 (5 leases)
+  [N] -> CreateLeaseSet2 (2 leases)
+  [S7] -> CreateLeaseSet2 (1 leases)
+ctl_keyring_set_C_S4=ok {}
+ctl_keyring_set_C_S5=ok {}
+ctl_keyring_set_C_S7=ok {}
+apb_s4 accepted=True keyring=True on_all_floodfills=True resolve=1 identity_ok=False cookie_not_found_lines=1
+apb_s5 accepted=True keyring=True on_all_floodfills=True resolve=0 identity_ok=True cookie_not_found_lines=0
+apb_s7 accepted=True keyring=True on_all_floodfills=True resolve=0 identity_ok=True cookie_not_found_lines=0
+apb_privkey P6a router=srv status=4 rejected_lines=1
+  [S7] -> CreateLeaseSet2 (2 leases)
+  [S5] -> CreateLeaseSet2 (3 leases)
+  [S7] -> CreateLeaseSet2 (3 leases)
+apb_privkey P6b router=cli status=4 rejected_lines=1
+apb_ff N key=ident stores=0
+apb_ff R2a key=ident stores=0
+apb_ff R2b key=ident stores=0
+apb_ff R3a key=store_hash stores=0
+apb_ff R3b key=store_hash stores=0
+apb_ff R4a key=store_hash stores=0
+apb_ff R4b key=store_hash stores=0
+apb_ff R4c key=store_hash stores=0
+apb_ff S0 key=store_hash stores=9 on_all=True
+apb_ff S4 key=store_hash stores=2 on_all=True
+apb_ff S5 key=store_hash stores=2 on_all=True
+apb_ff S7 key=store_hash stores=2 on_all=True
+apb_lookup N resolve=1
+apb_lookup R2a resolve=1
+DONE (apb: facts recorded; rows checked by apb-verdict.py)
+
+---- Appendix B stand rows (appendix-b-test-matrix.md) ----
+  OK(apb): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  OK(apb): C0: S0 accepted (first accept line), on both floodfills; C accepted; key ring entry set; C resolved S0
+  OK(apb): 1: sessions that can publish without the require option, with type 3 or with auth 2 refused (SessionStatus 4, 5 srv.log lines with their reasons); N (dontPublishLeaseSet=true) created
+  OK(apb): 2: reconfigure: N kept private -> 2; N made public -> 3 (one srv.log line); S0 with require=false -> 2, its type-3 LeaseSet still refused
+  OK(apb): 3: type-3 LeaseSet2 and type-1 LeaseSet refused, not published
+  OK(apb): 4: Encrypted LeaseSet2 without the session's X25519 key, or with another one, refused
+  OK(apb): 5: no client auth, PSK with random keys, PSK with the session's own key: all refused
+  OK(apb): 6: S4's LeaseSet accepted; i2cp.leaseSetClient.dh.000 did not add C (HostReply 1, 'Client cookie DH not found'); no 'auth keys read' in srv.log
+  OK(apb): 7: S5 with i2cp.leaseSetClient.psk.000: DH LeaseSet accepted, C resolved it
+  OK(apb): 8: i2cp.leaseSetPrivKey refused on srv (owner side) and on cli (client side), SessionStatus 4 and the log line on each
+  OK(apb): 9: S7 with i2cp.leaseSetSecret: accepted under the store hash without a secret, C resolved its b33; no leaseSetSecret in the pinned sources
+  OK(apb): 10: no floodfill stored N, R2a, R2b, R3a, R3b, R4a, R4b or R4c; S0, S4, S5, S7 on both; C's lookups of N and R2a: HostReply 1
+  OK(apb): 11: a datagram from C reached S0 and S0's reply reached C
+  OK(apb): 12: srv.log: 22 accept lines, all for S0, S4, S5 or S7; 8 F-12 refusal lines
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
