@@ -9,10 +9,11 @@ name: build-core
 #   core  — the MDK tag's toolchain (crates/rust-toolchain.toml, 1.97.1):
 #           fmt, clippy -D warnings, all tests (unit, lifecycle, daemon
 #           process, CLI end to end, E-0 rows of e0-test-matrix.md with their
-#           measurements in e0-report.txt), release build of inimd + inim
+#           measurements in e0-report.txt, Phase 3 rows of p3-test-matrix.md
+#           with theirs in p3-report.txt), release build of inimd + inim
 #           without test-only code; then the record goes to the ci-evidence
 #           branch under runs/<sha>/core/<run id>-<attempt>/ with validation
-#           C1–C7 (crates/ci/core-evidence.sh), also on red runs.
+#           C1–C8 (crates/ci/core-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
@@ -47,7 +48,7 @@ jobs:
         working-directory: crates
         run: |
           set -o pipefail
-          cargo +1.90.0 build -p inim-cbor -p inim-core -p inim-ipc -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
+          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,7 +58,7 @@ jobs:
 
   core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     needs: msrv
     if: always()
     # contents: write only for the final evidence step (ci-evidence branch, never main).
@@ -99,6 +100,7 @@ jobs:
         working-directory: crates
         env:
           INIM_E0_REPORT: ${{ github.workspace }}/e0-report.txt
+          INIM_P3_REPORT: ${{ github.workspace }}/p3-report.txt
         run: |
           set -o pipefail
           cargo test --workspace --locked --no-fail-fast 2>&1 | tee ../test.log

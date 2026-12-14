@@ -5,9 +5,11 @@
 #
 # "success" is declared only when the logs prove it (the job status alone is
 # not trusted, same rule as i2pd-fork/scripts/ci-evidence.sh):
-#   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md and
-#       docs/plans/e0-test-matrix.md is listed as "... ok" (CRITERIA below
-#       is generated from those two tables; keep them in step)
+#   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
+#       docs/plans/e0-test-matrix.md and docs/plans/p3-test-matrix.md is
+#       listed as "... ok" (CRITERIA below is generated from those tables;
+#       keep them in step; rows blocked upstream are ignored tests and are
+#       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
 #       "passed" count is at least MIN_TESTS (a vanished suite cannot pass)
 #   C3  clippy.log and fmt.log: no "error" / "warning:" lines
@@ -18,6 +20,9 @@
 #       root (toolchain.txt last line = uid), so the skip is never silent
 #   C7  e0-report.txt: the E-0 measurements were written (E0-1a, E0-1b,
 #       E0-2a, E0-2b, E0-3, E0-4a, E0-4e PASS, E0-5, E0-6 n=2/32/100)
+#   C8  p3-report.txt: the Phase 3 measurements were written (one line per
+#       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
+#       ALL OK)
 #
 # Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_RELEASE
 #      [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -27,7 +32,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=78
+MIN_TESTS=108
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -93,6 +98,37 @@ e0_4d_app_message_frozen_not_sent
 e0_4e_sigkill_stress
 e0_5_no_nostr_routing_or_urls
 e0_6_welcome_sizes
+w1_codec
+w2_fragments
+w3_vectors
+w4_decoder_fuzz
+link::tests::jitter_within_bounds_and_capped
+b1_event_mapping
+b2_size_discipline
+b3_allowlist
+b4_ack_levels
+b5_retry_policy
+k1_fetch
+k2_per_peer
+k3_invalid_refused
+k4_consumed
+g1_one_to_one
+g2_group_lifecycle
+g3_fragmented_welcome
+p1_two_databases
+p2_projection
+c1_restart_boundaries
+c2_sigkill_stress
+v1b_fault_campaign_one_side
+v2_concurrent_commits
+x1_bip340
+x2_marmot_app_event
+x3_mdk_vectors
+x4_no_relay_list
+f1_validation
+f2_distribution
+f3_display
+f4_import
 "
 
 overall="$OVERALL"
@@ -133,6 +169,16 @@ if [ -f e0-report.txt ]; then
 else
   fail "C7:no-e0-report.txt"
 fi
+# C8
+if [ -f p3-report.txt ]; then
+  for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
+           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' \
+           '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
+    grep -q -E "$m" p3-report.txt || fail "C8:$m"
+  done
+else
+  fail "C8:no-p3-report.txt"
+fi
 # C6
 uid=$(tail -n 1 toolchain.txt 2>/dev/null || echo unknown)
 if [ "$uid" = 0 ]; then
@@ -155,7 +201,7 @@ fi
   echo "overall: $overall"
   echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} release=${S_RELEASE:-not_run}"
   echo "tests_passed: $passed"
-  echo "validation:${notes:- C1-C7 ok}"
+  echo "validation:${notes:- C1-C8 ok}"
 } > result.txt
 cat result.txt
 
@@ -177,7 +223,7 @@ publish_once() {
     git checkout -q --orphan ci-evidence
   fi
   mkdir -p "$DEST"
-  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt; do
+  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt p3-report.txt; do
     [ -f "../$f" ] && cp "../$f" "$DEST/"
   done
   if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
