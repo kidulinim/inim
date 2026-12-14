@@ -111,7 +111,7 @@ index. A run counts only if the validators pass:
 - V5 — every patched source file compiled
 - V6 — hook symbols (`0003`, `0005`) absent in the regular build, present in the test-hook build
 - V7 — each stand mode's server identity matches its `srv.log` (ADR-018 modes, `ctl2`, `e2`, `e4`, `e6`, `dg1`, `e10` and `apb`: the store hash derived from `srv.keys` matches the F-12 accept line)
-- V8 — each stand mode of the part (`E1_PART`, `scripts/e1-parts.txt`) has its required marker lines and no FAIL line; each part writes `result-part<N>.txt`
+- V8 — each stand mode of the part (`E1_PART`, `scripts/e1-parts.txt`) has exactly one passing run with its required marker lines and no FAIL line, and at most one kept failed attempt `failed-<mode>-<UTC>/` (one retry inside the part, at most two per part); each part writes `result-part<N>.txt` with `e1_passed_on_retry: <modes|none>`
 - V9 — job `f10`: the Android library built from the pinned, checksummed sources, its checks A1–A8 passed (one `OK:` line each) ([criteria](../docs/plans/f10-test-matrix.md))
 - V10 — job `f10`: the Linux `i2pd` and the Android library each built twice under different conditions, identical (R1–R3)
 

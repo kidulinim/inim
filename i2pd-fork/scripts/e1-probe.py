@@ -2100,8 +2100,13 @@ def run_ev(variant, host, port, b33name, helper, keysfile, srvkeys, params_path)
         crit(3, pub1 is not None and pub1.get("published") in owner.published and sh(pub1) == store_b32,
              f"v1={v1} {ev_line('srv', pub1) if pub1 else 'no leaseset_published'} f12_store_hash={store_b32[:12]}")
         p1 = pub1.get("published", 0) if pub1 else 1 << 62
+        # 120 s, as for criterion 5 (owner decision 2026-12-14): the owner's pool
+        # builds its five 3-hop inbound tunnels one at a time for about a minute,
+        # each new tunnel changes the LeaseSet and cancels the pending check; in
+        # attempts 1 and 3 of CI run 49365548188 the first check came 89 s and 67 s
+        # after the first publication, past the old 60 s (f5-test-matrix.md)
         ver1 = ev_wait(srv_ctl, [owner], lambda e: e.get("ev") == "leaseset_verified" and e.get("published", 0) >= p1
-                       and e.get("seq", 0) > pub1.get("seq", 0), 60) if pub1 else None
+                       and e.get("seq", 0) > pub1.get("seq", 0), 120) if pub1 else None
         crit(4, ver1 is not None and sh(ver1) == store_b32,
              f"{ev_line('srv', ver1) if ver1 else 'no leaseset_verified with published >= the first publication'}")
         # 5: republish v2

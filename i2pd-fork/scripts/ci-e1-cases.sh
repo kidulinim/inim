@@ -80,34 +80,65 @@ else
 fi
 
 overall=0
-for c in $CASES; do
-  date -u +"[ci-e1] $c start %Y-%m-%dT%H:%M:%SZ"
+RETRIED=""
+# One mode run; returns 0 on success, 1 on failure, 2 on a harness leak.
+# Stand routers of the mode must be gone afterwards (their --conf lies under
+# $E1MAT/e1-logs/). A leftover is a harness defect: in run 48497115929 the
+# routers of case1 outlived it and the 24 later modes could not bind their
+# ports. Stop them, so one defect costs one mode, and fail the job: a run
+# with a leak is not a run of record. Case verdicts are not changed.
+run_mode() {
+  date -u +"[ci-e1] $1 start %Y-%m-%dT%H:%M:%SZ"
   E1MAT="$E1MAT" I2PD="$I2PD" I2PD_SRC="$I2PD_SRC" \
-    bash "$HERE/e1-run.sh" "$c"
-  rc=$?
-  date -u +"[ci-e1] $c RC=$rc %Y-%m-%dT%H:%M:%SZ"
-  [ "$rc" = 0 ] || overall=2
-  # Stand routers of this mode must be gone (their --conf lies under
-  # $E1MAT/e1-logs/). A leftover is a harness defect: in run 48497115929 the
-  # routers of case1 outlived it and the 24 later modes could not bind their
-  # ports. Stop them, so one defect costs one mode, and fail the job: a run
-  # with a leak is not a run of record. Case verdicts are not changed.
+    bash "$HERE/e1-run.sh" "$1"
+  local mrc=$?
+  date -u +"[ci-e1] $1 RC=$mrc %Y-%m-%dT%H:%M:%SZ"
+  local left
   left=$(pgrep -f -- "--conf=$E1MAT/e1-logs/")
   if [ -n "$left" ]; then
-    echo "[ci-e1] HARNESS LEAK: stand routers still alive after $c:"
+    echo "[ci-e1] HARNESS LEAK: stand routers still alive after $1:"
     pgrep -af -- "--conf=$E1MAT/e1-logs/" | sed 's/^/  /'
     kill $left 2>/dev/null; sleep 2; kill -9 $left 2>/dev/null
     echo "[ci-e1] HARNESS LEAK: stopped $(echo $left | wc -w) process(es); job fails"
-    overall=2
+    return 2
   fi
+  [ "$mrc" = 0 ] && return 0
+  return 1
+}
+# One retry of a failed mode (owner decision 2026-12-15, docs/plans/ci-e1-parts.md):
+# the stand's loopback tunnels lose a message now and then, and a mode whose
+# timing it hits fails about once in 20 runs. The failed attempt's log dir is
+# renamed failed-<mode>-<UTC> and kept in the evidence; the record names the
+# mode as passed on retry. A second failure, or a harness leak, fails the part.
+# At most E1_RETRY_MAX (2) retries per part: more failing modes than that is not
+# a flake, and the part stays inside its 90-minute job limit (≈ 47 min + 2 modes).
+E1_RETRY_MAX="${E1_RETRY_MAX:-2}"
+nretry=0
+for c in $CASES; do
+  run_mode "$c"; mr=$?
+  if [ "$mr" = 1 ] && [ "$nretry" -ge "$E1_RETRY_MAX" ]; then
+    echo "[ci-e1] $c failed; no retry ($nretry of $E1_RETRY_MAX retries of this part used)"
+  elif [ "$mr" = 1 ]; then
+    nretry=$((nretry + 1))
+    first=$(ls -td "$E1MAT/e1-logs/${c}-"* 2>/dev/null | head -1)
+    if [ -n "$first" ] && [ -d "$first" ]; then
+      mv "$first" "$E1MAT/e1-logs/failed-$(basename "$first")"
+      echo "[ci-e1] $c failed; kept as failed-$(basename "$first"); retrying once"
+      run_mode "$c"; mr=$?
+      [ "$mr" = 0 ] && { RETRIED="$RETRIED $c"; echo "[ci-e1] $c passed on retry"; }
+    fi
+  fi
+  [ "$mr" = 0 ] || overall=2
 done
 
 # ---- lay out evidence in the V7 layout (e1/<run-id>/...) ----
 mkdir -p e1
 # freshest run dir per case (e1-run names run dirs <case>-<utcstamp>)
 for c in ${CASES}; do
-  run=$(ls -td "$E1MAT/e1-logs/${c}-"* 2>/dev/null | head -1)
-  if [ -n "$run" ] && [ -d "$run" ]; then
+  # the freshest run dir, and a failed first attempt kept as failed-<case>-<UTC>
+  for run in $(ls -td "$E1MAT/e1-logs/${c}-"* 2>/dev/null | head -1) \
+             $(ls -td "$E1MAT/e1-logs/failed-${c}-"* 2>/dev/null); do
+    [ -d "$run" ] || continue
     name=$(basename "$run")
     mkdir -p "e1/$name"
     # V7 reads case*.txt + srv.log from the SAME run dir: copy those first,
@@ -129,7 +160,7 @@ for c in ${CASES}; do
       done
     done
     echo "[ci-e1] evidence copied: e1/$name"
-  fi
+  done
 done
 
 # summary marker for the workflow log + result.txt step-outcome cross-check
@@ -137,7 +168,7 @@ done
   echo "=== ci-e1 summary ==="
   for d in e1/*/; do
     [ -d "$d" ] || continue
-    own=$(basename "$d"); own="${own%%-*}.txt"
+    own=$(basename "$d"); own="${own#failed-}"; own="${own%%-*}.txt"
     cl=""; [ -f "$d$own" ] && cl="$d$own"
     if [ -n "$cl" ]; then
       v7=$(grep -ac 'OK(V7)' "$cl" || true)
@@ -146,6 +177,7 @@ done
         "$(grep -aoE 'srv_identity=[a-z0-9]+' "$cl" | head -1 | cut -d= -f2)"
     fi
   done
+  echo "passed on retry:${RETRIED:- none}"
 } | tee e1-summary.txt
 echo "E1_CASES_ALL_RC=$overall"
 exit $overall

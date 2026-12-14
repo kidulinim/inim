@@ -6,7 +6,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/e1-lib.sh"
 TMP=$(mktemp -d /tmp/e1-selftest-XXXXXX)
-trap 'rm -rf "$TMP"' EXIT
+trap '[ -n "${KEEP_TMP:-}" ] || rm -rf "$TMP"' EXIT
 FAIL=0
 NT=0
 t() {  # $1=description $2=expected_rc $3=actual_rc
@@ -589,6 +589,37 @@ done
 [ -z "$nomark" ]; t "T160 ci-evidence.sh V8 has markers for every mode (missing:${nomark:- none})" 0 $?
 e1_part_modes "$PARTS" 99 >/dev/null; t "T161 an unknown part -> rc 1 (no modes, FAIL closed)" 1 $?
 e1_part_modes "$TMP/absent.txt" >/dev/null; t "T162 a missing parts file -> rc 1" 1 $?
+# One retry of a failed mode (ci-e1-cases.sh, docs/plans/ci-e1-parts.md "Retry"):
+# a copy of the runner with a stub e1-run.sh -- rf fails once, rr always, ok never
+echo "[selftest] === ci-e1-cases.sh: one retry of a failed mode ==="
+RT="$TMP/retry"; mkdir -p "$RT/s" "$RT/w"
+cp "$HERE/ci-e1-cases.sh" "$HERE/e1-parts.sh" "$RT/s/"
+printf '1 rf ok\n2 rr\n' > "$RT/s/e1-parts.txt"
+cat > "$RT/s/e1-run.sh" <<'STUB'
+mkdir -p "$E1MAT"; m=$1; st="$E1MAT/n-$m"; n=$(cat "$st" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$st"
+d="$E1MAT/e1-logs/$m-2026121500000${n}Z"; mkdir -p "$d"
+case "$m:$n" in rf:1|rr:*) echo "  FAIL(stub) attempt $n" > "$d/$m.txt"; exit 1 ;; esac
+echo "  OK(V7): stub attempt $n" > "$d/$m.txt"; exit 0
+STUB
+printf 'void MaybeLoadTestKeyRing(void){}\nvoid MaybeStartTestKeyRingRemove(void){}\n' > "$RT/hooks.c"
+cc -c -o "$RT/i2pd" "$RT/hooks.c" 2>/dev/null
+(cd "$RT/w" && E1_PART=1 E1MAT="$RT/m1" I2PD="$RT/i2pd" bash "$RT/s/ci-e1-cases.sh" > "$RT/o1" 2>&1)
+t "T163 a mode that fails once and passes on retry -> part rc 0" 0 $?
+[ "$(cat "$RT/m1/n-rf")" = 2 ] && [ "$(cat "$RT/m1/n-ok")" = 1 ] \
+  && [ -f "$RT/w/e1/rf-20261215000002Z/rf.txt" ] && [ -f "$RT/w/e1/failed-rf-20261215000001Z/rf.txt" ] \
+  && [ "$(ls "$RT/w/e1" | wc -l)" = 3 ] && grep -qx 'passed on retry: rf' "$RT/w/e1-summary.txt"
+t "T164 retry once only for the failed mode; its failed attempt kept as failed-<mode>-<UTC>; summary names it" 0 $?
+(cd "$RT/w" && rm -rf e1 && E1_PART=2 E1MAT="$RT/m2" I2PD="$RT/i2pd" bash "$RT/s/ci-e1-cases.sh" > "$RT/o2" 2>&1)
+t "T165 a mode that fails twice -> part rc 2" 2 $?
+[ "$(cat "$RT/m2/n-rr")" = 2 ] && [ "$(ls "$RT/w/e1" | wc -l)" = 2 ] \
+  && grep -qx 'passed on retry: none' "$RT/w/e1-summary.txt"
+t "T166 a second failure: no third run, both attempts kept, nothing passed on retry" 0 $?
+printf '1 rf ok\n2 rr\n3 rf rr ok\n' > "$RT/s/e1-parts.txt"
+(cd "$RT/w" && rm -rf e1 && E1_PART=3 E1_RETRY_MAX=1 E1MAT="$RT/m3" I2PD="$RT/i2pd" bash "$RT/s/ci-e1-cases.sh" > "$RT/o3" 2>&1)
+rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$RT/m3/n-rf")" = 2 ] && [ "$(cat "$RT/m3/n-rr")" = 1 ] && [ "$(cat "$RT/m3/n-ok")" = 1 ] \
+  && grep -qx 'passed on retry: rf' "$RT/w/e1-summary.txt"
+t "T167 retries per part are capped (E1_RETRY_MAX=1): the second failing mode is not retried, part rc 2" 0 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

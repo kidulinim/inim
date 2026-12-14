@@ -40,6 +40,39 @@ part over the modes of that part only; V1–V6 over the build log as before.
 `e1-parts.txt` (`E1_PART` set by the workflow); without `E1_PART`, locally, all
 modes run and are checked.
 
+## Retry inside a part
+
+Owner decision of 2026-12-14, after CI run 49365548188: its three attempts
+were red with a different single mode each time (ev1, f4deny, e3), and none of
+the failures was in the code under test.
+
+- **Why.** The stand's loopback tunnels lose a message now and then. Before
+  run 49365548188 the evidence branch shows eight modes that each failed once
+  in 8 to 24 runs (case5, e2, e6, els1, elsdeny, elsrevoke, lsq1, ev1). In
+  run 49365548188: ev1 in attempts 1 and 3, e3 in attempts 1 and 2, f4deny
+  in attempt 2. With 30 modes a green part by "Re-run failed jobs" was a
+  matter of luck, and a re-run costs a whole part.
+- **Rule.** `ci-e1-cases.sh` runs a failed mode once more, right away, in the
+  same job. The failed attempt's log directory is renamed
+  `failed-<mode>-<UTC>` and copied to the evidence next to the passing one.
+  A mode that fails twice fails the part; there is no third run.
+- **Limit.** At most two retries per part (`E1_RETRY_MAX`). A third failing
+  mode in one part is not retried: that many is not a flake, and the part
+  stays inside its 90-minute job limit (≈ 47 min + two modes).
+- **Not retried.** A harness leak (stand routers alive after a mode) fails the
+  part at once, as before.
+- **Record.** `ci-evidence.sh` V8 accepts at most one `failed-<mode>-*`
+  directory per mode of the part, with its `<mode>.txt`, and still requires
+  exactly one passing run directory per mode. V7 skips the failed attempts
+  (they may stop before naming `srv`); the key-material check covers them.
+  The part's result file has the line `e1_passed_on_retry: <modes|none>`, and
+  its `STATUS.md` row the note `passed_on_retry=<modes>`.
+- **Close-out.** The modes that passed on retry are named in the close-out:
+  in the results document being closed (its regression line, with the
+  `failed-<mode>-<UTC>` directory) and in the audit log entry. A mode that
+  needs a retry in two runs of record in a row is a finding to investigate,
+  not a flake.
+
 ## Re-running
 
 The matrix does not cancel the other parts when one fails
@@ -50,4 +83,6 @@ record is green when all three parts are green, in whichever attempt.
 ## Not changed
 
 The `build` and `f10` jobs; the job's steps; the per-mode checks; the
-harness-leak check after each mode.
+harness-leak check after each mode. A run of record still needs every mode of
+every part to pass: the retry changes how many tries a mode gets, not what it
+must show.

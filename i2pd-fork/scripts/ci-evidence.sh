@@ -23,7 +23,9 @@
 #       accept line of that srv.log; a missing identifier is FAIL
 #   V8  round 13: e1 completeness + no key material -- exactly one run dir
 #       per expected case, each case*.txt carries its PASS markers and no
-#       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
+#       FAIL line; at most one failed first attempt per case
+#       (failed-<case>-<UTC>, kept by the ci-e1-cases.sh retry, named in the
+#       record as passed on retry; not validated by V7); no *.keys / *.destkeys / router.info / keyring*.json /
 #       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/. The
 #       expected cases are those of the job's part (E1_PART, e1-parts.txt;
 #       docs/plans/ci-e1-parts.md), all parts when E1_PART is not set
@@ -65,6 +67,7 @@ LOG_FILE="build.log"
 # ---------- validation of build.log (the authoritative record) ----------
 overall="$JOB_OVERALL"
 evidence_notes=""
+E1_RETRIED=""
 if [ ! -f "$LOG_FILE" ]; then
   overall="invalid"
   evidence_notes="$evidence_notes V1=missing-log V2=missing-log V3=missing-log V4=missing-log V5=missing-log"
@@ -170,6 +173,9 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
+      # a failed first attempt (failed-<mode>-<UTC>, ci-e1-cases.sh retry) is kept
+      # for diagnosis, not validated: it may have died before naming srv
+      case "$(basename "$d")" in failed-*) continue ;; esac
       for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
@@ -236,6 +242,23 @@ else
     if [ -z "$e1_modes" ]; then
       v8=FAIL; echo "V8 no modes for part '${E1_PART:-}' in i2pd-fork/scripts/e1-parts.txt -- FAIL" >&2
     fi
+    # failed first attempts: at most one per mode of this part, each a real run
+    # of that mode; the mode itself must still pass below (one retry, not more)
+    e1_retried=""
+    for d in "$E1_DIR"/failed-*/; do
+      [ -d "$d" ] || continue
+      fm=$(basename "$d"); fm="${fm#failed-}"; fm="${fm%%-*}"
+      case " $e1_modes " in
+        *" $fm "*) ;;
+        *) v8=FAIL; echo "V8 failed attempt $(basename "$d") is not a mode of this part -- FAIL" >&2; continue ;;
+      esac
+      [ -f "$d$fm.txt" ] || { v8=FAIL; echo "V8 failed attempt $(basename "$d"): $fm.txt missing -- FAIL" >&2; }
+      case " $e1_retried " in
+        *" $fm "*) v8=FAIL; echo "V8 $fm: more than one failed attempt -- FAIL" >&2 ;;
+        *) e1_retried="$e1_retried $fm" ;;
+      esac
+    done
+    E1_RETRIED="${e1_retried# }"
     for c in $e1_modes; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
@@ -388,6 +411,7 @@ fi
   fi
   if [ -n "$S_CASES" ]; then
     echo "  e1_cases: $S_CASES"
+    echo "  e1_passed_on_retry: ${E1_RETRIED:-none}"
   fi
   if [ -n "$S_F10" ]; then
     echo "  f10_android_and_repro: $S_F10"
@@ -419,7 +443,9 @@ elif [ "$JOB_NAME" = f10 ]; then
 else
   tests_cell="$JOB_NAME:${S_CASES:-not_run}"
 fi
-row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_CELL$evidence_notes | $RUN_URL |"
+retry_note=""
+[ -n "$E1_RETRIED" ] && retry_note=" passed_on_retry=$(echo "$E1_RETRIED" | tr ' ' ',')"
+row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_CELL$evidence_notes$retry_note | $RUN_URL |"
 
 publish_once() {
   rm -rf .evidence-workdir

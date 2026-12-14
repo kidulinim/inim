@@ -18,6 +18,30 @@ To be filled at close-out: the CI run, its commit, the `apb` directory of part
 3, the `OK(apb)` rows as recorded, and the build job's
 `test-i2cp-session-options` lines in both images.
 
+### First CI run on commit `7bc4158` (run 49365548188), not a run of record
+
+Three attempts, each red in one or two other modes; `apb` passed all 13 rows in
+every attempt, and the build job ran `test-i2cp-session-options` green in both
+images.
+
+| Attempt | Part 1 | Part 2 | Part 3 |
+|---|---|---|---|
+| 1 | green | ev1 criterion 4 | e3 rows 3 and 6 |
+| 2 | (not re-run) | f4deny | e3 row 1 |
+| 3 | (not re-run) | ev1 criterion 4 | green |
+
+- **ev1 criterion 4.** The probe waited 60 s for the first
+  `leaseset_verified`; it came 89 s and 67 s after the first publication. The
+  wait is now 120 s, as for criterion 5 ([`f5-test-matrix.md`](f5-test-matrix.md)).
+- **f4deny and e3.** Stand flakes: in f4deny the SYN never reached `srv`
+  (no drop line), in e3 row 1 the stream acknowledged 98 of 100 messages with
+  15 retransmits. Neither mode touches the code of `0020`, and no `0020` log
+  line appears in any failed mode.
+- **What changed.** Instead of re-running whole parts, a failed mode is now
+  retried once inside its part, with the failed attempt kept as evidence
+  ([`ci-e1-parts.md`](ci-e1-parts.md), "Retry inside a part"). The run of
+  record is a fresh run on the commit that carries this change.
+
 ## Unit tests (patch `0020`, local, 2026-12-14)
 
 Test-hook build of `0001–0020` (Ubuntu 24.04, gcc 13.3):

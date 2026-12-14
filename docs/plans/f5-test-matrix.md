@@ -100,6 +100,20 @@ and before any CI run, in two steps.
 
   This is the rule of ADR-018 C-6.
 
+**Wait for criterion 4 (owner decision 2026-12-14).** The criterion text is
+unchanged; it never had a time limit. The probe waited 60 s for the
+`leaseset_verified` of criterion 4 and now waits 120 s, as criterion 5 always
+did.
+
+- **Why.** The owner's pool builds its five 3-hop inbound tunnels one after
+  another for about a minute. Each new tunnel changes the LeaseSet, and each
+  change cancels the router's pending check (5–8 s after a publication).
+- **Evidence.** In CI run 49365548188 (commit `7bc4158`), attempts 1 and 3
+  failed criterion 4 only. The first check came 89 s (attempt 1) and 67 s
+  (attempt 3) after the first publication, both past 60 s; in attempt 2 it
+  came within 60 s and all criteria passed. In both failed attempts the
+  F-5 lines in `srv.log` show the check and the store hash of criterion 3.
+
 ### `ev2` — session and drop events
 
 | # | Criterion |

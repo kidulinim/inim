@@ -81,6 +81,16 @@ record.
   fewest minutes, plus its V8 `need=` line. Evidence paths of a mode are
   unchanged; each part writes `result-part<N>.txt`. A red part is re-run alone
   ("Re-run failed jobs"); its evidence then sits in `<run>-2/`.
+- One retry of a failed mode inside its part (owner decision 2026-12-14,
+  [ci-e1-parts.md](docs/plans/ci-e1-parts.md) "Retry inside a part"):
+  `ci-e1-cases.sh` reruns a failed mode once, at most two modes per part
+  (`E1_RETRY_MAX`); the failed attempt stays in the evidence as
+  `failed-<mode>-<UTC>/`. V8 allows one such directory per mode and still
+  needs one passing run per mode; the result file says
+  `e1_passed_on_retry: <modes|none>`. The close-out names the modes that
+  passed on retry (regression line of the results document being closed,
+  audit log entry); a mode that needs a retry in two runs of record in a row
+  is investigated. A harness leak is never retried.
 - Appendix B (patch `0020`, stand mode `apb`, 30th mode, part 3): B-01 … B-07
   on two routers ([criteria](docs/plans/appendix-b-test-matrix.md)). The rows
   are decided by `apb-verdict.py` from the probe's `apb_*` facts and the
