@@ -1,0 +1,368 @@
+//! Frame bodies (spec §6.3, design `p3-binding.md` §2, §4, §5). Every body
+//! is a CBOR map in the ADR-003 profile with exactly the keys listed; the
+//! decoders refuse anything else.
+
+use inim_cbor::{Key, Map, Value};
+
+use crate::WireError;
+
+fn map_of(buf: &[u8], allowed: &[&str]) -> Result<Map, WireError> {
+    let v = inim_cbor::decode(buf)?;
+    let Value::Map(m) = v else {
+        return Err(WireError::Shape("body is not a map"));
+    };
+    for k in m.keys() {
+        if !allowed.contains(&k.0.as_str()) {
+            return Err(WireError::Shape("unknown body key"));
+        }
+    }
+    Ok(m)
+}
+
+fn bytes_field<'a>(m: &'a Map, key: &str) -> Option<&'a [u8]> {
+    m.get(&Key::from(key)).and_then(Value::as_bytes)
+}
+
+fn id16(m: &Map, key: &str) -> Result<[u8; 16], WireError> {
+    bytes_field(m, key)
+        .ok_or(WireError::Shape("id field missing"))?
+        .try_into()
+        .map_err(|_| WireError::Shape("id field is not 16 bytes"))
+}
+
+/// The empty body of `KP_FETCH` and `PING`.
+pub fn empty_body() -> Vec<u8> {
+    vec![0xa0]
+}
+
+/// Accepts only the empty map.
+pub fn decode_empty(buf: &[u8]) -> Result<(), WireError> {
+    let m = map_of(buf, &[])?;
+    if m.is_empty() {
+        Ok(())
+    } else {
+        Err(WireError::Shape("body must be empty"))
+    }
+}
+
+/// What an `EVENT` carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventKind {
+    /// A group message; `g` is the group delivery address (the MLS group id).
+    Group { g: Vec<u8> },
+    /// A Welcome to the receiving account.
+    Welcome,
+}
+
+/// `EVENT` body: `{k, g?, m}` (ADR-021 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventBody {
+    pub kind: EventKind,
+    /// The MLS bytes, unchanged.
+    pub m: Vec<u8>,
+}
+
+impl EventBody {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        let mut m = Map::new();
+        match &self.kind {
+            EventKind::Group { g } => {
+                m.insert(Key::from("k"), Value::Uint(0));
+                m.insert(Key::from("g"), Value::Bytes(g.clone()));
+            }
+            EventKind::Welcome => {
+                m.insert(Key::from("k"), Value::Uint(1));
+            }
+        }
+        m.insert(Key::from("m"), Value::Bytes(self.m.clone()));
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<EventBody, WireError> {
+        let m = map_of(buf, &["k", "g", "m"])?;
+        let k = m
+            .get(&Key::from("k"))
+            .and_then(Value::as_uint)
+            .ok_or(WireError::Shape("k missing"))?;
+        let mls = bytes_field(&m, "m")
+            .ok_or(WireError::Shape("m missing"))?
+            .to_vec();
+        if mls.is_empty() {
+            return Err(WireError::Shape("m is empty"));
+        }
+        let g = bytes_field(&m, "g");
+        let kind = match (k, g) {
+            (0, Some(g)) if !g.is_empty() => EventKind::Group { g: g.to_vec() },
+            (0, _) => return Err(WireError::Shape("group EVENT without g")),
+            (1, None) => EventKind::Welcome,
+            (1, Some(_)) => return Err(WireError::Shape("Welcome EVENT with g")),
+            _ => return Err(WireError::Shape("unknown EVENT kind")),
+        };
+        Ok(EventBody { kind, m: mls })
+    }
+}
+
+/// ACK levels (§8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AckLevel {
+    /// The receiver holds these fragments (or answered a `PING`).
+    Received = 0,
+    /// The engine committed the whole frame (H3).
+    Delivered = 1,
+}
+
+/// One acknowledged frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AckEntry {
+    pub id: [u8; 16],
+    pub level: AckLevel,
+    /// Fragment indices held, for a RECEIVED of a fragmented frame.
+    pub frags: Option<Vec<u16>>,
+}
+
+/// `ACK` body: `{a: [entries], d?: [epoch, 8 bytes]}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AckBody {
+    pub entries: Vec<AckEntry>,
+    /// Diagnostic after ingest: the receiver's epoch and an 8-byte commitment
+    /// to its epoch (§6.7 "ACK diagnostics").
+    pub diag: Option<(u64, [u8; 8])>,
+}
+
+/// At most this many entries in one `ACK`.
+pub const MAX_ACK_ENTRIES: usize = 64;
+
+impl AckBody {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        if self.entries.is_empty() || self.entries.len() > MAX_ACK_ENTRIES {
+            return Err(WireError::Shape("ACK needs 1..=64 entries"));
+        }
+        let entries = self
+            .entries
+            .iter()
+            .map(|e| {
+                let mut m = Map::new();
+                m.insert(Key::from("i"), Value::Bytes(e.id.to_vec()));
+                m.insert(Key::from("l"), Value::Uint(e.level as u64));
+                if let Some(f) = &e.frags {
+                    m.insert(
+                        Key::from("f"),
+                        Value::Array(f.iter().map(|i| Value::Uint(u64::from(*i))).collect()),
+                    );
+                }
+                Value::Map(m)
+            })
+            .collect();
+        let mut m = Map::new();
+        m.insert(Key::from("a"), Value::Array(entries));
+        if let Some((epoch, c)) = self.diag {
+            m.insert(
+                Key::from("d"),
+                Value::Array(vec![Value::Uint(epoch), Value::Bytes(c.to_vec())]),
+            );
+        }
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<AckBody, WireError> {
+        let m = map_of(buf, &["a", "d"])?;
+        let a = m
+            .get(&Key::from("a"))
+            .and_then(Value::as_array)
+            .ok_or(WireError::Shape("a missing"))?;
+        if a.is_empty() || a.len() > MAX_ACK_ENTRIES {
+            return Err(WireError::Shape("ACK needs 1..=64 entries"));
+        }
+        let mut entries = Vec::with_capacity(a.len());
+        for e in a {
+            let Value::Map(em) = e else {
+                return Err(WireError::Shape("ACK entry is not a map"));
+            };
+            for k in em.keys() {
+                if !matches!(k.0.as_str(), "i" | "l" | "f") {
+                    return Err(WireError::Shape("unknown ACK entry key"));
+                }
+            }
+            let id = id16(em, "i")?;
+            let level = match em.get(&Key::from("l")).and_then(Value::as_uint) {
+                Some(0) => AckLevel::Received,
+                Some(1) => AckLevel::Delivered,
+                _ => return Err(WireError::Shape("ACK level")),
+            };
+            let frags = match em.get(&Key::from("f")) {
+                None => None,
+                Some(f) => {
+                    let f = f.as_array().ok_or(WireError::Shape("f is not an array"))?;
+                    if f.is_empty() || f.len() > crate::MAX_FRAGMENTS {
+                        return Err(WireError::Shape("f needs 1..=64 indices"));
+                    }
+                    let mut out = Vec::with_capacity(f.len());
+                    for i in f {
+                        match i.as_uint() {
+                            Some(i) if i < crate::MAX_FRAGMENTS as u64 => out.push(i as u16),
+                            _ => return Err(WireError::Shape("fragment index")),
+                        }
+                    }
+                    if out.windows(2).any(|w| w[0] >= w[1]) {
+                        return Err(WireError::Shape("f must be strictly ascending"));
+                    }
+                    Some(out)
+                }
+            };
+            if frags.is_some() && level == AckLevel::Delivered {
+                return Err(WireError::Shape("DELIVERED carries no fragment list"));
+            }
+            entries.push(AckEntry { id, level, frags });
+        }
+        let diag = match m.get(&Key::from("d")) {
+            None => None,
+            Some(d) => {
+                let d = d.as_array().ok_or(WireError::Shape("d"))?;
+                let [e, c] = d else {
+                    return Err(WireError::Shape("d is not [epoch, commitment]"));
+                };
+                let e = e.as_uint().ok_or(WireError::Shape("d epoch"))?;
+                let c: [u8; 8] = c
+                    .as_bytes()
+                    .ok_or(WireError::Shape("d commitment"))?
+                    .try_into()
+                    .map_err(|_| WireError::Shape("d commitment is not 8 bytes"))?;
+                Some((e, c))
+            }
+        };
+        Ok(AckBody { entries, diag })
+    }
+}
+
+/// What a `KP_RESP` answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KpResult {
+    /// The KeyPackage bytes (TLS-serialized MLS KeyPackage).
+    KeyPackage(Vec<u8>),
+    /// An error code (`kp_unavailable`, `not_authorized`, …), ≤ 32 ASCII bytes.
+    Error(String),
+}
+
+/// `KP_RESP` body: `{q: request id, k: bytes}` or `{q, e: code}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KpResp {
+    pub q: [u8; 16],
+    pub result: KpResult,
+}
+
+/// Largest KeyPackage carried (a KeyPackage is about 450 bytes).
+pub const MAX_KEY_PACKAGE: usize = 4096;
+
+impl KpResp {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        let mut m = Map::new();
+        m.insert(Key::from("q"), Value::Bytes(self.q.to_vec()));
+        match &self.result {
+            KpResult::KeyPackage(k) => {
+                if k.is_empty() || k.len() > MAX_KEY_PACKAGE {
+                    return Err(WireError::Shape("KeyPackage size"));
+                }
+                m.insert(Key::from("k"), Value::Bytes(k.clone()));
+            }
+            KpResult::Error(e) => {
+                check_code(e)?;
+                m.insert(Key::from("e"), Value::Text(e.clone()));
+            }
+        }
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<KpResp, WireError> {
+        let m = map_of(buf, &["q", "k", "e"])?;
+        let q = id16(&m, "q")?;
+        let result = match (
+            bytes_field(&m, "k"),
+            m.get(&Key::from("e")).and_then(Value::as_text),
+        ) {
+            (Some(k), None) if !k.is_empty() && k.len() <= MAX_KEY_PACKAGE => {
+                KpResult::KeyPackage(k.to_vec())
+            }
+            (None, Some(e)) => {
+                check_code(e)?;
+                KpResult::Error(e.to_owned())
+            }
+            _ => return Err(WireError::Shape("KP_RESP needs exactly one of k, e")),
+        };
+        Ok(KpResp { q, result })
+    }
+}
+
+fn check_code(e: &str) -> Result<(), WireError> {
+    if e.is_empty()
+        || e.len() > 32
+        || !e
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+    {
+        return Err(WireError::Shape("error code"));
+    }
+    Ok(())
+}
+
+/// `HELLO` body: `{vs: [versions], fs: [features], mf: max frame size}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelloBody {
+    pub versions: Vec<u64>,
+    pub features: Vec<String>,
+    pub max_frame: u64,
+}
+
+impl HelloBody {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        let mut m = Map::new();
+        m.insert(
+            Key::from("vs"),
+            Value::Array(self.versions.iter().map(|v| Value::Uint(*v)).collect()),
+        );
+        m.insert(
+            Key::from("fs"),
+            Value::Array(
+                self.features
+                    .iter()
+                    .map(|f| Value::Text(f.clone()))
+                    .collect(),
+            ),
+        );
+        m.insert(Key::from("mf"), Value::Uint(self.max_frame));
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<HelloBody, WireError> {
+        let m = map_of(buf, &["vs", "fs", "mf"])?;
+        let versions = m
+            .get(&Key::from("vs"))
+            .and_then(Value::as_array)
+            .ok_or(WireError::Shape("vs"))?
+            .iter()
+            .map(|v| v.as_uint().ok_or(WireError::Shape("version")))
+            .collect::<Result<Vec<_>, _>>()?;
+        if versions.is_empty() {
+            return Err(WireError::Shape("no version"));
+        }
+        let features = m
+            .get(&Key::from("fs"))
+            .and_then(Value::as_array)
+            .ok_or(WireError::Shape("fs"))?
+            .iter()
+            .map(|f| {
+                f.as_text()
+                    .map(str::to_owned)
+                    .ok_or(WireError::Shape("feature"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let max_frame = m
+            .get(&Key::from("mf"))
+            .and_then(Value::as_uint)
+            .ok_or(WireError::Shape("mf"))?;
+        Ok(HelloBody {
+            versions,
+            features,
+            max_frame,
+        })
+    }
+}

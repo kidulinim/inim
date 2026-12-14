@@ -1,4 +1,5 @@
-//! INIM's side of the engine contract, E-0 version (e0-test-matrix.md H1–H4).
+//! INIM's side of the engine contract (e0-test-matrix.md H1–H5, ADR-007;
+//! Phase 3 additions in docs/plans/p3-binding.md §4, §6, §7).
 //!
 //! H1 freeze before the first send · H2 confirm on the first recipient's
 //! ACK · H3 ACK after `ingest`, project durable events idempotently ·
@@ -6,9 +7,10 @@
 //! H5 scheduler: tick while the engine says work remains; publish what it
 //! produces by itself.
 //!
-//! The wire is abstract ([`Wire`]); Phase 3 puts INIM frames over I2P behind
-//! it. A recipient endpoint here is the member id; in Phase 3 it is the
-//! member's I2P destination (ADR-021).
+//! The wire is abstract ([`Wire`]): `inim-node` puts INIM frames behind it
+//! (fragmentation, retry, ACK levels). A fanout endpoint is the member id
+//! (`inim-member:<hex>`); the node resolves the member's I2P Destination when
+//! it sends, so a Destination can change without touching frozen fanouts.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -124,6 +126,17 @@ pub struct Host {
     pub storage: SqliteAccountStorage,
     pub id: MemberId,
     pending_groups: Vec<GroupId>,
+}
+
+/// What an ACK did ([`Host::ack_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acked {
+    /// No outstanding fanout target matches (finished or foreign).
+    Unknown,
+    /// Recorded; nothing to confirm.
+    Recorded,
+    /// The first ACK of a pending commit: confirmed (H2).
+    Confirmed,
 }
 
 /// Re-check interval while queued intents or backlog remain.
@@ -295,11 +308,22 @@ impl Host {
     /// H2: `from` ACKed the frame `id`. The first ACK of a commit confirms
     /// it; then the Welcomes it owes are delivered.
     pub fn on_ack(&mut self, id: &MessageId, from: &MemberId, wire: &mut dyn Wire) -> Result<()> {
+        if self.ack_target(id, from)? == Acked::Confirmed {
+            self.deliver_owed_welcomes(wire)?;
+        }
+        Ok(())
+    }
+
+    /// H2 without the Welcome delivery: records `from`'s ACK (DELIVERED) of
+    /// `id` and confirms a pending commit on its first ACK. The caller then
+    /// delivers the owed Welcomes ([`Self::deliver_owed_welcomes`]); a crash
+    /// in between leaves them owed, and H4 delivers them at restart.
+    pub fn ack_target(&mut self, id: &MessageId, from: &MemberId) -> Result<Acked> {
         let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
-            return Ok(()); // already finished: a duplicate ACK
+            return Ok(Acked::Unknown); // already finished: a duplicate ACK
         };
         let Some(index) = fanout.target_index_of(&endpoint_for(from)) else {
-            return Ok(());
+            return Ok(Acked::Unknown);
         };
         let first_accept = !fanout
             .target_statuses()
@@ -314,19 +338,64 @@ impl Host {
                 self.engine.confirm_queued_outbound_intent(&intent)?;
             }
         }
+        let mut acked = Acked::Recorded;
         match fanout.mls_state() {
             FanoutMlsState::Pending(pending) => {
                 self.engine.confirm_published_fanout(pending, &mut fanout)?;
-                self.deliver_owed_welcomes(wire)?;
+                acked = Acked::Confirmed;
             }
             _ => self.engine.put_outbound_fanout(&fanout)?,
         }
+        self.finish_if_done(&fanout)?;
+        Ok(acked)
+    }
+
+    fn finish_if_done(&mut self, fanout: &OutboundFanout) -> Result<()> {
         if fanout.outstanding_target_indexes().is_empty()
             && !matches!(fanout.mls_state(), FanoutMlsState::Pending(_))
         {
-            self.engine.delete_outbound_fanout(id)?;
+            self.engine.delete_outbound_fanout(fanout.message_id())?;
         }
         Ok(())
+    }
+
+    /// Persists one more attempt to `to` (a retry; the first attempt is
+    /// recorded by [`Self::transmit`]). `false` when the fanout or the target
+    /// no longer waits for it.
+    pub fn note_attempt(&mut self, id: &MessageId, to: &MemberId, now_ms: u64) -> Result<bool> {
+        let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(false);
+        };
+        let Some(index) = fanout.target_index_of(&endpoint_for(to)) else {
+            return Ok(false);
+        };
+        if !fanout.outstanding_target_indexes().contains(&index) {
+            return Ok(false);
+        }
+        fanout.mark_attempt_started_at(index, now_ms)?;
+        self.engine.put_outbound_fanout(&fanout)?;
+        Ok(true)
+    }
+
+    /// Gives up the secondary targets `members` of a fanout that already
+    /// met its quorum (p3-binding §6: after `sync_window`, or when the
+    /// member left the group). Returns how many were abandoned; a fanout
+    /// still pending or below quorum is left alone (engine invariant).
+    pub fn abandon_targets(&mut self, id: &MessageId, members: &[MemberId]) -> Result<usize> {
+        let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(0);
+        };
+        let indices: Vec<usize> = members
+            .iter()
+            .filter_map(|m| fanout.target_index_of(&endpoint_for(m)))
+            .collect();
+        if indices.is_empty() || fanout.abandon_secondary_targets(&indices).is_err() {
+            return Ok(0);
+        }
+        let n = indices.len();
+        self.engine.put_outbound_fanout(&fanout)?;
+        self.finish_if_done(&fanout)?;
+        Ok(n)
     }
 
     /// Sends every Welcome the engine says is owed (confirmed founding or
@@ -388,8 +457,12 @@ impl Host {
         let mut ids = Vec::with_capacity(events.len());
         for event in &events {
             sink(event).map_err(HostError::Storage)?;
-            if let GroupEvent::MessageReceived { message_id, .. } = event {
-                ids.push(message_id.clone());
+            // The engine's durable outbox holds these two kinds, keyed by the
+            // message id and the Welcome id.
+            match event {
+                GroupEvent::MessageReceived { message_id, .. } => ids.push(message_id.clone()),
+                GroupEvent::GroupJoined { via_welcome, .. } => ids.push(via_welcome.clone()),
+                _ => {}
             }
         }
         if !ids.is_empty() {
@@ -429,6 +502,17 @@ impl Host {
             vec![],
             content.to_owned(),
         );
+        self.stage_app_event(gid, &event, now_ms)
+    }
+
+    /// [`Self::stage_app`] for any Marmot app event of this account (chat,
+    /// profile update, INIM's kind-30078 payloads).
+    pub fn stage_app_event(
+        &mut self,
+        gid: &GroupId,
+        event: &cgka_traits::app_event::MarmotAppEvent,
+        now_ms: u64,
+    ) -> Result<(Option<OutboundFanout>, String)> {
         let app_event_id = event.id.clone();
         let payload = event
             .encode()
@@ -477,7 +561,9 @@ impl Host {
         self.freeze_result(gid, result, now_ms)
     }
 
-    fn freeze_result(
+    /// H1 for what `engine.send` returned: freezes a commit (with its
+    /// Welcomes) or an app message; `None` when the engine queued it.
+    pub fn freeze_result(
         &mut self,
         gid: &GroupId,
         result: SendResult,

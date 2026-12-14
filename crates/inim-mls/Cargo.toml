@@ -9,11 +9,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The engine's conformance snapshot (Marmot conformance.md), for tests only.
+test-conformance-snapshot = ["cgka-engine/test-conformance-snapshot"]
+
 [dependencies]
 cgka-engine.workspace = true
 cgka-traits.workspace = true
 storage-sqlite.workspace = true
 inim-core.workspace = true
+inim-wire.workspace = true
 k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
 sha2.workspace = true
 hex.workspace = true

@@ -1,0 +1,39 @@
+[package]
+name = "inim-node"
+description = "INIM node: the sans-IO I2P binding over the engine — frame layer, KeyPackages, groups, messages, profiles (ADR-021, Phase 3)"
+version.workspace = true
+edition.workspace = true
+# Links the MDK engine (rust-toolchain of the MDK tag: 1.97.1).
+rust-version = "1.97"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# The in-process simulated network with fault injection and crash points
+# used by the Phase 3 tests. Never enabled in shipped binaries.
+sim = ["dep:tempfile"]
+# The engine's conformance snapshot (tests only).
+test-conformance-snapshot = ["inim-mls/test-conformance-snapshot"]
+
+[dependencies]
+inim-core.workspace = true
+inim-wire.workspace = true
+inim-mls.workspace = true
+rusqlite.workspace = true
+nostr.workspace = true
+getrandom.workspace = true
+k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
+sha2.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+inim-node = { path = ".", features = ["sim", "test-conformance-snapshot"] }
+inim-cbor.workspace = true
+
+[lints]
+workspace = true

@@ -37,11 +37,18 @@ impl Migration {
 }
 
 /// The INIM schema. Append only.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial",
-    sql: include_str!("../../migrations/0001_initial.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial",
+        sql: include_str!("../../migrations/0001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "phase3_binding",
+        sql: include_str!("../../migrations/0002_phase3_binding.sql"),
+    },
+];
 
 /// Highest schema version this build knows.
 pub fn latest(list: &[Migration]) -> i64 {

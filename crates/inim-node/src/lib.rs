@@ -1,0 +1,92 @@
+//! The INIM node (spec v0.12 §6, §13 Phase 3; ADR-021; design
+//! `docs/plans/p3-binding.md`): a sans-IO state machine over the MDK engine
+//! (`inim-mls`) and INIM's frames (`inim-wire`).
+//!
+//! A node is driven by three calls — [`Node::on_datagram`],
+//! [`Node::on_tick`] and the user operations — and hands out what to send
+//! ([`Node::take_datagrams`]) and when to wake ([`Node::next_wake`]).
+//! Nothing in it blocks, sleeps or opens a socket: Phase 4 puts it behind
+//! the daemon and I2CP; the Phase 3 tests drive it from the simulated
+//! network in [`sim`] (feature `sim`).
+
+pub mod db;
+mod link;
+mod node;
+pub mod profile;
+#[cfg(feature = "sim")]
+pub mod sim;
+
+pub use link::{kind_of_attempt, retry_delay_ms};
+pub use node::{CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OpId};
+
+/// An account id: the 32-byte x-only public key (the npub's bytes).
+pub type Npub = [u8; 32];
+/// An I2P Destination hash.
+pub type Dest = [u8; 32];
+
+/// The I2P datagram format a unit is sent as (ADR-002): Datagram3 first,
+/// Datagram2 for the first retry, then alternating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DatagramKind {
+    D3,
+    D2,
+}
+
+/// One datagram for the transport.
+#[derive(Debug, Clone)]
+pub struct Datagram {
+    pub to: Dest,
+    pub kind: DatagramKind,
+    pub bytes: Vec<u8>,
+}
+
+/// First retry after an attempt (E-3, E-10).
+pub const FIRST_RETRY_MS: u64 = 3_000;
+/// Backoff cap (§8.3).
+pub const RETRY_CAP_MS: u64 = 600_000;
+/// Gap between units to a cold peer (E-3 New Session limit).
+pub const COLD_GAP_MS: u64 = 200;
+/// Units in flight to a warm peer (E-3 window).
+pub const WINDOW: usize = 8;
+/// A unit not acknowledged after this long no longer counts as in flight.
+pub const INFLIGHT_TIMEOUT_MS: u64 = 3_000;
+/// Secondary targets are retried this long after the first ACK, then
+/// abandoned (`sync_window`, §6.8).
+pub const SYNC_WINDOW_MS: u64 = 14 * 24 * 3_600 * 1_000;
+/// `KP_FETCH` gives up after this many attempts (`kp_unavailable`).
+pub const KP_FETCH_ATTEMPTS: u32 = 6;
+/// Unconsumed KeyPackages one peer may hold from this node.
+pub const MAX_UNCONSUMED_KP_PER_PEER: usize = 2;
+/// Largest app payload the node hands to the engine (its `EVENT` must fit in
+/// 64 fragments with the MLS overhead).
+pub const MAX_APP_PAYLOAD: usize = 256 * 1024;
+/// How long a completed inbound frame is remembered, to re-ACK duplicates.
+pub const DONE_MEMORY_MS: u64 = 600_000;
+
+/// Errors of the node. Messages carry no key material or content.
+#[derive(Debug, thiserror::Error)]
+pub enum NodeError {
+    #[error("{0}")]
+    Host(#[from] inim_mls::host::HostError),
+    #[error("database: {0}")]
+    Db(String),
+    #[error("refused: {0}")]
+    Refused(&'static str),
+    /// A crash point was hit (feature `sim`): the node must be dropped.
+    #[error("crashed at {0:?}")]
+    Crashed(CrashPoint),
+}
+
+impl From<inim_mls::cgka_traits::error::EngineError> for NodeError {
+    fn from(e: inim_mls::cgka_traits::error::EngineError) -> Self {
+        NodeError::Host(e.into())
+    }
+}
+
+impl From<inim_mls::cgka_traits::storage::StorageError> for NodeError {
+    fn from(e: inim_mls::cgka_traits::storage::StorageError) -> Self {
+        NodeError::Host(e.into())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, NodeError>;

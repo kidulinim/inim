@@ -1,11 +1,11 @@
 //! INIM's Marmot layer (spec v0.12 §6): the pinned MDK engine
 //! (`cgka-engine` + `storage-sqlite`) over INIM's own transport binding.
 //!
-//! Status: **E-0 evaluation code** (Phase 0, `docs/plans/e0-test-matrix.md`).
-//! The binding here is the minimal one E-0 needs: MLS bytes pass through
-//! unchanged inside INIM frames, Welcomes travel raw over the authorized
-//! I2P session. The final binding (envelope, ids, sealing, size limits) is
-//! ADR-021; Phase 3 replaces the stand-ins below.
+//! The binding (ADR-021, `docs/plans/p3-binding.md`): MLS bytes pass through
+//! unchanged inside INIM `EVENT` frames (`inim-wire`); transport ids are
+//! content-derived and recomputed by the receiver; Welcomes travel raw over
+//! the authorized I2P session (no inbox seal). Frames, fragmentation, ACK
+//! levels and retry are `inim-wire` and `inim-node`.
 //!
 //! What this crate never links: `transport-nostr*`, `nostr-directory`,
 //! `marmot-session`, `marmot-app`, `marmot-observability` (spec v0.12 §4;
@@ -18,6 +18,10 @@ use cgka_engine::account_identity_proof::{
     AccountIdentityProofRequest, AccountIdentityProofSigner,
 };
 use cgka_engine::{ConvergenceClock, Engine, EngineBuilder};
+use cgka_traits::app_components::{
+    AppComponentId, GROUP_ADMIN_POLICY_COMPONENT_ID, GROUP_LIFECYCLE_COMPONENT_ID,
+    GROUP_PROFILE_COMPONENT_ID,
+};
 use cgka_traits::engine::{OutboundWelcome, SealedWelcome};
 use cgka_traits::error::{EngineError, PeelerError};
 use cgka_traits::group_context::GroupContextSnapshot;
@@ -30,7 +34,6 @@ use cgka_traits::types::{MemberId, MessageId};
 use inim_core::Key32;
 use k256::schnorr::SigningKey;
 use k256::schnorr::signature::hazmat::PrehashSigner;
-use sha2::{Digest, Sha256};
 use storage_sqlite::{SqlCipherKey, SqliteAccountStorage};
 
 pub mod host;
@@ -41,23 +44,20 @@ pub use storage_sqlite;
 
 /// Transport source label of the INIM I2P binding.
 pub const SOURCE: &str = "inim-i2p";
-/// Domain of group-message ids: SHA-256(domain ‖ MLS bytes).
-const MSG_ID_DOMAIN: &[u8] = b"INIM/i2p/msg/v1";
-/// Domain of Welcome-delivery ids.
-const WELCOME_ID_DOMAIN: &[u8] = b"INIM/i2p/welcome/v1";
 
-fn id_of(domain: &[u8], parts: &[&[u8]]) -> MessageId {
-    let mut h = Sha256::new();
-    h.update(domain);
-    for p in parts {
-        h.update((p.len() as u64).to_be_bytes());
-        h.update(p);
-    }
-    MessageId::new(h.finalize().to_vec())
-}
+/// The app components INIM implements and advertises (p3-binding §5):
+/// group profile, admin policy, lifecycle; the account identity proof
+/// `0x8009` is added by the engine as a leaf-only component. Never the Nostr
+/// routing component `0x8004` (AC-T-23): set explicitly so that a change of
+/// the engine's default cannot add it.
+pub const INIM_APP_COMPONENTS: [AppComponentId; 3] = [
+    GROUP_PROFILE_COMPONENT_ID,
+    GROUP_ADMIN_POLICY_COMPONENT_ID,
+    GROUP_LIFECYCLE_COMPONENT_ID,
+];
 
-/// Group-message side of the INIM I2P binding (E-0 version): the MLS message
-/// bytes are the payload; the id is content-derived, so a retry of the same
+/// Group-message side of the INIM I2P binding: the MLS message bytes are
+/// the payload; the id is content-derived, so a retry of the same
 /// ciphertext has the same id (spec §6.7 "retries resend identical bytes");
 /// the delivery address is the engine's transport group id (the MLS group id
 /// when no Nostr routing component exists, which INIM never creates).
@@ -87,7 +87,7 @@ impl TransportPeeler for I2pPeeler {
         ctx: &GroupContextSnapshot,
     ) -> Result<TransportMessage, PeelerError> {
         Ok(TransportMessage {
-            id: id_of(MSG_ID_DOMAIN, &[&payload.ciphertext]),
+            id: MessageId::new(inim_wire::group_message_id(&payload.ciphertext).to_vec()),
             payload: payload.ciphertext.clone(),
             timestamp: Timestamp(0),
             causal_deps: vec![],
@@ -99,22 +99,19 @@ impl TransportPeeler for I2pPeeler {
     }
 }
 
-/// Welcome side (E-0 version): the Welcome ciphertext travels raw inside the
-/// end-to-end encrypted, destination-authenticated I2P session to the
-/// invitee (spec §6.5 step 5). The engine never seals; the core does it and
-/// binds the sealed rows before publishing.
+/// Welcome side: the Welcome ciphertext travels raw inside the end-to-end
+/// encrypted, destination-authenticated I2P session to the invitee (spec
+/// §6.5 step 5; p3-binding §9). The engine never seals; the host binds these
+/// rows before publishing. The id covers the recipient and the bytes, both
+/// of which the receiver knows, so it recomputes the id (p3-binding §2).
 pub fn seal_welcome(welcome: &OutboundWelcome) -> SealedWelcome {
     SealedWelcome {
         local_id: welcome.local_id.clone(),
         rewrap_material: None,
         message: TransportMessage {
-            id: id_of(
-                WELCOME_ID_DOMAIN,
-                &[
-                    welcome.local_id.as_slice(),
-                    welcome.recipient.as_slice(),
-                    &welcome.payload.ciphertext,
-                ],
+            id: MessageId::new(
+                inim_wire::welcome_id(welcome.recipient.as_slice(), &welcome.payload.ciphertext)
+                    .to_vec(),
             ),
             payload: welcome.payload.ciphertext.clone(),
             timestamp: Timestamp(0),
@@ -193,9 +190,8 @@ pub fn open_engine_storage(path: &Path, root: &Key32) -> Result<SqliteAccountSto
         .map_err(|e| e.to_string())
 }
 
-/// Builds an engine for one profile: production protocol profile, default
-/// group components (profile, admin policy, lifecycle; no Nostr routing),
-/// the INIM peeler.
+/// Builds an engine for one profile: production protocol profile, INIM's
+/// components ([`INIM_APP_COMPONENTS`]; no Nostr routing), the INIM peeler.
 pub fn build_engine(
     storage: SqliteAccountStorage,
     nostr_secret: &Key32,
@@ -206,6 +202,7 @@ pub fn build_engine(
     let mut b = EngineBuilder::new(storage)
         .identity(id.as_slice().to_vec())
         .account_identity_proof_signer(Arc::new(signer))
+        .supported_app_components(INIM_APP_COMPONENTS)
         .peeler(Box::new(I2pPeeler));
     if let Some(c) = clock {
         b = b.convergence_clock(c);

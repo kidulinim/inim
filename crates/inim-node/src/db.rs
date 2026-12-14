@@ -1,0 +1,361 @@
+//! The INIM database's Phase 3 tables (migration 0002; p3-binding §7):
+//! peer_auth, issued KeyPackages, delivered and sent app payloads, profiles,
+//! petnames. Opened through `inim-core` (SQLCipher, key derived from the
+//! profile root key with `INIM/db/core/v1`, migrations).
+
+use std::path::Path;
+
+use inim_core::Key32;
+use inim_core::keystore::{DB_LABEL_CORE, derive_db_key};
+use inim_core::storage::Storage;
+use rusqlite::{OptionalExtension, params};
+
+use crate::{Dest, NodeError, Npub, Result};
+
+impl From<rusqlite::Error> for NodeError {
+    fn from(e: rusqlite::Error) -> Self {
+        NodeError::Db(e.to_string())
+    }
+}
+
+impl From<inim_core::CoreError> for NodeError {
+    fn from(e: inim_core::CoreError) -> Self {
+        NodeError::Db(e.to_string())
+    }
+}
+
+/// One row of `messages`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRow {
+    pub message_id: Option<[u8; 32]>,
+    pub group_id: Vec<u8>,
+    pub app_event_id: String,
+    pub author: Npub,
+    pub direction: Direction,
+    pub kind: u64,
+    pub created_at: u64,
+    pub epoch: Option<u64>,
+    pub payload: Vec<u8>,
+    pub state: MessageState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    In,
+    Out,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageState {
+    Delivered,
+    Sent,
+    Invalidated,
+}
+
+impl Direction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Direction::In => "in",
+            Direction::Out => "out",
+        }
+    }
+}
+
+impl MessageState {
+    fn as_str(self) -> &'static str {
+        match self {
+            MessageState::Delivered => "delivered",
+            MessageState::Sent => "sent",
+            MessageState::Invalidated => "invalidated",
+        }
+    }
+}
+
+/// An issued KeyPackage (`kp_issued`).
+#[derive(Debug, Clone)]
+pub struct IssuedKp {
+    pub kp_ref: [u8; 32],
+    pub kp: Vec<u8>,
+    pub not_after: u64,
+}
+
+fn arr32(v: Vec<u8>) -> rusqlite::Result<[u8; 32]> {
+    v.try_into().map_err(|_| {
+        rusqlite::Error::InvalidColumnType(0, "32 bytes".into(), rusqlite::types::Type::Blob)
+    })
+}
+
+#[derive(Debug)]
+pub struct Db {
+    s: Storage,
+}
+
+impl Db {
+    /// Opens (or creates) the INIM database of a profile and migrates it.
+    pub fn open(path: &Path, root: &Key32, now_secs: u64) -> Result<Db> {
+        let key = derive_db_key(root, DB_LABEL_CORE);
+        let create = !path.exists();
+        let (s, _) = Storage::open(path, &key, create, now_secs)?;
+        Ok(Db { s })
+    }
+
+    pub fn storage(&self) -> &Storage {
+        &self.s
+    }
+
+    fn c(&self) -> &rusqlite::Connection {
+        self.s.conn()
+    }
+
+    // ---- peers ----
+
+    pub fn add_peer(&self, npub: &Npub, dest: &Dest, now_secs: u64) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO peer_auth (npub, dest_hash, state, added_at) VALUES (?1, ?2, 'active', ?3)
+             ON CONFLICT (npub) DO UPDATE SET dest_hash = excluded.dest_hash, state = 'active'",
+            params![&npub[..], &dest[..], now_secs as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn peers(&self) -> Result<Vec<(Npub, Dest)>> {
+        let mut st = self
+            .c()
+            .prepare("SELECT npub, dest_hash FROM peer_auth WHERE state = 'active'")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                arr32(r.get::<_, Vec<u8>>(0)?)?,
+                arr32(r.get::<_, Vec<u8>>(1)?)?,
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // ---- kp_issued ----
+
+    pub fn kp_for_request(&self, peer: &Npub, request: &[u8; 16]) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT kp FROM kp_issued WHERE peer = ?1 AND request_id = ?2",
+                params![&peer[..], &request[..]],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Distinct unconsumed KeyPackages issued to `peer`, newest first.
+    pub fn kp_unconsumed(&self, peer: &Npub) -> Result<Vec<IssuedKp>> {
+        let mut st = self.c().prepare(
+            "SELECT kp_ref, kp, not_after, max(issued_at) AS t FROM kp_issued
+             WHERE peer = ?1 AND consumed_at IS NULL GROUP BY kp_ref ORDER BY t DESC",
+        )?;
+        let rows = st.query_map(params![&peer[..]], |r| {
+            Ok(IssuedKp {
+                kp_ref: arr32(r.get(0)?)?,
+                kp: r.get(1)?,
+                not_after: r.get::<_, i64>(2)? as u64,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Every distinct unconsumed KeyPackage, for consumption and expiry.
+    pub fn kp_unconsumed_all(&self) -> Result<Vec<IssuedKp>> {
+        let mut st = self.c().prepare(
+            "SELECT kp_ref, kp, not_after FROM kp_issued WHERE consumed_at IS NULL GROUP BY kp_ref",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(IssuedKp {
+                kp_ref: arr32(r.get(0)?)?,
+                kp: r.get(1)?,
+                not_after: r.get::<_, i64>(2)? as u64,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn insert_kp(
+        &self,
+        peer: &Npub,
+        request: &[u8; 16],
+        kp: &IssuedKp,
+        now_secs: u64,
+    ) -> Result<()> {
+        self.c().execute(
+            "INSERT OR IGNORE INTO kp_issued (peer, request_id, kp_ref, kp, not_after, issued_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                &peer[..],
+                &request[..],
+                &kp.kp_ref[..],
+                &kp.kp,
+                kp.not_after as i64,
+                now_secs as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn kp_mark_consumed(&self, kp_ref: &[u8; 32], now_secs: u64) -> Result<()> {
+        self.c().execute(
+            "UPDATE kp_issued SET consumed_at = ?2 WHERE kp_ref = ?1 AND consumed_at IS NULL",
+            params![&kp_ref[..], now_secs as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn kp_delete(&self, kp_ref: &[u8; 32]) -> Result<()> {
+        self.c().execute(
+            "DELETE FROM kp_issued WHERE kp_ref = ?1",
+            params![&kp_ref[..]],
+        )?;
+        Ok(())
+    }
+
+    /// (consumed, total) rows of a KeyPackage.
+    pub fn kp_state(&self, kp_ref: &[u8; 32]) -> Result<(u64, u64)> {
+        Ok(self.c().query_row(
+            "SELECT count(consumed_at), count(*) FROM kp_issued WHERE kp_ref = ?1",
+            params![&kp_ref[..]],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
+    // ---- messages ----
+
+    /// Inserts a row; `false` when the message id or the (group, app event
+    /// id) is already stored (idempotent projection, re-sent logical
+    /// messages).
+    pub fn insert_message(&self, m: &MessageRow, now_secs: u64) -> Result<bool> {
+        let n = self.c().execute(
+            "INSERT OR IGNORE INTO messages (message_id, group_id, app_event_id, author, direction,
+                kind, created_at, epoch, payload, state, stored_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                m.message_id.as_ref().map(|x| &x[..]),
+                &m.group_id,
+                &m.app_event_id,
+                &m.author[..],
+                m.direction.as_str(),
+                m.kind as i64,
+                m.created_at as i64,
+                m.epoch.map(|e| e as i64),
+                &m.payload,
+                m.state.as_str(),
+                now_secs as i64
+            ],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn mark_invalidated(&self, message_id: &[u8]) -> Result<bool> {
+        let n = self.c().execute(
+            "UPDATE messages SET state = 'invalidated' WHERE message_id = ?1 AND state = 'delivered'",
+            params![message_id],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Message ids of delivered rows (restart check against the engine).
+    pub fn delivered_ids(&self) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.c().prepare(
+            "SELECT message_id FROM messages WHERE state = 'delivered' AND message_id IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn messages(&self, group: &[u8]) -> Result<Vec<MessageRow>> {
+        let mut st = self.c().prepare(
+            "SELECT message_id, group_id, app_event_id, author, direction, kind, created_at,
+                    epoch, payload, state
+             FROM messages WHERE group_id = ?1 ORDER BY seq",
+        )?;
+        let rows = st.query_map(params![group], |r| {
+            let mid: Option<Vec<u8>> = r.get(0)?;
+            Ok(MessageRow {
+                message_id: mid.map(arr32).transpose()?,
+                group_id: r.get(1)?,
+                app_event_id: r.get(2)?,
+                author: arr32(r.get(3)?)?,
+                direction: if r.get::<_, String>(4)? == "in" {
+                    Direction::In
+                } else {
+                    Direction::Out
+                },
+                kind: r.get::<_, i64>(5)? as u64,
+                created_at: r.get::<_, i64>(6)? as u64,
+                epoch: r.get::<_, Option<i64>>(7)?.map(|e| e as u64),
+                payload: r.get(8)?,
+                state: match r.get::<_, String>(9)?.as_str() {
+                    "delivered" => MessageState::Delivered,
+                    "sent" => MessageState::Sent,
+                    _ => MessageState::Invalidated,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // ---- profiles / petnames ----
+
+    pub fn profile(&self, npub: &Npub) -> Result<Option<(String, u64)>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT event_json, created_at FROM profiles WHERE npub = ?1",
+                params![&npub[..]],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+            )
+            .optional()?)
+    }
+
+    /// Stores `event_json` if it is newer than the stored one.
+    pub fn put_profile(
+        &self,
+        npub: &Npub,
+        event_json: &str,
+        created_at: u64,
+        now_secs: u64,
+    ) -> Result<bool> {
+        let n = self.c().execute(
+            "INSERT INTO profiles (npub, event_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (npub) DO UPDATE SET event_json = excluded.event_json,
+                 created_at = excluded.created_at, updated_at = excluded.updated_at
+             WHERE excluded.created_at > profiles.created_at",
+            params![&npub[..], event_json, created_at as i64, now_secs as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn set_petname(&self, npub: &Npub, petname: &str, now_secs: u64) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO petnames (npub, petname, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (npub) DO UPDATE SET petname = excluded.petname,
+                 updated_at = excluded.updated_at",
+            params![&npub[..], petname, now_secs as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn petname(&self, npub: &Npub) -> Result<Option<String>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT petname FROM petnames WHERE npub = ?1",
+                params![&npub[..]],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Table names of the database (P1).
+    pub fn tables(&self) -> Result<Vec<String>> {
+        let mut st = self
+            .c()
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}

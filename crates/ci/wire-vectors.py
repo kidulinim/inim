@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Independent check of the INIM frame vectors (crates/inim-wire/vectors/wire.v1.json).
+
+Written from spec v0.12 §6.3, ADR-003 (CBOR profile) and docs/plans/p3-binding.md,
+without reading the Rust code: decodes every valid vector to the fields the
+file states, recomputes the transport ids, reassembles the fragments, and
+refuses every malformed vector with the stated category. Exit 0 and "ALL OK"
+when everything agrees. Standard library only.
+"""
+
+import hashlib
+import json
+import struct
+import sys
+
+FRAME_SIZE = 6571
+MAX_FRAGMENTS = 64
+TYPES = {1: "HELLO", 2: "EVENT", 3: "ACK", 4: "KP_FETCH", 5: "KP_RESP", 6: "SYNC_REQ",
+         7: "SYNC_RESP", 8: "ENROLL_REQ", 9: "ENROLL_RESP", 10: "PING"}
+RESERVED = set(range(32, 37)) | set(range(48, 51))
+
+
+class Refused(Exception):
+    def __init__(self, category, why=""):
+        super().__init__(f"{category}: {why}")
+        self.category = category
+
+
+# ---------------------------------------------------------------- CBOR ----
+class Dec:
+    def __init__(self, b):
+        self.b, self.i = b, 0
+
+    def take(self, n):
+        if self.i + n > len(self.b):
+            raise Refused("cbor", "truncated")
+        out = self.b[self.i:self.i + n]
+        self.i += n
+        return out
+
+    def arg(self, ai):
+        if ai < 24:
+            return ai
+        if ai == 24:
+            v = self.take(1)[0]
+            if v < 24:
+                raise Refused("cbor", "non-shortest")
+            return v
+        if ai == 25:
+            v = struct.unpack(">H", self.take(2))[0]
+            if v < 256:
+                raise Refused("cbor", "non-shortest")
+            return v
+        if ai == 26:
+            v = struct.unpack(">I", self.take(4))[0]
+            if v < 65536:
+                raise Refused("cbor", "non-shortest")
+            return v
+        if ai == 27:
+            v = struct.unpack(">Q", self.take(8))[0]
+            if v < 2 ** 32:
+                raise Refused("cbor", "non-shortest")
+            return v
+        raise Refused("cbor", "indefinite or reserved")
+
+    def item(self, depth):
+        if depth > 8:
+            raise Refused("cbor", "too deep")
+        ib = self.take(1)[0]
+        mt, ai = ib >> 5, ib & 31
+        if mt == 7:
+            if ai == 20:
+                return False
+            if ai == 21:
+                return True
+            if ai == 22:
+                return None
+            raise Refused("cbor", "simple/float")
+        n = self.arg(ai)
+        if mt == 0:
+            return n
+        if mt == 1:
+            return -1 - n
+        if mt == 2:
+            return bytes(self.take(n))
+        if mt == 3:
+            try:
+                return self.take(n).decode("utf-8")
+            except UnicodeDecodeError:
+                raise Refused("cbor", "utf-8")
+        if mt == 4:
+            if n > 1024:
+                raise Refused("cbor", "too many")
+            return [self.item(depth + 1) for _ in range(n)]
+        if mt == 5:
+            if n > 1024:
+                raise Refused("cbor", "too many")
+            out, prev = {}, None
+            for _ in range(n):
+                start = self.i
+                k = self.item(depth + 1)
+                if not isinstance(k, str):
+                    raise Refused("cbor", "key not text")
+                kb = self.b[start:self.i]
+                if prev is not None:
+                    if kb == prev:
+                        raise Refused("cbor", "duplicate key")
+                    if (len(kb), kb) < (len(prev), prev):
+                        raise Refused("cbor", "key order")
+                prev = kb
+                out[k] = self.item(depth + 1)
+            return out
+        raise Refused("cbor", "tag")
+
+
+def cbor(b):
+    if not b:
+        raise Refused("cbor", "empty")
+    d = Dec(b)
+    v = d.item(1)
+    if d.i != len(b):
+        raise Refused("cbor", "trailing")
+    return v
+
+
+def uint(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+# --------------------------------------------------------------- frames ---
+def frame(b):
+    if len(b) > FRAME_SIZE:
+        raise Refused("too_long")
+    m = cbor(b)
+    if not isinstance(m, dict):
+        raise Refused("shape", "not a map")
+    if set(m) - {"v", "t", "id", "fr", "b"}:
+        raise Refused("shape", "unknown key")
+    if not uint(m.get("v")):
+        raise Refused("shape", "v")
+    if m["v"] != 1:
+        raise Refused("protocol_mismatch")
+    t = m.get("t")
+    if not uint(t):
+        raise Refused("shape", "t")
+    if t not in TYPES:
+        raise Refused("reserved_type" if t in RESERVED else "unknown_type")
+    fid = m.get("id")
+    if not isinstance(fid, bytes) or len(fid) != 16:
+        raise Refused("shape", "id")
+    fr = m.get("fr")
+    if fr is not None:
+        if not isinstance(fr, list) or len(fr) != 2 or not all(uint(x) for x in fr):
+            raise Refused("shape", "fr")
+        i, n = fr
+        if not 2 <= n <= MAX_FRAGMENTS or i >= n:
+            raise Refused("fragment")
+    body = m.get("b")
+    if not isinstance(body, bytes):
+        raise Refused("shape", "b")
+    return {"t": t, "id": fid, "fr": fr, "b": body}
+
+
+def body_map(b, allowed):
+    m = cbor(b)
+    if not isinstance(m, dict) or set(m) - set(allowed):
+        raise Refused("shape", "body keys")
+    return m
+
+
+def event(b):
+    m = body_map(b, ["k", "g", "m"])
+    k, g, mls = m.get("k"), m.get("g"), m.get("m")
+    if not uint(k) or not isinstance(mls, bytes) or not mls:
+        raise Refused("shape", "k/m")
+    if k == 0 and isinstance(g, bytes) and g:
+        return {"k": 0, "g": g.hex(), "m": mls.hex()}
+    if k == 1 and g is None:
+        return {"k": 1, "m": mls.hex()}
+    raise Refused("shape", "kind")
+
+
+def ack(b):
+    m = body_map(b, ["a", "d"])
+    a = m.get("a")
+    if not isinstance(a, list) or not 1 <= len(a) <= 64:
+        raise Refused("shape", "a")
+    out = []
+    for e in a:
+        if not isinstance(e, dict) or set(e) - {"i", "l", "f"}:
+            raise Refused("shape", "entry")
+        i, lvl = e.get("i"), e.get("l")
+        if not isinstance(i, bytes) or len(i) != 16 or lvl not in (0, 1) or isinstance(lvl, bool):
+            raise Refused("shape", "entry fields")
+        r = {"i": i.hex(), "l": lvl}
+        if "f" in e:
+            f = e["f"]
+            if not isinstance(f, list) or not 1 <= len(f) <= 64 or not all(uint(x) and x < 64 for x in f):
+                raise Refused("shape", "f")
+            if any(x >= y for x, y in zip(f, f[1:])) or lvl == 1:
+                raise Refused("shape", "f order/level")
+            r["f"] = f
+        out.append(r)
+    res = {"a": out}
+    if "d" in m:
+        d = m["d"]
+        if not isinstance(d, list) or len(d) != 2 or not uint(d[0]) or not isinstance(d[1], bytes) or len(d[1]) != 8:
+            raise Refused("shape", "d")
+        res["d"] = [d[0], d[1].hex()]
+    return res
+
+
+def kp_resp(b):
+    m = body_map(b, ["q", "k", "e"])
+    q = m.get("q")
+    if not isinstance(q, bytes) or len(q) != 16:
+        raise Refused("shape", "q")
+    k, e = m.get("k"), m.get("e")
+    if isinstance(k, bytes) and 1 <= len(k) <= 4096 and e is None:
+        return {"q": q.hex(), "k": k.hex()}
+    if k is None and isinstance(e, str) and 1 <= len(e) <= 32 and all(c.islower() or c.isdigit() or c == "_" for c in e) and e.isascii():
+        return {"q": q.hex(), "e": e}
+    raise Refused("shape", "k/e")
+
+
+def hello(b):
+    m = body_map(b, ["vs", "fs", "mf"])
+    return {"vs": m["vs"], "fs": m["fs"], "mf": m["mf"]}
+
+
+def empty(b):
+    if body_map(b, []) != {}:
+        raise Refused("shape", "not empty")
+    return {}
+
+
+def tid(domain, *parts):
+    h = hashlib.sha256(domain)
+    for p in parts:
+        h.update(struct.pack(">Q", len(p)))
+        h.update(p)
+    return h.digest()
+
+
+BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty}
+
+
+def main(path):
+    v = json.load(open(path))
+    assert v["frame_size"] == FRAME_SIZE and v["wire_version"] == 1
+    n = 0
+    for e in v["valid"]:
+        raw = bytes.fromhex(e["hex"])
+        f = frame(raw)
+        want = e["frame"]
+        assert f["t"] == want["t"] and TYPES[f["t"]] == want["type"], e["name"]
+        assert f["id"].hex() == want["id"] and f["b"].hex() == want["b"], e["name"]
+        assert (f["fr"] or None) == want["fr"], e["name"]
+        if e["body"] is not None:
+            got = BODY[f["t"]](f["b"])
+            exp = {k: val for k, val in e["body"].items() if k not in ("transport_id", "recipient")}
+            assert got == exp, (e["name"], got, exp)
+        if f["t"] == 2:
+            m = bytes.fromhex(e["body"]["m"])
+            if e["body"]["k"] == 0:
+                t = tid(b"INIM/i2p/msg/v1", m)
+            else:
+                t = tid(b"INIM/i2p/welcome/v1", bytes.fromhex(e["body"]["recipient"]), m)
+            assert t.hex() == e["body"]["transport_id"], e["name"]
+            assert f["id"] == t[:16], e["name"] + ": frame id is the transport id prefix"
+        n += 1
+    fr = v["fragments"]
+    pieces = {}
+    count = None
+    for hx in fr["frames"]:
+        raw = bytes.fromhex(hx)
+        assert len(raw) <= FRAME_SIZE
+        f = frame(raw)
+        i, cnt = f["fr"]
+        count = cnt if count is None else count
+        assert cnt == count
+        pieces[i] = f["b"]
+    body = b"".join(pieces[i] for i in range(count))
+    assert len(body) == fr["body_len"] and hashlib.sha256(body).hexdigest() == fr["body_sha256"]
+    bad = 0
+    for e in v["invalid"]:
+        raw = bytes.fromhex(e["hex"])
+        fn = {"frame": frame, "event": event, "ack": ack, "kp_resp": kp_resp}[e["level"]]
+        try:
+            fn(raw)
+        except Refused as r:
+            assert r.category == e["error"], (e["name"], r.category, e["error"])
+            bad += 1
+            continue
+        raise AssertionError(f"{e['name']}: accepted")
+    print(f"ALL OK: {n} valid, {len(fr['frames'])} fragments reassembled, {bad} malformed refused")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

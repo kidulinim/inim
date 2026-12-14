@@ -1,0 +1,1727 @@
+//! The node: engine + frame layer + KeyPackage exchange + projection into
+//! the INIM database (p3-binding §2–§9).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use inim_core::Key32;
+use inim_mls::cgka_engine::{ConvergenceClock, key_package_metadata};
+use inim_mls::cgka_traits::app_components::NOSTR_ROUTING_COMPONENT_ID;
+use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
+use inim_mls::cgka_traits::engine::{
+    CgkaEngine, CreateGroupRequest, GroupEvent, KeyPackage, SendIntent,
+};
+use inim_mls::cgka_traits::engine_state::GroupLifecycleState;
+use inim_mls::cgka_traits::group::ProtocolProfile;
+use inim_mls::cgka_traits::message::MessageState as EngineMessageState;
+use inim_mls::cgka_traits::storage::{CommittedRosterStorage, GroupStorage, MessageStorage};
+use inim_mls::cgka_traits::transport::{
+    Timestamp, TransportEnvelope, TransportMessage, TransportSource,
+};
+use inim_mls::cgka_traits::types::{GroupId, MemberId, MessageId};
+use inim_mls::cgka_traits::{FanoutTargetStatus, OutboundFanout};
+use inim_mls::host::{Acked, Host, Wire, member_of};
+use inim_wire::frag::{Insert, Reassembler, ReassemblyLimits};
+use inim_wire::{
+    AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, KpResp,
+    KpResult, WireError, frame_id_of, group_message_id, welcome_id,
+};
+use k256::schnorr::SigningKey;
+use sha2::{Digest, Sha256};
+
+use crate::db::{Db, Direction, IssuedKp, MessageRow, MessageState};
+use crate::link::{Link, Unit, What};
+use crate::profile::{
+    self, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
+};
+use crate::{
+    DONE_MEMORY_MS, Datagram, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
+    MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, Result, SYNC_WINDOW_MS,
+};
+
+/// Handle of a user operation that completes later (KeyPackages first).
+pub type OpId = u64;
+
+/// Where a crash can be injected (feature `sim`; matrix row C1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrashPoint {
+    /// `engine.send` returned, nothing frozen yet.
+    AfterSendBeforeFreeze,
+    /// Fanout frozen (H1), nothing sent yet.
+    AfterFreezeBeforeTransmit,
+    /// Some fragments of a frame left, the others not.
+    BetweenFragments,
+    /// `ingest` / `join_welcome` returned, no `ACK` sent.
+    AfterIngestBeforeAck,
+    /// A DELIVERED arrived, the commit not yet confirmed.
+    AfterDeliveredBeforeConfirm,
+    /// Commit confirmed, owed Welcomes not yet sent.
+    AfterConfirmBeforeWelcome,
+}
+
+/// What happened, for the application (the daemon / agent API later).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeEvent {
+    GroupCreated {
+        op: OpId,
+        group: Vec<u8>,
+    },
+    Invited {
+        op: OpId,
+        group: Vec<u8>,
+    },
+    KeyPackage {
+        op: OpId,
+        peer: Npub,
+        key_package: Vec<u8>,
+    },
+    OpFailed {
+        op: OpId,
+        reason: &'static str,
+    },
+    /// The invitee persisted its join (its DELIVERED for the Welcome).
+    WelcomeDelivered {
+        group: Vec<u8>,
+        to: Npub,
+    },
+    Joined {
+        group: Vec<u8>,
+        welcomer: Option<Npub>,
+    },
+    Message {
+        group: Vec<u8>,
+        author: Npub,
+        app_event_id: String,
+        kind: u64,
+    },
+    MessageInvalidated {
+        message_id: Vec<u8>,
+    },
+    ProfileUpdated {
+        npub: Npub,
+    },
+}
+
+/// Group status shown to the user/agent (p3-binding §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupStatus {
+    Ok,
+    /// The engine repairs the group and queues sends meanwhile.
+    Recovering,
+    /// `Unrecoverable`: sending halts (spec `FORKED`).
+    Forked,
+}
+
+/// Where a node keeps its state and with which keys.
+#[derive(Clone)]
+pub struct NodeOptions {
+    pub inim_db: PathBuf,
+    pub engine_db: PathBuf,
+    /// The profile root key (both database keys derive from it, §9.3).
+    pub root: Key32,
+    /// The account's Nostr secret key.
+    pub nostr_secret: Key32,
+    pub clock: Option<Arc<dyn ConvergenceClock>>,
+}
+
+impl std::fmt::Debug for NodeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeOptions")
+            .field("inim_db", &self.inim_db)
+            .field("engine_db", &self.engine_db)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Collects what the host sends during one call.
+#[derive(Default)]
+struct Collect(Vec<(MemberId, TransportMessage)>);
+
+impl Wire for Collect {
+    fn send(&mut self, _from: &MemberId, to: &MemberId, msg: &TransportMessage) {
+        self.0.push((to.clone(), msg.clone()));
+    }
+}
+
+enum OpKind {
+    Create {
+        name: String,
+        admins: Vec<Npub>,
+        extra: Vec<KeyPackage>,
+    },
+    Invite {
+        group: Vec<u8>,
+        extra: Vec<KeyPackage>,
+    },
+    Fetch,
+}
+
+struct Op {
+    kind: OpKind,
+    members: Vec<Npub>,
+    kps: BTreeMap<Npub, KeyPackage>,
+}
+
+#[derive(Clone)]
+struct Fetch {
+    op: OpId,
+    peer: Npub,
+    tries: u32,
+}
+
+struct Done {
+    diag: Option<(u64, [u8; 8])>,
+    at: u64,
+}
+
+struct Signer(SigningKey);
+
+impl std::fmt::Debug for Signer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Signer([REDACTED])")
+    }
+}
+
+fn npub_of(m: &MemberId) -> Option<Npub> {
+    m.as_slice().try_into().ok()
+}
+
+fn member(n: &Npub) -> MemberId {
+    MemberId::new(n.to_vec())
+}
+
+fn random16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    // The OS RNG failing leaves no safe way to continue.
+    #[expect(clippy::expect_used, reason = "no fallback for a failing OS RNG")]
+    getrandom::fill(&mut b).expect("OS random number generator");
+    b
+}
+
+fn random32() -> [u8; 32] {
+    let mut b = [0u8; 32];
+    #[expect(clippy::expect_used, reason = "no fallback for a failing OS RNG")]
+    getrandom::fill(&mut b).expect("OS random number generator");
+    b
+}
+
+pub struct Node {
+    host: Host,
+    db: Db,
+    me: MemberId,
+    npub: Npub,
+    signer: Signer,
+    link: Link,
+    reasm: Reassembler<Npub>,
+    done: BTreeMap<(Npub, [u8; 16]), Done>,
+    fetches: BTreeMap<[u8; 16], Fetch>,
+    ops: BTreeMap<OpId, Op>,
+    next_op: OpId,
+    wakes: BTreeMap<Vec<u8>, u64>,
+    by_dest: BTreeMap<Dest, Npub>,
+    dest_of: BTreeMap<Npub, Dest>,
+    out: Vec<Datagram>,
+    events: Vec<NodeEvent>,
+    stats: BTreeMap<&'static str, u64>,
+    last_maintain: u64,
+    crash: Option<CrashPoint>,
+    dead: bool,
+}
+
+impl std::fmt::Debug for Node {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Node")
+            .field("npub", &hex::encode(self.npub))
+            .field("stats", &self.stats)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Node {
+    /// Opens a node (H4): both encrypted databases, hydrated groups, the
+    /// engine's pending events projected, frozen fanouts and owed Welcomes
+    /// resumed with all their fragments.
+    pub fn open(opts: &NodeOptions, now: u64) -> Result<Node> {
+        let db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
+        let host = Host::open(
+            &opts.engine_db,
+            &opts.root,
+            &opts.nostr_secret,
+            opts.clock.clone(),
+        )?;
+        let signer = SigningKey::from_slice(opts.nostr_secret.expose())
+            .map_err(|_| NodeError::Refused("nostr_key"))?;
+        let npub: Npub = signer.verifying_key().to_bytes().into();
+        let me = host.id.clone();
+        if me.as_slice() != npub {
+            return Err(NodeError::Refused("engine_identity"));
+        }
+        let mut node = Node {
+            host,
+            db,
+            me,
+            npub,
+            signer: Signer(signer),
+            link: Link::default(),
+            reasm: Reassembler::new(ReassemblyLimits::default()),
+            done: BTreeMap::new(),
+            fetches: BTreeMap::new(),
+            ops: BTreeMap::new(),
+            next_op: 1,
+            wakes: BTreeMap::new(),
+            by_dest: BTreeMap::new(),
+            dest_of: BTreeMap::new(),
+            out: Vec::new(),
+            events: Vec::new(),
+            stats: BTreeMap::new(),
+            last_maintain: now,
+            crash: None,
+            dead: false,
+        };
+        for (n, d) in node.db.peers()? {
+            node.by_dest.insert(d, n);
+            node.dest_of.insert(n, d);
+        }
+        node.check_invalidated()?;
+        node.drain_events()?;
+        node.project(now)?;
+        let mut w = Collect::default();
+        node.host.resume(now, &mut w)?;
+        node.dispatch(w)?;
+        for g in node.host.storage.list_groups()? {
+            node.wakes.insert(g.as_slice().to_vec(), now);
+        }
+        node.pump(now)?;
+        Ok(node)
+    }
+
+    // ------------------------------------------------------------ access
+
+    pub fn npub(&self) -> Npub {
+        self.npub
+    }
+
+    pub fn member_id(&self) -> MemberId {
+        self.me.clone()
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    pub fn stats(&self) -> &BTreeMap<&'static str, u64> {
+        &self.stats
+    }
+
+    pub fn stat(&self, name: &str) -> u64 {
+        self.stats.get(name).copied().unwrap_or(0)
+    }
+
+    fn bump(&mut self, name: &'static str) {
+        *self.stats.entry(name).or_default() += 1;
+    }
+
+    fn bump_wire(&mut self, e: &WireError) {
+        let name = match e.category() {
+            "cbor" => "wire_cbor",
+            "protocol_mismatch" => "protocol_mismatch",
+            "unknown_type" => "wire_unknown_type",
+            "reserved_type" => "wire_reserved_type",
+            "too_long" => "wire_too_long",
+            "frame_too_large" => "frame_too_large",
+            "fragment" => "wire_fragment",
+            _ => "wire_shape",
+        };
+        self.bump(name);
+    }
+
+    pub fn take_datagrams(&mut self) -> Vec<Datagram> {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn take_events(&mut self) -> Vec<NodeEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Nothing outstanding: no frame waiting for an ACK, no fetch, no
+    /// pending operation, no engine work scheduled.
+    pub fn is_idle(&self) -> bool {
+        self.link.is_idle()
+            && self.fetches.is_empty()
+            && self.ops.is_empty()
+            && self.wakes.is_empty()
+            && self.out.is_empty()
+    }
+
+    /// When the node next needs [`Self::on_tick`] (absolute ms).
+    pub fn next_wake(&self) -> Option<u64> {
+        if self.dead {
+            return None;
+        }
+        let mut wake = self.link.next_wake();
+        let mut arm = |t: u64| wake = Some(wake.map_or(t, |w: u64| w.min(t)));
+        for t in self.wakes.values() {
+            arm(*t);
+        }
+        if !self.link.is_idle() || self.reasm.in_progress() > 0 {
+            arm(self.last_maintain + 60_000);
+        }
+        wake
+    }
+
+    fn alive(&self) -> Result<()> {
+        if self.dead {
+            Err(NodeError::Refused("node_crashed"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Arms a crash point (feature `sim`): the next time the node reaches it,
+    /// the call returns [`NodeError::Crashed`] and the node must be dropped.
+    #[cfg(feature = "sim")]
+    pub fn arm_crash(&mut self, point: CrashPoint) {
+        self.crash = Some(point);
+    }
+
+    fn hit(&mut self, point: CrashPoint) -> Result<()> {
+        if self.crash == Some(point) {
+            self.crash = None;
+            self.dead = true;
+            return Err(NodeError::Crashed(point));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- peers
+
+    /// Authorizes a peer (Phase 4: Enrollment). Frames from any other
+    /// Destination are dropped before parsing.
+    pub fn add_peer(&mut self, npub: Npub, dest: Dest, now: u64) -> Result<()> {
+        self.alive()?;
+        self.db.add_peer(&npub, &dest, now / 1000)?;
+        let new = match self.dest_of.insert(npub, dest) {
+            Some(old) => {
+                self.by_dest.remove(&old);
+                false
+            }
+            None => true,
+        };
+        self.by_dest.insert(dest, npub);
+        if new {
+            // What waited for this peer's Destination goes out now.
+            let mut w = Collect::default();
+            self.host.resume(now, &mut w)?;
+            self.dispatch(w)?;
+            self.pump(now)?;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ sending
+
+    /// The last check before the transport: no datagram above the frame
+    /// size of record leaves the node (E-10; G0).
+    fn emit(&mut self, peer: &Npub, kind: DatagramKind, bytes: Vec<u8>) -> bool {
+        if bytes.len() > FRAME_SIZE {
+            self.bump("oversize_refused");
+            return false;
+        }
+        let Some(to) = self.dest_of.get(peer).copied() else {
+            self.bump("no_destination");
+            return false;
+        };
+        self.out.push(Datagram { to, kind, bytes });
+        true
+    }
+
+    /// Hands a raw unit to the send path's last check (B2).
+    #[cfg(feature = "sim")]
+    pub fn emit_raw_for_test(&mut self, peer: &Npub, bytes: Vec<u8>) -> bool {
+        self.emit(peer, DatagramKind::D3, bytes)
+    }
+
+    fn send_control(&mut self, peer: &Npub, t: FrameType, body: Vec<u8>) {
+        match Frame::new(t, random16(), body).encode() {
+            Ok(bytes) => {
+                self.emit(peer, DatagramKind::D3, bytes);
+            }
+            Err(e) => self.bump_wire(&e),
+        }
+    }
+
+    fn send_ack(&mut self, peer: &Npub, entries: Vec<AckEntry>, diag: Option<(u64, [u8; 8])>) {
+        match (AckBody { entries, diag }).encode() {
+            Ok(body) => self.send_control(peer, FrameType::Ack, body),
+            Err(e) => self.bump_wire(&e),
+        }
+    }
+
+    fn pump(&mut self, now: u64) -> Result<()> {
+        let crash_between =
+            self.crash == Some(CrashPoint::BetweenFragments) && self.link.fragmented_queued();
+        let limit = if crash_between { 1 } else { usize::MAX };
+        let mut units: Vec<Unit> = Vec::new();
+        self.link.pump(now, limit, &mut units);
+        let handed = !units.is_empty();
+        for u in units {
+            self.emit(&u.peer, u.kind, u.bytes);
+        }
+        if crash_between && handed {
+            self.hit(CrashPoint::BetweenFragments)?;
+        }
+        Ok(())
+    }
+
+    /// Transport id → group of every owed Welcome.
+    fn welcome_groups(&self) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
+        Ok(self
+            .host
+            .engine
+            .outstanding_sent_welcomes()?
+            .into_iter()
+            .map(|(g, m)| (m.id.as_slice().to_vec(), g.as_slice().to_vec()))
+            .collect())
+    }
+
+    /// Puts what the host sent into the frame layer as `EVENT` frames.
+    fn dispatch(&mut self, w: Collect) -> Result<()> {
+        let mut welcomes: Option<BTreeMap<Vec<u8>, Vec<u8>>> = None;
+        for (to, msg) in w.0 {
+            let (Some(peer), Ok(id)) = (npub_of(&to), <[u8; 32]>::try_from(msg.id.as_slice()))
+            else {
+                self.bump("dispatch_bad_target");
+                continue;
+            };
+            if !self.dest_of.contains_key(&peer) {
+                // Not an authorized peer (yet): the engine keeps the target
+                // outstanding; `add_peer` resumes it.
+                self.bump("no_destination");
+                continue;
+            }
+            let (body, what) = match &msg.envelope {
+                TransportEnvelope::GroupMessage { transport_group_id } => (
+                    EventBody {
+                        kind: EventKind::Group {
+                            g: transport_group_id.clone(),
+                        },
+                        m: msg.payload.clone(),
+                    },
+                    What::Group {
+                        id,
+                        group: transport_group_id.clone(),
+                    },
+                ),
+                TransportEnvelope::Welcome { .. } => {
+                    if welcomes.is_none() {
+                        welcomes = Some(self.welcome_groups()?);
+                    }
+                    let group = welcomes
+                        .as_ref()
+                        .and_then(|m| m.get(&id.to_vec()).cloned())
+                        .unwrap_or_default();
+                    (
+                        EventBody {
+                            kind: EventKind::Welcome,
+                            m: msg.payload.clone(),
+                        },
+                        What::Welcome { id, group },
+                    )
+                }
+            };
+            let encoded = match body.encode() {
+                Ok(b) => b,
+                Err(e) => {
+                    self.bump_wire(&e);
+                    continue;
+                }
+            };
+            if let Err(e) =
+                self.link
+                    .enqueue(peer, FrameType::Event, frame_id_of(&id), &encoded, what)
+            {
+                self.bump_wire(&e);
+            }
+        }
+        Ok(())
+    }
+
+    fn wake(&mut self, group: &[u8], now: u64) {
+        let t = self.wakes.entry(group.to_vec()).or_insert(now);
+        *t = (*t).min(now);
+    }
+
+    /// One send through the engine: stage (H1: freeze before anything
+    /// leaves), then transmit. `own` is the sender's history row, written
+    /// right after the freeze.
+    fn commit_intent(
+        &mut self,
+        group: &[u8],
+        intent: SendIntent,
+        own: Option<MessageRow>,
+        now: u64,
+    ) -> Result<()> {
+        let gid = GroupId::new(group.to_vec());
+        let result = self.host.engine.send(intent)?;
+        self.hit(CrashPoint::AfterSendBeforeFreeze)?;
+        let fanout = self.host.freeze_result(&gid, result, now)?;
+        if let Some(row) = own {
+            self.db.insert_message(&row, now / 1000)?;
+        }
+        self.hit(CrashPoint::AfterFreezeBeforeTransmit)?;
+        let mut w = Collect::default();
+        if let Some(mut f) = fanout {
+            self.host.transmit(&mut f, now, &mut w)?;
+        }
+        self.dispatch(w)?;
+        self.drain_events()?;
+        self.wake(group, now);
+        self.pump(now)
+    }
+
+    // ---------------------------------------------------- user operations
+
+    fn new_op(&mut self, kind: OpKind, members: &[Npub]) -> OpId {
+        let op = self.next_op;
+        self.next_op += 1;
+        self.ops.insert(
+            op,
+            Op {
+                kind,
+                members: members.to_vec(),
+                kps: BTreeMap::new(),
+            },
+        );
+        for m in members {
+            self.start_fetch(op, *m, 1);
+        }
+        op
+    }
+
+    /// Creates a group with `members` (1:1 = one member): fetches a
+    /// KeyPackage from each over `KP_FETCH`, then founds the group and
+    /// sends the Welcomes. Completes with [`NodeEvent::GroupCreated`].
+    pub fn create_group(
+        &mut self,
+        name: &str,
+        members: &[Npub],
+        admins: &[Npub],
+        now: u64,
+    ) -> Result<OpId> {
+        self.create_group_with(name, members, Vec::new(), admins, now)
+    }
+
+    /// [`Self::create_group`] with KeyPackages already in hand for further
+    /// members (Phase 4: the KeyPackage an `ENROLL_REQ` carries). Each is
+    /// checked as a fetched one is, against the account it names.
+    pub fn create_group_with(
+        &mut self,
+        name: &str,
+        members: &[Npub],
+        key_packages: Vec<Vec<u8>>,
+        admins: &[Npub],
+        now: u64,
+    ) -> Result<OpId> {
+        self.alive()?;
+        let extra = self.check_supplied(key_packages, now)?;
+        let op = self.new_op(
+            OpKind::Create {
+                name: name.to_owned(),
+                admins: admins.to_vec(),
+                extra,
+            },
+            members,
+        );
+        if members.is_empty() {
+            self.execute_if_ready(op, now)?;
+        }
+        self.pump(now)?;
+        Ok(op)
+    }
+
+    /// Adds `members` to a group (KeyPackages first). Completes with
+    /// [`NodeEvent::Invited`].
+    pub fn invite(&mut self, group: &[u8], members: &[Npub], now: u64) -> Result<OpId> {
+        self.invite_with(group, members, Vec::new(), now)
+    }
+
+    /// [`Self::invite`] with KeyPackages already in hand for further members.
+    pub fn invite_with(
+        &mut self,
+        group: &[u8],
+        members: &[Npub],
+        key_packages: Vec<Vec<u8>>,
+        now: u64,
+    ) -> Result<OpId> {
+        self.alive()?;
+        let extra = self.check_supplied(key_packages, now)?;
+        let op = self.new_op(
+            OpKind::Invite {
+                group: group.to_vec(),
+                extra,
+            },
+            members,
+        );
+        if members.is_empty() {
+            self.execute_if_ready(op, now)?;
+        }
+        self.pump(now)?;
+        Ok(op)
+    }
+
+    /// Checks KeyPackages supplied by the caller as a fetched one is
+    /// checked, against the account each names.
+    fn check_supplied(&self, key_packages: Vec<Vec<u8>>, now: u64) -> Result<Vec<KeyPackage>> {
+        let mut out = Vec::new();
+        for bytes in key_packages {
+            let probe =
+                KeyPackage::new(bytes.clone()).with_protocol_profile(ProtocolProfile::Current);
+            let owner = inim_mls::cgka_engine::key_package_member_id(&probe)
+                .ok()
+                .and_then(|m| npub_of(&m))
+                .ok_or(NodeError::Refused("kp_invalid"))?;
+            out.push(
+                self.validate_key_package(&owner, bytes, now)
+                    .map_err(NodeError::Refused)?,
+            );
+        }
+        Ok(out)
+    }
+
+    /// Fetches one KeyPackage from `peer` (K rows). Completes with
+    /// [`NodeEvent::KeyPackage`].
+    pub fn fetch_key_package(&mut self, peer: Npub, now: u64) -> Result<OpId> {
+        self.alive()?;
+        let op = self.new_op(OpKind::Fetch, &[peer]);
+        self.pump(now)?;
+        Ok(op)
+    }
+
+    pub fn remove(&mut self, group: &[u8], members: &[Npub], now: u64) -> Result<()> {
+        self.alive()?;
+        let intent = SendIntent::RemoveMembers {
+            group_id: GroupId::new(group.to_vec()),
+            members: members.iter().map(member).collect(),
+        };
+        self.commit_intent(group, intent, None, now)
+    }
+
+    pub fn rename(&mut self, group: &[u8], name: &str, now: u64) -> Result<()> {
+        self.alive()?;
+        let intent = SendIntent::UpdateGroupData {
+            group_id: GroupId::new(group.to_vec()),
+            name: Some(name.to_owned()),
+            description: None,
+        };
+        self.commit_intent(group, intent, None, now)
+    }
+
+    /// Sends a chat message (kind 9). `created_at` (seconds) is fixed by the
+    /// caller when the user sends, so a re-send of the same logical message
+    /// has the same app event id (returned) and is stored once.
+    pub fn send_text(
+        &mut self,
+        group: &[u8],
+        text: &str,
+        created_at: u64,
+        now: u64,
+    ) -> Result<String> {
+        self.alive()?;
+        let event = MarmotAppEvent::new(
+            hex::encode(self.npub),
+            created_at,
+            MARMOT_APP_EVENT_KIND_CHAT,
+            vec![],
+            text.to_owned(),
+        );
+        self.send_app_event(group, &event, now)?;
+        Ok(event.id)
+    }
+
+    /// Sends any Marmot app event of this account (INIM's kind-30078
+    /// payloads, later the agent API's kinds). The event's pubkey must be
+    /// the own npub.
+    pub fn send_app_event(&mut self, group: &[u8], event: &MarmotAppEvent, now: u64) -> Result<()> {
+        self.alive()?;
+        if event.pubkey != hex::encode(self.npub) || event.validate_id().is_err() {
+            return Err(NodeError::Refused("app_event_not_own"));
+        }
+        let payload = event
+            .encode()
+            .map_err(|_| NodeError::Refused("app_event_encode"))?;
+        if payload.len() > MAX_APP_PAYLOAD {
+            self.bump("frame_too_large");
+            return Err(NodeError::Refused("frame_too_large"));
+        }
+        let own = MessageRow {
+            message_id: None,
+            group_id: group.to_vec(),
+            app_event_id: event.id.clone(),
+            author: self.npub,
+            direction: Direction::Out,
+            kind: event.kind,
+            created_at: event.created_at,
+            epoch: None,
+            payload: payload.clone(),
+            state: MessageState::Sent,
+        };
+        let intent = SendIntent::AppMessage {
+            group_id: GroupId::new(group.to_vec()),
+            payload,
+            expected_epoch: None,
+            only_to_members: None,
+        };
+        self.commit_intent(group, intent, Some(own), now)
+    }
+
+    // ----------------------------------------------------------- profiles
+
+    fn send_profile_to(&mut self, group: &[u8], now: u64) -> Result<()> {
+        let Some((json, created_at)) = self.db.profile(&self.npub)? else {
+            return Ok(());
+        };
+        let event = MarmotAppEvent::new(
+            hex::encode(self.npub),
+            created_at,
+            INIM_APP_KIND,
+            vec![vec!["d".into(), PROFILE_D_TAG.into()]],
+            json,
+        );
+        match self.send_app_event(group, &event, now) {
+            Err(NodeError::Crashed(p)) => Err(NodeError::Crashed(p)),
+            Err(_) => {
+                self.bump("profile_send_failed");
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
+    fn live_groups(&self) -> Result<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        for g in self.host.storage.list_groups()? {
+            if let Ok(a) = self.host.engine.group_authority(&g)
+                && !matches!(
+                    a.lifecycle,
+                    GroupLifecycleState::Unrecoverable
+                        | GroupLifecycleState::Disbanded
+                        | GroupLifecycleState::Reinitialized
+                )
+                && self
+                    .host
+                    .engine
+                    .members(&g)
+                    .is_ok_and(|ms| ms.iter().any(|m| m.id == self.me))
+            {
+                out.push(g.as_slice().to_vec());
+            }
+        }
+        Ok(out)
+    }
+
+    fn publish_profile(&mut self, now: u64) -> Result<()> {
+        for g in self.live_groups()? {
+            self.send_profile_to(&g, now)?;
+        }
+        Ok(())
+    }
+
+    /// Signs and stores the own profile (newer than the stored one) and
+    /// sends it into every group.
+    pub fn set_profile(&mut self, fields: &ProfileFields, now: u64) -> Result<()> {
+        self.alive()?;
+        let prev = self.db.profile(&self.npub)?.map_or(0, |(_, c)| c);
+        let created_at = (now / 1000).max(prev + 1);
+        let json = profile::sign(&self.signer.0, fields, created_at, &random32())
+            .map_err(|r| NodeError::Refused(r.as_str()))?;
+        self.db
+            .put_profile(&self.npub, &json, created_at, now / 1000)?;
+        self.publish_profile(now)
+    }
+
+    /// Imports a kind-0 event of the own npub, keeping its signature.
+    pub fn import_profile(&mut self, event_json: &str, now: u64) -> Result<()> {
+        self.alive()?;
+        let p =
+            profile::verify(event_json, &self.npub).map_err(|r| NodeError::Refused(r.as_str()))?;
+        if !self
+            .db
+            .put_profile(&self.npub, &p.event_json, p.created_at, now / 1000)?
+        {
+            return Err(NodeError::Refused("profile_not_newer"));
+        }
+        self.publish_profile(now)
+    }
+
+    pub fn set_petname(&mut self, npub: &Npub, petname: &str, now: u64) -> Result<()> {
+        self.db.set_petname(npub, petname, now / 1000)
+    }
+
+    /// The verified profile stored for `npub`.
+    pub fn profile(&self, npub: &Npub) -> Result<Option<profile::Profile>> {
+        Ok(match self.db.profile(npub)? {
+            Some((json, _)) => profile::verify(&json, npub).ok(),
+            None => None,
+        })
+    }
+
+    /// How a contact is shown (p3-binding §8).
+    pub fn label(&self, npub: &Npub) -> Result<ContactLabel> {
+        let fingerprint = profile::fingerprint(npub);
+        if let Some(p) = self.db.petname(npub)? {
+            return Ok(ContactLabel {
+                source: LabelSource::Petname,
+                name: Some(p),
+                fingerprint,
+            });
+        }
+        let name = self
+            .profile(npub)?
+            .and_then(|p| p.fields.display_name.or(p.fields.name));
+        Ok(ContactLabel {
+            source: if name.is_some() {
+                LabelSource::SelfDeclared
+            } else {
+                LabelSource::None
+            },
+            name,
+            fingerprint,
+        })
+    }
+
+    pub fn group_status(&self, group: &[u8]) -> Result<GroupStatus> {
+        let a = self
+            .host
+            .engine
+            .group_authority(&GroupId::new(group.to_vec()))?;
+        Ok(match a.lifecycle {
+            GroupLifecycleState::Unrecoverable => GroupStatus::Forked,
+            GroupLifecycleState::Recovering => GroupStatus::Recovering,
+            _ => GroupStatus::Ok,
+        })
+    }
+
+    // ---------------------------------------------------- KeyPackages
+
+    fn start_fetch(&mut self, op: OpId, peer: Npub, tries: u32) {
+        let req = random16();
+        self.fetches.insert(req, Fetch { op, peer, tries });
+        let body = inim_wire::body::empty_body();
+        if let Err(e) = self
+            .link
+            .enqueue(peer, FrameType::KpFetch, req, &body, What::KpFetch)
+        {
+            self.bump_wire(&e);
+        }
+    }
+
+    fn fail_op(&mut self, op: OpId, reason: &'static str) {
+        if self.ops.remove(&op).is_some() {
+            let stale: Vec<[u8; 16]> = self
+                .fetches
+                .iter()
+                .filter(|(_, f)| f.op == op)
+                .map(|(k, _)| *k)
+                .collect();
+            for k in stale {
+                if let Some(f) = self.fetches.remove(&k) {
+                    self.link.remove(&f.peer, &k);
+                }
+            }
+            self.events.push(NodeEvent::OpFailed { op, reason });
+        }
+    }
+
+    /// Responder (p3-binding §5): a fresh KeyPackage per peer, idempotent by
+    /// request id, at most two unconsumed per peer.
+    fn on_kp_fetch(&mut self, peer: Npub, req: [u8; 16], body: &[u8], now: u64) -> Result<()> {
+        if let Err(e) = inim_wire::body::decode_empty(body) {
+            self.bump_wire(&e);
+            return Ok(());
+        }
+        let kp = match self.db.kp_for_request(&peer, &req)? {
+            Some(kp) => kp,
+            None => {
+                let unconsumed = self.db.kp_unconsumed(&peer)?;
+                if unconsumed.len() >= MAX_UNCONSUMED_KP_PER_PEER {
+                    self.bump("kp_reissued");
+                    self.db.insert_kp(&peer, &req, &unconsumed[0], now / 1000)?;
+                    unconsumed[0].kp.clone()
+                } else {
+                    match self.host.engine.fresh_key_package() {
+                        Ok(kp) => {
+                            let not_after = key_package_metadata(&kp).map_or(0, |m| m.not_after);
+                            let issued = IssuedKp {
+                                kp_ref: Sha256::digest(&kp.bytes).into(),
+                                kp: kp.bytes.clone(),
+                                not_after,
+                            };
+                            self.db.insert_kp(&peer, &req, &issued, now / 1000)?;
+                            self.bump("kp_issued");
+                            issued.kp
+                        }
+                        Err(_) => {
+                            self.send_kp_resp(&peer, req, KpResult::Error("kp_unavailable".into()));
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        };
+        self.send_kp_resp(&peer, req, KpResult::KeyPackage(kp));
+        Ok(())
+    }
+
+    fn send_kp_resp(&mut self, peer: &Npub, q: [u8; 16], result: KpResult) {
+        match (KpResp { q, result }).encode() {
+            Ok(body) => self.send_control(peer, FrameType::KpResp, body),
+            Err(e) => self.bump_wire(&e),
+        }
+    }
+
+    /// Requester-side checks of a KeyPackage before it is used (K1, K3,
+    /// X4); the engine re-validates everything when it is used.
+    pub fn validate_key_package(
+        &self,
+        peer: &Npub,
+        bytes: Vec<u8>,
+        now: u64,
+    ) -> std::result::Result<KeyPackage, &'static str> {
+        let kp = KeyPackage::new(bytes).with_protocol_profile(ProtocolProfile::Current);
+        let meta = key_package_metadata(&kp).map_err(|_| "kp_invalid")?;
+        if meta.credential_identity_hex != hex::encode(peer) {
+            return Err("kp_invalid");
+        }
+        if meta.protocol_profile != ProtocolProfile::Current {
+            return Err("kp_invalid");
+        }
+        if meta.app_components.contains(&NOSTR_ROUTING_COMPONENT_ID) {
+            return Err("relay_list_not_inim");
+        }
+        let secs = now / 1000;
+        if secs < meta.not_before || secs >= meta.not_after {
+            return Err("kp_expired");
+        }
+        match self
+            .host
+            .engine
+            .key_package_advertises_current_capabilities(&kp)
+        {
+            Ok(true) => Ok(kp),
+            _ => Err("kp_invalid"),
+        }
+    }
+
+    fn on_kp_resp(&mut self, peer: Npub, body: &[u8], now: u64) -> Result<()> {
+        let r = match KpResp::decode(body) {
+            Ok(r) => r,
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
+        };
+        let Some(f) = self.fetches.get(&r.q).cloned() else {
+            self.bump("kp_resp_unexpected");
+            return Ok(());
+        };
+        if f.peer != peer {
+            self.bump("kp_resp_wrong_peer");
+            return Ok(());
+        }
+        self.fetches.remove(&r.q);
+        self.link.remove(&peer, &r.q);
+        match r.result {
+            KpResult::KeyPackage(bytes) => match self.validate_key_package(&peer, bytes, now) {
+                Ok(kp) => self.kp_arrived(f.op, peer, kp, now)?,
+                Err(why) => {
+                    self.bump(why);
+                    if f.tries >= KP_FETCH_ATTEMPTS {
+                        self.fail_op(f.op, why);
+                    } else {
+                        self.start_fetch(f.op, peer, f.tries + 1);
+                    }
+                }
+            },
+            KpResult::Error(_) => self.fail_op(f.op, "kp_unavailable"),
+        }
+        Ok(())
+    }
+
+    fn kp_arrived(&mut self, op: OpId, peer: Npub, kp: KeyPackage, now: u64) -> Result<()> {
+        let Some(o) = self.ops.get_mut(&op) else {
+            return Ok(());
+        };
+        if matches!(o.kind, OpKind::Fetch) {
+            self.ops.remove(&op);
+            self.events.push(NodeEvent::KeyPackage {
+                op,
+                peer,
+                key_package: kp.bytes,
+            });
+            return Ok(());
+        }
+        o.kps.insert(peer, kp);
+        self.execute_if_ready(op, now)
+    }
+
+    /// Runs an operation once every KeyPackage it waits for arrived.
+    fn execute_if_ready(&mut self, op: OpId, now: u64) -> Result<()> {
+        match self.ops.get(&op) {
+            Some(o) if o.kps.len() >= o.members.len() => {}
+            _ => return Ok(()),
+        }
+        let Some(o) = self.ops.remove(&op) else {
+            return Ok(());
+        };
+        let mut kps: Vec<KeyPackage> = o
+            .members
+            .iter()
+            .filter_map(|m| o.kps.get(m).cloned())
+            .collect();
+        match o.kind {
+            OpKind::Create {
+                name,
+                admins,
+                extra,
+            } => {
+                kps.extend(extra);
+                let mut w = Collect::default();
+                let req = CreateGroupRequest {
+                    name,
+                    description: String::new(),
+                    members: kps,
+                    required_features: vec![],
+                    app_components: vec![],
+                    initial_admins: admins.iter().map(member).collect(),
+                };
+                match self.host.create_group(req, &mut w) {
+                    Ok(gid) => {
+                        self.dispatch(w)?;
+                        let g = gid.as_slice().to_vec();
+                        self.wake(&g, now);
+                        self.events.push(NodeEvent::GroupCreated { op, group: g });
+                    }
+                    Err(_) => {
+                        self.bump("create_refused");
+                        self.events.push(NodeEvent::OpFailed {
+                            op,
+                            reason: "engine_refused",
+                        });
+                    }
+                }
+            }
+            OpKind::Invite { group, extra } => {
+                kps.extend(extra);
+                let intent = SendIntent::Invite {
+                    group_id: GroupId::new(group.clone()),
+                    key_packages: kps,
+                    initial_admins: vec![],
+                };
+                match self.commit_intent(&group, intent, None, now) {
+                    Ok(()) => self.events.push(NodeEvent::Invited { op, group }),
+                    Err(NodeError::Crashed(p)) => return Err(NodeError::Crashed(p)),
+                    Err(_) => {
+                        self.bump("invite_refused");
+                        self.events.push(NodeEvent::OpFailed {
+                            op,
+                            reason: "engine_refused",
+                        });
+                    }
+                }
+            }
+            OpKind::Fetch => {}
+        }
+        self.drain_events()?;
+        Ok(())
+    }
+
+    /// After a join: the issued KeyPackage the Welcome was made from (its
+    /// KeyPackageRef appears in the Welcome's group secrets) is consumed.
+    /// The engine's KeyPackages are last-resort ones, which OpenMLS keeps
+    /// after a join, so INIM deletes the private material itself: each one
+    /// was issued to one peer for one use (p3-binding §5).
+    fn consume_used_kp(&mut self, welcome: &[u8], now: u64) -> Result<()> {
+        for k in self.db.kp_unconsumed_all()? {
+            let kp = KeyPackage::new(k.kp.clone()).with_protocol_profile(ProtocolProfile::Current);
+            let Some(kref) = key_package_metadata(&kp)
+                .ok()
+                .and_then(|m| hex::decode(m.key_package_ref_hex).ok())
+            else {
+                continue;
+            };
+            if !kref.is_empty() && welcome.windows(kref.len()).any(|w| w == kref.as_slice()) {
+                if self.host.engine.delete_key_package(&kp).is_err() {
+                    self.bump("kp_delete_failed");
+                }
+                self.db.kp_mark_consumed(&k.kp_ref, now / 1000)?;
+                self.bump("kp_consumed");
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ inbound
+
+    /// One datagram from the transport.
+    pub fn on_datagram(&mut self, from: Dest, bytes: &[u8], now: u64) -> Result<()> {
+        self.alive()?;
+        let Some(peer) = self.by_dest.get(&from).copied() else {
+            self.bump("dropped_not_peer");
+            return Ok(());
+        };
+        self.link.mark_warm(&peer);
+        let frame = match Frame::decode(bytes) {
+            Ok(f) => f,
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
+        };
+        if frame.frag.is_some() {
+            if let Some(d) = self.done.get(&(peer, frame.id)) {
+                let diag = d.diag;
+                self.bump("late_fragment");
+                self.send_ack(&peer, vec![delivered(frame.id)], diag);
+                return self.pump(now);
+            }
+            match self.reasm.insert(&peer, &frame, now) {
+                Insert::Partial(have) => {
+                    let e = AckEntry {
+                        id: frame.id,
+                        level: AckLevel::Received,
+                        frags: Some(have),
+                    };
+                    self.send_ack(&peer, vec![e], None);
+                }
+                Insert::Complete(body) => self.handle_frame(peer, frame.t, frame.id, &body, now)?,
+                Insert::Refused(_) => self.bump("reassembly_refused"),
+            }
+        } else {
+            self.handle_frame(peer, frame.t, frame.id, &frame.body, now)?;
+        }
+        self.pump(now)
+    }
+
+    fn handle_frame(
+        &mut self,
+        peer: Npub,
+        t: FrameType,
+        id: [u8; 16],
+        body: &[u8],
+        now: u64,
+    ) -> Result<()> {
+        match t {
+            FrameType::Event => self.on_event(peer, id, body, now),
+            FrameType::Ack => self.on_ack_frame(peer, body, now),
+            FrameType::KpFetch => self.on_kp_fetch(peer, id, body, now),
+            FrameType::KpResp => self.on_kp_resp(peer, body, now),
+            FrameType::Ping => {
+                let e = AckEntry {
+                    id,
+                    level: AckLevel::Received,
+                    frags: None,
+                };
+                self.send_ack(&peer, vec![e], None);
+                Ok(())
+            }
+            FrameType::Hello => {
+                self.bump("hello");
+                Ok(())
+            }
+            _ => {
+                self.bump("unsupported_type");
+                Ok(())
+            }
+        }
+    }
+
+    fn diag(&self, group: &[u8]) -> Option<(u64, [u8; 8])> {
+        let gid = GroupId::new(group.to_vec());
+        let epoch = self.host.engine.epoch(&gid).ok()?.0;
+        let x = self.host.exporter(&gid).ok()?;
+        let mut h = Sha256::new();
+        h.update(b"INIM/epoch-diag/v1");
+        h.update(&x);
+        let d = h.finalize();
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&d[..8]);
+        Some((epoch, out))
+    }
+
+    /// H3 for one `EVENT`: recompute the transport id, hand the MLS bytes
+    /// to the engine, project, then ACK DELIVERED.
+    fn on_event(&mut self, peer: Npub, id: [u8; 16], body: &[u8], now: u64) -> Result<()> {
+        let ev = match EventBody::decode(body) {
+            Ok(e) => e,
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
+        };
+        if let Some(d) = self.done.get(&(peer, id)) {
+            let diag = d.diag;
+            self.bump("duplicate_event");
+            self.send_ack(&peer, vec![delivered(id)], diag);
+            return Ok(());
+        }
+        let (tid, envelope) = match &ev.kind {
+            EventKind::Group { g } => (
+                group_message_id(&ev.m),
+                TransportEnvelope::GroupMessage {
+                    transport_group_id: g.clone(),
+                },
+            ),
+            EventKind::Welcome => (
+                welcome_id(&self.npub, &ev.m),
+                TransportEnvelope::Welcome {
+                    recipient: self.me.clone(),
+                },
+            ),
+        };
+        if frame_id_of(&tid) != id {
+            self.bump("id_mismatch");
+            return Ok(());
+        }
+        let msg = TransportMessage {
+            id: MessageId::new(tid.to_vec()),
+            payload: ev.m.clone(),
+            timestamp: Timestamp(0),
+            causal_deps: vec![],
+            source: TransportSource(inim_mls::SOURCE.into()),
+            envelope,
+        };
+        let received = match self.host.receive(msg) {
+            Ok(r) => r,
+            Err(_) => {
+                self.bump("ingest_error");
+                return Ok(());
+            }
+        };
+        self.bump(ingest_name(&received));
+        self.drain_events()?;
+        self.project(now)?;
+        let group = match (&ev.kind, &received) {
+            (EventKind::Group { g }, _) => Some(g.clone()),
+            (EventKind::Welcome, inim_mls::host::Received::Joined(gid)) => {
+                Some(gid.as_slice().to_vec())
+            }
+            _ => None,
+        };
+        if let Some(g) = &group {
+            self.wake(g, now);
+        }
+        if matches!(ev.kind, EventKind::Welcome)
+            && matches!(
+                received,
+                inim_mls::host::Received::Joined(_) | inim_mls::host::Received::DuplicateWelcome
+            )
+        {
+            self.consume_used_kp(&ev.m, now)?;
+        }
+        if !received.ackable() {
+            self.bump("not_ackable");
+            return Ok(());
+        }
+        if before_join(&received) {
+            // The Welcome for this group is still on its way (reordering):
+            // no ACK, so the sender retries until the join has happened.
+            self.bump("before_join");
+            return Ok(());
+        }
+        self.hit(CrashPoint::AfterIngestBeforeAck)?;
+        let diag = match &ev.kind {
+            EventKind::Group { g } => self.diag(g),
+            EventKind::Welcome => None,
+        };
+        self.remember_done(peer, id, diag, now);
+        self.bump("delivered");
+        self.send_ack(&peer, vec![delivered(id)], diag);
+        Ok(())
+    }
+
+    fn remember_done(&mut self, peer: Npub, id: [u8; 16], diag: Option<(u64, [u8; 8])>, now: u64) {
+        if self.done.len() >= 4096
+            && let Some(oldest) = self.done.iter().min_by_key(|(_, d)| d.at).map(|(k, _)| *k)
+        {
+            self.done.remove(&oldest);
+        }
+        self.done.insert((peer, id), Done { diag, at: now });
+    }
+
+    fn on_ack_frame(&mut self, peer: Npub, body: &[u8], now: u64) -> Result<()> {
+        let ack = match AckBody::decode(body) {
+            Ok(a) => a,
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
+        };
+        for e in &ack.entries {
+            let Some(ob) = self.link.on_ack(&peer, e) else {
+                continue;
+            };
+            match ob.what {
+                What::Group { id, group } => {
+                    self.hit(CrashPoint::AfterDeliveredBeforeConfirm)?;
+                    let acked = self
+                        .host
+                        .ack_target(&MessageId::new(id.to_vec()), &member(&peer))?;
+                    if acked == Acked::Confirmed {
+                        self.bump("confirmed");
+                        self.hit(CrashPoint::AfterConfirmBeforeWelcome)?;
+                        let mut w = Collect::default();
+                        self.host.deliver_owed_welcomes(&mut w)?;
+                        self.dispatch(w)?;
+                    }
+                    if let (Some((ep, x)), Some((mine, d))) = (ack.diag, self.diag(&group)) {
+                        if ep == mine && x != d {
+                            self.bump("epoch_mismatch");
+                        } else if ep == mine {
+                            self.bump("epoch_match");
+                        }
+                    }
+                    self.drain_events()?;
+                    self.wake(&group, now);
+                }
+                What::Welcome { id, group } => {
+                    self.host.on_welcome_ack(&MessageId::new(id.to_vec()))?;
+                    self.events.push(NodeEvent::WelcomeDelivered {
+                        group: group.clone(),
+                        to: peer,
+                    });
+                    if !group.is_empty() {
+                        self.send_profile_to(&group, now)?;
+                    }
+                }
+                What::KpFetch => {}
+            }
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------- projection
+
+    /// Engine events that are not in its durable outbox.
+    fn drain_events(&mut self) -> Result<()> {
+        for ev in self.host.engine.drain_events() {
+            match ev {
+                GroupEvent::AppMessageInvalidated { message_id, .. } => {
+                    if self.db.mark_invalidated(message_id.as_slice())? {
+                        self.bump("invalidated");
+                        self.events.push(NodeEvent::MessageInvalidated {
+                            message_id: message_id.as_slice().to_vec(),
+                        });
+                    }
+                }
+                GroupEvent::CommitRolledBack { .. } => self.bump("commit_rolled_back"),
+                GroupEvent::EpochChanged { .. } => self.bump("epoch_changed"),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// At open: delivered rows whose engine record lost its epoch.
+    fn check_invalidated(&mut self) -> Result<()> {
+        for id in self.db.delivered_ids()? {
+            if let Ok(rec) = self.host.storage.get_message(&MessageId::new(id.clone()))
+                && rec.state == EngineMessageState::EpochInvalidated
+            {
+                self.db.mark_invalidated(&id)?;
+                self.bump("invalidated");
+            }
+        }
+        Ok(())
+    }
+
+    /// H3: the engine's durable events into the INIM database (idempotent
+    /// by message id and app event id), then deleted from the engine.
+    fn project(&mut self, now: u64) -> Result<()> {
+        let now_s = now / 1000;
+        let db = &self.db;
+        let mut joined: Vec<(Vec<u8>, Option<Npub>)> = Vec::new();
+        let mut events: Vec<NodeEvent> = Vec::new();
+        let mut counts: Vec<&'static str> = Vec::new();
+        self.host.project(|ev| {
+            match ev {
+                GroupEvent::MessageReceived {
+                    group_id,
+                    message_id,
+                    sender,
+                    epoch,
+                    payload,
+                    ..
+                } => {
+                    let Some(author) = npub_of(sender) else {
+                        counts.push("app_event_bad_sender");
+                        return Ok(());
+                    };
+                    let app = match MarmotAppEvent::decode(payload) {
+                        Ok(a) if a.validate_id().is_ok() && a.pubkey == hex::encode(author) => a,
+                        _ => {
+                            counts.push("app_event_invalid");
+                            return Ok(());
+                        }
+                    };
+                    let row = MessageRow {
+                        message_id: message_id.as_slice().try_into().ok(),
+                        group_id: group_id.as_slice().to_vec(),
+                        app_event_id: app.id.clone(),
+                        author,
+                        direction: Direction::In,
+                        kind: app.kind,
+                        created_at: app.created_at,
+                        epoch: Some(epoch.0),
+                        payload: payload.clone(),
+                        state: MessageState::Delivered,
+                    };
+                    let inserted = db.insert_message(&row, now_s).map_err(|e| e.to_string())?;
+                    if app.kind == INIM_APP_KIND && app.first_tag_value("d") == Some(PROFILE_D_TAG)
+                    {
+                        match profile::verify(&app.content, &author) {
+                            Ok(p) => {
+                                if db
+                                    .put_profile(&author, &p.event_json, p.created_at, now_s)
+                                    .map_err(|e| e.to_string())?
+                                {
+                                    events.push(NodeEvent::ProfileUpdated { npub: author });
+                                } else {
+                                    counts.push("profile_not_newer");
+                                }
+                            }
+                            Err(r) => counts.push(r.as_str()),
+                        }
+                    }
+                    if inserted {
+                        events.push(NodeEvent::Message {
+                            group: group_id.as_slice().to_vec(),
+                            author,
+                            app_event_id: app.id,
+                            kind: app.kind,
+                        });
+                    } else {
+                        counts.push("message_duplicate");
+                    }
+                }
+                GroupEvent::GroupJoined {
+                    group_id, welcomer, ..
+                } => {
+                    joined.push((
+                        group_id.as_slice().to_vec(),
+                        welcomer.as_ref().and_then(npub_of),
+                    ));
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        for c in counts {
+            self.bump(c);
+        }
+        self.events.extend(events);
+        for (group, welcomer) in joined {
+            self.events.push(NodeEvent::Joined {
+                group: group.clone(),
+                welcomer,
+            });
+            self.wake(&group, now);
+            self.send_profile_to(&group, now)?;
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- tick
+
+    fn welcome_owed(&self, id: &[u8; 32]) -> Result<bool> {
+        Ok(self
+            .host
+            .engine
+            .outstanding_sent_welcomes()?
+            .iter()
+            .any(|(_, m)| m.id.as_slice() == id))
+    }
+
+    /// Timers: retries, the engine's scheduler per group (H5), reassembly
+    /// expiry, and once a minute the fanout and KeyPackage maintenance.
+    pub fn on_tick(&mut self, now: u64) -> Result<()> {
+        self.alive()?;
+        for (peer, frame) in self.link.due(now) {
+            let (what, attempt) = match self.link.outbound().find(|(k, _)| **k == (peer, frame)) {
+                Some((_, o)) => (o.what.clone(), o.attempt),
+                None => continue,
+            };
+            let keep = match &what {
+                What::KpFetch => {
+                    if attempt >= KP_FETCH_ATTEMPTS {
+                        self.link.remove(&peer, &frame);
+                        if let Some(f) = self.fetches.remove(&frame) {
+                            self.fail_op(f.op, "kp_unavailable");
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
+                What::Group { id, .. } => {
+                    self.host
+                        .note_attempt(&MessageId::new(id.to_vec()), &member(&peer), now)?
+                }
+                What::Welcome { id, .. } => self.welcome_owed(id)?,
+            };
+            if keep {
+                self.bump("retry");
+                self.link.retry(&peer, &frame);
+            } else {
+                self.link.remove(&peer, &frame);
+            }
+        }
+        let due: Vec<Vec<u8>> = self
+            .wakes
+            .iter()
+            .filter(|(_, t)| **t <= now)
+            .map(|(g, _)| g.clone())
+            .collect();
+        for g in due {
+            self.wakes.remove(&g);
+            let gid = GroupId::new(g.clone());
+            if self.host.engine.epoch(&gid).is_err() {
+                continue;
+            }
+            let mut w = Collect::default();
+            match self.host.advance(&gid, now, &mut w) {
+                Ok(Some(d)) => {
+                    self.wakes.insert(g, now + d.max(1));
+                }
+                Ok(None) => {}
+                Err(_) => self.bump("advance_error"),
+            }
+            self.dispatch(w)?;
+            for other in self.host.take_pending_groups() {
+                self.wake(other.as_slice(), now);
+            }
+        }
+        self.drain_events()?;
+        self.project(now)?;
+        self.reasm.expire(now);
+        self.done
+            .retain(|_, d| now.saturating_sub(d.at) < DONE_MEMORY_MS);
+        if now >= self.last_maintain + 60_000 {
+            self.last_maintain = now;
+            self.maintain(now)?;
+        }
+        self.pump(now)
+    }
+
+    /// Secondary targets past `sync_window` or of members who left are
+    /// abandoned (p3-binding §6); expired issued KeyPackages are deleted.
+    fn maintain(&mut self, now: u64) -> Result<()> {
+        let fanouts: Vec<OutboundFanout> = self.host.engine.outbound_fanouts()?;
+        for f in fanouts {
+            let accepted = f
+                .target_statuses()
+                .iter()
+                .any(|s| matches!(s, FanoutTargetStatus::Accepted));
+            if !accepted {
+                continue;
+            }
+            let expired = f
+                .first_attempt_at_ms()
+                .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS));
+            let roster: Option<Vec<MemberId>> = f.group_id().and_then(|g| {
+                self.host
+                    .storage
+                    .committed_roster(g)
+                    .ok()
+                    .flatten()
+                    .map(|r| r.members.ids().to_vec())
+            });
+            let mut gone = Vec::new();
+            for i in f.outstanding_target_indexes() {
+                let Some(m) = f.target_endpoint(i).and_then(|e| member_of(e).ok()) else {
+                    continue;
+                };
+                let left = roster.as_ref().is_some_and(|r| !r.contains(&m));
+                if expired || left {
+                    gone.push(m);
+                }
+            }
+            if gone.is_empty() {
+                continue;
+            }
+            let id = f.message_id().clone();
+            let n = self.host.abandon_targets(&id, &gone)?;
+            if n > 0 {
+                self.bump("abandoned_targets");
+                let frame = match <[u8; 32]>::try_from(id.as_slice()) {
+                    Ok(x) => frame_id_of(&x),
+                    Err(_) => continue,
+                };
+                for m in &gone {
+                    if let Some(p) = npub_of(m) {
+                        self.link.remove(&p, &frame);
+                    }
+                }
+            }
+        }
+        for k in self.db.kp_unconsumed_all()? {
+            if k.not_after.saturating_mul(1000) <= now {
+                let kp =
+                    KeyPackage::new(k.kp.clone()).with_protocol_profile(ProtocolProfile::Current);
+                let _ = self.host.engine.delete_key_package(&kp);
+                self.db.kp_delete(&k.kp_ref)?;
+                self.bump("kp_expired_deleted");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A group message for a group this device has not joined (yet).
+fn before_join(r: &inim_mls::host::Received) -> bool {
+    use inim_mls::cgka_traits::ingest::{IngestOutcome, InputRejectionCategory};
+    matches!(
+        r,
+        inim_mls::host::Received::Ingested(IngestOutcome::Ignored {
+            category: InputRejectionCategory::UnknownGroup
+        })
+    )
+}
+
+/// Counter name of an ingest outcome.
+fn ingest_name(r: &inim_mls::host::Received) -> &'static str {
+    use inim_mls::cgka_traits::ingest::IngestOutcome as O;
+    use inim_mls::host::Received as R;
+    match r {
+        R::Joined(_) => "in_joined",
+        R::DuplicateWelcome => "in_duplicate_welcome",
+        R::Ingested(o) => match o {
+            O::Processed => "in_processed",
+            O::GroupRecovery { .. } => "in_group_recovery",
+            O::Buffered { .. } => "in_buffered",
+            O::Ignored { .. } => "in_ignored",
+            O::LocalState { .. } => "in_local_state",
+            O::TransportDeferred { .. } => "in_transport_deferred",
+            O::ResourceRefused { .. } => "in_resource_refused",
+            O::Stale { .. } => "in_stale",
+            O::Rejected { .. } => "in_rejected",
+            _ => "in_other",
+        },
+    }
+}
+
+fn delivered(id: [u8; 16]) -> AckEntry {
+    AckEntry {
+        id,
+        level: AckLevel::Delivered,
+        frags: None,
+    }
+}

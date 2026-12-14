@@ -14,6 +14,8 @@ members = [
     "inimd",
     "inim-cli",
     "inim-mls",
+    "inim-wire",
+    "inim-node",
 ]
 
 [workspace.package]
@@ -28,6 +30,9 @@ publish = false
 inim-cbor = { path = "inim-cbor" }
 inim-core = { path = "inim-core" }
 inim-ipc = { path = "inim-ipc" }
+inim-wire = { path = "inim-wire" }
+inim-mls = { path = "inim-mls" }
+inim-node = { path = "inim-node" }
 
 # Marmot engine (spec v0.12 §4, ADR-001): the MDK engine crates pinned by git
 # tag; Cargo.lock records the commit (64d29df9 for v0.23.0). Only the engine

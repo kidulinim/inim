@@ -1414,6 +1414,7 @@ dependencies = [
  "cgka-traits",
  "hex",
  "inim-core",
+ "inim-wire",
  "k256",
  "openmls_traits",
  "rusqlite",
@@ -1422,6 +1423,37 @@ dependencies = [
  "sha2 0.10.9",
  "storage-sqlite",
  "tempfile",
+]
+
+[[package]]
+name = "inim-node"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "inim-cbor",
+ "inim-core",
+ "inim-mls",
+ "inim-node",
+ "inim-wire",
+ "k256",
+ "nostr",
+ "rusqlite",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "inim-wire"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "inim-cbor",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
 ]
 
 [[package]]
