@@ -63,6 +63,11 @@ record.
   stand modes case1, ctl1, els1, dg1, lsq1, tr1 PASS
   ([results](docs/plans/f10-results.md)). CI job `f10` added (V9, V10); CI
   run of record pending.
+- E-3 (stand mode `e3`, 28th mode; no router change): datagrams against
+  streaming on the same stand; three local runs, rows 0–7 OK, decision rule
+  met → ADR-002 A (datagram-first) proposed; CI run of record pending
+  ([results](docs/plans/e3-results.md)). `e3` keeps srv's server tunnel
+  (port 20191, the probe's TCP application) together with srv's I2CP.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot

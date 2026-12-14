@@ -35,6 +35,7 @@ rm -f "$E1MAT/pe4.json" "$E1MAT/e4-ls.dat" "$E1MAT"/e4-exp-*.txt "$E1MAT"/e4-sca
 rm -f "$E1MAT/pe6.json" "$E1MAT/e6-ls.dat" "$E1MAT/e6-exp.txt" "$E1MAT/e6-scan.txt"
 # F-9 materials (created only by the dg1 block below)
 rm -f "$E1MAT/pdg.json" "$E1MAT/dg-ls.dat" "$E1MAT/dg-s2.keys" "$E1MAT/dg-t.keys" "$E1MAT"/dg-exp-*.txt "$E1MAT"/dg-scan-*.txt
+rm -f "$E1MAT/pe3.json" "$E1MAT/e3-ls.dat" "$E1MAT"/e3-*.keys "$E1MAT"/e3-scan-*.txt "$E1MAT"/e3-exp-*.txt
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -458,6 +459,71 @@ EOF
   echo "[e1-run] lsq1: cli I2CP in $CTL_SOCKDIR"
 fi
 
+# E-3 stand mode (docs/plans/e3-test-matrix.md): datagrams against streaming.
+# S (e3-s.keys) is an I2CP owner session on srv for datagrams (F-9 check on);
+# E (srv.keys) keeps srv's server tunnel: i2pd's streaming in front of the
+# probe's TCP application on E3_APP_PORT. C (cli.keys) and twelve fresh
+# senders are owner sessions on cli. The owner LeaseSet keys and the two
+# credentials go to the probe by environment only.
+E3_SECRETS=""; E3_LS_PRIVS=""; E3_CRED=""; E3_APP_PORT=20191
+E3_SENDERS="k21 k22 k23 k31 k32 k33 ks1 ks2 ks3 b2 b3 bs"
+if [ "$CASE" = e3 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  "$HELPER" gen "$E1MAT/e3-s.keys" > /dev/null || { echo "[e1-run] FAIL: e3-s keygen" >&2; exit 1; }
+  IFS=';' read -r E3S_K64 E3S_PUB E3S_AUTH_PUB E3S_AUTH_PRIV E3S_B33 E3S_BLINDED <<< "$("$HELPER" derive "$E1MAT/e3-s.keys")"
+  E3_CRED="$E3S_AUTH_PRIV"
+  E3_SECRETS="$E3S_K64 $E3S_AUTH_PRIV"
+  e3_lskey() {   # prints "<pub_b64> <priv_hex> <priv_b64>" of a fresh LeaseSet X25519 key
+    local pub hex b64
+    pub=$("$HELPER" gen-lskey "$E1MAT/e3-ls.dat" | sed -n 's/^pub_b64=//p')
+    hex=$(head -c 64 "$E1MAT/e3-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    b64=$(head -c 64 "$E1MAT/e3-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e3-ls.dat"
+    [ -n "$pub" ] && [ "${#hex}" = 64 ] || return 1
+    echo "$pub $hex $b64"
+  }
+  read -r E3S_LSPUB h b <<< "$(e3_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: S LeaseSet key" >&2; exit 1; }
+  E3_LS_PRIVS="$h"; E3_SECRETS="$E3_SECRETS $b"
+  read -r E3C_LSPUB h b <<< "$(e3_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: C LeaseSet key" >&2; exit 1; }
+  E3_LS_PRIVS="$E3_LS_PRIVS,$h"; E3_SECRETS="$E3_SECRETS $b"
+  E3_JSON_SENDERS=""; E3_JSON_LIST=""
+  for t in $E3_SENDERS; do
+    "$HELPER" gen "$E1MAT/e3-$t.keys" > /dev/null || { echo "[e1-run] FAIL: e3-$t keygen" >&2; exit 1; }
+    IFS=';' read -r k64 pub _ _ _ _ <<< "$("$HELPER" derive "$E1MAT/e3-$t.keys")"
+    read -r lspub h b <<< "$(e3_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: $t LeaseSet key" >&2; exit 1; }
+    E3_LS_PRIVS="$E3_LS_PRIVS,$h"; E3_SECRETS="$E3_SECRETS $b $k64"
+    E3_JSON_SENDERS="$E3_JSON_SENDERS  \"sender_$t\": { \"keys\": \"$E1MAT/e3-$t.keys\", \"pub_b64\": \"$pub\", \"ls_pub_b64\": \"$lspub\" },
+"
+    E3_JSON_LIST="$E3_JSON_LIST${E3_JSON_LIST:+, }\"$t\""
+  done
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe3.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "srv_ctl": "$CTL_SOCKDIR/srv-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "app_port": $E3_APP_PORT,
+  "s_auth_pub_b64": "$E3S_AUTH_PUB",
+  "s": { "keys": "$E1MAT/e3-s.keys", "b33": "$E3S_B33", "blinded_b64": "$E3S_BLINDED", "ls_pub_b64": "$E3S_LSPUB", "pub_b64": "$E3S_PUB" },
+  "e": { "keys": "$E1MAT/srv.keys", "b33": "$SRV_B33", "blinded_b64": "$SRV_BLINDED", "pub_b64": "$SRV_PUB" },
+  "c": { "keys": "$E1MAT/cli.keys", "ls_pub_b64": "$E3C_LSPUB", "pub_b64": "$CLI_PUB" },
+$E3_JSON_SENDERS  "senders": [$E3_JSON_LIST],
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["senders"]) == 12' "$E1MAT/pe3.json" \
+    || { echo "[e1-run] FAIL: pe3.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-3: S (e3-s.keys, I2CP owner) and E (srv.keys, server tunnel -> 127.0.0.1:$E3_APP_PORT) on srv; C and 12 fresh senders on cli; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -465,7 +531,7 @@ cat > "$E1MAT/srv-tunnels.conf" <<TUN
 [e1srv]
 type = server
 host = 127.0.0.1
-port = 65535
+port = $([ "$CASE" = e3 ] && echo "$E3_APP_PORT" || echo 65535)
 keys = srv.destkeys
 signaturetype = 7
 cryptotype = 4
@@ -484,7 +550,8 @@ fi)
 TUN
 cp "$E1MAT/srv.keys" "$E1MAT/srv.destkeys"
 # ADR-018 modes: no server tunnel on srv (its Destination is the I2CP owner)
-[ -f "$E1MAT/srv-i2cp.enable" ] && rm -f "$E1MAT/srv-tunnels.conf"
+# E-3 keeps both: S is an I2CP owner, E (srv.keys) the server tunnel
+[ -f "$E1MAT/srv-i2cp.enable" ] && [ "$CASE" != e3 ] && rm -f "$E1MAT/srv-tunnels.conf"
 # Round 15 trap 1 (cases 4/5 + negative controls): Ratchet-session revocation
 # in RemoveKeyRingKey only fires for peer_static_keys_b64 entries of the srv
 # record in keyring.json (m_KeyRingSessionKeys). That static key is NOT the
@@ -559,7 +626,7 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|tr1|lsq1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|tr1|lsq1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
     # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
     rm -f "$E1MAT/keyring.json"
@@ -597,7 +664,7 @@ fi
 # F-9 (docs/plans/f9-test-matrix.md): about 10 min with four owner sessions;
 # the same rule as E-4 (no owner LeaseSet built in the last 10 min before UTC
 # midnight), so the same start window
-if [ "$CASE" = dg1 ]; then
+if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ]; then
   DG_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
   if [ "$DG_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] F-9 UTC-midnight guard: waiting ${DG_GUARD_WAIT}s (until 00:00:30 UTC)"
@@ -743,6 +810,7 @@ case "$CASE" in
   e4) PROBE_LAST="$E1MAT/pe4.json";;
   e6) PROBE_LAST="$E1MAT/pe6.json";;
   dg1) PROBE_LAST="$E1MAT/pdg.json";;
+  e3) PROBE_LAST="$E1MAT/pe3.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
   lsq1) PROBE_LAST="$E1MAT/plsq.json";;
 esac
@@ -775,11 +843,16 @@ if [ "$CASE" = dg1 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_DG_LS_PRIVS="$DG_LS_PRIVS" E1_DG_CREDS="$DG_CREDS"
 fi
+# E-3: same; the owner LeaseSet keys, the credential for S and the one for E
+if [ "$CASE" = e3 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E3_LS_PRIVS="$E3_LS_PRIVS" E1_E3_CRED="$E3_CRED" E1_E3_STREAM_CRED="$SRV_AUTH_PRIV"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
-unset E1_DG_LS_PRIVS E1_DG_CREDS
+unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1893,6 +1966,79 @@ if [ "$CASE" = dg1 ]; then
   else x_fail "9: $(pl dg1_c9)"; fi
 fi
 
+# E-3 stand mode (docs/plans/e3-test-matrix.md): stand rows 0-7 from the
+# probe's markers and srv's log (test-hook build: one F-9 debug line per
+# checked datagram). The ADR-002 decision rule is applied in e3-results.md.
+if [ "$CASE" = e3 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-3 stand rows (e3-test-matrix.md) ----"; } >> "$CL"
+  x_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  x_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  pl() { e4_marker "$CL" "$1"; }
+  pv() { pl "$1" | grep -oE "(^| )$2=[^ ]*" | head -1 | sed 's/^ //; s/^[^=]*=//'; }
+  ge() { [ -n "$1" ] && [ "$1" -ge "$2" ] 2>/dev/null; }
+  SLOG="$WDIR/srv.stdout"
+  N=$(pv e3_warm_d2 n)
+  # 0
+  nh=0
+  for r in srv cli; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+  [ "$nh" = 0 ] && x_ok "0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)" \
+                || x_fail "0: inim.test.* option present in a router config"
+  # C0
+  if [ "$(pv e3_owners accepted)" = 14/14 ] && [ "$(pv e3_owners S_and_E_on_all_floodfills)" = True ] \
+     && [ "$(pv e3_c0 keyring_ok)" = True ] && [ "$(pv e3_c0 keyring_calls)" = 14 ] \
+     && [ "$(pv e3_c0 resolved_ok)" = True ] && [ "$(pv e3_st_open syn_reply)" = True ]; then
+    x_ok "C0: 14 owner LeaseSets accepted; S and E on every floodfill; 14 key ring entries; every sender resolved its receiver; C's echo stream open"
+  else x_fail "C0: $(pl e3_owners) | $(pl e3_c0) | $(pl e3_st_open)"; fi
+  # 1 warm
+  w=1
+  for k in d2 d3 st; do
+    ge "$(pv "e3_warm_$k" delivered)" $((N - 1)) && ge "$(pv "e3_warm_$k" acked)" $((N - 1)) || w=0
+  done
+  if [ "$N" = 100 ] && [ "$w" = 1 ]; then
+    x_ok "1: warm: Datagram2, Datagram3 and streaming each delivered and answered >= 99 of 100 (rtt p95 d2=$(pv e3_warm_d2 rtt_p95_ms) d3=$(pv e3_warm_d3 rtt_p95_ms) st=$(pv e3_warm_st rtt_p95_ms) ms)"
+  else x_fail "1: $(pl e3_warm_d2) | $(pl e3_warm_d3) | $(pl e3_warm_st)"; fi
+  # 2 cold
+  cd_=0; cmsg=""
+  for t in k21 k22 k23 k31 k32 k33 ks1 ks2 ks3; do
+    if [ "$(pv "e3_cold_$t" delivered)" = True ]; then cd_=$((cd_ + 1)); else cmsg="$cmsg $(pl "e3_cold_$t");"; fi
+  done
+  [ "$cd_" = 9 ] && x_ok "2: cold: the first unit of each of 9 fresh senders delivered (3 x Datagram2, 3 x Datagram3, 3 x streaming SYN)" \
+                 || x_fail "2: $cd_/9 delivered:$cmsg"
+  # 3 burst
+  if [ "$(pv e3_burst_b2 delivered_after_retry)" = 10 ] && [ "$(pv e3_burst_b3 delivered_after_retry)" = 10 ] \
+     && [ "$(pv e3_burst_bs echoed)" = 10 ]; then
+    x_ok "3: burst of 10 from a fresh sender: Datagram2 $(pv e3_burst_b2 delivered_first)/10 and Datagram3 $(pv e3_burst_b3 delivered_first)/10 at once (srv: $(pv e3_burst_b2 too_often_lines) and $(pv e3_burst_b3 too_often_lines) 'come too often'), 10/10 each after one retry; streaming 10/10 echoed"
+  else x_fail "3: $(pl e3_burst_b2) | $(pl e3_burst_b3) | $(pl e3_burst_bs)"; fi
+  # 4 throughput
+  if [ "$(pv e3_tput_d3 complete)" = True ] && [ "$(pv e3_tput_d3 intact_chunks)" = 256/256 ] \
+     && [ "$(pv e3_tput_st complete)" = True ] && [ "$(pv e3_tput_st intact)" = True ]; then
+    x_ok "4: 1 MiB both ways of sending: windowed Datagram3 $(pv e3_tput_d3 kib_s) KiB/s (256/256 chunks intact), streaming $(pv e3_tput_st kib_s) KiB/s (SHA-256 equal)"
+  else x_fail "4: $(pl e3_tput_d3) | $(pl e3_tput_st)"; fi
+  # 5 revocation
+  rvs=$(grep -a '^ctl_allowlist_remove_S=' "$CL" | head -1); rve=$(grep -a '^ctl_allowlist_remove_E=' "$CL" | head -1)
+  if [ "$(pv e3_revoke before_d3)" = True ] && [ "$(pv e3_revoke before_st)" = True ] \
+     && echo "$rvs" | grep -q "=ok .*'revoked': 1" && echo "$rve" | grep -q "=ok .*'revoked': 1" \
+     && [ "$(pv e3_revoke after_d3_delivered)" = False ] && [ "$(pv e3_revoke after_st_delivered)" = False ] \
+     && [ "$(pv e3_revoke after_new_syn_answered)" = False ]; then
+    x_ok "5: revocation (F-4 on srv): delivered before; after the removal nothing delivered on either path, a new SYN unanswered (sender's MessageStatus $(pv e3_revoke after_d3_status))"
+  else x_fail "5: $(pl e3_revoke) | $rvs | $rve"; fi
+  # 6 srv.log
+  S_B32=$("$HELPER" ident "$E1MAT/e3-s.keys")
+  on_s=$(grep -acF "I2CP: F-9: datagram sender check on for $S_B32" "$SLOG")
+  on_all=$(grep -acF "I2CP: F-9: datagram sender check on for " "$SLOG")
+  nall=$(grep -acE "I2CP: F-9: datagram[23] from " "$SLOG")
+  nb=$(grep -acE "I2CP: F-9: datagram[23] from [a-z2-7]+: bound$" "$SLOG")
+  echo "  srv F-9 lines: on(S)=$on_s on(all)=$on_all checked=$nall bound=$nb" >> "$CL"
+  if [ "$on_s" = 1 ] && [ "$on_all" = 1 ] && ge "$nall" 485 && [ "$nb" = "$nall" ]; then
+    x_ok "6: srv.log: sender check on for S only; all $nall checked datagrams bound (>= 485)"
+  else x_fail "6: on(S)=$on_s on(all)=$on_all checked=$nall bound=$nb"; fi
+  # 7 overhead
+  if ge "$(pv e3_overhead d2)" 1 && ge "$(pv e3_overhead d3)" 1 && ge "$(pv e3_overhead st_data)" 1 && ge "$(pv e3_overhead st_syn)" 1; then
+    x_ok "7: I2CP payload for a 256-byte unit: Datagram2 $(pv e3_overhead d2), Datagram3 $(pv e3_overhead d3), streaming data $(pv e3_overhead st_data), SYN $(pv e3_overhead st_syn) bytes"
+  else x_fail "7: $(pl e3_overhead)"; fi
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -1927,6 +2073,8 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$E6_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E6_SECRETS"
 # F-9: the four owner LeaseSet keys, S2's and T's keys files and credentials
 [ -n "$DG_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $DG_SECRETS"
+# E-3: S's keys file and credential, the fresh senders' keys files, every owner LeaseSet key
+[ -n "$E3_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E3_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

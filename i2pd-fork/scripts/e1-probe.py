@@ -3289,6 +3289,634 @@ def run_tr1(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- E-3 stand mode e3 (docs/plans/e3-test-matrix.md) ----
+#
+# Data plane: datagrams against streaming on the same stand (ADR-002).
+# S (e3-s.keys) is an I2CP owner session on srv with the F-9 sender check
+# on; it acknowledges every datagram with a Datagram3 of its own. E (srv.keys)
+# is srv's server tunnel: i2pd's own streaming in front of a TCP application
+# in this process (echo, or a bulk download). C (cli.keys) and the fresh
+# senders are owner sessions on cli; the probe builds their datagrams and
+# their streaming packets as the core would (option A and option B of the
+# ADR). One process, one clock: one-way times are receive time minus send
+# time. No key material is printed.
+
+E3_PAYLOAD = 256
+E3_WARM_N = int(os.environ.get("E1_E3_WARM_N", "100"))
+E3_BURST = 10
+E3_BULK = 1048576
+E3_CHUNK = 4096
+E3_WINDOW = 8
+E3_ACK_WAIT = 10.0
+E3_RETRY = 3.0      # the frame layer's first retry of an unacknowledged unit (burst rows)
+ST_SYN, ST_CLOSE, ST_RESET, ST_NO_ACK = 0x0001, 0x0002, 0x0004, 0x0400
+E3_LABEL = re.compile(rb"e3\|([a-z0-9]+)\|([0-9]+)\|([a-z0-9]+)\|")
+E3_ACK = re.compile(rb"e3ack\|([a-z0-9]+)\|([0-9]+)\|([a-z0-9]+)\|")
+
+
+class E3Owner(E4Owner):
+    """owner session that keeps every MessagePayload with a precise receive
+    time and its protocol byte, and calls on_rx for each"""
+
+    def __init__(self, *a, **kw):
+        self.rx_count = 0
+        self.on_rx = None
+        super().__init__(*a, **kw)
+
+    def read(self, timeout=1.0):
+        mtype, payload = super().read(timeout)
+        if mtype == T_MESSAGE_PAYLOAD and payload and len(payload) > 19:
+            t = time.time()
+            self.rx_count += 1
+            data = self.inbox[-1][1] if self.inbox else b""
+            self.inbox[-1:] = []   # bulk transfers would keep megabytes otherwise
+            if self.on_rx:
+                self.on_rx(t, payload[10 + 9], data)
+        return mtype, payload
+
+
+def e3_send(sess, ident, proto, data, nonce=0):
+    """SendMessage without pumping (safe inside a receive callback); returns
+    the send time and the I2CP payload length"""
+    gz = dg_gzip(proto, data)
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + ident
+                            + struct.pack(">I", len(gz)) + gz + struct.pack(">I", nonce)))
+    return time.time(), len(gz)
+
+
+def e3_pct(values, q):
+    """nearest-rank percentile (q in 0..100) of a non-empty list"""
+    v = sorted(values)
+    k = max(0, min(len(v) - 1, int(-(-q * len(v) // 100)) - 1))
+    return v[k]
+
+
+def e3_ms(x):
+    return "-" if x is None else f"{x * 1000:.0f}"
+
+
+def e3_stats(vals, pre):
+    if not vals:
+        return f"{pre}_p50_ms=- {pre}_p95_ms=- {pre}_max_ms=-"
+    return (f"{pre}_p50_ms={e3_ms(e3_pct(vals, 50))} {pre}_p95_ms={e3_ms(e3_pct(vals, 95))} "
+            f"{pre}_max_ms={e3_ms(max(vals))}")
+
+
+class E3Stream:
+    """Client end of one I2P streaming connection, as the core would have to
+    implement it over I2CP (option B): SYN (signed, from e1-keyhelper), data
+    packets, plain ACKs, in-order reassembly, retransmission of unacked data
+    after a timeout. Enough to measure; not a full implementation (no
+    window growth, no NACKs sent)."""
+
+    def __init__(self, sess, helper, dest_ident, tag, rto=1.0):
+        self.sess, self.helper, self.dest, self.tag = sess, helper, dest_ident, tag
+        self.recv_id = (int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF) or 1
+        self.send_id = 0        # the peer's stream id, from its first packet
+        self.next_seq = 0       # SYN is 0
+        self.unacked = {}       # seq -> [packet, first send, last send, tries]
+        self.high = -1          # highest in-order sequence received
+        self.ooo = {}           # out of order: seq -> payload
+        self.data = bytearray() # in-order payload received
+        self.syn_reply = None   # time of the peer's SYN
+        self.closed = None      # time of the peer's CLOSE
+        self.need_ack = False
+        self.retransmits = 0
+        self.dup = 0
+        self.packets_in = 0
+        self.rto = rto
+
+    def _send(self, pkt):
+        return e3_send(self.sess, self.dest, 6, pkt)
+
+    def syn(self, payload):
+        pkt = build_syn_payload(self.helper, self.sess.keysfile, self.recv_id, payload.hex())
+        t, n = self._send(pkt)
+        self.unacked[0] = [pkt, t, t, 1]
+        self.next_seq = 1
+        return t, n
+
+    def packet(self, seq, payload, flags=0):
+        ack = self.high if self.high >= 0 else 0
+        if self.high < 0:
+            flags |= ST_NO_ACK
+        return (struct.pack(">IIII", self.send_id, self.recv_id, seq, ack) + b"\x00\x00"
+                + struct.pack(">HH", flags, 0) + payload)
+
+    def send(self, payload):
+        """one data packet; returns the send time and the I2CP payload length"""
+        seq = self.next_seq
+        self.next_seq += 1
+        pkt = self.packet(seq, payload)
+        t, n = self._send(pkt)
+        self.unacked[seq] = [pkt, t, t, 1]
+        return t, n
+
+    def handle(self, t, data):
+        """one streaming packet from the peer; False if it is not ours"""
+        if len(data) < 22:
+            return False
+        ssid, rsid, seq, ack = struct.unpack(">IIII", data[:16])
+        if ssid != self.recv_id:
+            return False
+        nc = data[16]
+        off = 17 + 4 * nc
+        if len(data) < off + 5:
+            return True
+        nacks = {struct.unpack(">I", data[17 + 4 * i:21 + 4 * i])[0] for i in range(nc)}
+        flags, osz = struct.unpack(">HH", data[off + 1:off + 5])
+        payload = data[off + 5 + osz:]
+        self.packets_in += 1
+        if not self.send_id and rsid:
+            self.send_id = rsid
+        if not flags & ST_NO_ACK:
+            for s in [s for s in self.unacked if s <= ack and s not in nacks]:
+                del self.unacked[s]
+        if flags & ST_SYN and self.syn_reply is None:
+            self.syn_reply = t
+        if seq == 0 and not flags & ST_SYN:
+            return True   # plain ACK
+        if seq <= self.high or seq in self.ooo:
+            self.dup += 1
+        elif seq == self.high + 1:
+            self.data += payload
+            self.high = seq
+            while self.high + 1 in self.ooo:
+                self.high += 1
+                self.data += self.ooo.pop(self.high)
+        else:
+            self.ooo[seq] = payload
+        if flags & ST_CLOSE and self.closed is None:
+            self.closed = t
+        self.need_ack = True
+        return True
+
+    def tick(self, now):
+        """plain ACK if anything arrived; retransmit what is overdue"""
+        if self.need_ack and self.send_id:
+            self._send(self.packet(0, b""))
+            self.need_ack = False
+        for s, u in list(self.unacked.items()):
+            if now - u[2] > self.rto * (2 ** (u[3] - 1)) and u[3] < 6:
+                if s > 0:   # data: refresh the ACK field
+                    u[0] = self.packet(s, u[0][22:])
+                self._send(u[0])
+                u[2] = now
+                u[3] += 1
+                self.retransmits += 1
+
+
+class E3App:
+    """the TCP application behind E's server tunnel: first line 'ECHO' (echo
+    every byte back) or 'BULK <n>' (send n random bytes, then close)"""
+
+    def __init__(self, port):
+        import threading
+        self.lock = threading.Lock()
+        self.seen = {}     # label -> first receive time
+        self.bulk = {}     # n -> sha256 of what was sent
+        self.conns = 0
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", port))
+        self.srv.listen(16)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        import threading
+        while True:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            with self.lock:
+                self.conns += 1
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _serve(self, c):
+        buf = b""
+        mode = None
+        try:
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                t = time.time()
+                if mode is None:
+                    buf += d
+                    if b"\n" not in buf:
+                        continue
+                    line, d = buf.split(b"\n", 1)
+                    if line.startswith(b"BULK "):
+                        n = int(line[5:])
+                        body = os.urandom(n)
+                        with self.lock:
+                            self.bulk[n] = hashlib.sha256(body).hexdigest()
+                        c.sendall(body)
+                        c.shutdown(socket.SHUT_WR)
+                        mode = "bulk"
+                        continue
+                    mode = "echo"
+                if mode == "echo" and d:
+                    with self.lock:
+                        for m in E3_LABEL.finditer(d):
+                            self.seen.setdefault(m.group(0), t)
+                    c.sendall(d)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def got(self, label):
+        with self.lock:
+            return self.seen.get(label)
+
+
+def run_e3(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    privs = [x for x in os.environ.get("E1_E3_LS_PRIVS", "").split(",") if x]
+    s_cred = os.environ.get("E1_E3_CRED", "")
+    e_cred = os.environ.get("E1_E3_STREAM_CRED", "")
+    tags = p["senders"]          # fresh senders, in order after S and C
+    if len(privs) != 2 + len(tags) or any(len(h) != 64 for h in privs) or not s_cred or not e_cred:
+        print("  FAIL: E1_E3_LS_PRIVS / E1_E3_CRED / E1_E3_STREAM_CRED not set")
+        return 1
+    sp, ep, cp = p["s"], p["e"], p["c"]
+    qs = {"S": sp, "C": cp}
+    qs.update({t: p["sender_" + t] for t in tags})
+    for q in list(qs.values()) + [ep]:
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+        q["ident_full"] = i2p_b64_decode(q["pub_b64"])
+        q["hash"] = b32_to_bytes(q["ident_b32"])
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    print(f"E-3 e3: S={sp['ident_b32']} (datagrams, check on) E={ep['ident_b32']} (server tunnel, "
+          f"streaming) C={cp['ident_b32']} fresh senders={len(tags)} payload={E3_PAYLOAD}")
+    print(f"srv_identity={ep['ident_b32']}")
+
+    app = E3App(p["app_port"])
+    tails = {"srv": E2LogTail(srv_log, 0), "cli": E2LogTail(cli_log, 0)}
+
+    def accepted(where, q):
+        tails[where].poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {q['store_hash']}," in tails[where].text
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    sessions, owners = [], {}
+    for i, tag in enumerate(["S", "C"] + tags):
+        q, where = qs[tag], ("srv" if tag == "S" else "cli")
+        opts = p["owner_opts"] + ";inim.requireDatagramSender=true"
+        o = E3Owner("unix:" + p[where + "_i2cp"], 0, helper, q["keys"], privs[i], [p["s_auth_pub_b64"]],
+                    opts, tag=tag)
+        sessions.append(o)
+        owners[tag] = o
+        e2_pump(sessions, 120, lambda: settled(o))
+        e2_pump(sessions, 20, lambda: accepted(where, q))
+    s, c = owners["S"], owners["C"]
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+
+    def on_all_ff():
+        n = 0
+        for tl in ff_tails:
+            tl.poll()
+            n += all(f"Store request: LeaseSet2 of type 5 for {q['store_hash']}" in tl.text for q in (sp, ep))
+        return n == len(ff_tails)
+    e2_pump(sessions, 120, on_all_ff)
+    acc = {t: accepted("srv" if t == "S" else "cli", qs[t]) for t in qs}
+    ff_ok = on_all_ff()
+    print(f"e3_owners accepted={sum(acc.values())}/{len(acc)} S_and_E_on_all_floodfills={ff_ok}")
+    if not all(acc.values()) or not ff_ok:
+        print(f"  FAIL: C0 gate -- owner LeaseSets accepted {acc}, S and E on every floodfill {ff_ok}")
+        for o in sessions:
+            o.destroy()
+        return 1
+
+    # ---- key ring (cli), resolution of S and E ----
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+    kr = []
+    st_tags = ["C"] + [t for t in tags if t.startswith("ks") or t == "bs"]
+    dg_tags = ["C"] + [t for t in tags if not t.startswith("ks") and t != "bs"]
+    for t in dg_tags:
+        kr.append(bool(ctl_call(ctl, f"keyring_set_{t}_S", "keyring.set", dest=qs[t]["hash"],
+                                blinded=i2p_b64_decode(sp["blinded_b64"]), key=i2p_b64_decode(s_cred),
+                                static=[i2p_b64_decode(sp["ls_pub_b64"])])))
+    for t in st_tags:
+        kr.append(bool(ctl_call(ctl, f"keyring_set_{t}_E", "keyring.set", dest=qs[t]["hash"],
+                                blinded=i2p_b64_decode(ep["blinded_b64"]), key=i2p_b64_decode(e_cred))))
+    e2_pump(sessions, 0.2)
+    target = {}
+    res_ok = True
+    for t in dg_tags:
+        rc, ident = e2_resolve(owners[t], sessions, sp["b33"] + ".b32.i2p")
+        ok = rc == HOST_REPLY_OK and bool(ident) and e2_sha_b32(ident) == sp["ident_b32"]
+        res_ok &= ok
+        target[(t, "S")] = ident
+    for t in st_tags:
+        rc, ident = e2_resolve(owners[t], sessions, ep["b33"] + ".b32.i2p")
+        ok = rc == HOST_REPLY_OK and bool(ident) and e2_sha_b32(ident) == ep["ident_b32"]
+        res_ok &= ok
+        target[(t, "E")] = ident
+    print(f"e3_c0 keyring_ok={all(kr)} keyring_calls={len(kr)} resolved_ok={res_ok}")
+    if not all(kr) or not res_ok:
+        for o in sessions:
+            o.destroy()
+        ctl.close()
+        print("  FAIL: C0: key ring entries or resolution of S / E")
+        return 1
+    s_ident, e_ident = target[("C", "S")], target[("C", "E")]
+
+    # ---- receive side: S acknowledges every labelled datagram with a Datagram3 ----
+    s_rx = {}     # (kind, seq, who) -> (time, proto)
+    acks = {}     # (kind, seq, who) -> time the ACK reached the sender
+    s_bytes = {}  # throughput: seq -> sha256 of the chunk S got
+    nonce = [20000]
+
+    def s_on_rx(t, proto, data):
+        m = E3_LABEL.search(data)
+        if not m:
+            return
+        key = (m.group(1).decode(), int(m.group(2)), m.group(3).decode())
+        first = key not in s_rx
+        if first:
+            s_rx[key] = (t, proto)
+            if key[0] == "tp":
+                s_bytes[key[1]] = hashlib.sha256(data[m.end():m.end() + E3_CHUNK]).hexdigest()
+        who = {"c": "C"}.get(key[2], key[2])
+        if who not in owners:
+            return
+        nonce[0] += 1
+        e3_send(s, qs[who]["ident_full"], 20, dg3(sp["hash"], b"e3ack|" + m.group(1) + b"|" + m.group(2)
+                                                  + b"|" + m.group(3) + b"|"), nonce[0])
+    s.on_rx = s_on_rx
+
+    def ack_rx(t, proto, data):
+        m = E3_ACK.search(data)
+        if m:
+            acks.setdefault((m.group(1).decode(), int(m.group(2)), m.group(3).decode()), t)
+
+    streams = []
+
+    def make_rx(tag):
+        def rx(t, proto, data):
+            if proto == 6:
+                for st in streams:
+                    if st.sess is owners[tag] and st.handle(t, data):
+                        return
+            else:
+                ack_rx(t, proto, data)
+        return rx
+    for t in ["C"] + tags:
+        owners[t].on_rx = make_rx(t)
+
+    def pump(budget, cond=lambda: False, tick=None):
+        """one select over every session; streams ACK and retransmit, tick()
+        runs after every round (the datagram window)"""
+        end = time.time() + budget
+        while True:
+            if cond():
+                return True
+            now = time.time()
+            if now >= end:
+                return cond()
+            socks = {o.sock: o for o in sessions}
+            try:
+                r, _, _ = select.select(list(socks), [], [], min(0.02, end - now))
+            except (OSError, ValueError):
+                r = []
+            for sk in r:
+                socks[sk].read(0)
+            now = time.time()
+            for st in streams:
+                st.tick(now)
+            if tick:
+                tick(now)
+
+    def datagram(tag, kind, seq, proto, body=None, size=E3_PAYLOAD):
+        """Datagram2 or Datagram3 from tag to S: the label, then body (or
+        random bytes up to size)"""
+        who = tag.lower()
+        label = f"e3|{kind}|{seq}|{who}|".encode()
+        payload = label + (body if body is not None else os.urandom(size - len(label)))
+        q = qs[tag]
+        if proto == 19:
+            return label, dg2(helper, q["keys"], q["ident_full"], sp["hash"], payload)
+        return label, dg3(q["hash"], payload)
+
+    def dg_unit(tag, kind, seq, proto, size=E3_PAYLOAD, wait=E3_ACK_WAIT):
+        label, data = datagram(tag, kind, seq, proto, size=size)
+        nonce[0] += 1
+        t0, n = e3_send(owners[tag], target[(tag, "S")], proto, data, nonce[0])
+        key = (kind, seq, tag.lower())
+        pump(wait, lambda: key in acks)
+        one = s_rx[key][0] - t0 if key in s_rx else None
+        rtt = acks[key] - t0 if key in acks else None
+        return one, rtt, n
+
+    hlog = {"srv": E2LogTail(srv_log), "cli": E2LogTail(cli_log)}
+
+    # ---- 1: warm, N sequential units per path on C's established sessions ----
+    for proto, kind in ((19, "wd2"), (20, "wd3")):
+        dg_unit("C", kind + "x", 0, proto, wait=30)   # warm-up (not counted)
+        pump(1)
+    est = E3Stream(c, helper, e_ident, "C-echo")
+    streams.append(est)
+    t_syn, n_syn = est.syn(b"ECHO\n")
+    pump(30, lambda: est.syn_reply is not None)
+    print(f"e3_st_open syn_reply={est.syn_reply is not None} "
+          f"syn_rtt_ms={e3_ms(est.syn_reply - t_syn if est.syn_reply else None)} syn_bytes={n_syn}")
+    overhead = {"st_syn": n_syn}
+    warm = {}
+    for proto, kind in ((19, "wd2"), (20, "wd3")):
+        ones, rtts, lost = [], [], 0
+        for i in range(E3_WARM_N):
+            one, rtt, n = dg_unit("C", kind, i, proto)
+            overhead.setdefault("d2" if proto == 19 else "d3", n)
+            if one is None or rtt is None:
+                lost += 1
+            if one is not None:
+                ones.append(one)
+            if rtt is not None:
+                rtts.append(rtt)
+        warm[kind] = (ones, rtts, lost)
+        print(f"e3_warm_{kind[1:]} n={E3_WARM_N} delivered={len(ones)} acked={len(rtts)} "
+              f"{e3_stats(ones, 'one_way')} {e3_stats(rtts, 'rtt')}")
+    ones, rtts = [], []
+    for i in range(E3_WARM_N):
+        label = f"e3|wst|{i}|c|".encode()
+        body = label + os.urandom(E3_PAYLOAD - len(label))
+        before = len(est.data)
+        t0, n = est.send(body)
+        overhead.setdefault("st_data", n)
+        pump(E3_ACK_WAIT, lambda: label in bytes(est.data[before:]))
+        ta = app.got(label)
+        if ta:
+            ones.append(ta - t0)
+        if label in bytes(est.data[before:]):
+            rtts.append(time.time() - t0)
+    warm["wst"] = (ones, rtts, E3_WARM_N - len(rtts))
+    print(f"e3_warm_st n={E3_WARM_N} delivered={len(ones)} acked={len(rtts)} {e3_stats(ones, 'one_way')} "
+          f"{e3_stats(rtts, 'rtt')} retransmits={est.retransmits}")
+    print(f"e3_overhead payload={E3_PAYLOAD} d2={overhead.get('d2')} d3={overhead.get('d3')} "
+          f"st_data={overhead.get('st_data')} st_syn={overhead.get('st_syn')} (I2CP payload bytes, gzip)")
+
+    # ---- 2: cold, the first unit of a fresh sender (no ratchet session yet) ----
+    hlog["srv"].poll()
+    for tag in tags:
+        if tag.startswith("k2") or tag.startswith("k3"):
+            proto = 19 if tag.startswith("k2") else 20
+            one, rtt, n = dg_unit(tag, "cold", 0, proto, wait=30)
+            print(f"e3_cold_{tag} path=d{proto - 17} delivered={one is not None} one_way_ms={e3_ms(one)} "
+                  f"rtt_ms={e3_ms(rtt)}")
+        elif tag.startswith("ks"):
+            st = E3Stream(owners[tag], helper, target[(tag, "E")], tag)
+            streams.append(st)
+            label = f"e3|cold|0|{tag}|".encode()
+            t0, _ = st.syn(b"ECHO\n" + label)
+            pump(30, lambda: label in bytes(st.data))
+            ta = app.got(label)
+            got = label in bytes(st.data)
+            print(f"e3_cold_{tag} path=st delivered={ta is not None} one_way_ms={e3_ms(ta - t0 if ta else None)} "
+                  f"rtt_ms={e3_ms(time.time() - t0 if got else None)} syn_reply_ms="
+                  f"{e3_ms(st.syn_reply - t0 if st.syn_reply else None)} retransmits={st.retransmits}")
+        pump(1)
+    hlog["srv"].poll()
+    print(f"e3_cold_srv_too_often={hlog['srv'].text.count('Garlic: Incoming sessions come too often')}")
+
+    # ---- 3: cold burst, ten units at once from a fresh sender ----
+    for tag in ("b2", "b3"):
+        proto = 19 if tag == "b2" else 20
+        hlog["srv"].poll()
+        mark = len(hlog["srv"].text)
+        units = [datagram(tag, "burst", i, proto) for i in range(E3_BURST)]
+        t0 = time.time()
+        for i, (label, data) in enumerate(units):
+            nonce[0] += 1
+            e3_send(owners[tag], target[(tag, "S")], proto, data, nonce[0])
+        keys = [("burst", i, tag) for i in range(E3_BURST)]
+        pump(E3_RETRY, lambda: all(k in s_rx for k in keys))
+        first = sum(k in s_rx for k in keys)
+        hlog["srv"].poll()
+        too_often = hlog["srv"].text[mark:].count("Garlic: Incoming sessions come too often")
+        t1 = time.time()
+        for i, (label, data) in enumerate(units):   # one retry round, as the frame layer would
+            if keys[i] not in s_rx:
+                nonce[0] += 1
+                e3_send(owners[tag], target[(tag, "S")], proto, data, nonce[0])
+        pump(30, lambda: all(k in s_rx for k in keys))
+        last = max((s_rx[k][0] for k in keys if k in s_rx), default=None)
+        print(f"e3_burst_{tag} path=d{proto - 17} sent={E3_BURST} delivered_first={first} "
+              f"too_often_lines={too_often} delivered_after_retry={sum(k in s_rx for k in keys)} "
+              f"all_delivered_ms={e3_ms(last - t0 if last and all(k in s_rx for k in keys) else None)} "
+              f"retry_after_ms={e3_ms(t1 - t0)}")
+    st = E3Stream(owners["bs"], helper, target[("bs", "E")], "bs")
+    streams.append(st)
+    labels = [f"e3|burst|{i}|bs|".encode() for i in range(E3_BURST)]
+    hlog["srv"].poll()
+    mark = len(hlog["srv"].text)
+    t0, _ = st.syn(b"ECHO\n" + labels[0])
+    for lb in labels[1:]:
+        st.send(lb + os.urandom(E3_PAYLOAD - len(lb)))
+    pump(60, lambda: all(lb in bytes(st.data) for lb in labels))
+    hlog["srv"].poll()
+    done = all(lb in bytes(st.data) for lb in labels)
+    print(f"e3_burst_bs path=st sent={E3_BURST} delivered={sum(app.got(lb) is not None for lb in labels)} "
+          f"echoed={sum(lb in bytes(st.data) for lb in labels)} all_echoed_ms={e3_ms(time.time() - t0 if done else None)} "
+          f"retransmits={st.retransmits} too_often_lines="
+          f"{hlog['srv'].text[mark:].count('Garlic: Incoming sessions come too often')}")
+
+    # ---- 4: throughput, 1 MiB each way of measuring ----
+    chunks = [os.urandom(E3_CHUNK) for _ in range(E3_BULK // E3_CHUNK)]
+    want = {i: hashlib.sha256(ch).hexdigest() for i, ch in enumerate(chunks)}
+    sent_at, tries = {}, {}
+    nxt = [0]
+    retr = [0]
+
+    def window(now):
+        inflight = [i for i in sent_at if ("tp", i, "c") not in acks]
+        for i in inflight:
+            if now - sent_at[i] > 3.0 * tries[i] and tries[i] < 6:
+                label, data = datagram("C", "tp", i, 20, chunks[i])
+                nonce[0] += 1
+                e3_send(c, s_ident, 20, data, nonce[0])
+                sent_at[i] = now
+                tries[i] += 1
+                retr[0] += 1
+        while len(inflight) < E3_WINDOW and nxt[0] < len(chunks):
+            i = nxt[0]
+            nxt[0] += 1
+            label, data = datagram("C", "tp", i, 20, chunks[i])
+            nonce[0] += 1
+            e3_send(c, s_ident, 20, data, nonce[0])
+            sent_at[i], tries[i] = time.time(), 1
+            inflight.append(i)
+    t0 = time.time()
+    done = pump(180, lambda: all(("tp", i, "c") in acks for i in range(len(chunks))), tick=window)
+    dt = time.time() - t0
+    intact = sum(s_bytes.get(i) == want[i] for i in want)
+    print(f"e3_tput_d3 bytes={E3_BULK} chunk={E3_CHUNK} window={E3_WINDOW} complete={done} seconds={dt:.2f} "
+          f"kib_s={E3_BULK / 1024 / dt:.0f} intact_chunks={intact}/{len(chunks)} retransmits={retr[0]}")
+    bst = E3Stream(c, helper, e_ident, "C-bulk")
+    streams.append(bst)
+    t0, _ = bst.syn(f"BULK {E3_BULK}\n".encode())
+    pump(30, lambda: len(bst.data) > 0)
+    t1 = time.time()
+    done = pump(180, lambda: len(bst.data) >= E3_BULK)
+    t2 = time.time()
+    intact = hashlib.sha256(bytes(bst.data[:E3_BULK])).hexdigest() == app.bulk.get(E3_BULK)
+    print(f"e3_tput_st bytes={len(bst.data)} complete={done} seconds={t2 - t0:.2f} "
+          f"kib_s={len(bst.data) / 1024 / max(t2 - t0, 1e-3):.0f} first_byte_ms={e3_ms(t1 - t0)} "
+          f"transfer_kib_s={len(bst.data) / 1024 / max(t2 - t1, 1e-3):.0f} intact={intact} "
+          f"packets={bst.packets_in} dup={bst.dup} close={bst.closed is not None}")
+
+    # ---- 5: revocation (F-4 on srv): nothing gets through afterwards ----
+    sctl = inimctl.CtlClient(p["srv_ctl"])
+    sctl.hello()
+    c_static = i2p_b64_decode(cp["ls_pub_b64"])
+    for dq, lab in ((sp, "S"), (ep, "E")):
+        ctl_call(sctl, f"allowlist_on_{lab}", "allowlist.set", dest=dq["hash"], enabled=True)
+        ctl_call(sctl, f"allowlist_add_{lab}", "allowlist.add", dest=dq["hash"], keys=[c_static])
+    pump(1)
+    b_one, b_rtt, _ = dg_unit("C", "rv", 0, 20)
+    lb = b"e3|rv|1|c|"
+    before = len(est.data)
+    est.send(lb + os.urandom(E3_PAYLOAD - len(lb)))
+    pump(E3_ACK_WAIT, lambda: lb in bytes(est.data[before:]))
+    b_st = lb in bytes(est.data[before:])
+    rs = ctl_call(sctl, "allowlist_remove_S", "allowlist.remove", dest=sp["hash"], keys=[c_static])
+    re_ = ctl_call(sctl, "allowlist_remove_E", "allowlist.remove", dest=ep["hash"], keys=[c_static])
+    nonce[0] += 1
+    label, data = datagram("C", "rv", 2, 20)
+    t0, _ = e3_send(c, s_ident, 20, data, nonce[0])
+    st_nonce = nonce[0]
+    lb3 = b"e3|rv|3|c|"
+    est.send(lb3 + os.urandom(E3_PAYLOAD - len(lb3)))
+    nst = E3Stream(c, helper, e_ident, "C-revoked")
+    streams.append(nst)
+    lb4 = b"e3|rv|4|c|"
+    nst.syn(b"ECHO\n" + lb4)
+    pump(15)
+    a_dg = ("rv", 2, "c") in s_rx
+    a_st = app.got(lb3) is not None or lb3 in bytes(est.data)
+    a_syn = nst.syn_reply is not None or app.got(lb4) is not None
+    status = "/".join(str(x) for x in c.msg_status.get(st_nonce, [])) or "none"
+    print(f"e3_revoke before_d3={b_one is not None} before_st={b_st} "
+          f"removed_S={bool(rs and rs.get('revoked') is not None)} removed_E={bool(re_ and re_.get('revoked') is not None)} "
+          f"after_d3_delivered={a_dg} after_d3_status={status} after_st_delivered={a_st} "
+          f"after_new_syn_answered={a_syn} st_retransmits={est.retransmits}")
+    print(f"e3_app connections={app.conns}")
+
+    for o in sessions:
+        o.destroy()
+    ctl.close()
+    sctl.close()
+    print("  DONE (measurements recorded; criteria checked in e1-run.sh)")
+    return 0
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -3322,6 +3950,9 @@ if __name__ == "__main__":
     elif mode == "dg1":
         rc = run_dg1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e3":
+        rc = run_e3(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

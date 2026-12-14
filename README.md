@@ -17,7 +17,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 9 %** of the project (effort estimate); criteria register: **18 of 150 (12 %)** |
-| Latest status audit | 2026-12-13 ([register](docs/PROJECT-STATUS.md)) |
+| Latest status audit | 2026-12-14 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
 
@@ -62,7 +62,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0016` F-6 — runtime transit policy over the control channel (`transit.get`, `transit.set` with the state read back in the router thread, `transit` event); stand mode `tr1` ([design](docs/plans/f6-transit-policy.md), [results](docs/plans/f6-results.md));
   - `0017` I2CP fix — a LeaseSet update that comes while the client creates a LeaseSet is queued, not lost; stand mode `lsq1` ([plan](docs/plans/i2cp-ls-update.md));
   - `0018` logger fix — `Log::Stop ()` without a lost wakeup or a racing flush (a router refusing to start sometimes never exited); unit test `test-log-stop` ([plan](docs/plans/log-stop.md)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, F-6 `tr1`, `0017` `lsq1`: 27 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, F-6 `tr1`, `0017` `lsq1`: 28 modes); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -78,7 +78,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 ### Next
 
 1. **F-10 CI run of record** — jobs `build` (`test-embed` in both images), `e1` (27 modes) and `f10` (Android library, reproducible builds) on the commit with patch `0019`; then AC-P1-F10 becomes COMPLETE ([design](docs/plans/f10-embedded-android.md), [criteria](docs/plans/f10-test-matrix.md), [results](docs/plans/f10-results.md)).
-2. **E-3** — Datagram2/3 vs streaming on top of F-9 (the `dg1` probe already builds both formats); it decides ADR-002, which the Phase 1 gate needs.
+2. **E-3** — Datagram2/3 vs streaming: stand mode `e3` implemented, ADR-002 **A (datagram-first) proposed**, CI run of record pending ([design](docs/plans/e3-data-plane.md), [criteria](docs/plans/e3-test-matrix.md), [results](docs/plans/e3-results.md)); ADR-002 is what the Phase 1 gate needs.
 3. E-3…E-10 (Appendix C), F-10, Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
 
