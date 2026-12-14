@@ -989,7 +989,7 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 
 | ID | Question | Pass criterion |
 |---|---|---|
-| E-0 (Phase 0) | MDK engine over an INIM transport stand-in, no Nostr transport crate: 1:1 and group, concurrent commits, crash safety, no relay list, Welcome sizes | Engine pin decided (ADR-001); criteria in `e0-test-matrix.md`; local results 2026-12-14 all rows pass (`e0-results.md`), CI run of record pending |
+| E-0 (Phase 0) | MDK engine over an INIM transport stand-in, no Nostr transport crate: 1:1 and group, concurrent commits, crash safety, no relay list, Welcome sizes | Engine pin decided (ADR-001); criteria in `e0-test-matrix.md`; local results 2026-12-14 all rows pass (`e0-results.md`), CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) done |
 | E-1 | Secret LeaseSet with DH auth between two independent routers works end-to-end; cases: right key, wrong key, no key, key removed with a cached LeaseSet (cache evicted), key removed after an **established two-way session** (session closed), LeaseSet expired (core re-resolves), LeaseSet without client auth (core rejects); key ring filled by a test-only preload file | Authorized connects; unauthorized fails; after key removal no further delivery, also over an established session; no secrets in logs |
 | E-2 | Key ring (F-1) with ≥ 20 remote Destinations on one session | Correct key per peer |
 | E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | [M] A: datagram-first (ADR-002); frame-layer requirements in §7.4 |
