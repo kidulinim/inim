@@ -40,8 +40,10 @@ than 6 571 bytes was handed to the simulated transport.
 | G1 | D03, D04 | `g1_one_to_one` | KP exchange, `create_group`, Welcome as `EVENT`, join, DELIVERED; established only after the join is persisted; 5 messages each way, each once, right author; snapshots equal |
 | G2 | D03, D04 | `g2_group_lifecycle` | 5 nodes: create with 2, invite 2, rename, remove 1, messages from every member at every epoch; the removed member reads nothing of the new epoch; snapshots equal for the remaining members |
 | G3 | D04 | `g3_fragmented_welcome` | a Welcome of ≥ 34 000 B (≥ 99 invitees, only one of them a node) crosses in ≥ 6 fragments with one fragment dropped once; only that fragment is resent; the invitee joins |
+| G4 | D04 | `g4_superseded_invite_and_rejoin` | 5 nodes, partition {alice, carol, erin} \| {bob, dave}: Alice renames and invites Erin, Bob renames three times. Alice is told her rename lost (`Conflict`) and her invite needs fresh material (`ReinviteRequired`); her node fetches a fresh KeyPackage from Erin over `KP_FETCH` and the invite is re-issued (`Reissued`). Erin gets a rejoin offer naming Alice and keeps her copy until she consents; after `confirm_rejoin` all five are on one branch and Erin's next message reaches everyone |
 | P1 | D05 | `p1_two_databases` | INIM and engine databases are SQLCipher files with HKDF keys from the root key; the INIM database has the migration 0002 tables and no MLS or transport-record table; after a clean restart groups, peers, issued KeyPackages, messages and profiles are all there and messaging continues |
 | P2 | D05 | `p2_projection`, `p2_invalidation` | each delivered app payload is one `messages` row (by MLS message id); the engine's durable event outbox is empty after projection (`MessageReceived` and `GroupJoined`); an invalidated payload becomes `invalidated` (the last clause: `p2_invalidation`) |
+| P3 | D05 | `p3_own_message_on_losing_branch` | an own message accepted while the sender's commit is pending (queued, regenerated later) gets the transport id it goes out under; the sender's own row of a message on a branch that loses becomes `invalidated` and the node emits `MessageInvalidated` with that transport id |
 | C1 | D06 | `c1_restart_boundaries` | a node restarts (all handles dropped) at each boundary — after `send` before freezing; after freezing before the first fragment; between fragments; after `ingest` before the `ACK`; after DELIVERED arrived before confirming; after confirming before the owed Welcome; with a reassembly in progress — and afterwards: no message lost or doubled in `messages`, no epoch applied twice, snapshots equal |
 | C2 | D06 (= §15.1 "Engine crash safety") | `c2_sigkill_stress` | a child process runs 3 nodes on encrypted files with a file-backed network: 60 steps of messages (every 5th one of 10–20 KB, so fragmented), a rename every 10 steps, one invite; killed with `SIGKILL` at seeded times 15 times during the workload, then runs to completion. Every logical message exactly once in each receiver's `messages`; none missing; no `GroupUnrecoverable`; snapshots equal; a fresh message from each node arrives |
 | V1 | D07 | `v1_fault_campaign` | 20 seeds × 5 nodes: per-datagram loss 10 %, duplication 10 %, delay 0–2 s (reordering), one partition splitting the nodes 2 / 3 for 30–120 s, then healed; concurrent renames, invites, a removal and messages. After the network settles: snapshots equal for every member; every not-invalidated message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
@@ -80,8 +82,14 @@ Made while implementing, before any CI run; no row was relaxed after a run.
 - **B7, V4** added (2026-12-15, still before any run of record) with the
   group wrap (ADR-021 item 1, results finding 1). V4 is the former
   upstream reproducer: the cases it showed were the binding's.
-- **V1** stays ignored, now as open in INIM (results finding 8), no longer
-  as blocked upstream.
+- **V1** stays ignored, as open in INIM (results finding 9), no longer as
+  blocked upstream. Its check of "not-invalidated" counts a message
+  invalidated at its sender or at any member (the criterion's wording; it
+  counted the sender's row only), and the invitee's epoch is its current
+  copy's install epoch (a rejoin moves it); the criterion is unchanged.
+- **G4, P3** added (2026-12-15, before any run of record) with the node's
+  handling of own work superseded by branch selection (p3-binding §12);
+  migration 0002 gains `messages.wire_id` and `messages.queued_intent`.
 - **X3**: MDK `v0.23.0` has 34 portable scenario vectors, not 37 (the count
   had included other fixture kinds); "the other 36" → "the other".
 - **K3**: the engine refuses to build a KeyPackage whose proof is by

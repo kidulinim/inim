@@ -314,3 +314,98 @@ fn g3_fragmented_welcome() {
     ));
     g0(&net, "g3");
 }
+
+/// G4 (p3-binding §12): an own change that loses to another branch. Alice
+/// (with Carol and Erin) and Bob (with Dave) are cut apart; Alice renames
+/// and invites Erin, Bob renames three times, so Bob's branch wins. Alice is
+/// told her rename lost (`Conflict`) and her invite needs fresh material
+/// (`ReinviteRequired`); her node fetches a fresh KeyPackage from Erin over
+/// `KP_FETCH` and the engine re-issues the invite on Bob's branch. Erin,
+/// whose copy came from the lost invite, gets a rejoin offer and keeps her
+/// copy until she consents; after `confirm_rejoin` all five are on one
+/// branch and a message from Erin reaches everyone.
+#[test]
+fn g4_superseded_invite_and_rejoin() {
+    use inim_node::sim::Partition;
+    let names = ["alice", "bob", "carol", "dave", "erin"];
+    let mut net = SimNet::new(&names, 41).expect("net");
+    let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+    let side: BTreeSet<usize> = ["alice", "carol", "erin"]
+        .iter()
+        .map(|n| net.idx(n))
+        .collect();
+    let now = net.now;
+    net.partitions.push(Partition {
+        from_ms: now,
+        until_ms: now + 180_000,
+        side,
+    });
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let erin = net.npub("erin");
+    net.call("alice", |n, now| n.invite(&group, &[erin], now))
+        .expect("invite");
+    net.run_for(30_000).expect("run");
+    for i in 2..=3 {
+        let name = format!("from bob {i}");
+        net.call("bob", |n, now| n.rename(&group, &name, now))
+            .expect("rename");
+        net.run_for(20_000).expect("run");
+    }
+    assert_eq!(snapshot(&mut net, "erin", &group).group_name, "from alice");
+    net.events("alice");
+    assert!(net.settle(900_000).expect("settle"));
+    let superseded: Vec<(String, String)> = net
+        .events("alice")
+        .into_iter()
+        .filter_map(|e| match e {
+            NodeEvent::ChangeSuperseded { kind, outcome, .. } => Some((kind, outcome)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        superseded.contains(&("GroupProfile".into(), "Conflict".into())),
+        "{superseded:?}"
+    );
+    assert!(
+        superseded.contains(&("Invite".into(), "ReinviteRequired".into())),
+        "{superseded:?}"
+    );
+    assert!(
+        superseded.contains(&("Invite".into(), "Reissued".into())),
+        "{superseded:?}"
+    );
+    // Erin holds an offer, and her copy is untouched until she consents.
+    let offers = net.n("erin").rejoin_offers(&group).expect("offers");
+    assert_eq!(offers.len(), 1, "one rejoin offer");
+    assert_eq!(offers[0].welcomer, Some(net.npub("alice")));
+    assert!(
+        net.events("erin")
+            .iter()
+            .any(|e| matches!(e, NodeEvent::RejoinOffered { .. }))
+    );
+    assert_eq!(snapshot(&mut net, "erin", &group).group_name, "from alice");
+    let welcome = offers[0].welcome_id.clone();
+    net.call("erin", |n, now| n.confirm_rejoin(&group, &welcome, now))
+        .expect("confirm");
+    assert!(net.settle(600_000).expect("settle"));
+    let epoch = assert_snapshots_equal(&mut net, &names, &group);
+    assert_eq!(snapshot(&mut net, "erin", &group).group_name, "from bob 3");
+    say_now(&mut net, "erin", &group, "erin is back");
+    assert!(net.settle(600_000).expect("settle"));
+    for n in ["alice", "bob", "carol", "dave"] {
+        assert!(
+            texts(&mut net, n, &group)
+                .iter()
+                .any(|(_, t)| t == "erin is back"),
+            "{n} got Erin's message"
+        );
+    }
+    report(&format!(
+        "G4 superseded own changes {superseded:?}; Erin's rejoin offer from Alice kept her copy until consent; after it all five on \"from bob 3\" (epoch {epoch}) and Erin's message reached everyone"
+    ));
+    g0(&net, "g4");
+}

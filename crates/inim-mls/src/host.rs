@@ -105,6 +105,10 @@ pub enum Received {
     Joined(GroupId),
     /// A Welcome for a group this device already joined from it.
     DuplicateWelcome,
+    /// A replacement Welcome for a group this device holds a copy of: the
+    /// engine stored it as a rejoin offer, which replaces the copy only on
+    /// the recipient's explicit consent ([`Host::confirm_rejoin`]).
+    RejoinOffered(GroupId),
     /// A group message, with the engine's outcome.
     Ingested(IngestOutcome),
 }
@@ -119,7 +123,7 @@ impl Received {
     /// at a retention cap; redelivery is the recovery path).
     pub fn ackable(&self) -> bool {
         match self {
-            Received::Joined(_) | Received::DuplicateWelcome => true,
+            Received::Joined(_) | Received::DuplicateWelcome | Received::RejoinOffered(_) => true,
             Received::Ingested(o) => !matches!(o, IngestOutcome::ResourceRefused { .. }),
         }
     }
@@ -130,6 +134,17 @@ pub struct Host {
     pub storage: SqliteAccountStorage,
     pub id: MemberId,
     pending_groups: Vec<GroupId>,
+    regenerated: Vec<Regenerated>,
+}
+
+/// An own application message the engine regenerated from a queued intent
+/// (it was accepted while the group was not ready) and the host froze.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Regenerated {
+    pub intent_id: MessageId,
+    /// Transport id of the message as sent.
+    pub wire_id: MessageId,
+    pub source_epoch: u64,
 }
 
 /// What an ACK did ([`Host::ack_target`]).
@@ -186,6 +201,7 @@ impl Host {
             storage,
             id,
             pending_groups: Vec::new(),
+            regenerated: Vec::new(),
         })
     }
 
@@ -415,9 +431,22 @@ impl Host {
         Ok(owed.len())
     }
 
-    pub fn on_welcome_ack(&mut self, id: &MessageId) -> Result<()> {
-        self.engine.mark_sent_welcome_delivered(id)?;
-        Ok(())
+    /// The invitee persisted the Welcome `id`. `false` when the engine owes
+    /// it no longer: its invite commit lost to another branch (the engine
+    /// holds the Welcome and owes it again if that branch is selected
+    /// again), or it was withdrawn or already marked.
+    pub fn on_welcome_ack(&mut self, id: &MessageId) -> Result<bool> {
+        match self.engine.mark_sent_welcome_delivered(id) {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                let owed = self
+                    .engine
+                    .outstanding_sent_welcomes()?
+                    .iter()
+                    .any(|(_, m)| &m.id == id);
+                if owed { Err(e.into()) } else { Ok(false) }
+            }
+        }
     }
 
     /// H3: hand one received frame to the engine.
@@ -434,9 +463,18 @@ impl Host {
                 match self.engine.join_welcome(msg, peeled) {
                     Ok(gid) => Ok(Received::Joined(gid)),
                     Err(e) => {
-                        // A repeat of a Welcome this device already joined
+                        // A replacement Welcome for a held copy is kept as
+                        // a rejoin offer (and refused to the caller); a
+                        // repeat of a Welcome this device already joined
                         // from is a duplicate; anything else is an error.
-                        if self.storage.get_message(&id).is_ok() {
+                        if let Some(offer) = self
+                            .engine
+                            .stored_rejoin_welcomes()?
+                            .into_iter()
+                            .find(|w| w.message_id == id)
+                        {
+                            Ok(Received::RejoinOffered(offer.group_id))
+                        } else if self.storage.get_message(&id).is_ok() {
                             Ok(Received::DuplicateWelcome)
                         } else {
                             Err(e.into())
@@ -607,6 +645,13 @@ impl Host {
                     .engine
                     .regenerated_queued_intent_for_message(&msg.id)
                     .map(|(_, intent)| intent);
+                if let Some(intent) = &intent {
+                    self.regenerated.push(Regenerated {
+                        intent_id: intent.clone(),
+                        wire_id: msg.id.clone(),
+                        source_epoch: source_epoch.0,
+                    });
+                }
                 let request = self.group_request(gid, msg)?;
                 let mut fanout = OutboundFanout::stage(request, None, Some(gid.clone()), now_ms)?;
                 fanout.set_application_message(app)?;
@@ -713,6 +758,43 @@ impl Host {
             arm(0);
         }
         Ok(wake)
+    }
+
+    /// Own application messages regenerated from queued intents since the
+    /// last call.
+    pub fn take_regenerated(&mut self) -> Vec<Regenerated> {
+        std::mem::take(&mut self.regenerated)
+    }
+
+    /// The rejoin offers stored for `gid` (each with the token naming the
+    /// local copy it would replace).
+    pub fn rejoin_offers(
+        &self,
+        gid: &GroupId,
+    ) -> Result<Vec<cgka_traits::welcome::PendingWelcome>> {
+        Ok(self.engine.pending_group_rejoins_for(Some(gid))?)
+    }
+
+    /// The recipient's explicit consent to the rejoin offer `welcome_id`:
+    /// the engine replaces the group's local copy with the one the offer's
+    /// Welcome installs (history stays). Returns the Welcome bytes (for the
+    /// caller's KeyPackage bookkeeping).
+    pub fn confirm_rejoin(&mut self, gid: &GroupId, welcome_id: &MessageId) -> Result<Vec<u8>> {
+        let offer = self
+            .rejoin_offers(gid)?
+            .into_iter()
+            .find(|o| &o.message_id == welcome_id)
+            .ok_or_else(|| HostError::Contract("no such rejoin offer".into()))?;
+        let token = offer
+            .rejoin
+            .as_ref()
+            .map(|r| r.local_state_token.clone())
+            .ok_or_else(|| HostError::Contract("not a rejoin offer".into()))?;
+        let stored = self.engine.stored_welcome(welcome_id, &token)?;
+        let peeled = crate::unseal_welcome(&stored);
+        self.engine
+            .confirm_group_rejoin(welcome_id, &token, peeled)?;
+        Ok(stored.payload)
     }
 
     /// Groups the engine asked to be scheduled (besides the one advanced).

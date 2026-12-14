@@ -249,12 +249,138 @@ impl Db {
         Ok(n == 1)
     }
 
+    /// Marks the row the engine names `invalidated`: a received row by its
+    /// MLS message id, an own row by the transport id it went out under.
     pub fn mark_invalidated(&self, message_id: &[u8]) -> Result<bool> {
         let n = self.c().execute(
-            "UPDATE messages SET state = 'invalidated' WHERE message_id = ?1 AND state = 'delivered'",
+            "UPDATE messages SET state = 'invalidated'
+             WHERE (message_id = ?1 OR wire_id = ?1) AND state IN ('delivered', 'sent')",
             params![message_id],
         )?;
         Ok(n == 1)
+    }
+
+    /// An own row went out: its transport id and source epoch.
+    pub fn set_own_wire(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        wire_id: &[u8],
+        epoch: u64,
+    ) -> Result<()> {
+        self.c().execute(
+            "UPDATE messages SET wire_id = ?3, epoch = ?4, queued_intent = NULL
+             WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+            params![group, app_event_id, wire_id, epoch as i64],
+        )?;
+        Ok(())
+    }
+
+    /// An own row the engine queued (sent later, regenerated).
+    pub fn set_own_queued(&self, group: &[u8], app_event_id: &str, intent: &[u8]) -> Result<()> {
+        self.c().execute(
+            "UPDATE messages SET queued_intent = ?3
+             WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out' AND wire_id IS NULL",
+            params![group, app_event_id, intent],
+        )?;
+        Ok(())
+    }
+
+    /// The engine regenerated the queued intent `intent` and it went out.
+    pub fn set_own_wire_by_intent(&self, intent: &[u8], wire_id: &[u8], epoch: u64) -> Result<()> {
+        self.c().execute(
+            "UPDATE messages SET wire_id = ?2, epoch = ?3, queued_intent = NULL
+             WHERE queued_intent = ?1",
+            params![intent, wire_id, epoch as i64],
+        )?;
+        Ok(())
+    }
+
+    /// The transport id an own row went out under, if it did.
+    pub fn own_wire_id(&self, group: &[u8], app_event_id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT wire_id FROM messages
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+                params![group, app_event_id],
+                |r| r.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Own rows of `group` sent at `min_epoch` or later that went out:
+    /// (transport id, invalidated?).
+    pub fn own_rows_since(&self, group: &[u8], min_epoch: u64) -> Result<Vec<(Vec<u8>, bool)>> {
+        let mut st = self.c().prepare(
+            "SELECT wire_id, state = 'invalidated' FROM messages
+             WHERE group_id = ?1 AND direction = 'out' AND wire_id IS NOT NULL
+               AND epoch >= ?2",
+        )?;
+        let rows = st.query_map(params![group, min_epoch as i64], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, bool>(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The last row stored so far.
+    pub fn last_seq(&self) -> Result<i64> {
+        Ok(self
+            .c()
+            .query_row("SELECT coalesce(max(seq), 0) FROM messages", [], |r| {
+                r.get(0)
+            })?)
+    }
+
+    /// Rows of `group` stored up to `max_seq` at `min_epoch` or later on a
+    /// group copy the user replaced: marked invalidated; returns the ids the
+    /// engine knows them by (MLS id received, transport id own).
+    pub fn invalidate_copy(
+        &self,
+        group: &[u8],
+        min_epoch: u64,
+        max_seq: i64,
+    ) -> Result<Vec<Vec<u8>>> {
+        let ids: Vec<Vec<u8>> = {
+            let mut st = self.c().prepare(
+                "SELECT coalesce(message_id, wire_id) FROM messages
+                 WHERE group_id = ?1 AND seq <= ?2 AND epoch >= ?3
+                   AND state IN ('delivered', 'sent')
+                   AND coalesce(message_id, wire_id) IS NOT NULL",
+            )?;
+            let rows = st.query_map(params![group, max_seq, min_epoch as i64], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        self.c().execute(
+            "UPDATE messages SET state = 'invalidated'
+             WHERE group_id = ?1 AND seq <= ?2 AND epoch >= ?3
+               AND state IN ('delivered', 'sent')
+               AND coalesce(message_id, wire_id) IS NOT NULL",
+            params![group, max_seq, min_epoch as i64],
+        )?;
+        Ok(ids)
+    }
+
+    /// An own row whose branch was selected again: back to `sent`.
+    pub fn restore_own(&self, wire_id: &[u8]) -> Result<bool> {
+        let n = self.c().execute(
+            "UPDATE messages SET state = 'sent'
+             WHERE wire_id = ?1 AND direction = 'out' AND state = 'invalidated'",
+            params![wire_id],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Transport ids of own rows not marked invalidated (restart check
+    /// against the engine).
+    pub fn own_sent_wire_ids(&self) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.c().prepare(
+            "SELECT wire_id FROM messages
+             WHERE direction = 'out' AND state = 'sent' AND wire_id IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Message ids of delivered rows (restart check against the engine).

@@ -53,6 +53,11 @@ CREATE TABLE messages (
     epoch         INTEGER,
     payload       BLOB    NOT NULL,
     state         TEXT    NOT NULL CHECK (state IN ('delivered', 'sent', 'invalidated')),
+    -- Own rows: the transport id the message went out under (the engine
+    -- names an own message by it, e.g. in AppMessageInvalidated), or, while
+    -- the engine holds the send queued, the queued intent's id.
+    wire_id       BLOB    UNIQUE CHECK (wire_id IS NULL OR length(wire_id) = 32),
+    queued_intent BLOB,
     stored_at     INTEGER NOT NULL,
     UNIQUE (group_id, app_event_id)
 ) STRICT;

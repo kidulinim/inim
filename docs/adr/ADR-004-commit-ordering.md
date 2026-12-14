@@ -57,6 +57,11 @@ of Marmot v2, and INIM uses it as it is:
   them. Group messages are now wrapped under their epoch's key (ADR-021
   item 1); matrix row V4 (`crates/inim-mls/tests/partition_fork.rs`, 13
   scenarios) and V1 cover it (p3-results.md, finding 1).
+- **Own work on the losing branch (Phase 3, 2026-12-15)**: the engine
+  decides, the node acts (ADR-021 item 7, p3-binding §12): own messages
+  marked, own changes re-issued or reported, a lost invite re-issued with
+  fresh KeyPackages, the invitee rejoins on consent (rows G4, P3). Open: a
+  rejoined copy can be stranded when selection turns again (finding 9).
 
 ## Group status shown to the user (Phase 3)
 Engine lifecycle `Unrecoverable` → **`FORKED`** (sending halts); `Recovering`

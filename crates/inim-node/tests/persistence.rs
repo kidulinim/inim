@@ -524,3 +524,76 @@ fn c1_restart_boundaries() {
     ));
     g0(&net, "c1");
 }
+
+/// P3 (p3-binding §12): the sender's own row of a message on a branch that
+/// loses becomes `invalidated` (the engine names an own message by its
+/// transport id, which the row keeps), and an own message the engine
+/// queued and regenerated later gets its transport id when it goes out.
+#[test]
+fn p3_own_message_on_losing_branch() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let mut net = SimNet::new(&names, 57).expect("net");
+    let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+    // Queued, then regenerated: Alice sends while her rename is pending.
+    net.call("alice", |n, now| n.rename(&group, "pending", now))
+        .expect("rename");
+    let queued = say_now(&mut net, "alice", &group, "sent while pending");
+    assert!(net.settle(600_000).expect("settle"));
+    let wire = net
+        .n("alice")
+        .db()
+        .own_wire_id(&group, &queued)
+        .expect("db")
+        .expect("regenerated message has its transport id");
+    assert!(
+        texts(&mut net, "bob", &group)
+            .iter()
+            .any(|(_, t)| t == "sent while pending")
+    );
+    // A losing branch: Bob's side renames once and Dave posts on it; Alice's
+    // side renames twice, so Alice's branch is deeper and wins.
+    let side: BTreeSet<usize> = [net.idx("alice"), net.idx("carol")].into_iter().collect();
+    let now = net.now;
+    net.partitions.push(Partition {
+        from_ms: now,
+        until_ms: now + 120_000,
+        side,
+    });
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    net.call("alice", |n, now| n.rename(&group, "from alice 2", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let lost = say_now(&mut net, "dave", &group, "dave on the losing branch");
+    net.run_for(20_000).expect("run");
+    let lost_wire = net
+        .n("dave")
+        .db()
+        .own_wire_id(&group, &lost)
+        .expect("db")
+        .expect("own row keeps its transport id");
+    assert!(net.settle(900_000).expect("settle"));
+    let epoch = assert_snapshots_equal(&mut net, &names, &group);
+    assert_eq!(
+        snapshot(&mut net, "dave", &group).group_name,
+        "from alice 2"
+    );
+    let dave = net.npub("dave");
+    let row = rows(&mut net, "dave", &group)
+        .into_iter()
+        .find(|r| r.author == dave && r.app_event_id == lost)
+        .expect("Dave's own row");
+    assert_eq!(row.state, MessageState::Invalidated);
+    assert!(net.events("dave").iter().any(|e| matches!(
+        e,
+        NodeEvent::MessageInvalidated { message_id } if *message_id == lost_wire
+    )));
+    report(&format!(
+        "P3 own message: queued while a rename was pending, regenerated with transport id {}…; Dave's own row of his message on the losing branch invalidated (by transport id), all on \"from alice 2\" (epoch {epoch})",
+        hex::encode(&wire[..4])
+    ));
+    g0(&net, "p3");
+}

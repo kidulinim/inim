@@ -129,6 +129,8 @@ pub struct Net {
     pub log: Vec<Frame>,
     /// Cutoff delays the engines asked for.
     pub delays: Vec<u64>,
+    /// Welcomes the receiver refused (with the error).
+    pub refused_welcomes: Vec<String>,
 }
 
 impl Net {
@@ -142,6 +144,7 @@ impl Net {
             queue: VecDeque::new(),
             log: Vec::new(),
             delays: Vec::new(),
+            refused_welcomes: Vec::new(),
         };
         for name in names {
             let db = net.dir.path().join(format!("{name}.engine.db"));
@@ -245,10 +248,17 @@ impl Net {
             self.queue.push_back(frame);
             return None;
         }
-        let received = self.parties[r]
-            .h()
-            .receive(frame.msg.clone())
-            .expect("receive");
+        let received = match self.parties[r].h().receive(frame.msg.clone()) {
+            Ok(received) => received,
+            // A replacement Welcome for a group this member already holds
+            // waits for the recipient's consent (a rejoin offer): kept by
+            // the engine, refused to the caller.
+            Err(e) if matches!(frame.msg.envelope, TransportEnvelope::Welcome { .. }) => {
+                self.refused_welcomes.push(format!("{e}"));
+                return None;
+            }
+            Err(e) => panic!("receive: {e:?}"),
+        };
         self.parties[r].drain();
         self.parties[r].project();
         if received.ackable() {
@@ -257,10 +267,12 @@ impl Net {
                 let mut out = Outbox::default();
                 let to = frame.to.clone();
                 match frame.msg.envelope {
-                    TransportEnvelope::Welcome { .. } => self.parties[s]
-                        .h()
-                        .on_welcome_ack(&frame.msg.id)
-                        .expect("welcome ack"),
+                    TransportEnvelope::Welcome { .. } => {
+                        self.parties[s]
+                            .h()
+                            .on_welcome_ack(&frame.msg.id)
+                            .expect("welcome ack");
+                    }
                     TransportEnvelope::GroupMessage { .. } => self.parties[s]
                         .h()
                         .on_ack(&frame.msg.id, &to, &mut out)

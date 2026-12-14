@@ -5,15 +5,16 @@ criteria [p3-test-matrix.md](p3-test-matrix.md) (fixed before the first run;
 the changes made before the first run are listed there). Register
 AC-P3-D01…D09.
 
-**Status: local run PASS for every row except V1 (open in INIM, finding
-8); CI run of record pending.** Local full run 2026-12-14: Rust 1.97.1, 2
+**Status: PASSED.** CI run of record 49467038526 (commit `daf2fa2`): every
+row except V1 (open in INIM, finding 9) verified; `build-core` C1-C8 ok,
+130 passed, 0 failed, 3 ignored (V1 stays ignored with its reason, finding 9). Local full run 2026-12-14: Rust 1.97.1, 2
 cores, `cargo test --workspace --locked --no-fail-fast` — 109 passed, 0
 failed, 5 ignored, ≈ 45 min; the `build-core` validator reported `C1-C8
 ok`. Since then (no run of record yet): `p2_invalidation` rewritten and
 run; B6 and V3 (2026-12-15); the group wrap with B7 and V4 (2026-12-15,
-finding 1). Full local run 2026-12-15 with all of it: `cargo test
---workspace --all-features --locked --no-fail-fast` — **127 passed, 0
-failed, 3 ignored** (two child processes, V1), ≈ 70 min; C1 (every
+finding 1); G4 and P3 (2026-12-15, finding 8). Full local run 2026-12-15 with all of it: `cargo test
+--workspace --all-features --locked --no-fail-fast` — **129 passed, 0
+failed, 3 ignored** (two child processes, V1), ≈ 40 min; C1 (every
 criterion test named) and C8 (report lines) checked on its logs. Measurements in `p3-report.txt` (CI) / printed with
 `--nocapture`.
 
@@ -39,12 +40,14 @@ criterion test named) and C8 (report lines) checked on its logs. Measurements in
 | G1 | `g1_one_to_one` | PASS | KP exchange, create, Welcome, join, DELIVERED; 5 + 5 messages each once, right author; snapshots equal |
 | G2 | `g2_group_lifecycle` | PASS | 5 nodes, epochs 1→4 (invite 2, rename, remove 1); 17 messages, each once to every member of its epoch; the removed member holds nothing of epoch ≥ 4 |
 | G3 | `g3_fragmented_welcome` | PASS | Welcome 34 528 B for 99 invitees in 6 fragments; fragment 2 dropped once and resent alone |
+| G4 | `g4_superseded_invite_and_rejoin` | PASS | Alice: `GroupProfile` → `Conflict`, `Invite` → `ReinviteRequired` → (fresh KeyPackage from Erin over `KP_FETCH`) `Reissued`; Erin: one rejoin offer from Alice, her copy unchanged until consent; after `confirm_rejoin` all five on "from bob 3" (epoch 5), Erin's message reached all; 5 of 5 runs |
 | P1 | `p1_two_databases` | PASS | both databases SQLCipher with HKDF keys; INIM tables share nothing with the engine's 221; clean restart keeps groups, peers, issued KeyPackages, messages, profiles; messaging continues |
 | P2 | `p2_projection` | PASS | 9 payloads to 3 members: one row per MLS message id and per app event id (3 re-sent logical messages stored once); engine outbox empty (`MessageReceived` and `GroupJoined`) |
 | P2 (invalidation) | `p2_invalidation` | PASS | Alice cut off from Bob and Dave, Carol reaches everyone: Carol delivers Dave's message on Bob's branch, Alice's branch becomes one commit deeper, Carol moves to it (epoch 3) and her row of Dave's message becomes `invalidated` (`MessageInvalidated` emitted); every commit reaches Carol after its parent (finding 1, case B) |
+| P3 | `p3_own_message_on_losing_branch` | PASS | a message sent while the rename was pending was queued, regenerated and given its transport id; Dave's own row of his message on Bob's branch (Alice's deeper branch won) `invalidated`, `MessageInvalidated` with the transport id; the engine held the message `ConvergenceDeferred` and sent no event, so the node reads the record after the branch change; 5 of 5 runs |
 | C1 | `c1_restart_boundaries` | PASS | 7 boundaries; 5 messages each once; snapshots equal; fresh messages from all three once |
 | C2 | `c2_sigkill_stress` | PASS | 15 SIGKILLs during the workload (steps 5…48; 4 while opening, 11 in the workload), file-backed network; 79 deliveries each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6 569 B |
-| V1 | `v1_fault_campaign` | **open** | with the group wrap the forks merge; open in INIM: a member invited on the losing branch stays there, and own messages on it are not marked at the sender (finding 8) |
+| V1 | `v1_fault_campaign` | **open** | with the group wrap and G4/P3: 6 full runs of 20 seeds — 3 passed every seed, 3 had 1–2 seeds where a rejoined invitee is stranded (finding 9); one earlier run lost one message of a member removed right after (seed 1007, not reproduced in the 6 runs) |
 | V1b | `v1b_fault_campaign_one_side` | PASS | 20 seeds × 5 nodes, loss 10 %, dup 10 %, delay 0–2 s, 2\|3 partition 30–120 s, renames by one admin, invite, removal, messages: snapshots equal every time; 712 messages, 1 861 deliveries each exactly once; 8 311 datagrams, 2 211 lost, 1 855 retries (with B6 and the group wrap; with B6 alone: 708, 1 852, 8 296, 2 164, 1 825; before B6: 706, 1 829, 8 860, 2 840, 2 317); no `FORKED` |
 | V2 | `v2_concurrent_commits` | PASS | 5 seeds: all members on one branch (the lower committer's, as convergence.md orders); no committer applied its commit before its first DELIVERED |
 | V3 | `v3_partition_fork_deeper_branch_merges` | PASS | 5 of 5 runs (20 of 20 with `INIM_P3_V3_RUNS=20`): every member on Bob's deeper branch, Carol's row of Alice's message `invalidated`; before the group wrap it needed the retry order (B6): 1 of 10 without it |
@@ -114,17 +117,25 @@ criterion test named) and C8 (report lines) checked on its logs. Measurements in
    `epoch_mismatch` for the other side's DELIVERED — the divergence is
    visible at once (finding 1).
 
-8. **V1 is open in INIM (2026-12-15).** With the wrap, V1's forks merge,
-   and what remains is ours: (a) a member invited by a commit on the
-   branch that loses is left on that branch (the engine withdraws the
-   commit with `CommitRolledBack` / `GroupStateInvalidated`; re-issuing the
-   user's invite on the winning branch is the application's job, and the
-   node does not do it yet); (b) the engine reports a losing branch's app
-   messages as `AppMessageInvalidated` to their receivers, not to their
-   sender, so the sender's own row stays `sent` (the node should mark its
-   own rows of the superseded epochs). V1's check also counted only the
-   sender's row; the criterion ("every not-invalidated message") needs the
-   receivers' too. Next patch.
+8. **Own work superseded by branch selection — done in INIM
+   (2026-12-15).** The engine decides and reports, the node acts, as MDK's
+   own runtime does (p3-binding §12): own messages off the selected branch
+   are marked from the engine's record (by the transport id each own row
+   now keeps; the engine sends no event until the loss is terminal);
+   superseded own changes go through `reissue_superseded_own_commit`, a lost
+   invite is re-issued with fresh KeyPackages over `KP_FETCH`; the invitee
+   whose copy came from the lost invite gets a rejoin offer and keeps its
+   copy until the user consents (`confirm_rejoin`); a Welcome ACK after its
+   invite lost changes nothing (it crashed the node before). Rows G4, P3.
+9. **A rejoined copy can be stranded (open).** When branch selection turns
+   again after an invitee accepted a rejoin offer (later witnesses can
+   change it inside the rewind horizon), the rejoined copy, installed above
+   the fork, cannot follow, and the Welcome of the re-selected branch is
+   refused as already used. MDK's answer for a stranded copy is its member
+   recovery (the copy reads `Unrecoverable`, asks an admin, gets a fresh
+   remove-and-add); INIM does not implement it yet. V1 hits it in about 4 %
+   of seeds. Next: member recovery over the binding, or holding a rejoin
+   offer until the offer's branch is past the rewind horizon.
 
 ## Not done in Phase 3 (by design)
 Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8); a
