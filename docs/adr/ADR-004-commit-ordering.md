@@ -1,8 +1,8 @@
 # ADR-004: Commit ordering and fork recovery
 
 Status: **accepted** (2026-12-14) — the engine's convergence, unmodified;
-INIM's CR-1…CR-4 withdrawn (spec v0.12 §6.7). Verified by E-0 (local; CI run
-of record pending); Phase 3 repeats it over real frames.
+INIM's CR-1…CR-4 withdrawn (spec v0.12 §6.7). Verified by E-0 locally and by the CI run of record [49204527254](
+https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 repeats it over real frames.
 
 ## Context
 MLS needs one agreed commit order per epoch. INIM has no delivery service

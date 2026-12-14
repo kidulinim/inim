@@ -1,8 +1,8 @@
 # E-0 results — MDK engine over an INIM transport stand-in
 
-**Verdict: all 13 rows pass locally (2026-12-14); the CI run of record is
-pending** (workflow `build-core`, job `core`; validator C1–C7 with the
-measurements in `e0-report.txt`). Decision rule met → ADR-001 accepted on MDK
+**Verdict: PASSED.** All 13 rows pass locally and in the CI run of record
+[49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (workflow `build-core`, jobs `msrv` + `core` on 2026-12-14,
+79 tests, validator C1–C7 ok, measurements in `e0-report.txt`). Decision rule met → ADR-001 accepted on MDK
 `v0.23.0` (`64d29df9`); the host contract H1–H5 goes into ADR-007 (option D)
 and ADR-021.
 
@@ -14,8 +14,25 @@ and ADR-021.
 - **Machine:** Ubuntu 24.04, 2 cores, Rust 1.97.1, dependencies optimized in
   the dev profile (`crates/Cargo.toml`), workspace crates unoptimized.
 
-## Rows
+## Evidence of record
+CI run of record: [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) on commit `c03f2f87c7e3183b71e6f7c750973602f57e50a9` (workflow `build-core`,
+jobs `msrv` (4 min) and `core` (15 min), total 20 min). `result.txt`: overall
+success; steps msrv=success fmt=success clippy=success tests=success
+release=success; **tests_passed: 79**; validation C1–C7 ok. Evidence:
+`runs/c03f2f87c7e3183b71e6f7c750973602f57e50a9/core/49204527254-1/` (`result.txt`, `test.log`, `e0-report.txt`,
+`clippy.log`, `fmt.log`, `release.log`, `toolchain.txt`). Toolchain rustc
+1.97.1 (8bab26f4f), cargo 1.97.1, clippy 0.1.97, cc 13.3.0 — the pinned MDK
+toolchain. `e0-report.txt` records every measurement: E0-1a pins (MDK
+`cgka-engine`/`cgka-traits`/`storage-sqlite`/`marmot-forensics`/`media-store`/
+`fs-private`, openmls 0.10.0-rc.1, sqlcipher-src 4.20.0, nostr 0.45.7), E0-1b
+closure (200 crates, no tokio), E0-2a/2b/2c, E0-3 (epoch cutoff 1000 ms),
+E0-4a–4d, E0-4e (15 kills in the recorded run; PASS epoch=7,
+30 + 24 messages exactly once), E0-5 (10 blobs scanned), E0-6 (n=2/32/100:
+KeyPackage 448 B, Welcome 1185/11537/34529 B, all fit the 62 686 B I2CP
+payload).
 
+
+## Rows
 | Row | Result | Measured / observed |
 |---|---|---|
 | E0-1a pins | PASS | MDK packages `cgka-engine`, `cgka-traits`, `storage-sqlite`, `marmot-forensics`, `media-store`, `fs-private`, all `tag=v0.23.0#64d29df9…`; `openmls` 0.10.0-rc.1 at `d8f4c85c`; one `libsqlite3-sys` (rusqlite `0f1ab739`), `sqlcipher-src` 4.20.0 (SQLite 3.54.1); one `nostr` (0.45.7 at `4904ffb8`, the MDK revision — the core moved to it from 0.44 crates.io) |

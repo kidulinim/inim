@@ -1,6 +1,6 @@
 # ADR-007: Storage provider and key management
 
-Status: **accepted** — option D (owner, 2026-12-13); host contract H1–H5 verified by E-0 (2026-12-14, local; CI run of record pending). Phase 2 key management implemented 2026-12-13.
+Status: **accepted** — option D (owner, 2026-12-13); host contract H1–H5 verified by E-0 (2026-12-14, locally and by the CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254)). Phase 2 key management implemented 2026-12-13.
 
 ## Context
 OpenMLS/MDK storage is synchronous; atomic MLS+message transactions are required (spec 4, 9).
