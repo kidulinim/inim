@@ -17,6 +17,8 @@ name: build-core
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
   workflow_dispatch:
+  push:
+    branches: ['l3/**']
 
 permissions:
   contents: read
