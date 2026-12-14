@@ -94,7 +94,7 @@ the build stays in the archive (`f7-build-check.sh` N1 would show it).
 
 Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
-builds the test-hook image and runs the stand suite (28 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6, 1 F-9, 1 E-3, 1 F-6, 1 `lsq1`); job `f10`
+builds the test-hook image and runs the stand suite (29 modes: 10 E-1, 3 F-4, 4 ADR-018, 2 F-8, 2 F-5, 1 E-2, 1 E-4, 1 E-6, 1 F-9, 1 E-3, 1 E-10, 1 F-6, 1 `lsq1`); job `f10`
 builds the Android library and checks reproducible builds. Each run is
 recorded in the `ci-evidence` branch under `runs/<commit>/` with a `STATUS.md`
 index. A run counts only if the validators pass:

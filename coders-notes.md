@@ -68,6 +68,11 @@ record.
   met → ADR-002 A (datagram-first); run of record 49144302859, 28/28 modes,
   decision A (datagram-first) ([results](docs/plans/e3-results.md)). `e3` keeps srv's server tunnel
   (port 20191, the probe's TCP application) together with srv's I2CP.
+- E-10 (stand mode `e10`, 29th mode; no router change; in the Phase 1 gate by
+  owner decision 2026-12-14): datagram size; the frame size comes from
+  `e10-decision.py` on the CI run of record ([results](docs/plans/e10-results.md)).
+  Never run two stand modes at once on one machine: they share ports and
+  `E1MAT` (a second `e1-run.sh` wipes the first one's materials).
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot

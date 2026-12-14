@@ -3917,6 +3917,311 @@ def run_e3(host, port, b33name, helper, keysfile, srvkeys, params_path):
     print("  DONE (measurements recorded; criteria checked in e1-run.sh)")
     return 0
 
+# ---- E-10 stand mode e10 (docs/plans/e10-test-matrix.md) ----
+#
+# Datagram size: how large a Datagram2/3 the path carries, how the size maps
+# to 1 KB tunnel messages, the ceiling with and without a bundled LeaseSet,
+# and throughput by size. S (e10-s.keys) is an I2CP owner session on srv with
+# the F-9 check on and answers every datagram with a small Datagram3; C
+# (cli.keys) sends. The garlic message length of every datagram is read from
+# srv's log at S's inbound tunnel endpoint (test-hook build, debug:
+# "TunnelMessage: Handle fragment of <L> bytes, msg type 11").
+
+E10_SWEEP_D3 = [256, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768, 49152, 61440]
+E10_SWEEP_D2 = [1024, 4096, 8192, 16384, 32768, 61000]
+E10_REPEAT = 10
+E10_TUNNEL_FIRST, E10_TUNNEL_NEXT = 956, 996   # I2NP specification: initial / follow-on fragment
+E10_MARGIN = 16    # ECIES padding block: 4-19 bytes, chosen at random per message
+E10_HANDLE = re.compile(r"TunnelMessage: Handle fragment of ([0-9]+) bytes, msg type 11\b")
+
+
+def e10_tunnel_msgs(length):
+    """tunnel messages for an I2NP message of `length` bytes (I2NP overview:
+    956 bytes in the first fragment, 996 in every follow-on)"""
+    if length <= E10_TUNNEL_FIRST:
+        return 1
+    return 1 + -(-(length - E10_TUNNEL_FIRST) // E10_TUNNEL_NEXT)
+
+
+def run_e10(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    privs = [x for x in os.environ.get("E1_E10_LS_PRIVS", "").split(",") if x]
+    s_cred = os.environ.get("E1_E10_CRED", "")
+    if len(privs) != 2 or any(len(h) != 64 for h in privs) or not s_cred:
+        print("  FAIL: E1_E10_LS_PRIVS / E1_E10_CRED not set")
+        return 1
+    sp, cp = p["s"], p["c"]
+    qs = {"S": sp, "C": cp}
+    for q in qs.values():
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+        q["ident_full"] = i2p_b64_decode(q["pub_b64"])
+        q["hash"] = b32_to_bytes(q["ident_b32"])
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    print(f"E-10 e10: S={sp['ident_b32']} (receiver, check on) C={cp['ident_b32']} (sender)")
+    print(f"srv_store_hash={sp['store_hash']}")
+    tails = {"srv": E2LogTail(srv_log, 0), "cli": E2LogTail(cli_log, 0)}
+
+    def accepted(where, q):
+        tails[where].poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {q['store_hash']}," in tails[where].text
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    sessions, owners = [], {}
+    for i, tag in enumerate(["S", "C"]):
+        q, where = qs[tag], ("srv" if tag == "S" else "cli")
+        o = E3Owner("unix:" + p[where + "_i2cp"], 0, helper, q["keys"], privs[i], [p["s_auth_pub_b64"]],
+                    p["owner_opts"] + ";inim.requireDatagramSender=true", tag=tag)
+        sessions.append(o)
+        owners[tag] = o
+        e2_pump(sessions, 120, lambda: settled(o))
+        e2_pump(sessions, 20, lambda: accepted(where, q))
+    s, c = owners["S"], owners["C"]
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+
+    def on_all_ff():
+        n = 0
+        for tl in ff_tails:
+            tl.poll()
+            n += f"Store request: LeaseSet2 of type 5 for {sp['store_hash']}" in tl.text
+        return n == len(ff_tails)
+    e2_pump(sessions, 120, on_all_ff)
+    acc = {t: accepted("srv" if t == "S" else "cli", qs[t]) for t in qs}
+    ff_ok = on_all_ff()
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+    kr = bool(ctl_call(ctl, "keyring_set_C_S", "keyring.set", dest=cp["hash"],
+                       blinded=i2p_b64_decode(sp["blinded_b64"]), key=i2p_b64_decode(s_cred),
+                       static=[i2p_b64_decode(sp["ls_pub_b64"])]))
+    e2_pump(sessions, 0.2)
+    rc, s_ident = e2_resolve(c, sessions, sp["b33"] + ".b32.i2p")
+    res_ok = rc == HOST_REPLY_OK and bool(s_ident) and e2_sha_b32(s_ident) == sp["ident_b32"]
+    print(f"e10_c0 accepted={sum(acc.values())}/2 S_on_all_floodfills={ff_ok} keyring_ok={kr} resolved_ok={res_ok}")
+    if not all(acc.values()) or not ff_ok or not kr or not res_ok:
+        for o in sessions:
+            o.destroy()
+        ctl.close()
+        print("  FAIL: C0 gate")
+        return 1
+
+    s_rx, acks = {}, {}
+    nonce = [30000]
+
+    def s_on_rx(t, proto, data):
+        m = E3_LABEL.search(data)
+        if not m:
+            return
+        key = (m.group(1).decode(), int(m.group(2)), m.group(3).decode())
+        s_rx.setdefault(key, (t, proto, len(data)))
+        nonce[0] += 1
+        e3_send(s, cp["ident_full"], 20, dg3(sp["hash"], b"e3ack|" + m.group(1) + b"|" + m.group(2)
+                                            + b"|" + m.group(3) + b"|"), nonce[0])
+    s.on_rx = s_on_rx
+
+    def c_on_rx(t, proto, data):
+        m = E3_ACK.search(data)
+        if m:
+            acks.setdefault((m.group(1).decode(), int(m.group(2)), m.group(3).decode()), t)
+    c.on_rx = c_on_rx
+
+    def pump(budget, cond=lambda: False, tick=None):
+        end = time.time() + budget
+        while True:
+            if cond():
+                return True
+            now = time.time()
+            if now >= end:
+                return cond()
+            socks = {o.sock: o for o in sessions}
+            try:
+                r, _, _ = select.select(list(socks), [], [], min(0.02, end - now))
+            except (OSError, ValueError):
+                r = []
+            for sk in r:
+                socks[sk].read(0)
+            if tick:
+                tick(time.time())
+
+    seq = [0]
+    srvtail = E2LogTail(srv_log)
+
+    def unit(proto, size, kind, wait=10.0, body=None):
+        """one labelled datagram of `size` payload bytes (label included) from
+        C to S; returns (delivered, one_way, rtt, i2cp_bytes, garlic_len)"""
+        seq[0] += 1
+        label = f"e3|{kind}|{seq[0]}|c|".encode()
+        payload = label + (body if body is not None else os.urandom(max(0, size - len(label))))
+        data = dg3(cp["hash"], payload) if proto == 20 else dg2(helper, cp["keys"], cp["ident_full"],
+                                                                sp["hash"], payload)
+        srvtail.poll()
+        mark = len(srvtail.text)
+        nonce[0] += 1
+        t0, n = e3_send(c, s_ident, proto, data, nonce[0])
+        key = (kind, seq[0], "c")
+        pump(wait, lambda: key in acks)
+        pump(0.3)   # let srv's logger write the endpoint line
+        srvtail.poll()
+        lens = [int(x) for x in E10_HANDLE.findall(srvtail.text[mark:])]
+        glen = max(lens) if lens and key in s_rx else None
+        one = s_rx[key][0] - t0 if key in s_rx else None
+        rtt = acks[key] - t0 if key in acks else None
+        return one is not None, one, rtt, n, glen, nonce[0]
+
+    # ---- 1: size sweep, warm ----
+    unit(20, 256, "wu", wait=30)    # warm-up, not counted
+    unit(19, 256, "wu", wait=30)
+    over = {20: [], 19: []}
+    for proto, sizes, reps in ((20, E10_SWEEP_D3, E10_REPEAT), (19, E10_SWEEP_D2, E10_REPEAT // 2)):
+        name = "d3" if proto == 20 else "d2"
+        for size in sizes:
+            ok, got, ones, rtts, glens, nbytes, per = 0, 0, [], [], [], None, []
+            for _ in range(reps):
+                d, one, rtt, n, glen, _ = unit(proto, size, f"sw{name}")
+                ok += d and rtt is not None
+                got += d
+                per.append((glen, d and rtt is not None))
+                nbytes = n
+                if one is not None:
+                    ones.append(one)
+                if rtt is not None:
+                    rtts.append(rtt)
+                if glen:
+                    glens.append(glen)
+            glens.sort()
+            g = glens[len(glens) // 2] if glens else None   # median: a bundled LeaseSet adds ~750 B now and then
+            if g and size >= 1024:   # below that, srv's own small garlic messages can be larger
+                over[proto].append(g - size)
+            bl = [a for gl_, a in per if g and gl_ and gl_ > g + 500]   # the unit carried C's LeaseSet
+            print(f"e10_sweep_{name}_{size} n={reps} delivered={ok} reached_S={got} i2cp={nbytes} garlic={g} "
+                  f"garlic_max={glens[-1] if glens else None} with_leaseset={len(bl)} with_leaseset_answered={sum(bl)} "
+                  f"tunnel_msgs={e10_tunnel_msgs(g) if g else '-'} {e3_stats(ones, 'one_way')} {e3_stats(rtts, 'rtt')}")
+    o3 = sorted(over[20])[len(over[20]) // 2] if over[20] else None
+    o2 = sorted(over[19])[len(over[19]) // 2] if over[19] else None
+    print(f"e10_overhead d3={o3} d2={o2} (garlic I2NP bytes minus payload, median over the sweep)")
+
+    # ---- 2: aligned sizes: the largest payload that fits n tunnel messages ----
+    # ECIES adds 4-19 bytes of padding block at random, so the size keeps a
+    # margin of E10_MARGIN below the median overhead of the sweep.
+    aligned = {}
+    if o3 and o2:
+        for n in range(1, 11):
+            cap = E10_TUNNEL_FIRST + E10_TUNNEL_NEXT * (n - 1)
+            for proto, o, name in ((20, o3, "d3"), (19, o2, "d2")):
+                size = cap - o - E10_MARGIN
+                if size < 64:
+                    continue
+                res = [unit(proto, size, f"al{name}") for _ in range(3)]
+                ok = sum(r[0] and r[2] is not None for r in res)
+                gl = sorted(r[4] for r in res if r[4])
+                g = gl[len(gl) // 2] if gl else None
+                aligned[(name, n)] = size
+                print(f"e10_aligned_{name}_{n} size={size} delivered={ok}/3 garlic={g} garlic_max={gl[-1] if gl else None} "
+                      f"tunnel_msgs={e10_tunnel_msgs(g) if g else '-'} fits={bool(g) and e10_tunnel_msgs(g) == n}")
+
+    # ---- the LeaseSet a session bundles after a change ----
+    plain = unit(20, 4096, "bdp")
+    c.republish(c.auth_pubs)
+    pump(1.5)
+    withls = unit(20, 4096, "bdb")
+    print(f"e10_bundle size=4096 garlic_plain={plain[4]} garlic_bundled={withls[4]} "
+          f"ls_bytes={withls[4] - plain[4] if plain[4] and withls[4] else '-'} delivered={plain[0] and withls[0]}")
+    pump(2)
+
+    # ---- 3: throughput by size, 64 KiB in flight, 1 MiB each ----
+    def too_often():
+        srvtail.poll()
+        return srvtail.text.count("Garlic: Incoming sessions come too often")
+
+    for size in (aligned.get(("d3", 2)), aligned.get(("d3", 4)), aligned.get(("d3", 7)), 8192, 16384, 32768, 61440):
+        if not size:
+            continue
+        window = max(1, 65536 // size)
+        total = 1048576
+        count = -(-total // size)
+        chunks = [os.urandom(size - 24) for _ in range(count)]
+        sent_at, first_at, tries, keys = {}, {}, {}, {}
+        nxt, retr = [0], [0]
+        kind = f"tp{size}"
+
+        def win(now):
+            inflight = [i for i in sent_at if keys[i] not in acks]
+            for i in inflight:
+                if now - sent_at[i] > 3.0 * tries[i] and tries[i] < 6:
+                    nonce[0] += 1
+                    e3_send(c, s_ident, 20, dg3(cp["hash"], f"e3|{kind}|{keys[i][1]}|c|".encode() + chunks[i]), nonce[0])
+                    sent_at[i] = now
+                    tries[i] += 1
+                    retr[0] += 1
+            while len(inflight) < window and nxt[0] < count:
+                i = nxt[0]
+                nxt[0] += 1
+                seq[0] += 1
+                keys[i] = (kind, seq[0], "c")
+                nonce[0] += 1
+                e3_send(c, s_ident, 20, dg3(cp["hash"], f"e3|{kind}|{seq[0]}|c|".encode() + chunks[i]), nonce[0])
+                sent_at[i] = first_at[i] = time.time()
+                tries[i] = 1
+                inflight.append(i)
+        before = too_often()
+        t0 = time.time()
+        done = pump(180, lambda: nxt[0] == count and all(keys[i] in acks for i in range(count)), tick=win)
+        dt = time.time() - t0
+        got = sum(keys[i] in s_rx for i in range(count))
+        retried = [i for i in range(count) if tries.get(i, 0) > 1]
+        ack_late = sum(keys[i] in s_rx and s_rx[keys[i]][0] < first_at[i] + 3.0 for i in retried)
+        print(f"e10_tput_{size} window={window} units={count} complete={done} delivered={got}/{count} "
+              f"seconds={dt:.2f} kib_s={count * size / 1024 / dt:.0f} retransmits={retr[0]} "
+              f"retried_units={len(retried)} data_arrived_before_retry={ack_late} too_often={too_often() - before}")
+
+    # ---- 4: the limits: 62 300 B passes; 62 608 B (I2CP 62 680) fits I2CP but
+    # not the garlic message, C's router drops it; 62 700 B is above I2CP's
+    # limit, C's router refuses it with MessageStatus 5 ----
+    cltail = E2LogTail(cli_log)
+
+    def too_long():
+        cltail.poll()
+        return cltail.text.count("is too long")
+
+    def statuses(rs):
+        return ";".join("/".join(str(x) for x in c.msg_status.get(r[5], [])) or "none" for r in rs)
+    r_ok = [unit(20, 62300, "lmo") for _ in range(5)]
+    g_ok = sorted(r[4] for r in r_ok if r[4])
+    tl0 = too_long()
+    r_g = [unit(20, 62608, "lmg", wait=6.0) for _ in range(3)]
+    tl1 = too_long()
+    r_i = [unit(20, 62700, "lmi", wait=6.0) for _ in range(3)]
+    print(f"e10_limit ok_62300={sum(r[0] and r[2] is not None for r in r_ok)}/5 i2cp_62300={r_ok[0][3]} "
+          f"garlic_62300={g_ok[len(g_ok) // 2] if g_ok else None} "
+          f"garlic_limit_62608_delivered={sum(r[0] for r in r_g)}/3 i2cp_62608={r_g[0][3]} too_long_lines={tl1 - tl0} "
+          f"status_62608={statuses(r_g)} i2cp_limit_62700_delivered={sum(r[0] for r in r_i)}/3 i2cp_62700={r_i[0][3]} "
+          f"status_62700={statuses(r_i)} failure_reported_62700={sum(5 in c.msg_status.get(r[5], []) for r in r_i)}/3")
+    c.republish(c.auth_pubs)
+    pump(1.5)
+    tl2 = too_long()
+    rb = unit(20, 62300, "lmb", wait=6.0)
+    tl3 = too_long()
+    pump(1)
+    b0 = too_often()
+    burst = []
+    for i in range(16):
+        seq[0] += 1
+        nonce[0] += 1
+        e3_send(c, s_ident, 20, dg3(cp["hash"], f"e3|lma|{seq[0]}|c|".encode() + os.urandom(1000)), nonce[0])
+        burst.append(("lma", seq[0], "c"))
+    pump(3, lambda: all(k in s_rx for k in burst))
+    print(f"e10_limit_bundled size=62300 delivered={rb[0]} too_long_lines={tl3 - tl2} "
+          f"after_burst16_delivered_3s={sum(k in s_rx for k in burst)}/16 after_too_often={too_often() - b0}")
+
+    for o in sessions:
+        o.destroy()
+    ctl.close()
+    print("  DONE (measurements recorded; criteria checked in e1-run.sh)")
+    return 0
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -3953,6 +4258,9 @@ if __name__ == "__main__":
     elif mode == "e3":
         rc = run_e3(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e10":
+        rc = run_e10(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

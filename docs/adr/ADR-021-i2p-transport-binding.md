@@ -44,6 +44,13 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    holds a Welcome up to ≈ 180 members; the practical datagram size comes
    from E-10. Fragmentation and reassembly limits for Welcomes and large
    commits; Datagram2 vs Datagram3 per frame kind (ADR-002).
+   E-10 (stand mode `e10`, [results](../plans/e10-results.md)): the frame
+   size is the Datagram2 payload that fits n\* tunnel messages, n\* from
+   `e10-decision.py`; local runs n\* = 7 → 6568 B (6753 B as Datagram3);
+   the value of record comes from E-10's CI run of record. A datagram that
+   fits I2CP but not the garlic message is dropped silently by the
+   sender's router (`MessageStatus` 4), and a bundled LeaseSet adds about
+   760 B to the first datagram after a LeaseSet change [M: E-10].
 3. ACK semantics per level (§8): transport ACK (frame received and handed to
    `ingest`) is what H2 confirms on; which ACK carries `(epoch, truncated
    epoch_authenticator)`.

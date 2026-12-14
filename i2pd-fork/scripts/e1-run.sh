@@ -36,6 +36,7 @@ rm -f "$E1MAT/pe6.json" "$E1MAT/e6-ls.dat" "$E1MAT/e6-exp.txt" "$E1MAT/e6-scan.t
 # F-9 materials (created only by the dg1 block below)
 rm -f "$E1MAT/pdg.json" "$E1MAT/dg-ls.dat" "$E1MAT/dg-s2.keys" "$E1MAT/dg-t.keys" "$E1MAT"/dg-exp-*.txt "$E1MAT"/dg-scan-*.txt
 rm -f "$E1MAT/pe3.json" "$E1MAT/e3-ls.dat" "$E1MAT"/e3-*.keys "$E1MAT"/e3-scan-*.txt "$E1MAT"/e3-exp-*.txt
+rm -f "$E1MAT/pe10.json" "$E1MAT/e10-ls.dat" "$E1MAT"/e10-*.keys
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -524,6 +525,54 @@ EOF
   echo "[e1-run] E-3: S (e3-s.keys, I2CP owner) and E (srv.keys, server tunnel -> 127.0.0.1:$E3_APP_PORT) on srv; C and 12 fresh senders on cli; sockets in $CTL_SOCKDIR"
 fi
 
+# E-10 stand mode (docs/plans/e10-test-matrix.md): datagram size. S
+# (e10-s.keys) is an I2CP owner session on srv (F-9 check on), C (cli.keys)
+# sends; no server tunnel. The two owner LeaseSet keys and S's credential go
+# to the probe by environment only.
+E10_SECRETS=""; E10_LS_PRIVS=""; E10_CRED=""
+if [ "$CASE" = e10 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  "$HELPER" gen "$E1MAT/e10-s.keys" > /dev/null || { echo "[e1-run] FAIL: e10-s keygen" >&2; exit 1; }
+  IFS=';' read -r E10S_K64 E10S_PUB E10S_AUTH_PUB E10S_AUTH_PRIV E10S_B33 E10S_BLINDED <<< "$("$HELPER" derive "$E1MAT/e10-s.keys")"
+  E10_CRED="$E10S_AUTH_PRIV"
+  E10_SECRETS="$E10S_K64 $E10S_AUTH_PRIV"
+  e10_lskey() {   # prints "<pub_b64> <priv_hex> <priv_b64>" of a fresh LeaseSet X25519 key
+    local pub hex b64
+    pub=$("$HELPER" gen-lskey "$E1MAT/e10-ls.dat" | sed -n 's/^pub_b64=//p')
+    hex=$(head -c 64 "$E1MAT/e10-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    b64=$(head -c 64 "$E1MAT/e10-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e10-ls.dat"
+    [ -n "$pub" ] && [ "${#hex}" = 64 ] || return 1
+    echo "$pub $hex $b64"
+  }
+  read -r E10S_LSPUB h b <<< "$(e10_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: S LeaseSet key" >&2; exit 1; }
+  E10_LS_PRIVS="$h"; E10_SECRETS="$E10_SECRETS $b"
+  read -r E10C_LSPUB h b <<< "$(e10_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: C LeaseSet key" >&2; exit 1; }
+  E10_LS_PRIVS="$E10_LS_PRIVS,$h"; E10_SECRETS="$E10_SECRETS $b"
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe10.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "s_auth_pub_b64": "$E10S_AUTH_PUB",
+  "s": { "keys": "$E1MAT/e10-s.keys", "b33": "$E10S_B33", "blinded_b64": "$E10S_BLINDED", "ls_pub_b64": "$E10S_LSPUB", "pub_b64": "$E10S_PUB" },
+  "c": { "keys": "$E1MAT/cli.keys", "ls_pub_b64": "$E10C_LSPUB", "pub_b64": "$CLI_PUB" },
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E1MAT/pe10.json" \
+    || { echo "[e1-run] FAIL: pe10.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-10: S (e10-s.keys, I2CP owner) on srv, C on cli; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -626,7 +675,7 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|tr1|lsq1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|tr1|lsq1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
     # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
     rm -f "$E1MAT/keyring.json"
@@ -664,7 +713,7 @@ fi
 # F-9 (docs/plans/f9-test-matrix.md): about 10 min with four owner sessions;
 # the same rule as E-4 (no owner LeaseSet built in the last 10 min before UTC
 # midnight), so the same start window
-if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ]; then
+if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ]; then
   DG_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
   if [ "$DG_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] F-9 UTC-midnight guard: waiting ${DG_GUARD_WAIT}s (until 00:00:30 UTC)"
@@ -811,6 +860,7 @@ case "$CASE" in
   e6) PROBE_LAST="$E1MAT/pe6.json";;
   dg1) PROBE_LAST="$E1MAT/pdg.json";;
   e3) PROBE_LAST="$E1MAT/pe3.json";;
+  e10) PROBE_LAST="$E1MAT/pe10.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
   lsq1) PROBE_LAST="$E1MAT/plsq.json";;
 esac
@@ -848,11 +898,16 @@ if [ "$CASE" = e3 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E3_LS_PRIVS="$E3_LS_PRIVS" E1_E3_CRED="$E3_CRED" E1_E3_STREAM_CRED="$SRV_AUTH_PRIV"
 fi
+# E-10: the two owner LeaseSet keys and S's credential
+if [ "$CASE" = e10 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E10_LS_PRIVS="$E10_LS_PRIVS" E1_E10_CRED="$E10_CRED"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
-unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED
+unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED E1_E10_LS_PRIVS E1_E10_CRED
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -2039,6 +2094,80 @@ if [ "$CASE" = e3 ]; then
   else x_fail "7: $(pl e3_overhead)"; fi
 fi
 
+# E-10 stand mode (docs/plans/e10-test-matrix.md): stand rows 0-6 from the
+# probe's markers and srv's log. The frame size (MTU) is chosen by
+# e10-decision.py from the same markers.
+if [ "$CASE" = e10 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-10 stand rows (e10-test-matrix.md) ----"; } >> "$CL"
+  x_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  x_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  pl() { e4_marker "$CL" "$1"; }
+  pv() { pl "$1" | grep -oE "(^| )$2=[^ ]*" | head -1 | sed 's/^ //; s/^[^=]*=//'; }
+  ge() { [ -n "$1" ] && [ "$1" -ge "$2" ] 2>/dev/null; }
+  SLOG="$WDIR/srv.stdout"
+  # 0
+  nh=0
+  for r in srv cli; do grep -aq 'inim\.test\.' "$WDIR/$r/i2pd.conf" 2>/dev/null && nh=1; done
+  [ "$nh" = 0 ] && x_ok "0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)" \
+                || x_fail "0: inim.test.* option present in a router config"
+  # C0
+  if [ "$(pv e10_c0 accepted)" = 2/2 ] && [ "$(pv e10_c0 S_on_all_floodfills)" = True ] \
+     && [ "$(pv e10_c0 keyring_ok)" = True ] && [ "$(pv e10_c0 resolved_ok)" = True ]; then
+    x_ok "C0: both owner LeaseSets accepted; S on every floodfill; key ring entry set; C resolved S"
+  else x_fail "C0: $(pl e10_c0)"; fi
+  # 1 sweep: a size that fails shows 0-5 of 10; one unit late now and then is the stand, not the size
+  sw=1; swmsg=""; tot=0; okt=0
+  for z in 256 1024 2048 3072 4096 6144 8192 10240 12288 16384 24576 32768 49152 61440; do
+    d=$(pv "e10_sweep_d3_$z" delivered); tot=$((tot + 10)); okt=$((okt + ${d:-0}))
+    ge "$d" 9 && [ "$(pv "e10_sweep_d3_$z" garlic)" != None ] || { sw=0; swmsg="$swmsg $(pl "e10_sweep_d3_$z");"; }
+  done
+  for z in 1024 4096 8192 16384 32768 61000; do
+    d=$(pv "e10_sweep_d2_$z" delivered); tot=$((tot + 5)); okt=$((okt + ${d:-0}))
+    ge "$d" 4 && [ "$(pv "e10_sweep_d2_$z" garlic)" != None ] || { sw=0; swmsg="$swmsg $(pl "e10_sweep_d2_$z");"; }
+  done
+  [ "$sw" = 1 ] && [ $((okt * 100)) -ge $((tot * 98)) ] \
+    && x_ok "1: size sweep: $okt/$tot delivered and answered (Datagram3 >= 9/10 at each of 14 sizes 256 B..60 KiB, Datagram2 >= 4/5 at each of 6 sizes 1 KiB..61000 B); garlic length read for every size" \
+    || x_fail "1: $okt/$tot:$swmsg"
+  # 2 aligned
+  al=1; almsg=""
+  for t in d3 d2; do for n in 1 2 3 4 5 6 7 8 9 10; do
+    l=$(pl "e10_aligned_${t}_$n")
+    [ -z "$l" ] && [ "$t$n" = d21 ] && continue   # a Datagram2 does not fit one tunnel message
+    [ "$(pv "e10_aligned_${t}_$n" delivered)" = 3/3 ] && [ "$(pv "e10_aligned_${t}_$n" fits)" = True ] || { al=0; almsg="$almsg ${l:-e10_aligned_${t}_$n missing};"; }
+  done; done
+  [ "$al" = 1 ] && x_ok "2: tunnel-aligned sizes: for n = 1..10 the largest payload that fits n tunnel messages delivered 3/3 and measured at n (Datagram3 $(pv e10_aligned_d3_4 size) B in 4, Datagram2 $(pv e10_aligned_d2_4 size) B in 4)" \
+                || x_fail "2:$almsg"
+  # 3 throughput
+  tp=1; tpmsg=""; ntp=0
+  for l in $(grep -aoE '^e10_tput_[0-9]+' "$CL" | sort -u); do
+    ntp=$((ntp + 1))
+    [ "$(pv "$l" complete)" = True ] || { tp=0; tpmsg="$tpmsg $(pl "$l");"; }
+  done
+  [ "$tp" = 1 ] && [ "$ntp" = 7 ] && x_ok "3: 1 MiB with 64 KiB in flight complete at 7 sizes" \
+                                || x_fail "3: $ntp sizes:$tpmsg"
+  # 4 limit
+  if ge "$(pv e10_limit ok_62300 | cut -d/ -f1)" 4 && [ "$(pv e10_limit garlic_limit_62608_delivered)" = 0/3 ] \
+     && ge "$(pv e10_limit too_long_lines)" 3 && [ "$(pv e10_limit i2cp_limit_62700_delivered)" = 0/3 ] \
+     && [ "$(pv e10_limit failure_reported_62700)" = 3/3 ] && ge "$(pv e10_bundle ls_bytes)" 1; then
+    x_ok "4: limits: 62 300 B delivered $(pv e10_limit ok_62300); 62 608 B (I2CP $(pv e10_limit i2cp_62608)) dropped 3/3 by C's router ('Garlic: Payload length ... is too long', MessageStatus $(pv e10_limit status_62608)); 62 700 B (I2CP $(pv e10_limit i2cp_62700)) refused 3/3 with MessageStatus 5; a bundled LeaseSet adds $(pv e10_bundle ls_bytes) B"
+  else x_fail "4: $(pl e10_limit) | $(pl e10_bundle)"; fi
+  # 5 srv.log
+  S_B32=$("$HELPER" ident "$E1MAT/e10-s.keys")
+  on_s=$(grep -acF "I2CP: F-9: datagram sender check on for $S_B32" "$SLOG")
+  on_all=$(grep -acF "I2CP: F-9: datagram sender check on for " "$SLOG")
+  nall=$(grep -acE "I2CP: F-9: datagram[23] from " "$SLOG")
+  nb=$(grep -acE "I2CP: F-9: datagram[23] from [a-z2-7]+: bound$" "$SLOG")
+  echo "  srv F-9 lines: on(S)=$on_s on(all)=$on_all checked=$nall bound=$nb" >> "$CL"
+  if [ "$on_s" = 1 ] && [ "$on_all" = 1 ] && ge "$nall" 200 && [ "$nb" = "$nall" ]; then
+    x_ok "5: srv.log: sender check on for S only; all $nall checked datagrams bound"
+  else x_fail "5: on(S)=$on_s on(all)=$on_all checked=$nall bound=$nb"; fi
+  # 6 overhead
+  if ge "$(pv e10_overhead d3)" 1 && ge "$(pv e10_overhead d2)" 1; then
+    x_ok "6: garlic bytes over the payload: Datagram3 $(pv e10_overhead d3), Datagram2 $(pv e10_overhead d2)"
+  else x_fail "6: $(pl e10_overhead)"; fi
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -2052,7 +2181,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|ev*|e2|e4|e6|dg1) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4|e6|dg1|e10) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -2075,6 +2204,8 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$DG_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $DG_SECRETS"
 # E-3: S's keys file and credential, the fresh senders' keys files, every owner LeaseSet key
 [ -n "$E3_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E3_SECRETS"
+# E-10: S's keys file and credential, both owner LeaseSet keys
+[ -n "$E10_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E10_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

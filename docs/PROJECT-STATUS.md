@@ -13,11 +13,11 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **31 of 154 → 20 %** (`floor(100 × 31 / 154)`) |
+| Criteria complete | **32 of 154 → 20 %** (`floor(100 × 32 / 154)`) |
 | Effort-weighted estimate | **≈ 16 %** ((2×0.8 + 12×0.78 + 6×1.0) / 104 = 16.3 %: Phase 0 weight 2 × done 0.8 (sign-off left), Phase 1 weight 12 × done 0.78, Phase 2 weight 6 × done 1.0; weights in the table below) |
-| In progress / verification pending | 3 (2 IN PROGRESS + 1 IMPLEMENTED — VERIFICATION PENDING: B-06) |
+| In progress / verification pending | 4 (2 IN PROGRESS + 2 IMPLEMENTED — VERIFICATION PENDING: B-06, E-10) |
 | Blocked | 0 |
-| Not started / not verified | 120 (116 NOT STARTED + 4 NOT VERIFIED) |
+| Not started / not verified | 118 (114 NOT STARTED + 4 NOT VERIFIED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -26,7 +26,7 @@ expected size (relative units) and multiplies by the share done.
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
 | 0 | Pinning, ADRs, experiment plan | 6 / 7 | 2 | ~80 % | open: pins and E-0 verified — `build-core` run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
-| 1 | i2pd fork and transport proof of concept | 18 / 33 | 12 | ~78 % | **current** — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8, F-9, F-7, F-6, F-10, E-3, ADR-002 done |
+| 1 | i2pd fork and transport proof of concept | 19 / 33 | 12 | ~78 % | **current** — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8, F-9, F-7, F-6, F-10, E-3, ADR-002 done; E-10 in the gate (owner, 2026-12-14), implemented |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 7 / 7 | 6 | 100 % | **done** — verified by `build-core` run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (79 tests, C1–C7 ok) |
 | 3 | Marmot engine over simulated transport | 0 / 13 | 10 | 0 | not started (E-0's host contract is its seed) |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 7 | 10 | 0 | not started |
-| | **Total** | **31 / 154** | **104** | **≈ 16 %** | |
+| | **Total** | **32 / 154** | **104** | **≈ 16 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -64,6 +64,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | **E-6** — Encrypted LeaseSet capacity and padding | AC-P1-E06 | L2 stand | — (`e1-keyhelper build-els` with N entries) | own stand mode(s) only — **taken: branch `l2/e6-capacity`, mode `e6`; the router findings go to L1 as a proposal patch, branch `l1/e6-limits-proposal`** |
 | **E-7** — restart persistence of Destination and authorization | AC-P1-E07 | L2 stand | F-8 merged | own stand mode(s) only |
 | **B-02** — `i2cp.leaseSetEncType` verified | AC-P1-B02 | L2 stand | — | own stand mode only |
+| **E-10** — datagram size, fragmentation thresholds, frame size (MTU) | AC-P1-E10 | L2 stand | owner, 2026-12-14: in the Phase 1 gate (AC-P1-G03) | own stand mode only — **implemented: mode `e10` (29 stand modes); CI run of record pending** ([design](plans/e10-datagram-size.md), [criteria](plans/e10-test-matrix.md), [results](plans/e10-results.md)) |
 | **E-3** — datagram vs streaming, then ADR-002 | AC-P1-E03, AC-P1-G01 | L2 stand | F-9's run of record (done: [48447136011](https://github.com/kidulinim/inim/actions/runs/48447136011)); the `dg1` probe builds Datagram2/3 | done: mode `e3`, run [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859), 28/28 PASS, ADR-002 decided A (datagram-first) ([results](plans/e3-results.md)) |
 | **E-9** — traffic audit, incl. interop with stock i2pd routers (owner, 2026-12-07) | AC-P1-E09 | L2 stand | F-7's run of record (done: [48783172815](https://github.com/kidulinim/inim/actions/runs/48783172815)) | own stand mode(s) only |
 | **Phase 2** — core skeleton: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | AC-P2-D01…D07 | L3 core | — (no router needed) | `crates/` only, own CI workflow; serial inside the lane (one skeleton) — **taken: branch `l3/phase2-core-skeleton`; implemented, 65 Phase 2 tests local PASS (two databases with HKDF keys since 2026-12-14, K9), mutations M1–M9, M11 killed; workflow `build-core`, verified by CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (79 tests, C1–C7 ok)** ([design](plans/p2-core-skeleton.md), [criteria](plans/p2-test-matrix.md)) |
@@ -73,11 +74,10 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | Item | Register IDs | Waits for |
 |---|---|---|
-| E-10 — datagram ≥ 8 KB, MTU | AC-P1-E10 | the owner's scope decision (AC-P1-G03); F-9's run of record is done (largest I2CP payload 62 686 bytes) |
 | E-8 — Android resource use | AC-P1-E08 | a device (F-10's run of record done: [49121345409](https://github.com/kidulinim/inim/actions/runs/49121345409)) |
-| Phase 3 — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | ADR-021 open items 1–3 need E-10 for sizes above 4 KiB (ADR-002 decided; `build-core` run of record done: 49204527254) |
+| Phase 3 — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | E-10's CI run of record: the frame size for ADR-021 item 2 (owner, 2026-12-14: L3 starts Phase 3 with E-10's data) |
 | Phase 4 and later | — | Phase 3; Phase 4 also needs F-5 and the Phase 1 gate |
-| Owner decisions — B-04/B-05/B-07 N/A, E-10 scope, Phase 0 sign-off | AC-P1-B04/B05/B07, AC-P1-G03, AC-P0-06 | owner (no code) |
+| Owner decisions — B-04/B-05/B-07 N/A, Phase 0 sign-off | AC-P1-B04/B05/B07, AC-P0-06 | owner (no code) |
 
 ### Lanes and rules for shared files
 
@@ -163,7 +163,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P1-E07 | App. C E-7 | Router/core restart persistence of Destination and authorization | NOT STARTED |  |
 | AC-P1-E08 | App. C E-8 | Android resource use; defaults chosen | NOT STARTED |  |
 | AC-P1-E09 | App. C E-9 | Traffic audit: only router links, reseed, INIM data (= §15.1 'Traffic audit') | NOT STARTED |  |
-| AC-P1-E10 | App. C E-10 | Datagram ≥ 8 KB reliability; MTU fixed | NOT STARTED |  |
+| AC-P1-E10 | App. C E-10 | Datagram ≥ 8 KB reliability; MTU fixed | **IMPLEMENTED — VERIFICATION PENDING** | stand mode `e10` ([design](plans/e10-datagram-size.md), [criteria](plans/e10-test-matrix.md), [results](plans/e10-results.md)); frame size from `e10-decision.py` on the CI run of record |
 
 ### Phase 1 — Appendix B option map
 
@@ -183,7 +183,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 |---|---|---|---|---|
 | AC-P1-G01 | §13 P1 gate, App. D | ADR-002 decided from E-3 | **COMPLETE** | [ADR-002](adr/ADR-002-data-plane.md): A (datagram-first; Datagram3 with the F-9 sender check, Datagram2 for the retry) proposed from E-3's local runs; decided — A (datagram-first) — with E-3's CI run of record [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859) (decision rule D1–D3 in the [matrix](plans/e3-test-matrix.md)) |
 | AC-P1-G02 | App. A F-2/F-3, App. D | ADR-018 decided (Encrypted LeaseSet built by the core over I2CP vs embedded ClientDestination) | **COMPLETE** | [ADR-018](adr/ADR-018-encrypted-leaseset-construction.md): Option A (core builds over I2CP), Status: accepted (2026-12-07, owner) -- Option A; criteria [adr018-test-matrix.md](plans/adr018-test-matrix.md); [adr018-results.md](plans/adr018-results.md); CI [47778299808](https://github.com/kidulinim/inim/actions/runs/47778299808) 17/17 modes PASS |
-| AC-P1-G03 | App. C / §13 | E-10 scope in the Phase 1 gate decided by the owner | NOT STARTED |  |
+| AC-P1-G03 | App. C / §13 | E-10 scope in the Phase 1 gate decided by the owner | **COMPLETE** | owner, 2026-12-14: E-10 belongs to the Phase 1 exit gate (audit log 2026-12-14; spec v0.12 §13, Appendix E) |
 | AC-P1-G04 | §13 P1 gate | Phase 1 gate review signed off | NOT STARTED |  |
 
 ### Phase 2 — deliverables (§13)
@@ -415,3 +415,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-14 | 1 | L3 branch `l3/phase2-core-skeleton`: E-0 (spec v0.12 Phase 0; criteria [e0-test-matrix.md](plans/e0-test-matrix.md) committed before the first run, `5022b3a`). The Path 1 pin crate `inim-mdk-pin` is removed; new crate `inim-mls` runs MDK `v0.23.0` (`cgka-engine`, `storage-sqlite`) over an INIM transport stand-in: E0-1 pins and no transport/relay crate, E0-2 1:1 + invite/remove + identity binding, E0-3 concurrent commits converge, E0-4 crash at each host-contract boundary + SIGKILL stress (15 kills in the row; 150 exploratory), E0-5 no Nostr routing or URLs, E0-6 Welcome sizes (34.5 KB at 100 members; one I2CP payload up to ≈ 180). 13/13 local PASS ([results](plans/e0-results.md)). Two INIM host defects found and fixed (commit recipients = committed roster; scheduler duties H5 for queued sends), none in the engine. Core: two SQLCipher databases with HKDF keys, rusqlite 0.41, one `nostr` (MDK's revision), toolchain 1.97.1 (`crates/rust-toolchain.toml`), dependencies optimized in dev builds; `build-core`: MSRV job builds the engine-free crates on 1.90, validator C1–C7 (`e0-report.txt`), `MIN_TESTS` 78. ADR-001 (Path 2), ADR-004 (engine convergence), ADR-007 (option D + host contract) accepted; ADR-020 corrected (I2P routing component id ≥ `0xF000`, app-owned); ADR-021 drafted. Spec v0.12 updated with E-0 results. AC-P0-01/02 → IMPLEMENTED — VERIFICATION PENDING. |
 | 2026-12-14 | 1 | **Spec baseline v0.11 → v0.12** (owner-approved v0.12: MDK engine Path 2, Marmot v2, I2P binding, profiles; E-0, E-3 and F-10 results written in). Register re-based on v0.12 §13/§15.1: new criteria AC-P0-07 (E-0), AC-P3-D09 (profiles = §15.1 "Profiles"), AC-P9-D04 (profile avatars), AC-P12-D07 (I2P routing component for hubs); "Engine crash safety" (§15.1) is AC-P3-D06, reworded; texts updated for AC-P0-02, AC-P3-D01/D02/D05–D08, AC-P7-D03, AC-P8-D04/D06, AC-T-16/17/22/23 (CR-1…CR-4 replaced by the engine's convergence, ADR-004). The new App. B rows (`inim.requireClientAuthLeaseSet`, `inim.allowlist`, `inim.requireDatagramSender`) are the existing F-12, F-4 and F-9 criteria (one criterion in two places). Denominator 150 → 154 (spec growth, no N/A). Tallies recomputed from the rows: 21 complete (13 %), 2 in progress, 11 verification pending, 116 not started, 4 not verified. Effort estimate: Phase 0 done 0.7 → 0.8 (pins decided, E-0 local), Phase 2 0 → 0.6 (implemented, run of record pending) → ≈ 14 %. README dashboard in step. |
 | 2026-12-14 | 1 | L3 close-out: the build-core run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) on commit c03f2f8 (jobs msrv + core, 20 min; 79 tests, validation C1-C7 ok) verifies the L3 series (10 patches on b4441bc): AC-P0-01, AC-P0-02, AC-P0-07 and AC-P2-D01-D07 -> COMPLETE (11 criteria). E-0 all 13 rows PASS locally and on CI (E0-1a pins, E0-1b closure 200 crates, E0-2a-c, E0-3, E0-4a-e, E0-5, E0-6 n=2/32/100); the host contract H1-H5 normative (ADR-007 D, ADR-021). Tallies 31 of 154 (20 %), in progress 3, not started 120; Phase 2 7/7 (100 %), effort about 16 %. Local cargo test could not fetch hax-lib-macros (libgit2 ref error, environment, not code); CI is the run of record. |
+| 2026-12-14 | 1 | Owner decision: E-10 belongs to the Phase 1 exit gate; Phase 3 (L3) starts with E-10's frame size. AC-P1-G03 → COMPLETE (spec v0.12 §13 and Appendix E updated: question 5 removed, recorded under "Also decided"). E-10 implemented on branch `l2/e10-datagram-size` (lane L2, no router change): stand mode `e10` (29 stand modes), criteria [e10-test-matrix.md](plans/e10-test-matrix.md) fixed before the first CI run, decision rule `i2pd-fork/scripts/e10-decision.py` (n* = the largest n of 1…10 tunnel messages within 5 % of the best payload efficiency at p = 0.002 and p = 0.01; frame size = the Datagram2 payload of n*). Local runs ([results](plans/e10-results.md)): all rows OK; n* = 7, frame size 6568 B (Datagram2), 6753 B as Datagram3; findings: an oversize datagram that fits I2CP is dropped silently by the sender's router (`MessageStatus` 4), a bundled LeaseSet adds about 760 B. AC-P1-E10 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING; COMPLETE with the CI run of record, which also fixes the frame size for ADR-021 item 2. Tallies 32 of 154 (20 %), in progress 4, not started 118; Phase 1 19/33. |

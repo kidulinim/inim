@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results added 2026-12-14
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -110,6 +110,7 @@
 | App. A F-10 | "Android JNI library target" reads as a native library with a C API called by the core; no JNI bindings. | F-10 design (ADR-008). |
 | §6.7, §8.4, ADR-007, ADR-021 | **E-0 (2026-12-14):** the engine runs over an INIM transport stand-in with no Nostr crate; the host contract H1–H5 (freeze before send, confirm on the first ACK, ACK after ingest, restart, scheduler duties) is now normative. The rule "published = every reachable member accepted" is replaced by "first recipient ACK". | E-0 [M]; the old rule blocks a sender's own commit until every member is online. |
 | §6.6, §6.3 | Welcome ≈ 1.2 KB + 0.34 KB per member [M: E-0]: one I2CP payload (62 686 B) holds a Welcome up to about 180 members; larger groups need fragmented Welcome delivery. | E-0 [M]. |
+| §13 Phase 1, App. C E-10, App. E | **E-10 belongs to the Phase 1 exit gate** (owner, 2026-12-14). | ADR-021 needs the frame size before Phase 3. |
 | §9.1 | The engine enables SQLCipher memory security (process-wide; covers the INIM database too): new engine database ≈ 1.6 s, reopen ≈ 60 ms on the reference machine; best effort on Android (mlock budget). | E-0 [M]; MDK default kept. |
 | §4 | Marmot specification snapshot `487afcd1` (last spec commit before the MDK tag); one `nostr` revision (the MDK tag's) in the build. | E-0. |
 | §7.4, App. C E-3, App. D | **ADR-002 decided: A, datagram-first** — Datagram3 with the router's sender check, Datagram2 for the retry; frame-layer requirements measured (one unit then wait for its `ACK` to a peer without a session, a retry timer on every unit, 8 × 4 KiB window). | E-3 [M], CI run 49144302859. |
@@ -750,7 +751,7 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 
 **Phase 0 — Pinning, ADRs, experiment plan.** Pin the MDK tag and commit, the Marmot spec commit and the i2pd base. ADR skeletons. Resolve [TV] items that block Phase 1. **E-0**: the MDK engine over an INIM transport stand-in without any Nostr transport crate (1:1, group, concurrent commits, crash, no relay list, Welcome sizes) — decides the engine pin (ADR-001).
 
-**Phase 1 — Fork and transport proof of concept (experiments E-1…E-9, Appendix C).** Two independent routers, Encrypted LeaseSet with per-client DH auth, key ring, runtime authorize/revoke, datagram vs streaming, reply path, LeaseSet capacity, restart, traffic audit. *Gate: ADR-002 decided; Appendix B filled with verified behavior.*
+**Phase 1 — Fork and transport proof of concept (experiments E-1…E-10, Appendix C; E-10 by owner decision of 2026-12-14).** Two independent routers, Encrypted LeaseSet with per-client DH auth, key ring, runtime authorize/revoke, datagram vs streaming, reply path, LeaseSet capacity, restart, traffic audit. *Gate: ADR-002 decided; Appendix B filled with verified behavior.*
 
 **Phase 2 — Core skeleton, identity, storage, daemon + minimal CLI.** `inimd`, `inim info`, identity import/export, SQLCipher, Keystore abstraction, migrations, lock/unlock.
 
@@ -1025,7 +1026,8 @@ Each row requires: observed behavior on the pinned fork, a two-router test, and 
 2. If Marmot/WhiteNoise still have no large-group design when Phase 12 starts: choose between Light MLS and epoch-keyed channels (ADR-016), including which guarantees are acceptable for communities of 10⁴+ members.
 3. LeaseSet padding (F-3, §7.5): four buckets {16, 32, 64, 82} or one bucket (always 82).
 4. Enrollment under the F-4 allowlist (§6.5 step 3): narrow exception or separate enrollment Destination (ADR-005).
-5. Whether E-10 belongs to the Phase 1 exit gate.
+
+**Also decided (2026-12-14):** E-10 belongs to the Phase 1 exit gate.
 
 ---
 
