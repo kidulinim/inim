@@ -13,7 +13,7 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 |---|---|---|
 | Rust edition | 2024 | PINNED (specification §4) |
 | Rust toolchain | **1.97.1** — the MDK tag's (`rust-toolchain.toml` at `v0.23.0`); `crates/rust-toolchain.toml` | PINNED with the MDK tag (ADR-001) |
-| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-core`, `inim-ipc`, `inimd`, `inim-cli`); `inim-mls` 1.97 | CI job `msrv` |
+| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inimd`, `inim-cli`); `inim-mls`, `inim-node` 1.97 | CI job `msrv` |
 
 ## Marmot / MLS engine (ADR-001, accepted)
 
@@ -64,7 +64,9 @@ AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency
 | Item | Value |
 |---|---|
 | App payload | Marmot app event (JSON, Nostr-style id over author, `created_at`, kind, tags, content); chat kind 9; INIM fixes `created_at` at send time (logical message id) |
-| Transport binding | INIM I2P binding (ADR-021): raw MLS bytes, content-derived transport ids, Welcomes inside the I2P session |
+| Transport binding | INIM I2P binding (ADR-021, [transport-i2p.md](docs/transport-i2p.md)): frames (`inim-wire`, wire version 1, frame size 6 571 B, ≤ 64 fragments), raw MLS bytes, transport ids recomputed by the receiver, Welcomes inside the I2P session |
+| INIM app payloads | Marmot app kind 30078 with a `d` tag (`inim.profile.v1`, …; ADR-003) |
+| INIM app components | `0x8001`, `0x8003`, `0x800c` (+ leaf-only `0x8009`); never `0x8004` (set explicitly, `inim-mls` `INIM_APP_COMPONENTS`) |
 | Compatibility | content-compatible with Marmot v2; **not** wire-compatible with WhiteNoise clients (different transport) |
 
 ## Rust crates (supporting)
@@ -82,7 +84,7 @@ dependencies as resolved on 2026-12-14:
 | `chacha20poly1305` | 0.10.1 | DB-key wrap |
 | `sha2` | 0.10.9 | migration checksums, transport ids |
 | `hkdf` | 0.12.4 | database keys |
-| `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`) |
+| `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`), profile events (`inim-node`) |
 | `getrandom` | 0.3.4 | key, salt, nonce, token generation |
 | `zeroize` / `subtle` | 1.9.0 / 2.6.1 | secret wiping, constant-time compares |
 | `rustix` | 1.1.4 | euid, umask, `O_NOFOLLOW`, signals in tests |
@@ -90,7 +92,10 @@ dependencies as resolved on 2026-12-14:
 | `tracing` / `tracing-subscriber` | 0.1.44 / 0.3.23 | logs (never secrets) |
 | `thiserror` | 2.0.21 | error types |
 | `hex` | 0.4.3 | encodings |
-| `tempfile` | 3.27.0 | tests only |
+| `tempfile` | 3.27.0 | tests only (and `inim-node`'s test-only feature `sim`) |
+
+Test-only tooling: `python3` (standard library only) runs the independent
+decoder of the binding vectors (`crates/ci/wire-vectors.py`, test W3).
 
 Every version that ships goes into this file. MSRV 1.90 of the engine-free
 crates is checked by the `build-core` workflow (job `msrv`).

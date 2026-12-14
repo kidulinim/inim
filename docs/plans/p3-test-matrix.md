@@ -39,14 +39,15 @@ than 6 571 bytes was handed to the simulated transport.
 | G2 | D03, D04 | `g2_group_lifecycle` | 5 nodes: create with 2, invite 2, rename, remove 1, messages from every member at every epoch; the removed member reads nothing of the new epoch; snapshots equal for the remaining members |
 | G3 | D04 | `g3_fragmented_welcome` | a Welcome of ≥ 34 000 B (≥ 99 invitees, only one of them a node) crosses in ≥ 6 fragments with one fragment dropped once; only that fragment is resent; the invitee joins |
 | P1 | D05 | `p1_two_databases` | INIM and engine databases are SQLCipher files with HKDF keys from the root key; the INIM database has the migration 0002 tables and no MLS or transport-record table; after a clean restart groups, peers, issued KeyPackages, messages and profiles are all there and messaging continues |
-| P2 | D05 | `p2_projection` | each delivered app payload is one `messages` row (by MLS message id); the engine's durable event outbox is empty after projection (`MessageReceived` and `GroupJoined`); an invalidated payload becomes `invalidated` |
+| P2 | D05 | `p2_projection`, `p2_invalidation` | each delivered app payload is one `messages` row (by MLS message id); the engine's durable event outbox is empty after projection (`MessageReceived` and `GroupJoined`); an invalidated payload becomes `invalidated` (the last clause: `p2_invalidation`) |
 | C1 | D06 | `c1_restart_boundaries` | a node restarts (all handles dropped) at each boundary — after `send` before freezing; after freezing before the first fragment; between fragments; after `ingest` before the `ACK`; after DELIVERED arrived before confirming; after confirming before the owed Welcome; with a reassembly in progress — and afterwards: no message lost or doubled in `messages`, no epoch applied twice, snapshots equal |
 | C2 | D06 (= §15.1 "Engine crash safety") | `c2_sigkill_stress` | a child process runs 3 nodes on encrypted files with a file-backed network: 60 steps of messages (every 5th one of 10–20 KB, so fragmented), a rename every 10 steps, one invite; killed with `SIGKILL` at seeded times 15 times during the workload, then runs to completion. Every logical message exactly once in each receiver's `messages`; none missing; no `GroupUnrecoverable`; snapshots equal; a fresh message from each node arrives |
 | V1 | D07 | `v1_fault_campaign` | 20 seeds × 5 nodes: per-datagram loss 10 %, duplication 10 %, delay 0–2 s (reordering), one partition splitting the nodes 2 / 3 for 30–120 s, then healed; concurrent renames, invites, a removal and messages. After the network settles: snapshots equal for every member; every not-invalidated message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
+| V1b | D07 | `v1b_fault_campaign_one_side` | V1's campaign (20 seeds × 5 nodes, same faults, partition, invite, removal, messages) with the renames by one admin, so no fork spans the partition: snapshots equal for every member; every message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
 | V2 | D07 | `v2_concurrent_commits` | two admins commit in the same epoch under delay and duplication; all members converge on one branch; nothing applied before its publication was confirmed (no epoch change at the committer before the first DELIVERED) |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
-| X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other 36 vectors with the reason each is not run is printed |
+| X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
 | X4 | D08 (= AC-T-23) | `x4_no_relay_list` | INIM KeyPackages never advertise `0x8004`; an engine creating a group that requires `0x8004` cannot add an INIM KeyPackage; no frame of any test carries a URL scheme |
 | F1 | D09 | `f1_validation` | valid kind-0 accepted; tampered signature or content, pubkey ≠ MLS sender, > 2 048 B, non-JSON content refused; `created_at` older or equal ignored; fields other than `name`, `display_name`, `about`, `automated` dropped; over-long fields refused |
 | F2 | D09 | `f2_distribution` | `profile.update` is sent after a 1:1 is established and on change, and into groups; every receiver keeps the newest valid; it survives a restart |
@@ -55,6 +56,24 @@ than 6 571 bytes was handed to the simulated transport.
 
 Rows marked "(= §15.1 …)" are the same criterion as that §15.1 row; C2 is
 §15.1 "Engine crash safety", the F rows §15.1 "Profiles", X4 AC-T-23.
+
+## Changes before the first run (2026-12-14)
+
+Made while implementing, before any CI run; no row was relaxed after a run.
+
+- **V1b** added. V1 as written (renames from admins on both sides of the
+  partition) splits the group for good with MDK v0.23.0 (results, finding
+  1): V1 stays as it is, as an ignored test marked blocked upstream; V1b
+  covers everything else.
+- **P2**: its last clause needs a branch that loses after delivery, which
+  the same engine behavior prevents; it is its own test `p2_invalidation`,
+  ignored and marked blocked upstream. The other clauses are
+  `p2_projection`.
+- **X3**: MDK `v0.23.0` has 34 portable scenario vectors, not 37 (the count
+  had included other fixture kinds); "the other 36" → "the other".
+- **K3**: the engine refuses to build a KeyPackage whose proof is by
+  another key, so that forgery cannot be produced; the test keeps the
+  attempt and runs the other two.
 
 ## Run
 
@@ -70,6 +89,7 @@ test names; measurements go to `p3-report.txt` (as `e0-report.txt`).
 ## Decision rule
 
 All rows pass → AC-P3-D01…D09 IMPLEMENTED, COMPLETE with the `build-core`
-run of record. A failing row is an INIM defect (fix, rerun) or an engine
+run of record. A row blocked upstream keeps its criterion open (BLOCKED) until
+the engine is fixed; it is not replaced by its narrower sibling. A failing row is an INIM defect (fix, rerun) or an engine
 defect (report upstream with a reproducer). No row is weakened after its
 first run; a changed criterion is a new row.

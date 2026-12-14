@@ -41,7 +41,7 @@ puts the same node behind the daemon (tokio, I2CP, the real
 network with virtual time, so every fault run is reproducible from its seed.
 
 **Peers.** A node knows its peers as `(npub, Destination hash)` pairs in the
-INIM database (`peers`). Phase 4 fills it through Enrollment; Phase 3 tests
+INIM database (`peer_auth`, spec §9.1). Phase 4 fills it through Enrollment; Phase 3 tests
 fill it directly. A frame from a Destination that is not a peer is dropped
 before parsing (§7.6). Fanout endpoints stay member ids
 (`inim-member:<hex>`, E-0); the node resolves the Destination when it sends,
@@ -183,7 +183,7 @@ application and is not engine state:
 
 | Table | Holds | Key |
 |---|---|---|
-| `peers` | npub ↔ Destination hash, state | npub |
+| `peer_auth` | npub ↔ Destination hash, state (credential labels: Phase 4) | npub |
 | `kp_issued` | KeyPackages issued per peer (§5) | (peer, request id) |
 | `messages` | delivered Marmot app payloads (chat kind 9 and other kinds), author, epoch, state `delivered` / `invalidated` | MLS message id (unique), app event id |
 | `profiles` | newest valid kind-0 event per npub (§5.4) | npub |

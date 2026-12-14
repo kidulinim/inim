@@ -44,4 +44,19 @@ of Marmot v2, and INIM uses it as it is:
   advancing. PASS (local, 2026-12-14).
 - E0-4b/4c/4e: crash before and after freezing a commit, SIGKILL stress with
   renames every 10 steps. PASS.
-- Phase 3: delay, duplication, partition and crash over real frames (§15.1).
+- Phase 3 ([p3-results.md](../plans/p3-results.md)): V2 (two admins, same
+  epoch, 0–2 s delay, 10 % duplication, 5 seeds) converges on the branch
+  of the lower committer, as convergence.md orders it, and no committer
+  applies its commit before the first DELIVERED; C1/C2 crash and SIGKILL
+  over real frames; V1b (one committer during a 2|3 partition) converges.
+- **Open upstream (Phase 3)**: two admins on opposite sides of a partition,
+  each confirmed by a member on its side, never merge after the heal
+  (MDK v0.23.0 keeps the other commit `Buffered` and runs no pass). Matrix
+  row V1 is blocked until the engine handles it; reproducer
+  `crates/inim-node/tests/persistence.rs::fork_after_partition_never_merges`.
+
+## Group status shown to the user (Phase 3)
+Engine lifecycle `Unrecoverable` → **`FORKED`** (sending halts); `Recovering`
+→ `recovering` (the engine repairs and queues sends); anything else → `ok`
+(`Node::group_status`). A forced `FORKED` for AC-T-17 waits for a way to
+reach `Unrecoverable` deliberately.

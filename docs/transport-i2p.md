@@ -1,0 +1,34 @@
+# The INIM I2P binding (Marmot transport document)
+
+Answers the Marmot transport checklist (`marmot-protocol/marmot`
+`transports/README.md` at `487afcd1`) for INIM's binding. Decisions: ADR-021,
+[p3-binding.md](plans/p3-binding.md); code: `crates/inim-wire` (frames),
+`crates/inim-node` (node), `crates/inim-mls` (engine side); verification:
+[p3-results.md](plans/p3-results.md). It defines delivery only: no Marmot
+account identity, app payload shape, credential binding, branch selection or
+component bytes (those stay Marmot's).
+
+| Checklist item | INIM I2P binding |
+|---|---|
+| Transport name and version | `inim-i2p`, wire version 1 (frame key `v`; another value is refused with `protocol_mismatch`, never downgraded) |
+| Group delivery address | the MLS group id (`EVENT` body field `g`). INIM never installs the Nostr routing component, so the engine's transport group id is the MLS group id |
+| Recipient inbox address | none: a Welcome goes directly to the invitee's I2P Destination, which the inviter holds as an authorized peer |
+| Envelope for group messages | one INIM frame (deterministic CBOR, ADR-003): `{v: 1, t: 2 (EVENT), id, fr?, b}`, body `{k: 0, g: group id, m: MLS message bytes}`; transport id `SHA-256("INIM/i2p/msg/v1" ‖ u64be(len m) ‖ m)`, frame id = its first 16 bytes |
+| Envelope for Welcomes | `EVENT` body `{k: 1, m: MLS Welcome bytes}`, raw inside the end-to-end encrypted, destination-authenticated I2P session (no inbox seal); transport id `SHA-256("INIM/i2p/welcome/v1" ‖ u64be(32) ‖ recipient account id ‖ u64be(len m) ‖ m)` |
+| Publish targets and acknowledgement | one target per recipient: the commit's committed roster without the sender, or the invitee for a Welcome. The receiver answers `ACK` `RECEIVED` per fragment and `DELIVERED` once `ingest`/`join_welcome` returned and the application side is projected. A commit is confirmed to the engine on the **first `DELIVERED`** (never on `RECEIVED`, never on local queueing). Not acknowledged, so the sender retries: engine errors, `TransportDeferred`, and a group message for a group not joined yet |
+| Redundant fanout, outstanding obligations | the engine's frozen `OutboundFanout` is the outbox (written before the first send). Every outstanding target is retried with identical bytes: first after 3 s, ×2, ±20 % deterministic jitter, cap 10 min; Datagram3 first, Datagram2 on the first retry, alternating; a cold peer gets one unit, then the next on its ACK or after 200 ms; window 8 units. After the first ACK the other targets are retried for 14 days, then abandoned; targets of members who left are abandoned. A restart resends every outstanding target |
+| Receive filters / fetch rules | frames are accepted only from authorized peers' Destinations (dropped before parsing otherwise). No fetch in Phase 3; catch-up `SYNC_REQ`/`SYNC_RESP` from any member in Phase 8 |
+| Duplicate ids and replay | the receiver recomputes the transport id from the bytes (never trusts the wire); the engine de-duplicates by id; a recently completed frame is re-acknowledged without reprocessing; the application stores a payload once per MLS message id and per app event id |
+| Stale-input hints | none in the envelope |
+| Validation before peeling | frame size ≤ 6 571 B per datagram; canonical CBOR, known keys only, known type; fragments `count` 2…64, `index < count`; reassembly ≤ 8 frames per peer, 4 MiB, 120 s; a reassembled body whose recomputed id does not match its frame id is dropped without ACK |
+| Required components / capabilities | INIM KeyPackages advertise `0x8001`, `0x8003`, `0x800c` and the leaf-only `0x8009`; never `0x8004`. A group, Welcome or KeyPackage requiring the Nostr routing component is refused (`relay_list_not_inim`) |
+| Privacy of exposed metadata | inside I2P, only authorized peers see frames; a frame carries no sender, conversation name, content or file name; the group id is the only conversation-linked datum and is visible only to the members' Destinations. The `ACK` diagnostic carries an epoch and 8 bytes of a digest of an exporter secret, which reveal nothing about the key. Router metadata (timing, sizes) is I2P's; frames are fragmented to one size class (≤ 6 571 B) |
+
+KeyPackages (not a checklist item, transport-specific delivery): `KP_FETCH`
+(empty body) / `KP_RESP` `{q, k}` or `{q, e}` over the authorized session, a
+fresh KeyPackage per peer, idempotent by request id, at most two unconsumed
+per peer, never published; the requester checks identity, profile,
+capabilities, lifetime and the absence of `0x8004`.
+
+Interop: content-compatible with Marmot, not wire-compatible with the Nostr
+binding (spec §6.1). Vectors: `crates/inim-wire/vectors/wire.v1.json`.

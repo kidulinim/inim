@@ -122,6 +122,25 @@ mlock and wipe of SQLite memory, process-wide, so it covers the INIM
 database too). Engine database creation ≈ 1.6 s, reopen ≈ 60 ms; best effort
 on Android (mlock budget). Kept.
 
+## Phase 3 refinement (lane L3, 2026-12-14)
+- The engine keeps transport records only for convergence and releases them
+  (Marmot `retained-history.md`); it is not a chat history. INIM therefore
+  keeps the delivered app payloads itself: migration 0002 adds `messages`
+  (plus `peers`, `kp_issued`, `profiles`, `petnames`). This corrects spec
+  §9.1 ("no INIM `messages` table").
+- `messages.message_id` is the engine's id of the MLS message (SHA-256 of
+  the MLS bytes, as in `MessageReceived`), `app_event_id` is unique per
+  group so a re-sent logical message is stored once. The projection writes
+  rows idempotently and only then deletes `MessageReceived` **and
+  `GroupJoined`** from the engine's durable outbox (E-0 deleted only the
+  former). `AppMessageInvalidated` marks a row `invalidated`; at open, rows
+  whose engine record is `EpochInvalidated` are marked too.
+- The engine's frozen fanout is the outbox; per-fragment progress is kept
+  in memory and a restart resends every outstanding target whole.
+- Own sent messages get an `out` row right after the freeze; a crash
+  between the freeze and that row leaves the message sent without an own
+  row (to be reconciled from the engine's sent record, Phase 5).
+
 ## Verification
 E-0 rows E0-2…E0-4 (contract, crash at every boundary, SIGKILL stress);
 Phase 3 repeats them over real frames. Blocking DB access on dedicated

@@ -1,6 +1,6 @@
 # ADR-003: Serialization and INIM application kind registry
 
-Status: CBOR profile **accepted for all INIM-own structures** (owner, 2026-12-13); frame-type registry still draft
+Status: CBOR profile **accepted for all INIM-own structures** (owner, 2026-12-13); frame-type registry and the INIM app-payload kind **decided for Phase 3** (lane L3, 2026-12-14, [p3-binding.md](../plans/p3-binding.md) §2, §8)
 
 ## Context
 INIM-own wire structures need one canonical encoding; Marmot events must stay byte-for-byte as MDK produces them (Nostr event JSON).
@@ -55,9 +55,28 @@ the router boundary (C++ fork, F-8) and in Rust, it carries field names and
 optional fields, and its RFC 8949 §4.2 deterministic mode gives one encoding
 per value.
 
-## Reserved type table
-| Type | Status |
-|---|---|
-| HELLO, EVENT, ACK, KP_FETCH, KP_RESP, SYNC_REQ, SYNC_RESP, ENROLL_REQ, ENROLL_RESP, PING | defined §6.3 |
-| MAILBOX_PUT, MAILBOX_GET, MAILBOX_ACK, KP_PUBLISH, KP_LOOKUP | reserved for relays (§19) |
-| HUB_JOIN, HUB_EVENT, HUB_SYNC | reserved for group hubs (§19) |
+## Frame type registry (Phase 3)
+| Code | Type | Status |
+|---|---|---|
+| 1 | `HELLO` | defined; body `{vs, fs, mf}` |
+| 2 | `EVENT` | defined; body `{k, g?, m}` |
+| 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}` |
+| 4 | `KP_FETCH` | defined; empty body |
+| 5 | `KP_RESP` | defined; body `{q, k}` or `{q, e}` |
+| 6, 7 | `SYNC_REQ`, `SYNC_RESP` | codes fixed; bodies Phase 8 |
+| 8, 9 | `ENROLL_REQ`, `ENROLL_RESP` | codes fixed; bodies Phase 4 (ADR-005) |
+| 10 | `PING` | defined; empty body, answered by RECEIVED |
+| 32–36 | `MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`, `KP_PUBLISH`, `KP_LOOKUP` | reserved for relays (§19); dropped and counted |
+| 48–50 | `HUB_JOIN`, `HUB_EVENT`, `HUB_SYNC` | reserved for group hubs (§19); dropped and counted |
+
+Frame map keys `v`, `t`, `id`, `fr`, `b`; `v` = 1 (another value:
+`protocol_mismatch`, no downgrade). Codec and vectors: `crates/inim-wire`.
+
+## INIM app payloads inside MLS (Phase 3)
+INIM's own application payloads are Marmot app events of **kind 30078**
+(NIP-78 application data) told apart by their `d` tag: `inim.profile.v1`
+(content = the signed kind-0 event JSON, spec §5.4), later
+`inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`,
+`inim.read.v1`. One kind for all of them, so no collision with the kinds
+Marmot allocates (its registry is not an allowlist); this table is the
+registry of the `d` tags.

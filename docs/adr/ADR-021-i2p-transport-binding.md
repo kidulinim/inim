@@ -1,8 +1,12 @@
 # ADR-021: INIM I2P transport binding for Marmot
 
-Status: draft (Phase 0) — the E-0 stand-in is implemented and tested
-(2026-12-14); the wire binding is decided before Phase 3 code over real
-frames, after ADR-002 (data plane) and E-10 (datagram size).
+Status: **accepted for Phase 3** (lane L3, 2026-12-14) — items 1–6 below
+decided (item 2 by E-10, the others in
+[p3-binding.md](../plans/p3-binding.md)); implemented in `crates/inim-wire`
+and `crates/inim-node`, verified by the Phase 3 matrix
+([p3-test-matrix.md](../plans/p3-test-matrix.md),
+[p3-results.md](../plans/p3-results.md)). The E-0 stand-in it replaces is
+described below for the record.
 
 ## Context
 Marmot v2 separates the protocol from its transports: a transport binding
@@ -21,8 +25,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
 - **Ids**: a group message's transport id is
   `SHA-256("INIM/i2p/msg/v1" ‖ len ‖ ciphertext)` — content-derived, so a
   retry of the frozen bytes has the same id and receivers de-duplicate it
-  (`Ignored{Duplicate}`, E0-4a); a Welcome delivery's id is
-  `SHA-256("INIM/i2p/welcome/v1" ‖ local id ‖ recipient ‖ ciphertext)`.
+  (`Ignored{Duplicate}`, E0-4a); a Welcome delivery's id was
+  `SHA-256("INIM/i2p/welcome/v1" ‖ local id ‖ recipient ‖ ciphertext)`
+  (Phase 3 drops the local id, which the receiver cannot know).
 - **Welcome confidentiality**: the Welcome ciphertext travels raw inside the
   end-to-end encrypted, destination-authenticated I2P session to the invitee
   (spec §6.5 step 5); no extra seal. (The engine's `InboxSealed` path stays
@@ -34,7 +39,54 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
 - **No Nostr transport code**: no `transport-*`, relay, pool, SDK, session or
   app crate; no async runtime in the engine closure (E0-1b).
 
-## Open (decide here before Phase 3 code)
+## Decided for Phase 3 (2026-12-14; details in p3-binding.md)
+
+1. **Frames** (§6.3, ADR-003 profile): CBOR map `v`, `t`, `id`, `fr`, `b`;
+   `EVENT` body `{k: 0 group | 1 Welcome, g: group id (k = 0), m: MLS bytes}`.
+   Transport ids are **recomputed by the receiver** from `m` (Welcome:
+   `SHA-256("INIM/i2p/welcome/v1" ‖ u64be(32) ‖ recipient ‖ u64be(len) ‖ m)`,
+   recipient = the receiver's own account id); the `EVENT` frame id is the
+   first 16 bytes; a body whose recomputed id does not match is dropped
+   without ACK. Frames from a Destination that is not a peer are dropped
+   before parsing (Phase 4 may admit MLS-protected `EVENT`s from an unknown
+   Destination for migration, ADR-005).
+2. **Size** (E-10): no datagram above **6 571 B** leaves the node; larger
+   frames are fragmented (≤ 64 fragments, ≈ 418 KB); reassembly 8 frames per
+   peer, 4 MiB, 120 s.
+3. **ACK levels**: RECEIVED per fragment (selective retransmit) and for
+   `PING`; DELIVERED only after `ingest`/`join_welcome` returned and the
+   INIM side was projected; **H2 confirms on DELIVERED only**. DELIVERED
+   carries `[epoch, 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖
+   exporter("marmot/group-event"))]`; a sender counts `epoch_mismatch`.
+   Not acknowledged (the sender retries): engine errors,
+   `TransportDeferred`, and a group message for a group not joined yet
+   (`Ignored{UnknownGroup}` — its Welcome is still on the way; found by V1b).
+4. **KeyPackages**: `KP_FETCH` / `KP_RESP` over the authorized session, a
+   fresh KeyPackage per peer, idempotent by request id, ≤ 2 unconsumed per
+   peer, never published; checked by the requester (identity = the peer's
+   npub, Current profile, current capabilities, unexpired, no `0x8004`). The
+   engine's KeyPackages are last-resort ones that OpenMLS keeps after a
+   join, so the issuer deletes the one a joined Welcome names (its
+   KeyPackageRef is in the Welcome's group secrets).
+5. **Retry**: first after 3 s, ×2, ±20 % deterministic jitter, cap 10 min;
+   Datagram3 first, Datagram2 on the first retry, alternating; a cold peer
+   gets one unit, then the next on its ACK or after 200 ms; window 8;
+   retries resend only fragments not RECEIVED. Secondary targets 14 days
+   after the first ACK, then abandoned; targets of members who left are
+   abandoned; `KP_FETCH` gives up after 6 attempts (`kp_unavailable`).
+6. **Conformance**: binding vectors `crates/inim-wire/vectors/wire.v1.json`
+   checked by an independent Python decoder; BIP-340 vectors; the Marmot
+   kind-1210 example; the engine's conformance snapshots as the oracle; the
+   MDK `current-profile-required-set/v1` vector replayed over the binding;
+   the transport checklist in [transport-i2p.md](../transport-i2p.md).
+
+**Found in Phase 3, open upstream**: when two admins on opposite sides of a
+partition each get their commit confirmed and applied, the healed group
+never merges (each member keeps the other commit `Buffered`, no pass runs;
+MDK v0.23.0). Reproducer `fork_after_partition_never_merges`; matrix row V1
+blocked, V1b covers the rest (p3-results.md).
+
+## Original open list (Phase 0)
 
 1. Frame mapping (spec §6.3): one `EVENT` frame per MLS message; frame
    header fields (group id, transport id, kind), and whether the transport id

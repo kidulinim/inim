@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -230,7 +230,7 @@ All versions (MDK tag and commit, OpenMLS revision, Marmot spec commit, i2pd for
 - Long-term Nostr-compatible secp256k1 key. `nsec` is exposed only through explicit, confirmed export.
 - Import of an existing `nsec` is supported by design (§1). Generating a fresh identity is the UI default for new users; the import path warns that the `npub` appears in every MLS credential, so all contacts and group members can link this messenger identity to that Nostr identity. I2P hides network location, not the `npub`.
 - The same profile is used by UI, CLI and agents through the owning core.
-- Optional later: external signer support (e.g., NIP-55 on Android) so the `nsec` never enters the app. The core needs Schnorr signing (account identity proofs, profile events, cards) and NIP-44 ECDH where the I2P binding seals Welcomes with the account key (ADR-021), so the signer must offer both. ADR when scheduled.
+- Optional later: external signer support (e.g., NIP-55 on Android) so the `nsec` never enters the app. The core needs Schnorr signing (account identity proofs, profile events, cards). The I2P binding does not seal Welcomes (ADR-021), so it needs no NIP-44 ECDH; a hub that stores Welcomes for others (§19) would. ADR when scheduled.
 
 ### 5.2 Marmot identity and MLS credentials [V: Marmot spec `foundation/identity.md`]
 
@@ -250,7 +250,7 @@ A profile is what a user says about themselves: optional, untrusted, and only ev
 
 - **Content:** a NIP-01 **kind-0 metadata event** signed by the npub, content JSON with `name` (≤ 64 chars), `display_name` (≤ 64), `about` (≤ 256) and INIM's `automated` (bool, §10.5). Every other field (`picture`, `banner`, `website`, `lud16`, `nip05`, …) is dropped: they are clearnet URLs or identifiers the core must never dereference. Event ≤ 2 KB. An avatar is a later feature (Phase 9, delivered as an encrypted file inside MLS, never as a URL).
 - **Nostr-compatible:** the format is kind 0, so a user who imports an existing Nostr identity can paste their existing kind-0 event; the core verifies its signature against the profile's npub, keeps the allowed fields and re-signs only if the user edits it. The core never fetches it from relays.
-- **Distribution:** never in the ContactCard (a card may be public, a QR may be photographed) and never published. Sent as an MLS application message `profile.update` (§6.3 kind registry, ADR-003) into each established 1:1 conversation, after establishment and on change; into groups per the user's setting (default: on). The Invitation may carry only an optional `inviter_name` hint so the invitee knows who invited them; it is shown as unverified.
+- **Distribution:** never in the ContactCard (a card may be public, a QR may be photographed) and never published. Sent as an MLS application message (Marmot app event of kind 30078, tag `["d", "inim.profile.v1"]`, content = the signed kind-0 event; ADR-003) into each established 1:1 conversation, after establishment and on change; into groups per the user's setting (default: on). The Invitation may carry only an optional `inviter_name` hint so the invitee knows who invited them; it is shown as unverified.
 - **Receiving:** keep the newest valid event per npub (`created_at`, signature, size, allowed fields); an older or invalid one is ignored, never an error to the sender.
 - **Display:** a **local petname** set by the user always wins and is never shared. Otherwise the self-declared name is shown marked as unverified together with a short fingerprint of the npub; two contacts with the same name are always shown with fingerprints. Names are untrusted data (§10.5) for agents and the UI alike.
 - Formats and limits go into ADR-005; tests in §15.1.
@@ -276,21 +276,22 @@ Rules for integrating the engine:
 |---|---|
 | Publish/fetch KeyPackages | KeyPackages delivered in Enrollment and on `KP_FETCH` over an authorized channel (§6.4) |
 | Carry group messages; total order of commits | Direct fan-out over I2P; the engine's convergence picks the canonical branch (§6.7); member-held logs (§6.8) |
-| Deliver Welcome (gift wrap to the account inbox) | Direct frame to the invitee over the authorized channel; the binding's inbox sealer (ADR-021) |
+| Deliver Welcome (gift wrap to the account inbox) | Direct `EVENT` frame (k = 1) to the invitee inside the authorized, end-to-end encrypted I2P session; no inbox seal (ADR-021; a sealer stays available for hubs, §19) |
 | Offline buffer | Sender outbox now; member-as-relay sync (§6.8); I2P hubs later (§19) |
 | Discovery of other members' endpoints | MLS-carried transport offers (§6.6) |
 | Profiles (kind 0 on relays) | `profile.update` inside MLS conversations (§5.4) |
 
 ### 6.3 Frames
 
-INIM's own wire object, CBOR (ADR-003, accepted). Version, type and ids are the only clear fields outside the Marmot payload.
+INIM's own wire object, CBOR (ADR-003, accepted). Version, type and ids are the only clear fields outside the Marmot payload. Encoded as a map with keys `v`, `t`, `id`, `fr`, `b`; type codes in ADR-003; codec and vectors in `crates/inim-wire` (ADR-021).
 
 ```rust
 struct Frame {
-    v: u16,                  // wire version
+    v: u16,                  // wire version (1); another value: protocol_mismatch
     t: FrameType,            // see below
-    id: [u8; 16],            // random per logical frame; identical on every retry
-    frag: Option<(u16,u16)>, // (index, count) when fragmented
+    id: [u8; 16],            // EVENT: first 16 bytes of the transport id, which the
+                             // receiver recomputes; others: random. Same on every retry
+    frag: Option<(u16,u16)>, // (index, count) when fragmented, count 2..=64
     body: Vec<u8>,
 }
 ```
@@ -299,19 +300,19 @@ struct Frame {
 |---|---|
 | `HELLO` | protocol versions, features, max frame size |
 | `EVENT` | one Marmot transport message of the INIM I2P binding (group message or Welcome delivery), bytes as the binding defines them (ADR-021) |
-| `ACK` | list of frame ids + level (`RECEIVED` or `DELIVERED`) + optional `(epoch, epoch_auth_trunc)` for diagnostics |
+| `ACK` | list of frame ids + level (`RECEIVED` per fragment, or `DELIVERED` after `ingest`) + optional `(epoch, 8-byte exporter digest)` for diagnostics |
 | `KP_FETCH` / `KP_RESP` | request/response for a KeyPackage |
 | `SYNC_REQ` / `SYNC_RESP` | missing messages for a group (§6.8) |
 | `ENROLL_REQ` / `ENROLL_RESP` | contact enrollment (§6.5) |
 | `PING` | liveness |
 
-INIM application payloads inside MLS (not frames) are Marmot app events with INIM kinds registered in ADR-003: `transport.offer`, `transport.rotate`, `card.update`, `profile.update`, read receipts.
+INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, read receipts).
 
 Requirements:
 
 - No `sender_npub`, conversation id, file name, call type or plaintext in the frame. The sender's identity is established by MLS processing, never by a frame field.
 - The only conversation-linked routing datum visible to a peer is the binding's group delivery address (ADR-021). It is exposed only to authorized peers inside I2P. Document it.
-- Maximum frame size and fragmentation: the largest I2CP `SendMessage` payload is 62 686 bytes [M: F-9]; the frame size is 6571 bytes of datagram payload (7 tunnel messages) [M: E-10, CI run 49229625256]. Frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit. Welcome sizes grow with group size (E-0 measures 2, 32, 100 members).
+- Maximum frame size and fragmentation: the largest I2CP `SendMessage` payload is 62 686 bytes [M: F-9]; the frame size is 6571 bytes of datagram payload (7 tunnel messages) [M: E-10, CI run 49229625256]. Frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit; at most 64 fragments (≈ 418 KB), else `frame_too_large`. No datagram above the frame size is handed to the router [M: Phase 3 G0]. Welcome sizes grow with group size (E-0 measures 2, 32, 100 members; 99 invitees: 34 528 B, 6 fragments [M: Phase 3 G3]).
 - Frames from a destination that is not allowlisted are dropped before parsing, except as allowed in §7.6 (migration).
 - Fuzz the parser (§15).
 
@@ -320,7 +321,7 @@ Requirements:
 - KeyPackage lifecycle (pool, last-resort package, rotation, validity) follows the engine and the pinned Marmot spec.
 - A **separate KeyPackage is issued per authorized peer** where practical, so that a peer cannot consume or enumerate the pool used for others.
 - Delivery: inside `ENROLL_REQ/RESP`, and on demand via `KP_FETCH` from an authorized peer. Never published.
-- Private material for a KeyPackage is deleted from storage when a Welcome consumes it (engine/OpenMLS deletion rules; document flash-storage limits, §9.2).
+- Private material for a KeyPackage is deleted from storage when a Welcome consumes it. The engine's KeyPackages are last-resort ones, which OpenMLS keeps after a join, so the core deletes the one a joined Welcome names (ADR-021) [M: Phase 3 K4]; document flash-storage limits, §9.2.
 - Invalid or expired KeyPackages are rejected per upstream rules (the engine also refuses known non-conforming capability advertisements); the peer is asked for a fresh one.
 
 ### 6.5 Contact establishment: Card, Invitation, Enrollment
@@ -408,15 +409,16 @@ Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured nu
 
 MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own rules (CR-1…CR-4). The pinned engine implements this as part of Marmot: **publish-before-apply** (a local change is staged, published, and applied only after the caller confirms publication) and **distributed convergence** (every honest client that receives the same valid messages lands on the same canonical branch, independent of arrival order; recovery states for branches that lost). INIM uses it unmodified. INIM's requirements:
 
-- **Delivery confirmation:** a commit is confirmed to the engine on the **first recipient's transport ACK** (the commit is then outside the device and must be applied); the other recipients are retried with the identical bytes from the frozen fanout until they ACK or leave the group. Never on local queueing alone. [M: E-0]
+- **Delivery confirmation:** a commit is confirmed to the engine on the **first recipient's `DELIVERED` ACK** (never on `RECEIVED`) (the commit is then outside the device and must be applied); the other recipients are retried with the identical bytes from the frozen fanout until they ACK or leave the group. Never on local queueing alone. [M: E-0]
 - **Host contract (normative; ADR-007, ADR-021) [M: E-0]:**
   - **H1 freeze before send:** every engine output (commit, app message, Welcome, automatic commit or proposal) is recorded as an `OutboundFanout` in the engine database before its first transmission, one endpoint per recipient Destination; a target is marked attempting before it is sent to. Recipients of a commit are the **committed** roster of its epoch (a member being removed receives the commit that removes them; an invitee receives a Welcome, not the commit). Welcomes of an invite are released only after the commit is confirmed (the engine's owed-Welcome index).
   - **H2 confirm:** first ACK → `confirm_published_fanout`; a message regenerated from a queued intent names the intent in its fanout and its first ACK retires the intent.
   - **H3 receive:** a frame is ACKed only after `ingest` returned; delivered events are projected into the INIM database keyed by message id (idempotent) and only then removed from the engine's durable event outbox.
   - **H4 restart:** open, hydrate all groups, re-send every non-terminal fanout with its frozen bytes, deliver owed Welcomes, re-project pending events. A commit created but not frozen before a crash is rolled back by the engine (`PendingCommitRecovered`); a frozen one is kept and completed.
   - **H5 scheduler:** the engine bounds each call's background work (500 ms) and may queue sends behind a pending convergence (`Queued`); the core keeps a wakeup armed while a convergence cutoff is pending, queued intents remain, a SelfRemove auto-commit is scheduled or a leave step is owed, and publishes what the engine produces by itself (`drain_auto_publish`, `drain_auto_proposals`).
-- **Visibility:** engine recovery or divergence states (`Recovering`, `Unrecoverable`) are surfaced as the group status `FORKED`: sending stops, the user/agent is notified (`group_forked`), state is never silently rolled back.
-- **ACK diagnostics:** `ACK` frames may carry `(epoch, truncated epoch_authenticator)` so a divergence is visible early in logs and status.
+- **Visibility:** the engine state `Unrecoverable` is surfaced as the group status `FORKED`: sending stops, the user/agent is notified (`group_forked`), state is never silently rolled back. `Recovering` is shown as `recovering`: the engine repairs the group and queues sends meanwhile (ADR-004).
+- **ACK diagnostics:** `DELIVERED` carries `(epoch, first 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖ exporter("marmot/group-event")))` so a divergence is visible early in logs and status; it reveals nothing about the key.
+- **Open upstream [M: Phase 3]:** two admins on opposite sides of a partition, each confirmed by a member on its side, do not merge after the heal (MDK v0.23.0); see ADR-004.
 - **Admins:** who may commit follows Marmot's admin policy component; in 1:1 groups both parties are admins.
 - Engine parameters that bound history (past-epoch window, retained history) are set in the INIM profile and recorded in `DEPENDENCIES.md`.
 - Outbox stores **final ciphertext** (the frozen fanout). Retries resend identical bytes; the core never re-encrypts (that would advance the ratchet and create a new logical message). A logical message is identified by its Marmot app event id; the core fixes the event's `created_at` when the user sends, so a re-send after a crash before freezing yields the same id and receivers project it once.
@@ -620,9 +622,9 @@ Sender fan-out to each reachable member, independent per-member state, gossip/sy
 Two SQLCipher databases per profile, both in the profile directory (0700), keys derived from the profile's root key (§9.3):
 
 - **Engine database** (`storage-sqlite`, schema and migrations owned by the MDK tag): MLS state, groups, KeyPackages, inbound transport records, the message timeline. One-way migrations; downgrades unsupported.
-- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, profile event, petname, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `outbox` / `inbox` (frames and delivery state, keyed by Marmot message id), `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`.
+- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `kp_issued` (KeyPackages issued per peer, §6.4), `messages` (delivered and sent Marmot app payloads), `profiles` (newest valid profile event per npub, §5.4), `petnames`, `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. Migration 0002 (Phase 3) adds `peer_auth` (Destination only), `kp_issued`, `messages`, `profiles`, `petnames`.
 
-INIM tables never duplicate engine state (no INIM `mls_state`, `messages`, `conversations` or `key_packages` tables).
+INIM tables never duplicate engine state (no INIM `mls_state`, `conversations` or `key_packages` tables, and no INIM outbox: the engine's frozen fanout is the outbox, ADR-021). The engine keeps transport records only for convergence and releases them, so the **delivered app payloads are the application's**: INIM keeps them in `messages`, keyed by the engine's MLS message id and unique by app event id per group (ADR-007, corrected in Phase 3; v0.12 said "no INIM `messages` table").
 
 The engine opens its database with SQLCipher **memory security on** (locking and wiping all SQLite memory; MDK's production default, kept). The setting is process-wide, so it also covers the INIM database in the same process, and it serializes SQLite allocations behind one lock. Measured on the reference machine [M: E-0]: creating an engine database ≈ 1.6 s (migrations, once per profile), reopening ≈ 60 ms. On Android the `mlock` budget is finite (64 KiB from API 34), so locking is best effort there; wiping still applies. Profiles are opened once per process and kept open. The schema supports multiple participants and future devices. Migrations are transactional and tested on existing profiles.
 

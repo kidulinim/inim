@@ -14,10 +14,10 @@ open-ended and not counted.
 | Measure | Value |
 |---|---|
 | Criteria complete | **40 of 154 → 25 %** (`floor(100 × 40 / 154)`) |
-| Effort-weighted estimate | **≈ 17 %** ((2×0.8 + 12×0.85 + 6×1.0) / 104 = 17.1 %: Phase 0 weight 2 × done 0.8 (sign-off left), Phase 1 weight 12 × done 0.85, Phase 2 weight 6 × done 1.0; weights in the table below) |
-| In progress / verification pending | 0 |
-| Blocked | 0 |
-| Not started / not verified | 114 (114 NOT STARTED) |
+| Effort-weighted estimate | **≈ 23 %** ((2×0.8 + 12×0.85 + 6×1.0 + 10×0.6) / 104 = 22.9 %: Phase 0 weight 2 × done 0.8 (sign-off left), Phase 1 weight 12 × done 0.85, Phase 2 weight 6 × done 1.0, Phase 3 weight 10 × done 0.6 (implemented, local PASS, run of record pending, D07 blocked upstream); weights in the table below) |
+| In progress / verification pending | 9 (9 IMPLEMENTED — VERIFICATION PENDING: AC-P3-D01–D06, D08, D09, AC-T-23) |
+| Blocked | 1 (AC-P3-D07, upstream MDK) |
+| Not started / not verified | 104 (104 NOT STARTED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -28,7 +28,7 @@ expected size (relative units) and multiplies by the share done.
 | 0 | Pinning, ADRs, experiment plan | 6 / 7 | 2 | ~80 % | open: pins and E-0 verified — `build-core` run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | 1 | i2pd fork and transport proof of concept | 27 / 33 | 12 | ~85 % | **current** — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8, F-9, F-7, F-6, F-10, E-3, ADR-002, E-10, Appendix B (B-01 … B-07) done |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 7 / 7 | 6 | 100 % | **done** — verified by `build-core` run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (79 tests, C1–C7 ok) |
-| 3 | Marmot engine over simulated transport | 0 / 13 | 10 | 0 | not started (E-0's host contract is its seed) |
+| 3 | Marmot engine over simulated transport | 0 / 13 | 10 | ~60 % | **current (L3)** — binding, node, KeyPackages, groups, persistence, crash safety, vectors, profiles implemented, local PASS; run of record pending; D07 blocked upstream (MDK partition fork) |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
 | 5 | Messaging reliability; MVP gate (non-Android) | 0 / 24 | 8 | 0 | not started |
 | 6 | Agent API and MCP | 0 / 12 | 6 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 7 | 10 | 0 | not started |
-| | **Total** | **40 / 154** | **104** | **≈ 17 %** | |
+| | **Total** | **40 / 154** | **104** | **≈ 23 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -69,7 +69,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | **E-9** — traffic audit, incl. interop with stock i2pd routers (owner, 2026-12-07) | AC-P1-E09 | L2 stand | F-7's run of record (done: [48783172815](https://github.com/kidulinim/inim/actions/runs/48783172815)) | own stand mode(s) only |
 | **Phase 2** — core skeleton: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | AC-P2-D01…D07 | L3 core | — (no router needed) | `crates/` only, own CI workflow; serial inside the lane (one skeleton) — **taken: branch `l3/phase2-core-skeleton`; implemented, 65 Phase 2 tests local PASS (two databases with HKDF keys since 2026-12-14, K9), mutations M1–M9, M11 killed; workflow `build-core`, verified by CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (79 tests, C1–C7 ok)** ([design](plans/p2-core-skeleton.md), [criteria](plans/p2-test-matrix.md)) |
 | **MDK/OpenMLS and MIP pins** (ADR-001 pinning check: build + tests) | AC-P0-01, AC-P0-02 | L3 core | — | `DEPENDENCIES.md`, ADR-001, a pin test under `crates/` — **owner: Path 2 (MDK `v0.23.0`, 2026-12-13); E-0 implemented in `crates/inim-mls`, 13 rows local PASS 2026-12-14 (engine over an INIM transport stand-in, crash and SIGKILL safety, no Nostr routing, Welcome sizes); ADR-001/004/007 accepted, ADR-021 drafted; `build-core` CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) done** ([review](plans/p0-pins.md), [E-0 criteria](plans/e0-test-matrix.md), [results](plans/e0-results.md)) |
-| **Phase 3** — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | L3 core | E-10 done: frame size 6571 B (ADR-021 item 2) | `crates/` only, own CI workflow |
+| **Phase 3** — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | L3 core | E-10 done: frame size 6571 B (ADR-021 item 2) | `crates/` only, own CI workflow — **taken: branch `l3/phase3-binding`; implemented (`inim-wire`, `inim-node`, migration 0002), 30 of 31 Phase 3 rows local PASS (109 tests passed in the full local run), V1 and P2's invalidation clause blocked upstream (MDK v0.23.0 never merges a fork across a partition); run of record pending** ([design](plans/p3-binding.md), [criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)) |
 
 ### Waits for another item
 
@@ -202,15 +202,15 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P3-D01 | §13 P3 | INIM I2P binding (ADR-021) over an in-process transport | NOT STARTED |  |
-| AC-P3-D02 | §13 P3 | KeyPackages | NOT STARTED |  |
-| AC-P3-D03 | §13 P3 | 1:1 and group creation | NOT STARTED |  |
-| AC-P3-D04 | §13 P3 | Welcome / commit / application messages | NOT STARTED |  |
-| AC-P3-D05 | §13 P3 | Persistence with the store-of-record split (ADR-007 D) | NOT STARTED |  |
-| AC-P3-D06 | §13 P3 | Crash injection around send, ingest and ACK (= §15.1 "Engine crash safety") | NOT STARTED |  |
-| AC-P3-D07 | §13 P3 | Convergence under injected delay/duplication/partition | NOT STARTED |  |
-| AC-P3-D08 | §13 P3 | Byte-level vectors against the engine's conformance vectors | NOT STARTED |  |
-| AC-P3-D09 | §13 P3, §5.4, §15.1 | Profiles (kind-0 events: newest valid kept, tampered/older/oversize ignored, URL fields dropped, names untrusted, petname wins) (= §15.1 "Profiles") | NOT STARTED |  |
+| AC-P3-D01 | §13 P3 | INIM I2P binding (ADR-021) over an in-process transport | IMPLEMENTED — VERIFICATION PENDING | `crates/inim-wire` (frames, ids, fragmentation, vectors) + `crates/inim-node` (sans-IO node, simulated network); rows W1–W4, B1–B5; G0 (no datagram > 6 571 B) in every test; local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D02 | §13 P3 | KeyPackages | IMPLEMENTED — VERIFICATION PENDING | `KP_FETCH`/`KP_RESP`, per peer, ≤ 2 unconsumed, requester checks, used KeyPackage deleted after the join; rows K1–K4 (K3: the engine will not build a KeyPackage with a foreign proof, so that forgery is not produced); local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D03 | §13 P3 | 1:1 and group creation | IMPLEMENTED — VERIFICATION PENDING | rows G1, G2; local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D04 | §13 P3 | Welcome / commit / application messages | IMPLEMENTED — VERIFICATION PENDING | rows G1–G3 (Welcome of 34 528 B in 6 fragments); local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D05 | §13 P3 | Persistence with the store-of-record split (ADR-007 D) | IMPLEMENTED — VERIFICATION PENDING | migration 0002 (`peer_auth`, `kp_issued`, `messages`, `profiles`, `petnames`); rows P1, P2; P2's invalidation clause (`p2_invalidation`) **blocked upstream** (MDK never reorgs to a late divergent branch, results finding 1) — COMPLETE needs it; local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D06 | §13 P3 | Crash injection around send, ingest and ACK (= §15.1 "Engine crash safety") | IMPLEMENTED — VERIFICATION PENDING | rows C1 (7 boundaries), C2 (15 SIGKILLs, file-backed network, 79 deliveries each once); local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D07 | §13 P3 | Convergence under injected delay/duplication/partition | BLOCKED | upstream: a fork across a partition never merges with MDK v0.23.0 (V1 splits every seed; reproducer `fork_after_partition_never_merges`, [results](plans/p3-results.md) finding 1). V1b (one committer during the partition, 20 seeds) and V2 (concurrent commits, 5 seeds) pass locally |
+| AC-P3-D08 | §13 P3 | Byte-level vectors against the engine's conformance vectors | IMPLEMENTED — VERIFICATION PENDING | rows W3 (binding vectors + independent Python decoder), X1 (BIP-340), X2 (Marmot kind-1210 example), X3 (MDK `current-profile-required-set/v1` over the binding; 33 others listed with reasons), X4; local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
+| AC-P3-D09 | §13 P3, §5.4, §15.1 | Profiles (kind-0 events: newest valid kept, tampered/older/oversize ignored, URL fields dropped, names untrusted, petname wins) (= §15.1 "Profiles") | IMPLEMENTED — VERIFICATION PENDING | kind 0 inside MLS as app kind 30078 `d=inim.profile.v1` (ADR-003, ADR-005); rows F1–F4; local PASS 2026-12-14, branch `l3/phase3-binding` ([criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md)); COMPLETE with the `build-core` run of record |
 
 ### Phase 4 — deliverables (§13)
 
@@ -342,7 +342,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-T-20 | §15.1 | Group removal isolation | NOT STARTED |  |
 | AC-T-21 | §15.1 | Transport offer under ask/never | NOT STARTED |  |
 | AC-T-22 | §15.1 | Marmot byte vectors (engine conformance vectors: KeyPackages, Welcomes, group messages, account proofs) | NOT STARTED |  |
-| AC-T-23 | §15.1 | No relay list leakage: no group, KeyPackage or Welcome carries a relay URL or the Nostr routing component | NOT STARTED | engine level shown by E0-5 (AC-P0-07); the product-level test runs through the core from Phase 3 |
+| AC-T-23 | §15.1 | No relay list leakage: no group, KeyPackage or Welcome carries a relay URL or the Nostr routing component | IMPLEMENTED — VERIFICATION PENDING | engine level shown by E0-5 (AC-P0-07); product level: row X4 (no `0x8004` in INIM KeyPackages, a group requiring it refuses an INIM member, no frame of any Phase 3 test carries a URL scheme), local PASS 2026-12-14 |
 | AC-T-24 | §15.1 | Concurrent clients on one profile | NOT STARTED |  |
 | AC-T-25 | §15.1 | Agent permission denial; approval flow; idempotent send | NOT STARTED |  |
 | AC-T-26 | §15.1 | Prompt-injection tagging | NOT STARTED |  |
@@ -420,3 +420,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-14 | 1 | Owner decisions: the CI job `e1` runs in three parallel parts ([ci-e1-parts.md](plans/ci-e1-parts.md); modes in `i2pd-fork/scripts/e1-parts.txt`); Appendix B rows B-04, B-05, B-07 are verified by test, not marked N/A; B-01/B-03 are enforced in the fork, not by changing the spec text. Implemented on branch `l2/ci-split-appendix-b` (lanes L1 + L2): fork patch `0020` (a session that can publish its LeaseSet must set `inim.requireClientAuthLeaseSet=true` and may not ask for another type or auth type; a reconfigure cannot make such a session public; F-12 refuses PSK client auth), unit test `test-i2cp-session-options` (V2), stand mode `apb` (30th mode, part 3; rows 0–12, [criteria](plans/appendix-b-test-matrix.md) fixed before the first CI run). Local runs ([results](plans/appendix-b-results.md)): on `0001–0020` all rows OK; on `0001–0019` the rows of the gaps fail (a session without the option created, a reconfigure published a plain LeaseSet, a PSK LeaseSet with the session's key accepted and published). AC-P1-B01 … B07 → IMPLEMENTED — VERIFICATION PENDING (B-01, B-03 from IN PROGRESS, B-06 unchanged, B-02, B-04, B-05, B-07 from NOT VERIFIED). Tallies 33 of 154 (21 %), in progress / verification pending 7, not started 114. |
 | 2026-12-14 | 1 | First CI run on `7bc4158` ([49365548188](https://github.com/kidulinim/inim/actions/runs/49365548188)), not of record: three attempts, each red in other modes (ev1 criterion 4 twice, e3 twice, f4deny once); `apb` passed all rows in every attempt, `test-i2cp-session-options` green in both images, no `0020` line in any failed mode. Owner decision: stop re-running whole parts. (1) ev1: the probe waits 120 s instead of 60 s for criterion 4 (criterion text unchanged; the first check came 89 s and 67 s after the first publication — [f5-test-matrix.md](plans/f5-test-matrix.md)). (2) One retry of a failed mode inside its part, at most two per part; the failed attempt kept as `failed-<mode>-<UTC>/`, V8 allows one per mode, the result names `e1_passed_on_retry` ([ci-e1-parts.md](plans/ci-e1-parts.md)); selftest T163–T167. The run of record is a fresh run on the next commit of the branch. Tallies unchanged. |
 | 2026-12-15 | 1 | Appendix B closed out: AC-P1-B01 … B07 COMPLETE, verified by CI run of record [49414963486](https://github.com/kidulinim/inim/actions/runs/49414963486) (commit 9860baa, the CI split-and-retry commit: run of record clean — 30 modes green in three parts, `apb` rows 0–12 OK, `test-i2cp-session-options` in both images). The first run on `7bc4158` ([49365548188](https://github.com/kidulinim/inim/actions/runs/49365548188), three attempts red in stand modes ev1/e3/f4deny, `apb` green in each) is kept under “First CI run” as a not-run-of-record. Tallies 40 of 154 (25 %), in progress 0, not started 114; Phase 1 27/33 (~85 %), effort about 17 %. |
+| 2026-12-14 | 1 | L3 branch `l3/phase3-binding`: Phase 3 (criteria [p3-test-matrix.md](plans/p3-test-matrix.md) committed before the first run; changes before the first run listed there: V1b added, P2's invalidation clause split out, X3 count corrected, K3 note). New crates `inim-wire` (frames, ids, fragmentation; vectors checked by an independent Python decoder; MSRV 1.90) and `inim-node` (sans-IO node, frame layer with retry/pacing/ACK levels, KeyPackage exchange, groups, projection into the INIM database, profiles; simulated network with seeded faults); migration 0002; `inim-mls` ids without the Welcome local id, explicit app components, host additions. Local PASS for all rows but V1 and `p2_invalidation`: an engine finding — a fork whose two commits were each confirmed and applied on opposite sides of a partition never merges after the heal (MDK v0.23.0; reproducer `fork_after_partition_never_merges`, report upstream). ADR-021 accepted for Phase 3 (items 1–6), ADR-003 (frame registry, app kind 30078 with `d` tags), ADR-004 (FORKED mapping, finding), ADR-005 (profile event), ADR-007 (refinement: INIM `messages`); spec v0.12 corrected in §5.1, §5.4, §6.2, §6.3, §6.4, §6.7, §9.1 (dated line); `docs/transport-i2p.md` (Marmot checklist). AC-P3-D01–D06, D08, D09 and AC-T-23 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING; AC-P3-D07 → BLOCKED (upstream). `build-core`: criteria C1 extended with the Phase 3 tests, C8 (p3-report.txt), MSRV job builds `inim-wire`, timeout 150 min. Tallies: complete 40 / 154 unchanged (25 %); in progress / pending 0 → 9; blocked 0 → 1; not started 114 → 104. Effort ≈ 17 % → ≈ 23 % (Phase 3 done 0.6). README in step. |
