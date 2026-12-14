@@ -265,3 +265,23 @@ Enrollment, Cards, Invitations (Phase 4); I2CP and real routers (Phase 4);
 catch-up `SYNC_*` and gossip (Phase 8); hubs (Phase 12); the agent API
 (Phase 6). `FORKED` recovery by the user (AC-T-17) waits for a way to force
 `Unrecoverable` deliberately; Phase 3 only maps the state.
+
+## 12. Own work superseded by branch selection (added 2026-12-15)
+
+When two admins commit in the same epoch on opposite sides of a partition,
+the engine selects one branch (convergence.md); the other side's commits and
+messages leave the selected branch. The engine decides and reports; the node
+does what MDK's own runtime does (`marmot-session`, `marmot-app` invite
+recovery), with `KP_FETCH` in place of relay directories:
+
+| Case | Engine | Node |
+|---|---|---|
+| Own message on the losing branch | its record becomes `ConvergenceDeferred` (terminal: `EpochInvalidated`, then `AppMessageInvalidated` by transport id) | each own row keeps the transport id it went out under (`messages.wire_id`; a queued send gets it when the engine regenerates it); after each branch change (`CommitRolledBack`, `GroupStateInvalidated`, `GroupStateRevalidated`) the node reads its own rows' engine records: off the branch → `invalidated` (`MessageInvalidated`), back on it → `sent` (`MessageRestored`) |
+| Own rename, component edit, removal that lost | `reissue_superseded_own_commit` re-queues it if still valid, else `Conflict` / `AlreadySatisfied` | calls it on `GroupStateInvalidated` (and from stored state at maintenance, for a missed event); `ChangeSuperseded {kind, outcome}` to the app; a re-queued change goes out at the next scheduler tick |
+| Own invite that lost | `ReinviteRequired`: the parked Welcome consumed the KeyPackages; a durable recovery record with a bounded lookup schedule (5 s … 24 h, 8 attempts) | `KP_FETCH` to each invitee not on the canonical roster, then `reissue_invite_with_key_packages`; `ChangeSuperseded` with `Reissued` or, when the schedule is spent, `Abandoned` |
+| Invitee whose copy came from the lost invite | the re-issued invite's Welcome is a replacement for a held copy: stored as a rejoin offer, refused to the caller; replacement only on explicit consent | ACKs it (stored), `RejoinOffered {group, welcome_id, welcomer, epoch}`; `confirm_rejoin` (the user's consent) installs the new copy, `decline_rejoin` refuses it. That copy never was on the selected branch, so the rows sent and received on it (from its install epoch, stored before the consent) become `invalidated` |
+| Welcome ACK after its invite lost | the Welcome is not owed any more (held, owed again if its branch is selected again) | the ACK changes nothing (`welcome_ack_not_owed`), no `WelcomeDelivered` |
+
+A rejoin needs the user: MDK never replaces an active copy on an epoch
+number or an admin's say-so (`invitation-recovery.md`), and neither does
+INIM.

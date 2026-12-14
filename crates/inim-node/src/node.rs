@@ -1,7 +1,7 @@
 //! The node: engine + frame layer + KeyPackage exchange + projection into
 //! the INIM database (p3-binding §2–§9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,7 +10,8 @@ use inim_mls::cgka_engine::{ConvergenceClock, key_package_metadata};
 use inim_mls::cgka_traits::app_components::NOSTR_ROUTING_COMPONENT_ID;
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_mls::cgka_traits::engine::{
-    CgkaEngine, CreateGroupRequest, GroupEvent, KeyPackage, SendIntent,
+    CgkaEngine, CreateGroupRequest, GroupEvent, KeyPackage, SendIntent, SendResult,
+    SupersededIntentOutcome, SupersededIntentReport,
 };
 use inim_mls::cgka_traits::engine_state::GroupLifecycleState;
 use inim_mls::cgka_traits::group::ProtocolProfile;
@@ -98,9 +99,40 @@ pub enum NodeEvent {
     MessageInvalidated {
         message_id: Vec<u8>,
     },
+    /// An own message marked invalidated is on the selected branch again.
+    MessageRestored {
+        message_id: Vec<u8>,
+    },
     ProfileUpdated {
         npub: Npub,
     },
+    /// An own group change (rename, invite, removal, component edit) lost
+    /// a same-epoch race to another branch, and what became of it: the
+    /// engine's decision (`Reissued`, `Conflict`, `AlreadySatisfied`,
+    /// `ReinviteRequired`, `Abandoned`, …). An invite needs fresh
+    /// KeyPackages, which the node fetches itself (p3-binding §12).
+    ChangeSuperseded {
+        group: Vec<u8>,
+        kind: String,
+        outcome: String,
+    },
+    /// A replacement Welcome for a group this device holds a copy of: the
+    /// copy is replaced only on the user's consent ([`Node::confirm_rejoin`];
+    /// [`Node::decline_rejoin`] refuses it).
+    RejoinOffered {
+        group: Vec<u8>,
+        welcome_id: Vec<u8>,
+        welcomer: Option<Npub>,
+        epoch: u64,
+    },
+}
+
+/// A stored rejoin offer ([`NodeEvent::RejoinOffered`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejoinOffer {
+    pub welcome_id: Vec<u8>,
+    pub welcomer: Option<Npub>,
+    pub epoch: u64,
 }
 
 /// Group status shown to the user/agent (p3-binding §7).
@@ -153,6 +185,11 @@ enum OpKind {
     Invite {
         group: Vec<u8>,
         extra: Vec<KeyPackage>,
+    },
+    /// Fresh KeyPackages for an own invite that lost to another branch.
+    Reinvite {
+        group: Vec<u8>,
+        commit: MessageId,
     },
     Fetch,
 }
@@ -223,6 +260,13 @@ pub struct Node {
     dest_of: BTreeMap<Npub, Dest>,
     out: Vec<Datagram>,
     events: Vec<NodeEvent>,
+    /// Commits this device applied that lost to another branch, for the
+    /// engine's decision on their intents (handled in `pump`).
+    superseded_due: Vec<MessageId>,
+    /// A lost invite waits for fresh KeyPackages.
+    reinvite_due: bool,
+    /// Groups whose selected branch changed: own rows to check.
+    branch_changed: BTreeSet<Vec<u8>>,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -274,6 +318,9 @@ impl Node {
             dest_of: BTreeMap::new(),
             out: Vec::new(),
             events: Vec::new(),
+            superseded_due: Vec::new(),
+            reinvite_due: false,
+            branch_changed: BTreeSet::new(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -467,6 +514,13 @@ impl Node {
     }
 
     fn pump(&mut self, now: u64) -> Result<()> {
+        self.sync_regenerated()?;
+        for g in std::mem::take(&mut self.branch_changed) {
+            self.reconcile_own(&g)?;
+        }
+        if !self.superseded_due.is_empty() || self.reinvite_due {
+            self.reissue_superseded(now, false)?;
+        }
         let crash_between =
             self.crash == Some(CrashPoint::BetweenFragments) && self.link.fragmented_queued();
         let limit = if crash_between { 1 } else { usize::MAX };
@@ -572,10 +626,33 @@ impl Node {
     ) -> Result<()> {
         let gid = GroupId::new(group.to_vec());
         let result = self.host.engine.send(intent)?;
+        let queued = match &result {
+            SendResult::Queued { intent_id, .. } => Some(intent_id.clone()),
+            _ => None,
+        };
         self.hit(CrashPoint::AfterSendBeforeFreeze)?;
         let fanout = self.host.freeze_result(&gid, result, now)?;
         if let Some(row) = own {
             self.db.insert_message(&row, now / 1000)?;
+            // The engine names an own message by its transport id (e.g. in
+            // AppMessageInvalidated when its branch loses).
+            match (&fanout, &queued) {
+                (Some(f), _) => {
+                    if let Some(app) = f.application_message() {
+                        self.db.set_own_wire(
+                            group,
+                            &row.app_event_id,
+                            f.message_id().as_slice(),
+                            app.source_epoch.0,
+                        )?;
+                    }
+                }
+                (None, Some(intent)) => {
+                    self.db
+                        .set_own_queued(group, &row.app_event_id, intent.as_slice())?;
+                }
+                (None, None) => {}
+            }
         }
         self.hit(CrashPoint::AfterFreezeBeforeTransmit)?;
         let mut w = Collect::default();
@@ -925,7 +1002,7 @@ impl Node {
     }
 
     fn fail_op(&mut self, op: OpId, reason: &'static str) {
-        if self.ops.remove(&op).is_some() {
+        if let Some(o) = self.ops.remove(&op) {
             let stale: Vec<[u8; 16]> = self
                 .fetches
                 .iter()
@@ -936,6 +1013,11 @@ impl Node {
                 if let Some(f) = self.fetches.remove(&k) {
                     self.link.remove(&f.peer, &k);
                 }
+            }
+            if matches!(o.kind, OpKind::Reinvite { .. }) {
+                // The engine's own schedule retries the lookup.
+                self.bump("reinvite_lookup_failed");
+                return;
             }
             self.events.push(NodeEvent::OpFailed { op, reason });
         }
@@ -1138,6 +1220,18 @@ impl Node {
                     }
                 }
             }
+            OpKind::Reinvite { group, commit } => {
+                match self
+                    .host
+                    .engine
+                    .reissue_invite_with_key_packages(&commit, kps)
+                {
+                    Ok(Some(report)) => self.on_superseded(report, now),
+                    Ok(None) => {}
+                    Err(_) => self.bump("reinvite_refused"),
+                }
+                self.wake(&group, now);
+            }
             OpKind::Fetch => {}
         }
         self.drain_events()?;
@@ -1309,6 +1403,21 @@ impl Node {
         self.bump(ingest_name(&received));
         self.drain_events()?;
         self.project(now)?;
+        if let inim_mls::host::Received::RejoinOffered(gid) = &received {
+            let welcome_id = tid.to_vec();
+            if let Some(offer) = self
+                .rejoin_offers(gid.as_slice())?
+                .into_iter()
+                .find(|o| o.welcome_id == welcome_id)
+            {
+                self.events.push(NodeEvent::RejoinOffered {
+                    group: gid.as_slice().to_vec(),
+                    welcome_id,
+                    welcomer: offer.welcomer,
+                    epoch: offer.epoch,
+                });
+            }
+        }
         let group = match (&ev.kind, &received) {
             (EventKind::Group { g }, _) => Some(g.clone()),
             (EventKind::Welcome, inim_mls::host::Received::Joined(gid)) => {
@@ -1393,7 +1502,11 @@ impl Node {
                     self.wake(&group, now);
                 }
                 What::Welcome { id, group } => {
-                    self.host.on_welcome_ack(&MessageId::new(id.to_vec()))?;
+                    if !self.host.on_welcome_ack(&MessageId::new(id.to_vec()))? {
+                        // Its invite lost to another branch: not owed now.
+                        self.bump("welcome_ack_not_owed");
+                        continue;
+                    }
                     self.events.push(NodeEvent::WelcomeDelivered {
                         group: group.clone(),
                         to: peer,
@@ -1422,19 +1535,280 @@ impl Node {
                         });
                     }
                 }
-                GroupEvent::CommitRolledBack { .. } => self.bump("commit_rolled_back"),
+                GroupEvent::CommitRolledBack { group_id, .. } => {
+                    self.bump("commit_rolled_back");
+                    self.branch_changed.insert(group_id.as_slice().to_vec());
+                }
+                GroupEvent::GroupStateRevalidated { group_id, .. } => {
+                    self.branch_changed.insert(group_id.as_slice().to_vec());
+                }
                 GroupEvent::EpochChanged { .. } => self.bump("epoch_changed"),
+                // A commit this device applied lost to another branch; if it
+                // was its own, the engine decides what becomes of the
+                // intent (handled in `pump`, which has the time).
+                GroupEvent::GroupStateInvalidated {
+                    group_id,
+                    invalidated_commit_id,
+                    ..
+                } => {
+                    self.branch_changed.insert(group_id.as_slice().to_vec());
+                    self.superseded_due.push(invalidated_commit_id);
+                }
                 _ => {}
             }
         }
         Ok(())
     }
 
-    /// At open: delivered rows whose engine record lost its epoch.
+    /// An own change superseded by branch selection: tell the user what the
+    /// engine decided, and do what it needs (p3-binding §12).
+    fn on_superseded(&mut self, report: SupersededIntentReport, now: u64) {
+        let group = report.group_id.as_slice().to_vec();
+        self.bump("change_superseded");
+        match report.outcome {
+            SupersededIntentOutcome::Reissued => self.wake(&group, now),
+            SupersededIntentOutcome::ReinviteRequired => self.reinvite_due = true,
+            _ => {}
+        }
+        self.events.push(NodeEvent::ChangeSuperseded {
+            group,
+            kind: format!("{:?}", report.kind),
+            outcome: format!("{:?}", report.outcome),
+        });
+    }
+
+    /// Own changes whose supersession arrived as events, and, from stored
+    /// state, any whose event was missed (a crash in between).
+    fn reissue_superseded(&mut self, now: u64, from_state: bool) -> Result<()> {
+        for id in std::mem::take(&mut self.superseded_due) {
+            if let Some(report) = self.host.engine.reissue_superseded_own_commit(&id)? {
+                self.on_superseded(report, now);
+            }
+        }
+        if from_state {
+            for report in self
+                .host
+                .engine
+                .reissue_superseded_own_commits_from_state()?
+            {
+                self.on_superseded(report, now);
+            }
+        }
+        if std::mem::take(&mut self.reinvite_due) || from_state {
+            self.recover_reinvites(now)?;
+        }
+        Ok(())
+    }
+
+    /// Lost invites waiting for fresh KeyPackages (MDK invitation recovery):
+    /// one bounded lookup each on the engine's schedule (5 s … 24 h, 8
+    /// attempts), over `KP_FETCH` to the recipients not on the canonical
+    /// roster; the engine re-queues the invite with them.
+    fn recover_reinvites(&mut self, now: u64) -> Result<()> {
+        let busy: BTreeSet<Vec<u8>> = self
+            .ops
+            .values()
+            .filter_map(|o| match &o.kind {
+                OpKind::Reinvite { commit, .. } => Some(commit.as_slice().to_vec()),
+                _ => None,
+            })
+            .collect();
+        for record in self.host.engine.pending_reinvites()? {
+            if busy.contains(record.commit_id.as_slice())
+                || record
+                    .reinvite
+                    .as_ref()
+                    .is_some_and(|r| r.next_attempt_at_ms > now)
+            {
+                continue;
+            }
+            let group = record.group_id.as_slice().to_vec();
+            if !self
+                .host
+                .engine
+                .reserve_reinvite_lookup(&record.commit_id, now)?
+            {
+                if record
+                    .reinvite
+                    .as_ref()
+                    .is_some_and(|r| r.lookup_attempts >= 8)
+                {
+                    self.events.push(NodeEvent::ChangeSuperseded {
+                        group,
+                        kind: "Invite".into(),
+                        outcome: "Abandoned".into(),
+                    });
+                }
+                continue;
+            }
+            let SendIntent::Invite { key_packages, .. } = &record.intent else {
+                continue;
+            };
+            let roster: Vec<MemberId> = self
+                .host
+                .engine
+                .group_record(&record.group_id)
+                .map(|g| g.members.iter().map(|m| m.id.clone()).collect())
+                .unwrap_or_default();
+            let mut members: Vec<Npub> = Vec::new();
+            for kp in key_packages {
+                let Some(owner) = inim_mls::cgka_engine::key_package_member_id(kp)
+                    .ok()
+                    .filter(|m| !roster.contains(m))
+                    .and_then(|m| npub_of(&m))
+                else {
+                    continue;
+                };
+                if self.dest_of.contains_key(&owner) && !members.contains(&owner) {
+                    members.push(owner);
+                }
+            }
+            if members.is_empty() {
+                // Nobody to fetch from: the engine settles it (already in
+                // the group, or a conflict that needs a new invite).
+                if let Some(report) = self
+                    .host
+                    .engine
+                    .reissue_invite_with_key_packages(&record.commit_id, Vec::new())?
+                {
+                    self.on_superseded(report, now);
+                }
+                continue;
+            }
+            self.new_op(
+                OpKind::Reinvite {
+                    group,
+                    commit: record.commit_id.clone(),
+                },
+                &members,
+            );
+        }
+        Ok(())
+    }
+
+    /// After a branch change in `group`: own messages the engine now holds
+    /// off the selected branch (`ConvergenceDeferred`, or `EpochInvalidated`
+    /// when terminal) are marked invalidated, and ones back on it restored.
+    /// The engine reports an own message's loss only when it is terminal,
+    /// so the node reads the engine's record (by transport id) instead.
+    fn reconcile_own(&mut self, group: &[u8]) -> Result<()> {
+        let gid = GroupId::new(group.to_vec());
+        let Ok(epoch) = self.host.engine.epoch(&gid) else {
+            return Ok(());
+        };
+        // Past the rewind horizon (6) nothing changes branch any more.
+        let min = epoch.0.saturating_sub(16);
+        for (wire, invalidated) in self.db.own_rows_since(group, min)? {
+            let Ok(rec) = self.host.storage.get_message(&MessageId::new(wire.clone())) else {
+                continue;
+            };
+            let off_branch = matches!(
+                rec.state,
+                EngineMessageState::ConvergenceDeferred | EngineMessageState::EpochInvalidated
+            );
+            if off_branch && !invalidated {
+                if self.db.mark_invalidated(&wire)? {
+                    self.bump("invalidated");
+                    self.events
+                        .push(NodeEvent::MessageInvalidated { message_id: wire });
+                }
+            } else if !off_branch && invalidated && self.db.restore_own(&wire)? {
+                self.bump("restored");
+                self.events
+                    .push(NodeEvent::MessageRestored { message_id: wire });
+            }
+        }
+        Ok(())
+    }
+
+    /// Own messages the engine regenerated from queued intents: their
+    /// transport ids.
+    fn sync_regenerated(&mut self) -> Result<()> {
+        for r in self.host.take_regenerated() {
+            self.db.set_own_wire_by_intent(
+                r.intent_id.as_slice(),
+                r.wire_id.as_slice(),
+                r.source_epoch,
+            )?;
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------- rejoin offers
+
+    /// The rejoin offers stored for `group` (see [`NodeEvent::RejoinOffered`]).
+    pub fn rejoin_offers(&self, group: &[u8]) -> Result<Vec<RejoinOffer>> {
+        Ok(self
+            .host
+            .rejoin_offers(&GroupId::new(group.to_vec()))?
+            .into_iter()
+            .filter_map(|w| {
+                let r = w.rejoin?;
+                Some(RejoinOffer {
+                    welcome_id: w.message_id.as_slice().to_vec(),
+                    welcomer: npub_of(&r.welcomer),
+                    epoch: r.epoch.0,
+                })
+            })
+            .collect())
+    }
+
+    /// The user's consent to the rejoin offer `welcome_id`: the group's
+    /// local copy is replaced by the one its Welcome installs (history
+    /// stays; MDK invitation recovery).
+    ///
+    /// A rejoin offer arises for a copy that came from an invite that lost
+    /// to another branch (the inviter re-issued it), so that copy never was
+    /// on the selected branch: what was sent and received on it is marked
+    /// invalidated (rows from the copy's install epoch on, stored before
+    /// the consent).
+    pub fn confirm_rejoin(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
+        self.alive()?;
+        let gid = GroupId::new(group.to_vec());
+        let copy_start = self
+            .host
+            .engine
+            .group_record(&gid)
+            .map(|g| g.local_copy_install_epoch.0)
+            .unwrap_or(0);
+        let last = self.db.last_seq()?;
+        let welcome = self
+            .host
+            .confirm_rejoin(&gid, &MessageId::new(welcome_id.to_vec()))?;
+        self.bump("rejoined");
+        for id in self.db.invalidate_copy(group, copy_start, last)? {
+            self.bump("invalidated");
+            self.events
+                .push(NodeEvent::MessageInvalidated { message_id: id });
+        }
+        self.consume_used_kp(&welcome, now)?;
+        self.drain_events()?;
+        self.project(now)?;
+        self.wake(group, now);
+        self.pump(now)
+    }
+
+    /// Refuses the rejoin offer `welcome_id`; redelivery does not reopen it.
+    pub fn decline_rejoin(&mut self, welcome_id: &[u8]) -> Result<()> {
+        self.alive()?;
+        self.host
+            .engine
+            .decline_group_rejoin(&MessageId::new(welcome_id.to_vec()))?;
+        Ok(())
+    }
+
+    /// At open: delivered rows, and own rows by their transport id, whose
+    /// engine record lost its epoch (an AppMessageInvalidated not projected
+    /// before a crash).
     fn check_invalidated(&mut self) -> Result<()> {
-        for id in self.db.delivered_ids()? {
+        let mut ids = self.db.delivered_ids()?;
+        ids.extend(self.db.own_sent_wire_ids()?);
+        for id in ids {
             if let Ok(rec) = self.host.storage.get_message(&MessageId::new(id.clone()))
-                && rec.state == EngineMessageState::EpochInvalidated
+                && matches!(
+                    rec.state,
+                    EngineMessageState::EpochInvalidated | EngineMessageState::ConvergenceDeferred
+                )
             {
                 self.db.mark_invalidated(&id)?;
                 self.bump("invalidated");
@@ -1624,6 +1998,7 @@ impl Node {
     /// Secondary targets past `sync_window` or of members who left are
     /// abandoned (p3-binding §6); expired issued KeyPackages are deleted.
     fn maintain(&mut self, now: u64) -> Result<()> {
+        self.reissue_superseded(now, true)?;
         let fanouts: Vec<OutboundFanout> = self.host.engine.outbound_fanouts()?;
         for f in fanouts {
             let accepted = f
@@ -1703,6 +2078,7 @@ fn ingest_name(r: &inim_mls::host::Received) -> &'static str {
     match r {
         R::Joined(_) => "in_joined",
         R::DuplicateWelcome => "in_duplicate_welcome",
+        R::RejoinOffered(_) => "in_rejoin_offered",
         R::Ingested(o) => match o {
             O::Processed => "in_processed",
             O::GroupRecovery { .. } => "in_group_recovery",

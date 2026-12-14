@@ -17,7 +17,7 @@ pub mod profile;
 pub mod sim;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
-pub use node::{CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OpId};
+pub use node::{CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OpId, RejoinOffer};
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
 pub type Npub = [u8; 32];

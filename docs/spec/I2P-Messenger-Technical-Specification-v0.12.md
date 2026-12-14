@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3) and the group-message wrap (§6.3, §6.7) added 2026-12-15
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -419,6 +419,7 @@ MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own r
 - **Visibility:** the engine state `Unrecoverable` is surfaced as the group status `FORKED`: sending stops, the user/agent is notified (`group_forked`), state is never silently rolled back. `Recovering` is shown as `recovering`: the engine repairs the group and queues sends meanwhile (ADR-004).
 - **ACK diagnostics:** `DELIVERED` carries `(epoch, first 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖ exporter("marmot/group-event")))` so a divergence is visible early in logs and status; it reveals nothing about the key.
 - **Fixed in the binding [M: Phase 3]:** with raw MLS bytes, two admins on opposite sides of a partition, each confirmed by a member on its side, could stay split after the heal, and application messages of the winning branch could be lost. The engine handles messages of branches it has not adopted only when the transport layer fails for them, so group messages are wrapped under their epoch's key (§6.3, ADR-021 item 1); see ADR-004.
+- **Own work on a losing branch [M: Phase 3]:** the engine decides what becomes of a device's own messages, changes and invites when branch selection supersedes them; the core shows it to the user, re-issues what the engine re-queues, re-invites with fresh KeyPackages over `KP_FETCH`, and replaces a group copy that came from a lost invite only with the user's consent (ADR-021 item 7).
 - **Admins:** who may commit follows Marmot's admin policy component; in 1:1 groups both parties are admins.
 - Engine parameters that bound history (past-epoch window, retained history) are set in the INIM profile and recorded in `DEPENDENCIES.md`.
 - Outbox stores **final ciphertext** (the frozen fanout). Retries resend identical bytes; the core never re-encrypts (that would advance the ratchet and create a new logical message). A logical message is identified by its Marmot app event id; the core fixes the event's `created_at` when the user sends, so a re-send after a crash before freezing yields the same id and receivers project it once.

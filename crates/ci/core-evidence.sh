@@ -32,7 +32,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=126
+MIN_TESTS=128
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -117,9 +117,11 @@ k4_consumed
 g1_one_to_one
 g2_group_lifecycle
 g3_fragmented_welcome
+g4_superseded_invite_and_rejoin
 p1_two_databases
 p2_projection
 p2_invalidation
+p3_own_message_on_losing_branch
 c1_restart_boundaries
 c2_sigkill_stress
 v1b_fault_campaign_one_side
@@ -190,7 +192,7 @@ fi
 # C8
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
-           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
+           '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

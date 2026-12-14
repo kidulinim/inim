@@ -95,6 +95,14 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    kind-1210 example; the engine's conformance snapshots as the oracle; the
    MDK `current-profile-required-set/v1` vector replayed over the binding;
    the transport checklist in [transport-i2p.md](../transport-i2p.md).
+7. **Own work superseded by branch selection** (added 2026-12-15): the
+   engine decides, the node acts, as MDK's runtime does — own rows keep the
+   transport id they went out under and are marked from the engine's record
+   after a branch change; superseded own changes go through
+   `reissue_superseded_own_commit`; a lost invite is re-issued with fresh
+   KeyPackages over `KP_FETCH`; an invitee holding the lost invite's copy
+   gets a rejoin offer, which replaces its copy only on the user's consent.
+   Details in p3-binding.md §12.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

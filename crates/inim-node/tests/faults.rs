@@ -27,6 +27,10 @@ struct Outcome {
     lost: u64,
     retries: u64,
     split: bool,
+    /// Messages sent on a branch that lost (invalidated at a member).
+    invalidated: usize,
+    /// Rounds in which a member consented to a rejoin offer.
+    rejoins: usize,
 }
 
 /// One seeded run: five nodes, faults on, a 2|3 partition, concurrent
@@ -36,13 +40,13 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
     let names = ["a", "b", "c", "d", "e"];
     let mut net = SimNet::new(&names, seed).expect("net");
     let group = found(&mut net, "a", &["b", "c", "d"], &["b"]);
-    let e0 = snapshot(&mut net, "a", &group).epoch;
     net.faults = Faults {
         loss: 0.10,
         dup: 0.10,
         base_delay_ms: 0,
         jitter_ms: 2_000,
     };
+    let mut out = Outcome::default();
     let mut rng = Rng::new(seed ^ 0xfa17);
     let t0 = net.now;
     let p_start = t0 + 10_000 + rng.below(20_000);
@@ -133,12 +137,30 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
         net.settle(3_600_000).expect("settle"),
         "seed {seed}: not settled"
     );
+    // A member whose copy came from an invite that lost gets a rejoin offer;
+    // the user (here the test) consents (G4).
+    for _ in 0..4 {
+        let mut any = false;
+        for m in ["a", "b", "c", "e"] {
+            for offer in net.n(m).rejoin_offers(&group).expect("offers") {
+                any = true;
+                let w = offer.welcome_id.clone();
+                net.call(m, |n, now| n.confirm_rejoin(&group, &w, now))
+                    .expect("confirm rejoin");
+            }
+        }
+        if !any {
+            break;
+        }
+        out.rejoins += 1;
+        assert!(
+            net.settle(3_600_000).expect("settle"),
+            "seed {seed}: not settled"
+        );
+    }
     let final_members: Vec<&str> = ["a", "b", "c", "e"].to_vec();
-    let mut out = Outcome {
-        datagrams: net.log.len(),
-        lost: net.lost,
-        ..Outcome::default()
-    };
+    out.datagrams = net.log.len();
+    out.lost = net.lost;
     let snaps: Vec<_> = final_members
         .iter()
         .map(|m| snapshot(&mut net, m, &group))
@@ -174,7 +196,33 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
         }
         got.insert(m, per);
     }
+    // "Not invalidated": a message sent on a branch that lost is
+    // invalidated at its sender or at a member that delivered it.
+    let mut lost_branch: BTreeSet<String> = BTreeSet::new();
+    for m in names {
+        for r in rows(&mut net, m, &group)
+            .iter()
+            .filter(|r| r.kind == 9 && r.state == MessageState::Invalidated)
+        {
+            let app =
+                inim_mls::cgka_traits::app_event::MarmotAppEvent::decode(&r.payload).expect("app");
+            lost_branch.insert(app.content);
+        }
+    }
+    // e gets what was sent in its current copy's epoch or later.
+    let joined = {
+        net.n("e")
+            .host()
+            .engine
+            .group_record(&inim_mls::cgka_traits::types::GroupId::new(group.clone()))
+            .map(|g| g.local_copy_install_epoch.0)
+            .expect("e's copy")
+    };
     for (text, from, _) in &expect {
+        if lost_branch.contains(text) {
+            out.invalidated += 1;
+            continue;
+        }
         out.messages += 1;
         for m in &final_members {
             if m == from {
@@ -182,9 +230,7 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
             }
             let n = got[m].get(text).copied().unwrap_or(0);
             assert!(n <= 1, "seed {seed}: {m} got {text} {n} times");
-            // e gets what was sent in the epoch of its invite or later
-            // (one committer: e0 + 2 renames + the invite); d is gone.
-            let joined = e0 + 3;
+            // d is gone.
             if *m != "e" || epoch_of.get(text).is_some_and(|e| *e >= joined) {
                 assert_eq!(n, 1, "seed {seed}: {m} missing {text}");
             }
@@ -222,12 +268,14 @@ impl HasGroup for inim_mls::host::Host {
 }
 
 /// V1 as written: renames from admins on both sides while the partition
-/// lasts, with messages, an invite and a removal. Open in INIM (results
-/// finding 8): a member invited by a commit on the branch that loses is
-/// left on that branch, and a sender's own message on that branch is not
-/// marked invalidated.
+/// lasts, with messages, an invite and a removal. A member invited by a
+/// commit on the branch that loses gets a rejoin offer, which the test
+/// accepts as its user would (G4). Open (results finding 9): when branch
+/// selection turns again after such a rejoin, the rejoined copy starts
+/// above the fork and cannot follow (MDK's member recovery for a stranded
+/// copy is not in INIM yet); about half of the 20-seed runs pass.
 #[test]
-#[ignore = "open: an invite on a losing branch and own messages on it (results finding 8)"]
+#[ignore = "open: a rejoined copy stranded when branch selection turns again (results finding 9)"]
 fn v1_fault_campaign() {
     let mut splits = Vec::new();
     for seed in 1..=20u64 {
