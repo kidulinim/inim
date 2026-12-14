@@ -1,10 +1,10 @@
 # PROJECT-STATUS — acceptance-criteria register
 
-**Register version:** 1 · **Spec baseline:** v0.11 · **Audit date:** 2026-12-14
+**Register version:** 1 · **Spec baseline:** v0.12 · **Audit date:** 2026-12-14
 
 This register is the source of the completion figures in the [README](../README.md).
 Who can code what in parallel: [Parallel work](#parallel-work--what-can-be-coded-independently-now).
-Every finite requirement of spec v0.11 through Phase 12 is listed once: §13 phase
+Every finite requirement of spec v0.12 through Phase 12 is listed once: §13 phase
 deliverables and gates, Appendix A fork requirements, Appendix B option map,
 Appendix C experiments, §15.1 required tests and the §15.3 MVP gate. Phase 13+ is
 open-ended and not counted.
@@ -13,11 +13,11 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **21 of 150 → 14 %** (`floor(100 × 21 / 150)`) |
-| Effort-weighted estimate | **≈ 10 %** ((2×0.7 + 12×0.78) / 104 = 10.3 %: Phase 0 weight 2 × done 0.7, Phase 1 weight 12 × done 0.78; weights in the table below) |
-| In progress / verification pending | 5 (4 IN PROGRESS + B-06) |
+| Criteria complete | **21 of 154 → 13 %** (`floor(100 × 21 / 154)`) |
+| Effort-weighted estimate | **≈ 14 %** ((2×0.8 + 12×0.78 + 6×0.6) / 104 = 14.0 %: Phase 0 weight 2 × done 0.8, Phase 1 weight 12 × done 0.78, Phase 2 weight 6 × done 0.6; weights in the table below) |
+| In progress / verification pending | 13 (2 IN PROGRESS + 11 IMPLEMENTED — VERIFICATION PENDING: B-06, AC-P0-01/02/07, AC-P2-D01…D07) |
 | Blocked | 0 |
-| Not started / not verified | 124 (120 NOT STARTED + 4 NOT VERIFIED) |
+| Not started / not verified | 120 (116 NOT STARTED + 4 NOT VERIFIED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -25,20 +25,20 @@ expected size (relative units) and multiplies by the share done.
 
 | Phase | Scope | Criteria complete | Weight | Done | Status |
 |---|---|---|---:|---:|---|
-| 0 | Pinning, ADRs, experiment plan | 3 / 6 | 2 | ~70 % | open: MDK/OpenMLS and MIP pins, sign-off |
+| 0 | Pinning, ADRs, experiment plan | 3 / 7 | 2 | ~80 % | open: pins decided (MDK `v0.23.0`, ADR-001 accepted) and E-0 passed locally — `build-core` run of record and sign-off pending |
 | 1 | i2pd fork and transport proof of concept | 18 / 33 | 12 | ~78 % | **current** — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8, F-9, F-7, F-6, F-10, E-3, ADR-002 done |
-| 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | 0 | not started |
-| 3 | Marmot engine over simulated transport | 0 / 12 | 10 | 0 | not started |
+| 2 | Core skeleton, identity, storage, daemon, CLI | 0 / 7 | 6 | ~60 % | implemented (7/7, local PASS) — `build-core` run of record pending |
+| 3 | Marmot engine over simulated transport | 0 / 13 | 10 | 0 | not started (E-0's host contract is its seed) |
 | 4 | Enrollment and real I2P transport | 0 / 17 | 8 | 0 | not started |
 | 5 | Messaging reliability; MVP gate (non-Android) | 0 / 24 | 8 | 0 | not started |
 | 6 | Agent API and MCP | 0 / 12 | 6 | 0 | not started |
 | 7 | Android MVP | 0 / 11 | 12 | 0 | not started |
 | 8 | Private groups hardening | 0 / 9 | 8 | 0 | not started |
-| 9 | Files and voice messages | 0 / 3 | 6 | 0 | not started |
+| 9 | Files and voice messages; profile avatars | 0 / 4 | 6 | 0 | not started |
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
-| 12 | I2P relays, group hubs, Tier B | 0 / 6 | 10 | 0 | not started |
-| | **Total** | **21 / 150** | **104** | **≈ 10 %** | |
+| 12 | I2P relays, group hubs, Tier B | 0 / 7 | 10 | 0 | not started |
+| | **Total** | **21 / 154** | **104** | **≈ 14 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -66,8 +66,8 @@ change the gates: each phase gate is still reviewed in §13 order.
 | **B-02** — `i2cp.leaseSetEncType` verified | AC-P1-B02 | L2 stand | — | own stand mode only |
 | **E-3** — datagram vs streaming, then ADR-002 | AC-P1-E03, AC-P1-G01 | L2 stand | F-9's run of record (done: [48447136011](https://github.com/kidulinim/inim/actions/runs/48447136011)); the `dg1` probe builds Datagram2/3 | done: mode `e3`, run [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859), 28/28 PASS, ADR-002 decided A (datagram-first) ([results](plans/e3-results.md)) |
 | **E-9** — traffic audit, incl. interop with stock i2pd routers (owner, 2026-12-07) | AC-P1-E09 | L2 stand | F-7's run of record (done: [48783172815](https://github.com/kidulinim/inim/actions/runs/48783172815)) | own stand mode(s) only |
-| **Phase 2** — core skeleton: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | AC-P2-D01…D07 | L3 core | — (no router needed) | `crates/` only, own CI workflow; serial inside the lane (one skeleton) |
-| **MDK/OpenMLS and MIP pins** (ADR-001 pinning check: build + tests) | AC-P0-01, AC-P0-02 | L3 core | — | `DEPENDENCIES.md`, ADR-001, a pin test under `crates/` |
+| **Phase 2** — core skeleton: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | AC-P2-D01…D07 | L3 core | — (no router needed) | `crates/` only, own CI workflow; serial inside the lane (one skeleton) — **taken: branch `l3/phase2-core-skeleton`; implemented, 65 Phase 2 tests local PASS (two databases with HKDF keys since 2026-12-14, K9), mutations M1–M9, M11 killed; workflow `build-core`, CI run of record pending** ([design](plans/p2-core-skeleton.md), [criteria](plans/p2-test-matrix.md)) |
+| **MDK/OpenMLS and MIP pins** (ADR-001 pinning check: build + tests) | AC-P0-01, AC-P0-02 | L3 core | — | `DEPENDENCIES.md`, ADR-001, a pin test under `crates/` — **owner: Path 2 (MDK `v0.23.0`, 2026-12-13); E-0 implemented in `crates/inim-mls`, 13 rows local PASS 2026-12-14 (engine over an INIM transport stand-in, crash and SIGKILL safety, no Nostr routing, Welcome sizes); ADR-001/004/007 accepted, ADR-021 drafted; `build-core` CI run of record pending** ([review](plans/p0-pins.md), [E-0 criteria](plans/e0-test-matrix.md), [results](plans/e0-results.md)) |
 
 ### Waits for another item
 
@@ -75,7 +75,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 |---|---|---|
 | E-10 — datagram ≥ 8 KB, MTU | AC-P1-E10 | the owner's scope decision (AC-P1-G03); F-9's run of record is done (largest I2CP payload 62 686 bytes) |
 | E-8 — Android resource use | AC-P1-E08 | a device (F-10's run of record done: [49121345409](https://github.com/kidulinim/inim/actions/runs/49121345409)) |
-| Phase 3 — Marmot over simulated transport; E-11 | AC-P3-D01…D08, E-11 | AC-P0-01/02 pins and the Phase 2 skeleton |
+| Phase 3 — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | the `build-core` run of record (AC-P0-01/02/07, AC-P2-D01…D07); ADR-021 open items 1–3 need ADR-002 (decided) and E-10 for sizes above 4 KiB |
 | Phase 4 and later | — | Phase 3; Phase 4 also needs F-5 and the Phase 1 gate |
 | Owner decisions — B-04/B-05/B-07 N/A, E-10 scope, Phase 0 sign-off | AC-P1-B04/B05/B07, AC-P1-G03, AC-P0-06 | owner (no code) |
 
@@ -125,12 +125,13 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P0-01 | §13 P0, §4 | MDK / OpenMLS versions pinned with provenance (ADR-001) | IN PROGRESS | [DEPENDENCIES.md](../DEPENDENCIES.md); candidates listed (mdk-core 0.8.0); ADR-001 still draft |
-| AC-P0-02 | §13 P0 | Marmot MIP revision pinned (commit) with compatibility review | IN PROGRESS | [DEPENDENCIES.md](../DEPENDENCIES.md); candidate commit f825024f; review not recorded |
+| AC-P0-01 | §13 P0, §4 | MDK / OpenMLS versions pinned with provenance (ADR-001) | IMPLEMENTED — VERIFICATION PENDING | owner chose Path 2 (2026-12-13): MDK tag `v0.23.0` = `64d29df9`, OpenMLS `d8f4c85c`, MDK's `[patch.crates-io]` mirrored, one `nostr` (`4904ffb8`), toolchain 1.97.1 — [DEPENDENCIES.md](../DEPENDENCIES.md), ADR-001 accepted; E-0 ([criteria](plans/e0-test-matrix.md), [results](plans/e0-results.md)): 13 rows local PASS 2026-12-14 (E0-1 checks the lockfile sources); COMPLETE with the `build-core` run of record |
+| AC-P0-02 | §13 P0 | Marmot specification revision pinned (commit) with compatibility review | IMPLEMENTED — VERIFICATION PENDING | Path 2: Marmot spec **v2** read at `487afcd1` (last spec commit before the MDK tag; MDK names no spec commit, so a reading base) — [p0-pins.md](plans/p0-pins.md) §3/§7, ADR-001; compatibility checked by behaviour in E-0 (account identity proofs, default components `0x0001/0x8001/0x8003/0x800c`, never `0x8004`); COMPLETE with the `build-core` run of record |
 | AC-P0-03 | §13 P0, App. A F-10 | i2pd base pinned and verified | **COMPLETE** | [UPSTREAM.md](../i2pd-fork/UPSTREAM.md); CI builds on the pinned commit; 2.61.0 = 635b013a |
 | AC-P0-04 | §13 P0, App. D | ADR-001…009 skeletons written | **COMPLETE** | [docs/adr](adr/); all drafts present; ADR-019 accepted |
 | AC-P0-05 | §13 P0 | [TV] items blocking Phase 1 resolved | **COMPLETE** | [i2pd-2.61.0-phase0.md](verification/i2pd-2.61.0-phase0.md); source-level; F-9 over I2CP stays experiment work (E-3) |
-| AC-P0-06 | §13 P0 | Phase 0 exit review signed off | NOT STARTED | needs AC-P0-01/02 |
+| AC-P0-06 | §13 P0 | Phase 0 exit review signed off | NOT STARTED | needs AC-P0-01/02/07 |
+| AC-P0-07 | §13 P0, App. C E-0 | E-0: the MDK engine over an INIM transport stand-in without any Nostr transport crate (1:1, group, concurrent commits, crash safety, no relay list, Welcome sizes) | IMPLEMENTED — VERIFICATION PENDING | [criteria](plans/e0-test-matrix.md) (fixed before the first run, `5022b3a`), [results](plans/e0-results.md): 13/13 local PASS 2026-12-14 (`crates/inim-mls`); COMPLETE with the `build-core` run of record |
 
 ### Phase 1 — fork requirements (Appendix A)
 
@@ -189,26 +190,27 @@ change the gates: each phase gate is still reviewed in §13 order.
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P2-D01 | §13 P2 | `inimd` daemon | NOT STARTED |  |
-| AC-P2-D02 | §13 P2 | `inim info` | NOT STARTED |  |
-| AC-P2-D03 | §13 P2 | Identity import/export (incl. nsec import) | NOT STARTED |  |
-| AC-P2-D04 | §13 P2 | SQLCipher database | NOT STARTED |  |
-| AC-P2-D05 | §13 P2 | Keystore abstraction | NOT STARTED |  |
-| AC-P2-D06 | §13 P2 | Migrations | NOT STARTED |  |
-| AC-P2-D07 | §13 P2 | Lock/unlock | NOT STARTED |  |
+| AC-P2-D01 | §13 P2 | `inimd` daemon | IMPLEMENTED — VERIFICATION PENDING | `crates/inimd`: flock ownership (2nd owner exit 3), same-uid socket 0600 + owner token, JSON-RPC 2.0 JSON-Lines, unattended unlock, idle lock, SIGTERM; tests D1–D7 ([criteria](plans/p2-test-matrix.md)); local PASS 2026-12-13; CI run of record pending (`build-core`) |
+| AC-P2-D02 | §13 P2 | `inim info` | IMPLEMENTED — VERIFICATION PENDING | `crates/inim-cli` (`inim info`, text and `--format json`): app, profile, state, unlock mode (§9.3), identity, storage, transport, transit, groups; tests C14, E1; local PASS; CI run of record pending |
+| AC-P2-D03 | §13 P2 | Identity import/export (incl. nsec import) | IMPLEMENTED — VERIFICATION PENDING | generate / import (`nsec1`, linkability warning) / export (confirm + audit), npub never changes; tests C1–C3, C9, E1, E2, I1–I5; local PASS; CI run of record pending |
+| AC-P2-D04 | §13 P2 | SQLCipher database | IMPLEMENTED — VERIFICATION PENDING | rusqlite 0.41 with MDK's SQLCipher 4.20.0 patch, raw key, verify on load (`cipher_integrity_check`); two databases per profile (INIM, engine) with HKDF keys (ADR-007 D); tests S1–S4, C12, K9; local PASS; CI run of record pending |
+| AC-P2-D05 | §13 P2 | Keystore abstraction | IMPLEMENTED — VERIFICATION PENDING | protectors passphrase (Argon2id) / keyfile / fd / platform (`PlatformKeystore` trait; Android Keystore in Phase 7); tests K1–K9, C6–C8; local PASS; CI run of record pending |
+| AC-P2-D06 | §13 P2 | Migrations | IMPLEMENTED — VERIFICATION PENDING | `schema_migrations`, one transaction per migration, checksums, no downgrade; tests G1–G8, S4; local PASS; CI run of record pending |
+| AC-P2-D07 | §13 P2 | Lock/unlock | IMPLEMENTED — VERIFICATION PENDING | explicit lock, idle lock, throttled unlock, unattended modes; tests C4, C5, C10, D3–D5, E3; local PASS; CI run of record pending |
 
 ### Phase 3 — deliverables (§13)
 
 | ID | Spec | Criterion | Status | Evidence / note |
 |---|---|---|---|---|
-| AC-P3-D01 | §13 P3 | MDK integration | NOT STARTED |  |
-| AC-P3-D02 | §13 P3 | KeyPackage pool | NOT STARTED |  |
+| AC-P3-D01 | §13 P3 | INIM I2P binding (ADR-021) over an in-process transport | NOT STARTED |  |
+| AC-P3-D02 | §13 P3 | KeyPackages | NOT STARTED |  |
 | AC-P3-D03 | §13 P3 | 1:1 and group creation | NOT STARTED |  |
 | AC-P3-D04 | §13 P3 | Welcome / commit / application messages | NOT STARTED |  |
-| AC-P3-D05 | §13 P3 | Persistence | NOT STARTED |  |
-| AC-P3-D06 | §13 P3 | Atomic MLS + message transactions | NOT STARTED |  |
-| AC-P3-D07 | §13 P3 | CR-1…CR-4 under injected delay/duplication/partition | NOT STARTED |  |
-| AC-P3-D08 | §13 P3 | Byte-level interoperability vectors (MDK/WhiteNoise) | NOT STARTED |  |
+| AC-P3-D05 | §13 P3 | Persistence with the store-of-record split (ADR-007 D) | NOT STARTED |  |
+| AC-P3-D06 | §13 P3 | Crash injection around send, ingest and ACK (= §15.1 "Engine crash safety") | NOT STARTED |  |
+| AC-P3-D07 | §13 P3 | Convergence under injected delay/duplication/partition | NOT STARTED |  |
+| AC-P3-D08 | §13 P3 | Byte-level vectors against the engine's conformance vectors | NOT STARTED |  |
+| AC-P3-D09 | §13 P3, §5.4, §15.1 | Profiles (kind-0 events: newest valid kept, tampered/older/oversize ignored, URL fields dropped, names untrusted, petname wins) (= §15.1 "Profiles") | NOT STARTED |  |
 
 ### Phase 4 — deliverables (§13)
 
@@ -255,7 +257,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 |---|---|---|---|---|
 | AC-P7-D01 | §13 P7 | Onboarding | NOT STARTED |  |
 | AC-P7-D02 | §13 P7 | Invitation QR | NOT STARTED |  |
-| AC-P7-D03 | §13 P7 | Contacts | NOT STARTED |  |
+| AC-P7-D03 | §13 P7 | Contacts with petnames and profiles | NOT STARTED |  |
 | AC-P7-D04 | §13 P7 | Chat | NOT STARTED |  |
 | AC-P7-D05 | §13 P7 | Status | NOT STARTED |  |
 | AC-P7-D06 | §13 P7 | Notifications | NOT STARTED |  |
@@ -270,9 +272,9 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P8-D01 | §13 P8 | Mesh enrollment | NOT STARTED |  |
 | AC-P8-D02 | §13 P8 | Gossip | NOT STARTED |  |
 | AC-P8-D03 | §13 P8 | Sync from members | NOT STARTED |  |
-| AC-P8-D04 | §13 P8 | Admin commits and failover | NOT STARTED |  |
+| AC-P8-D04 | §13 P8 | Admin commits | NOT STARTED |  |
 | AC-P8-D05 | §13 P8 | Member removal + isolation tests | NOT STARTED |  |
-| AC-P8-D06 | §13 P8 | Fork recovery | NOT STARTED |  |
+| AC-P8-D06 | §13 P8 | Divergence recovery | NOT STARTED |  |
 
 ### Phase 9 — deliverables (§13)
 
@@ -281,6 +283,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P9-D01 | §13 P9 | ADR-010 decided | NOT STARTED |  |
 | AC-P9-D02 | §13 P9 | File transfer | NOT STARTED |  |
 | AC-P9-D03 | §13 P9 | Voice messages | NOT STARTED |  |
+| AC-P9-D04 | §13 P9, §5.4 | Profile avatars | NOT STARTED |  |
 
 ### Phase 10 — deliverables (§13)
 
@@ -311,6 +314,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P12-D04 | §13 P12 | I2P-hosted relays | NOT STARTED |  |
 | AC-P12-D05 | §13 P12 | Group hubs | NOT STARTED |  |
 | AC-P12-D06 | §13 P12 | Tier B groups | NOT STARTED |  |
+| AC-P12-D07 | §13 P12, §6.6, ADR-020 | I2P routing app component for hubs (id in the app-owned range ≥ `0xF000`) | NOT STARTED |  |
 
 ### Product acceptance tests (§15.1)
 
@@ -331,14 +335,14 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-T-13 | §15.1 | Duplicate frame / MLS ciphertext | NOT STARTED |  |
 | AC-T-14 | §15.1 | Lost ACK | NOT STARTED |  |
 | AC-T-15 | §15.1 | Offline recipient, reconnect | NOT STARTED |  |
-| AC-T-16 | §15.1 | Commit conflict (CR-3) and hold (CR-2) | NOT STARTED |  |
-| AC-T-17 | §15.1 | Fork detection (CR-4) | NOT STARTED |  |
+| AC-T-16 | §15.1 | Concurrent commits in one epoch; publish-before-apply | NOT STARTED |  |
+| AC-T-17 | §15.1 | Divergence that cannot converge: `FORKED`, sending halts, recovery works | NOT STARTED |  |
 | AC-T-18 | §15.1 | Catch-up from another member | NOT STARTED |  |
 | AC-T-19 | §15.1 | Group removal | NOT STARTED |  |
 | AC-T-20 | §15.1 | Group removal isolation | NOT STARTED |  |
 | AC-T-21 | §15.1 | Transport offer under ask/never | NOT STARTED |  |
-| AC-T-22 | §15.1 | Marmot byte vectors | NOT STARTED |  |
-| AC-T-23 | §15.1 | No relay list leakage | NOT STARTED |  |
+| AC-T-22 | §15.1 | Marmot byte vectors (engine conformance vectors: KeyPackages, Welcomes, group messages, account proofs) | NOT STARTED |  |
+| AC-T-23 | §15.1 | No relay list leakage: no group, KeyPackage or Welcome carries a relay URL or the Nostr routing component | NOT STARTED | engine level shown by E0-5 (AC-P0-07); the product-level test runs through the core from Phase 3 |
 | AC-T-24 | §15.1 | Concurrent clients on one profile | NOT STARTED |  |
 | AC-T-25 | §15.1 | Agent permission denial; approval flow; idempotent send | NOT STARTED |  |
 | AC-T-26 | §15.1 | Prompt-injection tagging | NOT STARTED |  |
@@ -407,3 +411,6 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-14 | 1 | E-3 implemented (L2, stand mode `e3`, the 28th mode; no router change): datagrams against streaming on the same stand — S (I2CP owner on srv, F-9 check on) answers every datagram, E (srv's server tunnel, i2pd's streaming) in front of the probe's TCP application, C and 12 fresh senders on cli; warm, cold, burst, 1 MiB throughput, revocation, overhead ([design](plans/e3-data-plane.md), [criteria](plans/e3-test-matrix.md), fixed before the first CI run). Local: three runs, rows 0–7 OK; decision rule D1–D3 met → [ADR-002](adr/ADR-002-data-plane.md) A (datagram-first; Datagram3 with the sender check, Datagram2 for the retry) proposed ([results](plans/e3-results.md)); regression `case1`, `dg1` PASS, selftest 156. AC-P1-E03 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING, AC-P1-G01 NOT STARTED → IN PROGRESS; in progress 8, not started 124. |
 | 2026-12-14 | 1 | F-10 closed out: AC-P1-F10 COMPLETE, verified by CI run of record 49121345409 (jobs `build`, `e1` 27/27 PASS, `f10`; V1–V10 ok; `test-embed` 73 checks in both images). e1 attempt 1: e2 22/24 — the runner paused (all four stand routers silent at 16:07:07–08 and 16:07:12 UTC); two LeaseSet lookups in flight timed out (1.6 s) and their replies arrived 2–5 s later; not related to 0019; e1 attempt 2 is of record. libinim_i2pd.so on CI = local cf3c1b40ef3144d08d9b7f69e2eddacebe260026a4ce05c009140b3d471977c5 (reproducible on another machine); Linux i2pd also equal (91bd221a…). Tallies 21 of 150 (14 %), in progress 5, not started 124; Phase 1 18/33 (~78 %), effort ≈ 10 %. Branch l1/f10-embedded merged to main by fast-forward together with E-3 and deleted. |
 | 2026-12-14 | 1 | E-3 closed out: AC-P1-E03 and AC-P1-G01 COMPLETE; ADR-002 decided — A (datagram-first) — by CI run of record 49144302859 (commit 6d83286, 28/28 modes PASS [e1 2 h 11 min], V7/V8 ok), mode e3 in runs/6d83286b71503e1b4796d41b10e462f359702341/e1/49144302859-1/e3-20261213T200730Z/e3.txt; decisions D1–D3 all True (D2 warm p95 d2=3 d3=2 ms <= 1010+50 ms; D3 Datagram3 3768 KiB/s = 136 % of stream 2766 KiB/s). Same run also carried F-10’s code and re-verifies it. Tallies 21 of 150 (14 %), Phase 1 18/33 (~78 %), effort ≈ 10 %. Branch l2/e3-data-plane merged to main by fast-forward and deleted. |
+| 2026-12-13 | 1 | L3 branch `l3/phase2-core-skeleton` (lane L3, `crates/` only, nothing under `i2pd-fork/`): Phase 2 core skeleton — workspace `crates/` (inim-cbor, inim-core, inim-ipc, inimd, inim-cli, inim-mdk-pin), own workflow `build-core` (MSRV 1.90 build, fmt, clippy, tests, release check, evidence to `ci-evidence` `runs/<sha>/core/`, validator C1–C6). AC-P2-D01…D07 NOT STARTED → IMPLEMENTED — VERIFICATION PENDING (criteria [p2-test-matrix.md](plans/p2-test-matrix.md), fixed before the first CI run; 69 tests local PASS; mutations M1–M9 and M11 killed, M10 survives with reason). AC-P0-01/02 stay IN PROGRESS with evidence: pin test P1–P5 local PASS; root finding: `mdk-core` 0.8 and the MIP files were replaced upstream on 2026-07-02 (new MDK engine, current tag `v0.23.0`; Marmot v2 spec), so ADR-001 needs a path decision — Path 1 stay (OpenMLS 0.8.3, MIP `0a827b7`, ADR-020 placeholder, ADR-007 option A) or Path 2 evaluate the current engine before Phase 3 (ADR-007 option D) ([p0-pins.md](plans/p0-pins.md)). New ADR-020 proposed. Owner decisions: ADR-001 path, ADR-007, ADR-020, ADR-003 profile confirmation. Only this branch's rows changed; tallies and README dashboard recomputed by the later commit (from this branch alone: in progress / verification pending +7, not started −7; complete unchanged). No criteria text changed. |
+| 2026-12-14 | 1 | L3 branch `l3/phase2-core-skeleton`: E-0 (spec v0.12 Phase 0; criteria [e0-test-matrix.md](plans/e0-test-matrix.md) committed before the first run, `5022b3a`). The Path 1 pin crate `inim-mdk-pin` is removed; new crate `inim-mls` runs MDK `v0.23.0` (`cgka-engine`, `storage-sqlite`) over an INIM transport stand-in: E0-1 pins and no transport/relay crate, E0-2 1:1 + invite/remove + identity binding, E0-3 concurrent commits converge, E0-4 crash at each host-contract boundary + SIGKILL stress (15 kills in the row; 150 exploratory), E0-5 no Nostr routing or URLs, E0-6 Welcome sizes (34.5 KB at 100 members; one I2CP payload up to ≈ 180). 13/13 local PASS ([results](plans/e0-results.md)). Two INIM host defects found and fixed (commit recipients = committed roster; scheduler duties H5 for queued sends), none in the engine. Core: two SQLCipher databases with HKDF keys, rusqlite 0.41, one `nostr` (MDK's revision), toolchain 1.97.1 (`crates/rust-toolchain.toml`), dependencies optimized in dev builds; `build-core`: MSRV job builds the engine-free crates on 1.90, validator C1–C7 (`e0-report.txt`), `MIN_TESTS` 78. ADR-001 (Path 2), ADR-004 (engine convergence), ADR-007 (option D + host contract) accepted; ADR-020 corrected (I2P routing component id ≥ `0xF000`, app-owned); ADR-021 drafted. Spec v0.12 updated with E-0 results. AC-P0-01/02 → IMPLEMENTED — VERIFICATION PENDING. |
+| 2026-12-14 | 1 | **Spec baseline v0.11 → v0.12** (owner-approved v0.12: MDK engine Path 2, Marmot v2, I2P binding, profiles; E-0, E-3 and F-10 results written in). Register re-based on v0.12 §13/§15.1: new criteria AC-P0-07 (E-0), AC-P3-D09 (profiles = §15.1 "Profiles"), AC-P9-D04 (profile avatars), AC-P12-D07 (I2P routing component for hubs); "Engine crash safety" (§15.1) is AC-P3-D06, reworded; texts updated for AC-P0-02, AC-P3-D01/D02/D05–D08, AC-P7-D03, AC-P8-D04/D06, AC-T-16/17/22/23 (CR-1…CR-4 replaced by the engine's convergence, ADR-004). The new App. B rows (`inim.requireClientAuthLeaseSet`, `inim.allowlist`, `inim.requireDatagramSender`) are the existing F-12, F-4 and F-9 criteria (one criterion in two places). Denominator 150 → 154 (spec growth, no N/A). Tallies recomputed from the rows: 21 complete (13 %), 2 in progress, 11 verification pending, 116 not started, 4 not verified. Effort estimate: Phase 0 done 0.7 → 0.8 (pins decided, E-0 local), Phase 2 0 → 0.6 (implemented, run of record pending) → ≈ 14 %. README dashboard in step. |

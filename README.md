@@ -2,24 +2,24 @@
 
 Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans and agents. Encrypted private messengers are common; a messenger that is also truly anonymous — hiding who talks to whom — is not. INIM is the first: there is no comparable product. Android-first, built around Marmot/MLS via MDK on OpenMLS, with Nostr-compatible identity and I2P-only transport over Secret (encrypted) LeaseSets with per-client authorization.
 
-**Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
+**Technical specification (single source of truth):** [v0.12](docs/spec/I2P-Messenger-Technical-Specification-v0.12.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) has passed its CI runs; F-6 (runtime transit policy) has passed its CI run; F-10 (embedded router and Android library, patch `0019`) and E-3 (datagrams against streaming, ADR-002 decided A) have passed their CI runs. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) has passed its CI runs; F-6 (runtime transit policy) has passed its CI run; F-10 (embedded router and Android library, patch `0019`) and E-3 (datagrams against streaming, ADR-002 decided A) have passed their CI runs. The Rust core's Phase 2 skeleton and experiment E-0 (the MDK engine over an INIM transport stand-in, spec v0.12) are implemented and pass locally; their CI run of record is pending. No production-ready messenger is claimed.
 
 ## Project dashboard
 
 | Item | Status |
 |---|---|
-| Specification baseline | v0.11 |
+| Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **F-10 and E-3 PASSED** — embedded router `0019` and Android library `libinim_i2pd.so` (reproducible), 27/27 modes in CI run [49121345409](https://github.com/kidulinim/inim/actions/runs/49121345409) ([results](docs/plans/f10-results.md)); stand mode `e3`, 28/28 modes, ADR-002 decided A (datagram-first) in CI run [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859) ([results](docs/plans/e3-results.md)) |
-| Next | **E-9** (L2); **E-5, E-7, B-02** (L2); next L1 patch only for what the experiments find; see Parallel work |
-| Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
+| Next | **E-9** (L2); **E-5, E-7, B-02** (L2); **`build-core` run of record** (L3: Phase 2 + E-0), then Phase 3; next L1 patch only for what the experiments find; see Parallel work |
+| Phase 0 exit gate | open — pins decided (MDK `v0.23.0`, ADR-001 accepted) and E-0 passed locally; `build-core` run of record and sign-off pending |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 10 %** of the project (effort estimate); criteria register: **21 of 150 (14 %)** |
+| **Completion** | **≈ 14 %** of the project (effort estimate); criteria register: **21 of 154 (13 %)** |
 | Latest status audit | 2026-12-14 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 21 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 78 %, Phase 2 about 60 % (implemented, its CI run of record pending), Phases 3–12 not started → ≈ 14 % of the total.
 
 ## What INIM is intended to provide
 
@@ -80,7 +80,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 1. **E-9** (L2) — traffic audit, incl. interop with stock i2pd routers.
 2. **E-5** (revoke timing), **E-7** (restart), **B-02** (`i2cp.leaseSetEncType` verified) — L2 stand, parallel.
 3. E-4…E-10 (Appendix C), Appendix B with verified behaviour.
-4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
+4. Phase 0 leftovers: the `build-core` run of record for the pins and E-0 (AC-P0-01/02/07), then the Phase 0 sign-off.
 
 ### Parallel work — what another reviewer/coder can take now
 
@@ -90,7 +90,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-5 (revoke timing), E-7 (restart), E-9 (traffic audit), B-02 | E-10 after the owner's scope decision; E-8 after a device (F-10's run of record done: 49121345409) |
-| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
+| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton implemented; pins decided (MDK `v0.23.0`, ADR-001) and E-0 passed locally (`crates/inim-mls`); both wait for the `build-core` run of record | Phase 3 (the INIM binding, ADR-021) after that run |
 
 Rules in short:
 - L1 patches are numbered in merge order.
@@ -114,19 +114,19 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items | IN PROGRESS — 3/6 criteria; pins open |
-| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-8, F-11, F-12, ADR-018 done (12/33 criteria); F-9 implemented |
-| 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | NOT STARTED |
-| 3 | MDK/Marmot over simulated transport; KeyPackage pool, 1:1/groups, Welcome/commit/application messages, persistence, atomic MLS+message transactions, CR-1…CR-4 fault tests and byte-level interoperability vectors | NOT STARTED |
+| 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items; E-0 | IN PROGRESS — 3/7 criteria; pins and E-0 implemented, run of record pending |
+| 1 | i2pd fork and transport proof of concept; §13 says E-1…E-9, Appendix C also lists E-10 | IN PROGRESS — 18/33 criteria (E-1, E-2, E-3, E-4, E-6, F-1, F-2, F-4…F-12, ADR-002, ADR-018) |
+| 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | IMPLEMENTED — 7/7 local PASS, CI run of record pending |
+| 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
 | 5 | Reliability: Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart/offline/lost-ACK/duplicate tests; MVP gate §15.3 | NOT STARTED |
 | 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | NOT STARTED |
-| 7 | Android MVP: onboarding, Invitation QR, contacts, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED |
-| 8 | Private-group hardening: mesh enrollment, gossip, member sync, admin commits/failover, removal/isolation tests, fork recovery | NOT STARTED |
-| 9 | Files and voice messages (ADR-010) | NOT STARTED |
+| 7 | Android MVP: onboarding, Invitation QR, contacts with petnames and profiles, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED |
+| 8 | Private-group hardening: mesh enrollment, gossip, member sync, admin commits, removal/isolation tests, divergence recovery | NOT STARTED |
+| 9 | Files and voice messages (ADR-010); profile avatars | NOT STARTED |
 | 10 | Real-time calls; feasibility experiment first, then ADR-011 | NOT STARTED |
 | 11 | Security hardening: threat-model review, fuzzing, crash recovery, backup/restore, revocation audits, external review | NOT STARTED |
-| 12 | I2P-hosted relays and group hubs (§19), Tier B groups; E-11/E-12 and ADR-016 ready | NOT STARTED |
+| 12 | I2P-hosted relays and group hubs (§19), Tier B groups; the I2P routing app component; E-11/E-12 and ADR-016 ready | NOT STARTED |
 | 13+ | Tier C community groups, public groups/discovery, multi-device, pure-Rust router, external signer; each needs its own spec/ADR | FUTURE; excluded from current percentage |
 
 ### Gate discipline
@@ -155,7 +155,7 @@ Evidence rules for experiments and tests:
 ## Repository layout
 
 ```text
-docs/spec/       Technical specification (v0.11)
+docs/spec/       Technical specification (v0.12)
 docs/adr/        Architecture Decision Records
 docs/plans/      Experiment matrices, results, design notes (E-1..E-6, F-4..F-9, ADR-018)
 docs/            Status register, verification notes
