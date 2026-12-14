@@ -1,0 +1,12 @@
+E0-1a MDK packages ["cgka-engine", "cgka-traits", "fs-private", "marmot-forensics", "media-store", "storage-sqlite"]; openmls 0.10.0-rc.1; sqlcipher-src 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2; nostr 0.45.7
+E0-1b inim-mls normal closure: 200 crates, no tokio
+E0-2a components present: ["0x0001", "0x8001", "0x8003", "0x800c"]; epoch 1
+E0-2b carol's outcome for the post-removal message: Some(Ingested(LocalState { state: Removed }))
+E0-3 names ["from bob", "from bob", "from bob"], epochs [2, 2, 2] (start 1), wakeups the engine asked for (ms): [200, 200, 200, 200, 200]
+E0-4a duplicate frame outcome: Ingested(Ignored { category: Duplicate })
+E0-4e kills during the workload (s+ms after spawn, r+ms after H4) ["r+18", "s+185", "s+150", "s+183", "s+30", "r+125", "s+184", "r+90", "s+92", "r+85", "r+110", "r+13", "r+19", "r+78", "r+66"]; later kills 0; runs 16; final run 0.4s; PASS epoch=7 name=r59 msgs_to_bob=30 msgs_to_alice=24 starts_alice=14 starts_bob=14 repeat_projection_alice=3 repeat_projection_bob=0 pending_commit_recovered_alice=0 pending_commit_recovered_bob=0
+
+E0-6 n=2: KeyPackage 448 B; founding Welcome max 1185 B (total 1185 B, 1 Welcomes) in 17 ms; 10-byte message 352 B; invite-one commit 1121 B, its Welcome 1589 B in 8 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 9188 ms, message send 4 ms
+E0-5 components present: ["0x0001", "0x8001", "0x8003", "0x800c"]; scanned 10 blobs (KeyPackages, Welcomes, commits, messages)
+E0-6 n=32: KeyPackage 448 B; founding Welcome max 11537 B (total 357647 B, 31 Welcomes) in 53 ms; 10-byte message 352 B; invite-one commit 3721 B, its Welcome 11941 B in 11 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 54678 ms, message send 13 ms
+E0-6 n=100: KeyPackage 448 B; founding Welcome max 34529 B (total 3418371 B, 99 Welcomes) in 211 ms; 10-byte message 352 B; invite-one commit 9333 B, its Welcome 34865 B in 20 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 168349 ms, message send 51 ms
