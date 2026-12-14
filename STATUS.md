@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:50:14Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:48:40Z | invalid | e1:failure | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:46:17Z | invalid | e1:failure | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:07:39Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/49365548188 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 9cc50cf5bd88c7829f687633fa4b0f7b3fe6f28a | 2026-12-12T16:40:43Z | success | e1:success | job=e1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok | https://github.com/kidulinim/inim/actions/runs/48985755875 |
 | 9cc50cf5bd88c7829f687633fa4b0f7b3fe6f28a | 2026-12-12T14:37:20Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped | https://github.com/kidulinim/inim/actions/runs/48985755875 |
 | 8a5b6220d492f49903a439627c4889afec897df2 | 2026-12-12T13:00:38Z | invalid | success | job=build V1=ok V2=FAIL V3=ok V4=ok V5=ok V6=FAIL V7=skipped V8=skipped | https://github.com/kidulinim/inim/actions/runs/48976767152 |
-| acc331e2718ecb1dad41ac25d49496d204060422 | 2026-12-12T11:33:09Z | invalid | e1:failure | job=e1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL | https://github.com/kidulinim/inim/actions/runs/48956980581 |
