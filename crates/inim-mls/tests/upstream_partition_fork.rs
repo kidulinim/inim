@@ -2,11 +2,13 @@
 //! two commits were each confirmed and applied on opposite sides of a 2|2
 //! partition stays split after the heal in two cases.
 //!
-//! A. An application message sent on the other branch is returned as
-//!    `Ignored{InvalidEncoding}` (a redelivery is a `Duplicate`) and is never
-//!    counted as a witness. A member sees witnesses only for the branch it
-//!    is on, so a side that posted keeps its branch while the other side
-//!    keeps its own by the tie-break: the group stays split.
+//! A. An application message sent on the other branch in the same epoch
+//!    number is returned as `Ignored{InvalidEncoding}` (a redelivery is a
+//!    `Duplicate`) and is never counted as a witness. A member sees
+//!    witnesses only for the branch it is on, so a side that posted keeps
+//!    its branch while the other side keeps its own by the tie-break: the
+//!    group stays split. And when the member later moves to that branch,
+//!    the message is never processed: it is lost at that member.
 //! B. A commit of a deeper rival branch that arrives before its parent is
 //!    dropped by the next convergence pass with no event; the parent,
 //!    arriving later, is evaluated alone and loses. Parent first, then the
@@ -420,6 +422,63 @@ fn b_child_first_node_timing() {
     ));
 }
 
+/// A message on the branch that wins, delivered to members still on the
+/// other branch before they switch. `deeper`: Bob's branch is one commit
+/// deeper (the message is in a later epoch than theirs); otherwise the
+/// branches have equal depth and Bob's wins the tie-break (the message is
+/// in the same epoch number as theirs).
+fn winning_branch_message(deeper: bool) -> bool {
+    let mut net = Net::new(&NAMES);
+    let gid = net.found("alice", &["bob", "carol", "dave"], &["bob"]);
+    let mut held = Vec::new();
+    rename(&mut net, "alice", &gid, "from alice");
+    rename(&mut net, "bob", &gid, "from bob");
+    settle_sides(&mut net, &gid, &mut held);
+    let winner = if deeper {
+        rename(&mut net, "bob", &gid, "from bob 2");
+        settle_sides(&mut net, &gid, &mut held);
+        "from bob 2"
+    } else {
+        "from bob"
+    };
+    net.say("dave", &gid, 1_765_000_100, "dave on the winning branch");
+    settle_sides(&mut net, &gid, &mut held);
+    net.clock.advance_ms(60_000);
+    // Dave's message first, then the commits (parents first).
+    held.sort_by_key(|f| who(&net, &f.from) != "dave");
+    let mut outcomes = Vec::new();
+    for f in held {
+        let (from, to) = (who(&net, &f.from), who(&net, &f.to));
+        let r = net.deliver(f);
+        outcomes.push(format!("{from}->{to}: {r:?}"));
+        net.settle(&gid);
+    }
+    let after = state(&mut net, &gid);
+    let has: Vec<(&str, bool)> = ["alice", "carol"]
+        .into_iter()
+        .map(|n| (n, net.p(n).has("dave on the winning branch")))
+        .collect();
+    report(&format!(
+        "winning-branch message, deeper={deeper}: after heal {after:?}; has Dave's message {has:?}\n  at heal {outcomes:#?}"
+    ));
+    assert!(
+        after.iter().all(|(n, _, _)| n.ends_with(winner)),
+        "{after:?}"
+    );
+    has.iter().all(|(_, h)| *h)
+}
+
+/// A, the other side of it: Dave posts on Bob's branch, which wins the
+/// tie-break. His message reaches Alice and Carol while they are still on
+/// Alice's branch (same epoch number), so they ignore it
+/// (`InvalidEncoding`); after they move to Bob's branch it is readable but
+/// never processed (a redelivery is a `Duplicate`): lost at both.
+#[test]
+#[ignore = "upstream reproducer (MDK v0.23.0): fails today"]
+fn a_message_on_the_winning_branch_lost_at_the_switch() {
+    assert!(winning_branch_message(false));
+}
+
 // ---------------------------------------------------------- controls
 
 /// Control: no application messages: merges (on Bob's branch).
@@ -449,6 +508,15 @@ fn control_one_message_on_the_tie_break_winning_branch() {
 #[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
 fn control_deeper_rival() {
     assert!(run_deeper(true, &["alice"], 1));
+}
+
+/// Control: a message on the winning branch in a later epoch than the
+/// receivers' is buffered (`Buffered{epoch}`) and processed after they
+/// switch.
+#[test]
+#[ignore = "upstream reproducer (MDK v0.23.0): control, passes"]
+fn control_message_on_the_deeper_winning_branch_kept() {
+    assert!(winning_branch_message(true));
 }
 
 /// Control: child before parent, both delivered before any pass: merges.

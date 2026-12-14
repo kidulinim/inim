@@ -314,3 +314,64 @@ fn v1b_fault_campaign_one_side() {
         total.messages, total.delivered, total.datagrams, total.lost, total.retries
     ));
 }
+
+/// V3 (new row, fixed before its first run): a fork across a 2|2 partition
+/// in which Bob's side commits twice, so his branch is deeper, and Alice
+/// posts on hers. After the heal Bob's commits reach Alice and Carol; the
+/// link retries to a silent peer in send order, so the parent arrives
+/// before the child and every member selects Bob's deeper branch (an
+/// upstream engine drops a child that arrives first: results finding 1,
+/// case B). Carol's row of Alice's message becomes `invalidated`.
+#[test]
+fn v3_partition_fork_deeper_branch_merges() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let runs: u64 = std::env::var("INIM_P3_V3_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
+    let mut out = Vec::new();
+    for seed in 1..=runs {
+        let mut net = SimNet::new(&names, 3000 + seed).expect("net");
+        let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+        let side: BTreeSet<usize> = [net.idx("alice"), net.idx("carol")].into_iter().collect();
+        let now = net.now;
+        net.partitions.push(Partition {
+            from_ms: now,
+            until_ms: now + 120_000,
+            side,
+        });
+        net.call("alice", |n, now| n.rename(&group, "from alice", now))
+            .expect("rename");
+        net.call("bob", |n, now| n.rename(&group, "from bob", now))
+            .expect("rename");
+        net.run_for(30_000).expect("run");
+        net.call("bob", |n, now| n.rename(&group, "from bob 2", now))
+            .expect("rename");
+        net.run_for(10_000).expect("run");
+        let alice_msg = say_now(&mut net, "alice", &group, "alice on her branch");
+        net.run_for(150_000).expect("run");
+        assert!(net.settle(900_000).expect("settle"));
+        let branches: Vec<String> = names
+            .iter()
+            .map(|n| snapshot(&mut net, n, &group).group_name)
+            .collect();
+        let alice = net.npub("alice");
+        let carol_row = rows(&mut net, "carol", &group)
+            .into_iter()
+            .find(|r| r.author == alice && r.app_event_id == alice_msg)
+            .map(|r| r.state);
+        out.push((3000 + seed, branches.clone(), carol_row));
+        g0(&net, &format!("v3 seed {}", 3000 + seed));
+    }
+    let merged = out
+        .iter()
+        .filter(|(_, b, r)| {
+            b.iter().all(|x| x == "from bob 2") && *r == Some(MessageState::Invalidated)
+        })
+        .count();
+    report(&format!(
+        "V3 {merged} of {} runs: every member on Bob's deeper branch, Carol's row of Alice's message invalidated; {out:?}",
+        out.len()
+    ));
+    assert_eq!(merged, out.len(), "{out:?}");
+}

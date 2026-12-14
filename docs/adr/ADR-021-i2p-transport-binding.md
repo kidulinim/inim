@@ -74,6 +74,10 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    retries resend only fragments not RECEIVED. Secondary targets 14 days
    after the first ACK, then abandoned; targets of members who left are
    abandoned; `KP_FETCH` gives up after 6 attempts (`kp_unavailable`).
+   To a silent peer (nothing heard since its oldest waiting frame's last
+   attempt) retries keep send order, and when it is heard again every
+   waiting frame is resent at once in send order (added 2026-12-15:
+   p3-results.md finding 1, case B; rows B6, V3).
 6. **Conformance**: binding vectors `crates/inim-wire/vectors/wire.v1.json`
    checked by an independent Python decoder; BIP-340 vectors; the Marmot
    kind-1210 example; the engine's conformance snapshots as the oracle; the

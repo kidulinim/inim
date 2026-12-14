@@ -12,8 +12,10 @@ ignored** (two child processes, V1, `p2_invalidation`, the upstream
 reproducer), ≈ 45 min; the `build-core` validator reports `C1-C8 ok` on
 these logs. Correction the same day (finding 1 restated after an
 engine-level reproducer): `p2_invalidation` rewritten and no longer
-ignored, local PASS (6 of 6 runs); the workspace now has 110 tests and 4
-ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in `p3-report.txt` (CI) / printed with
+ignored, local PASS (6 of 6 runs). 2026-12-15: B6 and V3 added with the
+retry order to a silent peer; `cargo test -p inim-node --all-features
+--locked` 30 passed, 0 failed (the workspace now has 112 tests, MIN_TESTS
+111), plus the ignored engine-level reproducer in `inim-mls`. Measurements in `p3-report.txt` (CI) / printed with
 `--nocapture`.
 
 ## Rows
@@ -29,6 +31,7 @@ ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in
 | B3 | `b3_allowlist` | PASS | frames from a stranger dropped before parsing, nothing answered, nothing reached the engine |
 | B4 | `b4_ack_levels` | PASS | commit in 2 fragments: RECEIVED per fragment, not confirmed while DELIVERED was lost (canonical epoch unchanged, `PendingPublish`), confirmed on the first DELIVERED; no DELIVERED before ingest returned |
 | B5 | `b5_retry_policy` | PASS | delays 2.9, 5.0, 12.9, 23.9, 40.4, 83.5, 165.5, 324.5, 600, 600 s (the jitter follows the frame id, so each run differs inside ±20 %); D3/D2 alternating; identical bytes; cold peer at 1 s one way: units 200 ms apart; at 30 ms: second unit on the first ACK (60 ms), then warm; warm: one burst; selective resend of the lost fragment only |
+| B6 | `link::tests::retries_in_send_order_after_silence` | PASS | 10 min of silence: every retry of the newer frame left in the same burst right after the older one's; the peer heard: both left at once, older first; a frame sent 2 s before the peer was heard was not resent |
 | K1 | `k1_fetch` | PASS | 448 B KeyPackage of the responder's npub, Current profile, components `0x0001 0x8001 0x8003 0x8009 0x800c` |
 | K2 | `k2_per_peer` | PASS | two peers, two KeyPackages; same request id → same KeyPackage; requests 3 and 4 → the newest unconsumed (2 per peer); every `KP_RESP` only to its peer |
 | K3 | `k3_invalid_refused` | PASS | KeyPackage of another npub and tampered bytes refused (`kp_invalid`), op failed after 6, no group. A KeyPackage with a proof by another key: **the engine refuses to build one** (its builder checks the proof), so this forgery cannot be produced; the test keeps the attempt |
@@ -41,9 +44,10 @@ ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in
 | P2 (invalidation) | `p2_invalidation` | PASS | Alice cut off from Bob and Dave, Carol reaches everyone: Carol delivers Dave's message on Bob's branch, Alice's branch becomes one commit deeper, Carol moves to it (epoch 3) and her row of Dave's message becomes `invalidated` (`MessageInvalidated` emitted); every commit reaches Carol after its parent (finding 1, case B) |
 | C1 | `c1_restart_boundaries` | PASS | 7 boundaries; 5 messages each once; snapshots equal; fresh messages from all three once |
 | C2 | `c2_sigkill_stress` | PASS | 15 SIGKILLs during the workload (steps 5…48; 4 while opening, 11 in the workload), file-backed network; 79 deliveries each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6 569 B |
-| V1 | `v1_fault_campaign` | **blocked upstream** | renames by admins on both sides of the partition, with messages: **every seed splits** (finding 1) |
-| V1b | `v1b_fault_campaign_one_side` | PASS | 20 seeds × 5 nodes, loss 10 %, dup 10 %, delay 0–2 s, 2\|3 partition 30–120 s, renames by one admin, invite, removal, messages: snapshots equal every time; 706 messages, 1 829 deliveries each exactly once; 8 860 datagrams, 2 840 lost, 2 317 retries; no `FORKED` |
+| V1 | `v1_fault_campaign` | **blocked upstream** | renames by admins on both sides of the partition, with messages: most seeds split, and a seed that merges can lose a message at a member that switched branch (finding 1, case A) |
+| V1b | `v1b_fault_campaign_one_side` | PASS | 20 seeds × 5 nodes, loss 10 %, dup 10 %, delay 0–2 s, 2\|3 partition 30–120 s, renames by one admin, invite, removal, messages: snapshots equal every time; 708 messages, 1 852 deliveries each exactly once; 8 296 datagrams, 2 164 lost, 1 825 retries (with B6; before: 706, 1 829, 8 860, 2 840, 2 317); no `FORKED` |
 | V2 | `v2_concurrent_commits` | PASS | 5 seeds: all members on one branch (the lower committer's, as convergence.md orders); no committer applied its commit before its first DELIVERED |
+| V3 | `v3_partition_fork_deeper_branch_merges` | PASS | 5 of 5 runs (20 of 20 with `INIM_P3_V3_RUNS=20`): every member on Bob's deeper branch, Carol's row of Alice's message `invalidated`; without the retry order (B6) 1 of 10 |
 | X1 | `x1_bip340` | PASS | 19 vectors: 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256) |
 | X2 | `x2_marmot_app_event` | PASS | kind-1210 example → `126e4707…1f52` (MDK and the canonical preimage); a profile.update app event crossed the engine unchanged |
 | X3 | `x3_mdk_vectors` | PASS | `current-profile-required-set/v1` over the binding: outcomes as expected; required set `0x0006`, `0x0008`, `0x8003`, `0x8009` present; the other 33 vectors listed (27 legacy profile, 6 account devices) |
@@ -62,14 +66,18 @@ ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in
    convergence pass runs on every member (the rival commit is
    `Buffered{epoch}`, then `GroupStateInvalidated` or a switch), but two
    engine behaviors keep the group split:
-   - **A. Messages of the other branch are never witnesses.** An app
-     message sent on the other branch is returned as
-     `Ignored{InvalidEncoding}` (a redelivery is a `Duplicate`). A member
-     counts witnesses only for the branch it is on: a side that posted
-     keeps its branch, the other side keeps its own by the tie-break.
-     Messages on both branches, or one message on the branch the tie-break
-     does not pick → split; no messages, or messages only on the branch the
-     tie-break picks → merged.
+   - **A. Messages of the other branch are never witnesses, and are lost
+     at a switch.** An app message sent on the other branch in the same
+     epoch number is returned as `Ignored{InvalidEncoding}` (a redelivery
+     is a `Duplicate`). A member counts witnesses only for the branch it is
+     on: a side that posted keeps its branch, the other side keeps its own
+     by the tie-break. Messages on both branches, or one message on the
+     branch the tie-break does not pick → split; no messages, or messages
+     only on the branch the tie-break picks → merged, but a member that
+     moved to the winning branch never processes the winning branch's
+     messages it ignored before the switch: they are lost at that member
+     (`a_message_on_the_winning_branch_lost_at_the_switch`; a message of a
+     later epoch is buffered and kept).
    - **B. A child commit that arrives before its parent is dropped.** If a
      rival branch is deeper and its second commit arrives first, the next
      pass drops it with no event; the parent, arriving later, is evaluated
@@ -82,17 +90,22 @@ ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in
    and witnesses inside the rollback horizon (`max_rewind_commits` = 5).
    Engine-level reproducer `crates/inim-mls/tests/upstream_partition_fork.rs`
    (E-0 harness, no INIM frames; deterministic; `--ignored`): the `a_*` and
-   `b_*` tests fail today, the `control_*` ones pass. Through the node:
+   `b_*` tests fail today (5), the `control_*` ones pass (8). Through the node:
    `partition_fork_with_messages_stays_split` (`--ignored`). No MDK issue
    or commit after v0.23.0 covers it (checked 2026-12-14; related: MDK
    #4042, #3226/#3228, #2293; Amethyst #4121, PR #4073). Consequence: V1 as
    written stays blocked (D07). P2's invalidation clause is tested where
    every commit reaches the member after its parent (`p2_invalidation`).
    An earlier wording ("never merges; no convergence pass runs") was wrong
-   and is withdrawn. A possible INIM mitigation for B, not done (needs a
-   decision): once a peer answers again, resend all its outstanding frames
-   at once in send order; it narrows B (I2P may still reorder) and does not
-   touch A.
+   and is withdrawn. **INIM mitigates B** (2026-12-15, ADR-021 item 5): to
+   a silent peer retries keep send order, and when it is heard again every
+   waiting frame is resent at once in send order (B6). V3 (deeper branch
+   after a partition) merged in 1 of 10 runs without it and in 20 of 20
+   with it. It cannot remove B where the network reorders datagrams of one
+   burst (I2P may), and does not touch A. V1 stays blocked: with the
+   mitigation a run on 2026-12-15 had seed 1001 split and seed 1002 merged
+   but missing a message at one member (A, the switch); without it seeds
+   1001–1004 and 1006 split, 1005 passed.
 2. **The engine's KeyPackages are last-resort.** `fresh_key_package` builds
    last-resort KeyPackages, which OpenMLS keeps after a Welcome consumes
    them; so the issuer deletes the one a joined Welcome names (its

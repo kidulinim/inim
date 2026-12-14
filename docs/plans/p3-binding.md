@@ -164,6 +164,7 @@ outstanding target gets all fragments again).
 | Cold peer (no frame received from it since start) | one unit in flight, ≥ 200 ms between units, until its first ACK | E-3 New Session limit |
 | Warm peer | up to 8 units in flight | E-3 window |
 | Selective retransmit | a retry resends only fragments not RECEIVED | §6.3 |
+| Silent peer (nothing heard from it since its oldest waiting frame's last attempt) | no frame is retried to it ahead of that frame (other retries wait for that frame's and go after it, in send order); when it is heard again, every waiting frame is resent at once in send order | §8.3; results finding 1, case B |
 | Secondary targets | after the first ACK the others are retried for 14 days (`sync_window`, §6.8), then abandoned (`abandon_secondary_targets`) | §6.8 |
 | Member left the group | its targets are abandoned | ADR-021 |
 | `KP_FETCH` | retried on the same schedule; gives up after 6 attempts with `kp_unavailable` | — |

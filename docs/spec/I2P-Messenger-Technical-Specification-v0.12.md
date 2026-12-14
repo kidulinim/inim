@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3) added 2026-12-15
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -599,6 +599,7 @@ Do not equate RECEIVED, DELIVERED and READ. Read receipts are not themselves ack
 ### 8.3 ACK, retry, deduplication
 
 - Every logical frame has a stable id; retries reuse it with bounded exponential backoff and jitter.
+- Retries to a silent peer keep send order: while a peer has sent nothing since the last attempt of its oldest waiting frame, no frame is retried to it ahead of that frame; when it is heard again, every waiting frame is resent at once in send order. A commit then reaches a member before its child, which the engine needs (ADR-021 item 5; Phase 3 finding 1).
 - The receiver persists before sending `DELIVERED`. The sender keeps the outbox record until `DELIVERED`.
 - Duplicate frames and duplicate MLS ciphertexts (OpenMLS rejects reused generations) are recognized by id and **are not errors**: they are re-ACKed and produce no visible message or side effect.
 - Retention and expiry policies are explicit; pending messages are never silently dropped.

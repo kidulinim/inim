@@ -1,7 +1,8 @@
 //! Frame layer of the node (p3-binding §3, §4, §6): outbound frames per peer
 //! with retry, backoff and datagram kinds, per-peer pacing and window,
-//! selective retransmit of fragments. No engine and no I/O: the node feeds
-//! it frames and ACKs and takes the datagrams it emits.
+//! selective retransmit of fragments, retries to a silent peer in send
+//! order. No engine and no I/O: the node feeds it frames and ACKs and takes
+//! the datagrams it emits.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -24,6 +25,9 @@ pub(crate) enum What {
     KpFetch,
 }
 
+/// Outbound frames, all or one peer's.
+type Frames<'a> = Box<dyn Iterator<Item = (&'a (Npub, [u8; 16]), &'a Outbound)> + 'a>;
+
 /// One frame to one peer.
 #[derive(Debug)]
 pub(crate) struct Outbound {
@@ -40,6 +44,10 @@ pub(crate) struct Outbound {
     /// When the next attempt is due; `None` while the current one is still
     /// being paced out (the timer starts with its last unit).
     pub next_due: Option<u64>,
+    /// Send order among this link's frames (assigned at enqueue).
+    seq: u64,
+    /// When the current attempt's last unit left.
+    sent_at: Option<u64>,
 }
 
 /// A unit waiting for the peer's window.
@@ -59,6 +67,8 @@ struct PeerLink {
     in_flight: BTreeMap<([u8; 16], u16), u64>,
     last_unit_ms: Option<u64>,
     queue: VecDeque<Queued>,
+    /// When a datagram from this peer last arrived.
+    heard_ms: Option<u64>,
 }
 
 /// A unit handed out by [`Link::pump`].
@@ -73,6 +83,7 @@ pub(crate) struct Unit {
 pub(crate) struct Link {
     out: BTreeMap<(Npub, [u8; 16]), Outbound>,
     peers: BTreeMap<Npub, PeerLink>,
+    next_seq: u64,
 }
 
 /// Datagram kind of an attempt (ADR-002): Datagram3 first, Datagram2 on the
@@ -110,8 +121,70 @@ impl Link {
         self.out.iter()
     }
 
-    pub fn mark_warm(&mut self, peer: &Npub) {
-        self.peers.entry(*peer).or_default().warm = true;
+    /// A datagram from `peer` arrived: the peer is warm and not silent. If
+    /// it was silent, every frame to it whose last attempt left at least
+    /// [`FIRST_RETRY_MS`] ago is due now, so the next tick resends them all
+    /// at once in send order (frames sent more recently may still be on
+    /// their way and keep their timers).
+    pub fn heard(&mut self, peer: &Npub, now: u64) {
+        let was_silent = self.silent_heads_of(Some(peer)).contains_key(peer);
+        let pl = self.peers.entry(*peer).or_default();
+        pl.warm = true;
+        pl.heard_ms = Some(pl.heard_ms.map_or(now, |h| h.max(now)));
+        if was_silent {
+            for (_, o) in self
+                .out
+                .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+            {
+                let old = o
+                    .sent_at
+                    .is_some_and(|t| t.saturating_add(FIRST_RETRY_MS) <= now);
+                if let Some(d) = o.next_due.as_mut()
+                    && old
+                {
+                    *d = (*d).min(now);
+                }
+            }
+        }
+    }
+
+    /// For each silent peer, when its oldest frame waiting for a retry is
+    /// due. A peer is silent when it has sent nothing since that frame's
+    /// last attempt left (offline, or the network is split). Retries to a
+    /// silent peer go out only with this frame's, in send order
+    /// (p3-binding §6), so that when the peer is back it gets the frames in
+    /// the order they were sent (a commit before its child: results
+    /// finding 1, case B).
+    fn silent_heads(&self) -> BTreeMap<Npub, u64> {
+        self.silent_heads_of(None)
+    }
+
+    /// [`Self::silent_heads`] for one peer, or for all (`None`).
+    fn silent_heads_of(&self, only: Option<&Npub>) -> BTreeMap<Npub, u64> {
+        let frames: Frames<'_> = match only {
+            Some(p) => Box::new(self.out.range((*p, [0u8; 16])..=(*p, [0xffu8; 16]))),
+            None => Box::new(self.out.iter()),
+        };
+        let mut heads: BTreeMap<Npub, (u64, u64, u64)> = BTreeMap::new();
+        for ((peer, _), o) in frames {
+            let (Some(due), Some(sent)) = (o.next_due, o.sent_at) else {
+                continue;
+            };
+            let e = heads.entry(*peer).or_insert((o.seq, due, sent));
+            if o.seq < e.0 {
+                *e = (o.seq, due, sent);
+            }
+        }
+        heads
+            .into_iter()
+            .filter(|(peer, (_, _, sent))| {
+                self.peers
+                    .get(peer)
+                    .and_then(|p| p.heard_ms)
+                    .is_none_or(|h| h < *sent)
+            })
+            .map(|(peer, (_, due, _))| (peer, due))
+            .collect()
     }
 
     /// Adds a frame for `peer` and starts its first attempt. A frame already
@@ -134,6 +207,8 @@ impl Link {
             .iter()
             .map(|f| f.encode())
             .collect::<Result<Vec<_>, _>>()?;
+        let seq = self.next_seq;
+        self.next_seq += 1;
         self.out.insert(
             (peer, frame),
             Outbound {
@@ -144,6 +219,8 @@ impl Link {
                 attempt: 0,
                 units_left: 0,
                 next_due: None,
+                seq,
+                sent_at: None,
             },
         );
         self.start_attempt(&peer, &frame);
@@ -222,6 +299,7 @@ impl Link {
                 ob.units_left = ob.units_left.saturating_sub(1);
                 if ob.units_left == 0 {
                     ob.next_due = Some(now + retry_delay_ms(&q.frame, &peer, ob.attempt));
+                    ob.sent_at = Some(now);
                 }
                 out.push(Unit {
                     peer,
@@ -245,13 +323,20 @@ impl Link {
         })
     }
 
-    /// Frames whose retry timer expired.
+    /// Frames whose retry timer expired, per peer in send order. To a
+    /// silent peer none goes before the oldest waiting frame is due; then
+    /// every expired one goes with it.
     pub fn due(&self, now: u64) -> Vec<(Npub, [u8; 16])> {
-        self.out
+        let mut due: Vec<(Npub, u64, [u8; 16])> = self
+            .out
             .iter()
             .filter(|(_, o)| o.next_due.is_some_and(|d| d <= now))
-            .map(|(k, _)| *k)
-            .collect()
+            .map(|((p, f), o)| (*p, o.seq, *f))
+            .collect();
+        due.sort();
+        let heads = self.silent_heads();
+        due.retain(|(p, _, _)| heads.get(p).is_none_or(|d| *d <= now));
+        due.into_iter().map(|(p, _, f)| (p, f)).collect()
     }
 
     pub fn retry(&mut self, peer: &Npub, frame: &[u8; 16]) {
@@ -295,9 +380,11 @@ impl Link {
     pub fn next_wake(&self) -> Option<u64> {
         let mut wake: Option<u64> = None;
         let mut arm = |t: u64| wake = Some(wake.map_or(t, |w| w.min(t)));
-        for o in self.out.values() {
+        let heads = self.silent_heads();
+        for ((peer, _), o) in &self.out {
             if let Some(d) = o.next_due {
-                arm(d);
+                // A silent peer's retries wait for its oldest frame's.
+                arm(heads.get(peer).map_or(d, |h| d.max(*h)));
             }
         }
         // When each peer's window next lets a unit go: the same conditions
@@ -342,5 +429,70 @@ mod tests {
         assert_eq!(kind_of_attempt(1), DatagramKind::D3);
         assert_eq!(kind_of_attempt(2), DatagramKind::D2);
         assert_eq!(kind_of_attempt(3), DatagramKind::D3);
+    }
+
+    /// Drives the link like the node does: retries due frames, then pumps.
+    fn tick(l: &mut Link, t: u64, sent: &mut Vec<(u64, [u8; 16])>) {
+        for (p, f) in l.due(t) {
+            l.retry(&p, &f);
+        }
+        let mut out = Vec::new();
+        l.pump(t, 100, &mut out);
+        for u in out {
+            sent.push((t, inim_wire::Frame::decode(&u.bytes).expect("frame").id));
+        }
+    }
+
+    /// B6: to a silent peer no retry goes ahead of an older frame's; when
+    /// the peer is heard again, every waiting frame goes at once, in send
+    /// order.
+    #[test]
+    fn retries_in_send_order_after_silence() {
+        let peer = [1u8; 32];
+        let (a, b) = ([0xaau8; 16], [0xbbu8; 16]);
+        let mut l = Link::default();
+        l.heard(&peer, 0);
+        let mut sent = Vec::new();
+        l.enqueue(peer, FrameType::Event, a, &[1; 100], What::KpFetch)
+            .expect("a");
+        tick(&mut l, 1_000, &mut sent);
+        l.enqueue(peer, FrameType::Event, b, &[2; 100], What::KpFetch)
+            .expect("b");
+        // Silence for ten minutes.
+        for t in (2_000..600_000).step_by(100) {
+            tick(&mut l, t, &mut sent);
+        }
+        assert_eq!(sent[0], (1_000, a));
+        assert_eq!(sent[1], (2_000, b));
+        let retries_b: Vec<u64> = sent[2..].iter().filter(|s| s.1 == b).map(|s| s.0).collect();
+        assert!(retries_b.len() >= 3, "{sent:?}");
+        for t in &retries_b {
+            let i = sent.iter().position(|s| s == &(*t, b)).expect("b");
+            assert_eq!(
+                sent[i - 1],
+                (*t, a),
+                "a retry of b without a before it: {sent:?}"
+            );
+        }
+        // The peer answers: both go now, a first, though neither is due.
+        let n = sent.len();
+        l.heard(&peer, 600_000);
+        tick(&mut l, 600_000, &mut sent);
+        assert_eq!(&sent[n..], &[(600_000, a), (600_000, b)], "{sent:?}");
+        assert!(
+            !l.silent_heads().contains_key(&peer),
+            "heard after the last send"
+        );
+        // A frame sent less than a retry interval before the peer is heard
+        // is on its way: not resent (a slow round trip is not silence).
+        let other = [2u8; 32];
+        let c = [0xccu8; 16];
+        l.enqueue(other, FrameType::Event, c, &[3; 100], What::KpFetch)
+            .expect("c");
+        let n = sent.len();
+        tick(&mut l, 700_000, &mut sent);
+        l.heard(&other, 702_000);
+        tick(&mut l, 702_000, &mut sent);
+        assert_eq!(&sent[n..], &[(700_000, c)], "{sent:?}");
     }
 }

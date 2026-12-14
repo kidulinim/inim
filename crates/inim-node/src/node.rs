@@ -1178,7 +1178,7 @@ impl Node {
             self.bump("dropped_not_peer");
             return Ok(());
         };
-        self.link.mark_warm(&peer);
+        self.link.heard(&peer, now);
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
             Err(e) => {

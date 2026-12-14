@@ -32,7 +32,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=109
+MIN_TESTS=111
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -103,6 +103,7 @@ w2_fragments
 w3_vectors
 w4_decoder_fuzz
 link::tests::jitter_within_bounds_and_capped
+link::tests::retries_in_send_order_after_silence
 b1_event_mapping
 b2_size_discipline
 b3_allowlist
@@ -122,6 +123,7 @@ c1_restart_boundaries
 c2_sigkill_stress
 v1b_fault_campaign_one_side
 v2_concurrent_commits
+v3_partition_fork_deeper_branch_merges
 x1_bip340
 x2_marmot_app_event
 x3_mdk_vectors
@@ -173,7 +175,7 @@ fi
 # C8
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
-           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' \
+           '^G1 ' '^G2 ' '^G3 ' '^P1 ' '^P2 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
