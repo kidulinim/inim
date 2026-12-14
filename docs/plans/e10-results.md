@@ -1,10 +1,10 @@
 # E-10 results — datagram size and the frame size (MTU)
 
-**Verdict: pending the CI run of record.** On the local runs every stand row
-passed with the final code, and the decision rule gave **n\* = 7 tunnel
-messages → frame size 6568 bytes of datagram payload** (Datagram2 6568 B,
-Datagram3 6753 B in 7 tunnel messages). The frame size of record is the
-output of `e10-decision.py` on the CI run of record; it goes into ADR-021
+**Verdict: PASSED.** Frame size: **6571 bytes** of datagram payload (n\* = 7
+tunnel messages; 6751 bytes as Datagram3). CI run of record [49229625256](https://github.com/kidulinim/inim/actions/runs/49229625256) on commit
+`9d50245ca4c44142fe25e529c6b61bc80e35d3d3`, 29/29 modes, V7/V8 ok;
+the local runs agreed (6568 B locally, 6571 B on CI — the size could differ by
+a few units between machines, as expected). The value of record goes into ADR-021
 (open item 2) and the spec at close-out.
 
 - **Criteria:** [`e10-test-matrix.md`](e10-test-matrix.md), fixed before the
@@ -17,9 +17,31 @@ output of `e10-decision.py` on the CI run of record; it goes into ADR-021
 
 ## Evidence of record
 
-To be filled at close-out: the CI run, its commit, the path of
-`e10.txt`, the `OK(e10)` rows as recorded, and the output of
-`python3 i2pd-fork/scripts/e10-decision.py <e10.txt>`.
+CI run of record: [49229625256](https://github.com/kidulinim/inim/actions/runs/49229625256) on commit `9d50245ca4c44142fe25e529c6b61bc80e35d3d3`. Job `e1` 29/29 PASS
+(V7/V8 ok; `build`/`f10` green as before). The `e10` record and the decision input:
+`runs/9d50245ca4c44142fe25e529c6b61bc80e35d3d3/e1/49229625256-1/e10-20261214T085645Z/e10.txt`. Rows as recorded:
+```
+DONE (measurements recorded; criteria checked in e1-run.sh)
+OK(e10): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+OK(e10): C0: both owner LeaseSets accepted; S on every floodfill; key ring entry set; C resolved S
+OK(e10): 1: size sweep: 169/170 delivered and answered (Datagram3 >= 9/10 at each of 14 sizes 256 B..60 KiB, Datagram2 >= 4/5 at each of 6 sizes 1 KiB..61000 B); garlic length read for every size
+OK(e10): 2: tunnel-aligned sizes: for n = 1..10 the largest payload that fits n tunnel messages delivered 3/3 and measured at n (Datagram3 3763 B in 4, Datagram2 3583 B in 4)
+OK(e10): 3: 1 MiB with 64 KiB in flight complete at 7 sizes
+OK(e10): 4: limits: 62 300 B delivered 5/5; 62 608 B (I2CP 62680) dropped 3/3 by C's router ('Garlic: Payload length ... is too long', MessageStatus 1/4;1/4;1/4); 62 700 B (I2CP 62772) refused 3/3 with MessageStatus 5; a bundled LeaseSet adds 807 B
+OK(e10): 5: srv.log: sender check on for S only; all 1525 checked datagrams bound
+OK(e10): 6: garlic bytes over the payload: Datagram3 165, Datagram2 345
+OK(V7): srv_store_hash == F-12 accept line in srv.log
+```
+
+`python3 i2pd-fork/scripts/e10-decision.py <e10.txt>` (5 lines):
+
+```
+p=0.002: efficiency n1=0.283 n2=0.498 n3=0.600 n4=0.656 n5=0.691 n6=0.712 n7=0.726 n8=0.734 n9=0.739 n10=0.741; best n=10; within 5 %: [6, 7, 8, 9, 10]
+p=0.01: efficiency n1=0.257 n2=0.431 n3=0.494 n4=0.516 n5=0.517 n6=0.508 n7=0.493 n8=0.475 n9=0.456 n10=0.435; best n=5; within 5 %: [3, 4, 5, 6, 7]
+rows 1, 2, 4 OK: True
+n* = 7 tunnel messages: Datagram3 payload 6751 B, Datagram2 payload 6571 B
+frame size: 6571 bytes of datagram payload (7 tunnel messages as Datagram2 and Datagram3)
+```
 
 ## Local runs (2026-12-14)
 

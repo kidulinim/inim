@@ -70,7 +70,7 @@ record.
   (port 20191, the probe's TCP application) together with srv's I2CP.
 - E-10 (stand mode `e10`, 29th mode; no router change; in the Phase 1 gate by
   owner decision 2026-12-14): datagram size; the frame size comes from
-  `e10-decision.py` on the CI run of record ([results](docs/plans/e10-results.md)).
+  `e10-decision.py` on the CI run of record: run 49229625256, frame size 6571 B (7 tunnel messages, 6751 B as Datagram3) ([results](docs/plans/e10-results.md)).
   Never run two stand modes at once on one machine: they share ports and
   `E1MAT` (a second `e1-run.sh` wipes the first one's materials).
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung

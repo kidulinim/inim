@@ -311,7 +311,7 @@ Requirements:
 
 - No `sender_npub`, conversation id, file name, call type or plaintext in the frame. The sender's identity is established by MLS processing, never by a frame field.
 - The only conversation-linked routing datum visible to a peer is the binding's group delivery address (ADR-021). It is exposed only to authorized peers inside I2P. Document it.
-- Maximum frame size and fragmentation: the largest I2CP `SendMessage` payload is 62 686 bytes [M: F-9]; the practical datagram size comes from E-10. Frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit. Welcome sizes grow with group size (E-0 measures 2, 32, 100 members).
+- Maximum frame size and fragmentation: the largest I2CP `SendMessage` payload is 62 686 bytes [M: F-9]; the frame size is 6571 bytes of datagram payload (7 tunnel messages) [M: E-10, CI run 49229625256]. Frames larger than the negotiated MTU MUST be fragmented with per-fragment ACK and selective retransmit. Welcome sizes grow with group size (E-0 measures 2, 32, 100 members).
 - Frames from a destination that is not allowlisted are dropped before parsing, except as allowed in §7.6 (migration).
 - Fuzz the parser (§15).
 
@@ -477,7 +477,7 @@ Options:
 | Calls | Raw/Datagram3 are the natural fit | Poor (head-of-line blocking) | Poor |
 | Sender authentication | Datagram2: authenticated + replay prevention (I2P ≥ 0.9.66) [V]; Datagram3: repliable, unauthenticated, small [V] | Streaming signs SYN | Same |
 | Work | Verify/extend Datagram2/3 in the fork; implement frame reliability (needed anyway, §8) | Implement the streaming protocol in Rust | Becomes a private SAM-like API; weakens router replaceability |
-| Risk | No built-in congestion control; usable datagram size from E-10 (largest I2CP payload 62 686 bytes [M: F-9]); protocols 19/20 pass through I2CP with a router-side sender check (`inim.requireDatagramSender`) [M: F-9] | Large implementation, tuning | Lock-in |
+| Risk | No built-in congestion control; frame size 6571 bytes [M: E-10] (largest I2CP payload 62 686 bytes [M: F-9]); protocols 19/20 pass through I2CP with a router-side sender check (`inim.requireDatagramSender`) [M: F-9] | Large implementation, tuning | Lock-in |
 
 **Decided (ADR-002, E-3 [M], CI run 49144302859):** A for every unit — messages, control frames, file chunks and, later, calls. B is not implemented; C stays rejected. On the stand a datagram and its `ACK` answered faster than a stream message (warm p95 2–3 ms against ≈ 1 s; a new stream's first answer ≈ 0.3–1.3 s), a window of 8 × 4 KiB Datagram3 chunks moved 1 MiB as fast as streaming (3 768 against 2 766 KiB/s), and revocation stops both alike. Datagram3 with the router's sender check (`inim.requireDatagramSender`, always on) is the default unit; a frame not acknowledged in time is retried once as a Datagram2 (its signature proves the sender even when the receiver's copy of the sender's LeaseSet has expired). Frame-layer requirements [M: E-3]: to a peer without an established session send one unit and wait for its `ACK` (or at least 200 ms) before the next (a burst of first units loses all but one or two to the receiver's New Session limit); every unit has a retry timer (`MessageStatus` 4 means sent, not delivered); revocation is silent and shows only as missing `ACK`s; chunks above 4 KiB wait for E-10. The `I2pTransport` contract (§7.10) is unchanged.
 

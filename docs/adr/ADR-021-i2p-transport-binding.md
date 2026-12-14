@@ -46,8 +46,7 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    commits; Datagram2 vs Datagram3 per frame kind (ADR-002).
    E-10 (stand mode `e10`, [results](../plans/e10-results.md)): the frame
    size is the Datagram2 payload that fits n\* tunnel messages, n\* from
-   `e10-decision.py`; local runs n\* = 7 → 6568 B (6753 B as Datagram3);
-   the value of record comes from E-10's CI run of record. A datagram that
+   `e10-decision.py`; **frame size 6571 B** (n\* = 7; 6751 B as Datagram3), CI run of record 49229625256. A datagram that
    fits I2CP but not the garlic message is dropped silently by the
    sender's router (`MessageStatus` 4), and a bundled LeaseSet adds about
    760 B to the first datagram after a LeaseSet change [M: E-10].

@@ -13,7 +13,7 @@ All experiments run against the pinned i2pd fork (two independent routers) and p
 | E-7 | Router/core restart persistence of Destination + authorization | No key regeneration | planned |
 | E-8 | Android resource use: tunnel quantities, transit on/off, battery | Defaults chosen | planned |
 | E-9 | Traffic audit | Only router link-layer traffic, reseed, INIM data | planned |
-| E-10 | Does a Datagram path accept >= 8 KB reliably; fragmentation thresholds | MTU fixed | **implemented** — stand mode `e10`, in the Phase 1 gate (owner, 2026-12-14), CI run of record pending — [design](plans/e10-datagram-size.md), [criteria](plans/e10-test-matrix.md), [results](plans/e10-results.md) |
+| E-10 | Does a Datagram path accept >= 8 KB reliably; fragmentation thresholds | MTU fixed | **PASSED** — stand mode `e10`, 29/29 modes in CI run [49229625256](https://github.com/kidulinim/inim/actions/runs/49229625256); frame size 6571 B (7 tunnel messages); in the Phase 1 gate (owner, 2026-12-14) — [criteria](plans/e10-test-matrix.md), [results](plans/e10-results.md) |
 | E-11 | OpenMLS/MDK cost at 100/1000/5000/10000 members on mid-range phone + desktop | Tier B cap + commit-window defaults chosen | planned |
 | E-12 | Hub fan-out over I2P (single hub + tree; hub disappearance) | Tier B/C distribution design chosen | planned |
 
