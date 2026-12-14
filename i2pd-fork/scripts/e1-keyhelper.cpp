@@ -29,6 +29,7 @@
 #include "Timestamp.h"
 #include <random>
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -341,7 +342,14 @@ int main (int argc, char * argv[])
 
     if (mode == "build-els")
     {
-        if (argc < 6) { fprintf (stderr, "build-els: <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs|->\n"); return 1; }
+        // optional 7th argument (Appendix B stand mode apb): dh (default), none, psk (two random
+        // pre-shared keys), psk-self (the LeaseSet private key itself is one of them)
+        if (argc < 6) { fprintf (stderr, "build-els: <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs|-> [dh|none|psk|psk-self]\n"); return 1; }
+        std::string authMode = argc > 6 ? argv[6] : "dh";
+        if (authMode != "dh" && authMode != "none" && authMode != "psk" && authMode != "psk-self")
+        {
+            fprintf (stderr, "build-els: auth mode must be dh, none, psk or psk-self\n"); return 1;
+        }
         std::vector<uint8_t> privIn, leasesIn;
         if (!Unhex (argv[3], privIn) || privIn.size () != 32) { fprintf (stderr, "build-els: lsPriv must be 32 bytes hex\n"); return 1; }
         std::string leasesArg = argv[4];
@@ -368,6 +376,25 @@ int main (int argc, char * argv[])
         i2p::data::AuthPublicKey self;
         memcpy (self, dh.GetPublicKey (), 32);
         authKeys->push_back (self); // F-12 self entry: the router reads the inner layer with the LeaseSet key
+        int authType = i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_DH;
+        if (authMode == "none")
+        {
+            authType = i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_NONE;
+            authKeys->clear ();
+        }
+        else if (authMode == "psk" || authMode == "psk-self")
+        {
+            authType = i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_PSK;
+            authKeys->clear ();
+            for (int i = 0; i < 2; i++)
+            {
+                i2p::data::AuthPublicKey k;
+                RAND_bytes (k, 32);
+                authKeys->push_back (k);
+            }
+            if (authMode == "psk-self")
+                memcpy ((*authKeys)[0], privIn.data (), 32); // the router's own secret for this session
+        }
         std::random_device rd;
         std::mt19937 rng (rd ());
         std::shuffle (authKeys->begin (), authKeys->end (), rng); // no fixed position for the self entry
@@ -409,7 +436,7 @@ int main (int argc, char * argv[])
         auto inner = std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
             identity, body.data (), body.size ());
         inner->SetExpirationTime ((uint64_t)(published + expires) * 1000LL);
-        i2p::data::LocalEncryptedLeaseSet2 els (inner, keys, i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_DH, authKeys);
+        i2p::data::LocalEncryptedLeaseSet2 els (inner, keys, authType, authType ? authKeys : nullptr);
         std::vector<uint8_t> msg (1, i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
         msg.insert (msg.end (), els.GetBuffer (), els.GetBuffer () + els.GetBufferLen ());
         msg.push_back (1);                       // numPrivateKeys

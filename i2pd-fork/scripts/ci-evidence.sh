@@ -18,13 +18,15 @@
 #       "OK: MaybeLoadTestKeyRing absent in regular build" and
 #       "OK: MaybeLoadTestKeyRing present in INIM_TEST_HOOKS build"
 #   V7  e1 evidence isolation: srv_identity in each <mode>.txt (case*, f4*, ctl1, e3) == 'Local
-#       address' of the SAME run dir's srv.log; for els*, ctl2, ev*, e2, e4, e6, dg1 and e10 (srv's
+#       address' of the SAME run dir's srv.log; for els*, ctl2, ev*, e2, e4, e6, dg1, e10 and apb (srv's
 #       Destination is an I2CP session) srv_store_hash == the first F-12
 #       accept line of that srv.log; a missing identifier is FAIL
 #   V8  round 13: e1 completeness + no key material -- exactly one run dir
 #       per expected case, each case*.txt carries its PASS markers and no
 #       FAIL line; no *.keys / *.destkeys / router.info / keyring*.json /
-#       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/
+#       data/ / wdir/ / netDb/ / peerProfiles/ anywhere under e1/. The
+#       expected cases are those of the job's part (E1_PART, e1-parts.txt;
+#       docs/plans/ci-e1-parts.md), all parts when E1_PART is not set
 #   V9  F-10 (f10 job, f10.log): the Android library libinim_i2pd.so built from
 #       the pinned, checksummed sources and its checks A2-A8 passed
 #   V10 F-10 (f10 job, f10.log): the Linux i2pd and the Android library each
@@ -78,12 +80,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-embed: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-i2cp-session-options: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-embed: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + embed in both images + F-7 surface check regular/hooks): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -168,10 +170,10 @@ else
   if [ -d "$E1_DIR" ]; then
     for d in "$E1_DIR"/*/; do
       [ -d "$d" ] || continue
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
-          els*|ctl2*|ev*|e2*|e4*|e6*|dg1*|e10*)
+          els*|ctl2*|ev*|e2*|e4*|e6*|dg1*|e10*|apb*)
             # ADR-018 (and F-8 ctl2): srv's Destination is an I2CP session (no 'Local address');
             # the store hash derived from srv.keys binds srv.log to this run
             sid_case=$(grep -aoE 'srv_store_hash=[a-z2-7]+' "$c" | head -1 | cut -d= -f2)
@@ -198,7 +200,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -224,8 +226,17 @@ else
   if [ -d "$E1_DIR" ]; then
     v8=ok
     # E1_CASES exported by ci-e1-cases.sh does not reach this separate
-    # workflow step, so the default must list the same modes as that script.
-    for c in ${E1_CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 e3 e10 tr1 lsq1}; do
+    # workflow step: the modes come from the same file, e1-parts.txt, for the
+    # same part (E1_PART); an empty list is FAIL, never a pass.
+    e1_modes="${E1_CASES:-}"
+    if [ -z "$e1_modes" ]; then
+      . i2pd-fork/scripts/e1-parts.sh
+      e1_modes=$(e1_part_modes i2pd-fork/scripts/e1-parts.txt "${E1_PART:-}" || true)
+    fi
+    if [ -z "$e1_modes" ]; then
+      v8=FAIL; echo "V8 no modes for part '${E1_PART:-}' in i2pd-fork/scripts/e1-parts.txt -- FAIL" >&2
+    fi
+    for c in $e1_modes; do
       n=0; cdir=""
       for d in "$E1_DIR/$c"-*/; do
         [ -d "$d" ] || continue
@@ -284,6 +295,8 @@ else
         e10)       need="OK(V7)|OK(e10): 0:|OK(e10): C0:|OK(e10): 1:|OK(e10): 2:|OK(e10): 3:|OK(e10): 4:|OK(e10): 5:|OK(e10): 6:|DONE (measurements recorded" ;;
         # F-6 stand mode (docs/plans/f6-test-matrix.md)
         tr1)       need="OK(V7)|OK(tr1): 0:|OK(tr1): 1:|OK(tr1): 2:|OK(tr1): 3:|OK(tr1): 4:|OK(tr1): 5:|OK(tr1): 6:|OK(tr1): 7:|OK(tr1): 8:|OK(tr1): 9:|OK(tr1): 10:|OK(tr1): srv.log:|PASS (scenario expectations" ;;
+        # Appendix B stand mode (docs/plans/appendix-b-test-matrix.md)
+        apb)       need="OK(V7)|OK(apb): 0:|OK(apb): C0:|OK(apb): 1:|OK(apb): 2:|OK(apb): 3:|OK(apb): 4:|OK(apb): 5:|OK(apb): 6:|OK(apb): 7:|OK(apb): 8:|OK(apb): 9:|OK(apb): 10:|OK(apb): 11:|OK(apb): 12:|DONE (apb: facts recorded" ;;
         # patch 0017 stand mode (docs/plans/i2cp-ls-update.md)
         lsq1)      need="OK(V7)|OK(lsq1): 0:|OK(lsq1): 1:|OK(lsq1): 2:|OK(lsq1): 3:|OK(lsq1): cli.log:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;
@@ -347,10 +360,19 @@ else
   fi
 fi
 
+# the e1 job runs in parts that share one evidence directory: each part keeps
+# its own record, result-part<N>.txt (docs/plans/ci-e1-parts.md)
+RESULT_NAME=result.txt
+JOB_CELL="$JOB_NAME"
+if [ "$JOB_NAME" = e1 ] && [ -n "${E1_PART:-}" ]; then
+  RESULT_NAME="result-part$E1_PART.txt"
+  JOB_CELL="e1/part$E1_PART"
+fi
+
 # ---------- write result.txt ----------
 {
   echo "workflow: $WF_NAME"
-  echo "job: $JOB_NAME"
+  echo "job: $JOB_CELL"
   echo "run: $RUN_URL"
   echo "commit: $SHA"
   echo "date_utc: $DATE_UTC"
@@ -397,7 +419,7 @@ elif [ "$JOB_NAME" = f10 ]; then
 else
   tests_cell="$JOB_NAME:${S_CASES:-not_run}"
 fi
-row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_NAME$evidence_notes | $RUN_URL |"
+row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_CELL$evidence_notes | $RUN_URL |"
 
 publish_once() {
   rm -rf .evidence-workdir
@@ -421,7 +443,8 @@ publish_once() {
   if [ "$JOB_NAME" = build ]; then
     cp ../result.txt ../build.log ../patches.sha256 "$DEST/"
   else
-    cp ../result.txt ../patches.sha256 "$DEST/"
+    cp ../result.txt "$DEST/$RESULT_NAME"
+    cp ../patches.sha256 "$DEST/"
   fi
   # F-10: the f10 job's log and the library's checksums
   if [ "$JOB_NAME" = f10 ] && [ -f "../$F10_LOG" ]; then
@@ -453,25 +476,25 @@ publish_once() {
   mv STATUS.md.tmp STATUS.md
 
   git add -A
-  git commit -q -m "evidence: $SHA $JOB_NAME $overall ($DATE_UTC)"
+  git commit -q -m "evidence: $SHA $JOB_CELL $overall ($DATE_UTC)"
   if [ "$PUSH" = 1 ]; then
     git push -q origin HEAD:ci-evidence
   fi
 }
 
 pushed=0
-for try in 1 2 3 4; do
+for try in 1 2 3 4 5 6; do
   if ( publish_once ); then pushed=1; break; fi
   echo "evidence push attempt $try failed (concurrent update?) -- retrying" >&2
   sleep $((try * 7))
 done
 rm -rf .evidence-workdir
 if [ "$pushed" != 1 ]; then
-  echo "evidence for $SHA NOT published after 4 attempts" >&2
+  echo "evidence for $SHA NOT published after 6 attempts" >&2
   exit 1
 fi
 if [ "$PUSH" = 1 ]; then
-  echo "evidence for $SHA ($JOB_NAME) pushed to ci-evidence: $DEST (overall: $overall)"
+  echo "evidence for $SHA ($JOB_CELL) pushed to ci-evidence: $DEST (overall: $overall)"
 else
-  echo "evidence for $SHA ($JOB_NAME) recorded locally (PUSH=0): $DEST (overall: $overall)"
+  echo "evidence for $SHA ($JOB_CELL) recorded locally (PUSH=0): $DEST (overall: $overall)"
 fi

@@ -4222,6 +4222,297 @@ def run_e10(host, port, b33name, helper, keysfile, srvkeys, params_path):
     print("  DONE (measurements recorded; criteria checked in e1-run.sh)")
     return 0
 
+
+# ---------------------------------------------------------------------------
+# Appendix B stand mode apb (docs/plans/appendix-b-test-matrix.md): rows
+# B-01 ... B-07 and fork patch 0020. Every Destination that gets as far as a
+# LeaseSet has its own keys file, so the floodfills show for each one whether
+# it was published. LeaseSets that must be refused are handed over one at a
+# time, so each F-12 refusal line in srv.log belongs to one session. The
+# probe prints facts (statuses, the log lines it saw, results); apb-verdict.py
+# decides the rows.
+
+T_RECONFIGURE_SESSION = 2
+T_CREATE_LEASESET = 4
+
+
+class ApbOwner(E4Owner):
+    """owner session that hands over a chosen variant of the core's LeaseSet:
+    auth (dh, none, psk, psk-self) and the private key it tells the router
+    (own: the LeaseSet's key; none: no X25519 key; other: a random one)"""
+
+    def __init__(self, *a, auth="dh", key="own", **kw):
+        self.apb_auth, self.apb_key = auth, key
+        super().__init__(*a, **kw)
+
+    def _create_ls2(self):
+        if self.published:
+            while int(time.time()) <= self.published[-1]:
+                time.sleep(0.05)
+        out = subprocess.check_output([self.helper, "build-els", self.keysfile, self.ls_priv_hex,
+                                       self.leases_hex or "-", ",".join(self.auth_pubs) or "-",
+                                       self.apb_auth])
+        msg = hex2bytes(out.decode().strip())
+        self.published.append(struct.unpack(">I", msg[1 + 2 + 32:1 + 2 + 32 + 4])[0])
+        # build-els ends with [1 private key][type 4][len 32][key 32]
+        if self.apb_key == "none":
+            msg = msg[:-37] + b"\x00"
+        elif self.apb_key == "other":
+            msg = msg[:-32] + os.urandom(32)
+        self.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", self.session_id or 0) + msg))
+
+
+class ApbType1(F4Session):
+    """session that answers RequestVariableLeaseSet with an old-style
+    CreateLeaseSet (a type-1 LeaseSet); with the require option the router
+    refuses it before reading it"""
+
+    def answer_rvl(self, rvl_payload):
+        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
+        # [session id][20: signing private key][256: ElGamal private key][the LeaseSet]
+        body = struct.pack(">H", self.session_id or 0) + bytes(20) + bytes(256) + bytes(400)
+        self.sock.sendall(frame(T_CREATE_LEASESET, body))
+        return n
+
+
+def apb_status(sess, sessions, budget=20):
+    """the next SessionStatus code of sess (None if none came)"""
+    sess.status = None
+    e2_pump(sessions + [sess], budget, lambda: sess.status is not None)
+    return sess.status
+
+
+def apb_reconfigure(sess, sessions, helper, opts):
+    sess.status = None
+    sess.sock.sendall(frame(T_RECONFIGURE_SESSION, struct.pack(">H", sess.session_id)
+                            + build_create_session(helper, sess.keysfile, opts)))
+    e2_pump(sessions, 20, lambda: sess.status is not None)
+    return sess.status
+
+
+def run_apb(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    privs = dict(x.split("=", 1) for x in os.environ.get("E1_APB_LS_PRIVS", "").split(",") if "=" in x)
+    creds = dict(x.split("=", 1) for x in os.environ.get("E1_APB_CREDS", "").split(",") if "=" in x)
+    if sorted(privs) != ["C", "S0", "S4", "S5", "S7"] or sorted(creds) != ["S0", "S4", "S5", "S7"]:
+        print("  FAIL: E1_APB_LS_PRIVS / E1_APB_CREDS not set")
+        return 1
+    d = p["dest"]
+    for name, q in d.items():
+        q["ident_b32"] = derive_ident(helper, q["keys"])
+        q["store_hash"] = subprocess.check_output([helper, "storehash", q["keys"]]).decode().strip()
+        q["ident_full"] = i2p_b64_decode(q["pub_b64"])
+        q["hash"] = b32_to_bytes(q["ident_b32"])
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    owner_opts = p["owner_opts"]
+    print(f"Appendix B apb: S0={d['S0']['ident_b32']}")
+    print(f"srv_store_hash={d['S0']['store_hash']}")
+    for name in sorted(d):
+        print(f"apb_dest {name} ident={d[name]['ident_b32']} store_hash={d[name]['store_hash']}")
+    tails = {"srv": E2LogTail(srv_log, 0), "cli": E2LogTail(cli_log, 0)}
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+    srv_sock, cli_sock = "unix:" + p["srv_i2cp"], "unix:" + p["cli_i2cp"]
+    sessions = []
+    last_refusal = [time.time()]
+
+    def accepted(where, name):
+        tails[where].poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {d[name]['store_hash']}," in tails[where].text
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    def on_all_ff(name):
+        n = 0
+        for tl in ff_tails:
+            tl.poll()
+            n += f"Store request: LeaseSet2 of type 5 for {d[name]['store_hash']}" in tl.text
+        return n == len(ff_tails)
+
+    def owner(name, where, opts, auth_pubs, tag, cls=E4Owner, **kw):
+        o = cls(srv_sock if where == "srv" else cli_sock, 0, helper, d[name]["keys"], privs[name],
+                auth_pubs, opts, tag=tag, **kw)
+        sessions.append(o)
+        e2_pump(sessions, 120, lambda: settled(o))
+        e2_pump(sessions, 30, lambda: accepted(where, name))
+        return o
+
+    def mark(where):
+        """offset of where's log as read now (polled first, so nothing older counts as new)"""
+        tails[where].poll()
+        return len(tails[where].text)
+
+    def new_lines(where, needle, before):
+        """lines with needle that appeared in where's log after offset 'before'"""
+        tails[where].poll()
+        return [ln for ln in tails[where].text[before:].splitlines() if needle in ln]
+
+    # ---- C0: S0 first (its accept line is the first in srv.log: V7), then C
+    s0 = owner("S0", "srv", owner_opts, [d["S0"]["auth_pub_b64"]], "S0")
+    c = owner("C", "cli", owner_opts, [d["S0"]["auth_pub_b64"]], "C")
+    tails["srv"].poll()
+    first_accept = re.search(r"Encrypted LeaseSet2 accepted: store hash ([a-z2-7]+)", tails["srv"].text)
+    ctl = inimctl.CtlClient(p["cli_ctl"])
+    ctl.hello()
+
+    def keyring(name):
+        return bool(ctl_call(ctl, f"keyring_set_C_{name}", "keyring.set", dest=d["C"]["hash"],
+                             blinded=i2p_b64_decode(d[name]["blinded_b64"]), key=i2p_b64_decode(creds[name]),
+                             static=[i2p_b64_decode(d[name]["ls_pub_b64"])]))
+    kr0 = keyring("S0")
+    ff0 = e2_pump(sessions, 120, lambda: on_all_ff("S0"))
+    rc, ident = e2_resolve(c, sessions, d["S0"]["b33"] + ".b32.i2p")
+    res0 = rc == HOST_REPLY_OK and bool(ident) and e2_sha_b32(ident) == d["S0"]["ident_b32"]
+    print(f"apb_c0 s0_accepted={accepted('srv', 'S0')} s0_first_accept={bool(first_accept) and first_accept.group(1) == d['S0']['store_hash']} "
+          f"s0_on_all_floodfills={ff0} c_accepted={accepted('cli', 'C')} keyring_s0={kr0} resolved_s0={res0}")
+
+    # ---- 11: a datagram each way between C and S0, right after the resolve
+    # (as els1 does); one retry each, the frame layer's job in INIM
+    got = {"s0": False, "c": False}
+    tag = "apb-" + os.urandom(4).hex()
+    for i in range(2):
+        e4_send(c, sessions, d["S0"]["ident_full"], tag + "-ping", 41001 + i)
+        if e2_pump(sessions, 30, lambda: s0.got(tag + "-ping") is not None):
+            break
+    got["s0"] = s0.got(tag + "-ping") is not None
+    if got["s0"]:
+        for i in range(2):
+            e4_send(s0, sessions, d["C"]["ident_full"], tag + "-pong", 41011 + i)
+            if e2_pump(sessions, 30, lambda: c.got(tag + "-pong") is not None):
+                break
+        got["c"] = c.got(tag + "-pong") is not None
+    print(f"apb_datagram c_to_s0={got['s0']} s0_to_c={got['c']}")
+
+    # ---- 1: sessions refused at creation (patch 0020); N, private, created
+    xs = [("x1", ""), ("x2", "inim.requireClientAuthLeaseSet=false"), ("x3", "inim.requireClientAuthLeaseSet=yes"),
+          ("x4", "inim.requireClientAuthLeaseSet=true;i2cp.leaseSetType=3"),
+          ("x5", "inim.requireClientAuthLeaseSet=true;i2cp.leaseSetAuthType=2")]
+    for tag, opts in xs:
+        before = mark("srv")
+        x = F4Session(srv_sock, 0, "", helper, d["X"]["keys"], os.urandom(32).hex(), tag, opts=opts)
+        st = apb_status(x, sessions)
+        e2_pump(sessions, 1)
+        lines = new_lines("srv", "I2CP: B-01/B-03: session refused:", before)
+        reason = lines[0].split("session refused:", 1)[1].strip() if lines else "-"
+        print(f"apb_x {tag} status={st} refusal_lines={len(lines)} reason={reason.replace(' ', '_')}")
+        try:
+            x.sock.close()
+        except OSError:
+            pass
+    n = F4Session(srv_sock, 0, "", helper, d["N"]["keys"], os.urandom(32).hex(), "N", opts="i2cp.dontPublishLeaseSet=true")
+    sessions.append(n)
+    n_status = apb_status(n, sessions)
+    e2_pump(sessions, 60, lambda: n.ls_sent)
+    print(f"apb_n status={n_status} ls_sent={n.ls_sent}")
+
+    # ---- 2: reconfigure
+    st_ok = apb_reconfigure(n, sessions, helper, "i2cp.dontPublishLeaseSet=true;inbound.quantity=2")
+    before = mark("srv")
+    st_flip = apb_reconfigure(n, sessions, helper, "i2cp.dontPublishLeaseSet=false")
+    e2_pump(sessions, 1)
+    flip_lines = new_lines("srv", "I2CP: B-01/B-03: reconfigure refused:", before)
+    st_s0 = apb_reconfigure(s0, sessions, helper, "inim.requireClientAuthLeaseSet=false")
+    before = mark("srv")
+    ls3 = build_ls2_payload(helper, d["S0"]["keys"], privs["S0"], s0.leases_hex)
+    s0.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", s0.session_id) + ls3))
+    e2_pump(sessions, 10, lambda: bool(new_lines("srv", "F-12: LeaseSet2 of type 3 refused", before)))
+    s0_t3 = new_lines("srv", "F-12: LeaseSet2 of type 3 refused", before)
+    last_refusal[0] = time.time()
+    print(f"apb_reconf n_keep_private={st_ok} n_make_public={st_flip} n_refusal_lines={len(flip_lines)} "
+          f"s0_require_false={st_s0} s0_type3_refused_lines={len(s0_t3)}")
+
+    # ---- 3-5: LeaseSets refused one at a time
+    rs = [("R2a", "type3"), ("R2b", "type1"), ("R3a", "nokey"), ("R3b", "otherkey"),
+          ("R4a", "none"), ("R4b", "psk"), ("R4c", "psk-self")]
+    for name, variant in rs:
+        before = mark("srv")
+        priv = os.urandom(32).hex()
+        if variant == "type3":
+            o = F4Session(srv_sock, 0, "", helper, d[name]["keys"], priv, name, opts=owner_opts)
+        elif variant == "type1":
+            o = ApbType1(srv_sock, 0, "", helper, d[name]["keys"], priv, name, opts=owner_opts)
+        else:
+            auth = variant if variant in ("none", "psk", "psk-self") else "dh"
+            key = {"nokey": "none", "otherkey": "other"}.get(variant, "own")
+            o = ApbOwner(srv_sock, 0, helper, d[name]["keys"], priv, [], owner_opts, tag=name, auth=auth, key=key)
+        sessions.append(o)
+        e2_pump(sessions, 120, lambda: settled(o))
+        # only refusal lines: owner sessions that republish meanwhile write accept lines
+        e2_pump(sessions, 15, lambda: bool(new_lines("srv", "refused", before)))
+        e2_pump(sessions, 2)   # a second refusal for this session would show here
+        lines = [ln for ln in new_lines("srv", "I2CP: F-12:", before) if "refused" in ln]
+        last_refusal[0] = time.time()
+        what = lines[0].split("I2CP: F-12:", 1)[1].strip() if lines else "-"
+        print(f"apb_r {name} ls_sent={o.ls_sent} f12_lines={len(lines)} line={what.replace(' ', '_')}")
+        sessions.remove(o)   # one LeaseSet each: no second request answered
+        try:
+            o.destroy()
+        except OSError:
+            pass
+
+    # ---- 6, 7, 9: S4 (dh.nnn names C's credential, LeaseSet without it), S5 (psk.nnn), S7 (leaseSetSecret)
+    owner("S4", "srv", owner_opts + ";i2cp.leaseSetClient.dh.000=c:" + d["S4"]["auth_pub_b64"], [], "S4")
+    owner("S5", "srv", owner_opts + ";i2cp.leaseSetClient.psk.000=c:" + base64.b64encode(os.urandom(32)).decode(),
+               [d["S5"]["auth_pub_b64"]], "S5")
+    owner("S7", "srv", owner_opts + ";i2cp.leaseSetSecret=" + os.urandom(12).hex(),
+               [d["S7"]["auth_pub_b64"]], "S7")
+    kr = {name: keyring(name) for name in ("S4", "S5", "S7")}
+    ff = {name: e2_pump(sessions, 120, lambda name=name: on_all_ff(name)) for name in ("S4", "S5", "S7")}
+    res = {}
+    for name in ("S4", "S5", "S7"):
+        before = mark("cli")
+        rc, ident = e2_resolve(c, sessions, d[name]["b33"] + ".b32.i2p")
+        e2_pump(sessions, 1)
+        cookie = len(new_lines("cli", "Client cookie DH not found", before))
+        res[name] = (rc, bool(ident) and e2_sha_b32(ident) == d[name]["ident_b32"], cookie)
+    for name in ("S4", "S5", "S7"):
+        print(f"apb_{name.lower()} accepted={accepted('srv', name)} keyring={kr[name]} on_all_floodfills={ff[name]} "
+              f"resolve={res[name][0]} identity_ok={res[name][1]} cookie_not_found_lines={res[name][2]}")
+
+    # ---- 8: i2cp.leaseSetPrivKey on both sides (patch 0002)
+    for tag, where, opts in (("P6a", "srv", owner_opts), ("P6b", "cli", "i2cp.dontPublishLeaseSet=true")):
+        before = mark(where)
+        x = F4Session(srv_sock if where == "srv" else cli_sock, 0, "", helper, d["X"]["keys"], os.urandom(32).hex(),
+                      tag, opts=opts + ";i2cp.leaseSetPrivKey=" + base64.b64encode(os.urandom(32)).decode())
+        st = apb_status(x, sessions)
+        e2_pump(sessions, 1)
+        lines = new_lines(where, "i2cp.leaseSetPrivKey is rejected in the INIM fork, session refused", before)
+        print(f"apb_privkey {tag} router={where} status={st} rejected_lines={len(lines)}")
+        try:
+            x.sock.close()
+        except OSError:
+            pass
+
+    # ---- 10: nothing refused ever reached a floodfill
+    e2_pump(sessions, max(0.0, last_refusal[0] + 20 - time.time()))
+    for tl in ff_tails:
+        tl.poll()
+    ff_text = [tl.text for tl in ff_tails]
+
+    def stores(key):
+        return sum(f" for {key}" in ln for t in ff_text for ln in t.splitlines() if "Store request:" in ln)
+    for name in ("N", "R2a", "R2b"):
+        print(f"apb_ff {name} key=ident stores={stores(d[name]['ident_b32'])}")
+    for name in ("R3a", "R3b", "R4a", "R4b", "R4c"):
+        print(f"apb_ff {name} key=store_hash stores={stores(d[name]['store_hash'])}")
+    for name in ("S0", "S4", "S5", "S7"):
+        print(f"apb_ff {name} key=store_hash stores={stores(d[name]['store_hash'])} on_all={on_all_ff(name)}")
+    for name in ("N", "R2a"):
+        rc, ident = e2_resolve(c, sessions, d[name]["ident_b32"] + ".b32.i2p")
+        print(f"apb_lookup {name} resolve={rc}")
+
+    for o in sessions:
+        try:
+            o.destroy()
+        except OSError:
+            pass
+    ctl.close()
+    print("DONE (apb: facts recorded; rows checked by apb-verdict.py)")
+    return 0
+
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -4260,6 +4551,9 @@ if __name__ == "__main__":
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e10":
         rc = run_e10(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "apb":
+        rc = run_apb(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],

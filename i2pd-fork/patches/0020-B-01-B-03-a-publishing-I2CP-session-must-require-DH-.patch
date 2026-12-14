@@ -1,0 +1,504 @@
+From e0b97dd47a3d3868dc921dbe682c3c0a5a898e8c Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:00:00 +0000
+Subject: [PATCH] B-01/B-03: a publishing I2CP session must require DH client
+ auth; PSK refused
+
+INIM fork patch 0020 (spec Appendix B rows B-01 and B-03; INIM
+docs/plans/appendix-b.md, appendix-b-test-matrix.md).
+
+Appendix B asks that a session without LeaseSet type 5 and DH client auth
+be rejected. Before this patch the router refused a LeaseSet that is not a
+client-built Encrypted LeaseSet2 with per-client auth only when the session
+had asked for it (inim.requireClientAuthLeaseSet=true, F-12): a session
+without the option was created and could publish an ordinary, public
+LeaseSet, and a reconfigure could make a private session public. And F-12
+checked that client auth was present, not that it was DH: a PSK LeaseSet
+whose pre-shared key is the session's X25519 private key decrypted and was
+accepted.
+
+- I2CP.h, I2CP.cpp: I2CPSessionOptionsError (params). A session that can
+  publish its LeaseSet must set inim.requireClientAuthLeaseSet=true and may
+  not ask for i2cp.leaseSetType other than 5 or i2cp.leaseSetAuthType other
+  than 1. "Can publish" and the require option are read exactly as
+  LeaseSetDestination and I2CPDestination read them (an unparsable
+  i2cp.dontPublishLeaseSet leaves the session public; an unparsable require
+  option is false). A session that never publishes
+  (i2cp.dontPublishLeaseSet=true) is not restricted. CreateSession refuses
+  with SessionStatus 4 and the log line
+  "I2CP: B-01/B-03: session refused: <reason>", after the
+  i2cp.leaseSetPrivKey check.
+- I2CPReconfigureOptionsError (isPublic, requireClientAuth, opts):
+  ReconfigureSession is refused (SessionStatus 3, log line
+  "I2CP: B-01/B-03: reconfigure refused: <reason>") when the result, computed
+  as LeaseSetDestination::Reconfigure computes it, would be a public session
+  that does not require client auth. The require option is read only at
+  creation. I2CPDestination::IsClientAuthLeaseSetRequired ().
+- LeaseSet.h, LeaseSet.cpp: LeaseSet2 records the scheme of the client-auth
+  data it read (GetClientAuthType: none, DH, PSK; DH when flag bits 1-3 are
+  zero, as ExtractClientAuthData reads it). F-12 with
+  inim.requireClientAuthLeaseSet=true refuses a LeaseSet whose scheme is not
+  DH: "per-client auth is PSK, not DH (this session requires DH client
+  auth)". Without the option F-12 stays stock-compatible.
+
+Tests: test-i2cp-session-options (new): P1 17 option sets refused or
+allowed; P2 the check reads the options as I2CPDestination does; P3 the
+reconfigure check agrees with what Reconfigure would do; P4 a signed
+CreateSession over a Unix socket without the require option, with auth type
+2, or with i2cp.leaseSetPrivKey gets SessionStatus 4. test-i2cp-els row L11:
+a PSK LeaseSet with the session's own key is refused with DH required and
+accepted without it; a DH one is accepted. Two-router evidence: INIM stand
+mode apb.
+---
+ libi2pd/LeaseSet.cpp                |  10 ++
+ libi2pd/LeaseSet.h                  |   2 +
+ libi2pd_client/I2CP.cpp             |  54 ++++++-
+ libi2pd_client/I2CP.h               |  12 ++
+ tests/Makefile                      |   6 +-
+ tests/test-i2cp-els.cpp             |  11 ++
+ tests/test-i2cp-session-options.cpp | 223 ++++++++++++++++++++++++++++
+ 7 files changed, 316 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test-i2cp-session-options.cpp
+
+diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
+index 7898e85d..e9915100 100644
+--- a/libi2pd/LeaseSet.cpp
++++ b/libi2pd/LeaseSet.cpp
+@@ -631,6 +631,10 @@ namespace data
+ 			uint8_t innerInput[68] = {0}; // INIM fork F-12: defined content if no clientCookie_i matches (decrypts to garbage, rejected)
+ 			size_t authDataLen = ExtractClientAuthData (outerPlainText.data (), lenOuterPlaintext, secret, subcredential, innerInput);
+ 			m_HasClientAuth = (authDataLen > 0); // INIM F-1: remember per-client auth presence for the v0.10 DH requirement
++			// INIM fork (patch 0020, B-03): and its scheme. Flag bit 0 is client auth, bits 1-3 the scheme;
++			// ExtractClientAuthData reads DH when bits 1-3 are zero and PSK otherwise
++			m_ClientAuthType = (authDataLen == 0) ? ENCRYPTED_LEASESET_AUTH_TYPE_NONE :
++				((outerPlainText[0] & 0x0E) ? ENCRYPTED_LEASESET_AUTH_TYPE_PSK : ENCRYPTED_LEASESET_AUTH_TYPE_DH);
+ 			if (authDataLen > 0)
+ 			{
+ 				memcpy (innerInput + 32, subcredential, 36);
+@@ -1178,6 +1182,12 @@ namespace data
+ 		{
+ 			error = "no per-client auth (this session requires DH client auth)"; return;
+ 		}
++		if (requireClientAuth && ls.GetClientAuthType () != ENCRYPTED_LEASESET_AUTH_TYPE_DH)
++		{
++			// INIM fork (patch 0020, B-03): a PSK LeaseSet decrypts here if one of its keys is the
++			// session's X25519 private key; present client auth is not enough, it must be DH
++			error = "per-client auth is PSK, not DH (this session requires DH client auth)"; return;
++		}
+ 		if (ls.GetStoreType () != NETDB_STORE_TYPE_STANDARD_LEASESET2)
+ 		{
+ 			error = "inner layer is not a standard LeaseSet2"; return;
+diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
+index 9e8bee23..9f5b0cf6 100644
+--- a/libi2pd/LeaseSet.h
++++ b/libi2pd/LeaseSet.h
+@@ -174,6 +174,7 @@ namespace data
+ 			bool IsPublic () const { return m_IsPublic; };
+ 			bool IsPublishedEncrypted () const override { return m_IsPublishedEncrypted; };
+ 			bool HasClientAuth () const { return m_HasClientAuth; }; // INIM F-1: spec v0.10 — remote LeaseSets must carry per-client auth (DH)
++			int GetClientAuthType () const { return m_ClientAuthType; }; // INIM fork (patch 0020, B-03): 0 none, 1 DH, 2 PSK
+ 			std::shared_ptr<const i2p::crypto::Verifier> GetTransientVerifier () const override { return m_TransientVerifier; };
+ 			void Update (const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest, bool verifySignature) override;
+ 			bool IsNewer (const uint8_t * buf, size_t len) const override;
+@@ -204,6 +205,7 @@ namespace data
+ 			uint32_t m_PublishedTimestamp = 0; // seconds
+ 			bool m_IsPublic = true, m_IsPublishedEncrypted = false;
+ 			bool m_HasClientAuth = false; // INIM F-1: set when per-client auth data is present in an encrypted LS2
++			int m_ClientAuthType = 0; // INIM fork (patch 0020, B-03): scheme of that auth data, ENCRYPTED_LEASESET_AUTH_TYPE_*
+ 			std::shared_ptr<i2p::crypto::Verifier> m_TransientVerifier;
+ 			CryptoKeyType m_EncryptionType;
+ 			const CryptoKeyType m_PreferredEncryptionType;
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 8dff5690..a0cf3231 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -851,6 +851,13 @@ namespace client
+ 			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
+ 			return;
+ 		}
++		auto optionsError = I2CPSessionOptionsError (params); // INIM fork (patch 0020, B-01/B-03)
++		if (!optionsError.empty ())
++		{
++			LogPrint (eLogCritical, "I2CP: B-01/B-03: session refused: ", optionsError);
++			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
++			return;
++		}
+ 		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
+ 
+ 		offset += 8; // date
+@@ -922,7 +929,13 @@ namespace client
+ 							const uint8_t * sig = buf;
+ 							if(ident.Verify(body, len - sizeof(uint16_t) - ident.GetSignatureLen(), sig))
+ 							{
+-								if(m_Destination->Reconfigure(opts))
++								// INIM fork (patch 0020, B-01/B-03): no reconfigure makes a session public
++								// that does not require a client-built Encrypted LeaseSet2 with DH auth
++								auto optionsError = I2CPReconfigureOptionsError (m_Destination->IsPublic (),
++									m_Destination->IsClientAuthLeaseSetRequired (), opts);
++								if (!optionsError.empty ())
++									LogPrint (eLogCritical, "I2CP: B-01/B-03: reconfigure refused: ", optionsError);
++								else if(m_Destination->Reconfigure(opts))
+ 								{
+ 									LogPrint(eLogInfo, "I2CP: Reconfigured destination");
+ 									status = eI2CPSessionStatusUpdated; // updated
+@@ -1325,6 +1338,45 @@ namespace client
+ 		return "I2CP is enabled without i2cp.unixsocket; TCP needs i2cp.tcp = true (INIM fork F-8: no TCP listener by default)";
+ 	}
+ 
++	std::string I2CPSessionOptionsError (const i2p::util::Mapping& params)
++	{
++		// as LeaseSetDestination reads it: an I2CP session starts public, and
++		// i2cp.dontPublishLeaseSet changes that only if it parses (an unparsable value is ignored)
++		bool isPublic = true, dontPublish = false;
++		if (params.Get (I2CP_PARAM_DONT_PUBLISH_LEASESET, dontPublish)) isPublic = !dontPublish;
++		if (!isPublic) return ""; // never stored on a floodfill
++		// as I2CPDestination reads it: an unparsable value is false
++		bool requireClientAuth = false;
++		params.Get (INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, requireClientAuth);
++		if (!requireClientAuth)
++			return std::string (INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET) + " is not true and the session can publish its LeaseSet (" +
++				I2CP_PARAM_DONT_PUBLISH_LEASESET + " is not true)";
++		if (!params[I2CP_PARAM_LEASESET_TYPE].empty ())
++		{
++			int type = 0;
++			if (!params.Get (I2CP_PARAM_LEASESET_TYPE, type) || type != i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
++				return std::string (I2CP_PARAM_LEASESET_TYPE) + " is not 5";
++		}
++		if (!params[I2CP_PARAM_LEASESET_AUTH_TYPE].empty ())
++		{
++			int authType = 0;
++			if (!params.Get (I2CP_PARAM_LEASESET_AUTH_TYPE, authType) || authType != i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_DH)
++				return std::string (I2CP_PARAM_LEASESET_AUTH_TYPE) + " is not 1 (DH)";
++		}
++		return "";
++	}
++
++	std::string I2CPReconfigureOptionsError (bool isPublic, bool requireClientAuth, const i2p::util::Mapping& params)
++	{
++		if (requireClientAuth) return "";
++		// as LeaseSetDestination::Reconfigure computes it (an unparsable value reads as false)
++		bool dontPublish = !isPublic;
++		params.Get (I2CP_PARAM_DONT_PUBLISH_LEASESET, dontPublish);
++		if (dontPublish) return "";
++		return std::string ("the session would publish its LeaseSet (") + I2CP_PARAM_DONT_PUBLISH_LEASESET +
++			" is not true) and does not require client auth (" + INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET + ")";
++	}
++
+ 	I2CPServer::I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread):
+ 		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
+ 		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index 2d96c44d..721be8eb 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -51,6 +51,17 @@ namespace client
+ 	// only sockets the embedding app adopts; it excludes a Unix path and TCP.
+ 	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp, bool embedded = false);
+ 
++	// INIM fork (patch 0020, spec Appendix B rows B-01 and B-03): an I2CP session that can publish
++	// its LeaseSet must set inim.requireClientAuthLeaseSet=true, and may not ask for another
++	// LeaseSet type than 5 (i2cp.leaseSetType) or another auth type than DH (i2cp.leaseSetAuthType).
++	// The options are read the way I2CPDestination reads them. Returns an empty string if the
++	// session is allowed, otherwise the reason it is refused.
++	std::string I2CPSessionOptionsError (const i2p::util::Mapping& params);
++	// The same rule for ReconfigureSession, whose i2cp.dontPublishLeaseSet can make a private
++	// session public: refused if the result would be a public session that does not require
++	// client auth (the require option itself is read only at creation).
++	std::string I2CPReconfigureOptionsError (bool isPublic, bool requireClientAuth, const i2p::util::Mapping& params);
++
+ 	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
+ 	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
+ 	const size_t I2CP_HEADER_SIZE = I2CP_HEADER_TYPE_OFFSET + 1;
+@@ -124,6 +135,7 @@ namespace client
+ 			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
+ 			// INIM fork F-9: inim.requireDatagramSender; checks per outcome since the session started
+ 			bool IsDatagramSenderRequired () const { return m_RequireDatagramSender; };
++			bool IsClientAuthLeaseSetRequired () const { return m_RequireClientAuthLeaseSet; }; // INIM fork F-12, patch 0020
+ 			uint64_t GetNumDatagramChecks (DatagramSenderCheck r) const { return m_DatagramChecks[(size_t)r]; };
+ 			uint64_t GetNumPayloadsToClient () const { return m_NumPayloadsToClient; }; // Data messages passed on (MessagePayload)
+ 
+diff --git a/tests/Makefile b/tests/Makefile
+index 3daa25bf..dd26aaaf 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -12,7 +12,7 @@ TESTS = \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+ 	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
+-	test-embed
++	test-embed test-i2cp-session-options
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -105,6 +105,10 @@ test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork (patch 0020, Appendix B B-01/B-03): I2CP session options of a publishing session
++test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork F-5: destination events and their delivery over the control channel
+ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+diff --git a/tests/test-i2cp-els.cpp b/tests/test-i2cp-els.cpp
+index ddc01107..5fbd1fdd 100644
+--- a/tests/test-i2cp-els.cpp
++++ b/tests/test-i2cp-els.cpp
+@@ -11,6 +11,8 @@
+ //  L8  one ciphertext byte flipped            -> refused (outer signature)
+ //  L9  outer expiry beyond its UTC blinding day (re-signed) -> refused
+ //  L10 inner LS2 does not list the session's X25519 key     -> refused
++//  L11 (patch 0020) PSK auth whose key is the session's own -> refused when DH is required,
++//      accepted otherwise (it decrypts with the session key: only the scheme check refuses it)
+ //  I1-I5 I2CPDestination::LeaseSet2Created with inim.requireClientAuthLeaseSet=true:
+ //      type-3 LS2 refused; Encrypted LS2 accepted; same version again refused (not newer);
+ //      a newer one without the self entry refused; a newer valid one accepted.
+@@ -194,6 +196,15 @@ int main ()
+ 		assert (Ingest (identity, t, lsPriv, true).find ("does not list") != std::string::npos);
+ 		std::cout << "L10 inner lists another key: refused" << std::endl;
+ 	}
++	// L11 (patch 0020, B-03) PSK auth whose pre-shared key is the session's own X25519 private key
++	{
++		auto psk = BuildELS (inner, owner, ENCRYPTED_LEASESET_AUTH_TYPE_PSK, {lsPriv, alicePriv});
++		std::shared_ptr<LocalEncryptedLeaseSet2> els;
++		assert (Ingest (identity, psk, lsPriv, false, &els) == "" && els->GetStoreHash () == expectedStoreHash); // it decrypts
++		assert (Ingest (identity, psk, lsPriv, true).find ("PSK, not DH") != std::string::npos);
++		assert (Ingest (identity, withSelf, lsPriv, true) == "");
++		std::cout << "L11 PSK with the session's own key: refused with DH required, accepted otherwise; DH accepted" << std::endl;
++	}
+ 
+ 	// I1-I5 the I2CP glue
+ 	{
+diff --git a/tests/test-i2cp-session-options.cpp b/tests/test-i2cp-session-options.cpp
+new file mode 100644
+index 00000000..317a29e6
+--- /dev/null
++++ b/tests/test-i2cp-session-options.cpp
+@@ -0,0 +1,223 @@
++// INIM fork (patch 0020, spec Appendix B rows B-01 and B-03): an I2CP session that can publish
++// its LeaseSet must require a client-built Encrypted LeaseSet2 with per-client DH auth
++// (INIM docs/plans/appendix-b-test-matrix.md P1-P4).
++//  P1  I2CPSessionOptionsError: which option sets are refused and which allowed
++//  P2  it reads the options as the router does: an I2CPDestination built from the same options
++//      is public without requiring client auth exactly when the check refuses for that reason
++//  P3  I2CPReconfigureOptionsError agrees with what LeaseSetDestination::Reconfigure would do
++//  P4  over a Unix socket: a signed CreateSession without the require option gets SessionStatus 4
++#include <cassert>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <sstream>
++#include <string>
++#include <vector>
++#include <unistd.h>
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "I2CP.h"
++#include "inim-test-sock.h"
++
++using namespace inimtest;
++using i2p::client::I2CPSessionOptionsError;
++using i2p::client::I2CPReconfigureOptionsError;
++
++// "k=v;k=v" -> Mapping
++static i2p::util::Mapping Opts (const std::string& s)
++{
++	i2p::util::Mapping m;
++	std::stringstream ss (s);
++	std::string kv;
++	while (std::getline (ss, kv, ';'))
++	{
++		auto eq = kv.find ('=');
++		if (eq != std::string::npos) m.Insert (kv.substr (0, eq), kv.substr (eq + 1));
++	}
++	return m;
++}
++
++static bool Has (const std::string& s, const std::string& part) { return s.find (part) != std::string::npos; }
++
++static std::shared_ptr<i2p::client::I2CPDestination> Dest (boost::asio::io_context& service,
++	const i2p::data::PrivateKeys& keys, const i2p::util::Mapping& params)
++{
++	return std::make_shared<i2p::client::I2CPDestination> (service, nullptr, keys.GetPublic (), true, true, params);
++}
++
++// CreateSession payload: identity, options mapping, date, signature over all three
++static std::vector<uint8_t> CreateSession (const i2p::data::PrivateKeys& keys, const std::string& opts)
++{
++	auto identity = keys.GetPublic ();
++	std::vector<uint8_t> b (identity->GetFullLen ());
++	identity->ToBuffer (b.data (), b.size ());
++	std::vector<uint8_t> m;
++	std::stringstream ss (opts);
++	std::string kv;
++	while (std::getline (ss, kv, ';'))
++	{
++		auto eq = kv.find ('=');
++		if (eq == std::string::npos) continue;
++		std::string k = kv.substr (0, eq), v = kv.substr (eq + 1);
++		m.push_back (k.size ()); m.insert (m.end (), k.begin (), k.end ()); m.push_back ('=');
++		m.push_back (v.size ()); m.insert (m.end (), v.begin (), v.end ()); m.push_back (';');
++	}
++	b.push_back (m.size () >> 8); b.push_back (m.size ());
++	b.insert (b.end (), m.begin (), m.end ());
++	b.insert (b.end (), 8, 0); // date
++	std::vector<uint8_t> sig (keys.GetSignatureLen ());
++	keys.Sign (b.data (), b.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	return b;
++}
++
++static bool SendMessage (int fd, uint8_t type, const std::vector<uint8_t>& payload)
++{
++	std::vector<uint8_t> msg (5);
++	uint32_t len = payload.size ();
++	msg[0] = len >> 24; msg[1] = len >> 16; msg[2] = len >> 8; msg[3] = len; msg[4] = type;
++	msg.insert (msg.end (), payload.begin (), payload.end ());
++	return WriteAll (fd, msg.data (), msg.size ());
++}
++
++// next message of the given type within 5 s; its payload, or empty
++static std::vector<uint8_t> ReadMessage (int fd, uint8_t type)
++{
++	for (int i = 0; i < 8; i++)
++	{
++		uint8_t h[5];
++		if (ReadAll (fd, h, 5, 5000) != 1) return {};
++		uint32_t plen = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++		if (plen > 65535) return {};
++		std::vector<uint8_t> p (plen);
++		if (plen && ReadAll (fd, p.data (), plen, 5000) != 1) return {};
++		if (h[4] == type) return p;
++	}
++	return {};
++}
++
++// SessionStatus code for a CreateSession with these options, -1 if none came
++static int SessionStatusFor (const std::string& path, const i2p::data::PrivateKeys& keys, const std::string& opts)
++{
++	int fd = ConnectUnix (path);
++	if (fd < 0) return -1;
++	uint8_t proto = i2p::client::I2CP_PROTOCOL_BYTE;
++	int status = -1;
++	if (WriteAll (fd, &proto, 1) && SendMessage (fd, i2p::client::I2CP_CREATE_SESSION_MESSAGE, CreateSession (keys, opts)))
++	{
++		auto p = ReadMessage (fd, i2p::client::I2CP_SESSION_STATUS_MESSAGE);
++		if (p.size () >= 3) status = p[2];
++	}
++	close (fd);
++	return status;
++}
++
++int main ()
++{
++	const std::string REQ = "inim.requireClientAuthLeaseSet";
++	const std::string DONT = "i2cp.dontPublishLeaseSet";
++
++	// P1
++	struct Row { std::string opts; bool allowed; std::string reason; };
++	std::vector<Row> rows = {
++		{ "", false, "inim.requireClientAuthLeaseSet is not true" },
++		{ REQ + "=false", false, "inim.requireClientAuthLeaseSet is not true" },
++		{ REQ + "=0", false, "inim.requireClientAuthLeaseSet is not true" },
++		{ REQ + "=yes", false, "inim.requireClientAuthLeaseSet is not true" },
++		{ DONT + "=false", false, "inim.requireClientAuthLeaseSet is not true" },
++		{ DONT + "=no", false, "inim.requireClientAuthLeaseSet is not true" }, // unparsable: stays public
++		{ REQ + "=true;i2cp.leaseSetType=3", false, "i2cp.leaseSetType is not 5" },
++		{ REQ + "=true;i2cp.leaseSetType=x", false, "i2cp.leaseSetType is not 5" },
++		{ REQ + "=true;i2cp.leaseSetAuthType=0", false, "i2cp.leaseSetAuthType is not 1 (DH)" },
++		{ REQ + "=true;i2cp.leaseSetAuthType=2", false, "i2cp.leaseSetAuthType is not 1 (DH)" },
++		{ REQ + "=true;i2cp.leaseSetAuthType=dh", false, "i2cp.leaseSetAuthType is not 1 (DH)" },
++		{ REQ + "=true", true, "" },
++		{ REQ + "=1", true, "" },
++		{ REQ + "=true;" + DONT + "=false;i2cp.leaseSetType=5;i2cp.leaseSetAuthType=1", true, "" },
++		{ DONT + "=true", true, "" },
++		{ DONT + "=1;i2cp.leaseSetType=3;i2cp.leaseSetAuthType=2", true, "" },
++		{ DONT + "=true;" + REQ + "=false", true, "" },
++	};
++	for (auto& r: rows)
++	{
++		auto err = I2CPSessionOptionsError (Opts (r.opts));
++		if (r.allowed != err.empty () || (!r.allowed && !Has (err, r.reason)))
++		{
++			std::cerr << "P1 '" << r.opts << "': got '" << err << "'" << std::endl;
++			assert (false);
++		}
++	}
++	std::cout << "P1 " << rows.size () << " option sets: publishing without the require option, type other than 5, "
++		"auth other than 1 refused; private sessions allowed" << std::endl;
++
++	// P2
++	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	boost::asio::io_context service;
++	for (auto& r: rows)
++	{
++		auto params = Opts (r.opts);
++		auto dest = Dest (service, keys, params);
++		auto err = I2CPSessionOptionsError (params);
++		bool publicWithoutRequire = dest->IsPublic () && !dest->IsClientAuthLeaseSetRequired ();
++		bool refusedForRequire = Has (err, "inim.requireClientAuthLeaseSet is not true");
++		if (publicWithoutRequire != refusedForRequire || (!dest->IsPublic () && !err.empty ()))
++		{
++			std::cerr << "P2 '" << r.opts << "': public=" << dest->IsPublic () << " require="
++				<< dest->IsClientAuthLeaseSetRequired () << " check='" << err << "'" << std::endl;
++			assert (false);
++		}
++	}
++	std::cout << "P2 the check reads the options as I2CPDestination does (public, require) for all "
++		<< rows.size () << " option sets" << std::endl;
++
++	// P3
++	struct RRow { std::string opts; bool allowed; };
++	std::vector<RRow> rrows = {
++		{ DONT + "=false", false }, { DONT + "=no", false }, { DONT + "=0", false },
++		{ DONT + "=true", true }, { DONT + "=1", true }, { "inbound.quantity=2", true },
++		{ REQ + "=true;" + DONT + "=false", false }, // the require option is not read on reconfigure
++	};
++	for (auto& r: rrows)
++	{
++		auto opts = Opts (r.opts);
++		auto dest = Dest (service, keys, Opts (DONT + "=true")); // private, no require
++		assert (!dest->IsPublic () && !dest->IsClientAuthLeaseSetRequired ());
++		auto err = I2CPReconfigureOptionsError (dest->IsPublic (), dest->IsClientAuthLeaseSetRequired (), opts);
++		dest->Reconfigure (opts); // what i2pd would do with it
++		if (r.allowed != err.empty () || err.empty () == dest->IsPublic ())
++		{
++			std::cerr << "P3 '" << r.opts << "': check='" << err << "' public after Reconfigure="
++				<< dest->IsPublic () << std::endl;
++			assert (false);
++		}
++		auto req = Dest (service, keys, Opts (REQ + "=true")); // requires client auth: all allowed
++		assert (I2CPReconfigureOptionsError (req->IsPublic (), req->IsClientAuthLeaseSetRequired (), opts).empty ());
++		req->Reconfigure (opts);
++		assert (req->IsClientAuthLeaseSetRequired ()); // read only at creation
++	}
++	std::cout << "P3 reconfigure: making a session public without the require option refused, exactly when "
++		"i2pd's Reconfigure would make it public; sessions that require client auth unrestricted" << std::endl;
++
++	// P4
++	{
++		char dirTemplate[] = "/tmp/test-i2cp-session-options-XXXXXX";
++		std::string dir = mkdtemp (dirTemplate);
++		std::string path = dir + "/i2cp.sock";
++		i2p::client::I2CPServer srv (path, true);
++		srv.Start ();
++		assert (SessionStatusFor (path, keys, "") == i2p::client::eI2CPSessionStatusRefused);
++		assert (SessionStatusFor (path, keys, REQ + "=false") == i2p::client::eI2CPSessionStatusRefused);
++		assert (SessionStatusFor (path, keys, REQ + "=true;i2cp.leaseSetAuthType=2") == i2p::client::eI2CPSessionStatusRefused);
++		assert (SessionStatusFor (path, keys, REQ + "=true;i2cp.leaseSetPrivKey=AAAA") == i2p::client::eI2CPSessionStatusRefused);
++		srv.Stop ();
++		unlink (path.c_str ());
++		rmdir (dir.c_str ());
++		std::cout << "P4 over a Unix socket: CreateSession without the require option, with auth type 2, "
++			"with i2cp.leaseSetPrivKey -> SessionStatus 4" << std::endl;
++	}
++
++	std::cout << "test-i2cp-session-options: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

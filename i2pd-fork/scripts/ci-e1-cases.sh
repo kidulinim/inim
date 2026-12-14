@@ -20,6 +20,7 @@
 # 2 if any case failed (the evidence is still laid out for diagnosis).
 set +e
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/e1-parts.sh"
 I2PD_SRC="${I2PD_SRC:-$PWD/i2pd-src}"
 I2PD="${I2PD:-$I2PD_SRC/i2pd}"
 E1MAT="${E1MAT:-$PWD/e1-mat}"
@@ -33,8 +34,16 @@ E1MAT="${E1MAT:-$PWD/e1-mat}"
 # F-5 added `ev1`/`ev2` (docs/plans/f5-test-matrix.md); E-6 (e6) with
 # docs/plans/e6-test-matrix.md; F-6 added `tr1` (docs/plans/f6-test-matrix.md),
 # patch 0017 `lsq1` (docs/plans/i2cp-ls-update.md).
-CASES="${CASES:-case1 case1b case2 case3 case4 case5 case4nc case5nc case6 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 e2 e4 e6 dg1 e3 e10 tr1 lsq1}"
+# Since the e1 job runs in parts (docs/plans/ci-e1-parts.md) the list lives in
+# one file, e1-parts.txt, read here and by ci-evidence.sh V8: E1_PART=<n>
+# runs that part's modes; without E1_PART (a local run) every mode runs.
+if [ -z "${CASES:-}" ]; then
+  CASES=$(e1_part_modes "$HERE/e1-parts.txt" "${E1_PART:-}") || {
+    echo "[ci-e1] FAIL: no modes for part '${E1_PART:-}' in $HERE/e1-parts.txt" >&2
+    echo "E1_CASES_ALL_RC=2"; exit 2; }
+fi
 export E1_CASES="$CASES"
+echo "[ci-e1] part ${E1_PART:-all}: $CASES"
 
 echo "[ci-e1] using binary: $I2PD"
 sha256sum "$I2PD"

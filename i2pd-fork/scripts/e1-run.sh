@@ -37,6 +37,7 @@ rm -f "$E1MAT/pe6.json" "$E1MAT/e6-ls.dat" "$E1MAT/e6-exp.txt" "$E1MAT/e6-scan.t
 rm -f "$E1MAT/pdg.json" "$E1MAT/dg-ls.dat" "$E1MAT/dg-s2.keys" "$E1MAT/dg-t.keys" "$E1MAT"/dg-exp-*.txt "$E1MAT"/dg-scan-*.txt
 rm -f "$E1MAT/pe3.json" "$E1MAT/e3-ls.dat" "$E1MAT"/e3-*.keys "$E1MAT"/e3-scan-*.txt "$E1MAT"/e3-exp-*.txt
 rm -f "$E1MAT/pe10.json" "$E1MAT/e10-ls.dat" "$E1MAT"/e10-*.keys
+rm -f "$E1MAT/papb.json" "$E1MAT/apb-ls.dat" "$E1MAT"/apb-*.keys
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -573,6 +574,64 @@ EOF
   echo "[e1-run] E-10: S (e10-s.keys, I2CP owner) on srv, C on cli; sockets in $CTL_SOCKDIR"
 fi
 
+# Appendix B stand mode (docs/plans/appendix-b-test-matrix.md): rows B-01 ... B-07
+# and fork patch 0020. Thirteen Destinations for sessions on srv (S0 the owner
+# of record for V7; X for the sessions refused at creation), C (cli.keys) on
+# cli. The keys files stay in E1MAT; the five owner LeaseSet keys and the
+# four credentials C holds go to the probe by environment only.
+APB_SECRETS=""; APB_LS_PRIVS=""; APB_CREDS=""
+if [ "$CASE" = apb ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  apb_lskey() {   # prints "<pub_b64> <priv_hex> <priv_b64>" of a fresh LeaseSet X25519 key
+    local pub hex b64
+    pub=$("$HELPER" gen-lskey "$E1MAT/apb-ls.dat" | sed -n 's/^pub_b64=//p')
+    hex=$(head -c 64 "$E1MAT/apb-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    b64=$(head -c 64 "$E1MAT/apb-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/apb-ls.dat"
+    [ -n "$pub" ] && [ "${#hex}" = 64 ] || return 1
+    echo "$pub $hex $b64"
+  }
+  APB_DEST=""
+  for n in S0 S4 S5 S7 N R2a R2b R3a R3b R4a R4b R4c X; do
+    "$HELPER" gen "$E1MAT/apb-$n.keys" > /dev/null || { echo "[e1-run] FAIL: apb-$n keygen" >&2; exit 1; }
+    IFS=';' read -r A_K64 A_PUB A_AUTH_PUB A_AUTH_PRIV A_B33 A_BLINDED <<< "$("$HELPER" derive "$E1MAT/apb-$n.keys")"
+    [ -n "$A_PUB" ] && [ -n "$A_AUTH_PRIV" ] || { echo "[e1-run] FAIL: apb-$n derive" >&2; exit 1; }
+    APB_SECRETS="$APB_SECRETS $A_K64 $A_AUTH_PRIV"
+    A_LSPUB=""
+    case "$n" in S0|S4|S5|S7)
+      read -r A_LSPUB h b <<< "$(apb_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: $n LeaseSet key" >&2; exit 1; }
+      APB_LS_PRIVS="$APB_LS_PRIVS,$n=$h"; APB_CREDS="$APB_CREDS,$n=$A_AUTH_PRIV"; APB_SECRETS="$APB_SECRETS $b";;
+    esac
+    APB_DEST="$APB_DEST    \"$n\": { \"keys\": \"$E1MAT/apb-$n.keys\", \"b33\": \"$A_B33\", \"blinded_b64\": \"$A_BLINDED\", \"auth_pub_b64\": \"$A_AUTH_PUB\", \"ls_pub_b64\": \"$A_LSPUB\", \"pub_b64\": \"$A_PUB\" },
+"
+  done
+  read -r A_LSPUB h b <<< "$(apb_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: C LeaseSet key" >&2; exit 1; }
+  APB_LS_PRIVS="${APB_LS_PRIVS#,},C=$h"; APB_CREDS="${APB_CREDS#,}"; APB_SECRETS="$APB_SECRETS $b"
+  APB_DEST="$APB_DEST    \"C\": { \"keys\": \"$E1MAT/cli.keys\", \"b33\": \"$CLI_B33\", \"blinded_b64\": \"$CLI_BLINDED\", \"auth_pub_b64\": \"$CLI_A_PUB\", \"ls_pub_b64\": \"$A_LSPUB\", \"pub_b64\": \"$CLI_PUB\" }"
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/papb.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "dest": {
+$APB_DEST
+  },
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON]
+}
+EOF
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E1MAT/papb.json" \
+    || { echo "[e1-run] FAIL: papb.json invalid" >&2; exit 1; }
+  echo "[e1-run] Appendix B: 13 Destinations for srv sessions, C on cli; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -675,7 +734,7 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|tr1|lsq1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|apb|tr1|lsq1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
     # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
     rm -f "$E1MAT/keyring.json"
@@ -713,7 +772,7 @@ fi
 # F-9 (docs/plans/f9-test-matrix.md): about 10 min with four owner sessions;
 # the same rule as E-4 (no owner LeaseSet built in the last 10 min before UTC
 # midnight), so the same start window
-if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ]; then
+if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ] || [ "$CASE" = apb ]; then
   DG_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
   if [ "$DG_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] F-9 UTC-midnight guard: waiting ${DG_GUARD_WAIT}s (until 00:00:30 UTC)"
@@ -861,6 +920,7 @@ case "$CASE" in
   dg1) PROBE_LAST="$E1MAT/pdg.json";;
   e3) PROBE_LAST="$E1MAT/pe3.json";;
   e10) PROBE_LAST="$E1MAT/pe10.json";;
+  apb) PROBE_LAST="$E1MAT/papb.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
   lsq1) PROBE_LAST="$E1MAT/plsq.json";;
 esac
@@ -903,11 +963,17 @@ if [ "$CASE" = e10 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E10_LS_PRIVS="$E10_LS_PRIVS" E1_E10_CRED="$E10_CRED"
 fi
+# Appendix B: the five owner LeaseSet keys and the four credentials C holds
+if [ "$CASE" = apb ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_APB_LS_PRIVS="$APB_LS_PRIVS" E1_APB_CREDS="$APB_CREDS"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
 unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED E1_E10_LS_PRIVS E1_E10_CRED
+unset E1_APB_LS_PRIVS E1_APB_CREDS
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -2168,6 +2234,19 @@ if [ "$CASE" = e10 ]; then
   else x_fail "6: $(pl e10_overhead)"; fi
 fi
 
+# Appendix B stand mode (docs/plans/appendix-b-test-matrix.md): rows 0-12 from
+# the probe's facts and the routers' logs (apb-verdict.py; a missing fact fails).
+if [ "$CASE" = apb ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- Appendix B stand rows (appendix-b-test-matrix.md) ----"; } >> "$CL"
+  FF_LOGS=("$WDIR/ff1.stdout"); [ "$FF_COUNT" != "1" ] && FF_LOGS+=("$WDIR/ff2.stdout")
+  python3 "$HERE/apb-verdict.py" "$CL" "$WDIR/srv.stdout" "$WDIR/cli.stdout" \
+    "$WDIR/srv/i2pd.conf" "$WDIR/cli/i2pd.conf" "$I2PD_SRC" "${FF_LOGS[@]}" > "$LOGDIR/apb-rows.tmp" 2>&1
+  APB_RC=$?
+  cat "$LOGDIR/apb-rows.tmp" >> "$CL"; rm -f "$LOGDIR/apb-rows.tmp"
+  [ "$APB_RC" = 0 ] || PROBE_RC=1
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -2181,7 +2260,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|ev*|e2|e4|e6|dg1|e10) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4|e6|dg1|e10|apb) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -2206,6 +2285,8 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$E3_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E3_SECRETS"
 # E-10: S's keys file and credential, both owner LeaseSet keys
 [ -n "$E10_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E10_SECRETS"
+# Appendix B: the 13 keys files and credentials, the five owner LeaseSet keys
+[ -n "$APB_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $APB_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

@@ -571,6 +571,24 @@ echo "[selftest] === E-6: e6_ls_len ==="
 [ "$(e6_ls_len 82)" -le 4005 ] && [ "$(e6_ls_len 83)" -gt 4005 ] && [ "$(e6_ls_len 84)" -gt 4037 ] && [ "$(e6_ls_len 85)" -gt 4096 ]
 t "T155 e6_ls_len: 82 within all limits; 83 > 4005 (A, maxLen); 84 > 4037 (A, array); 85 > 4096 (D)" 0 $?
 e6_ls_len x >/dev/null; t "T156 e6_ls_len: not a number -> rc 1" 1 $?
+# CI parts (docs/plans/ci-e1-parts.md): e1-parts.txt is the one list of modes
+echo "[selftest] === e1 parts: e1-parts.txt, e1_part_modes ==="
+. "$HERE/e1-parts.sh"
+PARTS="$HERE/e1-parts.txt"
+ALL=$(e1_part_modes "$PARTS")
+NPARTS=$(sed -e 's/#.*//' "$PARTS" | awk 'NF > 1' | wc -l)
+[ "$NPARTS" -ge 3 ] && [ -n "$ALL" ]; t "T157 e1-parts.txt has at least 3 parts" 0 $?
+dups=$(printf '%s\n' $ALL | sort | uniq -d)
+[ -z "$dups" ]; t "T158 every mode in exactly one part (duplicates: ${dups:-none})" 0 $?
+joined=""; for p in $(sed -e 's/#.*//' "$PARTS" | awk 'NF > 1 { print $1 }'); do joined="$joined $(e1_part_modes "$PARTS" "$p")"; done
+[ "$(echo $joined)" = "$(echo $ALL)" ]; t "T159 the parts together are exactly all modes, in order" 0 $?
+nomark=""
+for m in $ALL; do
+  grep -qE "^ +([a-z0-9|]*\|)?$m(\|[a-z0-9|]*)?\) +need=" "$HERE/ci-evidence.sh" || nomark="$nomark $m"
+done
+[ -z "$nomark" ]; t "T160 ci-evidence.sh V8 has markers for every mode (missing:${nomark:- none})" 0 $?
+e1_part_modes "$PARTS" 99 >/dev/null; t "T161 an unknown part -> rc 1 (no modes, FAIL closed)" 1 $?
+e1_part_modes "$TMP/absent.txt" >/dev/null; t "T162 a missing parts file -> rc 1" 1 $?
 
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"

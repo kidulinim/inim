@@ -73,6 +73,21 @@ record.
   `e10-decision.py` on the CI run of record: run 49229625256, frame size 6571 B (7 tunnel messages, 6751 B as Datagram3) ([results](docs/plans/e10-results.md)).
   Never run two stand modes at once on one machine: they share ports and
   `E1MAT` (a second `e1-run.sh` wipes the first one's materials).
+- CI job `e1` in three parts (owner decision 2026-12-14,
+  [ci-e1-parts.md](docs/plans/ci-e1-parts.md)): the modes of each part are
+  in `i2pd-fork/scripts/e1-parts.txt`, the only list (`ci-e1-cases.sh` and
+  `ci-evidence.sh` read it with `E1_PART`; `e1-selftest.sh` checks every mode
+  is in one part and has V8 markers). A new mode: add it to the part with the
+  fewest minutes, plus its V8 `need=` line. Evidence paths of a mode are
+  unchanged; each part writes `result-part<N>.txt`. A red part is re-run alone
+  ("Re-run failed jobs"); its evidence then sits in `<run>-2/`.
+- Appendix B (patch `0020`, stand mode `apb`, 30th mode, part 3): B-01 … B-07
+  on two routers ([criteria](docs/plans/appendix-b-test-matrix.md)). The rows
+  are decided by `apb-verdict.py` from the probe's `apb_*` facts and the
+  logs; refused LeaseSets are handed over one at a time so each refusal line
+  belongs to one session. A session that can publish its LeaseSet now needs
+  `inim.requireClientAuthLeaseSet=true`: a new stand session that publishes
+  must set it (client-only sessions use `i2cp.dontPublishLeaseSet=true`).
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot
