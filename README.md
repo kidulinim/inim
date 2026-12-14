@@ -90,7 +90,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 (revoke timing), E-7 (restart), E-9 (traffic audit) | E-8 after a device (F-10's run of record done: 49121345409) |
-| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) implemented on `l3/phase3-binding`, local PASS, run of record pending; AC-P3-D07 blocked upstream (MDK v0.23.0 never merges a fork across a partition) | an MDK fix for the partition fork (reproducer ready) |
+| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) implemented on `l3/phase3-binding`, local PASS, run of record pending; AC-P3-D07 blocked upstream (MDK v0.23.0: a partition fork can stay split) | an MDK fix for the partition fork (engine-level reproducer and issue draft ready) |
 
 Rules in short:
 - L1 patches are numbered in merge order.

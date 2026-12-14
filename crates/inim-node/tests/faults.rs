@@ -222,9 +222,10 @@ impl HasGroup for inim_mls::host::Host {
 }
 
 /// V1 as written: renames from admins on both sides while the partition
-/// lasts. Blocked upstream (see V1b and `fork_after_partition_never_merges`).
+/// lasts, with messages. Blocked upstream: such a fork stays split (results
+/// finding 1; see V1b and `partition_fork_with_messages_stays_split`).
 #[test]
-#[ignore = "blocked upstream: a fork across a partition never merges (MDK v0.23.0)"]
+#[ignore = "blocked upstream: a partition fork with messages stays split (MDK v0.23.0)"]
 fn v1_fault_campaign() {
     let mut splits = Vec::new();
     for seed in 1..=20u64 {
@@ -291,9 +292,9 @@ fn v2_concurrent_commits() {
 
 /// V1b (new row, fixed before its first run): V1's campaign with the
 /// concurrent renames on one side of the partition only, so that no fork
-/// spans the partition (V1 as written is blocked upstream: a fork across a
-/// partition never merges, MDK v0.23.0; reproducer
-/// `fork_after_partition_never_merges`).
+/// spans the partition (V1 as written is blocked upstream: a partition fork
+/// with messages stays split, MDK v0.23.0, results finding 1; reproducer
+/// `partition_fork_with_messages_stays_split`).
 #[test]
 fn v1b_fault_campaign_one_side() {
     let mut total = Outcome::default();

@@ -62,13 +62,15 @@ Rows marked "(= §15.1 …)" are the same criterion as that §15.1 row; C2 is
 Made while implementing, before any CI run; no row was relaxed after a run.
 
 - **V1b** added. V1 as written (renames from admins on both sides of the
-  partition) splits the group for good with MDK v0.23.0 (results, finding
-  1): V1 stays as it is, as an ignored test marked blocked upstream; V1b
-  covers everything else.
-- **P2**: its last clause needs a branch that loses after delivery, which
-  the same engine behavior prevents; it is its own test `p2_invalidation`,
-  ignored and marked blocked upstream. The other clauses are
-  `p2_projection`.
+  partition, with messages) splits the group for good with MDK v0.23.0
+  (results, finding 1): V1 stays as it is, as an ignored test marked
+  blocked upstream; V1b covers everything else.
+- **P2**: its last clause needs a branch that loses after delivery; it is
+  its own test `p2_invalidation`. The other clauses are `p2_projection`.
+  First written over a 2|2 partition fork and ignored as blocked upstream;
+  rewritten the same day (no run of record yet) so that every commit
+  reaches the member after its parent, which avoids the upstream behavior
+  (results, finding 1, case B). The criterion is unchanged.
 - **X3**: MDK `v0.23.0` has 34 portable scenario vectors, not 37 (the count
   had included other fixture kinds); "the other 36" → "the other".
 - **K3**: the engine refuses to build a KeyPackage whose proof is by

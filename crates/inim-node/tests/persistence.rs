@@ -9,7 +9,7 @@ use inim_core::storage::{Storage, is_plaintext_sqlite};
 use inim_mls::cgka_traits::storage::{GroupStorage, MessageStorage};
 use inim_node::db::MessageState;
 use inim_node::sim::{Partition, SimNet, key_of};
-use inim_node::{CrashPoint, NodeError, Npub};
+use inim_node::{CrashPoint, NodeError, NodeEvent, Npub};
 use support::*;
 
 fn engine_tables(net: &SimNet, name: &str) -> Vec<String> {
@@ -271,39 +271,86 @@ fn p2_projection() {
     g0(&net, "p2");
 }
 
-/// P2's invalidation clause needs a payload delivered on a branch that
-/// later loses. Two admins on opposite sides of a partition commit in the
-/// same epoch; each side applies its own branch and delivers app messages
-/// on it. When the partition heals, MDK v0.23.0 leaves the competing commit
-/// `Buffered` and opens no new convergence pass, so no branch loses and the
-/// group stays split (see `fork_symmetric_witnesses_split`). Blocked
-/// upstream; the projection's handling of `AppMessageInvalidated` and of
-/// `EpochInvalidated` records at open is in place.
+/// P2's invalidation clause: a payload delivered on a branch that later
+/// loses. Alice cannot reach Bob or Dave; Carol reaches everyone, so she
+/// receives each branch in send order. Bob renames (B1) and Dave posts on
+/// Bob's branch (Carol delivers it: one witness). Alice, who never saw B1,
+/// renames in the same epoch (A1): Carol keeps Bob's branch (equal depth,
+/// one witness). Alice renames again (A2): Alice's branch is now deeper and
+/// Bob's has no witness quorum, so Carol moves to it and her row of Dave's
+/// message becomes `invalidated`. Every commit reaches Carol after its
+/// parent, so the outcome does not depend on arrival order (a child that
+/// arrives first is dropped upstream, results finding 1).
 #[test]
-#[ignore = "blocked upstream: MDK v0.23.0 does not reorg to a late divergent branch"]
 fn p2_invalidation() {
     let names = ["alice", "bob", "carol", "dave"];
-    let (mut net, group) = fork(52, &["alice", "bob", "dave"]);
-    assert_snapshots_equal(&mut net, &names, &group);
-    let alice = net.npub("alice");
+    let mut net = SimNet::new(&names, 52).expect("net");
+    let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+    let (ai, bi, di) = (net.idx("alice"), net.idx("bob"), net.idx("dave"));
+    let split = std::rc::Rc::new(std::cell::Cell::new(true));
+    let s = split.clone();
+    net.drop_filter = Some(Box::new(move |d| {
+        let pair =
+            |x: usize, y: usize| d.from == x && d.to == Some(y) || d.from == y && d.to == Some(x);
+        s.get() && (pair(ai, bi) || pair(ai, di))
+    }));
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let dave_msg = say_now(&mut net, "dave", &group, "dave on bob's branch");
+    net.run_for(20_000).expect("run");
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    assert_eq!(snapshot(&mut net, "carol", &group).group_name, "from bob");
+    net.call("alice", |n, now| n.rename(&group, "from alice 2", now))
+        .expect("rename");
+    net.run_for(30_000).expect("run");
+    let carol_snap = snapshot(&mut net, "carol", &group);
+    assert_eq!(
+        carol_snap.group_name, "from alice 2",
+        "Carol on the deeper branch"
+    );
+    let dave = net.npub("dave");
     let carol_rows = rows(&mut net, "carol", &group);
-    let invalidated = carol_rows
+    let row = carol_rows
         .iter()
-        .any(|r| r.author == alice && r.state == MessageState::Invalidated);
-    assert!(invalidated);
+        .find(|r| r.author == dave && r.app_event_id == dave_msg)
+        .expect("Carol delivered Dave's message");
+    assert_eq!(row.state, MessageState::Invalidated);
+    assert!(
+        net.events("carol").iter().any(|e| matches!(
+            e,
+            NodeEvent::MessageInvalidated { message_id }
+                if row.message_id.is_some_and(|m| m.as_slice() == message_id.as_slice())
+        )),
+        "the UI was told"
+    );
+    // Heal; the other members' outcome is not part of P2.
+    split.set(false);
+    assert!(net.settle(900_000).expect("settle"));
+    let after: Vec<String> = names
+        .iter()
+        .map(|n| format!("{n}: {}", snapshot(&mut net, n, &group).group_name))
+        .collect();
+    report(&format!(
+        "P2 invalidation: Carol delivered Dave's message on Bob's branch, moved to Alice's deeper branch (epoch {}), and her row of it is invalidated (MessageInvalidated emitted); after the heal {after:?}",
+        carol_snap.epoch
+    ));
+    g0(&net, "p2 invalidation");
 }
 
-/// Upstream reproducer (not part of the matrix): two admins on opposite
-/// sides of a 2|2 partition each commit in the same epoch; both commits are
-/// confirmed and applied on their side, with app messages on both. After
-/// the heal every member holds the other side's commit `Buffered`, no
-/// convergence pass runs, and the group stays split for good (MDK v0.23.0;
-/// Marmot convergence.md: a later divergent edge inside the rollback
-/// horizon should start a pass and move the group to `Recovering`).
-/// Run with `--ignored`.
+/// Upstream reproducer through the node (not part of the matrix): two
+/// admins on opposite sides of a 2|2 partition each commit in the same
+/// epoch; both commits are confirmed and applied on their side, and every
+/// member posts on its branch. After the heal each member ignores the other
+/// branch's messages (`Ignored{InvalidEncoding}`), counts witnesses only for
+/// its own branch, and keeps it: the group stays split (MDK v0.23.0;
+/// results finding 1, engine-level reproducer
+/// `inim-mls/tests/upstream_partition_fork.rs`). Run with `--ignored`.
 #[test]
-#[ignore = "upstream reproducer: a partition fork never merges (MDK v0.23.0)"]
-fn fork_after_partition_never_merges() {
+#[ignore = "upstream reproducer: a partition fork with messages on both branches stays split (MDK v0.23.0)"]
+fn partition_fork_with_messages_stays_split() {
     let names = ["alice", "bob", "carol", "dave"];
     let (mut net, group) = fork(55, &["alice", "carol", "bob", "dave"]);
     let branch: Vec<String> = names

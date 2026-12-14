@@ -5,13 +5,15 @@ criteria [p3-test-matrix.md](p3-test-matrix.md) (fixed before the first run;
 the changes made before the first run are listed there). Register
 AC-P3-D01…D09.
 
-**Status: local run PASS for every row except V1 (blocked upstream) and the
-invalidation clause of P2 (blocked upstream, same cause); CI run of record
-pending.** Local full run 2026-12-14: Rust 1.97.1, 2 cores,
+**Status: local run PASS for every row except V1 (blocked upstream); CI run
+of record pending.** Local full run 2026-12-14: Rust 1.97.1, 2 cores,
 `cargo test --workspace --locked --no-fail-fast` — **109 passed, 0 failed, 5
 ignored** (two child processes, V1, `p2_invalidation`, the upstream
 reproducer), ≈ 45 min; the `build-core` validator reports `C1-C8 ok` on
-these logs. Measurements in `p3-report.txt` (CI) / printed with
+these logs. Correction the same day (finding 1 restated after an
+engine-level reproducer): `p2_invalidation` rewritten and no longer
+ignored, local PASS (6 of 6 runs); the workspace now has 110 tests and 4
+ignored, plus the ignored engine-level reproducer in `inim-mls`. Measurements in `p3-report.txt` (CI) / printed with
 `--nocapture`.
 
 ## Rows
@@ -36,10 +38,10 @@ these logs. Measurements in `p3-report.txt` (CI) / printed with
 | G3 | `g3_fragmented_welcome` | PASS | Welcome 34 528 B for 99 invitees in 6 fragments; fragment 2 dropped once and resent alone |
 | P1 | `p1_two_databases` | PASS | both databases SQLCipher with HKDF keys; INIM tables share nothing with the engine's 221; clean restart keeps groups, peers, issued KeyPackages, messages, profiles; messaging continues |
 | P2 | `p2_projection` | PASS | 9 payloads to 3 members: one row per MLS message id and per app event id (3 re-sent logical messages stored once); engine outbox empty (`MessageReceived` and `GroupJoined`) |
-| P2 (invalidation) | `p2_invalidation` | **blocked upstream** | needs a payload delivered on a branch that later loses; MDK v0.23.0 never reorgs to a late divergent branch (finding 1) |
+| P2 (invalidation) | `p2_invalidation` | PASS | Alice cut off from Bob and Dave, Carol reaches everyone: Carol delivers Dave's message on Bob's branch, Alice's branch becomes one commit deeper, Carol moves to it (epoch 3) and her row of Dave's message becomes `invalidated` (`MessageInvalidated` emitted); every commit reaches Carol after its parent (finding 1, case B) |
 | C1 | `c1_restart_boundaries` | PASS | 7 boundaries; 5 messages each once; snapshots equal; fresh messages from all three once |
 | C2 | `c2_sigkill_stress` | PASS | 15 SIGKILLs during the workload (steps 5…48; 4 while opening, 11 in the workload), file-backed network; 79 deliveries each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6 569 B |
-| V1 | `v1_fault_campaign` | **blocked upstream** | renames by admins on both sides of the partition: **every seed splits** (finding 1) |
+| V1 | `v1_fault_campaign` | **blocked upstream** | renames by admins on both sides of the partition, with messages: **every seed splits** (finding 1) |
 | V1b | `v1b_fault_campaign_one_side` | PASS | 20 seeds × 5 nodes, loss 10 %, dup 10 %, delay 0–2 s, 2\|3 partition 30–120 s, renames by one admin, invite, removal, messages: snapshots equal every time; 706 messages, 1 829 deliveries each exactly once; 8 860 datagrams, 2 840 lost, 2 317 retries; no `FORKED` |
 | V2 | `v2_concurrent_commits` | PASS | 5 seeds: all members on one branch (the lower committer's, as convergence.md orders); no committer applied its commit before its first DELIVERED |
 | X1 | `x1_bip340` | PASS | 19 vectors: 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256) |
@@ -53,22 +55,44 @@ these logs. Measurements in `p3-report.txt` (CI) / printed with
 
 ## Findings
 
-1. **A fork across a partition never merges (MDK v0.23.0) — engine,
-   report upstream.** Four members, two admins on opposite sides of a
-   2|2 partition each rename in the same epoch; each commit is confirmed by
-   the member on its side and applied. After the heal every member receives
-   the other commit, which the engine returns as `Buffered{epoch}` and keeps;
-   no convergence pass runs (`has_pending_convergence_inputs` false, no
-   cutoff), the lifecycle stays `Stable`, and the two halves stay on
-   different branches for good (`fork_after_partition_never_merges`,
-   `--ignored`). Marmot `protocol-core/convergence.md` requires a later
-   divergent edge inside the rollback horizon (`max_rewind_commits` = 5) to
-   start a pass and move the group to `Recovering`. MDK's own
-   `concurrent-invite-fork-recovery/v1` passes because both commits reach
-   the other side before either side's pass closes. Consequence: V1 as
-   written and P2's invalidation clause cannot pass with this engine; D07
-   stays blocked. A reproducer is ready for an MDK issue (the test, run
-   with `cargo test -p inim-node --test persistence -- --ignored`).
+1. **A fork across a partition can stay split (MDK v0.23.0) — engine,
+   report upstream.** Four members, partition {alice, carol} | {bob, dave};
+   the two admins (alice, bob) each rename in the same epoch; each commit is
+   confirmed by the member on its side and applied. After the heal a
+   convergence pass runs on every member (the rival commit is
+   `Buffered{epoch}`, then `GroupStateInvalidated` or a switch), but two
+   engine behaviors keep the group split:
+   - **A. Messages of the other branch are never witnesses.** An app
+     message sent on the other branch is returned as
+     `Ignored{InvalidEncoding}` (a redelivery is a `Duplicate`). A member
+     counts witnesses only for the branch it is on: a side that posted
+     keeps its branch, the other side keeps its own by the tie-break.
+     Messages on both branches, or one message on the branch the tie-break
+     does not pick → split; no messages, or messages only on the branch the
+     tie-break picks → merged.
+   - **B. A child commit that arrives before its parent is dropped.** If a
+     rival branch is deeper and its second commit arrives first, the next
+     pass drops it with no event; the parent, arriving later, is evaluated
+     alone and loses. Parent first, then the child: the parent loses at
+     first and the child brings its branch back (`GroupStateRevalidated`).
+     After a partition INIM retries each frame on its own backoff (jitter
+     from the frame id), so a later commit often arrives first: at node
+     level the outcome then depends on the run.
+   Marmot `protocol-core/convergence.md` counts a candidate branch's depth
+   and witnesses inside the rollback horizon (`max_rewind_commits` = 5).
+   Engine-level reproducer `crates/inim-mls/tests/upstream_partition_fork.rs`
+   (E-0 harness, no INIM frames; deterministic; `--ignored`): the `a_*` and
+   `b_*` tests fail today, the `control_*` ones pass. Through the node:
+   `partition_fork_with_messages_stays_split` (`--ignored`). No MDK issue
+   or commit after v0.23.0 covers it (checked 2026-12-14; related: MDK
+   #4042, #3226/#3228, #2293; Amethyst #4121, PR #4073). Consequence: V1 as
+   written stays blocked (D07). P2's invalidation clause is tested where
+   every commit reaches the member after its parent (`p2_invalidation`).
+   An earlier wording ("never merges; no convergence pass runs") was wrong
+   and is withdrawn. A possible INIM mitigation for B, not done (needs a
+   decision): once a peer answers again, resend all its outstanding frames
+   at once in send order; it narrows B (I2P may still reorder) and does not
+   touch A.
 2. **The engine's KeyPackages are last-resort.** `fresh_key_package` builds
    last-resort KeyPackages, which OpenMLS keeps after a Welcome consumes
    them; so the issuer deletes the one a joined Welcome names (its

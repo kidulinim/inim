@@ -32,7 +32,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=108
+MIN_TESTS=109
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -117,6 +117,7 @@ g2_group_lifecycle
 g3_fragmented_welcome
 p1_two_databases
 p2_projection
+p2_invalidation
 c1_restart_boundaries
 c2_sigkill_stress
 v1b_fault_campaign_one_side

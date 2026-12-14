@@ -81,10 +81,13 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    the transport checklist in [transport-i2p.md](../transport-i2p.md).
 
 **Found in Phase 3, open upstream**: when two admins on opposite sides of a
-partition each get their commit confirmed and applied, the healed group
-never merges (each member keeps the other commit `Buffered`, no pass runs;
-MDK v0.23.0). Reproducer `fork_after_partition_never_merges`; matrix row V1
-blocked, V1b covers the rest (p3-results.md).
+partition each get their commit confirmed and applied, the healed group can
+stay split (MDK v0.23.0): the other branch's app messages are never counted
+as witnesses, and a rival child commit that arrives before its parent is
+dropped. Retries after a partition do not keep send order, so the binding
+meets the second case. Reproducers `crates/inim-mls/tests/upstream_partition_fork.rs`
+and `partition_fork_with_messages_stays_split`; matrix row V1 blocked, V1b
+covers the rest (p3-results.md, finding 1).
 
 ## Original open list (Phase 0)
 
