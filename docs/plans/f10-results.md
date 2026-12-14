@@ -6,10 +6,15 @@ Design: [`f10-embedded-android.md`](f10-embedded-android.md). Criteria:
 
 ## Evidence of record
 
-Pending: the first CI run on the commit that carries `0019` (jobs `build`,
-`e1`, `f10`). Filled in at close-out: run id, commit, V1–V10, `test-embed`
-twice, 27/27 modes, the `f10` markers and the library's SHA-256 from
-`runs/<sha>/f10/<run id>-<attempt>/libinim_i2pd.SHA256SUMS`.
+CI run of record: [49121345409](https://github.com/kidulinim/inim/actions/runs/49121345409) on commit `e3f5b3f62aecb9fce806c2fb14870936eb193275`. Jobs: `build` 8 min,
+`e1` 123 min (attempt 2: 27/27 PASS; attempt 1 was red on mode `e2` only — the
+runner paused, all four stand routers silent at 16:07:07–08 and 16:07:12 UTC,
+two in-flight LeaseSet lookups timed out (1.6 s), replies arrived 2–5 s later;
+not related to `0019`; e1 attempt 2 is of record), `f10` 8 min, all green.
+27/27 modes PASS, V1–V10 ok (`e1`: V1–V8; `f10`: V1–V6, V9, V10), `test-embed`
+73 checks in both images. Evidence: `runs/e3f5b3f62aecb9fce806c2fb14870936eb193275/e1/49121345409-2/` and
+`runs/e3f5b3f62aecb9fce806c2fb14870936eb193275/f10/49121345409-1/`. `libinim_i2pd.so` on CI = local cf3c1b40ef3144d08d9b7f69e2eddacebe260026a4ce05c009140b3d471977c5
+(reproducible on another machine); Linux i2pd also equal (91bd221af013848c730bcca3dd859a8e9641d8b2273a1c68fec159d4b7aa8c55).
 
 ## Local verification (2026-12-13)
 

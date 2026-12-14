@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.11](docs/spec/I2P-Messenger-Technical-Specification-v0.11.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) is implemented, its CI run of record is pending. No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) has passed its CI runs; F-6 (runtime transit policy) has passed its CI run; F-10 (embedded router and Android library, patch `0019`) and E-3 (datagrams against streaming, ADR-002 decided A) have passed their CI runs. No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -12,11 +12,11 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.11 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **F-6 PASSED** — runtime transit policy `0016` + fixes `0017` (I2CP LeaseSet) and `0018` (logger stop), 27/27 modes in CI run [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) ([results](docs/plans/f6-results.md)) |
-| Next | **F-10** (L1): patch `0019` (embedded router), Android library `libinim_i2pd.so` and reproducible builds implemented, CI run of record pending ([design](docs/plans/f10-embedded-android.md)); **E-9** (L2); **E-3 and ADR-002** (L2); see Parallel work |
+| Last milestone | **F-10 and E-3 PASSED** — embedded router `0019` and Android library `libinim_i2pd.so` (reproducible), 27/27 modes in CI run [49121345409](https://github.com/kidulinim/inim/actions/runs/49121345409) ([results](docs/plans/f10-results.md)); stand mode `e3`, 28/28 modes, ADR-002 decided A (datagram-first) in CI run [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859) ([results](docs/plans/e3-results.md)) |
+| Next | **E-9** (L2); **E-5, E-7, B-02** (L2); next L1 patch only for what the experiments find; see Parallel work |
 | Phase 0 exit gate | open — MDK/OpenMLS and Marmot MIP pins not final, not signed off |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 9 %** of the project (effort estimate); criteria register: **18 of 150 (12 %)** |
+| **Completion** | **≈ 10 %** of the project (effort estimate); criteria register: **21 of 150 (14 %)** |
 | Latest status audit | 2026-12-14 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.11 through Phase 12 once (150 criteria, incl. F-12 from ADR-018) with its status and evidence. Eleven are complete: the i2pd pin, the ADR skeletons, the Phase 0 [TV] verification, fork requirements F-1, F-4, F-8, F-12 and F-11, E-1, E-2, and the ADR-018 decision (accepted). Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 70 % done, Phase 1 about 48 %, Phases 2–12 not started → ≈ 6 % of the total.
@@ -77,9 +77,9 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **F-10 CI run of record** — jobs `build` (`test-embed` in both images), `e1` (27 modes) and `f10` (Android library, reproducible builds) on the commit with patch `0019`; then AC-P1-F10 becomes COMPLETE ([design](docs/plans/f10-embedded-android.md), [criteria](docs/plans/f10-test-matrix.md), [results](docs/plans/f10-results.md)).
-2. **E-3** — Datagram2/3 vs streaming: stand mode `e3` implemented, ADR-002 **A (datagram-first) proposed**, CI run of record pending ([design](docs/plans/e3-data-plane.md), [criteria](docs/plans/e3-test-matrix.md), [results](docs/plans/e3-results.md)); ADR-002 is what the Phase 1 gate needs.
-3. E-3…E-10 (Appendix C), F-10, Appendix B with verified behaviour.
+1. **E-9** (L2) — traffic audit, incl. interop with stock i2pd routers.
+2. **E-5** (revoke timing), **E-7** (restart), **B-02** (`i2cp.leaseSetEncType` verified) — L2 stand, parallel.
+3. E-4…E-10 (Appendix C), Appendix B with verified behaviour.
 4. Phase 0 leftovers: pin MDK/OpenMLS and the Marmot MIP commit (ADR-001), sign off Phase 0.
 
 ### Parallel work — what another reviewer/coder can take now
@@ -88,8 +88,8 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-10: patch `0019` + `build-android.sh` + `f10-repro-check.sh` implemented, CI run of record pending | whatever the queue holds after F-10 |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670); E-3 (datagram vs streaming, decides ADR-002; planned: main reviewer), E-5 (revoke timing), E-7 (restart), E-9 (traffic audit), B-02 | E-10 after the owner's scope decision; E-8 after F-10's run of record and a device |
+| **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-5 (revoke timing), E-7 (restart), E-9 (traffic audit), B-02 | E-10 after the owner's scope decision; E-8 after a device (F-10's run of record done: 49121345409) |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 skeleton (`inimd`, CLI, identity, SQLCipher, Keystore, migrations, lock/unlock); MDK/OpenMLS + MIP pins (ADR-001) | Phase 3 after the pins and the Phase 2 skeleton |
 
 Rules in short:
@@ -102,9 +102,9 @@ Owner decision pending: whether E-10 belongs to the Phase 1 exit gate (§13 list
 
 ### Phase 1 exit gate (§13)
 
-- [ ] ADR-002 decided from E-3
+- [x] ADR-002 decided from E-3 (A, datagram-first; CI run 49144302859)
 - [ ] Appendix B filled with verified behaviour (two-router test and non-secret logs per row)
-- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3…E-9, E-10 per owner decision)
+- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4…E-9, E-10 per owner decision)
 - [ ] Fork requirements built and tested with CI evidence
 - [ ] Gate review signed off
 

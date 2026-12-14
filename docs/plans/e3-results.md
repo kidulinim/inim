@@ -1,7 +1,8 @@
 # E-3 results — datagrams against streaming (ADR-002)
 
-**Verdict: pending the CI run of record.** Local runs: every stand row OK,
-decision rule D1–D3 met → ADR-002 **A (datagram-first)** proposed.
+**Verdict: PASSED.** Decision: **A (datagram-first)**. CI run of record:
+[49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859) on commit `6d83286b71503e1b4796d41b10e462f359702341`, 28/28 modes PASS (job `e1`, 2 h 11 min),
+V7/V8 ok; the local runs agreed.
 
 - **Criteria:** [`e3-test-matrix.md`](e3-test-matrix.md), fixed before the
   first CI run. **Design:** [`e3-data-plane.md`](e3-data-plane.md).
@@ -10,10 +11,33 @@ decision rule D1–D3 met → ADR-002 **A (datagram-first)** proposed.
 
 ## Evidence of record
 
-Pending: the first CI run on the commit that carries stand mode `e3` (job
-`e1`, 28 modes). Filled in at close-out: run id, commit, `e3`'s rows 0–7 and
-the numbers below from `runs/<sha>/e1/<run id>-<attempt>/e3-<time>/e3.txt`,
-and the output of `e3-decision.py` on that file.
+CI run of record: [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859) on commit `6d83286b71503e1b4796d41b10e462f359702341`, job `e1` 28/28 PASS
+(V7/V8 ok), mode `e3` in `runs/6d83286b71503e1b4796d41b10e462f359702341/e1/49144302859-1/e3-20261213T200730Z/e3.txt`. Rows `OK(e3)`, as recorded:
+`0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)`;
+`C0: 14 owner LeaseSets accepted; S and E on every floodfill; 14 key ring
+entries; every sender resolved its receiver; C's echo stream open`;
+`1: warm: Datagram2, Datagram3 and streaming each delivered and answered
+>= 99 of 100 (rtt p95 d2=3 d3=2 st=1010 ms)`;
+`2: cold: the first unit of each of 9 fresh senders delivered (3 x Datagram2,
+3 x Datagram3, 3 x streaming SYN)`;
+`3: burst of 10 from a fresh sender: Datagram2 1/10 and Datagram3 2/10 at once
+(srv: 9 and 8 'come too often'), 10/10 each after one retry; streaming 10/10
+echoed`;
+`4: 1 MiB both ways of sending: windowed Datagram3 3768 KiB/s (256/256 chunks
+intact), streaming 2766 KiB/s (SHA-256 equal)`;
+`5: revocation (F-4 on srv): delivered before; after the removal nothing
+delivered on either path, a new SYN unanswered (sender's MessageStatus 1/4)`;
+`6: srv.log: sender check on for S only; all 485 checked datagrams bound
+(>= 485)`;
+`7: I2CP payload for a 256-byte unit: Datagram2 471, Datagram3 313, streaming
+data 301, SYN 221 bytes`;
+`OK(V7): srv_identity == Local address in srv.log`;
+`DONE (measurements recorded; criteria checked in e1-run.sh)`.
+`python3 i2pd-fork/scripts/e3-decision.py runs/6d83286b71503e1b4796d41b10e462f359702341/e1/49144302859-1/e3-20261213T200730Z/e3.txt`:
+`D1 rows 1, 2, 4, 5 OK: True`;
+`D2 warm p95: Datagram2 3 ms, Datagram3 2 ms <= stream 1010 + 50 ms: True`;
+`D3 throughput: Datagram3 3768 KiB/s >= 50 % of stream 2766 KiB/s: True (136 %)`;
+`decision: A (datagram-first)`.
 
 ## Local runs (2026-12-14)
 

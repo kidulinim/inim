@@ -53,7 +53,7 @@ record.
   through 0017); `lsq1` amended (row 3, zero-hop outbound), owner decision.
   Third run 48976767152 red in the build job: a router refusing to start
   hung in `Log::Stop ()` (upstream lost wakeup), fixed by 0018
-  ([plan](docs/plans/log-stop.md)). CI run of record pending
+  ([plan](docs/plans/log-stop.md)).
 - F-6 run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875) (commit 9cc50cf) passed, 27/27 modes with tr1,
   lsq1, e6; AC-P1-F06 COMPLETE.
 - F-10 (0019 + `build-android.sh` + `f10-repro-check.sh`): implemented; local:
@@ -61,12 +61,12 @@ record.
   library built and checked (A1–A8), Linux binary and Android library each
   built twice, identical; the `build` and `f10` job steps green locally,
   stand modes case1, ctl1, els1, dg1, lsq1, tr1 PASS
-  ([results](docs/plans/f10-results.md)). CI job `f10` added (V9, V10); CI
-  run of record pending.
+  ([results](docs/plans/f10-results.md)). CI job `f10` (V9, V10); run of
+  record 49121345409, 27/27 modes.
 - E-3 (stand mode `e3`, 28th mode; no router change): datagrams against
   streaming on the same stand; three local runs, rows 0–7 OK, decision rule
-  met → ADR-002 A (datagram-first) proposed; CI run of record pending
-  ([results](docs/plans/e3-results.md)). `e3` keeps srv's server tunnel
+  met → ADR-002 A (datagram-first); run of record 49144302859, 28/28 modes,
+  decision A (datagram-first) ([results](docs/plans/e3-results.md)). `e3` keeps srv's server tunnel
   (port 20191, the probe's TCP application) together with srv's I2CP.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario

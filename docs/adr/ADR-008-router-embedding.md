@@ -32,7 +32,7 @@ Other Android apps must not reach I2CP (it has no authentication). Frontends nev
   embedded router that gets I2CP only through `AdoptSocket` needs an explicit
   mode for that; `i2cp.enabled` without a path or `i2cp.tcp` is refused.
 - **F-8 thread rule:** the control channel runs on its own thread, but `m_ECIESx25519Sessions` / `m_ECIESx25519Tags` and the revoke path are owned by the destination's `io_context` thread. Any control command that mutates them (key-ring add/remove, session revoke, LeaseSet cache eviction) MUST be dispatched with `m_Service.post(...)` into the destination's thread — the channel thread must never touch those maps directly. This also closes the window where a LeaseSet decrypted before key removal could land in the cache after `RemoveKeyRingKey` returns. Documented in `libi2pd/Destination.h` (F-1 key ring section) and `ADR-019`. **Implemented in F-8:** `InimControlSession` resolves the destination (tunnels.conf destinations under `ClientContext`'s mutex, I2CP sessions in the I2CP thread), posts the operation into `dest->GetService ()`, and posts the result back to the control thread.
-- **Implemented for F-10 (fork patch `0019`, 2026-12-13; CI run of record pending):**
+- **Implemented for F-10 (fork patch `0019`, 2026-12-13; verified by run 49121345409):**
   `i2cp.embedded` (I2CP without a listener, adopted sockets only) and
   `inim.control.embedded`, the explicit mode the note above asked for; both exclude a
   socket path (and I2CP also TCP). The library is a C API (`daemon/InimEmbed.h`:

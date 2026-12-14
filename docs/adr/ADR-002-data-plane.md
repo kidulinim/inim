@@ -1,6 +1,7 @@
 # ADR-002: Data plane — datagram vs streaming
 
-Status: **A (datagram-first) proposed by E-3** — decided with E-3's CI run of record ([results](../plans/e3-results.md), decision rule in [e3-test-matrix.md](../plans/e3-test-matrix.md)). Draft since Phase 0.
+Status: **decided — A (datagram-first)**, by E-3, CI run of record
+49144302859 ([results](../plans/e3-results.md)). Draft since Phase 0.
 
 ## Context
 I2CP is a message interface; TCP-style streaming is a library a non-Java client must implement itself [V]. i2pd's streaming code is internal to the router (spec §7.4).
@@ -28,8 +29,9 @@ Facts for E-3, not a decision:
 
 ## Decision (E-3, stand mode `e3`)
 
-Proposed on 2026-12-14 from three local runs that meet the decision rule D1–D3;
-it takes effect with E-3's CI run of record ([e3-results.md](../plans/e3-results.md)).
+Decided on 2026-12-14 with E-3's CI run of record 49144302859
+([e3-results.md](../plans/e3-results.md)); three local runs that met the
+decision rule D1–D3 came before it.
 
 1. **A: datagram-first** for every unit: messages, control frames, file
    chunks and, later, calls. B (streaming in the core) is not implemented; C

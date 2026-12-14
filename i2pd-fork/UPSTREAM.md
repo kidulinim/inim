@@ -77,7 +77,7 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     the `SetEmbedded` branch. The prefix map is a possible small upstream change.
 
 Each patch builds on its own on top of the previous ones and is covered by a
-test. Next: F-10's CI run of record; E-3…E-10 per the Phase 1 plan.
+test. Next: E-3…E-10 per the Phase 1 plan.
 
 Already fixed upstream after 2.61.0, met by F-9
 ([f9-datagrams.md](../docs/plans/f9-datagrams.md) §1.3):

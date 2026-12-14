@@ -6,7 +6,7 @@ All experiments run against the pinned i2pd fork (two independent routers) and p
 |---|---|---|---|
 | E-1 | Secret LeaseSet with DH auth between two independent routers works end-to-end | Authorized connects; unauthorized fails; after key removal no further delivery, also over an established session; no secrets in logs | **PASSED** — [results](plans/e1-results.md), [criteria](plans/e1-test-matrix.md) |
 | E-2 | Key ring (F-1) with >= 20 remote Destinations on one session | Correct key per peer; no cross-use | planned |
-| E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | Decides ADR-002 | **implemented** — stand mode `e3`, ADR-002 A (datagram-first) proposed, CI run of record pending — [design](plans/e3-data-plane.md), [criteria](plans/e3-test-matrix.md), [results](plans/e3-results.md) |
+| E-3 | Datagram2/3 vs streaming: latency (cold/warm), delivery rate, throughput, MTU | Decides ADR-002 | **PASSED** — stand mode `e3`, 28/28 modes in CI run [49144302859](https://github.com/kidulinim/inim/actions/runs/49144302859), ADR-002 decided A (datagram-first) — [criteria](plans/e3-test-matrix.md), [results](plans/e3-results.md) |
 | E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | Documented; enrollment works either way | planned |
 | E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | Matches 7.9 claims or the claims are corrected | planned |
 | E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | Capacity published | **complete** — T ≤ 82 (client entries + leases; LS = 711 + 40·T bytes), CI run 48338477670 24/24 PASS — [results](plans/e6-results.md), [criteria](plans/e6-test-matrix.md) |
