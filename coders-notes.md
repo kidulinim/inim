@@ -171,6 +171,13 @@ record.
   `git status` and `git diff --cached --stat` before committing. Local run
   outputs (`e1-mat/`, `e1-summary.txt`, copies of `e1` logs) never go into the
   repository; CI evidence lives on the `ci-evidence` branch.
+- A close-out is its own commit on top of the commit the run of record ran
+  on. Never `--amend`, rebase or squash that commit after the run: it must be
+  in `main` as it ran (register, "Lanes and rules", Evidence). Phase 3 broke
+  this once (owner decision 2026-12-15): run 49467038526 ran on `daf2fa2`,
+  the close-out was amended into it and `main` got `2b14dd8`; the tag
+  `evidence/p3-daf2fa2` keeps `daf2fa2`, and the D07 close-out moves Phase
+  3's run of record to a run on a commit in `main`.
 - Criteria for a new experiment go into its matrix before the first run and are
   not revised after it.
 - Pipes into `grep -q` under `set -o pipefail` are order-dependent (the writer

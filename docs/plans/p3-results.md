@@ -18,6 +18,15 @@ failed, 3 ignored** (two child processes, V1), ≈ 40 min; C1 (every
 criterion test named) and C8 (report lines) checked on its logs. Measurements in `p3-report.txt` (CI) / printed with
 `--nocapture`.
 
+**The run's commit.** Run 49467038526 ran on `daf2fa2`. The close-out was
+amended into that commit, so `main` holds `2b14dd8` instead: `daf2fa2` plus
+the close-out text in `README.md`, `docs/PROJECT-STATUS.md` and this file;
+`crates/` and the workflows are identical (`git diff --stat daf2fa2 2b14dd8`).
+The tag `evidence/p3-daf2fa2` keeps `daf2fa2` and its evidence
+(`runs/daf2fa2…/core/` in `ci-evidence`) reachable. Owner decision
+2026-12-15: the record stands; at the D07 close-out the run of record of
+Phase 3 moves to that run, which is on a commit in `main`.
+
 ## Rows
 
 | Row | Test | Local | Measurement |
