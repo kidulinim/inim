@@ -134,6 +134,7 @@ v5_removed_member_on_a_rival_branch_hears_its_removal
 v6_policy_refusal_pauses_commits_and_ends_messages
 v7_rejoin_offer_follows_its_author
 v8_same_messages_select_the_same_branch
+v9_removed_member_gets_the_ack_of_its_regenerated_message
 a_messages_on_both_branches
 a_one_message_on_the_tie_break_losing_branch
 a_message_on_the_winning_branch_after_the_switch
@@ -200,7 +201,7 @@ fi
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
            '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1 20 seeds .*finding 10: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
-           '^V5 ' '^V6 ' '^V7 ' \
+           '^V5 ' '^V6 ' '^V7 ' '^V9 ' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

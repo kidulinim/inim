@@ -1047,3 +1047,85 @@ fn v7_rejoin_offer_follows_its_author() {
     assert_eq!(reached, 4);
     g0(&net, "v7");
 }
+
+/// V9 (V1 run 13, `Storage(NotFound)`): a member removed while its own
+/// message, queued behind its pending rename and regenerated when the rename
+/// was confirmed, still waits for its first ACK. Applying its removal, the
+/// engine deletes the member's queued intents (MDK
+/// `prepare_local_group_termination`) but keeps the fanout that names one;
+/// that fanout's first ACK must not fail the node. Every datagram takes 3 s,
+/// with no loss, duplication or jitter, so the order is fixed: the removal
+/// reaches d after its message went out and before the message's ACKs.
+#[test]
+fn v9_removed_member_gets_the_ack_of_its_regenerated_message() {
+    let names = ["a", "b", "d"];
+    let mut net = SimNet::new(&names, 9001).expect("net");
+    let group = found(&mut net, "a", &["b", "d"], &["b", "d"]);
+    assert!(net.settle(600_000).expect("settle"));
+    net.faults = Faults {
+        loss: 0.0,
+        dup: 0.0,
+        base_delay_ms: 3_000,
+        jitter_ms: 0,
+    };
+    let t0 = net.now;
+    net.call("d", |n, now| n.rename(&group, "from d", now))
+        .expect("rename");
+    // Queued behind d's pending rename; regenerated when it is confirmed
+    // (its first ACK, at t0 + 6 s).
+    let posted = say_now(&mut net, "d", &group, "d while its rename is pending");
+    // b has applied d's rename (received at t0 + 3 s) and removes d; the
+    // commit reaches d at t0 + 7.5 s, after d's message went out (t0 + 6 s)
+    // and before its ACKs (t0 + 12 s).
+    net.run_until(t0 + 4_500).expect("run");
+    let d = net.npub("d");
+    net.call("b", |n, now| n.remove(&group, &[d], now))
+        .expect("remove");
+    net.run_until(t0 + 10_000).expect("run");
+    let gid = inim_mls::cgka_traits::types::GroupId::new(group.clone());
+    let removed_before_ack = net
+        .n("d")
+        .host()
+        .engine
+        .group_record(&gid)
+        .map(|g| g.removed)
+        .unwrap_or(false);
+    let named = net
+        .n("d")
+        .host()
+        .engine
+        .outbound_fanouts()
+        .expect("fanouts")
+        .iter()
+        .filter(|f| f.queued_intent_id().is_some())
+        .count();
+    // The ACKs of d's message arrive (t0 + 12 s): before the fix the node
+    // failed here with Host(Engine(Storage(NotFound))).
+    let run = net.run_until(t0 + 20_000);
+    net.faults = Faults::default();
+    let settled = run.is_ok() && net.settle(3_600_000).expect("settle");
+    let reached: Vec<&str> = ["a", "b"]
+        .into_iter()
+        .filter(|m| {
+            texts(&mut net, m, &group)
+                .iter()
+                .any(|(_, t)| t == "d while its rename is pending")
+        })
+        .collect();
+    let epoch = if settled {
+        assert_snapshots_equal(&mut net, &["a", "b"], &group)
+    } else {
+        0
+    };
+    report(&format!(
+        "V9 d removed before the ACKs of its regenerated message: {removed_before_ack}; d's fanouts naming a queued intent then: {named}; run on: {:?}; settled {settled}; d's message reached {reached:?}; a and b at epoch {epoch}; posted {}…",
+        run.as_ref().err().map(|e| format!("{e:?}")),
+        &posted[..8.min(posted.len())],
+    ));
+    assert!(removed_before_ack, "the removal must reach d first");
+    assert_eq!(named, 1, "d's regenerated message waits for its ACK");
+    assert!(run.is_ok(), "the ACK failed the node: {run:?}");
+    assert!(settled);
+    assert_eq!(reached, vec!["a", "b"]);
+    g0(&net, "v9");
+}

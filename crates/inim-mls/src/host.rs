@@ -382,18 +382,15 @@ impl Host {
         let Some(index) = fanout.target_index_of(&endpoint_for(from)) else {
             return Ok(Acked::Unknown);
         };
-        let first_accept = !fanout
-            .target_statuses()
-            .iter()
-            .any(|s| matches!(s, FanoutTargetStatus::Accepted));
         fanout.mark_target_accepted(index)?;
-        if first_accept && let Some(intent) = fanout.queued_intent_id().cloned() {
-            // Standalone regenerated message: retire its queued intent
-            // (group evolutions are retired by the confirmation below).
-            if matches!(fanout.mls_state(), FanoutMlsState::NotApplicable) {
-                self.engine.put_outbound_fanout(&fanout)?;
-                self.engine.confirm_queued_outbound_intent(&intent)?;
-            }
+        if fanout.queued_intent_id().is_some()
+            && matches!(fanout.mls_state(), FanoutMlsState::NotApplicable)
+        {
+            // Standalone regenerated message: the ACK is saved before its
+            // queued intent is retired (group evolutions are retired by the
+            // confirmation below).
+            self.engine.put_outbound_fanout(&fanout)?;
+            self.retire_intent_if_resolved(&fanout)?;
         }
         let mut acked = Acked::Recorded;
         match fanout.mls_state() {
@@ -405,6 +402,33 @@ impl Host {
         }
         self.finish_if_done(&fanout)?;
         Ok(acked)
+    }
+
+    /// Retires the queued intent a regenerated message's fanout names once
+    /// the message is resolved: a recipient accepted it, or no target is
+    /// left (every one refused for good). As MDK's own session does
+    /// (`retire_drained_queued_intent`, mdk#2332), this is idempotent: the
+    /// engine may have deleted the intent already -- applying the local
+    /// member's removal deletes every queued intent of the group but keeps
+    /// the fanouts (V9, V1 run 13) -- and a restart after the ACK was saved
+    /// but before the intent was retired retires it in [`Self::resume`].
+    fn retire_intent_if_resolved(&mut self, fanout: &OutboundFanout) -> Result<()> {
+        let (Some(gid), Some(intent)) = (fanout.group_id(), fanout.queued_intent_id()) else {
+            return Ok(());
+        };
+        if !matches!(fanout.mls_state(), FanoutMlsState::NotApplicable) {
+            return Ok(());
+        }
+        let accepted = fanout
+            .target_statuses()
+            .iter()
+            .any(|s| matches!(s, FanoutTargetStatus::Accepted));
+        if !accepted && !fanout.outstanding_target_indexes().is_empty() {
+            return Ok(());
+        }
+        let (gid, intent) = (gid.clone(), intent.clone());
+        self.engine.retire_drained_queued_intent(&gid, &intent)?;
+        Ok(())
     }
 
     fn finish_if_done(&mut self, fanout: &OutboundFanout) -> Result<()> {
@@ -455,6 +479,7 @@ impl Host {
         }
         fanout.mark_target_failed(index)?;
         self.engine.put_outbound_fanout(&fanout)?;
+        self.retire_intent_if_resolved(&fanout)?;
         let reached_none = fanout.outstanding_target_indexes().is_empty()
             && !fanout
                 .target_statuses()
@@ -603,6 +628,7 @@ impl Host {
     pub fn resume(&mut self, now_ms: u64, wire: &mut dyn Wire) -> Result<usize> {
         let mut sent = 0;
         for mut fanout in self.engine.outbound_fanouts()? {
+            self.retire_intent_if_resolved(&fanout)?;
             sent += self.transmit(&mut fanout, now_ms, wire)?;
         }
         sent += self.deliver_owed_welcomes(wire)?;
