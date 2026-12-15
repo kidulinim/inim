@@ -305,6 +305,7 @@ struct Frame {
 | `SYNC_REQ` / `SYNC_RESP` | missing messages for a group (§6.8) |
 | `ENROLL_REQ` / `ENROLL_RESP` | contact enrollment (§6.5) |
 | `PING` | liveness |
+| `OFFER_STATE` | the state (`current` / `withdrawn`, with a sequence number) of a rejoin offer: the author of a re-issued invite tells the invitee whether the commit its Welcome came from is still on the author's selected branch; the invitee asks before consenting (ADR-021 item 9) |
 
 INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, read receipts).
 

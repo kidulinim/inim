@@ -16,7 +16,7 @@ import sys
 FRAME_SIZE = 6571
 MAX_FRAGMENTS = 64
 TYPES = {1: "HELLO", 2: "EVENT", 3: "ACK", 4: "KP_FETCH", 5: "KP_RESP", 6: "SYNC_REQ",
-         7: "SYNC_RESP", 8: "ENROLL_REQ", 9: "ENROLL_RESP", 10: "PING"}
+         7: "SYNC_RESP", 8: "ENROLL_REQ", 9: "ENROLL_RESP", 10: "PING", 11: "OFFER_STATE"}
 RESERVED = set(range(32, 37)) | set(range(48, 51))
 
 
@@ -223,6 +223,21 @@ def kp_resp(b):
     raise Refused("shape", "k/e")
 
 
+def offer_state(b):
+    # ADR-021 item 9: {w: 32-byte Welcome transport id, n: sequence, s: 0 current | 1 withdrawn},
+    # or {w} alone for the invitee's query.
+    m = body_map(b, ["w", "n", "s"])
+    w = m.get("w")
+    if not isinstance(w, bytes) or len(w) != 32:
+        raise Refused("shape", "w")
+    n, s = m.get("n"), m.get("s")
+    if n is None and s is None:
+        return {"w": w.hex()}
+    if not uint(n) or s not in (0, 1) or isinstance(s, bool):
+        raise Refused("shape", "n/s")
+    return {"w": w.hex(), "n": n, "s": s}
+
+
 def hello(b):
     m = body_map(b, ["vs", "fs", "mf"])
     return {"vs": m["vs"], "fs": m["fs"], "mf": m["mf"]}
@@ -242,7 +257,7 @@ def tid(domain, *parts):
     return h.digest()
 
 
-BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty}
+BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty, 11: offer_state}
 
 
 def main(path):
@@ -285,7 +300,8 @@ def main(path):
     bad = 0
     for e in v["invalid"]:
         raw = bytes.fromhex(e["hex"])
-        fn = {"frame": frame, "event": event, "ack": ack, "kp_resp": kp_resp}[e["level"]]
+        fn = {"frame": frame, "event": event, "ack": ack, "kp_resp": kp_resp,
+              "offer_state": offer_state}[e["level"]]
         try:
             fn(raw)
         except Refused as r:

@@ -17,7 +17,9 @@ pub mod profile;
 pub mod sim;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
-pub use node::{CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OpId, RejoinOffer};
+pub use node::{
+    CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OfferCheck, OpId, RejoinOffer,
+};
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
 pub type Npub = [u8; 32];
@@ -62,6 +64,9 @@ pub const MAX_UNCONSUMED_KP_PER_PEER: usize = 2;
 pub const MAX_APP_PAYLOAD: usize = 256 * 1024;
 /// How long a completed inbound frame is remembered, to re-ACK duplicates.
 pub const DONE_MEMORY_MS: u64 = 600_000;
+/// How long an invitee waits for the author's answer to an `OFFER_STATE`
+/// query before it shows the offer as not confirmed (ADR-021 item 9).
+pub const OFFER_QUERY_MS: u64 = 30_000;
 
 /// Errors of the node. Messages carry no key material or content.
 #[derive(Debug, thiserror::Error)]

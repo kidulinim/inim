@@ -20,9 +20,9 @@
     },
     {
       "error": "unknown_type",
-      "hex": "a4616241a061740b6176016269645001010101010101010101010101010101",
+      "hex": "a4616241a061740c6176016269645001010101010101010101010101010101",
       "level": "frame",
-      "name": "unknown_type_11"
+      "name": "unknown_type_12"
     },
     {
       "error": "reserved_type",
@@ -137,6 +137,24 @@
       "hex": "a261656342616461715001010101010101010101010101010101",
       "level": "kp_resp",
       "name": "kp_resp_bad_code"
+    },
+    {
+      "error": "shape",
+      "hex": "a2616e01617758200101010101010101010101010101010101010101010101010101010101010101",
+      "level": "offer_state",
+      "name": "offer_state_n_without_s"
+    },
+    {
+      "error": "shape",
+      "hex": "a3616e01617302617758200101010101010101010101010101010101010101010101010101010101010101",
+      "level": "offer_state",
+      "name": "offer_state_s_2"
+    },
+    {
+      "error": "shape",
+      "hex": "a161775001010101010101010101010101010101",
+      "level": "offer_state",
+      "name": "offer_state_w_16_bytes"
     }
   ],
   "valid": [
@@ -298,6 +316,52 @@
       },
       "hex": "a4616241a061740a6176016269645051515151515151515151515151515151",
       "name": "ping"
+    },
+    {
+      "body": {
+        "n": 1,
+        "s": 1,
+        "w": "5dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c"
+      },
+      "frame": {
+        "b": "a3616e01617301617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c",
+        "fr": null,
+        "id": "55555555555555555555555555555555",
+        "t": 11,
+        "type": "OFFER_STATE"
+      },
+      "hex": "a46162582ba3616e01617301617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c61740b6176016269645055555555555555555555555555555555",
+      "name": "offer_state_withdrawn"
+    },
+    {
+      "body": {
+        "n": 2,
+        "s": 0,
+        "w": "5dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c"
+      },
+      "frame": {
+        "b": "a3616e02617300617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c",
+        "fr": null,
+        "id": "56565656565656565656565656565656",
+        "t": 11,
+        "type": "OFFER_STATE"
+      },
+      "hex": "a46162582ba3616e02617300617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c61740b6176016269645056565656565656565656565656565656",
+      "name": "offer_state_current"
+    },
+    {
+      "body": {
+        "w": "5dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c"
+      },
+      "frame": {
+        "b": "a1617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c",
+        "fr": null,
+        "id": "57575757575757575757575757575757",
+        "t": 11,
+        "type": "OFFER_STATE"
+      },
+      "hex": "a461625825a1617758205dca352deece6a392cb6f0373b6db9207c7fb53bf3bd86a1ea3aa9c5fb21a93c61740b6176016269645057575757575757575757575757575757",
+      "name": "offer_state_query"
     },
     {
       "body": null,

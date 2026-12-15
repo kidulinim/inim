@@ -367,3 +367,71 @@ impl HelloBody {
         })
     }
 }
+
+/// Length of a Welcome's transport id (ADR-021).
+pub const WELCOME_ID_LEN: usize = 32;
+
+/// What an `OFFER_STATE` says of a rejoin offer (ADR-021 item 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfferState {
+    /// The commit the offer's Welcome came from is on its author's selected
+    /// branch.
+    Current,
+    /// It is not (any more).
+    Withdrawn,
+}
+
+/// `OFFER_STATE` body: `{w, n, s}` — the author's state `s` (0 current,
+/// 1 withdrawn) of the offer whose Welcome has transport id `w`, with its
+/// sequence number `n` (it grows on every change); or `{w}` alone — the
+/// invitee's query for that state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferStateBody {
+    pub welcome: [u8; WELCOME_ID_LEN],
+    /// `None` for a query.
+    pub state: Option<(u64, OfferState)>,
+}
+
+impl OfferStateBody {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        let mut m = Map::new();
+        m.insert(Key::from("w"), Value::Bytes(self.welcome.to_vec()));
+        if let Some((n, s)) = self.state {
+            m.insert(Key::from("n"), Value::Uint(n));
+            let code = match s {
+                OfferState::Current => 0,
+                OfferState::Withdrawn => 1,
+            };
+            m.insert(Key::from("s"), Value::Uint(code));
+        }
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<OfferStateBody, WireError> {
+        let m = map_of(buf, &["w", "n", "s"])?;
+        let welcome: [u8; WELCOME_ID_LEN] = bytes_field(&m, "w")
+            .ok_or(WireError::Shape("w missing"))?
+            .try_into()
+            .map_err(|_| WireError::Shape("w is not 32 bytes"))?;
+        let n = m.get(&Key::from("n"));
+        let s = m.get(&Key::from("s"));
+        let state = match (n, s) {
+            (None, None) => None,
+            (Some(n), Some(s)) => {
+                let n = n.as_uint().ok_or(WireError::Shape("n"))?;
+                let s = match s.as_uint() {
+                    Some(0) => OfferState::Current,
+                    Some(1) => OfferState::Withdrawn,
+                    _ => return Err(WireError::Shape("s")),
+                };
+                Some((n, s))
+            }
+            _ => {
+                return Err(WireError::Shape(
+                    "OFFER_STATE needs both n and s or neither",
+                ));
+            }
+        };
+        Ok(OfferStateBody { welcome, state })
+    }
+}

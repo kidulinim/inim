@@ -18,7 +18,10 @@ pub mod frag;
 pub mod frame;
 pub mod ids;
 
-pub use body::{AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult};
+pub use body::{
+    AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult, OfferState,
+    OfferStateBody,
+};
 pub use frag::{Insert, Reassembler, ReassemblyLimits, split};
 pub use frame::{Frame, FrameType};
 pub use ids::{TransportId, frame_id_of, group_message_id, welcome_id};

@@ -127,6 +127,15 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    revoked member stops at our first change in each shared group — it
    cannot apply anyone's later commits until ours reaches it, because MLS
    applies commits in order. Row V6.
+9. **A rejoin offer follows its author's branch selection** (added
+   2026-12-16, owner decision; results finding 9a): frame `OFFER_STATE`
+   (type 11, ADR-003), body `{w: Welcome transport id, n: seq, s: 0 current
+   | 1 withdrawn}` from the author, or `{w}` — the invitee's query. The
+   author tracks the commit each of its Welcomes came from and sends the
+   new state on every change (retried until `ACK`); the invitee keeps only a
+   higher `n`, does not list or accept a withdrawn offer, and asks the author
+   before consent; without an answer in 30 s the offer is shown as not
+   confirmed and consent is not blocked. Details in p3-binding.md §12. Row V7.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

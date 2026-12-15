@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inim_node::db::{Direction, MessageState};
 use inim_node::sim::{Faults, Partition, Rng, SimNet};
-use inim_node::{GroupStatus, NodeError, NodeEvent, Npub};
+use inim_node::{GroupStatus, NodeError, NodeEvent, Npub, OfferCheck};
+use inim_wire::{Frame, FrameType, OfferState, OfferStateBody};
 use support::*;
 
 /// 1..=20, or `INIM_P3_SEEDS` (a count) for a shorter exploratory run.
@@ -653,4 +654,184 @@ fn v6_policy_refusal_pauses_commits_and_ends_messages() {
         "{after_window:?}"
     );
     g0(&net, "v6");
+}
+
+/// V7 (D07 finding 9a): a rejoin offer follows its author's branch
+/// selection (seed 1012 of V1, made deterministic). Partition {alice, carol,
+/// erin} | {bob, dave}: Alice renames and invites Erin (Erin joins Alice's
+/// branch A); Bob renames three times. Carol hears nothing from Bob's side;
+/// Alice does after the heal: Bob's deeper branch B wins at Alice, her
+/// invite is re-issued there and Erin gets a rejoin offer while keeping her
+/// copy on A. With Alice unreachable Erin's query answers `Unconfirmed`
+/// after 30 s; then `Current`. Carol renames three times on A: A is deeper
+/// again, everyone selects it, and Erin's copy is on the selected branch.
+/// Alice tells Erin the offer is withdrawn (`OFFER_STATE`): Erin no longer
+/// lists it, her query answers `Withdrawn`, consent is refused, and a late
+/// older state does not bring it back. All five are on one branch.
+#[test]
+fn v7_rejoin_offer_follows_its_author() {
+    let names = ["alice", "bob", "carol", "dave", "erin"];
+    let mut net = SimNet::new(&names, 7001).expect("net");
+    let group = found(
+        &mut net,
+        "alice",
+        &["bob", "carol", "dave"],
+        &["bob", "carol"],
+    );
+    let side: BTreeSet<usize> = ["alice", "carol", "erin"]
+        .iter()
+        .map(|n| net.idx(n))
+        .collect();
+    let (ia, ib, ic, id, ie) = (
+        net.idx("alice"),
+        net.idx("bob"),
+        net.idx("carol"),
+        net.idx("dave"),
+        net.idx("erin"),
+    );
+    let t0 = net.now;
+    net.partitions.push(Partition {
+        from_ms: t0,
+        until_ms: t0 + 180_000,
+        side,
+    });
+    // Carol hears nothing from Bob's side, also after the heal.
+    let cut_alice = std::rc::Rc::new(std::cell::Cell::new(false));
+    let cut = cut_alice.clone();
+    net.drop_filter = Some(Box::new(move |s: &inim_node::sim::Sent| {
+        ((s.from == ib || s.from == id) && s.to == Some(ic))
+            || (cut.get()
+                && ((s.from == ia && s.to == Some(ie)) || (s.from == ie && s.to == Some(ia))))
+    }));
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let erin = net.npub("erin");
+    net.call("alice", |n, now| n.invite(&group, &[erin], now))
+        .expect("invite");
+    net.run_for(30_000).expect("run");
+    for i in 2..=3 {
+        let name = format!("from bob {i}");
+        net.call("bob", |n, now| n.rename(&group, &name, now))
+            .expect("rename");
+        net.run_for(20_000).expect("run");
+    }
+    net.run_until(t0 + 500_000).expect("run");
+    let offers = net.n("erin").rejoin_offers(&group).expect("offers");
+    let at_offer = (
+        snapshot(&mut net, "alice", &group).group_name,
+        snapshot(&mut net, "erin", &group).group_name,
+    );
+    assert_eq!(
+        offers.len(),
+        1,
+        "Erin holds Alice's re-issued invite: {offers:?} {at_offer:?}"
+    );
+    assert_eq!(offers[0].welcomer, Some(net.npub("alice")));
+    let w = offers[0].welcome_id.clone();
+    let check = |net: &mut SimNet, w: &[u8]| {
+        net.call("erin", |n, now| n.check_rejoin_offer(&group, w, now))
+            .expect("check");
+        net.run_for(40_000).expect("run");
+        net.events("erin").into_iter().find_map(|e| match e {
+            NodeEvent::OfferChecked {
+                welcome_id,
+                state,
+                copy_ahead,
+                ..
+            } if welcome_id == w => Some((state, copy_ahead)),
+            _ => None,
+        })
+    };
+    cut_alice.set(true);
+    let unreachable = check(&mut net, &w);
+    cut_alice.set(false);
+    let legit = check(&mut net, &w);
+
+    // Carol renames three times on A: A is deeper than B again.
+    for i in 1..=3 {
+        let name = format!("from carol {i}");
+        net.call("carol", |n, now| n.rename(&group, &name, now))
+            .expect("rename");
+        net.run_for(20_000).expect("run");
+    }
+    net.drop_filter = None;
+    assert!(net.settle(1_800_000).expect("settle"));
+    let epoch = assert_snapshots_equal(&mut net, &names, &group);
+    let name = snapshot(&mut net, "alice", &group).group_name;
+    let listed = net
+        .n("erin")
+        .rejoin_offers(&group)
+        .expect("offers")
+        .iter()
+        .any(|o| o.welcome_id == w);
+    let changed: Vec<bool> = net
+        .events("erin")
+        .into_iter()
+        .filter_map(|e| match e {
+            NodeEvent::RejoinOfferChanged {
+                welcome_id,
+                current,
+                ..
+            } if welcome_id == w => Some(current),
+            _ => None,
+        })
+        .collect();
+    let stale_check = check(&mut net, &w);
+    let consent = net.call("erin", |n, now| n.confirm_rejoin(&group, &w, now));
+    // An older state (seq 1, current) arriving late changes nothing.
+    let stale = Frame::new(
+        FrameType::OfferState,
+        [0x77; 16],
+        OfferStateBody {
+            welcome: w.as_slice().try_into().expect("32"),
+            state: Some((1, OfferState::Current)),
+        }
+        .encode()
+        .expect("encode"),
+    )
+    .encode()
+    .expect("frame");
+    let alice_dest = net.nodes[ia].dest;
+    net.inject(alice_dest, ie, &stale).expect("inject");
+    let listed_after_stale = net
+        .n("erin")
+        .rejoin_offers(&group)
+        .expect("offers")
+        .iter()
+        .any(|o| o.welcome_id == w);
+    say_now(&mut net, "erin", &group, "erin never left");
+    assert!(net.settle(600_000).expect("settle"));
+    let reached = ["alice", "bob", "carol", "dave"]
+        .iter()
+        .filter(|n| {
+            texts(&mut net, n, &group)
+                .iter()
+                .any(|(_, t)| t == "erin never left")
+        })
+        .count();
+    report(&format!(
+        "V7 at the offer Alice on \"{}\", Erin on \"{}\"; Erin's query with Alice unreachable {unreachable:?}, then {legit:?}; after Carol's three renames all five on \"{name}\" (epoch {epoch}); the offer listed {listed}, pushed changes {changed:?}, query {stale_check:?}, consent {:?}, listed after a stale state {listed_after_stale}; Erin's message reached {reached} of 4; Alice: withdrawn {}, current again {}, queries answered {}",
+        at_offer.0,
+        at_offer.1,
+        consent.as_ref().err().map(|e| e.to_string()),
+        net.n("alice").stat("offer_withdrawn"),
+        net.n("alice").stat("offer_current_again"),
+        net.n("alice").stat("offer_query_answered"),
+    ));
+    assert_eq!(unreachable.map(|x| x.0), Some(OfferCheck::Unconfirmed));
+    assert_eq!(legit.map(|x| x.0), Some(OfferCheck::Current));
+    assert!(name.starts_with("from carol"), "{name}");
+    assert!(!listed, "the withdrawn offer is not listed");
+    assert_eq!(changed, vec![false]);
+    assert_eq!(stale_check.map(|x| x.0), Some(OfferCheck::Withdrawn));
+    assert!(matches!(
+        consent,
+        Err(NodeError::Refused("offer_withdrawn"))
+    ));
+    assert!(!listed_after_stale);
+    assert_eq!(reached, 4);
+    g0(&net, "v7");
 }

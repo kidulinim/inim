@@ -26,12 +26,12 @@ use inim_mls::host::{Acked, Host, Refusal, Wire, endpoint_for, member_of};
 use inim_wire::frag::{Insert, Reassembler, ReassemblyLimits};
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, KpResp,
-    KpResult, WireError, frame_id_of, group_message_id, welcome_id,
+    KpResult, OfferState, OfferStateBody, WireError, frame_id_of, group_message_id, welcome_id,
 };
 use k256::schnorr::SigningKey;
 use sha2::{Digest, Sha256};
 
-use crate::db::{Db, Direction, IssuedKp, MessageRow, MessageState};
+use crate::db::{Db, Direction, IssuedKp, IssuedOffer, MessageRow, MessageState, SeenOffer};
 use crate::link::{Link, Unit, What};
 use crate::profile::{
     self, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
@@ -124,6 +124,24 @@ pub enum NodeEvent {
         kind: String,
         outcome: String,
     },
+    /// The answer to [`Node::check_rejoin_offer`]: what the offer's author
+    /// says of it, or `Unconfirmed` when it did not answer within
+    /// [`crate::OFFER_QUERY_MS`] (consent is not blocked). `copy_ahead` is a
+    /// local hint only: the copy this device holds is at a later epoch than
+    /// the offer (ADR-021 item 9).
+    OfferChecked {
+        group: Vec<u8>,
+        welcome_id: Vec<u8>,
+        state: OfferCheck,
+        copy_ahead: bool,
+    },
+    /// The author of a held rejoin offer changed its state: `current` false
+    /// hides it, true shows it again (ADR-021 item 9).
+    RejoinOfferChanged {
+        group: Vec<u8>,
+        welcome_id: Vec<u8>,
+        current: bool,
+    },
     /// A replacement Welcome for a group this device holds a copy of: the
     /// copy is replaced only on the user's consent ([`Node::confirm_rejoin`];
     /// [`Node::decline_rejoin`] refuses it).
@@ -133,6 +151,25 @@ pub enum NodeEvent {
         welcomer: Option<Npub>,
         epoch: u64,
     },
+}
+
+/// What the author of a rejoin offer says of it ([`NodeEvent::OfferChecked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfferCheck {
+    /// Its commit is on the author's selected branch.
+    Current,
+    /// It is not: the offer is hidden and consent is refused.
+    Withdrawn,
+    /// The author did not answer in time.
+    Unconfirmed,
+}
+
+/// An invitee's open `OFFER_STATE` query (ADR-021 item 9).
+struct OfferQuery {
+    group: Vec<u8>,
+    peer: Npub,
+    frame: [u8; 16],
+    deadline: u64,
 }
 
 /// A stored rejoin offer ([`NodeEvent::RejoinOffered`]).
@@ -279,6 +316,11 @@ pub struct Node {
     /// `MessageStatus` 5 or told by [`Node::set_access`]. Not persisted: after
     /// a restart the first refused send teaches it again.
     refused: BTreeSet<Npub>,
+    /// Groups whose own Welcomes' commits may have changed branch (ADR-021
+    /// item 9).
+    offers_due: BTreeSet<Vec<u8>>,
+    /// Open `OFFER_STATE` queries by Welcome transport id.
+    offer_queries: BTreeMap<[u8; 32], OfferQuery>,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -334,6 +376,8 @@ impl Node {
             reinvite_due: false,
             branch_changed: BTreeSet::new(),
             refused: BTreeSet::new(),
+            offers_due: BTreeSet::new(),
+            offer_queries: BTreeMap::new(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -420,6 +464,7 @@ impl Node {
             && self.ops.is_empty()
             && self.wakes.is_empty()
             && self.out.is_empty()
+            && self.offer_queries.is_empty()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -431,6 +476,9 @@ impl Node {
         let mut arm = |t: u64| wake = Some(wake.map_or(t, |w: u64| w.min(t)));
         for t in self.wakes.values() {
             arm(*t);
+        }
+        for q in self.offer_queries.values() {
+            arm(q.deadline);
         }
         if !self.link.is_idle() || self.reasm.in_progress() > 0 {
             arm(self.last_maintain + 60_000);
@@ -658,8 +706,13 @@ impl Node {
 
     fn pump(&mut self, now: u64) -> Result<()> {
         self.sync_regenerated()?;
+        self.record_sent_welcomes(now)?;
         for g in std::mem::take(&mut self.branch_changed) {
             self.reconcile_own(&g)?;
+            self.offers_due.insert(g);
+        }
+        for g in std::mem::take(&mut self.offers_due) {
+            self.update_offers(&g, now)?;
         }
         if !self.superseded_due.is_empty() || self.reinvite_due {
             self.reissue_superseded(now, false)?;
@@ -1481,6 +1534,7 @@ impl Node {
             FrameType::Ack => self.on_ack_frame(peer, body, now),
             FrameType::KpFetch => self.on_kp_fetch(peer, id, body, now),
             FrameType::KpResp => self.on_kp_resp(peer, body, now),
+            FrameType::OfferState => self.on_offer_state(peer, id, body, now),
             FrameType::Ping => {
                 let e = AckEntry {
                     id,
@@ -1678,7 +1732,7 @@ impl Node {
                         self.send_profile_to(&group, now)?;
                     }
                 }
-                What::KpFetch => {}
+                What::KpFetch | What::Offer { .. } | What::OfferQuery { .. } => {}
             }
         }
         Ok(())
@@ -1705,7 +1759,10 @@ impl Node {
                 GroupEvent::GroupStateRevalidated { group_id, .. } => {
                     self.branch_changed.insert(group_id.as_slice().to_vec());
                 }
-                GroupEvent::EpochChanged { .. } => self.bump("epoch_changed"),
+                GroupEvent::EpochChanged { group_id, .. } => {
+                    self.bump("epoch_changed");
+                    self.offers_due.insert(group_id.as_slice().to_vec());
+                }
                 // A commit this device applied lost to another branch; if it
                 // was its own, the engine decides what becomes of the
                 // intent (handled in `pump`, which has the time).
@@ -1899,8 +1956,20 @@ impl Node {
 
     // --------------------------------------------------- rejoin offers
 
-    /// The rejoin offers stored for `group` (see [`NodeEvent::RejoinOffered`]).
+    /// The rejoin offers stored for `group` (see [`NodeEvent::RejoinOffered`]),
+    /// without those their author has withdrawn (ADR-021 item 9).
     pub fn rejoin_offers(&self, group: &[u8]) -> Result<Vec<RejoinOffer>> {
+        let mut out = Vec::new();
+        for offer in self.held_rejoin_offers(group)? {
+            if !self.offer_withdrawn(&offer)? {
+                out.push(offer);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every stored rejoin offer of `group`, withdrawn ones included.
+    fn held_rejoin_offers(&self, group: &[u8]) -> Result<Vec<RejoinOffer>> {
         Ok(self
             .host
             .rejoin_offers(&GroupId::new(group.to_vec()))?
@@ -1916,6 +1985,295 @@ impl Node {
             .collect())
     }
 
+    /// Whether the offer's own author last said it is withdrawn.
+    fn offer_withdrawn(&self, offer: &RejoinOffer) -> Result<bool> {
+        let Ok(id) = <[u8; 32]>::try_from(offer.welcome_id.as_slice()) else {
+            return Ok(false);
+        };
+        Ok(self
+            .db
+            .seen_offer(&id)?
+            .is_some_and(|s| s.withdrawn && Some(s.author) == offer.welcomer))
+    }
+
+    /// Asks the author of the rejoin offer `welcome_id` whether it still
+    /// stands, before the user consents (ADR-021 item 9). The answer comes as
+    /// [`NodeEvent::OfferChecked`]: `Current`, `Withdrawn`, or after
+    /// [`crate::OFFER_QUERY_MS`] without an answer `Unconfirmed` — the user
+    /// may still consent then (a copy that is really dead must not wait for
+    /// an author who is offline).
+    pub fn check_rejoin_offer(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
+        self.alive()?;
+        let offer = self
+            .held_rejoin_offers(group)?
+            .into_iter()
+            .find(|o| o.welcome_id == welcome_id)
+            .ok_or(NodeError::Refused("no_such_offer"))?;
+        let welcome: [u8; 32] = welcome_id
+            .try_into()
+            .map_err(|_| NodeError::Refused("no_such_offer"))?;
+        let Some(author) = offer.welcomer else {
+            self.offer_checked(group, welcome, OfferCheck::Unconfirmed, offer.epoch);
+            return Ok(());
+        };
+        if let Some(old) = self.offer_queries.remove(&welcome) {
+            self.link.remove(&old.peer, &old.frame);
+        }
+        let body = OfferStateBody {
+            welcome,
+            state: None,
+        }
+        .encode()
+        .map_err(|_| NodeError::Refused("offer_state_encode"))?;
+        let frame = random16();
+        if let Err(e) = self.link.enqueue(
+            author,
+            FrameType::OfferState,
+            frame,
+            &body,
+            What::OfferQuery { welcome },
+        ) {
+            self.bump_wire(&e);
+        }
+        self.offer_queries.insert(
+            welcome,
+            OfferQuery {
+                group: group.to_vec(),
+                peer: author,
+                frame,
+                deadline: now + crate::OFFER_QUERY_MS,
+            },
+        );
+        self.bump("offer_query_sent");
+        self.pump(now)
+    }
+
+    fn offer_checked(&mut self, group: &[u8], welcome: [u8; 32], state: OfferCheck, epoch: u64) {
+        let copy_ahead = self
+            .host
+            .engine
+            .epoch(&GroupId::new(group.to_vec()))
+            .is_ok_and(|e| e.0 > epoch);
+        self.events.push(NodeEvent::OfferChecked {
+            group: group.to_vec(),
+            welcome_id: welcome.to_vec(),
+            state,
+            copy_ahead,
+        });
+    }
+
+    /// Open queries past their deadline: the author did not answer.
+    fn expire_offer_queries(&mut self, now: u64) {
+        let expired: Vec<[u8; 32]> = self
+            .offer_queries
+            .iter()
+            .filter(|(_, q)| q.deadline <= now)
+            .map(|(w, _)| *w)
+            .collect();
+        for welcome in expired {
+            if let Some(q) = self.offer_queries.remove(&welcome) {
+                self.link.remove(&q.peer, &q.frame);
+                self.bump("offer_query_unanswered");
+                let epoch = self
+                    .held_rejoin_offers(&q.group)
+                    .ok()
+                    .and_then(|os| os.into_iter().find(|o| o.welcome_id == welcome))
+                    .map_or(u64::MAX, |o| o.epoch);
+                self.offer_checked(&q.group, welcome, OfferCheck::Unconfirmed, epoch);
+            }
+        }
+    }
+
+    /// An `OFFER_STATE` frame: a query from an invitee (answered with the
+    /// state of the offer this device issued to it) or an author's state of
+    /// an offer this device holds (kept when newer, ADR-021 item 9).
+    fn on_offer_state(&mut self, peer: Npub, id: [u8; 16], body: &[u8], now: u64) -> Result<()> {
+        let b = match OfferStateBody::decode(body) {
+            Ok(b) => b,
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
+        };
+        self.send_ack(&peer, vec![delivered(id)], None);
+        let Some((seq, state)) = b.state else {
+            match self.db.issued_offer(&b.welcome)? {
+                Some(o) if o.invitee == peer => {
+                    self.bump("offer_query_answered");
+                    self.send_offer_state(&o);
+                }
+                _ => self.bump("offer_query_unknown"),
+            }
+            return Ok(());
+        };
+        let withdrawn = state == OfferState::Withdrawn;
+        let kept = self.db.record_seen_offer(
+            &b.welcome,
+            SeenOffer {
+                author: peer,
+                seq,
+                withdrawn,
+            },
+            now / 1000,
+        )?;
+        self.bump(if kept {
+            "offer_state_kept"
+        } else {
+            "offer_state_stale"
+        });
+        let newest = self.db.seen_offer(&b.welcome)?;
+        let held_withdrawn = newest.is_some_and(|s| s.author == peer && s.withdrawn);
+        if let Some(q) = self.offer_queries.get(&b.welcome)
+            && q.peer == peer
+            && let Some(q) = self.offer_queries.remove(&b.welcome)
+        {
+            self.link.remove(&q.peer, &q.frame);
+            let epoch = self
+                .held_rejoin_offers(&q.group)?
+                .into_iter()
+                .find(|o| o.welcome_id == b.welcome)
+                .map_or(u64::MAX, |o| o.epoch);
+            let state = if held_withdrawn {
+                OfferCheck::Withdrawn
+            } else {
+                OfferCheck::Current
+            };
+            self.offer_checked(&q.group, b.welcome, state, epoch);
+        }
+        if kept {
+            for gid in self.host.engine.live_group_ids()? {
+                let group = gid.as_slice().to_vec();
+                if self
+                    .held_rejoin_offers(&group)?
+                    .iter()
+                    .any(|o| o.welcome_id == b.welcome && o.welcomer == Some(peer))
+                {
+                    self.events.push(NodeEvent::RejoinOfferChanged {
+                        group,
+                        welcome_id: b.welcome.to_vec(),
+                        current: !withdrawn,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Welcomes of own invites frozen since the last pump: tracked as
+    /// possible rejoin offers (ADR-021 item 9).
+    fn record_sent_welcomes(&mut self, now: u64) -> Result<()> {
+        for w in self.host.take_sent_welcomes() {
+            let (Some(invitee), Ok(welcome_id), Ok(commit_id)) = (
+                npub_of(&w.invitee),
+                <[u8; 32]>::try_from(w.welcome_id.as_slice()),
+                <[u8; 32]>::try_from(w.commit_id.as_slice()),
+            ) else {
+                continue;
+            };
+            self.db.insert_issued_offer(
+                &IssuedOffer {
+                    welcome_id,
+                    group_id: w.group_id.as_slice().to_vec(),
+                    invitee,
+                    commit_id,
+                    seq: 0,
+                    withdrawn: false,
+                },
+                now / 1000,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Own Welcomes of `group` whose commit moved on or off the selected
+    /// branch: the new state goes to the invitee, retried until its ACK
+    /// (ADR-021 item 9). A commit not confirmed yet (`Sent`) changes nothing.
+    fn update_offers(&mut self, group: &[u8], now: u64) -> Result<()> {
+        for o in self.db.issued_offers(group)? {
+            let withdrawn = match self
+                .host
+                .commit_state(&MessageId::new(o.commit_id.to_vec()))?
+            {
+                Some(EngineMessageState::Processed) => false,
+                // A confirmed own commit off the selected branch is held as
+                // a candidate (`ConvergenceDeferred`) inside the rewind
+                // horizon, and ends `EpochInvalidated` or released beyond it.
+                Some(
+                    EngineMessageState::ConvergenceDeferred
+                    | EngineMessageState::EpochInvalidated
+                    | EngineMessageState::Failed,
+                )
+                | None => true,
+                Some(_) => continue,
+            };
+            if withdrawn == o.withdrawn {
+                continue;
+            }
+            let seq = self
+                .db
+                .set_issued_offer_state(&o.welcome_id, withdrawn, now / 1000)?;
+            self.bump(if withdrawn {
+                "offer_withdrawn"
+            } else {
+                "offer_current_again"
+            });
+            self.send_offer_state(&IssuedOffer {
+                seq,
+                withdrawn,
+                ..o
+            });
+        }
+        Ok(())
+    }
+
+    /// Sends the state of an own offer to its invitee, replacing an older
+    /// state of it still waiting for an ACK.
+    fn send_offer_state(&mut self, o: &IssuedOffer) {
+        let older: Vec<[u8; 16]> = self
+            .link
+            .outbound()
+            .filter(|((p, _), ob)| {
+                *p == o.invitee
+                    && ob.what
+                        == (What::Offer {
+                            welcome: o.welcome_id,
+                        })
+            })
+            .map(|((_, f), _)| *f)
+            .collect();
+        for f in older {
+            self.link.remove(&o.invitee, &f);
+        }
+        let state = if o.withdrawn {
+            OfferState::Withdrawn
+        } else {
+            OfferState::Current
+        };
+        let body = match (OfferStateBody {
+            welcome: o.welcome_id,
+            state: Some((o.seq, state)),
+        })
+        .encode()
+        {
+            Ok(b) => b,
+            Err(e) => {
+                self.bump_wire(&e);
+                return;
+            }
+        };
+        if let Err(e) = self.link.enqueue(
+            o.invitee,
+            FrameType::OfferState,
+            random16(),
+            &body,
+            What::Offer {
+                welcome: o.welcome_id,
+            },
+        ) {
+            self.bump_wire(&e);
+        }
+    }
+
     /// The user's consent to the rejoin offer `welcome_id`: the group's
     /// local copy is replaced by the one its Welcome installs (history
     /// stays; MDK invitation recovery).
@@ -1927,6 +2285,14 @@ impl Node {
     /// the consent).
     pub fn confirm_rejoin(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
         self.alive()?;
+        if let Some(offer) = self
+            .held_rejoin_offers(group)?
+            .into_iter()
+            .find(|o| o.welcome_id == welcome_id)
+            && self.offer_withdrawn(&offer)?
+        {
+            return Err(NodeError::Refused("offer_withdrawn"));
+        }
         let gid = GroupId::new(group.to_vec());
         let copy_start = self
             .host
@@ -2113,6 +2479,8 @@ impl Node {
                         .note_attempt(&MessageId::new(id.to_vec()), &member(&peer), now)?
                 }
                 What::Welcome { id, .. } => self.welcome_owed(id)?,
+                What::Offer { .. } => true,
+                What::OfferQuery { welcome } => self.offer_queries.contains_key(welcome),
             };
             if keep {
                 self.bump("retry");
@@ -2146,6 +2514,7 @@ impl Node {
                 self.wake(other.as_slice(), now);
             }
         }
+        self.expire_offer_queries(now);
         self.drain_events()?;
         self.project(now)?;
         self.reasm.expire(now);

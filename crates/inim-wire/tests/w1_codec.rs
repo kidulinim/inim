@@ -40,6 +40,21 @@ fn w1_codec() {
         }
     }
     // Bodies round-trip.
+    for state in [
+        None,
+        Some((0, inim_wire::OfferState::Current)),
+        Some((u64::MAX, inim_wire::OfferState::Withdrawn)),
+    ] {
+        let o = inim_wire::OfferStateBody {
+            welcome: [3; 32],
+            state,
+        };
+        let bytes = o.encode().expect("test data");
+        assert_eq!(
+            inim_wire::OfferStateBody::decode(&bytes).expect("test data"),
+            o
+        );
+    }
     let ev = EventBody {
         kind: EventKind::Group { g: vec![1; 32] },
         m: vec![9; 100],
@@ -113,7 +128,7 @@ fn w1_codec() {
     };
     let cat = |b: &[u8]| Frame::decode(b).expect_err("must be refused").category();
     assert_eq!(cat(&base(vec![("v", V::Uint(2))])), "protocol_mismatch");
-    assert_eq!(cat(&base(vec![("t", V::Uint(11))])), "unknown_type");
+    assert_eq!(cat(&base(vec![("t", V::Uint(12))])), "unknown_type");
     assert_eq!(cat(&base(vec![("t", V::Uint(33))])), "reserved_type");
     assert_eq!(cat(&base(vec![("t", V::Uint(49))])), "reserved_type");
     assert_eq!(cat(&base(vec![("id", V::bytes(vec![1; 15]))])), "shape");

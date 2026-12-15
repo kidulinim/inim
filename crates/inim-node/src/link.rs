@@ -23,6 +23,11 @@ pub(crate) enum What {
     Welcome { id: [u8; 32], group: Vec<u8> },
     /// A `KP_FETCH` (frame id = request id).
     KpFetch,
+    /// An `OFFER_STATE` with the author's state of the offer whose Welcome
+    /// has this transport id (ADR-021 item 9).
+    Offer { welcome: [u8; 32] },
+    /// An `OFFER_STATE` query for that offer, to its author.
+    OfferQuery { welcome: [u8; 32] },
 }
 
 /// Outbound frames, all or one peer's.

@@ -135,6 +135,19 @@ pub struct Host {
     pub id: MemberId,
     pending_groups: Vec<GroupId>,
     regenerated: Vec<Regenerated>,
+    sent_welcomes: Vec<SentWelcome>,
+}
+
+/// A Welcome of an own invite, frozen with its commit (ADR-021 item 9: the
+/// node tracks whether that commit stays on the selected branch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentWelcome {
+    pub group_id: GroupId,
+    /// Transport id of the Welcome.
+    pub welcome_id: MessageId,
+    pub invitee: MemberId,
+    /// Transport id of the commit it came from.
+    pub commit_id: MessageId,
 }
 
 /// An own application message the engine regenerated from a queued intent
@@ -216,6 +229,7 @@ impl Host {
             id,
             pending_groups: Vec::new(),
             regenerated: Vec::new(),
+            sent_welcomes: Vec::new(),
         })
     }
 
@@ -308,10 +322,19 @@ impl Host {
         welcomes: &[OutboundWelcome],
         now_ms: u64,
     ) -> Result<OutboundFanout> {
+        let commit_id = msg.id.clone();
         let request = self.group_request(gid, msg)?;
         let fanout = OutboundFanout::stage(request, Some(pending), Some(gid.clone()), now_ms)?;
         let sealed: Vec<_> = welcomes.iter().map(crate::seal_welcome).collect();
         self.engine.bind_sealed_welcomes(&sealed, Some(&fanout))?;
+        for (welcome, sealed) in welcomes.iter().zip(&sealed) {
+            self.sent_welcomes.push(SentWelcome {
+                group_id: gid.clone(),
+                welcome_id: sealed.message.id.clone(),
+                invitee: welcome.recipient.clone(),
+                commit_id: commit_id.clone(),
+            });
+        }
         Ok(fanout)
     }
 
@@ -824,6 +847,24 @@ impl Host {
 
     /// Own application messages regenerated from queued intents since the
     /// last call.
+    /// Welcomes of own invites frozen since the last call.
+    pub fn take_sent_welcomes(&mut self) -> Vec<SentWelcome> {
+        std::mem::take(&mut self.sent_welcomes)
+    }
+
+    /// The engine's state of the stored message `id` (`Processed`: a commit
+    /// on the selected branch); `None` when no row is retained.
+    pub fn commit_state(
+        &self,
+        id: &MessageId,
+    ) -> Result<Option<cgka_traits::message::MessageState>> {
+        match self.storage.get_message(id) {
+            Ok(record) => Ok(Some(record.state)),
+            Err(cgka_traits::storage::StorageError::NotFound) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn take_regenerated(&mut self) -> Vec<Regenerated> {
         std::mem::take(&mut self.regenerated)
     }

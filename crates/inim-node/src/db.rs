@@ -1,6 +1,6 @@
 //! The INIM database's Phase 3 tables (migration 0002; p3-binding §7):
 //! peer_auth, issued KeyPackages, delivered and sent app payloads, profiles,
-//! petnames. Opened through `inim-core` (SQLCipher, key derived from the
+//! petnames; the state of rejoin offers (migration 0003, ADR-021 item 9). Opened through `inim-core` (SQLCipher, key derived from the
 //! profile root key with `INIM/db/core/v1`, migrations).
 
 use std::path::Path;
@@ -69,6 +69,39 @@ impl MessageState {
             MessageState::Invalidated => "invalidated",
         }
     }
+}
+
+/// A Welcome this device sent, as a possible rejoin offer (`offer_issued`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedOffer {
+    pub welcome_id: [u8; 32],
+    pub group_id: Vec<u8>,
+    pub invitee: Npub,
+    pub commit_id: [u8; 32],
+    pub seq: u64,
+    pub withdrawn: bool,
+}
+
+/// An author's newest word on a Welcome it sent us (`offer_seen`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeenOffer {
+    pub author: Npub,
+    pub seq: u64,
+    pub withdrawn: bool,
+}
+
+fn offer_state_str(withdrawn: bool) -> &'static str {
+    if withdrawn { "withdrawn" } else { "current" }
+}
+
+fn blob32(v: Vec<u8>) -> rusqlite::Result<[u8; 32]> {
+    v.try_into().map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Blob,
+            "not 32 bytes".into(),
+        )
+    })
 }
 
 /// An issued KeyPackage (`kp_issued`).
@@ -474,6 +507,120 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    // ------------------------------------------------ rejoin offers (0003)
+
+    /// Records a Welcome this device sent (state `current`, seq 0); a known
+    /// one is left as it is.
+    pub fn insert_issued_offer(&self, o: &IssuedOffer, now_secs: u64) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO offer_issued
+                 (welcome_id, group_id, invitee, commit_id, seq, state, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (welcome_id) DO NOTHING",
+            params![
+                &o.welcome_id[..],
+                o.group_id,
+                &o.invitee[..],
+                &o.commit_id[..],
+                o.seq as i64,
+                offer_state_str(o.withdrawn),
+                now_secs as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn issued_offers_where(&self, clause: &str, arg: &[u8]) -> Result<Vec<IssuedOffer>> {
+        let mut st = self.c().prepare(&format!(
+            "SELECT welcome_id, group_id, invitee, commit_id, seq, state
+             FROM offer_issued WHERE {clause} ORDER BY welcome_id"
+        ))?;
+        let rows = st.query_map(params![arg], |r| {
+            Ok(IssuedOffer {
+                welcome_id: blob32(r.get(0)?)?,
+                group_id: r.get(1)?,
+                invitee: blob32(r.get(2)?)?,
+                commit_id: blob32(r.get(3)?)?,
+                seq: r.get::<_, i64>(4)? as u64,
+                withdrawn: r.get::<_, String>(5)? == "withdrawn",
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The Welcomes this device sent in `group`.
+    pub fn issued_offers(&self, group: &[u8]) -> Result<Vec<IssuedOffer>> {
+        self.issued_offers_where("group_id = ?1", group)
+    }
+
+    pub fn issued_offer(&self, welcome_id: &[u8; 32]) -> Result<Option<IssuedOffer>> {
+        Ok(self
+            .issued_offers_where("welcome_id = ?1", &welcome_id[..])?
+            .pop())
+    }
+
+    /// A new state of an issued offer; returns its new seq.
+    pub fn set_issued_offer_state(
+        &self,
+        welcome_id: &[u8; 32],
+        withdrawn: bool,
+        now_secs: u64,
+    ) -> Result<u64> {
+        self.c().execute(
+            "UPDATE offer_issued SET seq = seq + 1, state = ?2, updated_at = ?3
+             WHERE welcome_id = ?1",
+            params![&welcome_id[..], offer_state_str(withdrawn), now_secs as i64],
+        )?;
+        Ok(self.issued_offer(welcome_id)?.map_or(0, |o| o.seq))
+    }
+
+    pub fn seen_offer(&self, welcome_id: &[u8; 32]) -> Result<Option<SeenOffer>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT author, seq, state FROM offer_seen WHERE welcome_id = ?1",
+                params![&welcome_id[..]],
+                |r| {
+                    Ok(SeenOffer {
+                        author: blob32(r.get(0)?)?,
+                        seq: r.get::<_, i64>(1)? as u64,
+                        withdrawn: r.get::<_, String>(2)? == "withdrawn",
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Keeps an author's state of a Welcome if its seq is newer than the one
+    /// held (a Welcome with no row stands at `current`, seq 0). Returns
+    /// whether it was kept.
+    pub fn record_seen_offer(
+        &self,
+        welcome_id: &[u8; 32],
+        seen: SeenOffer,
+        now_secs: u64,
+    ) -> Result<bool> {
+        let held = self.seen_offer(welcome_id)?.map_or(0, |s| s.seq);
+        if seen.seq <= held {
+            return Ok(false);
+        }
+        self.c().execute(
+            "INSERT INTO offer_seen (welcome_id, author, seq, state, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (welcome_id) DO UPDATE SET author = excluded.author,
+                 seq = excluded.seq, state = excluded.state,
+                 updated_at = excluded.updated_at",
+            params![
+                &welcome_id[..],
+                &seen.author[..],
+                seen.seq as i64,
+                offer_state_str(seen.withdrawn),
+                now_secs as i64
+            ],
+        )?;
+        Ok(true)
     }
 
     /// Table names of the database (P1).

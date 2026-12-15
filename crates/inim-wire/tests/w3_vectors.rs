@@ -10,7 +10,7 @@ use inim_cbor::Value as V;
 use inim_wire::body::empty_body;
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, HelloBody,
-    KpResp, KpResult, frame_id_of, group_message_id, split, welcome_id,
+    KpResp, KpResult, OfferState, OfferStateBody, frame_id_of, group_message_id, split, welcome_id,
 };
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
@@ -39,6 +39,7 @@ fn invalid(name: &str, bytes: Vec<u8>, level: &str) -> J {
         "event" => EventBody::decode(&bytes).expect_err(name).category(),
         "ack" => AckBody::decode(&bytes).expect_err(name).category(),
         "kp_resp" => KpResp::decode(&bytes).expect_err(name).category(),
+        "offer_state" => OfferStateBody::decode(&bytes).expect_err(name).category(),
         _ => unreachable!(),
     };
     json!({"name": name, "level": level, "hex": h(&bytes), "error": err})
@@ -171,6 +172,36 @@ fn build() -> J {
         &Frame::new(FrameType::Ping, [0x51; 16], empty_body()),
         json!({}),
     ));
+    for (name, state, n, b) in [
+        (
+            "offer_state_withdrawn",
+            Some(OfferState::Withdrawn),
+            1u64,
+            0x55u8,
+        ),
+        ("offer_state_current", Some(OfferState::Current), 2, 0x56),
+        ("offer_state_query", None, 0, 0x57),
+    ] {
+        let body = OfferStateBody {
+            welcome: wid,
+            state: state.map(|s| (n, s)),
+        };
+        let expected = match state {
+            None => json!({"w": h(&wid)}),
+            Some(s) => {
+                json!({"w": h(&wid), "n": n, "s": u64::from(s == OfferState::Withdrawn)})
+            }
+        };
+        valid.push(frame_json(
+            name,
+            &Frame::new(
+                FrameType::OfferState,
+                [b; 16],
+                body.encode().expect("test data"),
+            ),
+            expected,
+        ));
+    }
     for (t, b) in [
         (FrameType::SyncReq, 0x61u8),
         (FrameType::SyncResp, 0x62),
@@ -237,7 +268,7 @@ fn build() -> J {
     };
     let invalid = vec![
         invalid("version_2", with("v", V::Uint(2)), "frame"),
-        invalid("unknown_type_11", with("t", V::Uint(11)), "frame"),
+        invalid("unknown_type_12", with("t", V::Uint(12)), "frame"),
         invalid("reserved_type_33", with("t", V::Uint(33)), "frame"),
         invalid("id_15_bytes", with("id", V::bytes(vec![1; 15])), "frame"),
         invalid("extra_key", with("x", V::Uint(0)), "frame"),
@@ -322,6 +353,25 @@ fn build() -> J {
             "kp_resp_bad_code",
             fr(vec![("q", V::bytes(vec![1; 16])), ("e", V::text("Bad"))]),
             "kp_resp",
+        ),
+        invalid(
+            "offer_state_n_without_s",
+            fr(vec![("w", V::bytes(vec![1; 32])), ("n", V::Uint(1))]),
+            "offer_state",
+        ),
+        invalid(
+            "offer_state_s_2",
+            fr(vec![
+                ("w", V::bytes(vec![1; 32])),
+                ("n", V::Uint(1)),
+                ("s", V::Uint(2)),
+            ]),
+            "offer_state",
+        ),
+        invalid(
+            "offer_state_w_16_bytes",
+            fr(vec![("w", V::bytes(vec![1; 16]))]),
+            "offer_state",
         ),
     ];
     json!({

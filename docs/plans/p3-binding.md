@@ -60,11 +60,12 @@ Every datagram payload is one frame, a CBOR map in the ADR-003 profile:
 | `b` | body bytes | `body` |
 
 Type codes: `HELLO` 1, `EVENT` 2, `ACK` 3, `KP_FETCH` 4, `KP_RESP` 5,
-`SYNC_REQ` 6, `SYNC_RESP` 7, `ENROLL_REQ` 8, `ENROLL_RESP` 9, `PING` 10;
+`SYNC_REQ` 6, `SYNC_RESP` 7, `ENROLL_REQ` 8, `ENROLL_RESP` 9, `PING` 10,
+`OFFER_STATE` 11 (added 2026-12-16, §12);
 reserved for relays (§19) 32–36 (`MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`,
 `KP_PUBLISH`, `KP_LOOKUP`) and for hubs 48–50 (`HUB_JOIN`, `HUB_EVENT`,
-`HUB_SYNC`). Phase 3 sends `EVENT`, `ACK`, `KP_FETCH`, `KP_RESP` and `PING`;
-it encodes and decodes all ten defined types. A frame with another `v` is
+`HUB_SYNC`). Phase 3 sends `EVENT`, `ACK`, `KP_FETCH`, `KP_RESP`, `PING` and
+`OFFER_STATE`; it encodes and decodes all eleven defined types. A frame with another `v` is
 refused with `protocol_mismatch` (no downgrade, §12); an unknown or reserved
 type is dropped and counted.
 
@@ -92,7 +93,8 @@ tries it again against its candidate branches (the peeler contract; added
   reuses it (§8.3).
 
 Bodies of the other types are in `inim-wire` (`ACK` §3, `KP_*` §4; `HELLO`:
-versions, features, max frame size; `PING`: empty). Nothing in a frame names
+versions, features, max frame size; `PING`: empty; `OFFER_STATE` §12:
+`{w, n, s}` or `{w}`). Nothing in a frame names
 a sender, conversation or content (§6.3): the group delivery address is the
 only conversation-linked datum, visible only to authorized peers inside I2P.
 
@@ -196,6 +198,8 @@ application and is not engine state:
 | `messages` | delivered Marmot app payloads (chat kind 9 and other kinds), author, epoch, state `delivered` / `invalidated` | MLS message id (unique), app event id |
 | `profiles` | newest valid kind-0 event per npub (§5.4) | npub |
 | `petnames` | local names, never shared | npub |
+| `offer_issued` (migration 0003) | Welcomes of own invites with the commit each came from, and the offer state sent for it (`current` / `withdrawn`, `seq`) (§12) | Welcome transport id |
+| `offer_seen` (migration 0003) | the newest state an author sent for a Welcome it sent us (§12) | Welcome transport id |
 
 This corrects spec §9.1 ("no INIM `messages` table"): the delivered payloads
 are the application's, the engine does not keep them. The projection (H3)
@@ -286,3 +290,32 @@ recovery), with `KP_FETCH` in place of relay directories:
 A rejoin needs the user: MDK never replaces an active copy on an epoch
 number or an admin's say-so (`invitation-recovery.md`), and neither does
 INIM.
+
+**The offer follows its author's selection** (added 2026-12-16; results
+finding 9a, ADR-021 item 9). A Welcome means "current" when it is sent: MDK
+releases it only while the commit it came from is on the selected branch.
+Branch selection can turn again (later witnesses can change it inside the
+rewind horizon), and then the offer is stale: consenting to it would replace
+a copy that is on the selected branch with one that is not (V1 seed 1012).
+MDK does not withdraw a delivered Welcome, so INIM tells the invitee:
+
+- **Author.** The node tracks every Welcome of its invites with the commit it
+  came from (`offer_issued`). After each branch change and epoch change it
+  reads that commit's record: `Processed` → `current`; held as a candidate
+  (`ConvergenceDeferred`), `EpochInvalidated`, failed or released →
+  `withdrawn`; not confirmed yet → no change. On a change `seq` grows by one
+  and `OFFER_STATE {w, n: seq, s}` goes to the invitee, retried until its
+  `ACK` (a newer state replaces one still waiting). A query `{w}` from that
+  invitee is answered with the stored state.
+- **Invitee.** It keeps an author's state of a Welcome only if `n` is above
+  the one held (a Welcome with no state stands at `current`, 0), so a late or
+  duplicated older frame changes nothing. An offer whose own author said
+  `withdrawn` is not listed (`RejoinOfferChanged`), and `confirm_rejoin`
+  refuses it (`offer_withdrawn`); `current` again lists it again. Before
+  consent the application calls `check_rejoin_offer`: the node asks the
+  author and reports `OfferChecked` — `Current`, `Withdrawn`, or after 30 s
+  without an answer `Unconfirmed`. Consent is not blocked then (a copy that
+  really is dead must not wait for an author who is offline); the event's
+  `copy_ahead` (the held copy is at a later epoch than the offer) is shown
+  as a hint only — the invitee cannot tell a stale offer from a valid one by
+  itself, the author's selection decides (row V7).
