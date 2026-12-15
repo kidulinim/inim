@@ -1,0 +1,36 @@
+ADR-018 els1: b33=uvsofk3wvjae3xuh75ytu3eix7ufovaajoq3e3xdouc7emarjbnobwxw.b32.i2p
+srv_identity=pq53b2u7j3cmd5k4dpwnua57vwfron4aqsu4qqasxsrpbhopawtq
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=62762 ls_sent=True
+owner_published=1797337737
+  [owner] -> CreateLeaseSet2 (2 leases)
+owner_f12_line=12:28:57@701/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash 7my6z67dr3rt4o23rcqlgfmphclra3tzrhoydo7pxdfz4iam2paq, published 1797337737, expires 1797338337
+type5_on_floodfills=2/2 store_hash=7my6z67dr3rt4o23rcqlgfmphclra3tzrhoydo7pxdfz4iam2paq
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=63923 ls_sent=True
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=12:29:08 result=0
+ping_send_time_local=12:29:08
+owner_received_ping=True owner_rx_time_local=12:29:08
+pong_send_time_local=12:29:10
+client_received_pong=True client_rx_time_local=12:29:10
+  [owner] -> CreateLeaseSet2 (3 leases)
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1797337737 7my6z67dr3rt4o23rcqlgfmphclra3tzrhoydo7pxdfz4iam2paq
+  f12: accept 1797337738 7my6z67dr3rt4o23rcqlgfmphclra3tzrhoydo7pxdfz4iam2paq
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=7my6z67dr3rt4o23rcqlgfmphclra3tzrhoydo7pxdfz4iam2paq
+  OK(els1): C1: 2 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els1): C2: I2CP session allowlist enabled with 1 key
+  OK(els1): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(els1): 1: client resolved srv's b33
+  OK(els1): 2: owner received els1-ping
+  OK(els1): 3: client received the owner's els1-pong
+  drop_report[ping..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0
+  OK(els1): 4: no F-4 drop for the authorised, allowlisted client
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
