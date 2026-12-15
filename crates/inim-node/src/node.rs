@@ -1995,8 +1995,9 @@ impl Node {
         self.pump(now)
     }
 
-    /// Secondary targets past `sync_window` or of members who left are
-    /// abandoned (p3-binding §6); expired issued KeyPackages are deleted.
+    /// Secondary targets past `sync_window` are abandoned, and so are an
+    /// application message's targets of members who left (p3-binding §6);
+    /// expired issued KeyPackages are deleted.
     fn maintain(&mut self, now: u64) -> Result<()> {
         self.reissue_superseded(now, true)?;
         let fanouts: Vec<OutboundFanout> = self.host.engine.outbound_fanouts()?;
@@ -2011,6 +2012,10 @@ impl Node {
             let expired = f
                 .first_attempt_at_ms()
                 .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS));
+            // A commit keeps the targets of members who left until
+            // `sync_window` (D07 finding 9c): a member removed on our branch
+            // while it sat on a rival one learns of it only from our commits.
+            let commit = f.pending_kind().is_some();
             let roster: Option<Vec<MemberId>> = f.group_id().and_then(|g| {
                 self.host
                     .storage
@@ -2024,7 +2029,7 @@ impl Node {
                 let Some(m) = f.target_endpoint(i).and_then(|e| member_of(e).ok()) else {
                     continue;
                 };
-                let left = roster.as_ref().is_some_and(|r| !r.contains(&m));
+                let left = !commit && roster.as_ref().is_some_and(|r| !r.contains(&m));
                 if expired || left {
                     gone.push(m);
                 }

@@ -85,7 +85,11 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    gets one unit, then the next on its ACK or after 200 ms; window 8;
    retries resend only fragments not RECEIVED. Secondary targets 14 days
    after the first ACK, then abandoned; targets of members who left are
-   abandoned; `KP_FETCH` gives up after 6 attempts (`kp_unavailable`).
+   abandoned for application messages, while a commit keeps them until
+   `sync_window` (added 2026-12-16: p3-results.md finding 9c — a member
+   removed on our branch while it sat on a rival one learns of it only
+   from our commits); `KP_FETCH` gives up after 6 attempts
+   (`kp_unavailable`).
    To a silent peer (nothing heard since its oldest waiting frame's last
    attempt) retries keep send order, and when it is heard again every
    waiting frame is resent at once in send order (added 2026-12-15:
@@ -134,8 +138,10 @@ Matrix row V4 (`crates/inim-mls/tests/partition_fork.rs`) covers it
 4. KeyPackage transport (spec §6.4/§6.5): inside `ENROLL_REQ` and over
    established sessions; never published.
 5. Retry and give-up policy per recipient (members offline for days): the
-   fanout stays non-terminal; when a member leaves the group its targets are
-   abandoned (the fanout API has target abandonment).
+   fanout stays non-terminal; when a member leaves the group its targets of
+   application messages are abandoned (the fanout API has target
+   abandonment), and a commit's only at `sync_window` (item 5 of "Decided
+   for Phase 3").
 6. Conformance: byte-level vectors against the engine's conformance vectors
    (Phase 3), and the binding checklist of `transports/README.md`.
 

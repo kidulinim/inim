@@ -420,3 +420,77 @@ fn v3_partition_fork_deeper_branch_merges() {
     ));
     assert_eq!(merged, out.len(), "{out:?}");
 }
+
+/// V5 (D07 finding 9c): a member removed on one branch while it sat on a
+/// rival one. `d` follows Bob's branch while a 2|2 partition lasts and posts
+/// there (nothing of `d`'s reaches Bob before the heal); Alice's side commits
+/// twice (deeper). After the heal Alice removes `d`. Nothing but Bob's frames
+/// reaches `d` until two fanout-maintenance rounds after the removal. Alice's
+/// commits must still reach `d`: it selects Alice's branch and records its
+/// own removal, its row of the message it posted on Bob's branch becomes
+/// `invalidated`, and the network settles.
+#[test]
+fn v5_removed_member_on_a_rival_branch_hears_its_removal() {
+    let names = ["a", "b", "c", "d"];
+    let mut net = SimNet::new(&names, 5001).expect("net");
+    let group = found(&mut net, "a", &["b", "c", "d"], &["b"]);
+    assert!(net.settle(600_000).expect("settle"));
+    let (ia, ib, ic, id) = (net.idx("a"), net.idx("b"), net.idx("c"), net.idx("d"));
+    let t0 = net.now;
+    let heal = t0 + 60_000;
+    net.partitions.push(Partition {
+        from_ms: t0,
+        until_ms: heal,
+        side: [ia, ic].into_iter().collect(),
+    });
+    net.call("b", |n, now| n.rename(&group, "B1", now))
+        .expect("b1");
+    net.run_for(5_000).expect("run");
+    let hold = std::rc::Rc::new(std::cell::Cell::new(true));
+    let held = hold.clone();
+    net.drop_filter = Some(Box::new(move |s: &inim_node::sim::Sent| {
+        (s.from == id && s.to == Some(ib) && s.at < heal)
+            || (held.get() && s.to == Some(id) && s.from != ib)
+    }));
+    let posted = say_now(&mut net, "d", &group, "d on B");
+    net.run_for(2_000).expect("run");
+    net.call("a", |n, now| n.rename(&group, "A1", now))
+        .expect("a1");
+    net.run_for(5_000).expect("run");
+    net.call("a", |n, now| n.rename(&group, "A2", now))
+        .expect("a2");
+    net.run_until(heal + 1_000).expect("heal");
+    net.run_for(20_000).expect("run");
+    let d = net.npub("d");
+    net.call("a", |n, now| n.remove(&group, &[d], now))
+        .expect("remove");
+    net.run_for(150_000).expect("two maintenance rounds");
+    hold.set(false);
+    let settled = net.settle(3_600_000).expect("settle");
+    let removed_at = assert_snapshots_equal(&mut net, &["a", "b", "c"], &group);
+    let names_after: Vec<String> = ["a", "b", "c"]
+        .iter()
+        .map(|m| snapshot(&mut net, m, &group).group_name)
+        .collect();
+    let gid = inim_mls::cgka_traits::types::GroupId::new(group.clone());
+    let d_removed = net
+        .n("d")
+        .host()
+        .engine
+        .group_record(&gid)
+        .map(|g| g.removed)
+        .unwrap_or(false);
+    let d_row = rows(&mut net, "d", &group)
+        .into_iter()
+        .find(|r| r.author == d && r.app_event_id == posted)
+        .map(|r| r.state);
+    report(&format!(
+        "V5 a, b, c at epoch {removed_at} on {names_after:?}; d records its removal: {d_removed}; d's row of its post on Bob's branch: {d_row:?}; settled {settled}; a abandoned targets {}",
+        net.n("a").stat("abandoned_targets"),
+    ));
+    assert!(names_after.iter().all(|n| n == "A2"), "{names_after:?}");
+    assert!(d_removed, "d does not know it was removed");
+    assert_eq!(d_row, Some(MessageState::Invalidated));
+    assert!(settled);
+    g0(&net, "v5");
+}

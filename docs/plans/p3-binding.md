@@ -172,7 +172,7 @@ outstanding target gets all fragments again).
 | Selective retransmit | a retry resends only fragments not RECEIVED | §6.3 |
 | Silent peer (nothing heard from it since its oldest waiting frame's last attempt) | no frame is retried to it ahead of that frame (other retries wait for that frame's and go after it, in send order); when it is heard again, every waiting frame is resent at once in send order | §8.3; results finding 1, case B |
 | Secondary targets | after the first ACK the others are retried for 14 days (`sync_window`, §6.8), then abandoned (`abandon_secondary_targets`) | §6.8 |
-| Member left the group | its targets are abandoned | ADR-021 |
+| Member left the group | its targets of application messages are abandoned; a commit keeps them until `sync_window` (D07 finding 9c) | ADR-021 |
 | `KP_FETCH` | retried on the same schedule; gives up after 6 attempts with `kp_unavailable` | — |
 
 Retry is required even without loss: E-10's run of record lost one `ACK`
