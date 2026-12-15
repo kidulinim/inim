@@ -47,6 +47,7 @@ measurements with `--nocapture`).
 | Row | Test | Pass criterion |
 |---|---|---|
 | E0-1a | `e0_1a_pins` | `Cargo.lock`: every MDK package source is `git+https://github.com/marmot-protocol/mdk?tag=v0.23.0#64d29df981a28d20c9280ecf49edb779ec225d73`; `openmls` source is the git rev `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562`; exactly one `libsqlite3-sys` (rusqlite git rev `0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58`) and `sqlcipher-src` `420.0.0+sqlcipher-4.20.0…`; exactly one `nostr` package (git rev `4904ffb85f60178375a1dda659a61793f36f03b8`, the one MDK uses) |
+| E0-1c | `e0_1c_fork_is_the_tag_plus_the_patch` | (added 2026-12-16, ADR-022) `Cargo.lock`: the six packages of the MDK repository (`cgka-engine`, `cgka-traits`, `fs-private`, `marmot-forensics`, `media-store`, `storage-sqlite`) come from `git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.1#771562304fbb4eef25ccec136017766222fb63d3` and none from upstream; `crates/Cargo.toml` names upstream `v0.23.0` in the dependency lines and maps those six to the fork's tag in `[patch."https://github.com/marmot-protocol/mdk"]`; in the fork's checkout HEAD is that commit, its one parent is `64d29df981a28d20c9280ecf49edb779ec225d73` (v0.23.0), and `git diff` between them equals the diff of `docs/patches/mdk/0001-witness-completeness.patch` byte for byte |
 | E0-1b | `e0_1b_no_transport_crates` | No package in `Cargo.lock` named `transport-*`, `nostr-sdk`, `nostr-relay-pool`, `nostr-gossip`, `nostr-directory`, `nostr-relay-builder`, `marmot-session`, `marmot-app`, `marmot-observability`, `tungstenite`, `tokio-tungstenite`, `async-wsocket`, `reqwest`, `hyper`; `cargo tree -p inim-mls -e normal` contains no `tokio` (the engine needs no async runtime) |
 | E0-2a | `e0_2a_one_to_one` | Alice founds a 1:1 group with Bob (`FoundingGroupCreated`); the Welcome goes raw over the bus (H1); Bob joins; 3 messages each way arrive once, with the right text and a `sender` equal to the author's x-only key (= npub); both at the same epoch with equal exporter secrets; both engine DB files are SQLCipher files (first 16 bytes are not `SQLite format 3\0`) and do not open with another root key |
 | E0-2b | `e0_2b_group_invite_remove` | 3 members: Alice founds with Bob, invites Carol (commit fanout to Bob, Welcome released only after confirmation, H1–H2); each member's message reaches the other two; Alice removes Carol; after the removal Carol's engine reports her removal and does **not** deliver Alice's next message, which Bob receives |
@@ -59,6 +60,13 @@ measurements with `--nocapture`).
 | E0-4e | `e0_4e_sigkill_stress` | A child process runs a scripted exchange between Alice and Bob (60 steps: messages both ways, a rename every 10 steps) under H1–H4 on encrypted files with a file bus, and is killed with `SIGKILL` at seeded random times, 15 times, then runs to completion. Invariants: every logical message projected exactly once on the receiver; none missing; no `GroupUnrecoverable`; final epochs and exporter secrets equal; a fresh message each way arrives |
 | E0-5 | `e0_5_no_nostr_routing_or_urls` | For every group E0-2/E0-3/E0-6 create: no `0x8004` (Nostr routing), `0x8002` (Blossom image), `0x8006` (QUIC stream) or `0x8007` (avatar URL) component present; present components are printed; no `ws://`, `wss://`, `http://`, `https://` byte string in any KeyPackage, Welcome or commit the tests produce |
 | E0-6 | `e0_6_welcome_sizes` | Founding groups of 2, 32 and 100 members: largest Welcome ciphertext, KeyPackage size, an invite-one-member commit size and wall time per size are printed and recorded in e0-results.md, against the 62 686-byte I2CP payload limit [M: F-9] |
+
+**Changed after the first run (2026-12-16, owner decision, ADR-022).** The
+engine is built from INIM's fork of `v0.23.0`. E0-1a's MDK clause ("every
+MDK package source is `…marmot-protocol/mdk?tag=v0.23.0#64d29df9…`") no
+longer holds and moves to the new row E0-1c, which checks the stronger
+fact: the fork is exactly `v0.23.0` plus the reviewed patch. E0-1a's other
+pins are unchanged and still tested.
 
 ## Decision rule (ADR-001)
 

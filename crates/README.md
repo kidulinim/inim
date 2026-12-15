@@ -16,7 +16,7 @@ MDK engine, evaluated by E-0. Design:
 | `inim-ipc` | JSON-RPC 2.0 over JSON-Lines on the Unix socket; owner token; client |
 | `inimd` | owner daemon (one per profile) |
 | `inim-cli` | `inim` command-line client |
-| `inim-mls` | Marmot layer: MDK `v0.23.0` engine (`cgka-engine`, `storage-sqlite`) over INIM's transport binding (ADR-021 stand-in), Nostr-key account proofs, the host contract H1–H5 (`host.rs`, ADR-007); tests E0-1…E0-6 |
+| `inim-mls` | Marmot layer: MDK `v0.23.0` engine (`cgka-engine`, `storage-sqlite`), built from INIM's fork `v0.23.0-inim.1` (ADR-022), over INIM's transport binding (ADR-021 stand-in), Nostr-key account proofs, the host contract H1–H5 (`host.rs`, ADR-007); tests E0-1…E0-6, V4, V8 |
 
 ## Build and test
 

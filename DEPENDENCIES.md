@@ -17,12 +17,12 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 
 ## Marmot / MLS engine (ADR-001, accepted)
 
-Verified by E-0 ([e0-results.md](docs/plans/e0-results.md)); E0-1a checks the
-sources below in `crates/Cargo.lock`.
+Verified by E-0 ([e0-results.md](docs/plans/e0-results.md)); E0-1a and E0-1c
+check the sources below in `crates/Cargo.lock`.
 
 | Crate / artifact | Pin | Provenance | Status |
 |---|---|---|---|
-| `cgka-engine`, `cgka-traits`, `storage-sqlite` (+ `marmot-forensics`, `media-store`, `fs-private`) | **MDK tag `v0.23.0`**, commit `64d29df981a28d20c9280ecf49edb779ec225d73` (2026-12-09) | github.com/marmot-protocol/mdk, MIT; not on crates.io (`publish = false`) | PINNED |
+| `cgka-engine`, `cgka-traits`, `storage-sqlite` (+ `marmot-forensics`, `media-store`, `fs-private`) | **MDK tag `v0.23.0`**, commit `64d29df981a28d20c9280ecf49edb779ec225d73` (2026-12-09), built from **INIM's fork tag `v0.23.0-inim.1`**, commit `771562304fbb4eef25ccec136017766222fb63d3` = v0.23.0 + [0001-witness-completeness.patch](docs/patches/mdk/0001-witness-completeness.patch) | github.com/marmot-protocol/mdk, MIT; not on crates.io (`publish = false`). Fork: github.com/kidulinim/mdk (plain public repository, MIT kept; `[patch]` in `crates/Cargo.toml`; ADR-022; E0-1c checks it is v0.23.0 plus exactly that patch). Removed when MDK ships the same rule and V1 passes on its release | PINNED |
 | `openmls` (+ `openmls_traits`, crypto providers) | git `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562` (0.10.0-rc.1) | the commit the MDK tag pins; never moved on its own | PINNED |
 | `libsqlite3-sys` (SQLCipher) | git rusqlite `0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58` → `sqlcipher-src` 420.0.0 = **SQLCipher 4.20.0**, SQLite 3.54.1 | MDK's `[patch.crates-io]` (RUSTSEC-2026-0502), mirrored in `crates/Cargo.toml` | PINNED |
 | `hax-lib-macros` | git cryspen/hax `8f9cb576e58f6cc7e9ed249a7d4439b0f7ed0da7` | MDK's `[patch.crates-io]`, mirrored | PINNED |
@@ -39,7 +39,8 @@ Superseded: `mdk-core` 0.8.0 / `openmls` 0.8.3 / MIP `0a827b7` (Path 1,
 closed — [p0-pins.md](docs/plans/p0-pins.md)).
 
 **Do not copy code from `whitenoise-rs`** (AGPL-3.0 licensed — and this repository is
-AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency only.
+AGPL-3.0 as well; MDK/OpenMLS are MIT **[V]**). MDK code is used as a dependency only;
+INIM's one change to it lives in its fork (ADR-022), not in this repository.
 
 ## I2P router
 

@@ -32,15 +32,150 @@ struct Outcome {
     invalidated: usize,
     /// Rounds in which a member consented to a rejoin offer.
     rejoins: usize,
+    /// Finding 10 (reported, not a criterion): messages invalidated at their
+    /// sender.
+    withdrawn_at_sender: usize,
+    /// Finding 10: messages invalidated at some member but delivered (not
+    /// invalidated) to at least one member of the final group.
+    withdrawn_but_delivered: usize,
+}
+
+/// Diagnostic trace of a campaign (the ignored test `v1_trace`): each
+/// member's selected branch over time and the node counters that move with
+/// branch selection. Off in the criterion tests.
+#[derive(Default)]
+struct Trace {
+    on: bool,
+    group: Vec<u8>,
+    t0: u64,
+    last: BTreeMap<&'static str, (u64, String, String, usize, String)>,
+    stats: BTreeMap<(&'static str, &'static str), u64>,
+    lines: Vec<String>,
+}
+
+const TRACE_COUNTERS: &[&str] = &[
+    "commit_rolled_back",
+    "restored",
+    "invalidated",
+    "change_superseded",
+    "in_rejoin_offered",
+    "rejoined",
+    "in_joined",
+    "confirmed",
+    "welcome_ack_not_owed",
+    "offer_withdrawn",
+    "offer_current_again",
+    "abandoned_targets",
+];
+
+impl Trace {
+    fn stamp(&self, net: &SimNet) -> String {
+        let t = net.now.saturating_sub(self.t0) / 100;
+        format!("t={:>5}.{}", t / 10, t % 10)
+    }
+
+    fn note(&mut self, net: &SimNet, what: &str) {
+        if self.on {
+            let line = format!("{} ** {what}", self.stamp(net));
+            self.lines.push(line);
+        }
+    }
+
+    fn tick(&mut self, net: &mut SimNet) {
+        if !self.on || self.group.is_empty() {
+            return;
+        }
+        let gid = inim_mls::cgka_traits::types::GroupId::new(self.group.clone());
+        for m in ["a", "b", "c", "d", "e"] {
+            let view = net
+                .n(m)
+                .host()
+                .engine
+                .conformance_group_snapshot(&gid)
+                .ok()
+                .map(|s| {
+                    (
+                        s.epoch,
+                        s.group_name.clone(),
+                        s.selected_branch_id.chars().take(8).collect::<String>(),
+                        s.sorted_member_identities_hex.len(),
+                        format!("{:?}", s.convergence_status),
+                    )
+                });
+            if let Some(v) = view
+                && self.last.get(m) != Some(&v)
+            {
+                let line = format!(
+                    "{} {m}: epoch {} name {} branch {} members {} {}",
+                    self.stamp(net),
+                    v.0,
+                    v.1,
+                    v.2,
+                    v.3,
+                    v.4
+                );
+                self.lines.push(line);
+                self.last.insert(m, v);
+            }
+            for k in TRACE_COUNTERS {
+                let n = net.n(m).stat(k);
+                let old = self.stats.insert((m, k), n).unwrap_or(0);
+                if n != old {
+                    let line = format!("{} {m}:   {k} +{}", self.stamp(net), n - old);
+                    self.lines.push(line);
+                }
+            }
+        }
+    }
+
+    fn run_until(&mut self, net: &mut SimNet, until: u64) {
+        if !self.on {
+            net.run_until(until).expect("run");
+            return;
+        }
+        while let Some(t) = net.next_event() {
+            if t > until {
+                break;
+            }
+            net.step().expect("step");
+            self.tick(net);
+        }
+        net.run_until(until).expect("run");
+    }
+
+    fn settle(&mut self, net: &mut SimNet, max_ms: u64) -> bool {
+        if !self.on {
+            return net.settle(max_ms).expect("settle");
+        }
+        let until = net.now + max_ms;
+        loop {
+            if net.quiet() {
+                return true;
+            }
+            match net.next_event() {
+                Some(t) if t <= until => {
+                    net.step().expect("step");
+                    self.tick(net);
+                }
+                _ => return net.quiet(),
+            }
+        }
+    }
 }
 
 /// One seeded run: five nodes, faults on, a 2|3 partition, concurrent
 /// renames, an invite, a removal and messages. `both_sides_commit`: the
 /// renames come from admins on both sides of the partition while it lasts.
 fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
+    campaign_traced(seed, both_sides_commit, &mut Trace::default())
+}
+
+fn campaign_traced(seed: u64, both_sides_commit: bool, tr: &mut Trace) -> Outcome {
     let names = ["a", "b", "c", "d", "e"];
     let mut net = SimNet::new(&names, seed).expect("net");
     let group = found(&mut net, "a", &["b", "c", "d"], &["b"]);
+    tr.group = group.clone();
+    tr.t0 = net.now;
     net.faults = Faults {
         loss: 0.10,
         dup: 0.10,
@@ -58,6 +193,14 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
         until_ms: p_start + p_len,
         side,
     });
+    tr.note(
+        &net,
+        &format!(
+            "partition {{a, c}} | {{b, d}} from {} s for {} s",
+            (p_start - t0) / 1000,
+            p_len / 1000
+        ),
+    );
     // Members by the time they were sent to: who should get each message.
     let mut members: BTreeSet<&str> = ["a", "b", "c", "d"].into_iter().collect();
     let mut expect: Vec<(String, &str, BTreeSet<&str>)> = Vec::new();
@@ -67,7 +210,7 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
     let mut renamed = 0;
     for step in 0..40u64 {
         let at = t0 + step * 5_000 + rng.below(4_000);
-        net.run_until(at).expect("run");
+        tr.run_until(&mut net, at);
         let in_partition = net.now >= p_start && net.now < p_start + p_len;
         match step {
             12 | 13 if in_partition || !both_sides_commit => {
@@ -80,12 +223,14 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
                     "a"
                 };
                 let name = format!("r{step}{who}");
+                tr.note(&net, &format!("{who} renames {name}"));
                 committed(&mut net, |net| {
                     net.call(who, |n, now| n.rename(&group, &name, now))
                 });
                 renamed += 1;
             }
             20 if !invited => {
+                tr.note(&net, "a invites e");
                 let e: Npub = net.npub("e");
                 committed(&mut net, |net| {
                     let op = net.call("a", |n, now| n.invite(&group, &[e], now))?;
@@ -106,6 +251,7 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
                 invited = true;
             }
             28 if !removed => {
+                tr.note(&net, "a removes d");
                 let d: Npub = net.npub("d");
                 committed(&mut net, |net| {
                     net.call("a", |n, now| n.remove(&group, &[d], now))
@@ -122,6 +268,7 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
                 }
                 t += 1;
                 let text = format!("s{seed} m{step} {who}");
+                tr.note(&net, &format!("{who} says {text}"));
                 say(&mut net, who, &group, &text, t);
                 expect.push((text, who, BTreeSet::new()));
             }
@@ -134,18 +281,32 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
         }
     }
     net.faults = Faults::default();
-    assert!(
-        net.settle(3_600_000).expect("settle"),
-        "seed {seed}: not settled"
-    );
+    tr.note(&net, "faults off; settle");
+    assert!(tr.settle(&mut net, 3_600_000), "seed {seed}: not settled");
     // A member whose copy came from an invite that lost gets a rejoin offer;
-    // the user (here the test) consents (G4).
+    // the user (here the test) asks its author whether it stands and
+    // consents unless it is withdrawn (G4, V7).
     for _ in 0..4 {
         let mut any = false;
         for m in ["a", "b", "c", "e"] {
             for offer in net.n(m).rejoin_offers(&group).expect("offers") {
-                any = true;
                 let w = offer.welcome_id.clone();
+                net.call(m, |n, now| n.check_rejoin_offer(&group, &w, now))
+                    .expect("check offer");
+                let deadline = net.now + inim_node::OFFER_QUERY_MS + 1_000;
+                tr.run_until(&mut net, deadline);
+                let answer = net.events(m).into_iter().find_map(|e| match e {
+                    NodeEvent::OfferChecked {
+                        welcome_id, state, ..
+                    } if welcome_id == w => Some(state),
+                    _ => None,
+                });
+                tr.note(&net, &format!("{m} offer check {answer:?}"));
+                if answer == Some(OfferCheck::Withdrawn) {
+                    continue;
+                }
+                any = true;
+                tr.note(&net, &format!("{m} consents to a rejoin offer"));
                 net.call(m, |n, now| n.confirm_rejoin(&group, &w, now))
                     .expect("confirm rejoin");
             }
@@ -154,11 +315,9 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
             break;
         }
         out.rejoins += 1;
-        assert!(
-            net.settle(3_600_000).expect("settle"),
-            "seed {seed}: not settled"
-        );
+        assert!(tr.settle(&mut net, 3_600_000), "seed {seed}: not settled");
     }
+    tr.note(&net, "end");
     let final_members: Vec<&str> = ["a", "b", "c", "e"].to_vec();
     out.datagrams = net.log.len();
     out.lost = net.lost;
@@ -219,6 +378,25 @@ fn campaign(seed: u64, both_sides_commit: bool) -> Outcome {
             .map(|g| g.local_copy_install_epoch.0)
             .expect("e's copy")
     };
+    // Finding 10 (reported, not a criterion).
+    for (text, from, _) in &expect {
+        let at_sender = rows(&mut net, from, &group).iter().any(|r| {
+            r.direction == Direction::Out
+                && r.state == MessageState::Invalidated
+                && inim_mls::cgka_traits::app_event::MarmotAppEvent::decode(&r.payload)
+                    .is_ok_and(|a| a.content == *text)
+        });
+        if at_sender {
+            out.withdrawn_at_sender += 1;
+        }
+        if lost_branch.contains(text)
+            && final_members
+                .iter()
+                .any(|m| m != from && got[m].get(text).is_some_and(|n| *n > 0))
+        {
+            out.withdrawn_but_delivered += 1;
+        }
+    }
     for (text, from, _) in &expect {
         if lost_branch.contains(text) {
             out.invalidated += 1;
@@ -270,27 +448,61 @@ impl HasGroup for inim_mls::host::Host {
 
 /// V1 as written: renames from admins on both sides while the partition
 /// lasts, with messages, an invite and a removal. A member invited by a
-/// commit on the branch that loses gets a rejoin offer, which the test
-/// accepts as its user would (G4). Open (results finding 9): when branch
-/// selection turns again after such a rejoin, the rejoined copy starts
-/// above the fork and cannot follow (MDK's member recovery for a stranded
-/// copy is not in INIM yet); about half of the 20-seed runs pass.
+/// commit on the branch that loses gets a rejoin offer; the test asks the
+/// offer's author whether it stands and consents unless it is withdrawn, as
+/// its user would (G4, V7). Finding 9 (closed by 9a, 9b, 9c; rows V5, V7,
+/// V8) made 1–2 of 20 seeds split. The report adds two numbers of finding
+/// 10, which are not criteria.
 #[test]
-#[ignore = "open: a rejoined copy stranded when branch selection turns again (results finding 9)"]
 fn v1_fault_campaign() {
     let mut splits = Vec::new();
+    let (mut at_sender, mut but_delivered) = (0, 0);
     for seed in 1..=20u64 {
         let o = campaign(1000 + seed, true);
         report(&format!("V1 seed {}: {o:?}", 1000 + seed));
+        at_sender += o.withdrawn_at_sender;
+        but_delivered += o.withdrawn_but_delivered;
         if o.split {
             splits.push(1000 + seed);
         }
     }
-    report(&format!("V1 20 seeds × 5 nodes: split seeds {splits:?}"));
+    report(&format!(
+        "V1 20 seeds × 5 nodes: split seeds {splits:?}; finding 10: withdrawn at the sender {at_sender}, withdrawn somewhere but delivered to a final member {but_delivered}"
+    ));
     assert!(
         splits.is_empty(),
         "groups split after the partition: seeds {splits:?}"
     );
+}
+
+/// Diagnostic, not a criterion: V1's campaign with a trace of each
+/// member's selected branch over time and the counters that move with branch
+/// selection (the tool that separated results finding 9 into 9a, 9b and 9c).
+/// `INIM_V1_TRACE_SEEDS` (comma-separated, default 1012) picks the seeds;
+/// the trace of a seed that split, or of every seed with
+/// `INIM_V1_TRACE_ALL`, is printed.
+#[test]
+#[ignore = "diagnostic: trace of V1's campaign, run by hand"]
+fn v1_trace() {
+    let seeds: Vec<u64> = std::env::var("INIM_V1_TRACE_SEEDS")
+        .unwrap_or_else(|_| "1012".into())
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+    let all = std::env::var_os("INIM_V1_TRACE_ALL").is_some();
+    for seed in seeds {
+        let mut tr = Trace {
+            on: true,
+            ..Trace::default()
+        };
+        let o = campaign_traced(seed, true, &mut tr);
+        println!("V1 trace seed {seed}: {o:?}");
+        if o.split || all {
+            for l in &tr.lines {
+                println!("V1 trace {seed} {l}");
+            }
+        }
+    }
 }
 
 #[test]

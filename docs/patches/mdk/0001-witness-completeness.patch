@@ -1,0 +1,1020 @@
+From 771562304fbb4eef25ccec136017766222fb63d3 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 02:38:44 +0700
+Subject: [PATCH] =?UTF-8?q?cgka-engine:=20witness=20completeness=20?=
+ =?UTF-8?q?=E2=80=94=20same=20messages,=20same=20branch=20(INIM=20patch=20?=
+ =?UTF-8?q?0001)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Branch selection must depend on the messages a device received, not on its
+history (convergence.md: every honest client that receives the same valid
+messages lands on the same canonical branch). Two inputs broke that:
+
+1. A delivered application message that a reorg withdrew becomes
+   EpochInvalidated (mdk#965) and left the convergence inputs, so it stopped
+   witnessing its branch on the devices that had delivered it, while devices
+   that only held it deferred still counted it. At equal commit depth the
+   witness quorum then decided differently per device: a permanent split.
+   Now such a row (application only, above the witness floor, at or above
+   the retained anchor) is read back for witness scoring exactly as a
+   delivered (Processed) one already is (already_delivered_app_ids). Its
+   first withdrawal stands: a later pass never withdraws it again, never
+   announces AppMessageInvalidated again and never rewrites its reason
+   (keep_first_withdrawal).
+
+2. A candidate branch's peel context was its tip only. A transport seals a
+   message under the exporter of its sending epoch, so a rival branch's
+   message from an epoch below its tip was readable only if it arrived
+   before the next commit on that path. The candidate replay now keeps the
+   context of every epoch the path passes through (same replay, no extra
+   probe); they are tried after the retained anchors.
+
+Tests (fail on v0.23.0, pass here):
+- epoch_sealed_transport::witness_completeness_same_messages_select_the_same_branch
+- epoch_sealed_transport::witness_completeness_witnesses_below_a_tip_count_in_any_arrival_order
+Regression guards (one AppMessageInvalidated per message):
+- epoch_sealed_transport::witness_completeness_a_re_admitted_withdrawal_is_announced_once
+- distributed_convergence::witness_completeness_each_withdrawal_reason_is_announced_once
+- distributed_convergence::witness_completeness_a_retention_withdrawal_is_announced_once
+  (feature test-policy-overrides)
+
+Local checks: cargo nextest run -p cgka-engine --features
+test-policy-overrides,test-crash-hooks (1248 passed, crash_recovery_sqlite
+and convergence_policy_pin included); simulator smoke selection (501
+passed) and process canaries (4 passed); clippy -D warnings (default and
+both test features); fmt; the five new tests stressed 5 times.
+
+INIM fork of marmot-protocol/mdk v0.23.0 (MIT). See INIM DEPENDENCIES.md and
+ADR-022. Remove when MDK ships the same rule and INIM's V1 passes on it.
+---
+ .../changelog.d/witness-completeness.md       |   4 +
+ .../src/distributed_convergence.rs            |  26 +-
+ .../src/message_processor/ingest.rs           |  34 +-
+ crates/cgka-engine/src/openmls_projection.rs  | 167 ++++++++--
+ .../src/openmls_projection/resumable.rs       |   2 +
+ .../tests/engine/distributed_convergence.rs   | 217 +++++++++++++
+ .../tests/engine/epoch_sealed_transport.rs    | 291 ++++++++++++++++++
+ 7 files changed, 710 insertions(+), 31 deletions(-)
+ create mode 100644 crates/cgka-engine/changelog.d/witness-completeness.md
+
+diff --git a/crates/cgka-engine/changelog.d/witness-completeness.md b/crates/cgka-engine/changelog.d/witness-completeness.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..98b36255088cdb6f64026d3a969d77e8bfc662c2
+--- /dev/null
++++ b/crates/cgka-engine/changelog.d/witness-completeness.md
+@@ -0,0 +1,4 @@
++### Fixed
++
++- Branch selection no longer depends on which of the same messages a device delivered before a reorg. An application message a reorg withdrew (`EpochInvalidated`, mdk#965) still witnesses its branch in later convergence passes, as a delivered (`Processed`) one already does, and it is announced as withdrawn (`AppMessageInvalidated`) once, whatever later passes find. Before, two devices holding the same messages could weigh the same branch differently and stay split at equal commit depth.
++- Application messages of a rival branch from an epoch below its tip are read as witnesses also when they arrive after the next commit on that branch: the candidate-branch peel keeps the context of every epoch a candidate path passes through, not only its tip, and tries them after the retained anchors.
+diff --git a/crates/cgka-engine/src/distributed_convergence.rs b/crates/cgka-engine/src/distributed_convergence.rs
+index b383256d6f98616017f383ac412f473396072fa2..419068716fa39b71ca3d70b6b6ffe96020cddeb9 100644
+--- a/crates/cgka-engine/src/distributed_convergence.rs
++++ b/crates/cgka-engine/src/distributed_convergence.rs
+@@ -1342,7 +1342,9 @@ impl<S: StorageProvider> Engine<S> {
+         // weigh on branch selection nor be withdrawn by it, so the pass leaves
+         // them out and storage need not read them (mdk#2330).
+         let witness_floor = self.seeded_witness_floor(group_id, base_epoch, floor, ceiling)?;
+-        let projected = self
++        // INIM patch (D07 finding 9b): applications this device delivered
++        // and a reorg withdrew still witness their branch in the pass.
++        let mut rows = self
+             .storage
+             .list_openmls_messages_in_states(
+                 group_id,
+@@ -1350,7 +1352,20 @@ impl<S: StorageProvider> Engine<S> {
+                 EpochId(floor),
+                 OpenMlsContentFilter::WithoutProcessedApplicationsThrough(EpochId(witness_floor)),
+             )
+-            .map_err(storage_projection_error)?
++            .map_err(storage_projection_error)?;
++        rows.extend(
++            self.storage
++                .list_openmls_messages_in_states(
++                    group_id,
++                    &[MessageState::EpochInvalidated],
++                    EpochId(floor),
++                    OpenMlsContentFilter::WithoutProcessedApplicationsThrough(EpochId(
++                        witness_floor,
++                    )),
++                )
++                .map_err(storage_projection_error)?,
++        );
++        let projected = rows
+             .into_iter()
+             .filter_map(|record| {
+                 let payload = match StoredMessagePayload::decode(&record.payload) {
+@@ -1368,6 +1383,13 @@ impl<S: StorageProvider> Engine<S> {
+                 if source_epoch < floor || source_epoch > ceiling {
+                     return None;
+                 }
++                if record.state == MessageState::EpochInvalidated
++                    && (projection.kind
++                        != crate::openmls_projection::OpenMlsContentKind::Application
++                        || source_epoch <= witness_floor)
++                {
++                    return None;
++                }
+                 let input = ClassifiedConvergenceInput::from_projection(
+                     projection.kind,
+                     source_epoch,
+diff --git a/crates/cgka-engine/src/message_processor/ingest.rs b/crates/cgka-engine/src/message_processor/ingest.rs
+index e98f06afb8fb1f425d6b79087bcdebbba137e382..5a7ef6899f92317b814ae59410043f8c23ce394c 100644
+--- a/crates/cgka-engine/src/message_processor/ingest.rs
++++ b/crates/cgka-engine/src/message_processor/ingest.rs
+@@ -3047,12 +3047,42 @@ impl<S: StorageProvider> Engine<S> {
+                 Err(err) => return Err(EngineError::Peeler(err)),
+             }
+         }
+-        self.try_peel_group_message_from_available_snapshots(
++        let anchors = self.try_peel_group_message_from_available_snapshots(
+             msg,
+             group_id,
+             current_epoch,
+             sweep.past_contexts,
+-        )
++        )?;
++        if anchors.recovery.is_some() {
++            return Ok(anchors);
++        }
++        // Epochs a candidate path passes through below its tip, tried last:
++        // this device's own lineage keeps its anchors, so only traffic no
++        // anchor can read reaches here.
++        let mut attempt_count = sweep.branch_contexts().len() as u64;
++        for branch in sweep.branch_contexts() {
++            for below in &branch.below_tip {
++                attempt_count = attempt_count.saturating_add(1);
++                match self.peeler.peel_group_message(msg, &below.context) {
++                    Ok(peeled) => {
++                        return Ok(RecoveryPeel {
++                            recovery: Some(PastPeelRecovery {
++                                peeled,
++                                source_epoch: EpochId(below.epoch),
++                                source: PeelRecoverySource::CandidateBranch {
++                                    branch_id: branch.branch_id.clone(),
++                                },
++                                attempt_count,
++                            }),
++                            derived_contexts: anchors.derived_contexts,
++                        });
++                    }
++                    Err(PeelerError::DecryptFailed | PeelerError::StaleEpoch { .. }) => continue,
++                    Err(err) => return Err(EngineError::Peeler(err)),
++                }
++            }
++        }
++        Ok(anchors)
+     }
+ 
+     fn try_peel_group_message_from_available_snapshots(
+diff --git a/crates/cgka-engine/src/openmls_projection.rs b/crates/cgka-engine/src/openmls_projection.rs
+index f7a56e8c9f2a3b7d43f8499f05c7b1c5e022c515..83c2c6851be869fbc32f62dcceeb526ffa29d8c4 100644
+--- a/crates/cgka-engine/src/openmls_projection.rs
++++ b/crates/cgka-engine/src/openmls_projection.rs
+@@ -32,10 +32,10 @@ use sha2::{Digest, Sha256};
+ use tls_codec::{Deserialize as _, Serialize as TlsSerialize};
+ 
+ use crate::canonicalization::{
+-    CanonicalizationError, CanonicalizationInput, CanonicalizationPolicy, CanonicalizationResult,
+-    CanonicalizationState, ConvergenceStatus, DeferredMessage, DeferredMessageReason,
+-    DroppedMessage, DroppedMessageReason, InvalidatedAppMessageReason, MaterializedCandidate,
+-    MessageKind, OutboundIntent, PeeledMessage, PeeledMessageKind,
++    AlreadySeen, CanonicalizationError, CanonicalizationInput, CanonicalizationPolicy,
++    CanonicalizationResult, CanonicalizationState, ConvergenceStatus, DeferredMessage,
++    DeferredMessageReason, DroppedMessage, DroppedMessageReason, InvalidatedAppMessageReason,
++    MaterializedCandidate, MessageKind, OutboundIntent, PeeledMessage, PeeledMessageKind,
+ };
+ use crate::convergence::BranchCandidate;
+ 
+@@ -1455,6 +1455,7 @@ pub(crate) fn canonicalize_stored_openmls_messages_with_profile_policy<S: Storag
+         commit_messages,
+         pending_messages,
+         already_delivered_app_ids,
++        withdrawn_app_ids,
+         own_commits,
+         stale_commit_drops,
+         current_epoch,
+@@ -1492,6 +1493,7 @@ pub(crate) fn canonicalize_stored_openmls_messages_with_profile_policy<S: Storag
+             },
+         )?;
+         append_dropped_messages(&mut result, stale_commit_drops);
++        keep_first_withdrawal(&mut result, &withdrawn_app_ids);
+         return Ok(result);
+     }
+ 
+@@ -1516,9 +1518,34 @@ pub(crate) fn canonicalize_stored_openmls_messages_with_profile_policy<S: Storag
+         },
+     )?;
+     append_dropped_messages(&mut result, stale_commit_drops);
++    keep_first_withdrawal(&mut result, &withdrawn_app_ids);
+     Ok(result)
+ }
+ 
++/// An application withdrawn on an earlier pass (stored `EpochInvalidated`)
++/// is re-admitted only so it witnesses its branch: branch selection must
++/// depend on the messages received, not on which of them this device happened
++/// to deliver before a reorg. Its first withdrawal stands: a later pass never
++/// withdraws it again, never announces it again and never rewrites its reason.
++pub(crate) fn keep_first_withdrawal(
++    result: &mut CanonicalizationResult,
++    withdrawn_app_ids: &BTreeSet<String>,
++) {
++    if withdrawn_app_ids.is_empty() {
++        return;
++    }
++    let (again, fresh): (Vec<_>, Vec<_>) = std::mem::take(&mut result.invalidated_app_messages)
++        .into_iter()
++        .partition(|invalidated| withdrawn_app_ids.contains(&invalidated.message_id));
++    result.invalidated_app_messages = fresh;
++    result
++        .already_seen
++        .extend(again.into_iter().map(|invalidated| AlreadySeen {
++            message_id: invalidated.message_id,
++            kind: MessageKind::AppMessage,
++        }));
++}
++
+ /// Apply one retained application against the already selected live state.
+ /// The caller owns the transaction spanning MLS ratchets, disposition and app outbox.
+ pub(crate) fn process_current_openmls_application<S: StorageProvider>(
+@@ -1566,6 +1593,10 @@ struct StoredOpenMlsGraphInputs {
+     commit_messages: Vec<StoredCommitMessage>,
+     pending_messages: Vec<TransportMessage>,
+     already_delivered_app_ids: BTreeSet<String>,
++    /// App ids in `pending_messages` stored `EpochInvalidated`: withdrawn on an
++    /// earlier pass and re-admitted to witness their branch only. Their first
++    /// withdrawal stands; see [`keep_first_withdrawal`].
++    withdrawn_app_ids: BTreeSet<String>,
+     own_commits: PrevalidatedOwnCommits,
+     /// Commits below the retained-anchor horizon, to be reported dropped.
+     stale_commit_drops: Vec<DroppedMessage>,
+@@ -1900,6 +1931,13 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+                     EpochId(floor),
+                 )?);
+             }
++            // INIM patch (D07 finding 9b): an application this device
++            // delivered and a reorg withdrew stays a witness of its branch.
++            records.extend(storage.list_messages_in_states(
++                group_id,
++                &[MessageState::EpochInvalidated],
++                EpochId(effective_floor),
++            )?);
+             Ok::<_, StorageError>((group, effective_floor, records))
+         })
+         .map_err(|e| OpenMlsProjectionError::Storage(format!("{e:?}")))?;
+@@ -1908,6 +1946,7 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+     let mut candidate_commits = Vec::new();
+     let mut pending_messages = Vec::new();
+     let mut already_delivered_app_ids = BTreeSet::new();
++    let mut withdrawn_app_ids = BTreeSet::new();
+     let mut stale_commit_drops = Vec::new();
+     let mut own_commits = PrevalidatedOwnCommits::default();
+ 
+@@ -1915,7 +1954,9 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+         if record.group_id != *group_id {
+             continue;
+         }
+-        if !record_state_can_contribute_to_openmls_graph(record.state) {
++        // INIM patch (D07 finding 9b): witness-only input.
++        let withdrawn_app = record.state == MessageState::EpochInvalidated;
++        if !record_state_can_contribute_to_openmls_graph(record.state) && !withdrawn_app {
+             continue;
+         }
+         let payload = StoredMessagePayload::decode(&record.payload)
+@@ -1975,7 +2016,7 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+             // witnesses; canonical apply skips one already consumed by an
+             // accepted prefix using its authenticated source epoch.
+             OpenMlsContentKind::Proposal
+-                if source_epoch.is_some_and(|epoch| epoch >= effective_floor) =>
++                if !withdrawn_app && source_epoch.is_some_and(|epoch| epoch >= effective_floor) =>
+             {
+                 pending_messages.push(message)
+             }
+@@ -1988,15 +2029,19 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+             // branch selection would depend on local arrival order (the
+             // convergence contract requires order-independence).
+             OpenMlsContentKind::Application
+-                if record_state_can_contribute_to_openmls_graph(record.state)
++                if (record_state_can_contribute_to_openmls_graph(record.state)
++                    || withdrawn_app)
+                     && source_epoch.is_some_and(|epoch| epoch >= effective_floor) =>
+             {
+                 if let Some(stamp) = own_application_stamp {
+                     own_commits.insert_application(message.id.clone(), stamp);
+                 }
+-                if record.state == MessageState::Processed {
++                if record.state == MessageState::Processed || withdrawn_app {
+                     already_delivered_app_ids.insert(hex::encode(message.id.as_slice()));
+                 }
++                if withdrawn_app {
++                    withdrawn_app_ids.insert(hex::encode(message.id.as_slice()));
++                }
+                 pending_messages.push(message)
+             }
+             OpenMlsContentKind::Welcome | OpenMlsContentKind::Other => {}
+@@ -2106,6 +2151,7 @@ fn seed_stored_openmls_graph_inputs<S: StorageProvider>(
+         commit_messages,
+         pending_messages,
+         already_delivered_app_ids,
++        withdrawn_app_ids,
+         own_commits,
+         stale_commit_drops,
+         current_epoch,
+@@ -2567,6 +2613,22 @@ pub(crate) struct CandidateBranchPeelContext {
+     /// branch or group identifier.
+     pub(crate) depth: u64,
+     pub(crate) context: cgka_traits::group_context::GroupContextSnapshot,
++    /// Every epoch the path passes through below its tip, lowest first.
++    ///
++    /// A transport seals traffic under the exporter of the epoch it was sent
++    /// in, so a message from an intermediate epoch is unreadable under the tip
++    /// alone. Without these, whether such a message is evidence would depend
++    /// on whether it arrived before the next commit on its path did — two
++    /// devices holding the same messages could then weigh the same branch
++    /// differently. The same replay that reaches the tip captures them; no
++    /// extra probe is consumed.
++    pub(crate) below_tip: Vec<CandidateEpochContext>,
++}
++
++/// Peel context of one epoch a candidate path passes through below its tip.
++pub(crate) struct CandidateEpochContext {
++    pub(crate) epoch: u64,
++    pub(crate) context: cgka_traits::group_context::GroupContextSnapshot,
+ }
+ 
+ /// What a deferred-peel sweep learns about this group's convergence graph.
+@@ -2964,6 +3026,7 @@ fn candidate_path_peel_context<S: StorageProvider>(
+         tip_epoch: tip.epoch,
+         depth: path.messages.len().try_into().unwrap_or(u64::MAX),
+         context: tip.context,
++        below_tip: tip.below_tip,
+     }))
+ }
+ 
+@@ -2971,6 +3034,7 @@ fn candidate_path_peel_context<S: StorageProvider>(
+ struct CandidateTipState {
+     context: cgka_traits::group_context::GroupContextSnapshot,
+     epoch: u64,
++    below_tip: Vec<CandidateEpochContext>,
+ }
+ 
+ /// Replay `messages` onto the restored base state and read the resulting tip's
+@@ -2986,28 +3050,77 @@ fn capture_candidate_tip_context<S: StorageProvider>(
+     // The BFS owns semantic rejection. A new backend failure during this
+     // later replay says nothing about the path's validity and must propagate.
+     let mut rejected_proposals = Vec::new();
+-    if let Err(error) = process_openmls_messages_inner(
+-        storage,
+-        group_id,
+-        messages,
+-        own_commits,
+-        profile_policy,
+-        None,
+-        Some(&mut rejected_proposals),
+-    ) {
+-        return match error {
+-            error @ (OpenMlsProjectionError::Storage(_) | OpenMlsProjectionError::Snapshot(_)) => {
+-                Err(error)
+-            }
+-            _ => Ok(None),
+-        };
++    let mut replay = |segment: &[TransportMessage]| -> Result<bool, OpenMlsProjectionError> {
++        if segment.is_empty() {
++            return Ok(true);
++        }
++        match process_openmls_messages_inner(
++            storage,
++            group_id,
++            segment,
++            own_commits,
++            profile_policy,
++            None,
++            Some(&mut rejected_proposals),
++        ) {
++            Ok(_) => Ok(true),
++            Err(
++                error @ (OpenMlsProjectionError::Storage(_) | OpenMlsProjectionError::Snapshot(_)),
++            ) => Err(error),
++            Err(_) => Ok(false),
++        }
++    };
++    // Replay up to and including each commit, and read the state it leaves
++    // before the next commit advances it. Each piece loads the group the
++    // previous piece stored, so the path reaches the same tip as one replay.
++    let commit_ends: Vec<usize> = messages
++        .iter()
++        .enumerate()
++        .filter(|(_, message)| is_commit_message(message))
++        .map(|(index, _)| index + 1)
++        .collect();
++    let mut below_tip = Vec::new();
++    let mut start = 0;
++    for (index, &end) in commit_ends.iter().enumerate() {
++        if !replay(&messages[start..end])? {
++            return Ok(None);
++        }
++        start = end;
++        if index + 1 < commit_ends.len()
++            && let Some(state) = read_candidate_epoch_context(storage, group_id)?
++        {
++            below_tip.push(state);
++        }
+     }
++    if !replay(&messages[start..])? {
++        return Ok(None);
++    }
++    let Some(tip) = read_candidate_epoch_context(storage, group_id)? else {
++        return Ok(None);
++    };
++    Ok(Some(CandidateTipState {
++        context: tip.context,
++        epoch: tip.epoch,
++        below_tip,
++    }))
++}
++
++fn is_commit_message(message: &TransportMessage) -> bool {
++    project_protocol_message(&message.payload)
++        .is_ok_and(|(projection, _)| projection.kind == OpenMlsContentKind::Commit)
++}
++
++/// Read the peel context of the state this rewind window currently holds.
++fn read_candidate_epoch_context<S: StorageProvider>(
++    storage: &S,
++    group_id: &GroupId,
++) -> Result<Option<CandidateEpochContext>, OpenMlsProjectionError> {
+     let crypto = new_crypto();
+     let provider = EngineOpenMlsProvider::<S>::new(&crypto, storage.mls_storage());
+     let mls_gid = openmls::group::GroupId::from_slice(group_id.as_slice());
+     #[expect(
+         clippy::disallowed_methods,
+-        reason = "reads the candidate tip this rewind window just replayed"
++        reason = "reads the candidate state this rewind window just replayed"
+     )]
+     let Some(mls_group) = MlsGroup::load(
+         <EngineOpenMlsProvider<'_, S> as openmls_traits::OpenMlsProvider>::storage(&provider),
+@@ -3018,16 +3131,16 @@ fn capture_candidate_tip_context<S: StorageProvider>(
+         return Ok(None);
+     };
+     // A removal can be a reachable candidate even though it evicts us.
+-    // Such a tip cannot export a peel secret; it contributes no context,
++    // Such a state cannot export a peel secret; it contributes no context,
+     // while the pass still owns whether that branch wins (mdk#2861).
+     if !mls_group.is_active() {
+         return Ok(None);
+     }
+     let context = crate::group_lifecycle::build_group_context_snapshot(&mls_group, &provider)
+         .map_err(|e| OpenMlsProjectionError::Storage(format!("{e:?}")))?;
+-    Ok(Some(CandidateTipState {
+-        context,
++    Ok(Some(CandidateEpochContext {
+         epoch: mls_group.epoch().as_u64(),
++        context,
+     }))
+ }
+ 
+diff --git a/crates/cgka-engine/src/openmls_projection/resumable.rs b/crates/cgka-engine/src/openmls_projection/resumable.rs
+index cc0dfab8b787e929bf0a7a93e96bf4faafbdf7d4..aac58f7270f2f9cea89876dffb0db1c4f543cba4 100644
+--- a/crates/cgka-engine/src/openmls_projection/resumable.rs
++++ b/crates/cgka-engine/src/openmls_projection/resumable.rs
+@@ -686,12 +686,14 @@ pub(crate) fn canonicalize_stored_slice<S: StorageProvider>(
+                 },
+                 shared_seen_message_ids: options.shared_seen_message_ids,
+             };
++            let withdrawn_app_ids = work.source.graph.withdrawn_app_ids;
+             let mut result = canonicalize_openmls_batch_with_materialized(
+                 group,
+                 batch,
+                 work.materialized,
+                 options.admit_app_witnesses,
+             )?;
++            super::keep_first_withdrawal(&mut result, &withdrawn_app_ids);
+             #[cfg(feature = "test-conformance-snapshot")]
+             {
+                 result.replay_probe_count = work.budget.consumed;
+diff --git a/crates/cgka-engine/tests/engine/distributed_convergence.rs b/crates/cgka-engine/tests/engine/distributed_convergence.rs
+index 4854adef91bff085fa96f0b799eac7079d14aeba..3d45ad2355cb01898868a7ac517c693fc688ece4 100644
+--- a/crates/cgka-engine/tests/engine/distributed_convergence.rs
++++ b/crates/cgka-engine/tests/engine/distributed_convergence.rs
+@@ -12398,3 +12398,220 @@ fn frozen_pass_metadata_mismatch_fails_closed_without_applying() {
+         assert!(carol.drain_auto_publish().is_empty());
+     }
+ }
++
++// ---------------------------------------------------------------------------
++// Witness completeness: an application withdrawn on an earlier pass is
++// re-admitted to witness its branch, and its first withdrawal stands.
++// ---------------------------------------------------------------------------
++
++type Announced = std::collections::HashMap<MessageId, Vec<AppMessageInvalidationReason>>;
++
++fn tally_withdrawals(engine: &mut Engine<SqliteAccountStorage>, announced: &mut Announced) {
++    for event in engine.drain_events() {
++        if let GroupEvent::AppMessageInvalidated {
++            message_id, reason, ..
++        } = event
++        {
++            announced.entry(message_id).or_default().push(reason);
++        }
++    }
++}
++
++fn forged_attribution(
++    storage: &SqliteAccountStorage,
++    sender: &MemberId,
++    group: &GroupId,
++) -> TransportMessage {
++    let payload = MarmotAppEvent::new(
++        "",
++        1_700_000_000,
++        MARMOT_APP_EVENT_KIND_CHAT,
++        vec![],
++        "forged",
++    )
++    .encode()
++    .unwrap();
++    raw_app_message_with_payload(storage, sender, group, &payload)
++}
++
++#[test]
++fn witness_completeness_each_withdrawal_reason_is_announced_once() {
++    let (mut alice, alice_storage) = build_client(b"alice");
++    let (mut carol, _carol_storage) = build_client(b"carol");
++    let group = create_reservation_test_group(&mut alice, &mut carol, "withdrawal once");
++    let mut announced = Announced::new();
++
++    // Undecryptable in the canonical state: an attribution that fails validation.
++    let forged = forged_attribution(&alice_storage, &alice.self_id(), &group);
++    carol
++        .buffer_openmls_convergence_message_at(&group, forged.clone(), 1_000)
++        .unwrap();
++    carol
++        .advance_convergence_inputs_until_settled(&group, 2_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++
++    // Two applications from this epoch: one arrives in the pass that adopts six
++    // later commits (past the retention window of the new tip), the other after.
++    let aged = send_app(&mut alice, &group, b"aged in the adopting pass".to_vec());
++    let old = send_app(&mut alice, &group, b"older than the anchor".to_vec());
++    let commits: Vec<_> = (0..6)
++        .map(|index| alice_rename_commit(&mut alice, &group, &format!("step-{index}")))
++        .collect();
++    carol
++        .buffer_openmls_convergence_message_at(&group, aged.clone(), 3_000_000)
++        .unwrap();
++    for commit in &commits {
++        carol
++            .buffer_openmls_convergence_message_at(&group, commit.clone(), 3_000_000)
++            .unwrap();
++    }
++    carol
++        .advance_convergence_inputs_until_settled(&group, 4_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++    carol
++        .buffer_openmls_convergence_message_at(&group, old.clone(), 5_000_000)
++        .unwrap();
++    carol
++        .advance_convergence_inputs_until_settled(&group, 6_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++
++    // Undecryptable again, now inside the window every later pass reads.
++    let forged_in_window = forged_attribution(&alice_storage, &alice.self_id(), &group);
++    carol
++        .buffer_openmls_convergence_message_at(&group, forged_in_window.clone(), 7_000_000)
++        .unwrap();
++    carol
++        .advance_convergence_inputs_until_settled(&group, 8_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++    let before_rivals = announced.clone();
++
++    // Later passes beside live rivals: carol and alice each commit from the
++    // same epoch, twice over.
++    for round in 0..2u64 {
++        let own = carol
++            .send(SendIntent::UpdateGroupData {
++                group_id: group.clone(),
++                name: Some(format!("carol-{round}")),
++                description: None,
++            })
++            .unwrap();
++        let (_, pending) = evolution(own);
++        carol.confirm_published(pending).unwrap();
++        let rival = alice_rename_commit(&mut alice, &group, &format!("alice-{round}"));
++        let at = 9_000_000 + round * 2_000_000;
++        carol
++            .buffer_openmls_convergence_message_at(&group, rival, at)
++            .unwrap();
++        carol
++            .advance_convergence_inputs_until_settled(&group, at + 1_000_000)
++            .unwrap();
++        tally_withdrawals(&mut carol, &mut announced);
++    }
++
++    assert_eq!(
++        before_rivals.get(&content_id(&forged)).map(Vec::as_slice),
++        Some(&[AppMessageInvalidationReason::UndecryptableInCanonicalState][..])
++    );
++    assert_eq!(
++        before_rivals.get(&content_id(&old)).map(Vec::as_slice),
++        Some(&[AppMessageInvalidationReason::BeyondAnchor][..])
++    );
++    assert_eq!(
++        before_rivals
++            .get(&content_id(&forged_in_window))
++            .map(Vec::as_slice),
++        Some(&[AppMessageInvalidationReason::UndecryptableInCanonicalState][..])
++    );
++    // Delivered before the adopting pass moved the tip: the adopted v1 policy
++    // keeps retention equal to the rewind horizon, so it is not withdrawn.
++    assert!(!before_rivals.contains_key(&content_id(&aged)));
++    for (message_id, reasons) in &announced {
++        assert_eq!(reasons.len(), 1, "{message_id:?} announced {reasons:?}");
++    }
++    assert_eq!(
++        announced, before_rivals,
++        "no later pass announces or rewrites an earlier withdrawal"
++    );
++}
++
++/// The adopted policy keeps `app_message_past_epoch_limit` equal to the rewind
++/// horizon, so a pass never reads a row past retention. Under a shorter
++/// retention it does, and that withdrawal stands too.
++#[cfg(feature = "test-policy-overrides")]
++#[test]
++fn witness_completeness_a_retention_withdrawal_is_announced_once() {
++    let (mut alice, _alice_storage) = build_client(b"alice");
++    let carol_storage = SqliteAccountStorage::in_memory_for_test().unwrap();
++    let mut carol = EngineBuilder::new(carol_storage.clone())
++        .legacy_compatibility_profile()
++        .identity(pad32(b"carol"))
++        .account_identity_proof_signer(proof_signer(b"carol"))
++        .feature_registry(selfremove_registry())
++        .peeler(Box::new(MockPeeler))
++        .max_past_epochs(1)
++        .build()
++        .unwrap();
++    let group = create_reservation_test_group(&mut alice, &mut carol, "retention once");
++    carol
++        .set_group_convergence_policy(
++            &group,
++            CanonicalizationPolicy {
++                app_message_past_epoch_limit: 1,
++                ..CanonicalizationPolicy::default()
++            },
++        )
++        .expect("group convergence policy persisted");
++    let mut announced = Announced::new();
++    let aged = send_app(&mut alice, &group, b"older than retention".to_vec());
++    for index in 0..3 {
++        let commit = alice_rename_commit(&mut alice, &group, &format!("step-{index}"));
++        carol
++            .buffer_openmls_convergence_message_at(&group, commit, 1_000_000)
++            .unwrap();
++    }
++    carol
++        .advance_convergence_inputs_until_settled(&group, 2_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++    carol
++        .buffer_openmls_convergence_message_at(&group, aged.clone(), 3_000_000)
++        .unwrap();
++    carol
++        .advance_convergence_inputs_until_settled(&group, 4_000_000)
++        .unwrap();
++    tally_withdrawals(&mut carol, &mut announced);
++    assert_eq!(
++        announced.get(&content_id(&aged)).map(Vec::as_slice),
++        Some(&[AppMessageInvalidationReason::BeyondAppRetention][..]),
++        "{announced:?}"
++    );
++    let before_rivals = announced.clone();
++    for round in 0..2u64 {
++        let own = carol
++            .send(SendIntent::UpdateGroupData {
++                group_id: group.clone(),
++                name: Some(format!("carol-{round}")),
++                description: None,
++            })
++            .unwrap();
++        let (_, pending) = evolution(own);
++        carol.confirm_published(pending).unwrap();
++        let rival = alice_rename_commit(&mut alice, &group, &format!("alice-{round}"));
++        let at = 5_000_000 + round * 2_000_000;
++        carol
++            .buffer_openmls_convergence_message_at(&group, rival, at)
++            .unwrap();
++        carol
++            .advance_convergence_inputs_until_settled(&group, at + 1_000_000)
++            .unwrap();
++        tally_withdrawals(&mut carol, &mut announced);
++    }
++    assert_eq!(
++        announced, before_rivals,
++        "no later pass announces or rewrites it"
++    );
++}
+diff --git a/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs b/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
+index 8f2005a1d8e7884266b9799e22c61915ae1018be..9e7f0dc0285f3e356ab060b59eb15c6fcdfd730f 100644
+--- a/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
++++ b/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
+@@ -1295,3 +1295,294 @@ fn candidate_branch_recovery_enforces_copy_history_floor() {
+     );
+     assert_eq!(carol.epoch(&group_id).unwrap(), EpochId(3));
+ }
++
++// ----------------------------------------------------------------------------
++// Witness completeness: branch selection must depend on the messages received,
++// not on which of them a device delivered before a reorg withdrew them.
++// ----------------------------------------------------------------------------
++
++/// Every `AppMessageInvalidated` a member has announced, by message id.
++type Withdrawals = HashMap<MessageId, Vec<cgka_traits::engine::AppMessageInvalidationReason>>;
++
++/// Four members of one group, each with the withdrawals it announced.
++struct Members {
++    engines: Vec<Engine<SqliteAccountStorage>>,
++    withdrawals: Vec<Withdrawals>,
++    group_id: GroupId,
++}
++
++const A: usize = 0;
++const B: usize = 1;
++const C: usize = 2;
++const D: usize = 3;
++
++impl Members {
++    /// `a` founds the group with `b` as a second admin, then invites `c` and `d`.
++    fn found(tag: &str) -> Self {
++        let mut engines: Vec<_> = ["a", "b", "c", "d"]
++            .iter()
++            .map(|name| build_client(format!("{tag}-{name}").as_bytes()))
++            .collect();
++        let b_kp = engines[B].fresh_key_package().unwrap();
++        let b_id = engines[B].self_id();
++        let (group_id, create) = engines[A]
++            .create_group(CreateGroupRequest {
++                name: tag.into(),
++                description: String::new(),
++                members: vec![b_kp],
++                required_features: vec![],
++                app_components: vec![],
++                initial_admins: vec![b_id],
++            })
++            .unwrap();
++        match create {
++            SendResult::GroupCreated { pending, welcomes } => {
++                let welcome = seal_and_bind(&mut engines[A], &welcomes).remove(0);
++                engines[A].confirm_published(pending).unwrap();
++                join_raw(&mut engines[B], welcome).unwrap();
++            }
++            other => panic!("unexpected create result: {other:?}"),
++        }
++        let mut members = Self {
++            withdrawals: vec![Withdrawals::new(); engines.len()],
++            engines,
++            group_id,
++        };
++        for invitee in [C, D] {
++            let kp = members.engines[invitee].fresh_key_package().unwrap();
++            let commit = match members.engines[A]
++                .send(SendIntent::Invite {
++                    group_id: members.group_id.clone(),
++                    key_packages: vec![kp],
++                    initial_admins: vec![],
++                })
++                .unwrap()
++            {
++                SendResult::GroupEvolution {
++                    msg,
++                    pending,
++                    welcomes,
++                    ..
++                } => {
++                    let welcome = seal_and_bind(&mut members.engines[A], &welcomes).remove(0);
++                    members.engines[A].confirm_published(pending).unwrap();
++                    join_raw(&mut members.engines[invitee], welcome).unwrap();
++                    msg
++                }
++                other => panic!("unexpected invite result: {other:?}"),
++            };
++            for member in [B, C] {
++                if member != invitee {
++                    members.deliver(member, &[&commit]);
++                }
++            }
++        }
++        members
++    }
++
++    /// Delivers `msgs` to `member` and lets it settle the way a host's
++    /// scheduler does: converge, retry the rows it could not peel, repeat.
++    fn deliver(&mut self, member: usize, msgs: &[&TransportMessage]) {
++        let group_id = self.group_id.clone();
++        let engine = &mut self.engines[member];
++        for msg in msgs {
++            let _ = engine.ingest(route((*msg).clone(), &group_id));
++        }
++        for _ in 0..8 {
++            let _ = engine.converge_stored_openmls_messages_at(&group_id, u64::MAX);
++            if engine.retry_deferred_peels(&group_id).unwrap_or(0) == 0 {
++                let _ = engine.converge_stored_openmls_messages_at(&group_id, u64::MAX);
++                break;
++            }
++        }
++        for event in engine.drain_events() {
++            if let cgka_traits::engine::GroupEvent::AppMessageInvalidated {
++                message_id,
++                reason,
++                ..
++            } = event
++            {
++                self.withdrawals[member]
++                    .entry(message_id)
++                    .or_default()
++                    .push(reason);
++            }
++        }
++    }
++
++    fn rename(&mut self, member: usize, name: &str) -> TransportMessage {
++        let group_id = self.group_id.clone();
++        evolve(
++            &mut self.engines[member],
++            SendIntent::UpdateGroupData {
++                group_id,
++                name: Some(name.into()),
++                description: None,
++            },
++        )
++    }
++
++    fn chat(&mut self, member: usize, body: &str) -> TransportMessage {
++        let group_id = self.group_id.clone();
++        chat(&mut self.engines[member], &group_id, body)
++    }
++
++    /// (epoch, group name) of each member's selected branch.
++    fn views(&self) -> Vec<(u64, String)> {
++        self.engines
++            .iter()
++            .map(|engine| {
++                let record = engine.group_record(&self.group_id).unwrap();
++                (engine.epoch(&self.group_id).unwrap().0, record.name)
++            })
++            .collect()
++    }
++}
++
++/// Partition {a, c} | {b, d} at one epoch, with application traffic from two
++/// senders on each side. Branch A is one commit deeper, and `d` alone hears it
++/// first: it moves to A, which withdraws `b`'s application it had delivered on
++/// B. Then `b`, still cut off, makes B two commits deeper than A and `d` hears
++/// that too; finally everyone receives everything.
++///
++/// Returns the members after the heal and `b`'s application that `d`
++/// delivered and then withdrew.
++fn witnesses_on_both_sides_then_d_moves_first(tag: &str) -> (Members, TransportMessage) {
++    let mut m = Members::found(tag);
++    let ca1 = m.rename(A, "A1");
++    m.deliver(C, &[&ca1]);
++    let cb1 = m.rename(B, "B1");
++    m.deliver(D, &[&cb1]);
++    let ma = m.chat(A, "a on A");
++    let mc = m.chat(C, "c on A");
++    m.deliver(C, &[&ma]);
++    m.deliver(A, &[&mc]);
++    let mb = m.chat(B, "b on B");
++    let md = m.chat(D, "d on B");
++    m.deliver(D, &[&mb]);
++    m.deliver(B, &[&md]);
++    let ca2 = m.rename(A, "A2");
++    m.deliver(C, &[&ca2]);
++
++    m.deliver(D, &[&ca1, &ma, &mc, &ca2]);
++    assert_eq!(m.views()[D].1, "A2", "d moves to the deeper branch A");
++
++    let cb2 = m.rename(B, "B2");
++    let cb3 = m.rename(B, "B3");
++    m.deliver(D, &[&cb2, &cb3]);
++
++    let b_side = [&cb1, &mb, &md, &cb2, &cb3];
++    let a_side = [&ca1, &ma, &mc, &ca2];
++    m.deliver(A, &b_side);
++    m.deliver(C, &b_side);
++    m.deliver(B, &a_side);
++    m.deliver(D, &[&cb1, &mb, &md, &cb2, &cb3, &ca1, &ma, &mc, &ca2]);
++    for member in [A, B, C, D] {
++        m.deliver(member, &[]);
++    }
++    (m, mb)
++}
++
++#[test]
++fn witness_completeness_same_messages_select_the_same_branch() {
++    // Pre-fix, `d` scored B without the witness it had delivered and then
++    // withdrawn, found a tie with A and kept A by witness quorum: a, b and c on
++    // B3, d on A2, every message delivered and nothing left to change it.
++    let (m, _) = witnesses_on_both_sides_then_d_moves_first("witness-same-branch");
++    let views = m.views();
++    assert!(
++        views.iter().all(|view| *view == views[0]),
++        "members that received the same messages must select the same branch: {views:?}"
++    );
++    assert_eq!(views[0].1, "B3");
++}
++
++#[test]
++fn witness_completeness_a_re_admitted_withdrawal_is_announced_once() {
++    // The withdrawn application witnesses its branch on every later pass; none
++    // of those passes may withdraw or announce it again.
++    let (mut m, _) = witnesses_on_both_sides_then_d_moves_first("witness-once");
++    assert!(
++        m.withdrawals[D]
++            .values()
++            .any(|reasons| reasons
++                == &[cgka_traits::engine::AppMessageInvalidationReason::LosingBranch]),
++        "d withdrew what it had delivered on the branch it left: {:?}",
++        m.withdrawals[D]
++    );
++    // More passes on every member while branch A is still inside the rewind
++    // horizon, so each pass re-admits the withdrawn rows beside a live rival.
++    for round in 0..2 {
++        let commit = m.rename(B, &format!("B{}", 4 + round));
++        let fresh = m.chat(B, &format!("b after B{}", 4 + round));
++        for member in [A, C, D] {
++            m.deliver(member, &[&commit, &fresh]);
++        }
++    }
++    let views = m.views();
++    assert!(views.iter().all(|view| *view == views[0]), "{views:?}");
++    for (member, withdrawals) in m.withdrawals.iter().enumerate() {
++        for (message_id, reasons) in withdrawals {
++            assert_eq!(
++                reasons.len(),
++                1,
++                "member {member} announced {message_id:?} {} times: {reasons:?}",
++                reasons.len()
++            );
++        }
++    }
++}
++
++/// The rival halves of a fork in which branch B's witnesses sit at B's first
++/// epoch, below its tip. `a` and `c` never held any epoch of B, so they read
++/// those witnesses only through candidate state. With `witnesses_last`, both
++/// receive B's two commits before B's witnesses.
++fn witnesses_below_the_tip(tag: &str, witnesses_last: bool) -> Vec<(u64, String)> {
++    let mut m = Members::found(tag);
++    let ca1 = m.rename(A, "A1");
++    m.deliver(C, &[&ca1]);
++    let cb1 = m.rename(B, "B1");
++    m.deliver(D, &[&cb1]);
++    let mb = m.chat(B, "b at B1");
++    let md = m.chat(D, "d at B1");
++    m.deliver(D, &[&mb]);
++    m.deliver(B, &[&md]);
++    let cb2 = m.rename(B, "B2");
++    m.deliver(D, &[&cb2]);
++    let ca2 = m.rename(A, "A2");
++    m.deliver(C, &[&ca2]);
++    let ma = m.chat(A, "a at A2");
++    m.deliver(C, &[&ma]);
++
++    for member in [A, C] {
++        if witnesses_last {
++            m.deliver(member, &[&cb1, &cb2]);
++            m.deliver(member, &[&mb, &md]);
++        } else {
++            m.deliver(member, &[&cb1, &mb, &md, &cb2]);
++        }
++    }
++    for member in [B, D] {
++        m.deliver(member, &[&ca1, &ca2, &ma]);
++    }
++    for member in [A, B, C, D] {
++        m.deliver(member, &[]);
++    }
++    m.views()
++}
++
++#[test]
++fn witness_completeness_witnesses_below_a_tip_count_in_any_arrival_order() {
++    // Branch A carries one sender's traffic, branch B two senders' at one
++    // epoch: B wins on the witness quorum. Whether `a` and `c` received B's
++    // witnesses before or after B's next commit must not change that.
++    for witnesses_last in [false, true] {
++        let tag = format!("witness-below-tip-{witnesses_last}");
++        let views = witnesses_below_the_tip(&tag, witnesses_last);
++        assert!(
++            views.iter().all(|view| *view == (5, "B2".to_owned())),
++            "members that received the same messages must select the same branch \
++             (witnesses last: {witnesses_last}): {views:?}"
++        );
++    }
++}

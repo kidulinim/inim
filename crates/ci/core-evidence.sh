@@ -19,7 +19,8 @@
 #   C6  test.log: the K8 skip line is present exactly when the runner is not
 #       root (toolchain.txt last line = uid), so the skip is never silent
 #   C7  e0-report.txt: the E-0 measurements were written (E0-1a, E0-1b,
-#       E0-2a, E0-2b, E0-3, E0-4a, E0-4e PASS, E0-5, E0-6 n=2/32/100)
+#       E0-1c, E0-2a, E0-2b, E0-3, E0-4a, E0-4e PASS, E0-5, E0-6 n=2/32/100;
+#       and V8, whose engine-level harness reports here)
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK)
@@ -87,6 +88,7 @@ tests::refusals
 keystore::tests::hkdf_db_keys
 e0_1a_pins
 e0_1b_no_transport_crates
+e0_1c_fork_is_the_tag_plus_the_patch
 e0_2a_one_to_one
 e0_2b_group_invite_remove
 e0_2c_identity_binding
@@ -124,9 +126,14 @@ p2_invalidation
 p3_own_message_on_losing_branch
 c1_restart_boundaries
 c2_sigkill_stress
+v1_fault_campaign
 v1b_fault_campaign_one_side
 v2_concurrent_commits
 v3_partition_fork_deeper_branch_merges
+v5_removed_member_on_a_rival_branch_hears_its_removal
+v6_policy_refusal_pauses_commits_and_ends_messages
+v7_rejoin_offer_follows_its_author
+v8_same_messages_select_the_same_branch
 a_messages_on_both_branches
 a_one_message_on_the_tie_break_losing_branch
 a_message_on_the_winning_branch_after_the_switch
@@ -183,7 +190,7 @@ else
 fi
 # C7
 if [ -f e0-report.txt ]; then
-  for m in '^E0-1a ' '^E0-1b ' '^E0-2a ' '^E0-2b ' '^E0-3 ' '^E0-4a ' '^E0-4e .* PASS ' '^E0-5 ' '^E0-6 n=2:' '^E0-6 n=32:' '^E0-6 n=100:'; do
+  for m in '^E0-1a ' '^E0-1b ' '^E0-1c ' '^E0-2a ' '^E0-2b ' '^E0-3 ' '^E0-4a ' '^E0-4e .* PASS ' '^E0-5 ' '^E0-6 n=2:' '^E0-6 n=32:' '^E0-6 n=100:' '^V8 '; do
     grep -q -E "$m" e0-report.txt || fail "C7:$m"
   done
 else
@@ -192,7 +199,8 @@ fi
 # C8
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
-           '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
+           '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1 20 seeds .*finding 10: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
+           '^V5 ' '^V6 ' '^V7 ' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

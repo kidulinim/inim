@@ -46,14 +46,15 @@ than 6 571 bytes was handed to the simulated transport.
 | P3 | D05 | `p3_own_message_on_losing_branch` | an own message accepted while the sender's commit is pending (queued, regenerated later) gets the transport id it goes out under; the sender's own row of a message on a branch that loses becomes `invalidated` and the node emits `MessageInvalidated` with that transport id |
 | C1 | D06 | `c1_restart_boundaries` | a node restarts (all handles dropped) at each boundary — after `send` before freezing; after freezing before the first fragment; between fragments; after `ingest` before the `ACK`; after DELIVERED arrived before confirming; after confirming before the owed Welcome; with a reassembly in progress — and afterwards: no message lost or doubled in `messages`, no epoch applied twice, snapshots equal |
 | C2 | D06 (= §15.1 "Engine crash safety") | `c2_sigkill_stress` | a child process runs 3 nodes on encrypted files with a file-backed network: 60 steps of messages (every 5th one of 10–20 KB, so fragmented), a rename every 10 steps, one invite; killed with `SIGKILL` at seeded times 15 times during the workload, then runs to completion. Every logical message exactly once in each receiver's `messages`; none missing; no `GroupUnrecoverable`; snapshots equal; a fresh message from each node arrives |
-| V1 | D07 | `v1_fault_campaign` | 20 seeds × 5 nodes: per-datagram loss 10 %, duplication 10 %, delay 0–2 s (reordering), one partition splitting the nodes 2 / 3 for 30–120 s, then healed; concurrent renames, invites, a removal and messages. After the network settles: snapshots equal for every member; every not-invalidated message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
-| V1b | D07 | `v1b_fault_campaign_one_side` | V1's campaign (20 seeds × 5 nodes, same faults, partition, invite, removal, messages) with the renames by one admin, so no fork spans the partition: snapshots equal for every member; every message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
-| V2 | D07 | `v2_concurrent_commits` | two admins commit in the same epoch under delay and duplication; all members converge on one branch; nothing applied before its publication was confirmed (no epoch change at the committer before the first DELIVERED) |
+| V1 | D07 (+ AC-T-16) | `v1_fault_campaign` | 20 seeds × 5 nodes: per-datagram loss 10 %, duplication 10 %, delay 0–2 s (reordering), one partition splitting the nodes 2 / 3 for 30–120 s, then healed; concurrent renames, invites, a removal and messages. After the network settles: snapshots equal for every member; every not-invalidated message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
+| V1b | D07 (+ AC-T-16) | `v1b_fault_campaign_one_side` | V1's campaign (20 seeds × 5 nodes, same faults, partition, invite, removal, messages) with the renames by one admin, so no fork spans the partition: snapshots equal for every member; every message delivered exactly once to every member of its epoch; no `GroupUnrecoverable` |
+| V2 | D07 (= AC-T-16) | `v2_concurrent_commits` | two admins commit in the same epoch under delay and duplication; all members converge on one branch; nothing applied before its publication was confirmed (no epoch change at the committer before the first DELIVERED) |
 | V3 | D07 | `v3_partition_fork_deeper_branch_merges` | 5 seeds (`INIM_P3_V3_RUNS`), 4 nodes, 2\|2 partition for 120 s: the two admins rename in the same epoch, one side renames again (its branch deeper), the other side posts; after the heal every member is on the deeper branch and the delivered message on the other branch is `invalidated` |
 | V4 | D07 | `crates/inim-mls/tests/partition_fork.rs` (13 tests), `partition_fork_with_messages_merges` | a 2\|2 partition fork of two admins' commits, each applied on its side, merges after the heal onto one branch on every member, and every app message of that branch reaches every member: with messages on both branches, on either side of the tie-break, on the winning branch before the switch, and with a child commit arriving before its parent (with a convergence pass between) |
 | V5 | D07 | `v5_removed_member_on_a_rival_branch_hears_its_removal` | a member that sat on a rival branch while it was removed on the selected one (until two fanout-maintenance rounds after its removal it hears only the rival's committer) receives the selected branch's commits, selects that branch and records its removal (`removed` in its group record); its row of the message it posted on the rival branch becomes `invalidated`; the other members end on the selected branch; the network settles |
 | V6 | D07 | `v6_policy_refusal_pauses_commits_and_ends_messages` | our router refuses a member (simulated I2CP `MessageStatus` 5, E-5) while a message to it is unacknowledged: that message and later ones end for that member and reach the others; an own commit's target to it stays owed, unsent, with no attempt spent; the member stays at the epoch before that commit while others commit on top; in a group where every other member is refused a message and a rename fail at once with `AccessRevoked` and the epoch does not change; allowed again, the commit goes out, every member's snapshot is equal, the ended messages never reach it and a new one does; a paused commit target is still owed 1 h before `sync_window` and ended after it |
 | V7 | D07 | `v7_rejoin_offer_follows_its_author` | an invitee holds a rejoin offer from a re-issued invite (its copy kept); with the author unreachable its query answers `Unconfirmed` within 40 s, then `Current`; when branch selection turns back to the branch of the invitee's copy (everyone on it), the author tells the invitee the offer is withdrawn: it is not listed (`RejoinOfferChanged` once, `current` false), the query answers `Withdrawn`, `confirm_rejoin` is refused (`offer_withdrawn`), a late older `OFFER_STATE` does not list it again; every member's snapshot is equal and the invitee's next message reaches all four others |
+| V8 | D07 | `crates/inim-mls/tests/witness_completeness.rs`, `v8_same_messages_select_the_same_branch` | engine level (E-0 harness, INIM's peeler): partition {a, c} \| {b, d}, a fork in epoch 1 with application messages from two senders on each side; one member delivers one side's messages, moves to the other branch, then hears the first branch grow deeper; after the heal all four members, holding the same messages, are on one branch (fails on MDK v0.23.0: the member that delivered the withdrawn messages stays apart; ADR-022) |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
 | X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
@@ -64,7 +65,9 @@ than 6 571 bytes was handed to the simulated transport.
 | F4 | D09 | `f4_import` | a pasted kind-0 of the own npub is verified and its allowed fields kept with the original signature; editing re-signs; a pasted kind-0 of another npub is refused |
 
 Rows marked "(= §15.1 …)" are the same criterion as that §15.1 row; C2 is
-§15.1 "Engine crash safety", the F rows §15.1 "Profiles", X4 AC-T-23.
+§15.1 "Engine crash safety", the F rows §15.1 "Profiles", X4 AC-T-23, V2
+AC-T-16 ("Concurrent commits in one epoch; publish-before-apply"), which V1
+and V1b also exercise (marked "+").
 
 ## Changes before the first run (2026-12-14)
 
@@ -113,6 +116,18 @@ Added before their first run, for results finding 9 (owner decision
   it with the other types: W3's vectors gain three `OFFER_STATE` frames and
   three malformed bodies, and the "unknown type" vector moves from 11 to 12
   (W1 and W3 criteria unchanged).
+- **V8** (finding 9b): same messages, same branch, at engine level; it fails
+  on MDK v0.23.0 and passes on INIM's fork (ADR-022; E0-1c in
+  e0-test-matrix.md checks the fork).
+- **AC-T-16 ← V2 (+ V1, V1b)**: the register's §15.1 row is verified by these
+  rows (owner decision 2026-12-16); no criterion changes.
+- **V1** is a criterion again (no longer ignored): finding 9 is closed by
+  9a, 9b and 9c (local status in p3-results.md). Its user consents to a rejoin offer only after asking the
+  offer's author (`check_rejoin_offer`) and not when the answer is
+  `Withdrawn`, as V7 specifies. Its report adds two numbers for finding 10,
+  which are **not** criteria: messages invalidated at their sender, and
+  messages invalidated at some member but delivered to at least one member
+  of the final group.
 
 ## Run
 

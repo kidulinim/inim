@@ -1,7 +1,9 @@
 # ADR-004: Commit ordering and fork recovery
 
-Status: **accepted** (2026-12-14) — the engine's convergence, unmodified;
-INIM's CR-1…CR-4 withdrawn (spec v0.12 §6.7). Verified by E-0 locally and by the CI run of record [49204527254](
+Status: **accepted** (2026-12-14) — the engine's convergence; INIM's
+CR-1…CR-4 withdrawn (spec v0.12 §6.7). **Revision 2 (2026-12-16):** the
+engine is built from INIM's fork of the same tag with one patch to what
+counts as a witness (ADR-022); the rules below are unchanged. Verified by E-0 locally and by the CI run of record [49204527254](
 https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 repeats it over real frames.
 
 ## Context
@@ -12,7 +14,8 @@ wins, CR-4 ACK carries epoch + authenticator, FORKED on mismatch.
 
 ## Decision
 The pinned engine (ADR-001, MDK `v0.23.0`) implements commit ordering as part
-of Marmot v2, and INIM uses it as it is:
+of Marmot v2, and INIM uses it as it is, built from its fork `v0.23.0-inim.1`
+(ADR-022):
 
 - **Publish-before-apply**: a local commit is staged, published, and applied
   only after the host confirms publication. INIM confirms on the **first
@@ -60,8 +63,14 @@ of Marmot v2, and INIM uses it as it is:
 - **Own work on the losing branch (Phase 3, 2026-12-15)**: the engine
   decides, the node acts (ADR-021 item 7, p3-binding §12): own messages
   marked, own changes re-issued or reported, a lost invite re-issued with
-  fresh KeyPackages, the invitee rejoins on consent (rows G4, P3). Open: a
-  rejoined copy can be stranded when selection turns again (finding 9).
+  fresh KeyPackages, the invitee rejoins on consent (rows G4, P3).
+- **Same messages, same branch (revision 2, 2026-12-16; results finding
+  9)**: V1 split 1–2 of 20 seeds. Three causes, all fixed: a member removed on
+  the selected branch while on a rival one never heard of it (9c: a commit
+  keeps the targets of members who left until `sync_window`, row V5); a
+  rejoin offer outlived its author's selection (9a: `OFFER_STATE`, row V7);
+  the engine counted witnesses by local history (9b: ADR-022, rows V8 and
+  E0-1c).
 
 ## Group status shown to the user (Phase 3)
 Engine lifecycle `Unrecoverable` → **`FORKED`** (sending halts); `Recovering`

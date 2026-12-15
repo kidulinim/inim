@@ -61,6 +61,10 @@ Phase 3 moves to that run, which is on a commit in `main`.
 | V2 | `v2_concurrent_commits` | PASS | 5 seeds: all members on one branch (the lower committer's, as convergence.md orders); no committer applied its commit before its first DELIVERED |
 | V3 | `v3_partition_fork_deeper_branch_merges` | PASS | 5 of 5 runs (20 of 20 with `INIM_P3_V3_RUNS=20`): every member on Bob's deeper branch, Carol's row of Alice's message `invalidated`; before the group wrap it needed the retry order (B6): 1 of 10 without it |
 | V4 | `partition_fork.rs` (13), `partition_fork_with_messages_merges` | PASS | engine level, 2\|2 partition fork: messages on both branches, on either tie-break side, on the winning branch before the switch, child commit before parent (with a pass between, and at node timing): all merge and keep every message of the winning branch; 8 controls; through the node with messages on both branches: merged (finding 1) |
+| V5 | `v5_removed_member_on_a_rival_branch_hears_its_removal` | PASS (local) | a, b, c at epoch 4 on "A2"; `d` records its removal, its row of its post on Bob's branch `invalidated`; settled. Without the change (finding 9c): `d` never learns it was removed, its row stays `sent`, Alice abandoned 3 targets |
+| V6 | `v6_policy_refusal_pauses_commits_and_ends_messages` | PASS (local) | status 5 after m0: 1 (2 in all); `d` stuck at epoch 1 while a, b, c reached 3; Alice's rename target to `d` `Attempting`, 1 attempt, unchanged while paused; 1:1 send and rename `AccessRevoked`, epoch unchanged; after `allow`: all at epoch 3, `d` holds neither m0 nor m1, holds m2; b, c hold m0 and m1; the paused target still owed 1 h before `sync_window`, ended after it |
+| V7 | `v7_rejoin_offer_follows_its_author` | PASS (local) | at the offer Alice on "from bob 3", Erin on "from alice"; query with Alice unreachable `Unconfirmed`, then `Current`; after Carol's three renames all five on "from carol 3" (epoch 6); the offer no longer listed, one `RejoinOfferChanged` (false), query `Withdrawn`, consent `offer_withdrawn`, a late older state changes nothing; Erin's message reached 4 of 4. Before the change (seed 1012's mechanism): consent succeeded and stranded Erin — her message reached 0 of 4 |
+| V8 | `witness_completeness.rs`, `v8_same_messages_select_the_same_branch` | PASS (local) | after the heal all four on "B3" (epoch 4); on MDK v0.23.0 `d` stays on "A2" (epoch 3) for good (finding 9b) |
 | X1 | `x1_bip340` | PASS | 19 vectors: 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256) |
 | X2 | `x2_marmot_app_event` | PASS | kind-1210 example → `126e4707…1f52` (MDK and the canonical preimage); a profile.update app event crossed the engine unchanged |
 | X3 | `x3_mdk_vectors` | PASS | `current-profile-required-set/v1` over the binding: outcomes as expected; required set `0x0006`, `0x0008`, `0x8003`, `0x8009` present; the other 33 vectors listed (27 legacy profile, 6 account devices) |
@@ -136,15 +140,56 @@ Phase 3 moves to that run, which is on a commit in `main`.
    whose copy came from the lost invite gets a rejoin offer and keeps its
    copy until the user consents (`confirm_rejoin`); a Welcome ACK after its
    invite lost changes nothing (it crashed the node before). Rows G4, P3.
-9. **A rejoined copy can be stranded (open).** When branch selection turns
-   again after an invitee accepted a rejoin offer (later witnesses can
-   change it inside the rewind horizon), the rejoined copy, installed above
-   the fork, cannot follow, and the Welcome of the re-selected branch is
-   refused as already used. MDK's answer for a stranded copy is its member
-   recovery (the copy reads `Unrecoverable`, asks an admin, gets a fresh
-   remove-and-add); INIM does not implement it yet. V1 hits it in about 4 %
-   of seeds. Next: member recovery over the binding, or holding a rejoin
-   offer until the offer's branch is past the rewind horizon.
+9. **V1 split 1–2 of 20 seeds — three causes, fixed (2026-12-16).** The
+   description above (a stranded rejoined copy) was wrong: a trace of every
+   member's selected branch over time (`v1_trace`, kept as an ignored
+   diagnostic test) on 120 unbiased runs found three mechanisms, none of
+   them a stranded copy (91 clean, 21 legitimate rejoin offers, 7 cases of
+   9a, 1 of 9b; targeted runs of seeds 1007 and 1014 found more of each):
+   - **9a, a stale rejoin offer (≈ 6 % of runs).** The offer's author left
+     the branch the offer came from (later witnesses turned selection back),
+     the invitee's own copy was on the selected branch again, and consenting
+     to the offer replaced it with a copy that was not (seed 1012). MDK
+     cannot withdraw a delivered Welcome. Fixed in the binding: frame
+     `OFFER_STATE` — the author tells the invitee when the commit its Welcome
+     came from moves on or off its selected branch; the invitee hides a
+     withdrawn offer, refuses consent to it and asks the author before
+     consenting (ADR-021 item 9, p3-binding §12, row V7).
+   - **9b, a split at equal depth (≈ 1 %).** The engine counted witnesses by
+     local history: an application message a device had delivered stopped
+     counting when a reorg withdrew it, while a device that only held it
+     deferred still counted it; at equal commit depth the quorum decided
+     differently per device, for good. Reproduced on MDK alone (its own
+     suite and epoch-sealed peeler); a second history dependency of the same
+     kind (a rival branch's witnesses below its tip, readable only if they
+     arrived early) was found with it. Fixed in INIM's fork of MDK
+     `v0.23.0-inim.1` (ADR-022, rows V8 and E0-1c); the issue for MDK is
+     prepared, sending it is the owner's decision.
+   - **9c, a removed member never told.** A member that sat on a rival
+     branch while it was removed on the selected one heard nothing: the node
+     abandoned a commit's targets of members who left the roster, so its own
+     removal never reached it, it believed itself a member, and its own
+     message there stayed `sent`. Fixed in the binding: a commit keeps those
+     targets until `sync_window` (ADR-021 item 5, row V5).
+   With the three fixes no V1 run split (13 full local runs, 260 seeds), but
+   run 13 stopped at seed 1003: a node call returned the engine's
+   `Storage(NotFound)` (`run: Host(Engine(Storage(NotFound)))`). Open; being
+   traced (2026-12-16). The 20 clean runs (400 seeds) are still owed.
+10. **A member that returns to a branch does not see again what it had
+    delivered there (open, not a criterion).** MDK withdraws a delivered
+    application message for good when a reorg moves the member off its
+    branch (mdk#965); if selection turns back, the member does not deliver
+    it again, while the others on that branch have it — a hole in that
+    member's history. INIM's own rows come back (`MessageRestored`); received
+    ones do not. V1's exactly-once check leaves out every message
+    invalidated at any member, so it does not see this; its report now gives
+    two numbers (not criteria): messages invalidated at their sender, and
+    messages invalidated somewhere but delivered to a member of the final
+    group (this finding's signature). The issue for MDK proposes, as an
+    option, a "restored" event where the engine already notices it
+    (`handle_app_message`, the already-delivered message the selected branch
+    decrypts again); it changes what delivery means, so it is a separate
+    decision.
 
 ## Not done in Phase 3 (by design)
 Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8); a

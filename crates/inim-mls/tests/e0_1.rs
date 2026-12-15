@@ -5,7 +5,21 @@ mod support;
 use std::path::PathBuf;
 use std::process::Command;
 
-const MDK_SOURCE: &str = "git+https://github.com/marmot-protocol/mdk?tag=v0.23.0#64d29df981a28d20c9280ecf49edb779ec225d73";
+/// MDK v0.23.0 (the tag the dependency lines name).
+const MDK_V0_23_0: &str = "64d29df981a28d20c9280ecf49edb779ec225d73";
+/// INIM's fork: v0.23.0 plus docs/patches/mdk/0001-witness-completeness.patch
+/// (ADR-022).
+const FORK_COMMIT: &str = "771562304fbb4eef25ccec136017766222fb63d3";
+const FORK_SOURCE: &str = "git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.1#771562304fbb4eef25ccec136017766222fb63d3";
+/// Every package of the MDK repository in the build.
+const MDK_PACKAGES: [&str; 6] = [
+    "cgka-engine",
+    "cgka-traits",
+    "fs-private",
+    "marmot-forensics",
+    "media-store",
+    "storage-sqlite",
+];
 const OPENMLS_REV: &str = "d8f4c85cd43e8ee62723e4ba1d28ec618dd90562";
 const RUSQLITE_REV: &str = "0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58";
 const NOSTR_REV: &str = "4904ffb85f60178375a1dda659a61793f36f03b8";
@@ -43,28 +57,15 @@ fn lock() -> Vec<Pkg> {
         .collect()
 }
 
+/// E0-1a's other pins; its MDK clause is E0-1c's since 2026-12-16 (the
+/// engine comes from INIM's fork of the same tag).
 #[test]
 fn e0_1a_pins() {
     let pkgs = lock();
     let mdk: Vec<&Pkg> = pkgs
         .iter()
-        .filter(|p| {
-            p.source
-                .as_deref()
-                .is_some_and(|s| s.starts_with("git+https://github.com/marmot-protocol/mdk"))
-        })
+        .filter(|p| p.source.as_deref() == Some(FORK_SOURCE))
         .collect();
-    for name in ["cgka-engine", "cgka-traits", "storage-sqlite"] {
-        assert!(mdk.iter().any(|p| p.name == name), "{name} comes from MDK");
-    }
-    for p in &mdk {
-        assert_eq!(
-            p.source.as_deref(),
-            Some(MDK_SOURCE),
-            "{} pinned to the tag commit",
-            p.name
-        );
-    }
     let one = |name: &str| -> &Pkg {
         let v: Vec<&Pkg> = pkgs.iter().filter(|p| p.name == name).collect();
         assert_eq!(v.len(), 1, "exactly one {name}: {v:?}");
@@ -105,6 +106,127 @@ fn e0_1a_pins() {
         openmls.version,
         cipher.version,
         nostr.version
+    ));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "core.quotepath=off"])
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+/// E0-1c: every MDK package comes from INIM's fork, and the fork is MDK
+/// v0.23.0 plus exactly the reviewed patch (ADR-022, DEPENDENCIES.md).
+#[test]
+fn e0_1c_fork_is_the_tag_plus_the_patch() {
+    // Cargo.lock: the six packages at the fork's tag commit, none upstream.
+    let pkgs = lock();
+    let mut fork: Vec<&str> = pkgs
+        .iter()
+        .filter(|p| {
+            p.source
+                .as_deref()
+                .is_some_and(|s| s.contains("github.com/kidulinim/mdk"))
+        })
+        .map(|p| {
+            assert_eq!(p.source.as_deref(), Some(FORK_SOURCE), "{}", p.name);
+            p.name.as_str()
+        })
+        .collect();
+    fork.sort_unstable();
+    assert_eq!(fork, MDK_PACKAGES, "every MDK package from the fork");
+    assert!(
+        pkgs.iter().all(|p| !p
+            .source
+            .as_deref()
+            .is_some_and(|s| s.contains("github.com/marmot-protocol/mdk"))),
+        "no package from upstream MDK"
+    );
+    // Cargo.toml: the dependencies name upstream v0.23.0; the patch maps
+    // every MDK package to the fork's tag.
+    let toml = std::fs::read_to_string(workspace().join("Cargo.toml")).expect("Cargo.toml");
+    for name in ["cgka-engine", "cgka-traits", "storage-sqlite"] {
+        assert!(
+            toml.contains(&format!(
+                "{name} = {{ git = \"https://github.com/marmot-protocol/mdk\", tag = \"v0.23.0\" }}"
+            )),
+            "{name} names upstream v0.23.0"
+        );
+    }
+    let patch = toml
+        .split("[patch.\"https://github.com/marmot-protocol/mdk\"]")
+        .nth(1)
+        .expect("patch section");
+    for name in MDK_PACKAGES {
+        assert!(
+            patch.contains(&format!(
+                "{name} = {{ git = \"https://github.com/kidulinim/mdk\", tag = \"v0.23.0-inim.1\" }}"
+            )),
+            "{name} patched to the fork tag"
+        );
+    }
+    // The fork's checkout: HEAD is the pinned commit, its one parent is
+    // v0.23.0, and the change between them is the reviewed patch byte for
+    // byte.
+    // Cargo checks a git dependency out under $CARGO_HOME/git/checkouts/
+    // <repository>-<hash>/<first 7 hex of the commit>, as a git work tree.
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+        .expect("CARGO_HOME or HOME");
+    let checkouts: Vec<PathBuf> = std::fs::read_dir(cargo_home.join("git/checkouts"))
+        .expect("cargo git checkouts")
+        .filter_map(|e| e.ok().map(|e| e.path().join(&FORK_COMMIT[..7])))
+        .filter(|d| d.join(".git").exists())
+        .filter(|d| git(d, &["rev-parse", "HEAD"]).trim() == FORK_COMMIT)
+        .collect();
+    let checkout = checkouts.first().expect("the fork checkout").as_path();
+    assert_eq!(git(checkout, &["rev-parse", "HEAD"]).trim(), FORK_COMMIT);
+    assert_eq!(
+        git(checkout, &["rev-list", "--parents", "-n", "1", "HEAD"]).trim(),
+        format!("{FORK_COMMIT} {MDK_V0_23_0}"),
+        "one commit on v0.23.0"
+    );
+    let diff = git(
+        checkout,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--full-index",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "HEAD^",
+            "HEAD",
+        ],
+    );
+    let reviewed = std::fs::read_to_string(
+        workspace()
+            .parent()
+            .expect("repository")
+            .join("docs/patches/mdk/0001-witness-completeness.patch"),
+    )
+    .expect("the reviewed patch");
+    let reviewed = &reviewed[reviewed.find("diff --git").expect("a diff")..];
+    assert!(
+        diff == reviewed,
+        "the fork differs from v0.23.0 by exactly the reviewed patch"
+    );
+    support::report(&format!(
+        "E0-1c MDK packages {fork:?} from the fork {}; fork = v0.23.0 ({}) + docs/patches/mdk/0001-witness-completeness.patch ({} diff bytes)",
+        &FORK_COMMIT[..9],
+        &MDK_V0_23_0[..9],
+        diff.len()
     ));
 }
 
