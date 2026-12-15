@@ -174,6 +174,7 @@ outstanding target gets all fragments again).
 | Secondary targets | after the first ACK the others are retried for 14 days (`sync_window`, §6.8), then abandoned (`abandon_secondary_targets`) | §6.8 |
 | Member left the group | its targets of application messages are abandoned; a commit keeps them until `sync_window` (D07 finding 9c) | ADR-021 |
 | `KP_FETCH` | retried on the same schedule; gives up after 6 attempts with `kp_unavailable` | — |
+| Our router refuses a member (`MessageStatus` 5) or the core revokes it | application messages to it end (also unacknowledged earlier ones); commits and owed Welcomes wait unsent, no attempts spent, ended only by `sync_window`, and go out in send order when it is allowed again; every other member refused → `AccessRevoked` at once | ADR-021 item 8 |
 
 Retry is required even without loss: E-10's run of record lost one `ACK`
 (169/170) with every unit delivered.

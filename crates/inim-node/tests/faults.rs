@@ -494,3 +494,163 @@ fn v5_removed_member_on_a_rival_branch_hears_its_removal() {
     assert!(settled);
     g0(&net, "v5");
 }
+
+/// Alice's targets to `who` in every frozen fanout: (commit?, status,
+/// attempts).
+fn targets_to(
+    net: &mut SimNet,
+    who: &str,
+    to: &str,
+) -> Vec<(bool, inim_mls::cgka_traits::FanoutTargetStatus, u32)> {
+    let endpoint = inim_mls::host::endpoint_for(&inim_mls::cgka_traits::types::MemberId::new(
+        net.npub(to).to_vec(),
+    ));
+    net.n(who)
+        .host()
+        .engine
+        .outbound_fanouts()
+        .expect("fanouts")
+        .into_iter()
+        .filter_map(|f| {
+            let i = f.target_index_of(&endpoint)?;
+            Some((
+                f.pending_kind().is_some(),
+                f.target_status(i)?,
+                f.target_attempt_count(i),
+            ))
+        })
+        .collect()
+}
+
+/// V6 (ADR-021 item 8): our own router refuses a member (I2CP
+/// `MessageStatus` 5 after its allowlist entry is removed, E-5). Alice's
+/// router stops accepting `d` while a message of hers to `d` is still
+/// unacknowledged; her node learns it from the status. Then: that message
+/// and her next one end for `d` and reach the others; her rename waits for
+/// `d`, unsent, without spending attempts; `d` stays at the epoch before it
+/// even when Carol commits on top; in a 1:1 group with `d` Alice's message
+/// and rename fail at once with `AccessRevoked`. When Alice allows `d`
+/// again her rename goes out, `d` applies it and Carol's commit, every
+/// member's snapshot is equal, the two ended messages never reach `d`, and
+/// her next message does. A paused commit target is ended by `sync_window`
+/// and not before.
+#[test]
+fn v6_policy_refusal_pauses_commits_and_ends_messages() {
+    let names = ["a", "b", "c", "d"];
+    let mut net = SimNet::new(&names, 6001).expect("net");
+    let group = found(&mut net, "a", &["b", "c", "d"], &["b", "c"]);
+    let one = found(&mut net, "a", &["d"], &[]);
+    assert!(net.settle(600_000).expect("settle"));
+    let (ia, id) = (net.idx("a"), net.idx("d"));
+    let before = epoch(&mut net, "d", &group);
+
+    // An unacknowledged message to d when Alice's router stops accepting d.
+    net.drop_filter = Some(Box::new(move |s: &inim_node::sim::Sent| {
+        s.from == ia && s.to == Some(id)
+    }));
+    let m0 = say_now(&mut net, "a", &group, "m0 before the revocation");
+    net.run_for(5_000).expect("run");
+    net.revoke("a", "d");
+    net.drop_filter = None;
+    assert!(net.settle(900_000).expect("settle"));
+    let refused_after_m0 = net.status5;
+    let m1 = say_now(&mut net, "a", &group, "m1 after the revocation");
+    assert!(net.settle(900_000).expect("settle"));
+
+    // Alice renames; Carol commits on top; d posts (Alice's router drops it).
+    net.call("a", |n, now| n.rename(&group, "A1", now))
+        .expect("rename");
+    assert!(net.settle(900_000).expect("settle"));
+    let paused = targets_to(&mut net, "a", "d");
+    net.call("c", |n, now| n.rename(&group, "C2", now))
+        .expect("rename");
+    let md = say_now(&mut net, "d", &group, "md while refused");
+    // d keeps retrying its post to Alice (her router drops it silently).
+    net.run_for(900_000).expect("run");
+    let stuck = epoch(&mut net, "d", &group);
+    let ahead = assert_snapshots_equal(&mut net, &["a", "b", "c"], &group);
+    let paused_later = targets_to(&mut net, "a", "d");
+
+    // A 1:1 group with d: refused at once, nothing staged.
+    let t = net.now / 1000;
+    let say_one = net.call("a", |n, now| n.send_text(&one, "to d alone", t, now));
+    let rename_one = net.call("a", |n, now| n.rename(&one, "renamed", now));
+    let one_epoch = epoch(&mut net, "a", &one);
+
+    // Allowed again.
+    net.allow("a", "d").expect("allow");
+    assert!(net.settle(3_600_000).expect("settle"));
+    let after = assert_snapshots_equal(&mut net, &["a", "b", "c", "d"], &group);
+    let m2 = say_now(&mut net, "a", &group, "m2 after allowing d again");
+    assert!(net.settle(900_000).expect("settle"));
+    let a = net.npub("a");
+    let d_has = |net: &mut SimNet, id: &str| {
+        rows(net, "d", &group)
+            .iter()
+            .any(|r| r.author == a && r.app_event_id == id)
+    };
+    let (d_m0, d_m1, d_m2) = (
+        d_has(&mut net, &m0),
+        d_has(&mut net, &m1),
+        d_has(&mut net, &m2),
+    );
+    let others_m0_m1: Vec<bool> = ["b", "c"]
+        .iter()
+        .flat_map(|w| {
+            let r = rows(&mut net, w, &group);
+            [m0.clone(), m1.clone()].map(|m| r.iter().any(|x| x.app_event_id == m))
+        })
+        .collect();
+    let d = net.npub("d");
+    let a_has_md = rows(&mut net, "a", &group)
+        .iter()
+        .any(|r| r.author == d && r.app_event_id == md);
+
+    // sync_window ends a paused commit target, and nothing ends it before.
+    net.revoke("a", "d");
+    net.call("a", |n, now| n.rename(&group, "A3", now))
+        .expect("rename");
+    assert!(net.settle(900_000).expect("settle"));
+    let start = net.now;
+    net.run_until(start + inim_node::SYNC_WINDOW_MS - 3_600_000)
+        .expect("run");
+    net.call("a", |n, now| n.on_tick(now)).expect("tick");
+    let before_window = targets_to(&mut net, "a", "d");
+    net.run_until(start + inim_node::SYNC_WINDOW_MS + 120_000)
+        .expect("run");
+    net.call("a", |n, now| n.on_tick(now)).expect("tick");
+    let after_window = targets_to(&mut net, "a", "d");
+
+    report(&format!(
+        "V6 status 5 after m0: {refused_after_m0}, in all {}; d at epoch {before} before, stuck at {stuck} while a, b, c reached {ahead}; Alice's targets to d after her rename {paused:?}, after Carol's commit {paused_later:?}; 1:1 send {:?}, rename {:?}, 1:1 epoch {one_epoch}; after allowing d: all at epoch {after}; d holds m0 {d_m0}, m1 {d_m1}, m2 {d_m2}; b, c hold m0, m1 {others_m0_m1:?}; a holds d's post {a_has_md}; paused rename target 1 h before sync_window {before_window:?}, after it {after_window:?}",
+        net.status5,
+        say_one.as_ref().err().map(|e| e.to_string()),
+        rename_one.as_ref().err().map(|e| e.to_string()),
+    ));
+    assert!(refused_after_m0 >= 1);
+    assert_eq!(stuck, before, "d must stay before Alice's first change");
+    assert!(ahead >= before + 2);
+    assert!(
+        paused
+            .iter()
+            .all(|(commit, s, n)| *commit && s.is_outstanding() && *n == 1),
+        "{paused:?}"
+    );
+    assert_eq!(paused, paused_later, "no attempt spent while paused");
+    assert!(matches!(say_one, Err(NodeError::AccessRevoked)));
+    assert!(matches!(rename_one, Err(NodeError::AccessRevoked)));
+    assert_eq!(after, ahead, "d caught up with no further commit");
+    assert!(!d_m0 && !d_m1 && d_m2, "{d_m0} {d_m1} {d_m2}");
+    assert!(others_m0_m1.iter().all(|x| *x));
+    assert!(
+        before_window
+            .iter()
+            .any(|(commit, s, _)| *commit && s.is_outstanding()),
+        "{before_window:?}"
+    );
+    assert!(
+        after_window.iter().all(|(_, s, _)| !s.is_outstanding()),
+        "{after_window:?}"
+    );
+    g0(&net, "v6");
+}

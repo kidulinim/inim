@@ -107,6 +107,26 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    KeyPackages over `KP_FETCH`; an invitee holding the lost invite's copy
    gets a rejoin offer, which replaces its copy only on the user's consent.
    Details in p3-binding.md §12.
+8. **Transport refused by our own policy** (added 2026-12-16, owner
+   decision; E-5 finding 5): when our router refuses a send to a member
+   (I2CP `MessageStatus` 5 — its key left our F-4 allowlist, fork patch
+   0021), or the core revokes it itself (`Node::set_access`, Phase 4
+   `revoke_client`), nothing more goes out to that member:
+   - application messages owed to it end for good, also those sent before
+     the revocation and not yet acknowledged (`NotDelivered` when no member
+     got the message);
+   - commits (and owed Welcomes) wait: the target stays owed, unsent, and
+     spends no attempts; `sync_window` still ends it. When the core allows
+     the member again (`authorize`, a local event) the frozen bytes go out
+     at once in send order;
+   - when our policy refuses every other member of a group, a send fails at
+     once with `AccessRevoked` and nothing is staged;
+   - when the member revoked us instead, our datagrams are lost silently
+     and we retry on the normal schedule until `sync_window`.
+   **Warning shown on revocation** (with the shared groups, Phase 4): the
+   revoked member stops at our first change in each shared group — it
+   cannot apply anyone's later commits until ours reaches it, because MLS
+   applies commits in order. Row V6.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

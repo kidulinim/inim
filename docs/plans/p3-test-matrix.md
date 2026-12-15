@@ -52,6 +52,7 @@ than 6 571 bytes was handed to the simulated transport.
 | V3 | D07 | `v3_partition_fork_deeper_branch_merges` | 5 seeds (`INIM_P3_V3_RUNS`), 4 nodes, 2\|2 partition for 120 s: the two admins rename in the same epoch, one side renames again (its branch deeper), the other side posts; after the heal every member is on the deeper branch and the delivered message on the other branch is `invalidated` |
 | V4 | D07 | `crates/inim-mls/tests/partition_fork.rs` (13 tests), `partition_fork_with_messages_merges` | a 2\|2 partition fork of two admins' commits, each applied on its side, merges after the heal onto one branch on every member, and every app message of that branch reaches every member: with messages on both branches, on either side of the tie-break, on the winning branch before the switch, and with a child commit arriving before its parent (with a convergence pass between) |
 | V5 | D07 | `v5_removed_member_on_a_rival_branch_hears_its_removal` | a member that sat on a rival branch while it was removed on the selected one (until two fanout-maintenance rounds after its removal it hears only the rival's committer) receives the selected branch's commits, selects that branch and records its removal (`removed` in its group record); its row of the message it posted on the rival branch becomes `invalidated`; the other members end on the selected branch; the network settles |
+| V6 | D07 | `v6_policy_refusal_pauses_commits_and_ends_messages` | our router refuses a member (simulated I2CP `MessageStatus` 5, E-5) while a message to it is unacknowledged: that message and later ones end for that member and reach the others; an own commit's target to it stays owed, unsent, with no attempt spent; the member stays at the epoch before that commit while others commit on top; in a group where every other member is refused a message and a rename fail at once with `AccessRevoked` and the epoch does not change; allowed again, the commit goes out, every member's snapshot is equal, the ended messages never reach it and a new one does; a paused commit target is still owed 1 h before `sync_window` and ended after it |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
 | X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
@@ -104,6 +105,8 @@ Added before their first run, for results finding 9 (owner decision
 
 - **V5** (finding 9c): a commit keeps the targets of members who left
   until `sync_window` (ADR-021 item 5).
+- **V6** (E-5 finding 5): a member refused by our own transport policy
+  (ADR-021 item 8).
 
 ## Run
 

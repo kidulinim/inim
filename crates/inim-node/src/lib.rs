@@ -72,6 +72,10 @@ pub enum NodeError {
     Db(String),
     #[error("refused: {0}")]
     Refused(&'static str),
+    /// Our own transport policy refuses every other member of the group
+    /// (I2CP `MessageStatus` 5, ADR-021 item 8): nothing was sent or staged.
+    #[error("access revoked for every other member")]
+    AccessRevoked,
     /// A crash point was hit (feature `sim`): the node must be dropped.
     #[error("crashed at {0:?}")]
     Crashed(CrashPoint),

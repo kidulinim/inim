@@ -22,7 +22,7 @@ use inim_mls::cgka_traits::transport::{
 };
 use inim_mls::cgka_traits::types::{GroupId, MemberId, MessageId};
 use inim_mls::cgka_traits::{FanoutTargetStatus, OutboundFanout};
-use inim_mls::host::{Acked, Host, Wire, member_of};
+use inim_mls::host::{Acked, Host, Refusal, Wire, endpoint_for, member_of};
 use inim_wire::frag::{Insert, Reassembler, ReassemblyLimits};
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, KpResp,
@@ -102,6 +102,14 @@ pub enum NodeEvent {
     /// An own message marked invalidated is on the selected branch again.
     MessageRestored {
         message_id: Vec<u8>,
+    },
+    /// An own application message reached no member and has no target left
+    /// (`reason` `access_revoked`: our transport policy refuses every member
+    /// it was owed to, ADR-021 item 8).
+    NotDelivered {
+        group: Vec<u8>,
+        message_id: Vec<u8>,
+        reason: &'static str,
     },
     ProfileUpdated {
         npub: Npub,
@@ -267,6 +275,10 @@ pub struct Node {
     reinvite_due: bool,
     /// Groups whose selected branch changed: own rows to check.
     branch_changed: BTreeSet<Vec<u8>>,
+    /// Peers our own transport policy refuses (ADR-021 item 8): learned from
+    /// `MessageStatus` 5 or told by [`Node::set_access`]. Not persisted: after
+    /// a restart the first refused send teaches it again.
+    refused: BTreeSet<Npub>,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -321,6 +333,7 @@ impl Node {
             superseded_due: Vec::new(),
             reinvite_due: false,
             branch_changed: BTreeSet::new(),
+            refused: BTreeSet::new(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -474,6 +487,136 @@ impl Node {
         Ok(())
     }
 
+    /// The transport reports that our own router refused a datagram to
+    /// `to` (I2CP `MessageStatus` 5: the F-4 allowlist no longer holds its
+    /// key, fork patch 0021). Final for application messages; commits and
+    /// Welcomes wait (ADR-021 item 8).
+    pub fn on_send_refused(&mut self, to: Dest, now: u64) -> Result<()> {
+        self.alive()?;
+        let Some(peer) = self.by_dest.get(&to).copied() else {
+            return Ok(());
+        };
+        self.refuse_peer(peer)?;
+        self.pump(now)
+    }
+
+    /// The core changed its own allowlist for `peer` (Phase 4:
+    /// `revoke_client`, `authorize`; ADR-021 item 8).
+    ///
+    /// Revoked: as [`Self::on_send_refused`] — nothing more goes out to
+    /// `peer`; application messages owed to it end (also those sent before
+    /// and not yet acknowledged); commits and Welcomes owed to it wait,
+    /// unsent and without spending attempts, and `sync_window` still ends
+    /// them. **Warning for the user:** a revoked contact who shares a group
+    /// stops at our first change in that group: it cannot apply anyone's
+    /// later commits until ours reaches it (MLS applies commits in order).
+    ///
+    /// Allowed again: what waited for `peer` goes out now, in send order (the
+    /// commits' frozen bytes, then owed Welcomes); ended application
+    /// messages stay ended.
+    pub fn set_access(&mut self, peer: Npub, allowed: bool, now: u64) -> Result<()> {
+        self.alive()?;
+        if !allowed {
+            self.refuse_peer(peer)?;
+            return self.pump(now);
+        }
+        if !self.refused.remove(&peer) {
+            return Ok(());
+        }
+        self.bump("access_allowed");
+        let mut fanouts = self.host.engine.outbound_fanouts()?;
+        fanouts.sort_by(|a, b| {
+            a.created_at_ms()
+                .cmp(&b.created_at_ms())
+                .then_with(|| a.message_id().as_slice().cmp(b.message_id().as_slice()))
+        });
+        let to = member(&peer);
+        let mut w = Collect::default();
+        for mut f in fanouts {
+            self.host.transmit_to(&mut f, &to, now, &mut w)?;
+        }
+        self.host.deliver_owed_welcomes(&mut w)?;
+        self.dispatch(w)?;
+        self.pump(now)
+    }
+
+    /// Stops every send to `peer` (ADR-021 item 8).
+    fn refuse_peer(&mut self, peer: Npub) -> Result<()> {
+        if !self.refused.insert(peer) {
+            return Ok(());
+        }
+        self.bump("access_refused");
+        let frames: Vec<([u8; 16], What)> = self
+            .link
+            .outbound()
+            .filter(|((p, _), _)| *p == peer)
+            .map(|((_, f), o)| (*f, o.what.clone()))
+            .collect();
+        for (frame, what) in frames {
+            self.link.remove(&peer, &frame);
+            if let What::KpFetch = what
+                && let Some(f) = self.fetches.remove(&frame)
+            {
+                self.fail_op(f.op, "access_revoked");
+            }
+        }
+        // Every frozen fanout, not only frames in flight: a target that is
+        // not in the link (no Destination yet) must not go out later.
+        let to = endpoint_for(&member(&peer));
+        for f in self.host.engine.outbound_fanouts()? {
+            let owed = f
+                .target_index_of(&to)
+                .is_some_and(|i| f.outstanding_target_indexes().contains(&i));
+            if owed {
+                let group = f
+                    .group_id()
+                    .map(|g| g.as_slice().to_vec())
+                    .unwrap_or_default();
+                self.refuse_group_target(&peer, f.message_id(), &group)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn refuse_group_target(&mut self, peer: &Npub, id: &MessageId, group: &[u8]) -> Result<()> {
+        match self.host.refuse_target(id, &member(peer))? {
+            Refusal::Paused => self.bump("paused_refused"),
+            Refusal::Closed { reached_none } => {
+                self.bump("closed_refused");
+                if reached_none {
+                    self.events.push(NodeEvent::NotDelivered {
+                        group: group.to_vec(),
+                        message_id: id.as_slice().to_vec(),
+                        reason: "access_revoked",
+                    });
+                }
+            }
+            Refusal::Unknown => {}
+        }
+        Ok(())
+    }
+
+    /// Whether our policy refuses every other member of the group (an empty
+    /// roster or no other member: no).
+    fn every_other_member_refused(&self, gid: &GroupId) -> Result<bool> {
+        if self.refused.is_empty() {
+            return Ok(false);
+        }
+        let Some(roster) = self.host.storage.committed_roster(gid)? else {
+            return Ok(false);
+        };
+        let mut others = roster
+            .members
+            .ids()
+            .iter()
+            .filter(|m| **m != self.me)
+            .peekable();
+        if others.peek().is_none() {
+            return Ok(false);
+        }
+        Ok(others.all(|m| npub_of(m).is_some_and(|p| self.refused.contains(&p))))
+    }
+
     // ------------------------------------------------------------ sending
 
     /// The last check before the transport: no datagram above the frame
@@ -562,6 +705,18 @@ impl Node {
                 self.bump("no_destination");
                 continue;
             }
+            if self.refused.contains(&peer) {
+                // Our policy refuses it: an application message's target
+                // ends, a commit or Welcome waits for `set_access`.
+                match &msg.envelope {
+                    TransportEnvelope::GroupMessage { transport_group_id } => {
+                        let group = transport_group_id.clone();
+                        self.refuse_group_target(&peer, &msg.id, &group)?;
+                    }
+                    TransportEnvelope::Welcome { .. } => self.bump("paused_refused"),
+                }
+                continue;
+            }
             let (body, what) = match &msg.envelope {
                 TransportEnvelope::GroupMessage { transport_group_id } => (
                     EventBody {
@@ -625,6 +780,10 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         let gid = GroupId::new(group.to_vec());
+        if self.every_other_member_refused(&gid)? {
+            self.bump("access_revoked_refused");
+            return Err(NodeError::AccessRevoked);
+        }
         let result = self.host.engine.send(intent)?;
         let queued = match &result {
             SendResult::Queued { intent_id, .. } => Some(intent_id.clone()),
@@ -990,6 +1149,10 @@ impl Node {
     // ---------------------------------------------------- KeyPackages
 
     fn start_fetch(&mut self, op: OpId, peer: Npub, tries: u32) {
+        if self.refused.contains(&peer) {
+            self.fail_op(op, "access_revoked");
+            return;
+        }
         let req = random16();
         self.fetches.insert(req, Fetch { op, peer, tries });
         let body = inim_wire::body::empty_body();

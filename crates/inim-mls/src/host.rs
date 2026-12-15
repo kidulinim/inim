@@ -158,6 +158,20 @@ pub enum Acked {
     Confirmed,
 }
 
+/// What a transport refusal by our own policy did to one target
+/// ([`Host::refuse_target`]; ADR-021 item 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// No outstanding fanout target matches.
+    Unknown,
+    /// A commit's target: it stays owed, unsent, until the member is allowed
+    /// again or `sync_window` ends it.
+    Paused,
+    /// An application message's target: ended for good. `reached_none`: no
+    /// member received the message and no target is left.
+    Closed { reached_none: bool },
+}
+
 /// Re-check interval while queued intents or backlog remain.
 pub const QUEUE_POLL_MS: u64 = 200;
 
@@ -377,6 +391,54 @@ impl Host {
             self.engine.delete_outbound_fanout(fanout.message_id())?;
         }
         Ok(())
+    }
+
+    /// Sends the frozen bytes to `to` alone, if it is an outstanding target
+    /// (a member allowed again, ADR-021 item 8). `false` when it is not.
+    pub fn transmit_to(
+        &mut self,
+        fanout: &mut OutboundFanout,
+        to: &MemberId,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<bool> {
+        let Some(index) = fanout.target_index_of(&endpoint_for(to)) else {
+            return Ok(false);
+        };
+        if !fanout.outstanding_target_indexes().contains(&index) {
+            return Ok(false);
+        }
+        fanout.mark_attempt_started_at(index, now_ms)?;
+        self.engine.put_outbound_fanout(fanout)?;
+        wire.send(&self.id, to, &fanout.request().message);
+        Ok(true)
+    }
+
+    /// Our own transport policy refuses `to` (I2CP `MessageStatus` 5): a
+    /// commit's target is paused, an application message's target ends
+    /// (ADR-021 item 8).
+    pub fn refuse_target(&mut self, id: &MessageId, to: &MemberId) -> Result<Refusal> {
+        let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(Refusal::Unknown);
+        };
+        let Some(index) = fanout.target_index_of(&endpoint_for(to)) else {
+            return Ok(Refusal::Unknown);
+        };
+        if !fanout.outstanding_target_indexes().contains(&index) {
+            return Ok(Refusal::Unknown);
+        }
+        if fanout.pending_kind().is_some() {
+            return Ok(Refusal::Paused);
+        }
+        fanout.mark_target_failed(index)?;
+        self.engine.put_outbound_fanout(&fanout)?;
+        let reached_none = fanout.outstanding_target_indexes().is_empty()
+            && !fanout
+                .target_statuses()
+                .iter()
+                .any(|s| matches!(s, FanoutTargetStatus::Accepted));
+        self.finish_if_done(&fanout)?;
+        Ok(Refusal::Closed { reached_none })
     }
 
     /// Persists one more attempt to `to` (a retry; the first attempt is

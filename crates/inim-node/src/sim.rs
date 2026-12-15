@@ -117,6 +117,14 @@ pub struct SimNet {
     pub lost: u64,
     /// Returns `true` to drop a datagram (tests that drop one fragment).
     pub drop_filter: Option<DropFilter>,
+    /// `(owner, contact)`: the owner's router no longer holds the contact's
+    /// key in its F-4 allowlist (E-5, fork patch 0021). The owner's sends to
+    /// the contact get I2CP `MessageStatus` 5 (the owner's node is told,
+    /// [`Node::on_send_refused`]); the contact's datagrams to the owner are
+    /// dropped silently.
+    pub revoked: BTreeSet<(usize, usize)>,
+    /// Datagrams refused with `MessageStatus` 5.
+    pub status5: u64,
 }
 
 impl std::fmt::Debug for SimNet {
@@ -172,6 +180,8 @@ impl SimNet {
             refused: 0,
             lost: 0,
             drop_filter: None,
+            revoked: BTreeSet::new(),
+            status5: 0,
         };
         for name in names {
             net.add_node(name)?;
@@ -289,6 +299,7 @@ impl SimNet {
         let out = node.take_datagrams();
         let evs = node.take_events();
         self.nodes[i].events.extend(evs);
+        let mut status5: Vec<Dest> = Vec::new();
         for d in out {
             let to = self.dest_index(&d.to);
             self.max_unit = self.max_unit.max(d.bytes.len());
@@ -314,6 +325,15 @@ impl SimNet {
                 self.lost += 1;
                 continue;
             };
+            if self.revoked.contains(&(i, to)) {
+                self.status5 += 1;
+                status5.push(self.nodes[to].dest);
+                continue;
+            }
+            if self.revoked.contains(&(to, i)) {
+                self.lost += 1;
+                continue;
+            }
             if let Some(f) = self.drop_filter.as_mut()
                 && f(&sent)
             {
@@ -336,6 +356,33 @@ impl SimNet {
                     .insert((self.now + delay, self.seq), (i, to, sent.bytes.clone()));
             }
         }
+        // The router answers a refused send at once; the node may stop
+        // sending to that peer (and emits nothing more to it).
+        status5.dedup();
+        for dest in status5 {
+            if self.nodes[i].node.is_none() {
+                break;
+            }
+            let now = self.now;
+            let r = self.node(i).on_send_refused(dest, now);
+            let _ = self.after_call(i, r);
+        }
+    }
+
+    /// `owner`'s router stops accepting `contact` (allowlist entry removed,
+    /// E-5). The owner's node is not told: it learns from `MessageStatus` 5.
+    pub fn revoke(&mut self, owner: &str, contact: &str) {
+        let (o, c) = (self.idx(owner), self.idx(contact));
+        self.revoked.insert((o, c));
+    }
+
+    /// `owner` allows `contact` again: its router accepts the key and its
+    /// node is told (a local event, [`Node::set_access`]).
+    pub fn allow(&mut self, owner: &str, contact: &str) -> Result<()> {
+        let (o, c) = (self.idx(owner), self.idx(contact));
+        self.revoked.remove(&(o, c));
+        let npub = self.nodes[c].npub;
+        self.call(owner, |n, now| n.set_access(npub, true, now))
     }
 
     /// Sends a datagram as if from `from` (a Destination that may not be a
