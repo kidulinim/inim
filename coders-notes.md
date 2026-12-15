@@ -92,7 +92,7 @@ record.
   audit log entry); a mode that needs a retry in two runs of record in a row
   is investigated. A harness leak is never retried.
 - Appendix B (patch `0020`, stand mode `apb`, 30th mode, part 3): B-01 … B-07
-  on two routers ([criteria](docs/plans/appendix-b-test-matrix.md)). The rows
+  on two routers, CI run of record 49414963486 ([criteria](docs/plans/appendix-b-test-matrix.md)). The rows
   are decided by `apb-verdict.py` from the probe's `apb_*` facts and the
   logs; refused LeaseSets are handed over one at a time so each refusal line
   belongs to one session. A session that can publish its LeaseSet now needs

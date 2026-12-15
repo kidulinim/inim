@@ -258,7 +258,7 @@ Rejected alternatives:
   | `els2` | A client outside the list cannot read it. |
   | `elsdeny` | F-4 works on an I2CP session. |
   | `elsrevoke` | An unsolicited republish without the client locks a fresh lookup out. |
-- **CI:** run of record pending (`adr018-results.md`).
+- **CI:** run of record for the enforce part is the Appendix B run [49414963486](https://github.com/kidulinim/inim/actions/runs/49414963486) (patch `0020`, mode `apb`; `adr018-results.md` for the earlier F-4/ADR-018 runs).
 
 ## Not decided here
 

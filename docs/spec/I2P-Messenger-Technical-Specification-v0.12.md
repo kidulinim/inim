@@ -984,6 +984,8 @@ Not built in v0.5, but the design MUST NOT preclude it:
 
 Each row requires: observed behavior on the pinned fork, a two-router test, and log evidence that does not expose secrets.
 
+Verified on the pinned fork (patches 0001–0020): every row on two routers in stand mode `apb`, CI run 49414963486 [M]. B-01 and B-03 are enforced by patch 0020: an I2CP session that can publish its LeaseSet must set `inim.requireClientAuthLeaseSet=true` and may not ask for another type or auth type, and a PSK-authorized LeaseSet is refused.
+
 ---
 
 ## Appendix C — Phase 1 experiments

@@ -1,6 +1,8 @@
 # Appendix B results — rows B-01 … B-07, patch 0020, stand mode `apb`
 
-**Verdict: pending the CI run of record.** On the local runs with fork patches
+**Verdict: PASSED.** CI run of record 49414963486 on commit `9860baa`: build V1-V6 ok (20 patches, `test-i2cp-session-options` in both images), `e1` parts 1-3 green (30 modes), `apb` rows 0-12 OK; the local runs agreed.
+
+On the local runs with fork patches
 `0001–0020` every unit row and every stand row passed. On `0001–0019` the rows
 of the two gaps failed, as expected: a session without the require option was
 created, a reconfigure made a private session public and its ordinary
@@ -14,9 +16,30 @@ own key was accepted and published.
 
 ## Evidence of record
 
-To be filled at close-out: the CI run, its commit, the `apb` directory of part
-3, the `OK(apb)` rows as recorded, and the build job's
-`test-i2cp-session-options` lines in both images.
+- **CI run of record:** 49414963486 (`build-i2pd-fork`) on commit
+  `9860baa504a3828edab6cbaf210ebf4622678570`, branch `l2/ci-split-appendix-b`.
+- **Build job** (6 min 35 s): V1-V6 ok (series `0001-0020`, 20/20), both images
+  built, unit tests passed in both, `test-i2cp-session-options: all checks passed`
+  twice (`build.log` lines 373 and 1269), `result.txt` overall success.
+- **`apb` directory (part 3):** `runs/9860baa…/e1/49414963486-1/apb-20261215T001716Z/`
+  in the `ci-evidence` branch; rows as recorded in `apb.txt`:
+  - `OK(apb): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)`
+  - `OK(apb): C0: S0 accepted (first accept line), on both floodfills; C accepted; key ring entry set; C resolved S0`
+  - `OK(apb): 1: sessions that can publish without the require option, with type 3 or with auth 2 refused (SessionStatus 4, 5 srv.log lines with their refuse reason)`
+  - `OK(apb): 2: reconfigure: N kept private -> 2; N made public -> 3 (one srv.log line); S0 with require=false -> 2, its type-3 LeaseSet still refused`
+  - `OK(apb): 3: type-3 LeaseSet2 and type-1 LeaseSet refused, not published`
+  - `OK(apb): 4: Encrypted LeaseSet2 without the session's X25519 key, or with another one, refused`
+  - `OK(apb): 5: no client auth, PSK with random keys, PSK with the session's own key: all refused`
+  - `OK(apb): 6: S4's LeaseSet accepted; i2cp.leaseSetClient.dh.000 did not add C (HostReply 1, 'Client cookie DH not found'); no 'auth keys read' in srv`
+  - `OK(apb): 7: S5 with i2cp.leaseSetClient.psk.000: DH LeaseSet accepted, C resolved it`
+  - `OK(apb): 8: i2cp.leaseSetPrivKey refused on srv (owner side) and on cli (client side), SessionStatus 4 and the log line on each`
+  - `OK(apb): 9: S7 with i2cp.leaseSetSecret: accepted under the store hash without a secret, C resolved its b33; no leaseSetSecret in the pinned sources`
+  - `OK(apb): 10: no floodfill stored N, R2a, R2b, R3a, R3b, R4a, R4b or R4c; S0, S4, S5, S7 on both; C's lookups of N and R2a: HostReply 1`
+  - `OK(apb): 11: a datagram from C reached S0 and S0's reply reached C`
+  - `OK(apb): 12: srv.log: 13 accept lines, all for S0, S4, S5 or S7; 8 F-12 refusal lines`
+  - `OK(V7): srv_store_hash == F-12 accept line in srv.log`, `DONE (apb: facts recorded; rows checked by apb-verdict.py)`.
+  - The three parts were green with `e1_passed_on_retry: none` each: no mode failed,
+    and no `failed-*` directory is present.
 
 ### First CI run on commit `7bc4158` (run 49365548188), not a run of record
 
@@ -168,6 +191,8 @@ row 0).
 - **Build job** (`build-i2pd-fork.yml` steps run locally on a fresh copy of the
   branch): series `0001–0020` applied (V1, V4: 20/20), both images built, all
   unit tests passed in both, `test-i2cp-session-options` twice; V1–V6 ok.
+- **CI run 49414963486:** all 30 modes green in three parts (part 1 49 min,
+  part 2 62 min, part 3 75 min).
 - **`e1` part 3** (the job's steps with `E1_PART=3`; the parts file cut to
   `apb e10 case1` for time): selftest ALL PASS (162), the three modes PASS,
   V1–V8 ok, the record written as `result-part3.txt` in

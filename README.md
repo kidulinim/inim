@@ -12,14 +12,14 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **E-10 PASSED** — frame size 6571 B (7 tunnel messages), CI run [49229625256](https://github.com/kidulinim/inim/actions/runs/49229625256) ([results](docs/plans/e10-results.md)) |
-| Next | **Phase 3** (L3) with E-10's frame size; **Appendix B** (CI run of record, patch `0020`, mode `apb`), then **E-5, E-7, E-9** (L2); Phase 0 sign-off; see Parallel work |
+| Last milestone | **Appendix B verified** — B-01 … B-07 on two routers, B-01/B-03 enforced by patch `0020`, CI run [49414963486](https://github.com/kidulinim/inim/actions/runs/49414963486) ([results](docs/plans/appendix-b-results.md)) |
+| Next | **Phase 3** (L3) with E-10's frame size; **E-5, E-7, E-9** (L2); Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 17 %** of the project (effort estimate); criteria register: **33 of 154 (21 %)** |
-| Latest status audit | 2026-12-14 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 17 %** of the project (effort estimate); criteria register: **40 of 154 (25 %)** |
+| Latest status audit | 2026-12-15 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 33 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 78 %, Phase 2 about 60 % (implemented, its CI run of record pending), Phases 3–12 not started → ≈ 14 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 40 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 85 %, Phase 2 100 % (its `build-core` run of record done), Phases 3–12 not started → ≈ 17 % of the total.
 
 ## What INIM is intended to provide
 
@@ -79,9 +79,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 ### Next
 
 1. **Phase 3** (L3) with E-10's frame size (6571 B).
-2. **Appendix B** (L1 + L2): CI run of record of patch `0020` and mode `apb` (B-01 … B-07); the `e1` job in three parts from the same run (owner, 2026-12-14).
-3. **E-5** (revoke timing), **E-7** (restart), **E-9** (traffic audit, incl. interop with stock i2pd routers) — L2 stand; **E-8** (Android resource use) on the owner's tablet.
-4. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
+2. **E-5** (revoke timing), **E-7** (restart), **E-9** (traffic audit, incl. interop with stock i2pd routers) — L2 stand; **E-8** (Android resource use) on the owner's tablet.
+3. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now
 
@@ -89,8 +88,8 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) implemented, CI pending; fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B implemented (mode `apb`, patch `0020`, CI pending); E-5 (revoke timing), E-7 (restart), E-9 (traffic audit) | E-8 after a device (F-10's run of record done: 49121345409) |
+| **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 (revoke timing), E-7 (restart), E-9 (traffic audit) | E-8 after a device (F-10's run of record done: 49121345409) |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 (`inimd`, `inim info`, identity, SQLCipher, Keystore, migrations, lock/unlock) done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); pins (MDK `v0.23.0`, ADR-001) and E-0 verified by the same run; Phase 3 (the INIM binding, ADR-021) can start | Phase 3 needs E-10 only for sizes above 4 KiB (ADR-021 items 1–3) |
 
 Rules in short:
@@ -104,7 +103,7 @@ Owner decision (2026-12-14): E-10 belongs to the Phase 1 exit gate.
 ### Phase 1 exit gate (§13)
 
 - [x] ADR-002 decided from E-3 (A, datagram-first; CI run 49144302859)
-- [ ] Appendix B filled with verified behaviour (two-router test and non-secret logs per row) — implemented: patch `0020`, mode `apb` (all rows local); CI run of record pending
+- [x] Appendix B filled with verified behaviour (two-router test and non-secret logs per row) — CI run 49414963486
 - [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-6 ✔, E-10 ✔; E-5, E-7, E-8, E-9 open)
 - [ ] Fork requirements built and tested with CI evidence
 - [ ] Gate review signed off
@@ -116,7 +115,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items; E-0 | IN PROGRESS — 6/7 criteria; pins and E-0 verified by run 49204527254; sign-off left |
-| 1 | i2pd fork and transport proof of concept; experiments E-1…E-10 (E-10 by owner decision, 2026-12-14) | IN PROGRESS — 20/33 criteria (E-1, E-2, E-3, E-4, E-6, E-10, F-1, F-2, F-4…F-12, ADR-002, ADR-018, the E-10 gate decision) |
+| 1 | i2pd fork and transport proof of concept; experiments E-1…E-10 (E-10 by owner decision, 2026-12-14) | IN PROGRESS — 27/33 criteria (E-1, E-2, E-3, E-4, E-6, E-10, F-1, F-2, F-4…F-12, ADR-002, ADR-018, Appendix B B-01…B-07, the E-10 gate decision) |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | DONE — 7/7, verified by `build-core` run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) |
 | 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | NOT STARTED |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
