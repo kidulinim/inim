@@ -4,10 +4,10 @@ Design [`e5-revoke.md`](e5-revoke.md), criteria
 [`e5-test-matrix.md`](e5-test-matrix.md) (fixed before the first CI run).
 Register AC-P1-E05 and the F-4 amendment (AC-P1-F04).
 
-**Status: local PASS; CI run of record pending.** Every unit row (O1–O7) and
-every stand row (0, C0, 1–11) passed locally on fork `0001–0021`; on
-`0001–0020` rows 4 and 5 fail and every other row passes, as the matrix
-expects (below).
+**Status: PASSED** — CI run of record [49534927143](https://github.com/kidulinim/inim/actions/runs/49534927143) on
+commit `b623cac`: every unit row (O1–O7) in both images and every stand row
+(0, C0, 1–11). Locally the same on fork `0001–0021`; on `0001–0020` rows 4
+and 5 fail and every other row passes, as the matrix expects (below).
 
 ## Unit test `test-allowlist-outbound` (patch `0021`)
 
@@ -132,6 +132,37 @@ close-out with the owner's approval.
 
 ## CI run of record
 
-To be filled at close-out: the run, its commit, part 4's `e5` directory, the
-rows as recorded, and the build job's `test-allowlist-outbound` lines in both
-images.
+Run [49534927143](https://github.com/kidulinim/inim/actions/runs/49534927143), commit `b623cac` (patches
+`0001–0021`), 2026-12-15, first attempt.
+
+- **Build:** V1–V6 ok, `apply_patches: success`, `test-allowlist-outbound: all
+  checks passed` twice (both images). `f10`: V1–V6, V9, V10 ok.
+- **Part 4 (`e5`):** evidence
+  `runs/b623cac0d25b9ffc4f5acab7e46fed081f383bf4/e1/49534927143-1/e5-20261215T121102Z/`;
+  `OK(e5)` rows 0, C0, 1–11, `OK(V7)`, V7/V8 ok, `e1_passed_on_retry: none`.
+- **Regression:** parts 1–3 green, every one of the other 30 modes passed;
+  passed on retry: `lsq1` in part 2 (failed attempt in
+  `failed-lsq1-20261215T125610Z/`: rows 1 and 2, `update queued` not seen
+  within 8 s of the first request — the timing flake it had once in 8 runs
+  before; the retry passed every row). The first use of the in-part retry in
+  a run of record.
+
+| Row | As recorded in CI |
+|---|---|
+| 1 | S held the three sessions at once (no wait) |
+| 2 | T2 accepted at once; `leaseset_published` and `leaseset_verified` with T2 7.0 s after the republish; both floodfills updated in the same second |
+| 3 | 9 of C1's and 10 of C3's datagrams between verification and the removal |
+| 4 | `allowlist.remove` answered in 1 ms: allowed 2, revoked 1, sessions 3 → 2; none of C1's 665 datagrams after it reached S (the last delivered one was sent 0.96 s before) |
+| 5 | S's datagram to C1 (session 125 s old): `MessageStatus` 5, not received, refusal line, no new session |
+| 6 | key-ring entry removed, cache evicted; S's next datagram: `MessageStatus` 21 |
+| 7 | C1's cache answered until 12:25:18, failed from 12:25:38: past the expiry of the last LeaseSet S built before the republish (12:24:03), stopped with T2's (12:25:24) — finding 2 again |
+| 8 | R1, R3: `result=1`, `Client cookie DH not found` |
+| 9 | C3: 664 datagrams after the removal delivered |
+| 10 | C2: every datagram of the window delivered (727 of 728 in all; the last in flight); R2 resolves S |
+| 11 | `not_allowlisted` 453; C1's old session cost 89 failed messages (two lines each) before it restarted |
+
+**§7.9 B, App. A F-4 and App. C E-5 corrected in the spec** (owner
+approval 2026-12-15): the order (steps 3 and 4 before step 2), what
+`leaseset_verified` proves, the refresh of a live contact's copy, F-4 in both
+directions, sends to a revoked contact. ADR-018 C-6 records the measured
+values.
