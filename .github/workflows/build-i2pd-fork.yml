@@ -99,7 +99,7 @@ jobs:
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -116,6 +116,7 @@ jobs:
           ./test-log-stop | tee -a ../../build.log
           ./test-embed | tee -a ../../build.log
           ./test-i2cp-session-options | tee -a ../../build.log
+          ./test-allowlist-outbound | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -175,7 +176,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -192,6 +193,7 @@ jobs:
           ./test-log-stop | tee -a ../../build.log
           ./test-embed | tee -a ../../build.log
           ./test-i2cp-session-options | tee -a ../../build.log
+          ./test-allowlist-outbound | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks
@@ -249,8 +251,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
-    timeout-minutes: 90  # each part ~43-47 min of modes (run 49229625256) plus ~3 min setup
+        part: [1, 2, 3, 4]
+    timeout-minutes: 120  # parts 1-3 ~47-50 min (run 49414963486), part 4 (e5) ~25 min; room for two retried modes and the UTC-midnight guard (up to ~30 min)
     permissions:
       contents: write
     steps:

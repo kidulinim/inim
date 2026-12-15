@@ -73,7 +73,7 @@ record.
   `e10-decision.py` on the CI run of record: run 49229625256, frame size 6571 B (7 tunnel messages, 6751 B as Datagram3) ([results](docs/plans/e10-results.md)).
   Never run two stand modes at once on one machine: they share ports and
   `E1MAT` (a second `e1-run.sh` wipes the first one's materials).
-- CI job `e1` in three parts (owner decision 2026-12-14,
+- CI job `e1` in parts (three from 2026-12-14, four from 2026-12-15, owner decisions;
   [ci-e1-parts.md](docs/plans/ci-e1-parts.md)): the modes of each part are
   in `i2pd-fork/scripts/e1-parts.txt`, the only list (`ci-e1-cases.sh` and
   `ci-evidence.sh` read it with `E1_PART`; `e1-selftest.sh` checks every mode
@@ -98,6 +98,14 @@ record.
   belongs to one session. A session that can publish its LeaseSet now needs
   `inim.requireClientAuthLeaseSet=true`: a new stand session that publishes
   must set it (client-only sessions use `i2cp.dontPublishLeaseSet=true`).
+- E-5 (patch `0021`, stand mode `e5`, 31st mode, alone in part 4, about 20
+  minutes; [design](docs/plans/e5-revoke.md),
+  [criteria](docs/plans/e5-test-matrix.md)): the rows are decided by
+  `e5-verdict.py` from the probe's `e5_*` facts. With `0021` an allowlist that
+  is on works both ways: the router opens no session to a key that is not on
+  it and drops a New Session Reply from one (`MessageStatus` 5 over I2CP). A
+  stand mode that turns the allowlist on must add the peer's key before
+  anything is sent to that peer.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot

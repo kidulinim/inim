@@ -1,0 +1,448 @@
+From 9d6c2ae26f4fc519890082df48024ca3c1b8aec3 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 12:00:00 +0000
+Subject: [PATCH] F-4 both ways: no session with a key off the allowlist (E-5)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+INIM fork patch 0021 (spec App. C E-5, §7.9 B; INIM docs/plans/e5-revoke.md,
+e5-test-matrix.md).
+
+F-4 checked the sender's static key only in the New Session handler. After
+a revoke (allowlist.remove) the owner could still open a session to the
+revoked contact: GetRoutingSession made a New Session without asking the
+allowlist, and the contact's New Session Reply and the messages after it
+are not checked. On the E-5 research stand one datagram from the owner,
+sent when the contact's old session was older than 120 s, gave the revoked
+contact a two-way channel past the allowlist. In INIM a revoked contact
+stays in its MLS groups (spec §6.6), and the binding retries every group
+message to every member, so the first group message after a revoke would
+re-open it.
+
+With the allowlist on, the destination now neither opens nor uses a
+session with a static key that is not on it, nor accepts a reply that
+would establish one:
+
+- Garlic.h, Garlic.cpp: IsOutboundAllowed (destination). GetRoutingSession
+  gives no session -- new or existing -- to an ECIES-X25519 destination
+  whose static key is not allowlisted, and none to a destination without an
+  ECIES-X25519 key (ElGamal). Routers (floodfill publishes and lookups,
+  WrapMessageForRouter) are not contacts and are unchanged.
+  CountOutboundRefusal: counted; logged "Garlic: F-4 outbound session to a
+  non-allowlisted key refused: <n> since last report; total=<t>" at once
+  for the first refusal after a quiet interval, then at most once per
+  INBOUND_DROP_REPORT_INTERVAL, like the inbound drop line.
+- ECIESX25519AEADRatchetSession.cpp: HandleNewOutgoingSessionReply drops a
+  New Session Reply from a key taken off the allowlist while our New
+  Session was on the way, before decrypting it, sends nothing back, and
+  counts it as not_allowlisted.
+- Datagram.cpp: DatagramSession::GetSharedRoutingPath handles a missing
+  routing session (it dereferenced it); the queued messages are dropped as
+  when there is no path. Streaming already terminates the stream.
+
+Over I2CP the refused send gets MessageStatus 5 (GuaranteedFailure), as any
+send without a session. Enabling the allowlist does not revoke live
+sessions (unchanged; the core turns it on when it creates the session).
+The control channel is unchanged: status and the drops event keep their
+four counters. With the allowlist off nothing changes.
+
+tests/test-allowlist-outbound.cpp (new), rows O1-O7: allowlist off is
+stock; on: allowlisted -> session, not allowlisted -> none and counted; a
+session from the peer's New Session, then its key removed -> none; our New
+Session answered and the key removed before the reply -> reply dropped,
+not established, counted (control: established); a session made while the
+allowlist was off -> kept but not used; ElGamal destination refused; a
+router still gets its session.
+
+INIM policy, not for i2pd-hardened (as 0020).
+---
+ libi2pd/Datagram.cpp                      |   1 +
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |  10 +
+ libi2pd/Garlic.cpp                        |  35 ++++
+ libi2pd/Garlic.h                          |  11 +
+ tests/Makefile                            |   6 +-
+ tests/test-allowlist-outbound.cpp         | 232 ++++++++++++++++++++++
+ 6 files changed, 294 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test-allowlist-outbound.cpp
+
+diff --git a/libi2pd/Datagram.cpp b/libi2pd/Datagram.cpp
+index d91bfcca..3c586747 100644
+--- a/libi2pd/Datagram.cpp
++++ b/libi2pd/Datagram.cpp
+@@ -652,6 +652,7 @@ namespace datagram
+ 			}
+ 		}
+ 
++		if (!m_RoutingSession) return nullptr; // INIM fork F-4 (0021): refused (allowlist); queue dropped
+ 		auto path = m_RoutingSession->GetSharedRoutingPath();
+ 		if (path && m_RoutingSession->IsRatchets () && m_RoutingSession->CleanupUnconfirmedTags ())
+ 		{
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index 8d617b01..dc534cf5 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -816,6 +816,16 @@ namespace garlic
+ 	{
+ 		// we are Alice
+ 		LogPrint (eLogDebug, "Garlic: Reply received");
++		// INIM fork F-4 (0021): a reply from a key taken off the allowlist while our New
++		// Session was on the way would establish the session past the allowlist. Drop it
++		// before decrypting, send nothing back, count it.
++		auto owner = GetOwner ();
++		if (owner && owner->IsInboundAllowlistEnabled () && !owner->IsAllowedStaticKey (GetRemoteStaticKey ()))
++		{
++			m_IsDroppedByPolicy = true;
++			owner->CountInboundDrop (GarlicDestination::InboundDrop::NotAllowlisted);
++			return false;
++		}
+ 		const uint8_t * tag = buf;
+ 		buf += 8; len -= 8; // tag
+ 		uint8_t bepk[32]; // Bob's ephemeral key
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index c03cd0b3..a6f5da91 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -756,6 +756,12 @@ namespace garlic
+ 		std::shared_ptr<const i2p::data::RoutingDestination> destination, bool attachLeaseSet,
+ 	    bool requestNewIfNotFound)
+ 	{
++		if (!IsOutboundAllowed (*destination))
++		{
++			// INIM fork F-4 (0021): no session, new or existing, with a key off the allowlist
++			CountOutboundRefusal ();
++			return nullptr;
++		}
+ 		if (destination->GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+ 		{
+ 			if (SupportsEncryptionType (destination->GetEncryptionType ()))
+@@ -1176,6 +1182,35 @@ namespace garlic
+ 		return before - m_ECIESx25519Sessions.size ();
+ 	}
+ 
++	bool GarlicDestination::IsOutboundAllowed (const i2p::data::RoutingDestination& destination) const
++	{
++		// routers (floodfill lookups and publishes, WrapMessageForRouter) are not contacts
++		if (!IsInboundAllowlistEnabled () || !destination.IsDestination ()) return true;
++		// a destination without an ECIES-X25519 static key (ElGamal) has nothing to
++		// check against the allowlist: refused, as its new sessions are inbound
++		if (destination.GetEncryptionType () < i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
++			return false;
++		uint8_t staticKey[32];
++		destination.Encrypt (nullptr, staticKey); // the static key, as GetRoutingSession reads it
++		return IsAllowedStaticKey (staticKey);
++	}
++
++	void GarlicDestination::CountOutboundRefusal ()
++	{
++		m_OutboundRefusals++;
++		// same cadence as the inbound drop line: the first refusal after a quiet
++		// interval at once, then at most one line per INBOUND_DROP_REPORT_INTERVAL
++		auto ts = i2p::util::GetSecondsSinceEpoch ();
++		if (ts >= m_LastOutboundRefusalReport + INBOUND_DROP_REPORT_INTERVAL)
++		{
++			uint64_t total = m_OutboundRefusals;
++			LogPrint (eLogWarning, "Garlic: F-4 outbound session to a non-allowlisted key refused: ",
++				total - m_OutboundRefusalsReported, " since last report; total=", total);
++			m_LastOutboundRefusalReport = ts;
++			m_OutboundRefusalsReported = total;
++		}
++	}
++
+ 	bool GarlicDestination::IsAllowedStaticKey (const uint8_t * key) const
+ 	{
+ 		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index e9e86c6e..f55565c8 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -331,6 +331,15 @@ namespace garlic
+ 			size_t GetNumAllowedStaticKeys () const;
+ 			void CountInboundDrop (InboundDrop reason);
+ 			uint64_t GetNumInboundDrops (InboundDrop reason) const { return m_InboundDrops[(size_t)reason]; }
++			// INIM fork F-4, both directions (patch 0021, E-5): with the allowlist on, the
++			// destination neither opens nor uses a session with a static key that is not on
++			// it (GetRoutingSession gives none), and a New Session Reply from such a key is
++			// dropped (counted as NotAllowlisted). Without this, one send by the owner to a
++			// revoked contact re-opened a two-way session past the allowlist (E-5 research).
++			// Refusals are counted and reported like the inbound drops.
++			bool IsOutboundAllowed (const i2p::data::RoutingDestination& destination) const;
++			void CountOutboundRefusal ();
++			uint64_t GetNumOutboundRefusals () const { return m_OutboundRefusals; }
+ 			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
+ 			uint8_t * GetPayloadBuffer ();
+ 
+@@ -401,6 +410,8 @@ namespace garlic
+ 			std::array<std::atomic<uint64_t>, (size_t)InboundDrop::Count> m_InboundDrops{};
+ 			uint64_t m_LastInboundDropReport = 0; // seconds; destination thread
+ 			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
++			std::atomic<uint64_t> m_OutboundRefusals{0}; // INIM fork F-4 (0021)
++			uint64_t m_LastOutboundRefusalReport = 0, m_OutboundRefusalsReported = 0; // destination thread
+ 			std::shared_ptr<DestinationEventListener> m_EventListener; // INIM fork F-5; destination thread
+ 
+ 		public:
+diff --git a/tests/Makefile b/tests/Makefile
+index dd26aaaf..4a58d3ef 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -12,7 +12,7 @@ TESTS = \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+ 	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
+-	test-embed test-i2cp-session-options
++	test-embed test-i2cp-session-options test-allowlist-outbound
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -79,6 +79,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
+ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-4 both directions (patch 0021, E-5): no session with a key off the allowlist
++test-allowlist-outbound: test-allowlist-outbound.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork F-12 (ADR-018): also exercises I2CPDestination (libi2pdclient)
+ test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+diff --git a/tests/test-allowlist-outbound.cpp b/tests/test-allowlist-outbound.cpp
+new file mode 100644
+index 00000000..1299eecf
+--- /dev/null
++++ b/tests/test-allowlist-outbound.cpp
+@@ -0,0 +1,232 @@
++// INIM fork: F-4 in both directions (patch 0021, E-5; docs/plans/e5-test-matrix.md O1-O7).
++// With the allowlist on, a destination neither opens nor uses a session with a
++// static key that is not on it, and drops a New Session Reply from such a key.
++// Real ECIES-X25519 messages between in-process destinations (no tunnels, no
++// network), as test-allowlist:
++//  O1) allowlist off: GetRoutingSession to any destination gives a session (stock);
++//  O2) allowlist on: allowlisted -> session; not allowlisted -> none, nothing added, counted;
++//  O3) session from the peer's New Session, then its key removed -> none;
++//  O4) our New Session answered, key removed before the reply arrives -> the
++//      reply is dropped (not established, no clove, not_allowlisted + 1);
++//      without the removal -> established, clove delivered;
++//  O5) session made while the allowlist was off, then the allowlist on without
++//      the key -> the session is not revoked, but GetRoutingSession gives none;
++//  O6) ElGamal destination: none with the allowlist on, an ElGamal/AES session with it off;
++//  O7) a router (not a destination) still gets its session with the allowlist on.
++#include <cassert>
++#include <chrono>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <thread>
++#include "Crypto.h"
++#include "Destination.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "I2NPProtocol.h"
++#include "Identity.h"
++
++using i2p::garlic::GarlicDestination;
++typedef GarlicDestination::InboundDrop Drop;
++
++static i2p::data::PrivateKeys NewKeys ()
++{
++	return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// Destination that counts the cloves handed to it (= payload delivered).
++class TestDest: public i2p::client::ClientDestination
++{
++	public:
++		TestDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			ClientDestination (service, NewKeys (), false, params) {}
++		using GarlicDestination::HandleGarlicMessage;
++		int cloves = 0;
++	protected:
++		bool HandleCloveI2NPMessage (i2p::I2NPMessageType typeID, const uint8_t * payload, size_t len,
++			uint32_t msgID, i2p::garlic::ECIESX25519AEADRatchetSession * from) override
++		{
++			cloves++;
++			return true;
++		}
++};
++
++// What GetRoutingSession reads of a LeaseSet or a RouterInfo: identity, the
++// static (encryption) key through Encrypt (nullptr, out), the key type, and
++// whether it is a destination.
++class Peer: public i2p::data::RoutingDestination
++{
++	public:
++		Peer (std::shared_ptr<const i2p::data::IdentityEx> id, const uint8_t * key,
++			i2p::data::CryptoKeyType type, bool isDestination):
++			m_Id (id), m_Type (type), m_IsDestination (isDestination) { memcpy (m_Key, key, 32); }
++		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Id; }
++		void Encrypt (const uint8_t *, uint8_t * encrypted) const override { memcpy (encrypted, m_Key, 32); }
++		bool IsDestination () const override { return m_IsDestination; }
++		i2p::data::CryptoKeyType GetEncryptionType () const override { return m_Type; }
++	private:
++		std::shared_ptr<const i2p::data::IdentityEx> m_Id;
++		uint8_t m_Key[32];
++		i2p::data::CryptoKeyType m_Type;
++		bool m_IsDestination;
++};
++
++static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
++{
++	return d.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static std::shared_ptr<const Peer> PeerOf (const i2p::client::ClientDestination& d)
++{
++	return std::make_shared<Peer> (d.GetIdentity (), StaticKey (d),
++		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
++}
++
++static i2p::util::Mapping Allow (const std::vector<const i2p::client::ClientDestination *>& keys)
++{
++	i2p::util::Mapping params;
++	params.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++	int i = 0;
++	for (auto d: keys)
++	{
++		char n[8];
++		snprintf (n, sizeof (n), ".%03d", i++);
++		params.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + n,
++			i2p::data::ByteStreamToBase64 (StaticKey (*d), 32));
++	}
++	return params;
++}
++
++// New Session from 'from' to 'to'; the session object is returned with it
++static std::shared_ptr<i2p::I2NPMessage> NewSession (GarlicDestination * from, const uint8_t * toStatic,
++	std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> * keep = nullptr)
++{
++	auto session = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (from, false);
++	session->SetRemoteStaticKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, toStatic);
++	auto garlic = session->WrapSingleMessage (i2p::CreateDeliveryStatusMsg (4321));
++	assert (garlic);
++	if (keep) *keep = session;
++	return garlic;
++}
++
++static void Pause () // GarlicDestination accepts at most one new session per 200 ms
++{
++	std::this_thread::sleep_for (std::chrono::milliseconds (i2p::garlic::INCOMING_SESSIONS_MINIMAL_INTERVAL + 50));
++}
++
++int main ()
++{
++	boost::asio::io_context service;
++	TestDest alice (service, nullptr), carol (service, nullptr);
++	auto alicePeer = PeerOf (alice), carolPeer = PeerOf (carol);
++
++	// O1) allowlist off -> stock
++	{
++		TestDest bob (service, nullptr);
++		assert (!bob.IsInboundAllowlistEnabled ());
++		assert (bob.GetRoutingSession (carolPeer, true));
++		assert (bob.GetNumOutboundRefusals () == 0);
++		std::cout << "O1) allowlist off: session to any destination (stock)" << std::endl;
++	}
++
++	// O2) allowlist on with alice's key
++	{
++		auto params = Allow ({ &alice });
++		TestDest bob (service, &params);
++		assert (bob.IsInboundAllowlistEnabled () && bob.GetNumAllowedStaticKeys () == 1);
++		assert (bob.GetRoutingSession (alicePeer, true));
++		assert (!bob.GetRoutingSession (carolPeer, true));
++		assert (!bob.GetRoutingSession (carolPeer, false));
++		assert (bob.GetECIESx25519Sessions ().empty ());
++		assert (bob.GetNumOutboundRefusals () == 2);
++		std::cout << "O2) allowlist on: allowlisted -> session; not allowlisted -> none, nothing added, counted" << std::endl;
++	}
++
++	// O3) session from alice's New Session, then her key removed
++	{
++		auto params = Allow ({ &alice });
++		TestDest dave (service, &params);
++		dave.HandleGarlicMessage (NewSession (&alice, StaticKey (dave)));
++		assert (dave.cloves == 1 && dave.GetECIESx25519Sessions ().size () == 1);
++		assert (dave.GetRoutingSession (alicePeer, true)); // the established session
++		assert (dave.RemoveAllowedStaticKeys ({ i2p::data::Tag<32> (StaticKey (alice)) }) == 1);
++		assert (dave.GetECIESx25519Sessions ().empty ());
++		assert (!dave.GetRoutingSession (alicePeer, true));
++		assert (dave.GetECIESx25519Sessions ().empty ());
++		assert (dave.GetNumOutboundRefusals () == 1);
++		std::cout << "O3) key removed after the peer's New Session: no session to it" << std::endl;
++	}
++
++	// O4) our New Session answered; the key removed before the reply arrives
++	for (bool remove: { true, false })
++	{
++		Pause (); // alice receives a New Session in each pass
++		auto params = Allow ({ &alice });
++		TestDest erin (service, &params);
++		std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> out;
++		alice.HandleGarlicMessage (NewSession (&erin, StaticKey (alice), &out));
++		auto it = alice.GetECIESx25519Sessions ().find (i2p::data::Tag<32> (StaticKey (erin)));
++		assert (it != alice.GetECIESx25519Sessions ().end ());
++		auto reply = it->second->WrapSingleMessage (i2p::CreateDeliveryStatusMsg (4322)); // New Session Reply
++		assert (reply);
++		if (remove)
++			assert (erin.RemoveAllowedStaticKeys ({ i2p::data::Tag<32> (StaticKey (alice)) }) == 0); // not in the map yet
++		erin.HandleGarlicMessage (reply);
++		if (remove)
++		{
++			assert (erin.cloves == 0 && erin.GetECIESx25519Sessions ().empty ());
++			assert (erin.GetNumInboundDrops (Drop::NotAllowlisted) == 1);
++			assert (out->IsDroppedByPolicy ());
++			std::cout << "O4) reply from a key removed meanwhile: dropped, not established, counted" << std::endl;
++		}
++		else
++		{
++			assert (erin.cloves == 1 && erin.GetECIESx25519Sessions ().size () == 1);
++			assert (erin.GetNumInboundDrops (Drop::NotAllowlisted) == 0);
++			std::cout << "O4) control: reply from an allowlisted key establishes the session" << std::endl;
++		}
++	}
++
++	// O5) session made while the allowlist was off, then the allowlist on without the key
++	{
++		Pause ();
++		TestDest gina (service, nullptr);
++		gina.HandleGarlicMessage (NewSession (&alice, StaticKey (gina)));
++		assert (gina.cloves == 1 && gina.GetECIESx25519Sessions ().size () == 1);
++		gina.SetInboundAllowlistEnabled (true);
++		assert (gina.GetECIESx25519Sessions ().size () == 1); // not revoked (unchanged)
++		assert (!gina.GetRoutingSession (alicePeer, true));
++		assert (gina.GetNumOutboundRefusals () == 1);
++		std::cout << "O5) allowlist turned on: live session kept, not used for sending" << std::endl;
++	}
++
++	// O6) ElGamal destination
++	{
++		uint8_t egKey[32];
++		RAND_bytes (egKey, 32);
++		auto egPeer = std::make_shared<Peer> (carol.GetIdentity (), egKey, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
++		auto params = Allow ({ &alice });
++		TestDest hana (service, &params);
++		assert (!hana.GetRoutingSession (egPeer, true));
++		assert (hana.GetNumOutboundRefusals () == 1);
++		TestDest hana2 (service, nullptr);
++		auto s = hana2.GetRoutingSession (egPeer, true);
++		assert (s && !s->IsRatchets ());
++		std::cout << "O6) ElGamal destination: none with the allowlist on, ElGamal/AES session with it off" << std::endl;
++	}
++
++	// O7) a router is not a contact
++	{
++		uint8_t rKey[32];
++		RAND_bytes (rKey, 32);
++		auto router = std::make_shared<Peer> (carol.GetIdentity (), rKey, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, false);
++		auto params = Allow ({ &alice });
++		TestDest ivan (service, &params);
++		assert (ivan.GetRoutingSession (router, false));
++		assert (ivan.GetNumOutboundRefusals () == 0);
++		std::cout << "O7) router (not a destination): session as before" << std::endl;
++	}
++
++	std::cout << "test-allowlist-outbound: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

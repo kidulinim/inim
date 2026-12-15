@@ -4518,6 +4518,423 @@ def run_apb(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- E-5 stand mode e5 (docs/plans/e5-test-matrix.md) ----
+#
+# Runtime revoke on two routers. S (srv.keys) is the owner on srv; C1, C2,
+# C3 are owners on cli, two-way contacts of S (each lists S's credential, S
+# lists K1, K2, K3; key rings both ways; S's allowlist holds their static
+# keys). Step 2 of spec 7.9 B: S republishes without K1 and K3; step 3:
+# allowlist.remove C1; step 4: keyring.remove C1. C2 is the control, C3 is
+# removed from the LeaseSet only. R1, R2, R3: fresh sessions on cli with K1,
+# K2, K3. Every datagram is raw (protocol 18) and carries
+# "e5|<sender>|<number>|<send ms>", so "sent after" is read from it.
+
+class E5Owner(E4Owner):
+    """owner session that keeps every received payload with its arrival time
+    (epoch seconds) and records the expiry bounds of republished LeaseSets
+    too"""
+
+    def __init__(self, *a, **kw):
+        self.rx = []   # (epoch seconds, payload bytes)
+        super().__init__(*a, **kw)
+
+    def read(self, timeout=1.0):
+        mtype, payload = super().read(timeout)
+        if mtype == T_MESSAGE_PAYLOAD and self.inbox:
+            self.rx.append((time.time(), self.inbox[-1][1]))
+        return mtype, payload
+
+    def republish(self, auth_pubs):
+        P = super().republish(auth_pubs)
+        ends = [int.from_bytes(bytes.fromhex(self.leases_hex[i * 88 + 72:i * 88 + 88]), "big") // 1000
+                for i in range(len(self.leases_hex) // 88)]
+        last = max(ends) if ends else 0
+        self.ls_built.append((time.time(), max(P - 1 + 600, last), max(P + 600, last)))
+        return P
+
+    def got_e5(self, sender, what):
+        """arrival time of the first datagram 'e5|sender|what|...', or None"""
+        key = f"e5|{sender}|{what}|".encode()
+        return next((t for t, d in self.rx if d.startswith(key)), None)
+
+    def stream_from(self, sender):
+        """[(number, send epoch, arrival epoch)] of sender's numbered datagrams"""
+        out = []
+        for t, d in self.rx:
+            parts = d.split(b"|")
+            if len(parts) == 4 and parts[0] == b"e5" and parts[1] == sender.encode() and parts[2].isdigit():
+                out.append((int(parts[2]), int(parts[3]) / 1000.0, t))
+        return out
+
+
+def e5_send(sess, ident, sender, what, nonce):
+    """one raw datagram 'e5|sender|what|<send ms>' with its own I2CP nonce; no
+    pumping (the caller's pump keeps the sessions served); returns the send time"""
+    t = time.time()
+    data = f"e5|{sender}|{what}|{int(t * 1000)}".encode()
+    gz = bytearray(gzip.compress(data, mtime=0))
+    gz[4:8] = b"\0\0\0\0"
+    gz[9] = 18  # PROTOCOL_TYPE_RAW
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + ident
+                            + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", nonce)))
+    return t
+
+
+def run_e5(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    import inimctl
+    with open(params_path) as f:
+        p = json.load(f)
+    try:
+        lsp = dict(x.split("=", 1) for x in os.environ.get("E1_E5_LS_PRIVS", "").split(",") if x)
+        cred = dict(x.split("=", 1) for x in os.environ.get("E1_E5_CREDS", "").split(",") if x)
+    except ValueError:
+        lsp, cred = {}, {}
+    names = ["S", "C1", "C2", "C3", "R1", "R2", "R3"]
+    if any(len(lsp.get(n, "")) != 64 for n in names) or any(not cred.get(n) for n in ("S", "C1", "C2", "C3")):
+        print("  FAIL: E1_E5_LS_PRIVS / E1_E5_CREDS not set")
+        return 1
+    D = p["dest"]
+    srv_log, cli_log = p["srv_log_path"], p["cli_log_path"]
+    C = ["C1", "C2", "C3"]
+    for n in names:
+        D[n]["ident_b32"] = derive_ident(helper, D[n]["keys"])
+        D[n]["full"] = i2p_b64_decode(D[n]["pub_b64"])
+        D[n]["hash"] = b32_to_bytes(D[n]["ident_b32"])
+        D[n]["static"] = i2p_b64_decode(D[n]["ls_pub_b64"])
+        if n in ["S"] + C:
+            D[n]["store_hash"] = subprocess.check_output([helper, "storehash", D[n]["keys"]]).decode().strip()
+        print(f"e5_dest {n} ident={D[n]['ident_b32']} store_hash={D[n].get('store_hash', '-')}")
+    print(f"E-5 e5: S={D['S']['ident_b32']} (srv.keys) C1/C2/C3 on cli; C1 full revoke, C3 LeaseSet only, C2 control")
+    print(f"srv_identity={D['S']['ident_b32']}")
+
+    def hms(t):
+        return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int((t % 1) * 1000):03d}"
+
+    def ident_is(ident, n):
+        return bool(ident) and e2_sha_b32(ident) == D[n]["ident_b32"]
+
+    nonce = [5000]
+
+    def next_nonce():
+        nonce[0] += 1
+        return nonce[0]
+
+    # ---- owners; C0 gate ----
+    srv_tail, cli_tail = E2LogTail(srv_log, 0), E2LogTail(cli_log, 0)
+
+    def settled(o):
+        return o.ls_sent or (o.status is not None and o.status != SESSION_CREATED)
+
+    def accepted(tail, n):
+        tail.poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {D[n]['store_hash']}," in tail.text
+
+    s = E5Owner("unix:" + p["srv_i2cp"], 0, helper, D["S"]["keys"], lsp["S"],
+                [D[c]["auth_pub_b64"] for c in C], p["owner_opts"], tag="S")
+    e2_pump([s], 120, lambda: settled(s))
+    e2_pump([s], 20, lambda: accepted(srv_tail, "S"))
+    owners = {"S": s}
+    for c in C:
+        o = E5Owner("unix:" + p["cli_i2cp"], 0, helper, D[c]["keys"], lsp[c], [D["S"]["auth_pub_b64"]],
+                    p["owner_opts"], tag=c)
+        owners[c] = o
+        e2_pump(list(owners.values()), 120, lambda: settled(o))
+        e2_pump(list(owners.values()), 20, lambda: accepted(cli_tail, c))
+    sessions = list(owners.values())
+    ff_tails = [E2LogTail(path, 0) for path in p["ff_log_paths"]]
+
+    def on_all_ff(n):
+        needle = f"Store request: LeaseSet2 of type 5 for {D[n]['store_hash']}"
+        return all((t.poll(), needle in t.text)[1] for t in ff_tails)
+    e2_pump(sessions, 120, lambda: all(on_all_ff(n) for n in ["S"] + C))
+    srv_ctl = inimctl.CtlClient(p["srv_ctl"])
+    srv_ctl.hello()
+    cli_ctl = inimctl.CtlClient(p["cli_ctl"])
+    cli_ctl.hello()
+    pumped = sessions + [srv_ctl, cli_ctl]
+    sdest = D["S"]["hash"]
+    c0 = {}
+    r = ctl_call(srv_ctl, "subscribe", "subscribe", dest=sdest)
+    c0["subscribe"] = bool(r)
+    r = ctl_call(srv_ctl, "allowlist_set", "allowlist.set", dest=sdest, enabled=True)
+    c0["allowlist_set"] = bool(r and r.get("enabled") is True)
+    r = ctl_call(srv_ctl, "allowlist_add", "allowlist.add", dest=sdest, keys=[D[c]["static"] for c in C])
+    c0["allowed"] = (r or {}).get("allowed")
+    s_cred = i2p_b64_decode(cred["S"])
+    c0["srv_keyring"] = all(bool(ctl_call(srv_ctl, f"keyring_set_S_{c}", "keyring.set", dest=sdest,
+                                          blinded=i2p_b64_decode(D[c]["blinded_b64"]), key=s_cred,
+                                          static=[D[c]["static"]])) for c in C)
+    c0["cli_keyring"] = all(bool(ctl_call(cli_ctl, f"keyring_set_{c}_S", "keyring.set", dest=D[c]["hash"],
+                                          blinded=i2p_b64_decode(D["S"]["blinded_b64"]),
+                                          key=i2p_b64_decode(cred[c]), static=[D["S"]["static"]])) for c in C)
+    e2_pump(pumped, 0.5)
+    print("e5_c0 " + " ".join(f"{n}_accepted={accepted(srv_tail if n == 'S' else cli_tail, n)} "
+                              f"{n}_on_all_floodfills={on_all_ff(n)}" for n in ["S"] + C)
+          + f" subscribe={c0['subscribe']} allowlist_set={c0['allowlist_set']} allowed={c0['allowed']} "
+          f"srv_keyring={c0['srv_keyring']} cli_keyring={c0['cli_keyring']}")
+    if not all(accepted(srv_tail if n == "S" else cli_tail, n) and on_all_ff(n) for n in ["S"] + C):
+        print("  FAIL: C0 gate -- every owner LeaseSet accepted and on every floodfill")
+        for o in sessions:
+            o.destroy()
+        return 1
+
+    # ---- the streams: one numbered datagram per second from each Ci to S, from
+    # right after its baseline exchange to the end (a session nothing is sent on
+    # after the New Session Reply expires at S, and the contact cannot use it
+    # again until it restarts the session ~90 s later) ----
+    s_ident = D["S"]["full"]
+    seq = {c: 0 for c in C}
+    due = {}
+    sent = {c: [] for c in C}   # (number, send epoch)
+
+    def tick():
+        now = time.time()
+        for c in list(due):
+            if now >= due[c]:
+                seq[c] += 1
+                t = e5_send(owners[c], s_ident, c, str(seq[c]), next_nonce())
+                sent[c].append((seq[c], t))
+                due[c] += 1.0
+        return False
+
+    def run(budget, cond=lambda: False):
+        return e2_pump(pumped, budget, lambda: tick() or cond())
+
+    # ---- 1: baseline, two-way ----
+    base = {}
+    for c in C:
+        rc, ident = e2_resolve(owners[c], pumped, D["S"]["b33"] + ".b32.i2p")
+        rc2, ident2 = e2_resolve(s, pumped, D[c]["b33"] + ".b32.i2p")
+        ping = pong = None
+        for attempt in range(2):
+            if ping is None and ident_is(ident, "S"):
+                e5_send(owners[c], ident, c, f"ping{attempt}", next_nonce())
+                run(30, lambda: s.got_e5(c, f"ping{attempt}") is not None)
+                ping = s.got_e5(c, f"ping{attempt}")
+            if ping is not None and pong is None:
+                e5_send(s, D[c]["full"], "S", f"pong{attempt}{c}", next_nonce())
+                run(30, lambda: owners[c].got_e5("S", f"pong{attempt}{c}") is not None)
+                pong = owners[c].got_e5("S", f"pong{attempt}{c}")
+        base[c] = ping
+        due[c] = time.time()
+        print(f"e5_baseline {c} resolve_S={rc} S_identity={ident_is(ident, 'S')} S_resolves={rc2} "
+              f"{c}_identity={ident_is(ident2, c)} ping={ping is not None} pong={pong is not None} "
+              f"ping_time={hms(ping) if ping else '-'}")
+    # gate: S holds the three sessions (one restarted by its contact may take
+    # up to ~2 min); status every 3 s, at most 180 s
+    t_b = time.time()
+    n_sess = None
+    while True:
+        r = ctl_call(srv_ctl, "status_baseline", "status", dest=sdest)
+        n_sess = (r or {}).get("ecies_sessions")
+        if n_sess == 3 or time.time() > t_b + 180:
+            break
+        run(3)
+    t_stream0 = time.time()
+    print(f"e5_baseline_status ecies_sessions={n_sess} waited_s={t_stream0 - t_b:.0f}")
+
+    def ev_seen(pred):
+        return next((e for e in srv_ctl.events if pred(e)), None)
+
+    run(15)
+
+    # ---- 2: step 2, republish without K1 and K3 ----
+    ff_upd = [E2LogTail(path) for path in p["ff_log_paths"]]
+    srv_slice = E2LogTail(srv_log)
+    t_r = time.time()
+    T2 = s.republish([D["C2"]["auth_pub_b64"]])
+    acc_line = f"accepted: store hash {D['S']['store_hash']}, published {T2},"
+    run(15, lambda: (srv_slice.poll(), acc_line in srv_slice.text)[1])
+    acc = next((ln for ln in srv_slice.text.splitlines() if acc_line in ln), "")
+    t_acc = e4_log_time(acc, t_r) if acc else None
+
+    def ev_pub(name):
+        return ev_seen(lambda e: e.get("ev") == name and (e.get("published") or 0) >= T2)
+    run(180, lambda: ev_pub("leaseset_verified") is not None)
+    ev_p, ev_v = ev_pub("leaseset_published"), ev_pub("leaseset_verified")
+    t_ver = time.time() if ev_v else None   # the pump stops within 0.5 s of the event
+    upd = f"NetDb: LeaseSet2 updated: {D['S']['store_hash']}"
+
+    def ff_update_times():
+        out = []
+        for t in ff_upd:
+            t.poll()
+            ts = [e4_log_time(ln, t_r) for ln in t.text.splitlines() if upd in ln]
+            ts = [x for x in ts if x is not None and t_acc is not None and x >= int(t_acc)]
+            out.append(min(ts) if ts else None)
+        return out
+    run(max(1.0, t_r + 180 - time.time()) if ev_v else 1.0, lambda: all(x is not None for x in ff_update_times()))
+    ffu = ff_update_times()
+    print(f"e5_step2 republish={hms(t_r)} T2={T2} accept_line={bool(acc)} "
+          f"published_ev={(ev_p or {}).get('published', '-')} verified_ev={(ev_v or {}).get('published', '-')} "
+          f"verified_seen={hms(t_ver) if t_ver else '-'} "
+          + " ".join(f"ff{k + 1}_updated={hms(x) if x else '-'}" for k, x in enumerate(ffu)))
+    print(f"e5_time republish_to_accept_s={(t_acc - int(t_r)) if t_acc else '-'} "
+          f"republish_to_verified_seen_s={(t_ver - t_r):.1f}" if t_ver else "e5_time republish_to_verified_seen_s=-")
+    print("e5_time " + " ".join(f"republish_to_ff{k + 1}_updated_s={(x - int(t_r)) if x else '-'}"
+                                for k, x in enumerate(ffu)))
+    if not ev_v:
+        print("  FAIL: no leaseset_verified >= T2 within 180 s; the later rows need it")
+
+    # ---- 3: until step 3 the live contacts still deliver ----
+    run(10)
+    # ---- 4: step 3, allowlist.remove C1 ----
+    t_a0 = time.time()
+    r = srv_ctl.req("allowlist.remove", dest=sdest, keys=[D["C1"]["static"]])
+    t_a = time.time()
+    print(f"e5_step3 sent={hms(t_a0)} answered={hms(t_a)} ok={r.get('ok')} allowed={r.get('allowed')} "
+          f"revoked={r.get('revoked')} ecies_sessions={','.join(str(x) for x in (r.get('ecies_sessions') or []))}")
+    print(f"e5_time allowlist_remove_round_trip_ms={(t_a - t_a0) * 1000:.0f}")
+    run(5, lambda: ev_seen(lambda e: e.get("ev") == "session_down" and e.get("static") == D["C1"]["static"]
+                           and e.get("reason") == "revoked") is not None)
+    down = ev_seen(lambda e: e.get("ev") == "session_down" and e.get("static") == D["C1"]["static"]
+                   and e.get("reason") == "revoked")
+    print(f"e5_step3_down event={down is not None}")
+    # 7a: C1's own session still reads its cached copy
+    rc7a, id7a = e2_resolve(owners["C1"], pumped, D["S"]["b33"] + ".b32.i2p")
+    print(f"e5_c1_cached resolve={rc7a} S_identity={ident_is(id7a, 'S')} time={hms(time.time())}")
+
+    # ---- 5: the owner sends to the revoked contact (patch 0021) ----
+    run(max(0.0, (base["C1"] or time.time()) + 125 - time.time()))
+    srv5 = E2LogTail(srv_log)
+    n5 = next_nonce()
+    t5 = e5_send(s, D["C1"]["full"], "S", "late", n5)
+
+    def final_status(o, n):
+        f = [x for x in o.msg_status.get(n, []) if x != 1]
+        return f[0] if f else -1
+    run(30, lambda: final_status(s, n5) != -1 and owners["C1"].got_e5("S", "late") is not None)
+    run(max(0.0, t5 + 30 - time.time()), lambda: owners["C1"].got_e5("S", "late") is not None)
+    got5 = owners["C1"].got_e5("S", "late")
+    reply5 = None
+    if got5 is not None:   # before 0021: show what the revoked contact can do with it
+        e5_send(owners["C1"], s_ident, "C1", "late-reply", next_nonce())
+        run(30, lambda: s.got_e5("C1", "late-reply") is not None)
+        reply5 = s.got_e5("C1", "late-reply")
+    srv5.poll()
+    refusal = "Garlic: F-4 outbound session to a non-allowlisted key refused" in srv5.text
+    age = t5 - base["C1"] if base["C1"] else -1
+    print(f"e5_owner_send sent={hms(t5)} c1_session_age_s={age:.0f} status={final_status(s, n5)} "
+          f"c1_received={got5 is not None} reply_reached_S={reply5 is not None} refusal_line={refusal}")
+
+    # ---- 6: step 4, keyring.remove C1 ----
+    srv6 = E2LogTail(srv_log)
+    r = srv_ctl.req("keyring.remove", dest=sdest, blinded=i2p_b64_decode(D["C1"]["blinded_b64"]))
+    run(2)
+    srv6.poll()
+    evict = f"Key ring entry removed for {D['C1']['blinded_b64']} (LeaseSet cache evicted" in srv6.text
+    n6 = next_nonce()
+    e5_send(s, D["C1"]["full"], "S", "late2", n6)
+    run(45, lambda: final_status(s, n6) != -1)
+    st6 = final_status(s, n6)
+    run(30)
+    print(f"e5_step4 ok={r.get('ok')} removed={r.get('removed')} "
+          f"ecies_sessions={','.join(str(x) for x in (r.get('ecies_sessions') or []))} "
+          f"evicted_line={evict} late2_status={st6} c1_received={owners['C1'].got_e5('S', 'late2') is not None}")
+    t_step4 = time.time()
+
+    # ---- 9, 10: S -> C3 and S -> C2 after step 4 ----
+    for c in ("C3", "C2"):
+        n = next_nonce()
+        e5_send(s, D[c]["full"], "S", f"after{c}", n)
+        run(30, lambda: final_status(s, n) != -1 and owners[c].got_e5("S", f"after{c}") is not None)
+        print(f"e5_after_step4 {c} status={final_status(s, n)} received={owners[c].got_e5('S', f'after{c}') is not None}")
+
+    # ---- 8, 10: fresh sessions with the old credentials ----
+    fresh = {}
+    for rn, k in (("R1", "C1"), ("R3", "C3"), ("R2", "C2")):
+        fresh[rn] = F4Session("unix:" + p["cli_i2cp"], 0, D["S"]["b33"] + ".b32.i2p", helper, D[rn]["keys"],
+                              lsp[rn], rn)
+        pumped.append(fresh[rn])
+    run(120, lambda: all(x.ls_sent or (x.status is not None and x.status != SESSION_CREATED)
+                         for x in fresh.values()))
+    for rn, k in (("R1", "C1"), ("R3", "C3"), ("R2", "C2")):
+        x = fresh[rn]
+        kr = ctl_call(cli_ctl, f"keyring_set_{rn}", "keyring.set", dest=D[rn]["hash"],
+                      blinded=i2p_b64_decode(D["S"]["blinded_b64"]), key=i2p_b64_decode(cred[k]))
+        sl = E2LogTail(cli_log)
+        t = time.time()
+        rc, ident = e2_resolve(x, pumped, D["S"]["b33"] + ".b32.i2p")
+        run(3)
+        sl.poll()
+        print(f"e5_fresh {rn} credential=K{k[1]} ready={x.ls_sent} keyring={bool(kr)} resolve={rc} "
+              f"S_identity={ident_is(ident, 'S')} dh_not_found={'Client cookie DH not found' in sl.text} "
+              f"after_verified={bool(t_ver) and t > t_ver}")
+
+    # ---- 7: C1's cached copy, until it must have expired ----
+    built = [b for b in s.ls_built if b[0] <= t_a]
+    lower = min(b[1] for b in built) if built else t_a
+    upper = max(b[2] for b in built) if built else t_a
+    bound = upper + 75
+    print(f"e5_cache built_before_removal={len(built)} earliest_expiry={hms(lower)} latest_expiry={hms(upper)} "
+          f"bound={hms(bound)}")
+    polls = []
+    t_next = max(time.time(), lower - 40)
+    while time.time() < bound - 20:
+        run(max(0.0, t_next - time.time()))
+        rc, ident = e2_resolve(owners["C1"], pumped, D["S"]["b33"] + ".b32.i2p")
+        polls.append((time.time(), rc))
+        print(f"e5_poll time={hms(polls[-1][0])} resolve={rc}")
+        t_next = polls[-1][0] + 20
+    run(max(0.0, bound - time.time()))
+    sl = E2LogTail(cli_log)
+    t7 = time.time()
+    rc7, _ = e2_resolve(owners["C1"], pumped, D["S"]["b33"] + ".b32.i2p")
+    run(3)
+    sl.poll()
+    first_fail = next((t for t, rc in polls if rc == 1), t7 if rc7 == 1 else None)
+    last_ok = max((t for t, rc in polls if rc == 0), default=None)
+    print(f"e5_c1_expired time={hms(t7)} resolve={rc7} dh_not_found={'Client cookie DH not found' in sl.text}")
+    print(f"e5_time c1_cache_last_ok={hms(last_ok) if last_ok else '-'} "
+          f"c1_cache_first_fail={hms(first_fail) if first_fail else '-'} "
+          f"first_fail_minus_earliest_expiry_s={(first_fail - lower):.0f}" if first_fail else
+          "e5_time c1_cache_first_fail=-")
+
+    # ---- streams: 3, 4, 9, 10 ----
+    run(5)
+    for c in C:
+        rx = s.stream_from(c)
+        got = {n for n, _, _ in rx}
+        after_ver = sum(1 for n, ts, _ in rx if t_ver and t_ver < ts < t_a)
+        after_a = sum(1 for n, ts, _ in rx if ts >= t_a)
+        last_before = max((ts for n, ts, _ in rx if ts < t_a), default=None)
+        win = [n for n, ts in sent[c] if t_stream0 <= ts <= t_step4]
+        ratio = len([n for n in win if n in got]) / len(win) if win else 0.0
+        revoked = sum(1 for e in srv_ctl.events if e.get("ev") == "session_down"
+                      and e.get("static") == D[c]["static"] and e.get("reason") == "revoked")
+        upto = srv_ctl.events.index(down) if down is not None else len(srv_ctl.events)
+        revoked_before = sum(1 for e in srv_ctl.events[:upto] if e.get("ev") == "session_down"
+                             and e.get("static") == D[c]["static"] and e.get("reason") == "revoked")
+        print(f"e5_stream {c} sent={len(sent[c])} delivered={len(got)} after_verified_before_removal={after_ver} "
+              f"sent_after_removal_delivered={after_a} window_sent={len(win)} window_ratio={ratio:.3f} "
+              f"revoked_down={revoked} revoked_before_removal={revoked_before} "
+              + (f"last_before_removal_ms={(last_before - t_a) * 1000:.0f}" if last_before else ""))
+    after = srv_ctl.events[srv_ctl.events.index(down) + 1:] if down is not None else srv_ctl.events
+    ups = sum(1 for e in after if e.get("ev") == "session_up" and e.get("static") == D["C1"]["static"])
+    print(f"e5_c1_session_up_after_removal={ups} counted_from_revoke_event={down is not None}")
+    r = ctl_call(srv_ctl, "status_end", "status", dest=sdest)
+    print(f"e5_end not_allowlisted={((r or {}).get('drops') or {}).get('not_allowlisted')} "
+          f"allowlist_keys={((r or {}).get('allowlist') or {}).get('keys')} ecies_sessions={(r or {}).get('ecies_sessions')}")
+    srv_tail.poll()
+    aead = sum(1 for ln in srv_tail.text.splitlines() if "Flags/static section AEAD verification failed" in ln
+               and (e4_log_time(ln, t_a) or 0) >= int(t_a))
+    print(f"e5_time srv_aead_failed_lines_after_removal={aead} c1_sent_after_removal="
+          f"{sum(1 for n, ts in sent['C1'] if ts >= t_a)}")
+    for ev in srv_ctl.events:
+        print("  " + ev_line("srv", ev))
+    for o in pumped:
+        if o in (srv_ctl, cli_ctl):
+            continue
+        try:
+            o.destroy()
+        except OSError:
+            pass
+    srv_ctl.close()
+    cli_ctl.close()
+    print("DONE (e5: facts recorded; rows checked by e5-verdict.py)")
+    return 0
+
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -4560,6 +4977,9 @@ if __name__ == "__main__":
     elif mode == "apb":
         rc = run_apb(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e5":
+        rc = run_e5(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
