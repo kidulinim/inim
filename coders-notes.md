@@ -186,7 +186,8 @@ record.
   the close-out was amended into it and `main` got `2b14dd8`; the tag
   `evidence/p3-daf2fa2` keeps `daf2fa2`. The D07 close-out (2026-12-16)
   moved Phase 3's run of record to run 49757417238 on `3f34c5d`, a commit in
-  `main`.
+  `main`; the Phase 3 close-out (AC-T-17, AC-T-22) moved it to run
+  49811179607 on `7373a31`, which re-ran every row.
 - `build-core` has a step `MLS interop vectors` (row X6, AC-T-22; since
   2026-12-16): `crates/ci/mls-vectors.sh` copies the OpenMLS checkout cargo
   fetched (never builds inside `CARGO_HOME`) and runs that revision's own
