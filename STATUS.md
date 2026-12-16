@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T17:38:35Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49859543370 |
 | 7373a310d410924056e072c68d8d5293d2e52710 | 2026-12-16T14:44:36Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/49811179607 |
 | 3f34c5d83fdf4f44ab0afe5fcf94ef08b384b680 | 2026-12-16T10:04:20Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/49757417238 |
 | b623cac0d25b9ffc4f5acab7e46fed081f383bf4 | 2026-12-15T13:02:30Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped passed_on_retry=lsq1 | https://github.com/kidulinim/inim/actions/runs/49534927143 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T21:02:48Z | invalid | e1:failure | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T21:01:50Z | invalid | e1:failure | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
 | 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:50:14Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
-| 7bc4158a27e63de345697cd8b81f82efefddb906 | 2026-12-14T19:48:40Z | invalid | e1:failure | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49365548188 |
