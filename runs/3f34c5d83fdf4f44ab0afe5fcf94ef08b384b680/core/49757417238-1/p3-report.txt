@@ -1,0 +1,192 @@
+B1 Welcome and group message crossed as EVENT, ids recomputed by the receiver equal the sender's (2 fragments of a mismatched body dropped without DELIVERED)
+G0 b1: largest datagram 6569 B of 11 handed to the network (limit 6571)
+B3 frames from a Destination that is not a peer dropped before parsing (2 counted), nothing reached the engine, nothing answered
+G0 b3: largest datagram 1224 B of 5 handed to the network (limit 6571)
+B2 a 6572-byte unit refused inside the node; a 200 000-byte message crossed in 31 fragments; 300 000-byte payload refused (frame_too_large)
+G0 b2: largest datagram 6571 B of 66 handed to the network (limit 6571)
+B7 group message wrapped under the epoch key: body 386 B = MLS 358 B + 28; opens to the ingested MLS bytes, reproducible, refused under the next epoch's key
+G0 b7: largest datagram 1224 B of 8 handed to the network (limit 6571)
+B5 retry delays [2901, 5634, 11292, 26112, 45360, 86496, 185472, 395520, 600000, 600000] ms (D3/D2 alternating, identical bytes, cap 600000); cold gaps [200, 200, 200] ms at 1 s one-way, [60, 0, 0] ms at 30 ms; warm burst; selective resend {0: 1, 1: 2, 2: 1, 3: 1}
+G0 b5: largest datagram 6569 B of 49 handed to the network (limit 6571)
+B4 commit in 2 fragments: 1 RECEIVED reports, not confirmed while DELIVERED was lost; confirmed on the first DELIVERED; no DELIVERED before ingest returned (crash in between, delivered once after restart)
+G0 b4: largest datagram 6569 B of 19 handed to the network (limit 6571)
+C2 SIGKILL during the workload (ms after spawn s+ / after open r+, @step) ["s+970@3", "r+432@6", "r+209@8", "r+569@12", "r+101@13", "s+1043@17", "r+421@20", "r+452@23", "r+328@25", "s+964@29", "r+238@31", "s+1075@35", "r+153@36", "r+211@38", "r+538@42"]; later kills 0; runs 16; final run 4.5s; PASS: 79 deliveries checked, each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6569 B
+G0 v2 seed 61: largest datagram 2000 B of 26 handed to the network (limit 6571)
+G0 v3 seed 3001: largest datagram 2000 B of 72 handed to the network (limit 6571)
+G0 v1 seed 2001: largest datagram 2406 B of 411 handed to the network (limit 6571)
+V1b seed 2001: Outcome { epochs: 5, messages: 36, delivered: 97, datagrams: 411, lost: 99, retries: 78, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1001: largest datagram 2406 B of 438 handed to the network (limit 6571)
+V1 seed 1001: Outcome { epochs: 4, messages: 32, delivered: 82, datagrams: 438, lost: 123, retries: 114, split: false, invalidated: 3, rejoins: 1, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v2 seed 62: largest datagram 2000 B of 24 handed to the network (limit 6571)
+G0 v3 seed 3002: largest datagram 2000 B of 72 handed to the network (limit 6571)
+G0 v1 seed 2002: largest datagram 2406 B of 414 handed to the network (limit 6571)
+V1b seed 2002: Outcome { epochs: 5, messages: 36, delivered: 96, datagrams: 414, lost: 96, retries: 83, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1002: largest datagram 2406 B of 418 handed to the network (limit 6571)
+V1 seed 1002: Outcome { epochs: 4, messages: 31, delivered: 83, datagrams: 418, lost: 134, retries: 99, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v2 seed 63: largest datagram 2000 B of 25 handed to the network (limit 6571)
+G0 v3 seed 3003: largest datagram 2000 B of 71 handed to the network (limit 6571)
+G0 v1 seed 2003: largest datagram 2406 B of 414 handed to the network (limit 6571)
+V1b seed 2003: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 414, lost: 94, retries: 78, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v2 seed 64: largest datagram 2000 B of 27 handed to the network (limit 6571)
+G0 v3 seed 3004: largest datagram 2000 B of 72 handed to the network (limit 6571)
+G0 v1 seed 1003: largest datagram 2406 B of 415 handed to the network (limit 6571)
+V1 seed 1003: Outcome { epochs: 4, messages: 33, delivered: 83, datagrams: 415, lost: 136, retries: 115, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v2 seed 65: largest datagram 2000 B of 24 handed to the network (limit 6571)
+V2 two admins committed in the same epoch under 0–2 s delay and 10 % duplication: all members on one branch, nothing applied before DELIVERED; winners [(61, "from bob"), (62, "from bob"), (63, "from bob"), (64, "from bob"), (65, "from bob")]
+G0 v3 seed 3005: largest datagram 2000 B of 71 handed to the network (limit 6571)
+V3 5 of 5 runs: every member on Bob's deeper branch, Carol's row of Alice's message invalidated; [(3001, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3002, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3003, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3004, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3005, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated))]
+G0 v1 seed 2004: largest datagram 2406 B of 407 handed to the network (limit 6571)
+V1b seed 2004: Outcome { epochs: 5, messages: 36, delivered: 93, datagrams: 407, lost: 98, retries: 88, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1004: largest datagram 2406 B of 429 handed to the network (limit 6571)
+V1 seed 1004: Outcome { epochs: 4, messages: 33, delivered: 88, datagrams: 429, lost: 123, retries: 106, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+V5 a, b, c at epoch 4 on ["A2", "A2", "A2"]; d records its removal: true; d's row of its post on Bob's branch: Some(Invalidated); settled true; a abandoned targets 0
+G0 v5: largest datagram 2000 B of 104 handed to the network (limit 6571)
+V6 status 5 after m0: 1, in all 2; d at epoch 1 before, stuck at 1 while a, b, c reached 3; Alice's targets to d after her rename [(true, Attempting, 1)], after Carol's commit [(true, Attempting, 1)]; 1:1 send Some("access revoked for every other member"), rename Some("access revoked for every other member"), 1:1 epoch 1; after allowing d: all at epoch 3; d holds m0 false, m1 false, m2 true; b, c hold m0, m1 [true, true, true, true]; a holds d's post true; paused rename target 1 h before sync_window [(true, Attempting, 1)], after it []
+G0 v6: largest datagram 2032 B of 65 handed to the network (limit 6571)
+G0 v1 seed 2005: largest datagram 2406 B of 423 handed to the network (limit 6571)
+V1b seed 2005: Outcome { epochs: 5, messages: 36, delivered: 96, datagrams: 423, lost: 110, retries: 95, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1005: largest datagram 2406 B of 373 handed to the network (limit 6571)
+V1 seed 1005: Outcome { epochs: 4, messages: 37, delivered: 101, datagrams: 373, lost: 66, retries: 37, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+V9 d removed before the ACKs of its regenerated message: true; d's fanouts naming a queued intent then: 1; run on: None; settled true; d's message reached ["a", "b"]; a and b at epoch 3; posted ceebd38c…
+G0 v9: largest datagram 1696 B of 32 handed to the network (limit 6571)
+V7 at the offer Alice on "from bob 3", Erin on "from alice"; Erin's query with Alice unreachable Some((Unconfirmed, false)), then Some((Current, false)); after Carol's three renames all five on "from carol 3" (epoch 6); the offer listed false, pushed changes [false], query Some((Withdrawn, true)), consent Some("refused: offer_withdrawn"), listed after a stale state false; Erin's message reached 4 of 4; Alice: withdrawn 2, current again 1, queries answered 2
+G0 v7: largest datagram 2444 B of 192 handed to the network (limit 6571)
+G0 v1 seed 2006: largest datagram 2406 B of 434 handed to the network (limit 6571)
+V1b seed 2006: Outcome { epochs: 5, messages: 36, delivered: 94, datagrams: 434, lost: 122, retries: 101, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1006: largest datagram 2406 B of 406 handed to the network (limit 6571)
+V1 seed 1006: Outcome { epochs: 4, messages: 29, delivered: 74, datagrams: 406, lost: 120, retries: 97, split: false, invalidated: 5, rejoins: 0, withdrawn_at_sender: 5, withdrawn_but_delivered: 0 }
+G0 v1 seed 2007: largest datagram 2406 B of 437 handed to the network (limit 6571)
+V1b seed 2007: Outcome { epochs: 5, messages: 36, delivered: 91, datagrams: 437, lost: 123, retries: 114, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1007: largest datagram 2406 B of 403 handed to the network (limit 6571)
+V1 seed 1007: Outcome { epochs: 4, messages: 32, delivered: 81, datagrams: 403, lost: 120, retries: 98, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 2008: largest datagram 2406 B of 409 handed to the network (limit 6571)
+V1b seed 2008: Outcome { epochs: 5, messages: 35, delivered: 96, datagrams: 409, lost: 91, retries: 68, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1008: largest datagram 2406 B of 386 handed to the network (limit 6571)
+V1 seed 1008: Outcome { epochs: 4, messages: 32, delivered: 84, datagrams: 386, lost: 93, retries: 77, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v1 seed 2009: largest datagram 2406 B of 373 handed to the network (limit 6571)
+V1b seed 2009: Outcome { epochs: 5, messages: 36, delivered: 97, datagrams: 373, lost: 71, retries: 52, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1009: largest datagram 2404 B of 374 handed to the network (limit 6571)
+V1 seed 1009: Outcome { epochs: 3, messages: 38, delivered: 102, datagrams: 374, lost: 63, retries: 49, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2010: largest datagram 2406 B of 419 handed to the network (limit 6571)
+V1b seed 2010: Outcome { epochs: 5, messages: 34, delivered: 87, datagrams: 419, lost: 140, retries: 103, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1010: largest datagram 2404 B of 379 handed to the network (limit 6571)
+V1 seed 1010: Outcome { epochs: 3, messages: 38, delivered: 99, datagrams: 379, lost: 61, retries: 60, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2011: largest datagram 2406 B of 426 handed to the network (limit 6571)
+V1b seed 2011: Outcome { epochs: 5, messages: 36, delivered: 88, datagrams: 426, lost: 114, retries: 104, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1011: largest datagram 2406 B of 425 handed to the network (limit 6571)
+V1 seed 1011: Outcome { epochs: 4, messages: 30, delivered: 80, datagrams: 425, lost: 121, retries: 94, split: false, invalidated: 6, rejoins: 0, withdrawn_at_sender: 6, withdrawn_but_delivered: 0 }
+G0 v1 seed 2012: largest datagram 2406 B of 451 handed to the network (limit 6571)
+V1b seed 2012: Outcome { epochs: 5, messages: 35, delivered: 91, datagrams: 451, lost: 150, retries: 111, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1012: largest datagram 2406 B of 432 handed to the network (limit 6571)
+V1 seed 1012: Outcome { epochs: 4, messages: 29, delivered: 72, datagrams: 432, lost: 104, retries: 108, split: false, invalidated: 7, rejoins: 1, withdrawn_at_sender: 7, withdrawn_but_delivered: 0 }
+G0 v1 seed 2013: largest datagram 2406 B of 441 handed to the network (limit 6571)
+V1b seed 2013: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 441, lost: 113, retries: 105, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1013: largest datagram 2406 B of 402 handed to the network (limit 6571)
+V1 seed 1013: Outcome { epochs: 4, messages: 32, delivered: 81, datagrams: 402, lost: 122, retries: 95, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 2014: largest datagram 2406 B of 370 handed to the network (limit 6571)
+V1b seed 2014: Outcome { epochs: 5, messages: 36, delivered: 99, datagrams: 370, lost: 55, retries: 48, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1014: largest datagram 2406 B of 438 handed to the network (limit 6571)
+V1 seed 1014: Outcome { epochs: 5, messages: 32, delivered: 83, datagrams: 438, lost: 112, retries: 95, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v1 seed 2015: largest datagram 2406 B of 403 handed to the network (limit 6571)
+V1b seed 2015: Outcome { epochs: 5, messages: 36, delivered: 90, datagrams: 403, lost: 91, retries: 98, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1015: largest datagram 2404 B of 397 handed to the network (limit 6571)
+V1 seed 1015: Outcome { epochs: 3, messages: 38, delivered: 104, datagrams: 397, lost: 79, retries: 72, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2016: largest datagram 2406 B of 419 handed to the network (limit 6571)
+V1b seed 2016: Outcome { epochs: 5, messages: 36, delivered: 94, datagrams: 419, lost: 100, retries: 90, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1016: largest datagram 2406 B of 448 handed to the network (limit 6571)
+V1 seed 1016: Outcome { epochs: 4, messages: 33, delivered: 87, datagrams: 448, lost: 130, retries: 106, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v1 seed 2017: largest datagram 2406 B of 427 handed to the network (limit 6571)
+V1b seed 2017: Outcome { epochs: 5, messages: 35, delivered: 91, datagrams: 427, lost: 133, retries: 104, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1017: largest datagram 2404 B of 388 handed to the network (limit 6571)
+V1 seed 1017: Outcome { epochs: 3, messages: 38, delivered: 100, datagrams: 388, lost: 72, retries: 59, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2018: largest datagram 2406 B of 450 handed to the network (limit 6571)
+V1b seed 2018: Outcome { epochs: 5, messages: 36, delivered: 93, datagrams: 450, lost: 149, retries: 120, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1018: largest datagram 2406 B of 446 handed to the network (limit 6571)
+V1 seed 1018: Outcome { epochs: 4, messages: 30, delivered: 74, datagrams: 446, lost: 115, retries: 109, split: false, invalidated: 6, rejoins: 1, withdrawn_at_sender: 6, withdrawn_but_delivered: 0 }
+G0 v1 seed 2019: largest datagram 2406 B of 403 handed to the network (limit 6571)
+V1b seed 2019: Outcome { epochs: 5, messages: 36, delivered: 99, datagrams: 403, lost: 90, retries: 64, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2020: largest datagram 2406 B of 461 handed to the network (limit 6571)
+V1b seed 2020: Outcome { epochs: 5, messages: 35, delivered: 87, datagrams: 461, lost: 153, retries: 138, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+V1b 20 seeds × 5 nodes, loss 10 %, duplication 10 %, delay 0–2 s, a 2|3 partition 30–120 s: snapshots equal every time; 714 messages, 1869 deliveries each exactly once; 8392 datagrams, 2192 lost, 1842 retries
+G0 v1 seed 1019: largest datagram 2406 B of 432 handed to the network (limit 6571)
+V1 seed 1019: Outcome { epochs: 4, messages: 31, delivered: 81, datagrams: 432, lost: 108, retries: 92, split: false, invalidated: 5, rejoins: 1, withdrawn_at_sender: 5, withdrawn_but_delivered: 0 }
+G0 v1 seed 1020: largest datagram 2406 B of 411 handed to the network (limit 6571)
+V1 seed 1020: Outcome { epochs: 4, messages: 32, delivered: 85, datagrams: 411, lost: 107, retries: 89, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+V1 20 seeds × 5 nodes: split seeds []; finding 10: withdrawn at the sender 55, withdrawn somewhere but delivered to a final member 0
+G1 1:1 established, 5+5 messages each once with the right author, snapshots equal at epoch 1; 24 datagrams, virtual 1500 ms
+G0 g1: largest datagram 1222 B of 24 handed to the network (limit 6571)
+G2 5 nodes: epochs [1, 2, 3, 4]; 17 messages, each delivered once to every member of its epoch; removed member holds nothing of epoch >= 4; 152 datagrams
+G0 g2: largest datagram 2368 B of 152 handed to the network (limit 6571)
+G4 superseded own changes [("GroupProfile", "Conflict"), ("Invite", "ReinviteRequired"), ("Invite", "Reissued")]; Erin's rejoin offer from Alice kept her copy until consent; after it all five on "from bob 3" (epoch 5) and Erin's message reached everyone
+G0 g4: largest datagram 2412 B of 106 handed to the network (limit 6571)
+G3 Welcome 34528 B for 99 invitees in 6 fragments; fragment 2 dropped once and resent alone ({0: 1, 1: 1, 2: 2, 3: 1, 4: 1, 5: 1}); Bob joined
+G0 g3: largest datagram 6569 B of 15 handed to the network (limit 6571)
+K1 KP_FETCH → KP_RESP: 448 B KeyPackage of the responder's npub, Current profile, current capabilities, components ["0x0001", "0x8001", "0x8003", "0x8009", "0x800c"] (no 0x8004)
+G0 k1: largest datagram 505 B of 2 handed to the network (limit 6571)
+K4 after the join the invitee's engine holds no private material of the KeyPackage and its kp_issued record is consumed
+G0 k4: largest datagram 1224 B of 4 handed to the network (limit 6571)
+K2 two peers got different KeyPackages; a repeated request id got the same; requests 3 and 4 got the newest unconsumed (2 per peer); 6 KP_RESP each to its issuing peer only
+G0 k2: largest datagram 505 B of 8 handed to the network (limit 6571)
+K3 forged KeyPackages refused (kp_invalid): ["other npub", "tampered"] (the engine would not build a KeyPackage with a foreign proof); no group created; operation failed after 6
+G0 k3: largest datagram 505 B of 12 handed to the network (limit 6571)
+P1 INIM and engine databases encrypted (SQLCipher, HKDF keys from the root key); INIM tables {"audit_log", "identity", "kp_issued", "messages", "offer_issued", "offer_seen", "peer_auth", "petnames", "profiles", "schema_migrations", "settings", "sqlite_sequence"} share nothing with the engine's 221 tables; after a clean restart groups, peers, issued KeyPackages, messages and profiles are there and messaging continues
+G0 p1: largest datagram 1224 B of 14 handed to the network (limit 6571)
+P2 9 payloads (+3 re-sent logical messages): one messages row each per receiver, unique by MLS message id and app event id; engine outbox empty (MessageReceived and GroupJoined)
+G0 p2: largest datagram 1628 B of 56 handed to the network (limit 6571)
+C1 restarts at 7 boundaries (send/freeze, freeze/transmit, between fragments, ingest/ACK, DELIVERED/confirm, confirm/Welcome, mid-reassembly): 5 messages each once at Bob, snapshots equal at epoch 3, fresh messages from all three delivered once; crashes per node [6, 2, 0]
+G0 c1: largest datagram 6569 B of 67 handed to the network (limit 6571)
+P2 invalidation: Carol delivered Dave's message on Bob's branch, moved to Alice's deeper branch (epoch 3), and her row of it is invalidated (MessageInvalidated emitted); after the heal ["alice: from alice 2", "bob: from alice 2", "carol: from alice 2", "dave: from alice 2"]
+G0 p2 invalidation: largest datagram 2000 B of 60 handed to the network (limit 6571)
+P3 own message: queued while a rename was pending, regenerated with transport id 44db7116…; Dave's own row of his message on the losing branch invalidated (by transport id), all on "from alice 2" (epoch 4)
+G0 p3: largest datagram 2000 B of 88 handed to the network (limit 6571)
+fork with 2+2 witnesses: branches ["from bob", "from bob", "from bob", "from bob"]
+F4 a pasted kind 0 of the own npub verified and kept with its signature; editing re-signs; another npub's refused
+F1 kind-0 validation: valid kept; tampered signature/content, wrong author, > 2048 B, non-JSON, over-long fields refused; extra fields dropped; at Bob over MLS [("profile_bad_signature", 1), ("profile_wrong_author", 1), ("profile_too_large", 1), ("profile_content_not_json", 1), ("profile_not_newer", 2)]
+G0 f1: largest datagram 2973 B of 18 handed to the network (limit 6571)
+F3 display: petname wins; self-declared "Sam" shown unverified with fingerprints [3203 4f75] / [e701 aa13]
+F2 profiles sent after the 1:1 is established and on change, into groups; receivers keep the newest; kept across a restart
+G0 f2: largest datagram 1628 B of 30 handed to the network (limit 6571)
+X1 BIP-340: 19 vectors, 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256, the account-proof and profile signer)
+X2 kind-1210 example reproduces id 126e47076e4d0a75ed260b279c33ed433acd764fc80e2de2e0315a64116d1f52 (MDK and the canonical preimage); a 649-byte profile.update app event crossed the engine unchanged
+G0 x2: largest datagram 1224 B of 6 handed to the network (limit 6571)
+X3 account-devices-activation-loses-to-unsupported-invite/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation-needs-support/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation-wins-over-unsupported-invite/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-founding/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-own-device-removal-loses-to-admin-remove/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 admin-handover/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 admin-policy-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 concurrent-invite-fork-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 convergence-committer-selected/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 convergence-witness-selected/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 conversation/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 cross-route-own-commit-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 current-profile-required-set/v1 | current | replayed over the INIM binding
+X3 deferred-tick-catchup/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 delayed-past-epoch-app-message/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 drop-queued/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-data-fork-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-data-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-profile-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 incremental-growth/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 invite-member/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 invite-publish-fail/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 late-welcome-backfill/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 latecomer-forward-secrecy/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 leaver-removal-secrecy/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 multigroup-isolation/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 partition-clear-leave/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 publish-fail/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 queue-faults/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 readd-after-eviction/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 restart-delivery-faults/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 route-equivalence/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 three-client-message-exchange/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 current-profile-required-set/v1 replayed over the binding: outcomes as expected, required set ConformanceRequiredCapabilities { extensions: [6], proposals: [8], credentials: [], app_components: [32769, 32771, 32777, 32780] } present; 34 vectors listed
+G0 x3: largest datagram 1239 B of 6 handed to the network (limit 6571)
+X4 INIM KeyPackage components [1, 32769, 32771, 32777, 32780] (no 0x8004); a group requiring 0x8004 refused it: missing required capabilities: required=GroupCapabilities { proposals: {8}, extensions: {6}, app_components: AppComponen; frames of every test are scanned for URL schemes (G0 helper)
+G0 x4: largest datagram 505 B of 2 handed to the network (limit 6571)
+W2 largest unfragmented body 6539 B, fragment body 6531 B, max body 417984 B
+W3 python: ALL OK: 16 valid, 4 fragments reassembled, 24 malformed refused
+W4 200000 inputs, 10152 decoded as frames (all canonical)
