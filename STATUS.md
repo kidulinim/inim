@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 01eec66b33bb036db66f66ce5a69eee5e41b49b9 | 2026-12-16T19:44:37Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/49882418809 |
 | 01eec66b33bb036db66f66ce5a69eee5e41b49b9 | 2026-12-16T19:29:11Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49882418809 |
 | fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T18:32:51Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped passed_on_retry=e3 | https://github.com/kidulinim/inim/actions/runs/49859543370 |
 | fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T18:26:52Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49859543370 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | daf2fa2e3626e2fb95b4ce9032c47bd0acc34d68 | 2026-12-15T05:55:43Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/49467038526 |
 | 9860baa504a3828edab6cbaf210ebf4622678570 | 2026-12-15T00:22:59Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49414963486 |
 | 9860baa504a3828edab6cbaf210ebf4622678570 | 2026-12-15T00:10:26Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49414963486 |
-| 9860baa504a3828edab6cbaf210ebf4622678570 | 2026-12-14T23:56:59Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49414963486 |
