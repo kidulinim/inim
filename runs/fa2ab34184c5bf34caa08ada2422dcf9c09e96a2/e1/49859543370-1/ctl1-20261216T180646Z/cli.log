@@ -1,0 +1,789 @@
+18:07:38@539/[1;36minfo[0m - Log: Logging level set to debug
+18:07:38@539/[1;32mnone[0m - i2pd v2.61.0 (0.9.70) starting...
+18:07:38@539/[1;34mdebug[0m - FS: Main config file: /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/i2pd.conf
+18:07:38@539/[1;34mdebug[0m - FS: Data directory: /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/data
+18:07:38@539/[1;34mdebug[0m - FS: Certificates directory: /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/data/certificates
+18:07:38@539/[1;36minfo[0m - Transports: Accepting incoming connections at port 20114
+18:07:38@539/[1;34mdebug[0m - Tunnel: Max number of transit tunnels set to 25000
+18:07:38@539/[1;36minfo[0m - Daemon: Bandwidth set to 1000000KBps
+18:07:38@539/[1;36minfo[0m - Daemon: Using system limit in 65536 max open files
+18:07:38@539/[1;36minfo[0m - Daemon: Starting NetDB
+18:07:38@539/[1;33mwarn[0m - Family: Can't load family certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/data/certificates/family
+18:07:38@539/[1;36minfo[0m - NetDb: 0 routers loaded (0 floodfils)
+18:07:38@539/[1;33mwarn[0m - Reseed: Can't load reseed certificates from /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/data/certificates/reseed
+18:07:38@539/[1;34mdebug[0m - Reseed: Processing file ff1.router.info 394 bytes
+18:07:38@539/[1;33mwarn[0m - Profiling: No profile yet for Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:07:38@539/[1;36minfo[0m - NetDb: RouterInfo added: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:07:38@539/[1;34mdebug[0m - Reseed: Processing file ff2.router.info 394 bytes
+18:07:38@539/[1;33mwarn[0m - Profiling: No profile yet for AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:07:38@539/[1;36minfo[0m - NetDb: RouterInfo added: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:07:38@539/[1;36minfo[0m - Daemon: Starting Transports
+18:07:38@539/[1;36minfo[0m - Daemon: SSU2 disabled
+18:07:38@539/[1;36minfo[0m - NTCP2: Proxy is not used
+18:07:38@539/[1;36minfo[0m - NTCP2: Start listening v4 TCP port 20114
+18:07:38@539/[1;36minfo[0m - Daemon: Transports started
+18:07:38@539/[1;36minfo[0m - Daemon: Starting Tunnels
+18:07:38@539/[1;36minfo[0m - Daemon: Starting Router context
+18:07:38@539/[1;36minfo[0m - Daemon: Starting Client
+18:07:38@539/[1;34mdebug[0m - Clients: Tunnels config file: /home/runner/work/inim/inim/e1-mat/e1-logs/ctl1-20261216T180646Z/wdir/cli/tunnels.conf
+18:07:38@539/[1;36minfo[0m - Clients: 0 I2P server tunnels created
+18:07:38@539/[1;36minfo[0m - Clients: Starting I2CP on unix socket /tmp/inim-ctl-b1u0yi/cli-i2cp.sock
+18:07:38@539/[1;36minfo[0m - I2CP: listening on unix socket /tmp/inim-ctl-b1u0yi/cli-i2cp.sock
+18:07:38@539/[1;36minfo[0m - Clients: Starting INIM control channel on unix socket /tmp/inim-ctl-b1u0yi/cli-ctl.sock
+18:07:38@539/[1;36minfo[0m - InimControl: listening on unix socket /tmp/inim-ctl-b1u0yi/cli-ctl.sock
+18:07:40@784/[1;34mdebug[0m - Tunnel: Creating zero hops inbound tunnel
+18:07:40@784/[1;34mdebug[0m - Tunnel: Creating one hop outbound tunnel
+18:07:40@17/[1;34mdebug[0m - NTCP2: Connecting to 127.0.0.1:20111 (Um-3)
+18:07:40@163/[1;34mdebug[0m - NTCP2: Connected to 127.0.0.1:20111 (Um-3)
+18:07:40@950/[1;34mdebug[0m - NTCP2: SessionCreated received 64
+18:07:40@163/[1;34mdebug[0m - NTCP2: SessionConfirmed sent
+18:07:40@163/[1;34mdebug[0m - NTCP2: Sent length 944
+18:07:40@163/[1;34mdebug[0m - NTCP2: Next frame sent 946
+18:07:40@163/[1;34mdebug[0m - NTCP2: Received length 745
+18:07:40@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:40@163/[1;34mdebug[0m - NTCP2: Block type 0 of size 4
+18:07:40@163/[1;34mdebug[0m - NTCP2: Datetime
+18:07:40@163/[1;34mdebug[0m - NTCP2: Block type 2 of size 692
+18:07:40@163/[1;34mdebug[0m - NTCP2: RouterInfo flag=0
+18:07:40@163/[1;36minfo[0m - NetDb: RouterInfo updated: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:07:40@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 24
+18:07:40@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:40@163/[1;34mdebug[0m - NTCP2: Received length 987
+18:07:40@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:40@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 958
+18:07:40@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:40@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 7
+18:07:40@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:40@784/[1;34mdebug[0m - Tunnel: Gateway of 943 bytes for tunnel 2254876141, msg type 11
+18:07:40@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:07:40@283/[1;34mdebug[0m - Garlic: Type local
+18:07:40@283/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:07:40@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 679549654
+18:07:40@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:40@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:40@784/[1;36minfo[0m - Tunnel: Outbound tunnel 679549654 has been created
+18:07:48@283/[1;36minfo[0m - Router: Publishing our RouterInfo to AcHB. reply token=2551464201
+18:07:48@17/[1;34mdebug[0m - NTCP2: Connecting to 127.0.0.1:20112 (AcHB)
+18:07:48@163/[1;34mdebug[0m - NTCP2: Connected to 127.0.0.1:20112 (AcHB)
+18:07:48@950/[1;34mdebug[0m - NTCP2: SessionCreated received 64
+18:07:48@163/[1;34mdebug[0m - NTCP2: SessionConfirmed sent
+18:07:48@163/[1;34mdebug[0m - NTCP2: Sent length 812
+18:07:48@163/[1;34mdebug[0m - NTCP2: Next frame sent 814
+18:07:48@163/[1;34mdebug[0m - NTCP2: Received length 730
+18:07:48@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:48@163/[1;34mdebug[0m - NTCP2: Block type 0 of size 4
+18:07:48@163/[1;34mdebug[0m - NTCP2: Datetime
+18:07:48@163/[1;34mdebug[0m - NTCP2: Block type 2 of size 692
+18:07:48@163/[1;34mdebug[0m - NTCP2: RouterInfo flag=0
+18:07:48@163/[1;36minfo[0m - NetDb: RouterInfo updated: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:07:48@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 9
+18:07:48@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:48@163/[1;34mdebug[0m - NTCP2: Received length 57
+18:07:48@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:48@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 21
+18:07:48@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:48@163/[1;34mdebug[0m - I2NP: Handling message with type 10
+18:07:48@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 14
+18:07:48@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:48@283/[1;36minfo[0m - Router: Publishing confirmed. reply token=2551464201
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:07:50@163/[1;34mdebug[0m - NTCP2: Sent length 954
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:07:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 956
+18:07:50@163/[1;34mdebug[0m - NTCP2: Sent length 904
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:07:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 906
+18:07:50@163/[1;34mdebug[0m - NTCP2: Sent length 917
+18:07:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 919
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:07:50@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:07:50@163/[1;34mdebug[0m - NTCP2: Sent length 2024
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received length 1038
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 960
+18:07:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 56
+18:07:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 2026
+18:07:50@163/[1;34mdebug[0m - NTCP2: Sent length 1007
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received length 991
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 961
+18:07:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 8
+18:07:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received length 1024
+18:07:50@784/[1;34mdebug[0m - Tunnel: Gateway of 945 bytes for tunnel 2254876141, msg type 11
+18:07:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 962
+18:07:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 40
+18:07:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:50@784/[1;34mdebug[0m - Tunnel: Gateway of 946 bytes for tunnel 2254876141, msg type 11
+18:07:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:07:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 1009
+18:07:50@784/[1;34mdebug[0m - Tunnel: Gateway of 947 bytes for tunnel 2254876141, msg type 11
+18:07:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:07:50@283/[1;34mdebug[0m - Garlic: Type local
+18:07:50@283/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:07:50@283/[1;34mdebug[0m - Garlic: Type local
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 3179672448
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:50@283/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:07:50@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:50@283/[1;34mdebug[0m - Garlic: Type local
+18:07:50@283/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:07:50@784/[1;36minfo[0m - Tunnel: Outbound tunnel 3179672448 has been created
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 2217452287
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:50@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:50@784/[1;36minfo[0m - Tunnel: Outbound tunnel 2217452287 has been created
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 3982123215
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:50@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:50@784/[1;36minfo[0m - Tunnel: Outbound tunnel 3982123215 has been created
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received length 907
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:07:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:50@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:07:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:50@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 2656867967
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:50@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:50@784/[1;36minfo[0m - Tunnel: Inbound tunnel 2656867967 has been created
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received length 957
+18:07:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:07:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:50@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:07:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 53
+18:07:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:50@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 4009305143
+18:07:50@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:50@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:50@784/[1;36minfo[0m - Tunnel: Inbound tunnel 4009305143 has been created
+18:07:55@163/[1;34mdebug[0m - NTCP2: Received length 942
+18:07:55@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:07:55@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:07:55@163/[1;34mdebug[0m - NTCP2: I2NP
+18:07:55@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:07:55@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 38
+18:07:55@163/[1;34mdebug[0m - NTCP2: Padding
+18:07:55@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 532681939
+18:07:55@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:07:55@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:07:55@784/[1;36minfo[0m - Tunnel: Inbound tunnel 532681939 has been created
+18:08:05@163/[1;34mdebug[0m - NTCP2: Sent length 1061
+18:08:05@163/[1;34mdebug[0m - NTCP2: Sent length 1060
+18:08:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+18:08:05@163/[1;34mdebug[0m - NTCP2: Sent length 1061
+18:08:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1062
+18:08:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received length 1059
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+18:08:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 74 bytes, msg type 11
+18:08:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:05@283/[1;34mdebug[0m - Garlic: Type local
+18:08:05@283/[1;34mdebug[0m - Tunnels: Test of 4112155297 successful. 985 microseconds
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received length 1060
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:08:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received length 1059
+18:08:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+18:08:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 73 bytes, msg type 11
+18:08:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 78 bytes, msg type 11
+18:08:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:05@283/[1;34mdebug[0m - Garlic: Type local
+18:08:05@283/[1;34mdebug[0m - Tunnels: Test of 1391260076 successful. 1042 microseconds
+18:08:05@283/[1;34mdebug[0m - Garlic: Type local
+18:08:05@283/[1;34mdebug[0m - Tunnels: Test of 3348598906 successful. 1149 microseconds
+18:08:20@163/[1;34mdebug[0m - NTCP2: Sent length 1059
+18:08:20@163/[1;34mdebug[0m - NTCP2: Sent length 1066
+18:08:20@163/[1;34mdebug[0m - NTCP2: Next frame sent 1061
+18:08:20@163/[1;34mdebug[0m - NTCP2: Sent length 1062
+18:08:20@163/[1;34mdebug[0m - NTCP2: Next frame sent 1068
+18:08:20@163/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received length 1065
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:20@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 6
+18:08:20@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received length 1061
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:20@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 2
+18:08:20@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:20@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 87 bytes, msg type 11
+18:08:20@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:20@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 86 bytes, msg type 11
+18:08:20@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:20@283/[1;34mdebug[0m - Garlic: Type local
+18:08:20@283/[1;34mdebug[0m - Tunnels: Test of 1765790157 successful. 971 microseconds
+18:08:20@283/[1;34mdebug[0m - Garlic: Type local
+18:08:20@283/[1;34mdebug[0m - Tunnels: Test of 817766418 successful. 781 microseconds
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received length 1062
+18:08:20@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:20@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:20@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:08:20@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:20@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 74 bytes, msg type 11
+18:08:20@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:20@283/[1;34mdebug[0m - Garlic: Type local
+18:08:20@283/[1;34mdebug[0m - Tunnels: Test of 786253905 successful. 1263 microseconds
+18:08:33@453/[1;36minfo[0m - NetDbReq: Exploring new 9 routers ...
+18:08:33@163/[1;34mdebug[0m - NTCP2: Sent length 101
+18:08:33@163/[1;34mdebug[0m - NTCP2: Sent length 346
+18:08:33@163/[1;34mdebug[0m - NTCP2: Next frame sent 103
+18:08:33@163/[1;34mdebug[0m - NTCP2: Sent length 345
+18:08:33@163/[1;34mdebug[0m - NTCP2: Next frame sent 348
+18:08:33@163/[1;34mdebug[0m - NTCP2: Next frame sent 347
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received length 168
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 8
+18:08:33@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received length 462
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for FgKrSSa4qG9d6m7sPWQkBq1mOiIb~MiNLO1G495h00M= num=2
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 20
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for ae9rAPSW2IPx5dVhiHCSGMddRnrQxvakNwle0SPJRgw= num=2
+18:08:33@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for WR3rY1v5KkluSMoFKvujmkxQKV6PECWTl40l33qXsQY= num=2
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for RCIq66RLsAoU~UwmK3aatf7gJ0sh17FLqiEX673cf8w= num=2
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received length 174
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 14
+18:08:33@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for Potw2wXipsb9Ueof22gT92i-y9695M61SS7BNeaAvEY= num=2
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received length 584
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for 4cZN3hKIPgAriiBMxv2oAKq-aGiDZ6ONfGsdTjMvqow= num=2
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 138
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for Zr7JgLT3umPmuo7DQHz4XxQKzjKYclPuIFRCm6XseiY= num=2
+18:08:33@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@163/[1;34mdebug[0m - I2NP: Handling message with type 3
+18:08:33@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for fJCEfEsLvtM7DopsPGTAbr~li7nPWslFcOuTZDmtDyw= num=2
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: DatabaseSearchReply for pkaJiQ58hMMXJTNuqI0yYKMfPLLFEln-Mi27SMPtMxQ= num=2
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 0: Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:08:33@453/[1;34mdebug[0m - NetDbReq: 1: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:08:34@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:34@453/[1;34mdebug[0m - NetDbReq: [:|||:]
+18:08:35@163/[1;34mdebug[0m - NTCP2: Sent length 1059
+18:08:35@163/[1;34mdebug[0m - NTCP2: Sent length 1059
+18:08:35@163/[1;34mdebug[0m - NTCP2: Next frame sent 1061
+18:08:35@163/[1;34mdebug[0m - NTCP2: Sent length 1064
+18:08:35@163/[1;34mdebug[0m - NTCP2: Next frame sent 1061
+18:08:35@163/[1;34mdebug[0m - NTCP2: Next frame sent 1066
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received length 1059
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:35@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+18:08:35@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:35@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 77 bytes, msg type 11
+18:08:35@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:35@283/[1;34mdebug[0m - Garlic: Type local
+18:08:35@283/[1;34mdebug[0m - Tunnels: Test of 3809912986 successful. 933 microseconds
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received length 1062
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:35@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:08:35@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received length 1062
+18:08:35@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:35@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:35@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:08:35@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:35@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 80 bytes, msg type 11
+18:08:35@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:35@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 86 bytes, msg type 11
+18:08:35@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:35@283/[1;34mdebug[0m - Garlic: Type local
+18:08:35@283/[1;34mdebug[0m - Tunnels: Test of 2121065947 successful. 997 microseconds
+18:08:35@283/[1;34mdebug[0m - Garlic: Type local
+18:08:35@283/[1;34mdebug[0m - Tunnels: Test of 2007067550 successful. 980 microseconds
+18:08:39@877/[1;36minfo[0m - NetDb: Saved 2 new/updated routers
+18:08:50@163/[1;34mdebug[0m - NTCP2: Sent length 1061
+18:08:50@163/[1;34mdebug[0m - NTCP2: Sent length 2099
+18:08:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+18:08:50@163/[1;34mdebug[0m - NTCP2: Next frame sent 2101
+18:08:50@163/[1;34mdebug[0m - NTCP2: Received length 3142
+18:08:50@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:08:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:50@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:08:50@163/[1;34mdebug[0m - NTCP2: I2NP
+18:08:50@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:08:50@163/[1;34mdebug[0m - NTCP2: Padding
+18:08:50@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 86 bytes, msg type 11
+18:08:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:50@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 73 bytes, msg type 11
+18:08:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:50@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 83 bytes, msg type 11
+18:08:50@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:08:50@283/[1;34mdebug[0m - Garlic: Type local
+18:08:50@283/[1;34mdebug[0m - Tunnels: Test of 2404012662 successful. 1237 microseconds
+18:08:50@283/[1;34mdebug[0m - Garlic: Type local
+18:08:50@283/[1;34mdebug[0m - Tunnels: Test of 442256384 successful. 1223 microseconds
+18:08:50@283/[1;34mdebug[0m - Garlic: Type local
+18:08:50@283/[1;34mdebug[0m - Tunnels: Test of 3103922968 successful. 1393 microseconds
+18:09:05@163/[1;34mdebug[0m - NTCP2: No activity for 10 seconds
+18:09:05@163/[1;34mdebug[0m - NTCP2: Sent length 37
+18:09:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 39
+18:09:05@163/[1;34mdebug[0m - NTCP2: Session with 127.0.0.1:20112 (AcHB) terminated
+18:09:05@163/[1;34mdebug[0m - NTCP2: Sent length 1061
+18:09:05@17/[1;34mdebug[0m - NTCP2: Connecting to 127.0.0.1:20112 (AcHB)
+18:09:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+18:09:05@163/[1;34mdebug[0m - NTCP2: Sent length 1062
+18:09:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+18:09:05@163/[1;34mdebug[0m - NTCP2: Connected to 127.0.0.1:20112 (AcHB)
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received length 1061
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 2
+18:09:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received length 1062
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:09:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 79 bytes, msg type 11
+18:09:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 80 bytes, msg type 11
+18:09:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:05@283/[1;34mdebug[0m - Garlic: Type local
+18:09:05@283/[1;34mdebug[0m - Tunnels: Test of 548802695 successful. 750 microseconds
+18:09:05@283/[1;34mdebug[0m - Garlic: Type local
+18:09:05@283/[1;34mdebug[0m - Tunnels: Test of 1606192494 successful. 752 microseconds
+18:09:05@950/[1;34mdebug[0m - NTCP2: SessionCreated received 64
+18:09:05@163/[1;34mdebug[0m - NTCP2: SessionConfirmed sent
+18:09:05@163/[1;34mdebug[0m - NTCP2: Sent length 1060
+18:09:05@163/[1;34mdebug[0m - NTCP2: Next frame sent 1062
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received length 725
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 0 of size 4
+18:09:05@163/[1;34mdebug[0m - NTCP2: Datetime
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 2 of size 692
+18:09:05@163/[1;34mdebug[0m - NTCP2: RouterInfo flag=0
+18:09:05@163/[1;34mdebug[0m - NetDb: RouterInfo is older: AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA=
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 4
+18:09:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received length 1060
+18:09:05@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:05@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:05@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:09:05@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:05@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 85 bytes, msg type 11
+18:09:05@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:05@283/[1;34mdebug[0m - Garlic: Type local
+18:09:05@283/[1;34mdebug[0m - Tunnels: Test of 1253885740 successful. 2735 microseconds
+18:09:13@137/[1;31merror[0m - I2CP: unix connection refused, peer uid 65534
+18:09:13@718/[1;31merror[0m - InimControl: connection refused, peer uid 65534
+18:09:13@137/[1;34mdebug[0m - I2CP: New unix connection
+18:09:13@137/[1;36minfo[0m - Destination: Parameters for tunnel set to: 5 inbound (3 hops), 5 outbound (3 hops), 40 tags
+18:09:13@137/[1;34mdebug[0m - I2CP: Session 45386 created
+18:09:13@137/[1;34mdebug[0m - TestKeyRingPreload: inim.test.keyring not set, nothing to load
+18:09:13@137/[1;34mdebug[0m - TestKeyRingRemove: inim.test.keyremove not set, no watcher
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 920
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 922
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination outbound tunnel...
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 904
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 906
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 922
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 924
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 937
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 33
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 983
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 985
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 942
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 38
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnels: Creating destination inbound tunnel...
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1063
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 4
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1062
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1008
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1010
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 905
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 889 bytes, msg type 26
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 669718889
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;36minfo[0m - Tunnel: Outbound tunnel 669718889 has been created
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: ShortTunnelBuild 4 records
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: Short request record 2 is ours
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: 1913800852->2809833557 created
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: ShortTunnelBuild 4 records
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: Short request record 1 is ours
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 916
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 918
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: 2548061770->1045831478 created
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: ShortTunnelBuild 4 records
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: Short request record 1 is ours
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1021
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 958
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 41
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: 3060145991->1741799762 created
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 941
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 943
+18:09:15@283/[1;34mdebug[0m - Garlic: Block type 0 of size 4
+18:09:15@283/[1;34mdebug[0m - Garlic: Datetime
+18:09:15@283/[1;34mdebug[0m - Garlic: Block type 11 of size 883
+18:09:15@283/[1;34mdebug[0m - Garlic: Type local
+18:09:15@283/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@283/[1;34mdebug[0m - Garlic: Block type 254 of size 1
+18:09:15@283/[1;34mdebug[0m - Garlic: Padding
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 922
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 924
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1066
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 7
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 889 bytes, msg type 26
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 1705780116
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: ShortTunnelBuild 4 records
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;36minfo[0m - Tunnel: Outbound tunnel 1705780116 has been created
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: Short request record 2 is ours
+18:09:15@369/[1;36minfo[0m - TransitTunnel: gateway 1999943123 created
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 923
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 925
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 945
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 41
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1063
+18:09:15@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 1576424512
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 4
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;36minfo[0m - Tunnel: Inbound tunnel 1576424512 has been created
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 941 bytes, msg type 11
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@283/[1;34mdebug[0m - Garlic: Type local
+18:09:15@283/[1;34mdebug[0m - I2NP: Handling message with type 26
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildReply for tunnel 3660778827
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;36minfo[0m - Tunnel: Outbound tunnel 3660778827 has been created
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 926
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 22
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: ShortTunnelBuild 4 records
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: Short request record 1 is ours
+18:09:15@369/[1;34mdebug[0m - TransitTunnel: 473852279->2143803879 created
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 948
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 950
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 942
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 38
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 907249957
+18:09:15@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:15@784/[1;36minfo[0m - Tunnel: Inbound tunnel 907249957 has been created
+18:09:15@137/[1;36minfo[0m - I2CP: LeaseSet is being created, update queued
+18:09:15@137/[1;36minfo[0m - I2CP: Queued LeaseSet update, requesting a new LeaseSet
+18:09:15@137/[1;34mdebug[0m - Destination: DatabaseLookup for OrWGB-dQcix7oQQjoeQmY3HPEyYUiUZ7~B7ih4FchD4= sent to AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA= reply tunnel 1999943123 via ShlYw~9lvjXgbCnvR3ljuVYHyF4OCdzc9cHgT0UGOLE=
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1060
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1062
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1081
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 22
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1082
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1084
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1105
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1065
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 18
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnel: Gateway of 1050 bytes for tunnel 1999943123, msg type 11
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 2105
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 2107
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 2115
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 16
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 1050 bytes, msg type 11
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@137/[1;34mdebug[0m - Garlic: Type local
+18:09:15@137/[1;33mwarn[0m - Destination: F-1: no key ring entry for SiAITFgxJ04xHh6iUcbsRq~nctJULaGzetPmvchNkyE=, decrypting without a key (spec v0.10: fail closed)
+18:09:15@137/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+18:09:15@137/[1;31merror[0m - LeaseSet2: Unexpected LeaseSet type 211 inside encrypted LeaseSet
+18:09:15@137/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+18:09:15@137/[1;36minfo[0m - Destination: Key ring entry set for SiAITFgxJ04xHh6iUcbsRq~nctJULaGzetPmvchNkyE=
+18:09:15@718/[1;36minfo[0m - InimControl: keyring.set for owiqs5i3jithjialf6ar2mf77g27xpfpwk5c4cdoqhgvma5mefqa.b32.i2p -> ok
+18:09:15@137/[1;34mdebug[0m - Destination: DatabaseLookup for OrWGB-dQcix7oQQjoeQmY3HPEyYUiUZ7~B7ih4FchD4= sent to AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA= reply tunnel 1999943123 via ShlYw~9lvjXgbCnvR3ljuVYHyF4OCdzc9cHgT0UGOLE=
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1061
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1110
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1066
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 22
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - Tunnel: Gateway of 1051 bytes for tunnel 1999943123, msg type 11
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 2100
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 2102
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 2158
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 59
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 1051 bytes, msg type 11
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@137/[1;34mdebug[0m - Garlic: Type local
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 2099
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 2101
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 2130
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 31
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TransitTunnel: 1913800852->2809833557 2
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 2107
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 2109
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1062
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1073
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1075
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 1088
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 29
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 380 bytes, msg type 11
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@137/[1;34mdebug[0m - Garlic: Reply received
+18:09:15@137/[1;34mdebug[0m - Garlic: Block type 0 of size 4
+18:09:15@137/[1;34mdebug[0m - Garlic: Datetime
+18:09:15@137/[1;34mdebug[0m - Garlic: Block type 11 of size 263
+18:09:15@137/[1;34mdebug[0m - Garlic: Type destination
+18:09:15@137/[1;34mdebug[0m - Garlic: Type local
+18:09:15@137/[1;34mdebug[0m - Garlic: Block type 254 of size 12
+18:09:15@137/[1;34mdebug[0m - Garlic: Padding
+18:09:15@137/[1;36minfo[0m - Destination: Key ring entry removed for SiAITFgxJ04xHh6iUcbsRq~nctJULaGzetPmvchNkyE= (LeaseSet cache evicted + sessions terminated)
+18:09:15@718/[1;36minfo[0m - InimControl: keyring.remove for owiqs5i3jithjialf6ar2mf77g27xpfpwk5c4cdoqhgvma5mefqa.b32.i2p -> ok
+18:09:15@137/[1;34mdebug[0m - Destination: DatabaseLookup for OrWGB-dQcix7oQQjoeQmY3HPEyYUiUZ7~B7ih4FchD4= sent to AcHB0L54ONunc~T~oH38fZD4YJStBOrbGDdAyJI9unA= reply tunnel 3558974284 via Um-3X0H9cayWb0O~aQoCJ0GlhRaAjobHqGpQjOdKmHU=
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 1066
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 1068
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 2099
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TransitTunnel: 3060145991->1741799762 2
+18:09:15@163/[1;34mdebug[0m - NTCP2: Sent length 2139
+18:09:15@163/[1;34mdebug[0m - NTCP2: Next frame sent 2141
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received length 2126
+18:09:15@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 1037
+18:09:15@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:15@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 27
+18:09:15@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:15@784/[1;34mdebug[0m - TunnelMessage: Handle fragment of 1048 bytes, msg type 11
+18:09:15@784/[1;34mdebug[0m - I2NP: Handling message with type 11
+18:09:15@137/[1;34mdebug[0m - Garlic: Type local
+18:09:15@137/[1;33mwarn[0m - Destination: F-1: no key ring entry for SiAITFgxJ04xHh6iUcbsRq~nctJULaGzetPmvchNkyE=, decrypting without a key (spec v0.10: fail closed)
+18:09:15@137/[1;31merror[0m - LeaseSet2: Can't calculate authCookie: csk_i is not provided
+18:09:15@137/[1;31merror[0m - LeaseSet2: Unexpected LeaseSet type 211 inside encrypted LeaseSet
+18:09:15@137/[1;31merror[0m - Destination: New remote encrypted LeaseSet2 failed
+18:09:15@718/[1;36minfo[0m - InimControl: status for owiqs5i3jithjialf6ar2mf77g27xpfpwk5c4cdoqhgvma5mefqa.b32.i2p -> ok
+18:09:15@137/[1;34mdebug[0m - I2CP: Session 45386 destroyed
+18:09:15@137/[1;34mdebug[0m - I2CP: Session 45386 terminated
+18:09:15@137/[1;31merror[0m - I2CP: Can't receive header
+18:09:16@163/[1;33mwarn[0m - NTCP2: Receive length read error: End of file
+18:09:16@163/[1;34mdebug[0m - NTCP2: Session with 127.0.0.1:20111 (Um-3) terminated
+18:09:17@163/[1;34mdebug[0m - NTCP2: Received length 913
+18:09:17@163/[1;34mdebug[0m - NTCP2: Received message decrypted
+18:09:17@163/[1;34mdebug[0m - NTCP2: Block type 3 of size 882
+18:09:17@163/[1;34mdebug[0m - NTCP2: I2NP
+18:09:17@163/[1;34mdebug[0m - I2NP: Handling message with type 25
+18:09:17@163/[1;34mdebug[0m - NTCP2: Block type 254 of size 9
+18:09:17@163/[1;34mdebug[0m - NTCP2: Padding
+18:09:17@784/[1;34mdebug[0m - Tunnel: ShortTunnelBuild reply for tunnel 2688547867
+18:09:17@784/[1;34mdebug[0m - Tunnel: TunnelBuildResponse 4 records.
+18:09:17@163/[1;33mwarn[0m - NTCP2: Receive length read error: End of file
+18:09:17@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:17@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:17@784/[1;34mdebug[0m - Tunnel: Build response ret code=0
+18:09:17@784/[1;36minfo[0m - Tunnel: Inbound tunnel 2688547867 has been created
+18:09:17@163/[1;34mdebug[0m - NTCP2: Session with 127.0.0.1:20112 (AcHB) terminated
+18:09:17@903/[1;33mwarn[0m - Profiling: No profile yet for ShlYw~9lvjXgbCnvR3ljuVYHyF4OCdzc9cHgT0UGOLE=
+18:09:19@453/[1;36minfo[0m - NetDbReq: Exploring new 9 routers ...
+18:09:19@539/[1;36minfo[0m - Daemon: Shutting down
+18:09:19@539/[1;36minfo[0m - Daemon: Stopping Client
+18:09:19@539/[1;36minfo[0m - Clients: Stopping INIM control channel
+18:09:19@539/[1;36minfo[0m - Clients: Stopping I2CP
+18:09:19@137/[1;31merror[0m - I2CP: Accept error: Operation canceled
+18:09:19@539/[1;36minfo[0m - Clients: Stopping AddressBook
+18:09:19@539/[1;36minfo[0m - Clients: Stopping Destinations
+18:09:19@539/[1;36minfo[0m - Clients: Stopping Destinations - Clear
+18:09:19@539/[1;36minfo[0m - Daemon: Stopping Router context
+18:09:19@539/[1;36minfo[0m - Daemon: Stopping Tunnels
+18:09:19@539/[1;36minfo[0m - Daemon: Stopping Transports
+18:09:19@539/[1;36minfo[0m - Daemon: Stopping NetDB
