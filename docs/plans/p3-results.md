@@ -56,7 +56,7 @@ Phase 3 moves to that run, which is on a commit in `main`.
 | P3 | `p3_own_message_on_losing_branch` | PASS | a message sent while the rename was pending was queued, regenerated and given its transport id; Dave's own row of his message on Bob's branch (Alice's deeper branch won) `invalidated`, `MessageInvalidated` with the transport id; the engine held the message `ConvergenceDeferred` and sent no event, so the node reads the record after the branch change; 5 of 5 runs |
 | C1 | `c1_restart_boundaries` | PASS | 7 boundaries; 5 messages each once; snapshots equal; fresh messages from all three once |
 | C2 | `c2_sigkill_stress` | PASS | 15 SIGKILLs during the workload (steps 5…48; 4 while opening, 11 in the workload), file-backed network; 79 deliveries each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6 569 B |
-| V1 | `v1_fault_campaign` | **open** | with the group wrap and G4/P3: 6 full runs of 20 seeds — 3 passed every seed, 3 had 1–2 seeds where a rejoined invitee is stranded (finding 9); one earlier run lost one message of a member removed right after (seed 1007, not reproduced in the 6 runs) |
+| V1 | `v1_fault_campaign` | PASS (local) | 20 consecutive full runs of 20 seeds on `328be92` (2026-12-16): no split, no stopped run, every message reached every member of its epoch once; finding 10's numbers per run: invalidated at the sender 50–73, invalidated somewhere but delivered to a final member 0–8. Before: with the group wrap and G4/P3, 6 full runs of 20 seeds — 3 passed every seed, 3 had 1–2 seeds where a rejoined invitee is stranded (finding 9); one earlier run lost one message (seed 1007), which finding 12 explains (a member back in an epoch it had sent in reused its sender-ratchet generations) |
 | V1b | `v1b_fault_campaign_one_side` | PASS | 20 seeds × 5 nodes, loss 10 %, dup 10 %, delay 0–2 s, 2\|3 partition 30–120 s, renames by one admin, invite, removal, messages: snapshots equal every time; 712 messages, 1 861 deliveries each exactly once; 8 311 datagrams, 2 211 lost, 1 855 retries (with B6 and the group wrap; with B6 alone: 708, 1 852, 8 296, 2 164, 1 825; before B6: 706, 1 829, 8 860, 2 840, 2 317); no `FORKED` |
 | V2 | `v2_concurrent_commits` | PASS | 5 seeds: all members on one branch (the lower committer's, as convergence.md orders); no committer applied its commit before its first DELIVERED |
 | V3 | `v3_partition_fork_deeper_branch_merges` | PASS | 5 of 5 runs (20 of 20 with `INIM_P3_V3_RUNS=20`): every member on Bob's deeper branch, Carol's row of Alice's message `invalidated`; before the group wrap it needed the retry order (B6): 1 of 10 without it |
@@ -65,6 +65,8 @@ Phase 3 moves to that run, which is on a commit in `main`.
 | V6 | `v6_policy_refusal_pauses_commits_and_ends_messages` | PASS (local) | status 5 after m0: 1 (2 in all); `d` stuck at epoch 1 while a, b, c reached 3; Alice's rename target to `d` `Attempting`, 1 attempt, unchanged while paused; 1:1 send and rename `AccessRevoked`, epoch unchanged; after `allow`: all at epoch 3, `d` holds neither m0 nor m1, holds m2; b, c hold m0 and m1; the paused target still owed 1 h before `sync_window`, ended after it |
 | V7 | `v7_rejoin_offer_follows_its_author` | PASS (local) | at the offer Alice on "from bob 3", Erin on "from alice"; query with Alice unreachable `Unconfirmed`, then `Current`; after Carol's three renames all five on "from carol 3" (epoch 6); the offer no longer listed, one `RejoinOfferChanged` (false), query `Withdrawn`, consent `offer_withdrawn`, a late older state changes nothing; Erin's message reached 4 of 4. Before the change (seed 1012's mechanism): consent succeeded and stranded Erin — her message reached 0 of 4 |
 | V8 | `witness_completeness.rs`, `v8_same_messages_select_the_same_branch` | PASS (local) | after the heal all four on "B3" (epoch 4); on MDK v0.23.0 `d` stays on "A2" (epoch 3) for good (finding 9b) |
+| V9 | `v9_removed_member_gets_the_ack_of_its_regenerated_message` | PASS (local) | `d` removed before the ACKs of its regenerated message; one fanout still names the deleted queued intent; the ACKs fail no node call; settled, `d`'s message reached a and b, a and b at epoch 3. Before the fix (finding 11): `Host(Engine(Storage(NotFound)))` at the ACK |
+| V10 | `own_ratchet.rs`, `v10_a_member_back_in_an_epoch_it_sent_in_is_heard` | PASS (local) | `d` moved to "A1", came back to "B1" at epoch 2; `b` heard `d`'s first, second and third message; nothing refused. On `v0.23.0-inim.1` (finding 12): the second is refused `Ignored { InvalidEncoding }`, the third arrives |
 | X1 | `x1_bip340` | PASS | 19 vectors: 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256) |
 | X2 | `x2_marmot_app_event` | PASS | kind-1210 example → `126e4707…1f52` (MDK and the canonical preimage); a profile.update app event crossed the engine unchanged |
 | X3 | `x3_mdk_vectors` | PASS | `current-profile-required-set/v1` over the binding: outcomes as expected; required set `0x0006`, `0x0008`, `0x8003`, `0x8009` present; the other 33 vectors listed (27 legacy profile, 6 account devices) |
@@ -172,9 +174,17 @@ Phase 3 moves to that run, which is on a commit in `main`.
      message there stayed `sent`. Fixed in the binding: a commit keeps those
      targets until `sync_window` (ADR-021 item 5, row V5).
    With the three fixes no V1 run split (13 full local runs, 260 seeds), but
-   run 13 stopped at seed 1003: a node call returned the engine's
-   `Storage(NotFound)` (`run: Host(Engine(Storage(NotFound)))`). Open; being
-   traced (2026-12-16). The 20 clean runs (400 seeds) are still owed.
+   run 13 stopped at seed 1003 on an engine `Storage(NotFound)` — finding 11,
+   fixed; then 19 of 20 full runs were clean and one lost a message — finding
+   12, an MDK defect, fixed in INIM's fork. After both fixes, 20 consecutive
+   full local V1 runs (400 seeds, 2026-12-16, commit `328be92`; an optimized
+   test build — INIM's crates at opt-level 3, as the dependencies already
+   are; CI runs the debug build; runs 11 and 12 were cut short by an
+   environment restart, not by a failure, and run again): none split, none
+   stopped, every message reached every member of its epoch once.
+   Finding 10's numbers per run (not criteria): invalidated at the sender
+   50–73, invalidated somewhere but delivered to a member of the final
+   group 0–8.
 10. **A member that returns to a branch does not see again what it had
     delivered there (open, not a criterion).** MDK withdraws a delivered
     application message for good when a reorg moves the member off its
@@ -190,6 +200,52 @@ Phase 3 moves to that run, which is on a commit in `main`.
     (`handle_app_message`, the already-delivered message the selected branch
     decrypts again); it changes what delivery means, so it is a separate
     decision.
+11. **A removed member's node failed on the ACK of its own regenerated
+    message (fixed, row V9).** V1's local run 13 stopped at seed 1003:
+    `run: Host(Engine(Storage(NotFound)))`. A message the engine queued
+    behind a pending change and regenerated from its queued intent names
+    that intent in its fanout; H2 retired the intent on the first ACK with
+    `confirm_queued_outbound_intent`. Applying the local member's removal,
+    MDK deletes every queued intent of the group
+    (`prepare_local_group_termination`) but keeps the fanouts, so the first
+    ACK of such a message at the removed member deleted a missing row and
+    the node call failed. 9c made a removed member reliably apply its
+    removal, which exposed it (V1 did not count errors while it was
+    ignored). Fixed in the host: the intent is retired with MDK's idempotent
+    `retire_drained_queued_intent`, as MDK's own session does (mdk#2332),
+    once the message is resolved (an ACK, or every target refused for good),
+    and at restart (H4); spec §6.7 H2 and ADR-007 say so. V9 (3 s per
+    datagram, no loss, duplication or jitter: the removal reaches the member
+    after its regenerated message went out and before that message's ACKs)
+    fails before the fix with the same error and passes after it.
+12. **A member back in an epoch it had sent in reused its sender-ratchet
+    generations (MDK; fixed in INIM's fork, row V10).** After finding 11's
+    fix, 19 of 20 full V1 runs were clean; in one (seed 1007) a member's
+    message reached no one, and diagnostic hunts caught it twice more (about
+    1 in 850 seeds). Every receiver refused it at ingest
+    (`Ignored { InvalidEncoding }`) and ACKed it, so the sender saw it
+    published, and the sender's next message arrived. The sender had sent in
+    an epoch of one branch, been moved to the other branch at equal depth by
+    witnesses, and come back to the same epoch when its first branch reached
+    the quorum too. MDK applies such a switch by rolling live state back to a
+    retained anchor and replaying the selected branch; anchors are taken at
+    each epoch's entry, so the rebuilt tip restarted the device's own
+    application sender ratchet and its next message reused a generation the
+    receivers had consumed (OpenMLS `SecretReuseError`): one key encrypted
+    two plaintexts (MLS's reuse guard keeps the AES-GCM nonces apart with high
+    probability; the key is still used twice). Reproduced deterministically
+    on MDK v0.23.0 alone (five members) and on `v0.23.0-inim.1`; no fix found
+    in MDK's master. Fixed in INIM's fork `v0.23.0-inim.2` (ADR-022 P-2,
+    `docs/patches/mdk/0002-own-sender-ratchet-after-rebuild.patch`, owner
+    decision 2026-12-16): after an apply that rebuilt the tip from an anchor,
+    the engine moves its own application ratchet past the application
+    messages it already sent in that epoch. MDK tests `own_ratchet_*` fail on
+    `v0.23.0-inim.1` and pass on `v0.23.0-inim.2`; INIM row V10 at engine
+    level. The issue for MDK is prepared; sending it is the owner's decision.
+    Note for the harness: the engine's in-process budgets run on real
+    monotonic time while the simulation's network and convergence clock are
+    virtual, so V1 depends on machine speed as well as on MLS randomness;
+    both rare failures above surfaced only over hundreds of seeds.
 
 ## Not done in Phase 3 (by design)
 Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8); a
