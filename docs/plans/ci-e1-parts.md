@@ -20,7 +20,7 @@ every mode). Minutes are from run 49229625256; `apb` is new.
 | 2 | Fork features: case7, f4allow, f4deny, f4revoke, els1, els2, elsdeny, elsrevoke, ctl1, ctl2, ev1, ev2, tr1, lsq1 | ≈ 47 |
 | 3 | Experiments and Appendix B: e2, e4, e6, dg1, e3, e10, apb | ≈ 43 |
 | 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | ≈ 45 |
-| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1) | ≈ 20 |
+| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | ≈ 20 |
 
 Each part is a whole `e1` job as before: it builds the test-hook image from
 the pinned sources and the patch series itself (about 3 minutes), runs the

@@ -6,6 +6,7 @@ Register AC-P1-E09.
 
 **Status: IMPLEMENTED — VERIFICATION PENDING** (CI run of record to come).
 Locally every row of both parts passes on fork `0001–0021`. No router change.
+In CI part B has passed; part A has not run yet (below, "CI").
 
 ## Answer
 
@@ -49,6 +50,22 @@ test-hook binary (CI runs it on the regular one): every check passed.
 | B4 | 70 TCP connects, each to a reseed host's address on its URL's port (443, or 8443) |
 | B5 | no other address: 140 DNS sends to the namespace's resolver; 370 network calls, the rest sockets, its two listening ports (NTCP2, SSU2: bound, nothing sent), its own two Unix sockets and the C library's probe of nscd (absent) before DNS |
 
+## CI
+
+- **Run 49859543370** on `fa2ab34` (in `main`), 2026-12-16: red, and not a
+  run of the criteria for part A. Part 5 stopped in its first own step, the
+  stock build: i2pd 3.0.x links Boost.JSON and Boost.URL (`Makefile.linux`:
+  `-lboost_json -lboost_url`), whose libraries the job did not install
+  (their headers come with `libboost-dev`, so it compiled and failed at the
+  link). The local runs had them installed. `e9` did not start; the
+  criteria are unchanged. The step now installs `libboost-json-dev` and
+  `libboost-url-dev`; the step, run as CI runs it, builds both releases
+  (2.61.0, 3.0.0.1 reporting 3.0.0).
+- Part B passed in the same run's build job on the regular image: the same
+  7 checks as locally, I2CP after 181 s, 15 names (140 questions), 70
+  connects to reseed hosts on their URL ports, 370 network calls, nothing
+  else.
+
 ## Findings
 
 1. **Interop holds both ways.** Stock floodfills of the pinned base and of
@@ -71,5 +88,5 @@ routers.
 ## Evidence
 
 - Local: part A `e9-20261216T164959Z`; part B the cold-start output above.
-- CI: to come (part 5 of the `e1` job; the build job's V2 marker
-  `e9-coldstart (regular): all checks passed`).
+- CI: part B passed in run 49859543370 (`runs/fa2ab34…/build.log`); part A
+  to come (part 5 of the `e1` job).

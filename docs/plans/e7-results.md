@@ -5,7 +5,8 @@ Design [`e7-restart.md`](e7-restart.md), criteria
 Register AC-P1-E07.
 
 **Status: IMPLEMENTED — VERIFICATION PENDING** (CI run of record to come).
-Locally every row passes on fork `0001–0021` (run 3 below). No router change.
+Locally every row passes on fork `0001–0021` (run 3 below), and in the first
+CI run (below, "CI"). No router change.
 
 ## Answer
 
@@ -56,6 +57,17 @@ dominated by the restarted side's new tunnels, LeaseSet publication and the
 probe's lookup before it sends: with the restarted side the first to send, its
 New Session replaces the old session at once (both sessions were older than
 120 s, design §2). Earlier runs (other tunnel settings): 20–79 s.
+
+## CI
+
+**Run 49859543370** on `fa2ab34` (in `main`), 2026-12-16, part 4: `e5` and
+`e7` green, every `e7` row OK, V1–V8 ok
+(`runs/fa2ab34…/e1/49859543370-1/e7-20261216T175640Z`). Delivery again
+(C2 → S / S → C2): `core` 30.7 / 29.7 s, `term` 59.2 / 58.2 s, `kill`
+58.1 / 57.1 s, `cli` 48.6 / 49.6 s, `reset` 63.8 / 62.8 s; stops: SIGTERM
+417–932 ms, SIGKILL 2 ms. The run as a whole is red (part 5 stopped at the
+stock i2pd build, [e9-results.md](e9-results.md)), so it is not the run of
+record; the next all-green run is.
 
 ## Findings
 
@@ -114,4 +126,5 @@ and Android process death, the real network.
 ## Evidence
 
 - Local: run 3, `e7-20261216T163201Z` (rows above).
-- CI: to come (part 4 of the `e1` job, after `e5`).
+- CI: run 49859543370, part 4 (every row OK; the run is red because of part
+  5); the run of record to come.

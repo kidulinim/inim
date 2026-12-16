@@ -309,7 +309,10 @@ jobs:
       # E-9 part A (docs/plans/e9-test-matrix.md): the stand's floodfills run
       # stock i2pd -- the pinned base 2.61.0 without a patch, and 3.0.0.1, the
       # latest upstream release (pinned commit, checked against the tag) --
-      # built here from upstream, only in part 5 (mode e9).
+      # built here from upstream, only in part 5 (mode e9). 3.0.x links
+      # Boost.JSON and Boost.URL (Makefile.linux), which the fork does not:
+      # their libraries are installed here, for this step only (run
+      # 49859543370 stopped here without them).
       - name: Build the stock i2pd releases for E-9 (part 5)
         id: stock
         if: matrix.part == 5
@@ -318,6 +321,7 @@ jobs:
           STOCK_3001: 56958857c9f00b1de2cbbe55dd3a853310e608be
         run: |
           set -o pipefail
+          sudo apt-get install -y --no-install-recommends libboost-json-dev libboost-url-dev
           git clone -q https://github.com/PurpleI2P/i2pd.git stock-src
           mkdir -p stock
           {
