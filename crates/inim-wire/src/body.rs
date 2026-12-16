@@ -435,3 +435,203 @@ impl OfferStateBody {
         Ok(OfferStateBody { welcome, state })
     }
 }
+
+/// Bound of a `RECOVERY` group id (MDK `MAX_GROUP_RECOVERY_GROUP_ID_BYTES`).
+pub const RECOVERY_MAX_GROUP_ID: usize = 1024;
+/// Bound of a `RECOVERY` grant's KeyPackage (MDK
+/// `MAX_GROUP_RECOVERY_KEY_PACKAGE_BYTES`).
+pub const RECOVERY_MAX_KEY_PACKAGE: usize = 16 * 1024;
+/// Bound of a `RECOVERY` grant's device signature (MDK
+/// `MAX_GROUP_RECOVERY_SIGNATURE_BYTES`).
+pub const RECOVERY_MAX_SIGNATURE: usize = 8 * 1024;
+
+/// The coordinator's binding of a recovery to one exact leaf on its branch
+/// (MDK `GroupRecoverySource`; ADR-021 item 10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverySource {
+    pub epoch: u64,
+    pub epoch_authenticator_hash: [u8; 32],
+    pub leaf_index: u32,
+    pub leaf_hash: [u8; 32],
+    pub device_key_hash: [u8; 32],
+    pub coordinator_key_hash: [u8; 32],
+}
+
+/// One step of the recovery handshake (MDK `GroupRecoveryBody`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryStep {
+    /// The halted member asks: `d` = SHA-256 of its copy's MLS signature key.
+    Request { device_key_hash: [u8; 32] },
+    /// The coordinator answers with the exact leaf it would replace.
+    Challenge { source: RecoverySource },
+    /// The halted member's fresh KeyPackage, signed with its old leaf key.
+    Grant {
+        source: RecoverySource,
+        key_package: Vec<u8>,
+        device_signature: Vec<u8>,
+    },
+}
+
+/// `RECOVERY` body (ADR-021 item 10): `{g, r, x, k, …}` — group id `g`,
+/// request id `r` (32 bytes), expiry `x` (Unix seconds), step `k` (0
+/// request with `d`; 1 challenge with `s`; 2 grant with `s`, `p`, `sig`).
+/// `s` is `{e, a, l, h, d, c}`: epoch, epoch-authenticator hash, leaf index,
+/// leaf hash, device-key hash, coordinator-key hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryBody {
+    pub group: Vec<u8>,
+    pub request: [u8; 32],
+    pub expires_at: u64,
+    pub step: RecoveryStep,
+}
+
+fn source_value(s: &RecoverySource) -> Value {
+    let mut m = Map::new();
+    m.insert(Key::from("e"), Value::Uint(s.epoch));
+    m.insert(
+        Key::from("a"),
+        Value::Bytes(s.epoch_authenticator_hash.to_vec()),
+    );
+    m.insert(Key::from("l"), Value::Uint(u64::from(s.leaf_index)));
+    m.insert(Key::from("h"), Value::Bytes(s.leaf_hash.to_vec()));
+    m.insert(Key::from("d"), Value::Bytes(s.device_key_hash.to_vec()));
+    m.insert(
+        Key::from("c"),
+        Value::Bytes(s.coordinator_key_hash.to_vec()),
+    );
+    Value::Map(m)
+}
+
+fn b32(m: &Map, key: &'static str) -> Result<[u8; 32], WireError> {
+    bytes_field(m, key)
+        .ok_or(WireError::Shape(key))?
+        .try_into()
+        .map_err(|_| WireError::Shape(key))
+}
+
+fn source_of(m: &Map) -> Result<RecoverySource, WireError> {
+    let s = m
+        .get(&Key::from("s"))
+        .and_then(Value::as_map)
+        .ok_or(WireError::Shape("s"))?;
+    for k in s.keys() {
+        if !matches!(k.0.as_str(), "e" | "a" | "l" | "h" | "d" | "c") {
+            return Err(WireError::Shape("unknown source key"));
+        }
+    }
+    let leaf = s
+        .get(&Key::from("l"))
+        .and_then(Value::as_uint)
+        .ok_or(WireError::Shape("l"))?;
+    Ok(RecoverySource {
+        epoch: s
+            .get(&Key::from("e"))
+            .and_then(Value::as_uint)
+            .ok_or(WireError::Shape("e"))?,
+        epoch_authenticator_hash: b32(s, "a")?,
+        leaf_index: u32::try_from(leaf).map_err(|_| WireError::Shape("l"))?,
+        leaf_hash: b32(s, "h")?,
+        device_key_hash: b32(s, "d")?,
+        coordinator_key_hash: b32(s, "c")?,
+    })
+}
+
+impl RecoveryBody {
+    pub fn encode(&self) -> Result<Vec<u8>, WireError> {
+        self.check()?;
+        let mut m = Map::new();
+        m.insert(Key::from("g"), Value::Bytes(self.group.clone()));
+        m.insert(Key::from("r"), Value::Bytes(self.request.to_vec()));
+        m.insert(Key::from("x"), Value::Uint(self.expires_at));
+        match &self.step {
+            RecoveryStep::Request { device_key_hash } => {
+                m.insert(Key::from("k"), Value::Uint(0));
+                m.insert(Key::from("d"), Value::Bytes(device_key_hash.to_vec()));
+            }
+            RecoveryStep::Challenge { source } => {
+                m.insert(Key::from("k"), Value::Uint(1));
+                m.insert(Key::from("s"), source_value(source));
+            }
+            RecoveryStep::Grant {
+                source,
+                key_package,
+                device_signature,
+            } => {
+                m.insert(Key::from("k"), Value::Uint(2));
+                m.insert(Key::from("s"), source_value(source));
+                m.insert(Key::from("p"), Value::Bytes(key_package.clone()));
+                m.insert(Key::from("sig"), Value::Bytes(device_signature.clone()));
+            }
+        }
+        Ok(inim_cbor::encode(&Value::Map(m))?)
+    }
+
+    fn check(&self) -> Result<(), WireError> {
+        if self.group.is_empty() || self.group.len() > RECOVERY_MAX_GROUP_ID {
+            return Err(WireError::Shape("g"));
+        }
+        if self.expires_at == 0 {
+            return Err(WireError::Shape("x"));
+        }
+        if let RecoveryStep::Grant {
+            key_package,
+            device_signature,
+            ..
+        } = &self.step
+        {
+            if key_package.is_empty() || key_package.len() > RECOVERY_MAX_KEY_PACKAGE {
+                return Err(WireError::Shape("p"));
+            }
+            if device_signature.is_empty() || device_signature.len() > RECOVERY_MAX_SIGNATURE {
+                return Err(WireError::Shape("sig"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<RecoveryBody, WireError> {
+        let m = map_of(buf, &["g", "r", "x", "k", "d", "s", "p", "sig"])?;
+        let k = m
+            .get(&Key::from("k"))
+            .and_then(Value::as_uint)
+            .ok_or(WireError::Shape("k"))?;
+        let has = |key: &str| m.contains_key(&Key::from(key));
+        let allowed: &[&str] = match k {
+            0 => &["d"],
+            1 => &["s"],
+            2 => &["s", "p", "sig"],
+            _ => return Err(WireError::Shape("k")),
+        };
+        for key in ["d", "s", "p", "sig"] {
+            if has(key) != allowed.contains(&key) {
+                return Err(WireError::Shape("RECOVERY keys do not match its step"));
+            }
+        }
+        let step = match k {
+            0 => RecoveryStep::Request {
+                device_key_hash: b32(&m, "d")?,
+            },
+            1 => RecoveryStep::Challenge {
+                source: source_of(&m)?,
+            },
+            _ => RecoveryStep::Grant {
+                source: source_of(&m)?,
+                key_package: bytes_field(&m, "p").ok_or(WireError::Shape("p"))?.to_vec(),
+                device_signature: bytes_field(&m, "sig")
+                    .ok_or(WireError::Shape("sig"))?
+                    .to_vec(),
+            },
+        };
+        let body = RecoveryBody {
+            group: bytes_field(&m, "g").ok_or(WireError::Shape("g"))?.to_vec(),
+            request: b32(&m, "r")?,
+            expires_at: m
+                .get(&Key::from("x"))
+                .and_then(Value::as_uint)
+                .ok_or(WireError::Shape("x"))?,
+            step,
+        };
+        body.check()?;
+        Ok(body)
+    }
+}

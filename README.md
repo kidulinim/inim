@@ -13,13 +13,13 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **Phase 3 D07 verified** — convergence under delay, duplication and partition (the V1 fault campaign) and concurrent commits (AC-T-16), CI run of record [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) ([results](docs/plans/p3-results.md)) |
-| Next | **Phase 3 tail**: AC-T-17 (option a) and AC-T-22, scoped first (L3); **E-7, E-9** (L2); Phase 0 sign-off; see Parallel work |
+| Next | **Phase 3 tail**: AC-T-17 and AC-T-22 implemented, CI run of record pending; **E-7, E-9** (L2); Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 26 %** of the project (effort estimate); criteria register: **52 of 154 (33 %)** |
 | Latest status audit | 2026-12-16 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 52 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 85 %, Phase 2 done, Phase 3 about 90 % (run of record 49757417238; AC-T-17 and AC-T-22 open), Phases 4–12 not started → ≈ 26 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 52 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 85 %, Phase 2 done, Phase 3 about 90 % (run of record 49757417238; AC-T-17 and AC-T-22 implemented, their run of record pending), Phases 4–12 not started → ≈ 26 % of the total.
 
 ## What INIM is intended to provide
 
@@ -78,7 +78,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **Phase 3 tail** (L3): AC-T-17 (option a: a divergence that cannot converge — `FORKED`, sending halts, recovery) and AC-T-22 (Marmot byte vectors), each scoped first.
+1. **Phase 3 tail**: the `build-core` run of record for AC-T-17 (a `FORKED` copy halts and an admin recovers it, rows V11, V12) and AC-T-22 (Marmot byte vectors, rows X5, X6, X7), implemented 2026-12-16; then Phase 3 is closed.
 2. **Phase 4** start: enrollment and real I2P transport — and **E-7** (restart), **E-9** (traffic audit, incl. interop with stock i2pd routers) — L2 stand; **E-8** (Android resource use) on the owner's tablet.
 3. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
@@ -90,7 +90,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 (restart), E-9 (traffic audit) | E-8 after a device (F-10's run of record done: 49121345409) |
-| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) done — run [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526); AC-P3-D07 COMPLETE — run [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`; owner decision 2026-12-16): finding 9 was three causes, all fixed — a removed member never told (9c), a stale rejoin offer (9a, frame `OFFER_STATE`), the engine counting witnesses by local history (9b, INIM's MDK fork, now `v0.23.0-inim.2`, ADR-022); E-5's status 5 handled in the binding; V1: 20 consecutive local runs clean (400 seeds) after finding 11 (a removed member's node failing on an ACK) and finding 12 (MDK reusing a returning member's sender-ratchet generations; fork `v0.23.0-inim.2`) were fixed | AC-T-17 (option a) and AC-T-22, scoped first |
+| **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) done — run [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526); AC-P3-D07 COMPLETE — run [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`; owner decision 2026-12-16): finding 9 was three causes, all fixed — a removed member never told (9c), a stale rejoin offer (9a, frame `OFFER_STATE`), the engine counting witnesses by local history (9b, INIM's MDK fork, now `v0.23.0-inim.2`, ADR-022); E-5's status 5 handled in the binding; V1: 20 consecutive local runs clean (400 seeds) after finding 11 (a removed member's node failing on an ACK) and finding 12 (MDK reusing a returning member's sender-ratchet generations; fork `v0.23.0-inim.2`) were fixed | AC-T-17 and AC-T-22 implemented (L2 for L3, 2026-12-16): run of record pending |
 
 Rules in short:
 - L1 patches are numbered in merge order.
@@ -117,7 +117,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items; E-0 | IN PROGRESS — 6/7 criteria; pins and E-0 verified by run 49204527254; sign-off left |
 | 1 | i2pd fork and transport proof of concept; experiments E-1…E-10 (E-10 by owner decision, 2026-12-14) | IN PROGRESS — 28/33 criteria (E-1, E-2, E-3, E-4, E-5, E-6, E-10, F-1, F-2, F-4…F-12, ADR-002, ADR-018, Appendix B B-01…B-07, the E-10 gate decision) |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | DONE — 7/7, verified by `build-core` run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) |
-| 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | IN PROGRESS — 11/13 criteria (D01…D09, AC-T-16 and AC-T-23 done, run of record 49757417238; AC-T-17, AC-T-22 open) |
+| 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | IN PROGRESS — 11/13 criteria (D01…D09, AC-T-16 and AC-T-23 done, run of record 49757417238; AC-T-17, AC-T-22 implemented, run of record pending) |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation, Enrollment, credential rotation, allowlist, `transport.offer`, two real routers | NOT STARTED |
 | 5 | Reliability: Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart/offline/lost-ACK/duplicate tests; MVP gate §15.3 | NOT STARTED |
 | 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | NOT STARTED |

@@ -67,6 +67,7 @@ per value.
 | 8, 9 | `ENROLL_REQ`, `ENROLL_RESP` | codes fixed; bodies Phase 4 (ADR-005) |
 | 10 | `PING` | defined; empty body, answered by RECEIVED |
 | 11 | `OFFER_STATE` | defined (added 2026-12-16, ADR-021 item 9); body `{w, n, s}` (state of a rejoin offer) or `{w}` (query) |
+| 12 | `RECOVERY` | defined (added 2026-12-16, ADR-021 item 10); body `{g, r, x, k}` with `d` (request), `s` (challenge) or `s, p, sig` (grant); `s` = `{e, a, l, h, d, c}` |
 | 32–36 | `MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`, `KP_PUBLISH`, `KP_LOOKUP` | reserved for relays (§19); dropped and counted |
 | 48–50 | `HUB_JOIN`, `HUB_EVENT`, `HUB_SYNC` | reserved for group hubs (§19); dropped and counted |
 

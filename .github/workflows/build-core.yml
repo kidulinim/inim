@@ -10,10 +10,12 @@ name: build-core
 #           fmt, clippy -D warnings, all tests (unit, lifecycle, daemon
 #           process, CLI end to end, E-0 rows of e0-test-matrix.md with their
 #           measurements in e0-report.txt, Phase 3 rows of p3-test-matrix.md
-#           with theirs in p3-report.txt), release build of inimd + inim
-#           without test-only code; then the record goes to the ci-evidence
-#           branch under runs/<sha>/core/<run id>-<attempt>/ with validation
-#           C1–C8 (crates/ci/core-evidence.sh), also on red runs.
+#           with theirs in p3-report.txt), the RFC 9420 interop vectors of
+#           the locked OpenMLS revision (X6, crates/ci/mls-vectors.sh,
+#           mls-vectors.log), release build of inimd + inim without
+#           test-only code; then the record goes to the ci-evidence branch
+#           under runs/<sha>/core/<run id>-<attempt>/ with validation C1–C9
+#           (crates/ci/core-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
@@ -107,6 +109,13 @@ jobs:
           # K8 prints its skip line only without capture; C6 checks it.
           cargo test -p inim-core --lib --locked keystore::tests::kek_file_permissions -- --nocapture 2>&1 | tee -a ../test.log
 
+      - name: MLS interop vectors of the pinned OpenMLS (X6, AC-T-22)
+        id: mlsvectors
+        working-directory: crates
+        run: |
+          set -o pipefail
+          sh ci/mls-vectors.sh 2>&1 | tee ../mls-vectors.log
+
       - name: Release build without test-only code
         id: release
         working-directory: crates
@@ -130,6 +139,7 @@ jobs:
           S_FMT: ${{ steps.fmt.outcome }}
           S_CLIPPY: ${{ steps.clippy.outcome }}
           S_TESTS: ${{ steps.tests.outcome }}
+          S_MLSV: ${{ steps.mlsvectors.outcome }}
           S_RELEASE: ${{ steps.release.outcome }}
           CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
         run: |

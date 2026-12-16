@@ -41,6 +41,10 @@ use crate::{
     MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, Result, SYNC_WINDOW_MS,
 };
 
+mod recovery;
+
+pub use recovery::RecoveryStatus;
+
 /// Handle of a user operation that completes later (KeyPackages first).
 pub type OpId = u64;
 
@@ -134,6 +138,29 @@ pub enum NodeEvent {
         welcome_id: Vec<u8>,
         state: OfferCheck,
         copy_ahead: bool,
+    },
+    /// The group's engine reached `Unrecoverable` (spec `FORKED`): sending
+    /// to it halts, nothing of it is applied, and the node asks an admin to
+    /// replace this copy (ADR-021 item 10). Once per episode.
+    GroupForked {
+        group: Vec<u8>,
+    },
+    /// The halted copy was replaced by a verified Welcome from the
+    /// recovery `coordinator` (or is usable again): sending works again.
+    GroupRecovered {
+        group: Vec<u8>,
+        coordinator: Option<Npub>,
+    },
+    /// The recovery of a halted copy used its sends, or no admin of the copy
+    /// is a peer: it waits for [`Node::retry_recovery`].
+    RecoveryParked {
+        group: Vec<u8>,
+    },
+    /// As an admin, this node committed the recovery of `member`'s halted
+    /// copy (its Welcome follows the commit's confirmation).
+    MemberRecovered {
+        group: Vec<u8>,
+        member: Npub,
     },
     /// The author of a held rejoin offer changed its state: `current` false
     /// hides it, true shows it again (ADR-021 item 9).
@@ -321,6 +348,14 @@ pub struct Node {
     offers_due: BTreeSet<Vec<u8>>,
     /// Open `OFFER_STATE` queries by Welcome transport id.
     offer_queries: BTreeMap<[u8; 32], OfferQuery>,
+    /// Groups whose copy turned `Unrecoverable` since the last pump.
+    forked_due: BTreeSet<Vec<u8>>,
+    /// Recovery of halted copies, by group (ADR-021 item 10).
+    asks: BTreeMap<Vec<u8>, recovery::Ask>,
+    /// Recoveries this node coordinates, by (group, request).
+    serves: BTreeMap<(Vec<u8>, [u8; 32]), recovery::Serve>,
+    /// (group, member) → until when no recovery of it is staged again.
+    recovery_cooldown: BTreeMap<(Vec<u8>, Npub), u64>,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -378,6 +413,10 @@ impl Node {
             refused: BTreeSet::new(),
             offers_due: BTreeSet::new(),
             offer_queries: BTreeMap::new(),
+            forked_due: BTreeSet::new(),
+            asks: BTreeMap::new(),
+            serves: BTreeMap::new(),
+            recovery_cooldown: BTreeMap::new(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -395,6 +434,9 @@ impl Node {
         node.dispatch(w)?;
         for g in node.host.storage.list_groups()? {
             node.wakes.insert(g.as_slice().to_vec(), now);
+        }
+        for g in node.host.engine.unrecoverable_group_ids() {
+            node.forked_due.insert(g.as_slice().to_vec());
         }
         node.pump(now)?;
         Ok(node)
@@ -465,6 +507,7 @@ impl Node {
             && self.wakes.is_empty()
             && self.out.is_empty()
             && self.offer_queries.is_empty()
+            && !self.recovery_busy()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -479,6 +522,9 @@ impl Node {
         }
         for q in self.offer_queries.values() {
             arm(q.deadline);
+        }
+        if let Some(t) = self.recovery_wake() {
+            arm(t);
         }
         if !self.link.is_idle() || self.reasm.in_progress() > 0 {
             arm(self.last_maintain + 60_000);
@@ -707,6 +753,7 @@ impl Node {
     fn pump(&mut self, now: u64) -> Result<()> {
         self.sync_regenerated()?;
         self.record_sent_welcomes(now)?;
+        self.start_due_recoveries(now)?;
         for g in std::mem::take(&mut self.branch_changed) {
             self.reconcile_own(&g)?;
             self.offers_due.insert(g);
@@ -833,6 +880,12 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         let gid = GroupId::new(group.to_vec());
+        // `FORKED`: nothing is staged or sent until the copy is repaired
+        // (spec §6.7; the engine refuses too, ADR-021 item 10).
+        if self.group_status(group)? == GroupStatus::Forked {
+            self.bump("send_refused_forked");
+            return Err(NodeError::Refused("group_forked"));
+        }
         if self.every_other_member_refused(&gid)? {
             self.bump("access_revoked_refused");
             return Err(NodeError::AccessRevoked);
@@ -1535,6 +1588,7 @@ impl Node {
             FrameType::KpFetch => self.on_kp_fetch(peer, id, body, now),
             FrameType::KpResp => self.on_kp_resp(peer, body, now),
             FrameType::OfferState => self.on_offer_state(peer, id, body, now),
+            FrameType::Recovery => self.on_recovery(peer, id, body, now),
             FrameType::Ping => {
                 let e = AckEntry {
                     id,
@@ -1620,6 +1674,11 @@ impl Node {
         self.bump(ingest_name(&received));
         self.drain_events()?;
         self.project(now)?;
+        if let inim_mls::host::Received::Joined(gid) = &received
+            && self.asks.contains_key(gid.as_slice())
+        {
+            self.recovered(gid.as_slice());
+        }
         if let inim_mls::host::Received::RejoinOffered(gid) = &received {
             let welcome_id = tid.to_vec();
             if let Some(offer) = self
@@ -1732,7 +1791,10 @@ impl Node {
                         self.send_profile_to(&group, now)?;
                     }
                 }
-                What::KpFetch | What::Offer { .. } | What::OfferQuery { .. } => {}
+                What::KpFetch
+                | What::Offer { .. }
+                | What::OfferQuery { .. }
+                | What::Recovery { .. } => {}
             }
         }
         Ok(())
@@ -1758,6 +1820,9 @@ impl Node {
                 }
                 GroupEvent::GroupStateRevalidated { group_id, .. } => {
                     self.branch_changed.insert(group_id.as_slice().to_vec());
+                }
+                GroupEvent::GroupUnrecoverable { group_id } => {
+                    self.forked_due.insert(group_id.as_slice().to_vec());
                 }
                 GroupEvent::EpochChanged { group_id, .. } => {
                     self.bump("epoch_changed");
@@ -2481,6 +2546,7 @@ impl Node {
                 What::Welcome { id, .. } => self.welcome_owed(id)?,
                 What::Offer { .. } => true,
                 What::OfferQuery { welcome } => self.offer_queries.contains_key(welcome),
+                What::Recovery { group, request } => self.recovery_live(group, request),
             };
             if keep {
                 self.bump("retry");
@@ -2517,6 +2583,7 @@ impl Node {
         self.expire_offer_queries(now);
         self.drain_events()?;
         self.project(now)?;
+        self.recovery_tick(now)?;
         self.reasm.expire(now);
         self.done
             .retain(|_, d| now.saturating_sub(d.at) < DONE_MEMORY_MS);

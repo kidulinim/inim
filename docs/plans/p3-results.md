@@ -3,9 +3,23 @@
 Lane L3, branch `l3/phase3-binding`. Design [p3-binding.md](p3-binding.md),
 criteria [p3-test-matrix.md](p3-test-matrix.md) (fixed before the first run;
 the changes made before the first run are listed there). Register
-AC-P3-D01…D09.
+AC-P3-D01…D09; AC-T-17 and AC-T-22 (added 2026-12-16).
 
 **Status: PASSED.** CI run of record [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`, in `main`, 2026-12-16): every row verified, V1 (D07) included; `build-core` C1–C8 ok, 138 passed, 0 failed, 3 ignored (two child processes; `v1_trace`, a diagnostic run by hand). V1 on CI: 20 seeds, no split, every message reached every member of its epoch once; finding 10: 55 invalidated at the sender, 0 invalidated somewhere but delivered. This run is Phase 3's run of record (owner decision 2026-12-15: it moves to a run on a commit in `main` at the D07 close-out).
+
+**AC-T-17 and AC-T-22 (2026-12-16): implemented, local PASS, CI run of
+record pending.** Rows V11, V12 (AC-T-17: a `FORKED` copy halts and an admin
+recovers it, ADR-021 item 10, p3-binding §13) and X5, X6, X7 (AC-T-22:
+Marmot byte vectors, p3-binding §10) pass locally; W1 and W3 pass with frame
+type 12 (`wire.v1.json`: 19 valid frames, 4 fragments, 28 malformed inputs;
+the Python decoder `ALL OK`). X6 ran on this machine with the locked
+OpenMLS `d8f4c85`: its 15 vector tests pass (about 4 min on 2 cores). The
+whole suite passed locally (141 tests, V1 20 seeds without a split; finding
+10: 54 withdrawn at the sender, 3 withdrawn somewhere but delivered), and
+`core-evidence.sh` run on those logs reports 142 passed and C1, C2, C6–C9
+ok; clippy `-D warnings` and fmt are clean and `inim-cbor`/`inim-wire` build
+on Rust 1.90 (C5, the release build, is CI's). Finding 13 records what a lost anchor does when the rival commit comes
+later.
 
 **Earlier.** CI run of record 49467038526 (commit `daf2fa2`): every
 row except V1 (open in INIM, finding 9) verified; `build-core` C1-C8 ok,
@@ -69,10 +83,15 @@ Phase 3 moves to that run, which is on a commit in `main`.
 | V8 | `witness_completeness.rs`, `v8_same_messages_select_the_same_branch` | PASS | after the heal all four on "B3" (epoch 4); on MDK v0.23.0 `d` stays on "A2" (epoch 3) for good (finding 9b) |
 | V9 | `v9_removed_member_gets_the_ack_of_its_regenerated_message` | PASS | `d` removed before the ACKs of its regenerated message; one fanout still names the deleted queued intent; the ACKs fail no node call; settled, `d`'s message reached a and b, a and b at epoch 3. Before the fix (finding 11): `Host(Engine(Storage(NotFound)))` at the ACK |
 | V10 | `own_ratchet.rs`, `v10_a_member_back_in_an_epoch_it_sent_in_is_heard` | PASS | `d` moved to "A1", came back to "B1" at epoch 2; `b` heard `d`'s first, second and third message; nothing refused. On `v0.23.0-inim.1` (finding 12): the second is refused `Ignored { InvalidEncoding }`, the third arrives |
+| V11 | `recovery.rs`, `v11_forked_member_halts_and_recovers` | PASS (local) | Carol `FORKED` 6 steps after losing the anchor of epoch 1 (halted at epoch 2): `send_text` and `rename` refused (`group_forked`), the engine refuses (`GroupUnrecoverableRepairRequired`), no fanout staged; her epoch unchanged while Dave posted and Alice renamed; still `FORKED` after a restart and told again; recovered by Bob with 1 `RecoverMembers` commit (2 recovery sends, 1 grant); 4 messages each reached the 3 others once; snapshots equal at epoch 4 |
+| V12 | `recovery.rs`, `v12_recovery_refused_for_a_healthy_copy` | PASS (local) | a request for another member's leaf refused, a forged grant refused, a request to a non-admin refused, the healthy member's engine signs no grant; 0 recovery commits, epoch 1 everywhere, snapshots equal |
 | X1 | `x1_bip340` | PASS | 19 vectors: 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256) |
 | X2 | `x2_marmot_app_event` | PASS | kind-1210 example → `126e4707…1f52` (MDK and the canonical preimage); a profile.update app event crossed the engine unchanged |
 | X3 | `x3_mdk_vectors` | PASS | `current-profile-required-set/v1` over the binding: outcomes as expected; required set `0x0006`, `0x0008`, `0x8003`, `0x8009` present; the other 33 vectors listed (27 legacy profile, 6 account devices) |
 | X4 | `x4_no_relay_list` | PASS | no `0x8004` in INIM KeyPackages; an engine with Nostr routing cannot found a group requiring `0x8004` with an INIM member; no frame of any test carries a URL scheme |
+| X5 | `x5_account_proof_vector` | PASS (local) | Marmot `487afcd1` account-proof v2 vector: serialization, event id `b7e9a15d…af6b`, INIM's signature and the 104-byte component byte for byte; 3 changed inputs refused |
+| X6 | `crates/ci/mls-vectors.sh` | PASS (local) | OpenMLS `d8f4c85`: 15 vector tests (messages, Welcome, passive client, message protection, key schedule, secret tree, tree operations, …) pass for suite `0x0001` |
+| X7 | `x7_inim_objects_are_marmot_objects` | PASS (local) | KeyPackage 448 B (suite `0x0001`, leaf and package signatures valid, `0x8009` proof valid by the v2 rules, components `0x0001`, `0x8001`, `0x8003`, `0x8009`, `0x800c`; last resort); Welcome 1 183 B with one secret, for its KeyPackageRef; commit 188 B `public_message`; application message 365 B `private_message`; every object read to its last byte |
 | F1 | `f1_validation` | PASS | valid kept; tampered signature/content, wrong author, > 2 048 B, non-JSON, over-long fields refused; extra fields dropped; over MLS at Bob: 1 + 1 + 1 + 1 refused, 2 not newer |
 | F2 | `f2_distribution` | PASS | sent after the 1:1 is established and on change, into groups; newest kept; survives restart |
 | F3 | `f3_display` | PASS | petname wins; "Sam (unverified)" with two different fingerprints |
@@ -248,8 +267,20 @@ Phase 3 moves to that run, which is on a commit in `main`.
     monotonic time while the simulation's network and convergence clock are
     virtual, so V1 depends on machine speed as well as on MLS randomness;
     both rare failures above surfaced only over hundreds of seeds.
+13. **A lost anchor before the rival commit arrives defers that commit
+    (observed 2026-12-16 while writing V11; open, not a criterion).** The
+    rival commit of a fork is sealed under its epoch's key (ADR-021 item 1,
+    as Marmot's transports seal); a member that has lost the retained
+    anchor of that epoch before the commit arrives cannot open it, so its
+    engine keeps it (`TransportDeferred`) and the member stays on its own
+    branch without reaching `Unrecoverable` (in the probe: Carol on "A" at
+    epoch 2, the others on "B" at epoch 2, all `ok`); the split is visible
+    only through the ACK diagnostics (spec §6.7). Lost after the commit arrived (V11's
+    case), the anchor's absence is found by convergence and the copy halts.
+    MDK's Nostr transport seals the same way. A member whose history is
+    lost that way needs a new invite (or Phase 8 catch-up).
 
 ## Not done in Phase 3 (by design)
-Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8); a
-forced `FORKED` for AC-T-17; queueing of user commits; reconciling an own
+Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8);
+queueing of user commits; reconciling an own
 sent row lost in the crash window between freeze and row (ADR-007).

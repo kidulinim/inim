@@ -23,7 +23,7 @@ check the sources below in `crates/Cargo.lock`.
 | Crate / artifact | Pin | Provenance | Status |
 |---|---|---|---|
 | `cgka-engine`, `cgka-traits`, `storage-sqlite` (+ `marmot-forensics`, `media-store`, `fs-private`) | **MDK tag `v0.23.0`**, commit `64d29df981a28d20c9280ecf49edb779ec225d73` (2026-12-09), built from **INIM's fork tag `v0.23.0-inim.2`**, commit `64f6d470c588ad83dfdcf76b6756f1012d3520e8` = v0.23.0 + [0001-witness-completeness.patch](docs/patches/mdk/0001-witness-completeness.patch) + [0002-own-sender-ratchet-after-rebuild.patch](docs/patches/mdk/0002-own-sender-ratchet-after-rebuild.patch) | github.com/marmot-protocol/mdk, MIT; not on crates.io (`publish = false`). Fork: github.com/kidulinim/mdk (plain public repository, MIT kept; `[patch]` in `crates/Cargo.toml`; ADR-022; E0-1c checks it is v0.23.0 plus exactly those patches, one commit each). A patch is removed when MDK ships the same rule and V1 passes on its release | PINNED |
-| `openmls` (+ `openmls_traits`, crypto providers) | git `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562` (0.10.0-rc.1) | the commit the MDK tag pins; never moved on its own | PINNED |
+| `openmls` (+ `openmls_traits`, crypto providers) | git `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562` (0.10.0-rc.1) | the commit the MDK tag pins; never moved on its own. Its RFC 9420 interop vectors (mlswg/mls-implementations) run in CI with that revision's own vector tests (`crates/ci/mls-vectors.sh`, row X6, AC-T-22) | PINNED |
 | `libsqlite3-sys` (SQLCipher) | git rusqlite `0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58` → `sqlcipher-src` 420.0.0 = **SQLCipher 4.20.0**, SQLite 3.54.1 | MDK's `[patch.crates-io]` (RUSTSEC-2026-0502), mirrored in `crates/Cargo.toml` | PINNED |
 | `hax-lib-macros` | git cryspen/hax `8f9cb576e58f6cc7e9ed249a7d4439b0f7ed0da7` | MDK's `[patch.crates-io]`, mirrored | PINNED |
 | `nostr` | git nostrdevkit/nostr `4904ffb85f60178375a1dda659a61793f36f03b8` (0.45.7) | the MDK tag's revision; the core uses the same one (one `nostr` per build). Protocol library only | PINNED |
@@ -35,6 +35,9 @@ check the sources below in `crates/Cargo.lock`.
 Engine behaviour INIM relies on (host contract H1–H5, ADR-007): convergence
 cutoff 1 000 ms; background work bounded to 500 ms per call; queued sends
 behind a pending convergence; SQLCipher memory security on (process-wide).
+Test only: `ed25519-dalek` 3.0.0 (the version OpenMLS's RustCrypto provider
+already locks), with which row X7 (AC-T-22) checks the MLS signatures of
+INIM's KeyPackages itself.
 Superseded: `mdk-core` 0.8.0 / `openmls` 0.8.3 / MIP `0a827b7` (Path 1,
 closed — [p0-pins.md](docs/plans/p0-pins.md)).
 

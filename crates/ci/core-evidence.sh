@@ -24,8 +24,10 @@
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK)
+#   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
+#       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
-# Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_RELEASE
+# Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_MLSV S_RELEASE
 #      [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
 set -eu
 
@@ -33,7 +35,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=138
+MIN_TESTS=142
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -136,6 +138,8 @@ v7_rejoin_offer_follows_its_author
 v8_same_messages_select_the_same_branch
 v9_removed_member_gets_the_ack_of_its_regenerated_message
 v10_a_member_back_in_an_epoch_it_sent_in_is_heard
+v11_forked_member_halts_and_recovers
+v12_recovery_refused_for_a_healthy_copy
 a_messages_on_both_branches
 a_one_message_on_the_tie_break_losing_branch
 a_message_on_the_winning_branch_after_the_switch
@@ -154,6 +158,8 @@ x1_bip340
 x2_marmot_app_event
 x3_mdk_vectors
 x4_no_relay_list
+x5_account_proof_vector
+x7_inim_objects_are_marmot_objects
 f1_validation
 f2_distribution
 f3_display
@@ -202,12 +208,18 @@ fi
 if [ -f p3-report.txt ]; then
   for m in '^W2 ' '^W3 python: ALL OK' '^W4 ' '^B1 ' '^B2 ' '^B3 ' '^B4 ' '^B5 ' '^K1 ' '^K2 ' '^K3 ' '^K4 ' \
            '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1 20 seeds .*finding 10: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
-           '^V5 ' '^V6 ' '^V7 ' '^V9 ' \
-           '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
+           '^V5 ' '^V6 ' '^V7 ' '^V9 ' '^V11 ' '^V12 ' \
+           '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^X5 ' '^X7 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else
   fail "C8:no-p3-report.txt"
+fi
+# C9
+if [ -f mls-vectors.log ]; then
+  grep -q -E '^X6 ALL OK n=15$' mls-vectors.log || fail "C9:mls-vectors"
+else
+  fail "C9:no-mls-vectors.log"
 fi
 # C6
 uid=$(tail -n 1 toolchain.txt 2>/dev/null || echo unknown)
@@ -229,9 +241,9 @@ fi
   echo "workflow: build-core"
   echo "run: $RUN_URL"
   echo "overall: $overall"
-  echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} release=${S_RELEASE:-not_run}"
+  echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} mls_vectors=${S_MLSV:-not_run} release=${S_RELEASE:-not_run}"
   echo "tests_passed: $passed"
-  echo "validation:${notes:- C1-C8 ok}"
+  echo "validation:${notes:- C1-C9 ok}"
 } > result.txt
 cat result.txt
 
@@ -253,7 +265,7 @@ publish_once() {
     git checkout -q --orphan ci-evidence
   fi
   mkdir -p "$DEST"
-  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt p3-report.txt; do
+  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt p3-report.txt mls-vectors.log; do
     [ -f "../$f" ] && cp "../$f" "$DEST/"
   done
   if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then

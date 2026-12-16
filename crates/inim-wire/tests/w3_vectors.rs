@@ -10,7 +10,8 @@ use inim_cbor::Value as V;
 use inim_wire::body::empty_body;
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, HelloBody,
-    KpResp, KpResult, OfferState, OfferStateBody, frame_id_of, group_message_id, split, welcome_id,
+    KpResp, KpResult, OfferState, OfferStateBody, RecoveryBody, RecoverySource, RecoveryStep,
+    frame_id_of, group_message_id, split, welcome_id,
 };
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
@@ -40,6 +41,7 @@ fn invalid(name: &str, bytes: Vec<u8>, level: &str) -> J {
         "ack" => AckBody::decode(&bytes).expect_err(name).category(),
         "kp_resp" => KpResp::decode(&bytes).expect_err(name).category(),
         "offer_state" => OfferStateBody::decode(&bytes).expect_err(name).category(),
+        "recovery" => RecoveryBody::decode(&bytes).expect_err(name).category(),
         _ => unreachable!(),
     };
     json!({"name": name, "level": level, "hex": h(&bytes), "error": err})
@@ -202,6 +204,66 @@ fn build() -> J {
             expected,
         ));
     }
+    let source = RecoverySource {
+        epoch: 3,
+        epoch_authenticator_hash: [0xa1; 32],
+        leaf_index: 2,
+        leaf_hash: [0xa2; 32],
+        device_key_hash: [0xa3; 32],
+        coordinator_key_hash: [0xa4; 32],
+    };
+    let source_json = json!({
+        "e": 3, "a": h(&[0xa1; 32]), "l": 2, "h": h(&[0xa2; 32]), "d": h(&[0xa3; 32]),
+        "c": h(&[0xa4; 32])
+    });
+    for (name, step, expected, b) in [
+        (
+            "recovery_request",
+            RecoveryStep::Request {
+                device_key_hash: [0xa3; 32],
+            },
+            json!({"k": 0, "d": h(&[0xa3; 32])}),
+            0x58u8,
+        ),
+        (
+            "recovery_challenge",
+            RecoveryStep::Challenge {
+                source: source.clone(),
+            },
+            json!({"k": 1, "s": source_json.clone()}),
+            0x59,
+        ),
+        (
+            "recovery_grant",
+            RecoveryStep::Grant {
+                source: source.clone(),
+                key_package: vec![0xb1; 40],
+                device_signature: vec![0xb2; 64],
+            },
+            json!({"k": 2, "s": source_json.clone(), "p": h(&[0xb1; 40]), "sig": h(&[0xb2; 64])}),
+            0x5a,
+        ),
+    ] {
+        let body = RecoveryBody {
+            group: vec![0x42; 32],
+            request: [0xa5; 32],
+            expires_at: 1_800_000_000,
+            step,
+        };
+        let mut expected = expected;
+        expected["g"] = json!(h(&[0x42; 32]));
+        expected["r"] = json!(h(&[0xa5; 32]));
+        expected["x"] = json!(1_800_000_000u64);
+        valid.push(frame_json(
+            name,
+            &Frame::new(
+                FrameType::Recovery,
+                [b; 16],
+                body.encode().expect("test data"),
+            ),
+            expected,
+        ));
+    }
     for (t, b) in [
         (FrameType::SyncReq, 0x61u8),
         (FrameType::SyncResp, 0x62),
@@ -268,7 +330,7 @@ fn build() -> J {
     };
     let invalid = vec![
         invalid("version_2", with("v", V::Uint(2)), "frame"),
-        invalid("unknown_type_12", with("t", V::Uint(12)), "frame"),
+        invalid("unknown_type_13", with("t", V::Uint(13)), "frame"),
         invalid("reserved_type_33", with("t", V::Uint(33)), "frame"),
         invalid("id_15_bytes", with("id", V::bytes(vec![1; 15])), "frame"),
         invalid("extra_key", with("x", V::Uint(0)), "frame"),
@@ -372,6 +434,50 @@ fn build() -> J {
             "offer_state_w_16_bytes",
             fr(vec![("w", V::bytes(vec![1; 16]))]),
             "offer_state",
+        ),
+        invalid(
+            "recovery_request_with_source",
+            fr(vec![
+                ("g", V::bytes(vec![1; 32])),
+                ("r", V::bytes(vec![2; 32])),
+                ("x", V::Uint(1)),
+                ("k", V::Uint(0)),
+                ("d", V::bytes(vec![3; 32])),
+                ("s", V::map(Vec::<(&str, V)>::new())),
+            ]),
+            "recovery",
+        ),
+        invalid(
+            "recovery_k_3",
+            fr(vec![
+                ("g", V::bytes(vec![1; 32])),
+                ("r", V::bytes(vec![2; 32])),
+                ("x", V::Uint(1)),
+                ("k", V::Uint(3)),
+            ]),
+            "recovery",
+        ),
+        invalid(
+            "recovery_x_0",
+            fr(vec![
+                ("g", V::bytes(vec![1; 32])),
+                ("r", V::bytes(vec![2; 32])),
+                ("x", V::Uint(0)),
+                ("k", V::Uint(0)),
+                ("d", V::bytes(vec![3; 32])),
+            ]),
+            "recovery",
+        ),
+        invalid(
+            "recovery_g_empty",
+            fr(vec![
+                ("g", V::bytes(vec![])),
+                ("r", V::bytes(vec![2; 32])),
+                ("x", V::Uint(1)),
+                ("k", V::Uint(0)),
+                ("d", V::bytes(vec![3; 32])),
+            ]),
+            "recovery",
         ),
     ];
     json!({

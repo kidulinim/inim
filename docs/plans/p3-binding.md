@@ -61,11 +61,12 @@ Every datagram payload is one frame, a CBOR map in the ADR-003 profile:
 
 Type codes: `HELLO` 1, `EVENT` 2, `ACK` 3, `KP_FETCH` 4, `KP_RESP` 5,
 `SYNC_REQ` 6, `SYNC_RESP` 7, `ENROLL_REQ` 8, `ENROLL_RESP` 9, `PING` 10,
-`OFFER_STATE` 11 (added 2026-12-16, §12);
+`OFFER_STATE` 11 (added 2026-12-16, §12), `RECOVERY` 12 (added 2026-12-16, §13);
 reserved for relays (§19) 32–36 (`MAILBOX_PUT`, `MAILBOX_GET`, `MAILBOX_ACK`,
 `KP_PUBLISH`, `KP_LOOKUP`) and for hubs 48–50 (`HUB_JOIN`, `HUB_EVENT`,
-`HUB_SYNC`). Phase 3 sends `EVENT`, `ACK`, `KP_FETCH`, `KP_RESP`, `PING` and
-`OFFER_STATE`; it encodes and decodes all eleven defined types. A frame with another `v` is
+`HUB_SYNC`). Phase 3 sends `EVENT`, `ACK`, `KP_FETCH`, `KP_RESP`, `PING`,
+`OFFER_STATE` and `RECOVERY`; it encodes and decodes all twelve defined
+types. A frame with another `v` is
 refused with `protocol_mismatch` (no downgrade, §12); an unknown or reserved
 type is dropped and counted.
 
@@ -94,7 +95,7 @@ tries it again against its candidate branches (the peeler contract; added
 
 Bodies of the other types are in `inim-wire` (`ACK` §3, `KP_*` §4; `HELLO`:
 versions, features, max frame size; `PING`: empty; `OFFER_STATE` §12:
-`{w, n, s}` or `{w}`). Nothing in a frame names
+`{w, n, s}` or `{w}`; `RECOVERY` §13: `{g, r, x, k, …}`). Nothing in a frame names
 a sender, conversation or content (§6.3): the group delivery address is the
 only conversation-linked datum, visible only to authorized peers inside I2P.
 
@@ -210,8 +211,8 @@ delivery) marks the row `invalidated`; at restart rows still `delivered`
 whose engine record is `EpochInvalidated` are marked too.
 
 Group status shown to the user/agent: engine lifecycle `Unrecoverable` →
-`FORKED` (sending halts); `Recovering` → `recovering` (the engine repairs it
-and queues sends meanwhile); else `ok`.
+`FORKED` (sending halts; recovered as §13 says); `Recovering` → `recovering`
+(the engine repairs it and queues sends meanwhile); else `ok`.
 
 ## 8. Profiles (§5.4; formats for ADR-005)
 
@@ -263,13 +264,45 @@ mention a sealer (kept available for hubs, Phase 12).
   are replayed over INIM's binding; the others use the legacy profile (debug
   only, not INIM's) or account devices (Phase 13+). Listed in the results.
 - The Marmot transport checklist is answered in `docs/transport-i2p.md`.
+- **Marmot byte vectors (AC-T-22, added 2026-12-16).** MDK `v0.23.0` has
+  no byte vectors for KeyPackages, Welcomes, group messages or account
+  proofs: its vector rules keep OpenMLS protocol bytes out of fixtures
+  (`cgka-conformance-simulator/vectors/AGENTS.md`), and its byte fixtures
+  are the Nostr routing component and the NIP-59 Welcome wrap, neither of
+  which INIM uses. So AC-T-22 is verified by three rows:
+  - **X5, account proofs:** the Marmot spec's account-identity-proof v2
+    signing vector (`app-components/account-identity-proof-v2.md` at
+    `487afcd1`, component `0x8009`, the only byte vector of the spec for
+    INIM's profile) through the code INIM proves accounts with: MDK's proof
+    event, INIM's signer (BIP-340 with all-zero auxiliary randomness, as the
+    vector) — the event, id, signature and 104-byte component data byte for
+    byte; changed inputs are refused.
+  - **X6, the MLS layer:** the RFC 9420 interop vectors
+    (mlswg/mls-implementations) that the OpenMLS revision locked in
+    `Cargo.lock` carries, read by that revision's own vector tests for the
+    mandatory suite `0x0001` (every INIM group's): serialization of
+    KeyPackages, Welcomes, GroupInfo, public and private messages, Welcome
+    processing, message protection, passive clients joining from a Welcome
+    and following commits, key schedule, secret tree, tree operations. CI
+    step `MLS interop vectors` (`crates/ci/mls-vectors.sh`, 15 tests).
+  - **X7, INIM's own objects:** a KeyPackage from `KP_RESP`, the Welcome
+    made from it, a commit and an application message (opened from their
+    group wrap) are decoded by an RFC 9420 reader written for the test
+    (§2.1.2 vectors, §6 framing, §7.2 LeafNode, §10 KeyPackage, §12.4.3.1
+    Welcome) and checked: suite `0x0001`, credential = the account's raw
+    key, leaf and KeyPackage signatures (`SignWithLabel`), the `0x8009`
+    proof by the v2 rules rebuilt from the spec text, `0x8009` advertised
+    and `0x8004` not, the Welcome's one secret names that KeyPackage's
+    `KeyPackageRef`, the commit a `public_message` and the application
+    message a `private_message` of the group's epoch, each object consumed
+    exactly.
 
 ## 11. What Phase 3 does not do
 
 Enrollment, Cards, Invitations (Phase 4); I2CP and real routers (Phase 4);
 catch-up `SYNC_*` and gossip (Phase 8); hubs (Phase 12); the agent API
-(Phase 6). `FORKED` recovery by the user (AC-T-17) waits for a way to force
-`Unrecoverable` deliberately; Phase 3 only maps the state.
+(Phase 6). `FORKED` and its recovery (AC-T-17) are §13 (added 2026-12-16;
+the test forces `Unrecoverable` by removing a retained anchor).
 
 ## 12. Own work superseded by branch selection (added 2026-12-15)
 
@@ -319,3 +352,68 @@ MDK does not withdraw a delivered Welcome, so INIM tells the invitee:
   `copy_ahead` (the held copy is at a later epoch than the offer) is shown
   as a hint only — the invitee cannot tell a stale offer from a valid one by
   itself, the author's selection decides (row V7).
+
+## 13. A halted copy and its recovery (added 2026-12-16; AC-T-17)
+
+A member's engine enters `Unrecoverable` when material it needs inside the
+rollback horizon is permanently gone — a retained anchor of the fork epoch,
+a checkpoint of its own commit — so it cannot evaluate a fork (Marmot
+`group-state.md`, "Unrecoverable cases"). It then stops applying group
+changes and refuses to send (`GroupUnrecoverableRepairRequired`), also after
+a restart (the halt is durable). Such a copy is not silently rolled back
+and not silently replaced: it is repaired by a verified Welcome, as MDK's
+runtime repairs it (`marmot-session` group recovery,
+`invitation-recovery.md` "Automatic rejoin of an Unrecoverable copy"), with
+the `RECOVERY` frame in place of MDK's account-inbox wrap (ADR-021 item 10).
+
+**The halted member's node.**
+- Shows `FORKED` (`group_status`) and emits `GroupForked` once per episode
+  (again after a restart). `send_text`, `send_app_event`, `rename` and
+  `remove` refuse with `group_forked` before the engine, and an invite ends
+  in `OpFailed`; nothing is staged or sent.
+- Asks one admin of its frozen copy at a time, in the order of their account
+  keys (only admins that are peers): request `{g, r, x, k: 0, d}` — group,
+  a fresh 32-byte request id, expiry (now + 10 min), and `d` = SHA-256 of
+  its copy's MLS signature key. It sends again after 5, 15, 30, 60, 120,
+  120 … s while no challenge came; at expiry it asks the next admin with a
+  new request id.
+- On a challenge `{…, k: 1, s}` from the admin it asked, for that request,
+  naming its own key: makes a fresh KeyPackage and has its engine sign the
+  grant (`sign_group_recovery` — refused for a usable copy), and sends
+  `{…, k: 2, s, p, sig}`, again on the same schedule until the Welcome
+  comes. A repeated challenge gets the same grant; a challenge from a newer
+  epoch of the same admin replaces it; an older one is ignored.
+- The Welcome of the recovery commit joins at once (the engine installs a
+  Welcome for an `Unrecoverable` copy without consent; MDK's rule). The
+  episode ends: `GroupRecovered {coordinator}`, and the KeyPackages made for
+  its grants are deleted (the one the Welcome used is consumed already).
+- 32 sends per episode, then `RecoveryParked` (also when no admin is a
+  peer); `retry_recovery` starts a new episode.
+
+**The admin's node (coordinator).**
+- On a request: refuses an expiry in the past or more than 11 min ahead; asks
+  its engine for the source (`group_recovery_source`: the copy healthy and
+  settled, the coordinator an admin, a current leaf of the sender's account
+  with that signing key, not the coordinator's own) and answers with the
+  challenge; a repeated request gets the same challenge. At most one open
+  recovery per leaf, 256 in all; none for a member of a group within 10 min
+  of the last one staged for it.
+- On a grant for its challenge: `validate_member_recovery` (membership,
+  authority, the source still exact, the KeyPackage the member's and of its
+  signing key, the device signature), then one `RecoverMembers` commit —
+  frozen (H1), sent, confirmed on the first `DELIVERED`, its Welcome then
+  released (as an invite's). `MemberRecovered {member}` to the application.
+  An unsettled group is retried after 5 s; a moved source is challenged
+  again.
+
+**What is kept where.** Both roles keep their state in memory. After a
+restart a halted copy starts a new request (and the application is told
+`GroupForked` again); a coordinator forgets open challenges (the member asks
+again) but a staged commit is a frozen fanout the engine resumes (H4), and
+the engine refuses a second recovery of a leaf while one is in flight.
+
+**Not covered.** A member whose own key is lost cannot sign a grant: it
+needs a new invite (Phase 4 enrollment). An admin that is itself halted
+cannot coordinate (the engine refuses); with every admin halted the group
+needs a new group. History whose epoch secrets were pruned is not restored
+(MDK says the same).

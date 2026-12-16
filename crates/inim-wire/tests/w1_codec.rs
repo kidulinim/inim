@@ -40,6 +40,39 @@ fn w1_codec() {
         }
     }
     // Bodies round-trip.
+    let source = inim_wire::RecoverySource {
+        epoch: 7,
+        epoch_authenticator_hash: [1; 32],
+        leaf_index: u32::MAX,
+        leaf_hash: [2; 32],
+        device_key_hash: [3; 32],
+        coordinator_key_hash: [4; 32],
+    };
+    for step in [
+        inim_wire::RecoveryStep::Request {
+            device_key_hash: [3; 32],
+        },
+        inim_wire::RecoveryStep::Challenge {
+            source: source.clone(),
+        },
+        inim_wire::RecoveryStep::Grant {
+            source: source.clone(),
+            key_package: vec![5; 16 * 1024],
+            device_signature: vec![6; 64],
+        },
+    ] {
+        let r = inim_wire::RecoveryBody {
+            group: vec![9; 1024],
+            request: [8; 32],
+            expires_at: u64::MAX,
+            step,
+        };
+        let bytes = r.encode().expect("test data");
+        assert_eq!(
+            inim_wire::RecoveryBody::decode(&bytes).expect("test data"),
+            r
+        );
+    }
     for state in [
         None,
         Some((0, inim_wire::OfferState::Current)),
@@ -128,7 +161,7 @@ fn w1_codec() {
     };
     let cat = |b: &[u8]| Frame::decode(b).expect_err("must be refused").category();
     assert_eq!(cat(&base(vec![("v", V::Uint(2))])), "protocol_mismatch");
-    assert_eq!(cat(&base(vec![("t", V::Uint(12))])), "unknown_type");
+    assert_eq!(cat(&base(vec![("t", V::Uint(13))])), "unknown_type");
     assert_eq!(cat(&base(vec![("t", V::Uint(33))])), "reserved_type");
     assert_eq!(cat(&base(vec![("t", V::Uint(49))])), "reserved_type");
     assert_eq!(cat(&base(vec![("id", V::bytes(vec![1; 15]))])), "shape");

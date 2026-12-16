@@ -76,5 +76,7 @@ of Marmot v2, and INIM uses it as it is, built from its fork `v0.23.0-inim.2`
 ## Group status shown to the user (Phase 3)
 Engine lifecycle `Unrecoverable` → **`FORKED`** (sending halts); `Recovering`
 → `recovering` (the engine repairs and queues sends); anything else → `ok`
-(`Node::group_status`). A forced `FORKED` for AC-T-17 waits for a way to
-reach `Unrecoverable` deliberately.
+(`Node::group_status`). A `FORKED` copy is recovered by an admin's
+`RecoverMembers` commit over the `RECOVERY` handshake (added 2026-12-16,
+ADR-021 item 10, p3-binding §13; AC-T-17, rows V11 and V12: the test forces
+`Unrecoverable` by removing a retained anchor).

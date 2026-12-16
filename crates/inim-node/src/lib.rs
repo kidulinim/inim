@@ -18,7 +18,8 @@ pub mod sim;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
-    CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OfferCheck, OpId, RejoinOffer,
+    CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OfferCheck, OpId, RecoveryStatus,
+    RejoinOffer,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
@@ -67,6 +68,23 @@ pub const DONE_MEMORY_MS: u64 = 600_000;
 /// How long an invitee waits for the author's answer to an `OFFER_STATE`
 /// query before it shows the offer as not confirmed (ADR-021 item 9).
 pub const OFFER_QUERY_MS: u64 = 30_000;
+
+/// A halted copy's recovery request lives this long, in seconds (MDK
+/// `REQUEST_LIFETIME_SECS`; ADR-021 item 10).
+pub const RECOVERY_REQUEST_S: u64 = 600;
+/// A request's expiry may be this far past the request lifetime (clock skew).
+pub const RECOVERY_SKEW_S: u64 = 60;
+/// Delays between a halted copy's sends of one request (MDK
+/// `RECOVERY_RETRY_SECS`).
+pub const RECOVERY_RETRY_MS: [u64; 5] = [5_000, 15_000, 30_000, 60_000, 120_000];
+/// Sends of one recovery episode before it parks until the user retries
+/// (MDK `MAX_RECIPIENT_ATTEMPTS`).
+pub const RECOVERY_MAX_SENDS: u32 = 32;
+/// After a coordinator stages a recovery of a member, it stages none for
+/// that member of that group for this long (MDK `COMMIT_COOLDOWN_SECS`).
+pub const RECOVERY_COOLDOWN_MS: u64 = 600_000;
+/// Recoveries a node coordinates at once.
+pub const RECOVERY_MAX_SERVES: usize = 256;
 
 /// Errors of the node. Messages carry no key material or content.
 #[derive(Debug, thiserror::Error)]

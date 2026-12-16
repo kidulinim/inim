@@ -33,6 +33,7 @@ cargo test --workspace --locked          # 78 tests: Phase 2 (daemon, CLI end to
 cargo test -p inim-mls -- --nocapture    # E-0 with its measurements
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all --check
+sh ci/mls-vectors.sh                     # row X6 (AC-T-22): RFC 9420 vectors of the locked OpenMLS, about 4 min
 ```
 
 `cargo test --workspace` builds `inimd` next to `inim`; the CLI test needs both.

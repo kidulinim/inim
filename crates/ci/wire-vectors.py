@@ -16,7 +16,8 @@ import sys
 FRAME_SIZE = 6571
 MAX_FRAGMENTS = 64
 TYPES = {1: "HELLO", 2: "EVENT", 3: "ACK", 4: "KP_FETCH", 5: "KP_RESP", 6: "SYNC_REQ",
-         7: "SYNC_RESP", 8: "ENROLL_REQ", 9: "ENROLL_RESP", 10: "PING", 11: "OFFER_STATE"}
+         7: "SYNC_RESP", 8: "ENROLL_REQ", 9: "ENROLL_RESP", 10: "PING", 11: "OFFER_STATE",
+         12: "RECOVERY"}
 RESERVED = set(range(32, 37)) | set(range(48, 51))
 
 
@@ -238,6 +239,48 @@ def offer_state(b):
     return {"w": w.hex(), "n": n, "s": s}
 
 
+def b32(x, what):
+    if not isinstance(x, bytes) or len(x) != 32:
+        raise Refused("shape", what)
+    return x.hex()
+
+
+def recovery(b):
+    # ADR-021 item 10: {g, r, x, k} and, by step k, {d} (request), {s} (challenge) or
+    # {s, p, sig} (grant); s = {e, a, l, h, d, c}.
+    m = body_map(b, ["g", "r", "x", "k", "d", "s", "p", "sig"])
+    g, x, k = m.get("g"), m.get("x"), m.get("k")
+    if not isinstance(g, bytes) or not 1 <= len(g) <= 1024:
+        raise Refused("shape", "g")
+    if not uint(x) or x == 0:
+        raise Refused("shape", "x")
+    keys = {0: {"d"}, 1: {"s"}, 2: {"s", "p", "sig"}}
+    if not uint(k) or k not in keys:
+        raise Refused("shape", "k")
+    if set(m) - {"g", "r", "x", "k"} != keys[k]:
+        raise Refused("shape", "keys of step")
+    out = {"g": g.hex(), "r": b32(m.get("r"), "r"), "x": x, "k": k}
+    if k == 0:
+        out["d"] = b32(m["d"], "d")
+        return out
+    s = m["s"]
+    if not isinstance(s, dict) or set(s) != {"e", "a", "l", "h", "d", "c"}:
+        raise Refused("shape", "s")
+    if not uint(s["e"]) or not uint(s["l"]) or s["l"] > 0xFFFFFFFF:
+        raise Refused("shape", "s e/l")
+    out["s"] = {"e": s["e"], "a": b32(s["a"], "a"), "l": s["l"], "h": b32(s["h"], "h"),
+                "d": b32(s["d"], "d"), "c": b32(s["c"], "c")}
+    if k == 2:
+        p, sig = m["p"], m["sig"]
+        if not isinstance(p, bytes) or not 1 <= len(p) <= 16384:
+            raise Refused("shape", "p")
+        if not isinstance(sig, bytes) or not 1 <= len(sig) <= 8192:
+            raise Refused("shape", "sig")
+        out["p"] = p.hex()
+        out["sig"] = sig.hex()
+    return out
+
+
 def hello(b):
     m = body_map(b, ["vs", "fs", "mf"])
     return {"vs": m["vs"], "fs": m["fs"], "mf": m["mf"]}
@@ -257,7 +300,8 @@ def tid(domain, *parts):
     return h.digest()
 
 
-BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty, 11: offer_state}
+BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty, 11: offer_state,
+        12: recovery}
 
 
 def main(path):
@@ -301,7 +345,7 @@ def main(path):
     for e in v["invalid"]:
         raw = bytes.fromhex(e["hex"])
         fn = {"frame": frame, "event": event, "ack": ack, "kp_resp": kp_resp,
-              "offer_state": offer_state}[e["level"]]
+              "offer_state": offer_state, "recovery": recovery}[e["level"]]
         try:
             fn(raw)
         except Refused as r:

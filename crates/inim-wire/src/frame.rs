@@ -19,10 +19,11 @@ pub enum FrameType {
     EnrollResp = 9,
     Ping = 10,
     OfferState = 11,
+    Recovery = 12,
 }
 
 impl FrameType {
-    pub const ALL: [FrameType; 11] = [
+    pub const ALL: [FrameType; 12] = [
         FrameType::Hello,
         FrameType::Event,
         FrameType::Ack,
@@ -34,6 +35,7 @@ impl FrameType {
         FrameType::EnrollResp,
         FrameType::Ping,
         FrameType::OfferState,
+        FrameType::Recovery,
     ];
 
     pub fn code(self) -> u64 {
@@ -65,6 +67,7 @@ impl FrameType {
             FrameType::EnrollResp => "ENROLL_RESP",
             FrameType::Ping => "PING",
             FrameType::OfferState => "OFFER_STATE",
+            FrameType::Recovery => "RECOVERY",
         }
     }
 }

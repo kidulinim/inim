@@ -20,7 +20,7 @@ pub mod ids;
 
 pub use body::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult, OfferState,
-    OfferStateBody,
+    OfferStateBody, RecoveryBody, RecoverySource, RecoveryStep,
 };
 pub use frag::{Insert, Reassembler, ReassemblyLimits, split};
 pub use frame::{Frame, FrameType};

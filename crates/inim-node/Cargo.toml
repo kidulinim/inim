@@ -34,6 +34,9 @@ tempfile = { workspace = true, optional = true }
 [dev-dependencies]
 inim-node = { path = ".", features = ["sim", "test-conformance-snapshot"] }
 inim-cbor.workspace = true
+# X7 (AC-T-22) checks MLS signatures of INIM's objects itself; the version
+# the engine's OpenMLS already locks.
+ed25519-dalek = "3.0"
 
 [lints]
 workspace = true

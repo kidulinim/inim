@@ -99,6 +99,15 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    kind-1210 example; the engine's conformance snapshots as the oracle; the
    MDK `current-profile-required-set/v1` vector replayed over the binding;
    the transport checklist in [transport-i2p.md](../transport-i2p.md).
+   Marmot byte vectors (AC-T-22, added 2026-12-16): MDK `v0.23.0` ships no
+   byte vectors for KeyPackages, Welcomes, group messages or account proofs
+   (its rules keep OpenMLS protocol bytes out of fixtures); the Marmot spec
+   at `487afcd1` has one for INIM's profile, the account-identity-proof v2
+   signing vector (row X5); the MLS layer's are the RFC 9420 interop vectors
+   the locked OpenMLS revision carries (row X6); INIM's own KeyPackages,
+   Welcomes and group messages are decoded by an independent RFC 9420
+   reader and checked against RFC 9420 and Marmot (row X7). Details in
+   p3-binding.md §10.
 7. **Own work superseded by branch selection** (added 2026-12-15): the
    engine decides, the node acts, as MDK's runtime does — own rows keep the
    transport id they went out under and are marked from the engine's record
@@ -136,6 +145,37 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    higher `n`, does not list or accept a withdrawn offer, and asks the author
    before consent; without an answer in 30 s the offer is shown as not
    confirmed and consent is not blocked. Details in p3-binding.md §12. Row V7.
+10. **A halted copy is recovered by an admin** (added 2026-12-16; AC-T-17
+   in the form the owner set on 2026-12-16, option (a): member recovery over
+   the binding, as in MDK, with a deliberate `Unrecoverable` in the test). When a member's engine reaches `Unrecoverable`
+   (material inside the rollback horizon is gone, so it cannot evaluate a
+   fork; Marmot `group-state.md`), the group is `FORKED` on that device:
+   the user is told (`GroupForked`), nothing is staged or sent for it
+   (`group_forked`; the engine refuses too), nothing of it is applied, and
+   the halt survives a restart. The device asks one admin of its frozen copy
+   at a time, in the order of their account keys, over frame `RECOVERY`
+   (type 12, ADR-003) inside the authenticated session — the handshake of
+   MDK's `marmot-session` group recovery, which MDK carries in its account
+   inbox (a NIP-59 private wrap): request `{g, r, x, k: 0, d}` with the
+   SHA-256 of the copy's MLS signature key; the admin's engine binds the
+   exact leaf on its settled branch (`group_recovery_source`) and answers
+   with challenge `{…, k: 1, s}`; the device answers with grant
+   `{…, k: 2, s, p, sig}` — a fresh KeyPackage signed with its old leaf key
+   (`sign_group_recovery`, possible only for a halted copy); the admin's
+   engine checks membership, authority, source and proof
+   (`validate_member_recovery`) and stages one `RecoverMembers` commit
+   (remove and add of that leaf; admin roles kept). It is confirmed on the
+   first `DELIVERED` like any commit; then its Welcome is released and the
+   halted engine installs it in place of the frozen copy (no consent: the
+   copy is unusable, nothing usable is replaced; stored history stays).
+   Bounds as in MDK: a request lives 10 min, sends after 5, 15, 30, 60,
+   120 s, 32 sends per episode, then it parks until the user retries
+   (`retry_recovery`); an admin stages no second recovery of a member of a
+   group for 10 min. State is in memory: after a restart a halted copy
+   starts a new request; a staged commit is a frozen fanout the engine
+   resumes (H4). A request from a healthy copy, for another member's leaf,
+   or to a non-admin, and a grant with a wrong proof are refused by the
+   engines. Details in p3-binding.md §13. Rows V11, V12.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

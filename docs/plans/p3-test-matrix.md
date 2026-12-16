@@ -2,7 +2,7 @@
 
 Criteria fixed **before the first run** (spec v0.12 §13 Phase 3, §15.1;
 design [p3-binding.md](p3-binding.md)). Register: AC-P3-D01…D09 (with the
-§15.1 rows they share). Lane L3, `crates/` only. Results: `p3-results.md`.
+§15.1 rows they share), AC-T-17 and AC-T-22 (added 2026-12-16). Lane L3, `crates/` only. Results: `p3-results.md`.
 
 Test code: `crates/inim-wire/tests/`, `crates/inim-node/tests/`. Network:
 the in-process simulated network of `inim-node` (feature `sim`) with virtual
@@ -57,10 +57,15 @@ than 6 571 bytes was handed to the simulated transport.
 | V8 | D07 | `crates/inim-mls/tests/witness_completeness.rs`, `v8_same_messages_select_the_same_branch` | engine level (E-0 harness, INIM's peeler): partition {a, c} \| {b, d}, a fork in epoch 1 with application messages from two senders on each side; one member delivers one side's messages, moves to the other branch, then hears the first branch grow deeper; after the heal all four members, holding the same messages, are on one branch (fails on MDK v0.23.0: the member that delivered the withdrawn messages stays apart; ADR-022) |
 | V9 | D07 | `v9_removed_member_gets_the_ack_of_its_regenerated_message` | every datagram takes 3 s (no loss, duplication or jitter): a member sends while its own rename is pending (the engine queues the message and regenerates it when the rename is confirmed); another admin removes it; the removal reaches it after the regenerated message went out and before that message's ACKs, so its engine has deleted the queued intent the message's fanout still names; the ACKs then fail no node call, the network settles, the message reaches both other members and their snapshots are equal (fails before the fix with `Host(Engine(Storage(NotFound)))`, V1 run 13) |
 | V10 | D07 | `crates/inim-mls/tests/own_ratchet.rs`, `v10_a_member_back_in_an_epoch_it_sent_in_is_heard` | engine level (E-0 harness, INIM's peeler): partition {a, c} \| {b, d}, a fork in epoch 1 one commit deep on each side; `d` sends on B; A alone has a witness quorum and `d` moves there; `b` writes on B, a full tie goes to B's smaller committer and `d` is back in the same epoch of B; `d`'s next two messages reach `b` and no delivery is refused (fails on `v0.23.0-inim.1`: the first of them is refused as `InvalidEncoding`, results finding 12; ADR-022 P-2) |
+| V11 | AC-T-17 | `crates/inim-node/tests/recovery.rs`, `v11_forked_member_halts_and_recovers` | 4 nodes, admins Alice and Bob, a 2\|2 partition {Alice, Carol} \| {Bob, Dave} in which both admins rename in one epoch; after the heal Carol takes in Bob's rival commit and then loses the retained anchor of the fork epoch (Marmot `conformance.md` restart scenario 8): her node shows `FORKED` and emits `GroupForked` once; `send_text` and `rename` are refused with `group_forked`, the engine refuses a send (`GroupUnrecoverableRepairRequired`), no fanout is staged; while the others post and rename her epoch does not move; after a restart she is still `FORKED` and is told again (her `RECOVERY` frames held until then); then one admin's `RecoverMembers` commit and its Welcome recover her (`GroupRecovered` naming an admin, `MemberRecovered` at that admin, exactly one recovery commit in the network), her stored rows stay, each member's message after the recovery reaches the three others once, and all four snapshots are equal |
+| V12 | AC-T-17 | `crates/inim-node/tests/recovery.rs`, `v12_recovery_refused_for_a_healthy_copy` | `RECOVERY` frames injected from a member with a healthy copy: a request naming another member's signing key is refused by the admin (`recovery_refused_member`, no challenge); a request with his own key is challenged, the grant that follows with a forged signature is refused (`recovery_refused_source`); a request to a member who is no admin is refused (`recovery_refused_not_admin`); his engine refuses to sign a grant for his usable copy (`GroupRecoverySourceMismatch`); no recovery commit, no epoch moves, all snapshots equal |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
 | X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
 | X4 | D08 (= AC-T-23) | `x4_no_relay_list` | INIM KeyPackages never advertise `0x8004`; an engine creating a group that requires `0x8004` cannot add an INIM KeyPackage; no frame of any test carries a URL scheme |
+| X5 | AC-T-22 | `x5_account_proof_vector` | the Marmot account-identity-proof v2 signing vector (`app-components/account-identity-proof-v2.md` at `487afcd1`): the NIP-01 serialization rebuilt from the spec's rules equals the vector's and hashes to its event id; MDK's proof event for the vector's inputs has that id; INIM's signer (`NostrProofSigner`) with the vector's key reproduces its signature, so the 104-byte component data equals the vector's; the signature verifies under the account key and not for a changed `created_at`, signing key or ciphersuite |
+| X6 | AC-T-22 | `crates/ci/mls-vectors.sh` (CI step `MLS interop vectors`, `mls-vectors.log`) | the RFC 9420 interop vectors carried by the OpenMLS revision locked in `crates/Cargo.lock`, read by that revision's 15 vector tests for suite `0x0001` (tree math, crypto basics, messages, Welcome, passive client, transcript hashes, deserialization, key schedule, PSK, encryption, message protection, secret tree, tree operations, tree validation, TreeKEM): all pass (`X6 ALL OK n=15`); the checkout is that revision and the vector files' hashes are logged |
+| X7 | AC-T-22 | `x7_inim_objects_are_marmot_objects` | decoded by an RFC 9420 reader written for the test: a KeyPackage from `KP_RESP` (`mls_key_package`, suite `0x0001`, X25519/Ed25519 keys, basic credential = the account's raw key, capabilities with `0x0006` and `0x0008`, lifetime, one `app_data_dictionary` with `0x8009` advertised and `0x8004` not, exactly one `0x8009` entry whose proof verifies by the v2 rules rebuilt from the spec text, LeafNode and KeyPackage signatures valid); the Welcome made from it (`mls_welcome`, suite `0x0001`, exactly one secret, for that KeyPackage's `KeyPackageRef`); a commit (`public_message` of the group at its epoch, member sender, Ed25519 signature, confirmation and membership tags) and an application message (`private_message` of the group at its epoch) opened from their group wrap; every object read to its last byte |
 | F1 | D09 | `f1_validation` | valid kind-0 accepted; tampered signature or content, pubkey ≠ MLS sender, > 2 048 B, non-JSON content refused; `created_at` older or equal ignored; fields other than `name`, `display_name`, `about`, `automated` dropped; over-long fields refused |
 | F2 | D09 | `f2_distribution` | `profile.update` is sent after a 1:1 is established and on change, and into groups; every receiver keeps the newest valid; it survives a restart |
 | F3 | D09 | `f3_display` | petname wins; otherwise name marked unverified with the npub fingerprint; two contacts with the same name both show fingerprints |
@@ -69,7 +74,8 @@ than 6 571 bytes was handed to the simulated transport.
 Rows marked "(= §15.1 …)" are the same criterion as that §15.1 row; C2 is
 §15.1 "Engine crash safety", the F rows §15.1 "Profiles", X4 AC-T-23, V2
 AC-T-16 ("Concurrent commits in one epoch; publish-before-apply"), which V1
-and V1b also exercise (marked "+").
+and V1b also exercise (marked "+"). V11 and V12 verify AC-T-17 ("Divergence
+that cannot converge"), X5, X6 and X7 AC-T-22 ("Marmot byte vectors").
 
 ## Changes before the first run (2026-12-14)
 
@@ -139,6 +145,30 @@ Added before their first run, for results finding 9 (owner decision
   messages invalidated at some member but delivered to at least one member
   of the final group.
 
+## Rows added for AC-T-17 and AC-T-22 (2026-12-16)
+
+Added before their first run (AC-T-17 in the form the owner set on
+2026-12-16: option (a), member recovery over the binding, with a deliberate
+`Unrecoverable` in the test; AC-T-22 scoped from what upstream has, below);
+no existing criterion changed.
+
+- **V11, V12** (AC-T-17; ADR-021 item 10, p3-binding §13). `Unrecoverable`
+  is forced the way Marmot's conformance document names (material inside
+  the rollback horizon removed): the test removes the retained anchor of
+  the fork epoch after the member took in the rival commit. Removing it
+  before that would only defer the rival commit at the transport (its group
+  wrap opens with that epoch's key), which is not this row's case.
+- **X5, X6, X7** (AC-T-22). MDK `v0.23.0` ships no byte vectors for
+  KeyPackages, Welcomes, group messages or account proofs (its vector rules
+  keep OpenMLS protocol bytes out of fixtures; its byte fixtures are the
+  Nostr routing component and the NIP-59 Welcome wrap, neither used by
+  INIM). The spec's one byte vector for INIM's profile is X5's; the MLS
+  layer's are X6's; INIM's own objects are X7's (p3-binding §10).
+- **W1, W3**: frame type 12 `RECOVERY` is checked with the other types; W3's
+  vectors gain three `RECOVERY` frames and four malformed bodies, and the
+  "unknown type" vector moves from 12 to 13 (criteria unchanged).
+- `build-core` gains the step `MLS interop vectors` (X6) and validation C9.
+
 ## Run
 
 ```
@@ -153,7 +183,8 @@ test names; measurements go to `p3-report.txt` (as `e0-report.txt`).
 ## Decision rule
 
 All rows pass → AC-P3-D01…D09 IMPLEMENTED, COMPLETE with the `build-core`
-run of record. A row blocked upstream keeps its criterion open (BLOCKED) until
+run of record (V11 and V12 likewise for AC-T-17, X5, X6 and X7 for
+AC-T-22). A row blocked upstream keeps its criterion open (BLOCKED) until
 the engine is fixed; it is not replaced by its narrower sibling. A failing row is an INIM defect (fix, rerun) or an engine
 defect (report upstream with a reproducer). No row is weakened after its
 first run; a changed criterion is a new row.

@@ -28,6 +28,9 @@ pub(crate) enum What {
     Offer { welcome: [u8; 32] },
     /// An `OFFER_STATE` query for that offer, to its author.
     OfferQuery { welcome: [u8; 32] },
+    /// A `RECOVERY` step of the request `request` for `group` (ADR-021
+    /// item 10); a newer step of it replaces an older one.
+    Recovery { group: Vec<u8>, request: [u8; 32] },
 }
 
 /// Outbound frames, all or one peer's.
