@@ -1,0 +1,160 @@
+e5_dest S ident=5lxnlaremqnhozokqrqjmt4csl4cmnlhx5flzv6v6po57d6wvi5q store_hash=vr2nbclw7eshw2undw5h5n5ad6leyafaddrqz57qpkg5vma4s4qq
+e5_dest C1 ident=fr6eyw4kn44kblepq5knntiuat2obe355lmvz5awc73gtd43tlhq store_hash=53apmmt3ohbxomglkqmbauphjzm5gwmhrhbfuq7xrxuanyrbukrq
+e5_dest C2 ident=le5mvzsepiabz7ah7spf4xa3b5dxhpbfrkhfpnv4cvabf4gbw7jq store_hash=x2dczk4u4hhdcl7xj3hli4dndjeafqzakdynj3obiyozd7n3af2a
+e5_dest C3 ident=tweicw4vu4eng2mnznqoevcleli4p6npbmtffrfylazalqxgxm3a store_hash=d3da5ef3baz5sdlkvndveequth4vbrlm52mvuck47hazzug3rvla
+e5_dest R1 ident=a7mg7jvoj2n33qdgaq3llbmftmgoses77ai72eclzttybzyxd4ga store_hash=-
+e5_dest R2 ident=tcvp4qup55j4lrdwnmmkfsw63lpa7ipvqpi34r3iqra57e6hnlqa store_hash=-
+e5_dest R3 ident=ocb3uhqp3554eegwek55dc6n7tricvkidoblogmvbqlfdms7eowa store_hash=-
+E-5 e5: S=5lxnlaremqnhozokqrqjmt4csl4cmnlhx5flzv6v6po57d6wvi5q (srv.keys) C1/C2/C3 on cli; C1 full revoke, C3 LeaseSet only, C2 control
+srv_identity=5lxnlaremqnhozokqrqjmt4csl4cmnlhx5flzv6v6po57d6wvi5q
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+  [C1] -> CreateLeaseSet2 (1 leases)
+  [C1] -> CreateLeaseSet2 (2 leases)
+  [C2] -> CreateLeaseSet2 (2 leases)
+  [C2] -> CreateLeaseSet2 (2 leases)
+  [C3] -> CreateLeaseSet2 (1 leases)
+  [C3] -> CreateLeaseSet2 (3 leases)
+ctl_subscribe=ok {'ready': True, 'inbound': 5, 'leaseset': {'verified': False, 'published': 1797449955, 'store_hash': b'\xact\xd0\x89v\xf9${j\x8d\x1d\xba~\xb7\xa0\x1f\x96L\x00\xa0\x18\xe3\x0c\xf7\xf0z\x8d\xda\xb0\x1c\x97!'}, 'outbound': 6}
+ctl_allowlist_set=ok {'enabled': True}
+ctl_allowlist_add=ok {'allowed': 3}
+ctl_keyring_set_S_C1=ok {}
+ctl_keyring_set_S_C2=ok {}
+ctl_keyring_set_S_C3=ok {}
+ctl_keyring_set_C1_S=ok {}
+ctl_keyring_set_C2_S=ok {}
+ctl_keyring_set_C3_S=ok {}
+e5_c0 S_accepted=True S_on_all_floodfills=True C1_accepted=True C1_on_all_floodfills=True C2_accepted=True C2_on_all_floodfills=True C3_accepted=True C3_on_all_floodfills=True subscribe=True allowlist_set=True allowed=3 srv_keyring=True cli_keyring=True
+e5_baseline C1 resolve_S=0 S_identity=True S_resolves=0 C1_identity=True ping=True pong=True ping_time=19:39:30.555
+  [C1] -> CreateLeaseSet2 (3 leases)
+  [C1] -> CreateLeaseSet2 (4 leases)
+  [C1] -> CreateLeaseSet2 (5 leases)
+  [C2] -> CreateLeaseSet2 (3 leases)
+  [C2] -> CreateLeaseSet2 (6 leases)
+  [C3] -> CreateLeaseSet2 (4 leases)
+  [C3] -> CreateLeaseSet2 (5 leases)
+e5_baseline C2 resolve_S=0 S_identity=True S_resolves=0 C2_identity=True ping=True pong=True ping_time=19:40:00.564
+e5_baseline C3 resolve_S=0 S_identity=True S_resolves=0 C3_identity=True ping=True pong=True ping_time=19:40:30.574
+ctl_status_baseline=ok {'drops': {'elgamal': 0, 'anonymous': 0, 'auth_failed': 0, 'not_allowlisted': 0}, 'ready': True, 'allowlist': {'keys': 3, 'enabled': True}, 'ecies_sessions': 3}
+e5_baseline_status ecies_sessions=3 waited_s=0
+  [S] -> CreateLeaseSet2 (unsolicited republish, published=1797450045)
+e5_step2 republish=19:40:45.577 T2=1797450045 accept_line=True published_ev=1797450045 verified_ev=1797450045 verified_seen=19:40:51.613 ff1_updated=19:40:45.000 ff2_updated=19:40:45.000
+e5_time republish_to_accept_s=0.0 republish_to_verified_seen_s=6.0
+e5_time republish_to_ff1_updated_s=0.0 republish_to_ff2_updated_s=0.0
+e5_step3 sent=19:41:01.614 answered=19:41:01.614 ok=True allowed=2 revoked=1 ecies_sessions=3,2
+e5_time allowlist_remove_round_trip_ms=1
+e5_step3_down event=True
+e5_c1_cached resolve=0 S_identity=True time=19:41:01.615
+e5_owner_send sent=19:41:35.555 c1_session_age_s=125 status=5 c1_received=False reply_reached_S=False refusal_line=True
+e5_step4 ok=True removed=True ecies_sessions=2,2 evicted_line=True late2_status=21 c1_received=False
+e5_after_step4 C3 status=4 received=True
+e5_after_step4 C2 status=4 received=True
+  [R2] -> CreateLeaseSet2 (3 leases)
+  [R3] -> CreateLeaseSet2 (3 leases)
+  [R3] -> CreateLeaseSet2 (3 leases)
+  [R1] -> CreateLeaseSet2 (1 leases)
+ctl_keyring_set_R1=ok {}
+  [R1] -> CreateLeaseSet2 (2 leases)
+e5_fresh R1 credential=K1 ready=True keyring=True resolve=1 S_identity=False dh_not_found=True after_verified=True
+ctl_keyring_set_R3=ok {}
+e5_fresh R3 credential=K3 ready=True keyring=True resolve=1 S_identity=False dh_not_found=True after_verified=True
+ctl_keyring_set_R2=ok {}
+e5_fresh R2 credential=K2 ready=True keyring=True resolve=0 S_identity=True dh_not_found=False after_verified=True
+e5_cache built_before_removal=3 earliest_expiry=19:49:13.000 latest_expiry=19:50:45.000 bound=19:52:00.000
+  [R1] -> CreateLeaseSet2 (3 leases)
+  [R3] -> CreateLeaseSet2 (4 leases)
+  [R2] -> CreateLeaseSet2 (4 leases)
+  [R3] -> CreateLeaseSet2 (5 leases)
+  [R2] -> CreateLeaseSet2 (5 leases)
+  [R1] -> CreateLeaseSet2 (4 leases)
+  [C3] -> CreateLeaseSet2 (4 leases)
+  [C3] -> CreateLeaseSet2 (4 leases)
+  [R1] -> CreateLeaseSet2 (5 leases)
+  [R1] -> CreateLeaseSet2 (6 leases)
+  [C3] -> CreateLeaseSet2 (5 leases)
+e5_poll time=19:48:33.000 resolve=0
+e5_poll time=19:48:53.001 resolve=0
+  [C2] -> CreateLeaseSet2 (6 leases)
+e5_poll time=19:49:13.002 resolve=0
+  [C2] -> CreateLeaseSet2 (6 leases)
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (3 leases)
+  [S] -> CreateLeaseSet2 (4 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+e5_poll time=19:49:33.003 resolve=0
+  [R1] -> CreateLeaseSet2 (5 leases)
+  [C1] -> CreateLeaseSet2 (1 leases)
+  [R1] -> CreateLeaseSet2 (5 leases)
+  [C1] -> CreateLeaseSet2 (2 leases)
+  [C1] -> CreateLeaseSet2 (3 leases)
+  [C3] -> CreateLeaseSet2 (2 leases)
+  [R1] -> CreateLeaseSet2 (4 leases)
+  [C1] -> CreateLeaseSet2 (4 leases)
+  [C3] -> CreateLeaseSet2 (3 leases)
+  [R1] -> CreateLeaseSet2 (4 leases)
+e5_poll time=19:49:53.004 resolve=0
+  [C1] -> CreateLeaseSet2 (5 leases)
+  [C2] -> CreateLeaseSet2 (3 leases)
+  [C2] -> CreateLeaseSet2 (5 leases)
+  [C3] -> CreateLeaseSet2 (4 leases)
+  [C3] -> CreateLeaseSet2 (5 leases)
+  [R1] -> CreateLeaseSet2 (5 leases)
+e5_poll time=19:50:13.005 resolve=0
+e5_poll time=19:50:33.006 resolve=0
+e5_poll time=19:50:54.012 resolve=1
+e5_poll time=19:51:14.018 resolve=1
+e5_poll time=19:51:34.022 resolve=1
+e5_poll time=19:51:54.026 resolve=1
+e5_c1_expired time=19:52:00.000 resolve=1 dh_not_found=True
+e5_time c1_cache_last_ok=19:50:33.006 c1_cache_first_fail=19:50:54.012 first_fail_minus_earliest_expiry_s=101
+e5_stream C1 sent=758 delivered=91 after_verified_before_removal=9 sent_after_removal_delivered=0 window_sent=127 window_ratio=0.236 revoked_down=1 revoked_before_removal=0 last_before_removal_ms=-974
+e5_stream C2 sent=728 delivered=727 after_verified_before_removal=10 sent_after_removal_delivered=665 window_sent=126 window_ratio=1.000 revoked_down=0 revoked_before_removal=0 last_before_removal_ms=-1
+e5_stream C3 sent=698 delivered=697 after_verified_before_removal=10 sent_after_removal_delivered=665 window_sent=127 window_ratio=1.000 revoked_down=0 revoked_before_removal=0 last_before_removal_ms=-1
+e5_c1_session_up_after_removal=0 counted_from_revoke_event=True
+ctl_status_end=ok {'drops': {'elgamal': 0, 'anonymous': 0, 'auth_failed': 0, 'not_allowlisted': 448}, 'ready': True, 'allowlist': {'keys': 2, 'enabled': True}, 'ecies_sessions': 2}
+e5_end not_allowlisted=448 allowlist_keys=2 ecies_sessions=2
+e5_time srv_aead_failed_lines_after_removal=96 c1_sent_after_removal=666
+  ev srv seq=1 session_up dir=in static=3q2pnmmizwcx
+  ev srv seq=2 leaseset_published published=1797449955 store_hash=vr2nbclw7esh
+  ev srv seq=3 leaseset_verified published=1797449955 store_hash=vr2nbclw7esh
+  ev srv seq=4 session_up dir=in static=oi3p3cfz7ggl
+  ev srv seq=5 session_up dir=in static=ds4baptgao6b
+  ev srv seq=6 leaseset_published published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=7 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=8 session_down reason=revoked static=3q2pnmmizwcx
+  ev srv seq=9 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=10 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=1
+  ev srv seq=11 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=61
+  ev srv seq=12 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=13 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=121
+  ev srv seq=14 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=181
+  ev srv seq=15 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=16 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=241
+  ev srv seq=17 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=18 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=301
+  ev srv seq=19 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=360
+  ev srv seq=20 leaseset_verified published=1797450045 store_hash=vr2nbclw7esh
+  ev srv seq=21 leaseset_published published=1797450554 store_hash=vr2nbclw7esh
+  ev srv seq=22 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=421
+  ev srv seq=23 leaseset_published published=1797450560 store_hash=vr2nbclw7esh
+  ev srv seq=24 leaseset_verified published=1797450560 store_hash=vr2nbclw7esh
+  ev srv seq=25 leaseset_verified published=1797450560 store_hash=vr2nbclw7esh
+DONE (e5: facts recorded; rows checked by e5-verdict.py)
+
+---- E-5 stand rows (e5-test-matrix.md) ----
+srv_store_hash=vr2nbclw7eshw2undw5h5n5ad6leyafaddrqz57qpkg5vma4s4qq
+  OK(e5): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  OK(e5): C0: S, C1, C2, C3 accepted and on both floodfills; allowlist on with 3 keys; key rings both ways; subscribed
+  OK(e5): 1: each Ci and S resolve each other; pings and pongs delivered; S has 3 sessions
+  OK(e5): 2: T2=1797450045 accepted; leaseset_published 1797450045, leaseset_verified 1797450045 after 6.0 s; floodfills updated after 0.0,0.0 s
+  OK(e5): 3: after verification and before the removal S got 9 of C1's and 10 of C3's datagrams; no revoke before the removal
+  OK(e5): 4: allowlist.remove: allowed=2 revoked=1 sessions 3->2, session_down revoked; none of C1's datagrams sent after the removal reached S (the last delivered one was sent 974 ms before it)
+  OK(e5): 5: S's datagram to the revoked C1 (its session 125 s old): MessageStatus 5, not received, refusal line, no new session
+  OK(e5): 6: keyring.remove: removed, LeaseSet cache evicted; S's next datagram to C1: MessageStatus 21
+  OK(e5): 7: C1 read its cached copy after the removal; at the bound it could not (first failure 19:50:54.012, 101 s after the earliest expiry)
+  OK(e5): 8: R1 (K1) and R3 (K3), fresh: result=1, Client cookie DH not found
+  OK(e5): 9: C3 (LeaseSet only): 665 datagrams after the removal delivered, no revoke, S->C3 delivered after step 4
+  OK(e5): 10: C2 (control): 1.000 of its datagrams delivered, no revoke; R2 (K2) resolves S; S->C2 delivered after step 4
+  OK(e5): 11: S: not_allowlisted=448, allowlist keys 2
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
