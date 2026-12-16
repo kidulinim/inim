@@ -41,6 +41,13 @@ Modes:
          F-6: srv's transit policy changed over its control channel; I2CP
          sessions on cli with explicitPeers = srv show whether srv accepts or
          declines; see docs/plans/f6-test-matrix.md.
+  e7  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe7.json>
+         E-7: restart of the core and of each router; the Destination and the
+         authorization come back from the probe (the core), none of them from
+         the router's disk; see docs/plans/e7-test-matrix.md.
+  e9  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe9.json>
+         E-9 part A: INIM's traffic on a stand whose floodfills are stock i2pd
+         releases, every router under strace; see docs/plans/e9-test-matrix.md.
   lsq1 - 0 <b33name> <helper> <cli-keys> <srv-keys> <plsq.json>
          patch 0017: the probe holds its answer to the first
          RequestVariableLeaseSet; the update queued meanwhile must be
@@ -50,7 +57,7 @@ Wire protocol (I2CP):
   [1B 0x2A protocol-byte] once on connect
   frame: [4B big-endian payload-len][1B type][payload]
 """
-import base64, gzip, hashlib, os, re, select, socket, struct, subprocess, sys, time
+import base64, gzip, hashlib, os, re, select, shutil, socket, struct, subprocess, sys, time
 
 # case6 frozen no-delivery window parameters (round 19 midnight review).
 # HOLD_INTERVAL_SECS: how long we wait before resolve2/send4 (>
@@ -4935,6 +4942,711 @@ def run_e5(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ------------------------------------------------------------------ E-7
+# docs/plans/e7-restart.md, e7-test-matrix.md: restart persistence of the
+# Destination and of the authorization. The probe is the core: it holds every
+# key and the authorization state, and gives them to the router again after a
+# restart of the core (its I2CP and control connections end without
+# DestroySession) or of a router (e1-stand.sh halt / relaunch).
+
+E7_HEALTH = 130     # s: sessions older than ECIESX25519_RESTART_TIMEOUT (120 s) before a restart
+E7_BACK = 300       # s: how long the probe waits for delivery after a restart (row 8 has the bound)
+
+
+class E7Owner(E4Owner):
+    """owner session of E-7: every received payload with its arrival time; the
+    end of its I2CP connection (a router stopped, or the probe's 'crashed
+    core' closing it) marks it dead instead of polling a closed socket"""
+
+    def __init__(self, *a, **kw):
+        self.rx = []
+        self.dead = False
+        super().__init__(*a, **kw)
+
+    def read(self, timeout=1.0):
+        if self.dead:
+            return None, None
+        try:
+            r, _, _ = select.select([self.sock], [], [], timeout)
+            if r and not self.sock.recv(1, socket.MSG_PEEK):
+                raise OSError("closed")
+        except (OSError, ValueError):
+            self.kill()
+            return None, None
+        if not r:
+            return None, None
+        mtype, payload = super().read(0)
+        if mtype == T_MESSAGE_PAYLOAD and self.inbox:
+            self.rx.append((time.time(), self.inbox[-1][1]))
+        return mtype, payload
+
+    def kill(self):
+        """end the I2CP connection without DestroySession (a crashed core)"""
+        self.dead = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class E7Ctl:
+    """a control-channel connection that is dead after its end (router
+    stopped, or closed by the 'crashed core') instead of raising"""
+
+    def __init__(self, path):
+        import inimctl
+        self.c = inimctl.CtlClient(path)
+        self.c.hello()
+        self.sock = self.c.sock
+        self.events = self.c.events
+        self.dead = False
+
+    def read(self, timeout=0.2):
+        if self.dead:
+            return None, None
+        try:
+            return self.c.read(timeout)
+        except Exception:
+            self.kill()
+            return None, None
+
+    def req(self, op, **args):
+        if self.dead:
+            return {"ok": False, "err": "closed"}
+        try:
+            return self.c.req(op, **args)
+        except Exception as e:
+            self.kill()
+            return {"ok": False, "err": f"closed ({type(e).__name__})"}
+
+    def kill(self):
+        self.dead = True
+        self.c.close()
+
+
+def e7_send(sess, target_full, sender, target, what, nonce):
+    """one raw datagram 'e7|sender|target|what|<send ms>' with its own I2CP
+    nonce; no pumping (the caller's pump keeps every session served)"""
+    t = time.time()
+    data = f"e7|{sender}|{target}|{what}|{int(t * 1000)}".encode()
+    gz = bytearray(gzip.compress(data, mtime=0))
+    gz[4:8] = b"\0\0\0\0"
+    gz[9] = 18  # PROTOCOL_TYPE_RAW
+    sess.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", sess.session_id) + target_full
+                            + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", nonce)))
+    return t
+
+
+def e7_pump(objs, budget, cond=lambda: False, tick=None):
+    """service every live session and control connection (objs() is read
+    again each round: sessions die and are made during a phase) until cond()
+    or the budget runs out; tick() runs every round; returns cond()"""
+    end = time.time() + budget
+    while True:
+        if tick:
+            tick()
+        if cond():
+            return True
+        left = end - time.time()
+        if left <= 0:
+            return cond()
+        live = [o for o in objs() if not o.dead]
+        if not live:
+            time.sleep(min(0.2, left))
+            continue
+        socks = {o.sock: o for o in live}
+        try:
+            r, _, _ = select.select(list(socks), [], [], min(0.25, left))
+        except (OSError, ValueError):
+            r = []
+        for sk in r:
+            socks[sk].read(0)
+
+
+def e7_datadir(path, secrets):
+    """(files, [destinations/ entries], [tags/ entries], [secret hits]) of a
+    router data dir. secrets: {name: bytes}; a hit is '<name>@<file>' --
+    nothing secret is printed"""
+    files, dests, tags, hits = 0, [], [], []
+    for root, _, names in os.walk(path):
+        for fn in names:
+            fp = os.path.join(root, fn)
+            rel = os.path.relpath(fp, path)
+            files += 1
+            if rel.split(os.sep)[0] == "destinations":
+                dests.append(rel)
+            if rel.split(os.sep)[0] == "tags":
+                tags.append(rel)
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except OSError:
+                continue
+            for n, b in secrets.items():
+                if b and b in data:
+                    hits.append(f"{n}@{rel}")
+    return files, dests, tags, hits
+
+
+def e7_router_keys(datadir):
+    """{key file: sha256} of a router's own key files; compared, never printed"""
+    out = {}
+    for fn in ("router.keys", "ntcp2.keys", "ssu2.keys"):
+        try:
+            with open(os.path.join(datadir, fn), "rb") as f:
+                out[fn] = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            pass
+    return out
+
+
+def e7_wait_socket(path, budget):
+    """seconds until a Unix socket accepts a connection, or None"""
+    t0 = time.time()
+    while time.time() < t0 + budget:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(path)
+            return time.time() - t0
+        except OSError:
+            time.sleep(0.2)
+        finally:
+            s.close()
+    return None
+
+
+def run_e7(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    with open(params_path) as f:
+        p = json.load(f)
+    try:
+        lsp = dict(x.split("=", 1) for x in os.environ.get("E1_E7_LS_PRIVS", "").split(",") if x)
+        cred = dict(x.split("=", 1) for x in os.environ.get("E1_E7_CREDS", "").split(",") if x)
+    except ValueError:
+        lsp, cred = {}, {}
+    names = ["S", "C1", "C2"]
+    if any(len(lsp.get(n, "")) != 64 for n in names) or any(not cred.get(n) for n in names):
+        print("  FAIL: E1_E7_LS_PRIVS / E1_E7_CREDS not set")
+        return 1
+    D = p["dest"]
+    logs = {"srv": p["srv_log_path"], "cli": p["cli_log_path"]}
+    socks = {"srv": (p["srv_i2cp"], p["srv_ctl"]), "cli": (p["cli_i2cp"], p["cli_ctl"])}
+    where = {"S": "srv", "C1": "cli", "C2": "cli"}
+    for n in names:
+        D[n]["ident_b32"] = derive_ident(helper, D[n]["keys"])
+        D[n]["full"] = i2p_b64_decode(D[n]["pub_b64"])
+        D[n]["hash"] = b32_to_bytes(D[n]["ident_b32"])
+        D[n]["static"] = i2p_b64_decode(D[n]["ls_pub_b64"])
+        D[n]["store_hash"] = subprocess.check_output([helper, "storehash", D[n]["keys"]]).decode().strip()
+        print(f"e7_dest {n} ident={D[n]['ident_b32']} store_hash={D[n]['store_hash']} router={where[n]}")
+    print(f"E-7 e7: S={D['S']['ident_b32']} (srv.keys) on srv; C1, C2 on cli; C1 revoked in S's allowlist only")
+    print(f"srv_identity={D['S']['ident_b32']}")
+    # the secrets the data dirs must not hold: each Destination's signing and
+    # identity-encryption private keys (the last 64 bytes of its .keys file:
+    # EdDSA + X25519, 455 bytes), its LeaseSet X25519 key and its client-auth key
+    secrets = {}
+    for n in names:
+        with open(D[n]["keys"], "rb") as f:
+            blob = f.read()
+        if len(blob) != 455:
+            print(f"  FAIL: {n} keys file is {len(blob)} bytes, not 455 (EdDSA + X25519)")
+            return 1
+        secrets[f"{n}.sign"] = blob[-32:]
+        secrets[f"{n}.enc"] = blob[-64:-32]
+        secrets[f"{n}.ls"] = bytes.fromhex(lsp[n])
+        secrets[f"{n}.auth"] = i2p_b64_decode(cred[n])
+
+    def hms(t):
+        return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int((t % 1) * 1000):03d}"
+
+    def ident_is(ident, n):
+        return bool(ident) and e2_sha_b32(ident) == D[n]["ident_b32"]
+
+    nonce = [7000]
+
+    def next_nonce():
+        nonce[0] += 1
+        return nonce[0]
+
+    owners, ctls = {}, {}
+    rx_all = {n: [] for n in names}   # every payload a Destination received, across its sessions
+
+    def objs():
+        return list(owners.values()) + list(ctls.values())
+
+    def stand(*args):
+        """e1-stand.sh halt / relaunch; the E1_STAND_* line as {key: value}"""
+        env = dict(os.environ, WDIR=p["wdir"], FF_COUNT=str(p.get("ff_count", 2)))
+        r = subprocess.run(["bash", p["stand_script"]] + list(args), env=env, capture_output=True,
+                           text=True, timeout=120)
+        line = next((ln for ln in r.stdout.splitlines() if ln.startswith("E1_STAND_")), "")
+        out = {"rc": str(r.returncode)}
+        out.update(dict(w.split("=", 1) for w in line.split()[2:] if "=" in w))
+        if not line:
+            print(f"  stand {' '.join(args)}: rc={r.returncode} {r.stdout.strip()[-300:]} {r.stderr.strip()[-200:]}")
+        return out
+
+    # ---- options: the authorization the core gives a session at creation ----
+    # Every owner's tunnels run through the two floodfills only (explicitPeers,
+    # two hops), never through srv or cli, which this mode restarts. On four
+    # routers a restarted router is otherwise a hop of most tunnels: a router
+    # that saw it refuse a connection marks it unreachable for 480 s
+    # (PEER_PROFILE_UNREACHABLE_INTERVAL; local run 1, phase cli), and after
+    # srv's data reset the others keep choosing its old identity (local run 2,
+    # phase reset) -- no tunnel then for minutes. On the real network a
+    # restarted router is one peer among thousands.
+    ffh = [tr_ri(os.path.join(p["wdir"], f, "data", "router.info"))[0] for f in ("ff1", "ff2")]
+    if not all(ffh):
+        print("  FAIL: cannot read the floodfills' identities")
+        return 1
+    base_opts = p["owner_opts"] + f";inbound.length=2;outbound.length=2;explicitPeers={','.join(ffh)}"
+
+    def opts_for(n, allowed):
+        o = base_opts + ";inim.allowlist=true"
+        for i, a in enumerate(allowed):
+            o += f";inim.allowlist.key.{i}={D[a]['ls_pub_b64']}"
+        return o
+
+    s_allowed = ["C1", "C2"]   # the core's allowlist for S; C1 leaves it in step 1
+    auth_for = {"S": ["C1", "C2"], "C1": ["S"], "C2": ["S"]}   # client entries of each LeaseSet
+    keyring_for = {"S": ["C1", "C2"], "C1": ["S"], "C2": ["S"]}
+
+    def make(n):
+        """(re)create the owner session of n with the core's current state; returns
+        (attempts, created). A refused creation is retried every second, 30 s."""
+        attempts = 0
+        t_end = time.time() + 30
+        while True:
+            attempts += 1
+            allowed = s_allowed if n == "S" else ["S"]
+            o = E7Owner("unix:" + socks[where[n]][0], 0, helper, D[n]["keys"], lsp[n],
+                        [D[c]["auth_pub_b64"] for c in auth_for[n]], opts_for(n, allowed), tag=n)
+            o.rx = rx_all[n]
+            owners[n] = o
+            e7_pump(objs, 60, lambda: o.dead or o.ls_sent or (o.status is not None and o.status != SESSION_CREATED))
+            if o.status == SESSION_CREATED:
+                return attempts, True
+            print(f"  [{n}] creation attempt {attempts}: status={o.status} dead={o.dead}")
+            o.kill()
+            if time.time() > t_end:
+                return attempts, False
+            time.sleep(1)
+
+    def ctl(r):
+        if r not in ctls or ctls[r].dead:
+            ctls[r] = E7Ctl(socks[r][1])
+        return ctls[r]
+
+    def accepted_since(n, offset):
+        """the F-12 accept line of n's store hash after the log offset"""
+        t = E2LogTail(logs[where[n]], offset)
+        t.poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {D[n]['store_hash']}," in t.text
+
+    def on_all_ff(n, offsets):
+        needle = f"Store request: LeaseSet2 of type 5 for {D[n]['store_hash']}"
+        out = []
+        for path, off in zip(p["ff_log_paths"], offsets):
+            t = E2LogTail(path, off)
+            t.poll()
+            out.append(needle in t.text)
+        return all(out)
+
+    def ff_offsets():
+        return [os.path.getsize(x) if os.path.exists(x) else 0 for x in p["ff_log_paths"]]
+
+    def log_offset(r):
+        try:
+            return os.path.getsize(logs[r])
+        except OSError:
+            return 0
+
+    def status(n):
+        r = ctl(where[n]).req("status", dest=D[n]["hash"])
+        return r if r.get("ok") else {"err": r.get("err")}
+
+    def keyring(n, peers):
+        ok = True
+        for c in peers:
+            r = ctl(where[n]).req("keyring.set", dest=D[n]["hash"], blinded=i2p_b64_decode(D[c]["blinded_b64"]),
+                                  key=i2p_b64_decode(cred[n]), static=[D[c]["static"]])
+            ok = ok and bool(r.get("ok"))
+        return ok
+
+    def resolve(n, c):
+        """(result, identity) of n's HostLookup of c's b33 (answered from n's cache if it has c)"""
+        if n not in owners or owners[n].dead:
+            return -1, b""
+        return e2_resolve(owners[n], [o for o in objs() if not o.dead], D[c]["b33"] + ".b32.i2p")
+
+    # ---- the streams: C1 -> S, C2 -> S and S -> C2, one numbered datagram a second each ----
+    streams = [("C1", "S"), ("C2", "S"), ("S", "C2")]
+    target_ok = {}          # (sender, target) -> True once the sender resolved the target
+    seq = {k: 0 for k in streams}
+    sent = {k: [] for k in streams}   # (number, epoch)
+    next_due = [0.0]
+
+    def tick():
+        now = time.time()
+        if now < next_due[0]:
+            return False
+        next_due[0] = now + 1.0
+        for a, b in streams:
+            o = owners.get(a)
+            if o is None or o.dead or not target_ok.get((a, b)):
+                continue
+            seq[(a, b)] += 1
+            try:
+                e7_send(o, D[b]["full"], a, b, str(seq[(a, b)]), next_nonce())
+            except OSError:
+                o.kill()
+                continue
+            sent[(a, b)].append((seq[(a, b)], time.time()))
+        return False
+
+    def run(budget, cond=lambda: False):
+        return e7_pump(objs, budget, cond, tick)
+
+    def delivered(a, b, after):
+        key = f"e7|{a}|".encode()
+        return sum(1 for t, d in rx_all[b] if t > after and d.startswith(key))
+
+    def first(a, b, after):
+        key = f"e7|{a}|".encode()
+        return next((t for t, d in rx_all[b] if t > after and d.startswith(key)), None)
+
+    def s_verified():
+        """leaseset_verified for a LeaseSet of S's current session"""
+        o = owners["S"]
+        return bool(o.published) and any(e.get("ev") == "leaseset_verified" and (e.get("published") or 0) >= o.published[0]
+                                          for e in ctl("srv").events)
+
+    # ---- 0: owners, authorization at creation, key rings, baseline ----
+    off0 = {r: log_offset(r) for r in logs}
+    ff0 = ff_offsets()
+    c0 = {}
+    for n in names:
+        att, ok = make(n)
+        c0[f"{n}_created"] = ok and att == 1
+    run(30, lambda: all(accepted_since(n, off0[where[n]]) for n in names))
+    run(120, lambda: all(on_all_ff(n, ff0) for n in names))
+    for n in names:
+        c0[f"{n}_accepted"] = accepted_since(n, off0[where[n]])
+        c0[f"{n}_on_all_floodfills"] = on_all_ff(n, ff0)
+        st = status(n)
+        al = st.get("allowlist") or {}
+        c0[f"{n}_allowlist"] = f"{al.get('enabled')}/{al.get('keys')}"
+    c0["srv_keyring"] = keyring("S", keyring_for["S"])
+    c0["cli_keyring"] = keyring("C1", ["S"]) and keyring("C2", ["S"])
+    r = ctl("srv").req("subscribe", dest=D["S"]["hash"])
+    c0["subscribe"] = bool(r.get("ok"))
+    run(1)
+    print("e7_c0 " + " ".join(f"{k}={v}" for k, v in c0.items()))
+    keys0 = {r: e7_router_keys(os.path.join(p["wdir"], r, "data")) for r in ("srv", "cli")}
+    base = {}
+    for c in ("C1", "C2"):
+        rc, ident = resolve(c, "S")
+        rc2, ident2 = resolve("S", c)
+        ping = pong = None
+        for attempt in range(2):
+            if ping is None and ident_is(ident, "S"):
+                e7_send(owners[c], D["S"]["full"], c, "S", f"ping{attempt}", next_nonce())
+                run(30, lambda: first(c, "S", 0) is not None)
+                ping = first(c, "S", 0)
+            if ping is not None and pong is None and ident_is(ident2, c):
+                e7_send(owners["S"], D[c]["full"], "S", c, f"pong{attempt}", next_nonce())
+                run(30, lambda: first("S", c, 0) is not None)
+                pong = first("S", c, 0)
+        base[c] = (ping, pong)
+        target_ok[(c, "S")] = ident_is(ident, "S")
+        if c == "C2":
+            target_ok[("S", "C2")] = ident_is(ident2, "C2")
+        print(f"e7_baseline {c} resolve_S={rc} S_identity={ident_is(ident, 'S')} S_resolves={rc2} "
+              f"{c}_identity={ident_is(ident2, c)} ping={ping is not None} pong={pong is not None}")
+    t_recovered = time.time()
+
+    # ---- 1: C1 leaves S's allowlist (the core's state); S's LeaseSet still lists it ----
+    run(10)
+    t_rev = time.time()
+    r = ctl("srv").req("allowlist.remove", dest=D["S"]["hash"], keys=[D["C1"]["static"]])
+    s_allowed.remove("C1")
+    keyring_for["S"] = ["C2"]
+    print(f"e7_revoke ok={r.get('ok')} allowed={r.get('allowed')} revoked={r.get('revoked')} "
+          f"ecies_sessions={','.join(str(x) for x in (r.get('ecies_sessions') or []))} time={hms(t_rev)}")
+
+    # ---- 2-5: the restarts ----
+    # core: the core crashes, srv keeps running; term / kill: srv stops cleanly / crashes; cli: cli stops
+    # cleanly; reset: srv stops cleanly and its data dir is deleted (a router data reset: a new router
+    # identity, the Destination unchanged)
+    phases = [("core", "srv", None), ("term", "srv", "term"), ("kill", "srv", "kill"), ("cli", "cli", "term"),
+              ("reset", "srv", "term")]
+    for ph, router, sig in phases:
+        run(max(0.0, t_recovered + E7_HEALTH - time.time()))
+        t_chk = time.time()
+        print(f"e7_before {ph} c2_to_s_last20s={delivered('C2', 'S', t_chk - 20)} "
+              f"s_to_c2_last20s={delivered('S', 'C2', t_chk - 20)} c1_to_s_since_revoke={delivered('C1', 'S', t_rev)}")
+        off = {r: log_offset(r) for r in logs}
+        ffo = ff_offsets()
+        restarted = ["S"] if router == "srv" else ["C1", "C2"]
+        for k in list(target_ok):
+            if k[0] in restarted:
+                target_ok[k] = False     # a new session sends only after it found its peer again
+        t_r = time.time()
+        info = {"kind": "core" if sig is None else sig, "router": router}
+        if sig is None:
+            # the core crashes: its I2CP and control connections end, nothing else
+            owners["S"].kill()
+            if "srv" in ctls:
+                ctls["srv"].kill()
+            gone = None
+            probe = E7Ctl(socks["srv"][1])
+            while time.time() < t_r + 30:
+                if probe.req("status", dest=D["S"]["hash"]).get("err") == "unknown_dest":
+                    gone = time.time() - t_r
+                    break
+                time.sleep(0.05)
+            probe.kill()
+            info["gone_ms"] = f"{gone * 1000:.0f}" if gone is not None else "-"
+        else:
+            h = stand("halt", router, sig)
+            info["stop_ms"] = h.get("stop_ms", "-")
+            info["halted"] = h.get("rc") == "0" and "stop_ms" in h
+            for n in restarted:
+                owners[n].kill()
+            if router in ctls:
+                ctls[router].kill()
+            files, dests, tags, hits = e7_datadir(os.path.join(p["wdir"], router, "data"), secrets)
+            if ph == "reset":
+                shutil.rmtree(os.path.join(p["wdir"], router, "data"))
+                os.makedirs(os.path.join(p["wdir"], router, "data"))
+            print(f"e7_datadir {ph} router={router} after={sig} files={files} destinations={len(dests)} "
+                  f"tags={len(tags)} secret_hits={len(hits)}" + (f" hits={','.join(hits)}" if hits else "")
+                  + (f" destination_files={','.join(dests)}" if dests else "") + (f" tag_files={','.join(tags)}" if tags else ""))
+            rl = stand("relaunch", router)
+            info["relaunched"] = rl.get("rc") == "0" and "pid" in rl
+            back = e7_wait_socket(socks[router][0], 60)
+            info["i2cp_back_s"] = f"{back:.1f}" if back is not None else "-"
+            e7_wait_socket(socks[router][1], 30)
+            # the relaunched router has (re)read or (after the reset) written its key files
+            e7_pump(objs, 15, lambda: os.path.exists(os.path.join(p["wdir"], router, "data", "router.keys")), tick)
+            now_keys = e7_router_keys(os.path.join(p["wdir"], router, "data"))
+            info["router_keys_unchanged"] = now_keys == keys0[router]
+            if ph == "reset":
+                info["router_keys_new"] = bool(now_keys.get("router.keys")) and \
+                    now_keys.get("router.keys") != keys0[router].get("router.keys")
+        print(f"e7_restart {ph} " + " ".join(f"{k}={v}" for k, v in info.items()) + f" time={hms(t_r)}")
+        # the core comes back: sessions with its keys and options, then key rings
+        back = {}
+        for n in restarted:
+            att, ok = make(n)
+            back[n] = (att, ok)
+        st_now = {n: status(n) for n in restarted}
+        if router == "srv":
+            r = ctl("srv").req("subscribe", dest=D["S"]["hash"])
+        run(30, lambda: all(accepted_since(n, off[where[n]]) for n in restarted))
+        run(120, lambda: all(on_all_ff(n, ffo) for n in restarted))
+        verified = None
+        if router == "srv":
+            run(120, s_verified)
+            verified = s_verified()
+        for n in restarted:
+            al = st_now[n].get("allowlist") or {}
+            print(f"e7_back {ph} {n} create_attempts={back[n][0]} created={back[n][1]} "
+                  f"allowlist_enabled={al.get('enabled')} allowlist_keys={al.get('keys')} "
+                  f"accepted={accepted_since(n, off[where[n]])} on_all_floodfills={on_all_ff(n, ffo)}"
+                  + (f" verified={verified}" if n == "S" else ""))
+        # fail closed before the key ring is given again, works after it
+        who, tgt = ("S", "C2") if router == "srv" else ("C2", "S")
+        tl = E2LogTail(logs[router])
+        rc0, _ = resolve(who, tgt)
+        run(2)
+        tl.poll()
+        nokr = "F-1: no key ring entry for" in tl.text
+        for n in restarted:
+            keyring(n, keyring_for[n])
+        rc1, id1 = resolve(who, tgt)
+        print(f"e7_failclosed {ph} who={who} target={tgt} before_keyring={rc0} no_keyring_line={nokr} "
+              f"after_keyring={rc1} identity_same={ident_is(id1, tgt)}")
+        target_ok[(who, tgt)] = ident_is(id1, tgt)
+        if router == "cli":
+            rcc, idc = resolve("C1", "S")
+            target_ok[("C1", "S")] = ident_is(idc, "S")
+            target_ok[("C2", "S")] = ident_is(id1, "S")
+        else:
+            # C1, the revoked contact, comes back fresh (empty cache) and finds S's new LeaseSet
+            owners["C1"].kill()
+            att, ok = make("C1")
+            keyring("C1", ["S"])
+            rcc, idc = resolve("C1", "S")
+            target_ok[("C1", "S")] = ident_is(idc, "S")
+        print(f"e7_revoked_resolve {ph} c1_resolve={rcc} S_identity={ident_is(idc, 'S')}")
+        # delivery again, both ways
+        run(E7_BACK - (time.time() - t_r), lambda: delivered("C2", "S", t_r) > 0 and delivered("S", "C2", t_r) > 0)
+        f_cs = first("C2", "S", t_r)
+        f_sc = first("S", "C2", t_r)
+        t_recovered = max([x for x in (f_cs, f_sc) if x is not None], default=time.time())
+        run(20)
+        st_s, st_c2 = status("S"), status("C2")
+        gap = lambda x: f"{x - t_r:.1f}" if x else "-"   # noqa: E731
+        print(f"e7_delivery {ph} c2_to_s_s={gap(f_cs)} s_to_c2_s={gap(f_sc)} "
+              f"c2_not_allowlisted={((st_c2.get('drops') or {}).get('not_allowlisted'))} "
+              f"s_not_allowlisted={((st_s.get('drops') or {}).get('not_allowlisted'))} "
+              f"c1_to_s_delivered_since_revoke={delivered('C1', 'S', t_rev)} "
+              f"c1_sent_this_phase={sum(1 for _, t in sent[('C1', 'S')] if t > t_r)} "
+              f"s_allowlist_keys={((st_s.get('allowlist') or {}).get('keys'))}")
+
+    # ---- end ----
+    st = status("S")
+    print(f"e7_end s_allowlist_keys={((st.get('allowlist') or {}).get('keys'))} "
+          f"s_not_allowlisted={((st.get('drops') or {}).get('not_allowlisted'))} "
+          f"c1_to_s_delivered_since_revoke={delivered('C1', 'S', t_rev)} "
+          + " ".join(f"sent_{a}_{b}={len(sent[(a, b)])}" for a, b in streams))
+    for o in owners.values():
+        if not o.dead:
+            try:
+                o.destroy()
+            except OSError:
+                pass
+    for c in ctls.values():
+        c.kill()
+    print("DONE (e7: facts recorded; rows checked by e7-verdict.py)")
+    return 0
+
+
+# ------------------------------------------------------------------ E-9
+# docs/plans/e9-traffic-audit.md, e9-test-matrix.md: traffic audit, part A.
+# The two floodfills are stock i2pd releases (ff1 2.61.0, the pinned base;
+# ff2 3.0.0.1); srv and cli are the fork. Every router runs under strace
+# (e1-stand.sh, E1_STRACE_DIR); e9-audit.py classifies the calls after the
+# stand stops. Here: INIM's traffic -- one owner on each fork router, their
+# tunnels only through the stock routers (explicitPeers), LeaseSets stored on
+# and looked up from the stock floodfills, datagrams both ways.
+
+E9_DATAGRAMS = 20
+
+
+def run_e9(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    with open(params_path) as f:
+        p = json.load(f)
+    try:
+        lsp = dict(x.split("=", 1) for x in os.environ.get("E1_E9_LS_PRIVS", "").split(",") if x)
+        cred = dict(x.split("=", 1) for x in os.environ.get("E1_E9_CREDS", "").split(",") if x)
+    except ValueError:
+        lsp, cred = {}, {}
+    names = ["S", "C"]
+    if any(len(lsp.get(n, "")) != 64 for n in names) or any(not cred.get(n) for n in names):
+        print("  FAIL: E1_E9_LS_PRIVS / E1_E9_CREDS not set")
+        return 1
+    D = p["dest"]
+    where = {"S": "srv", "C": "cli"}
+    peer = {"S": "C", "C": "S"}
+    socks = {"srv": (p["srv_i2cp"], p["srv_ctl"]), "cli": (p["cli_i2cp"], p["cli_ctl"])}
+    logs = {"srv": p["srv_log_path"], "cli": p["cli_log_path"]}
+    for n in names:
+        D[n]["ident_b32"] = derive_ident(helper, D[n]["keys"])
+        D[n]["full"] = i2p_b64_decode(D[n]["pub_b64"])
+        D[n]["hash"] = b32_to_bytes(D[n]["ident_b32"])
+        D[n]["static"] = i2p_b64_decode(D[n]["ls_pub_b64"])
+        D[n]["store_hash"] = subprocess.check_output([helper, "storehash", D[n]["keys"]]).decode().strip()
+        print(f"e9_dest {n} ident={D[n]['ident_b32']} store_hash={D[n]['store_hash']} router={where[n]}")
+    print(f"srv_identity={D['S']['ident_b32']}")
+    ffh = []
+    for ri in p["ff_router_infos"]:
+        h, caps = tr_ri(ri)
+        ffh.append(h)
+    print("e9_floodfills " + " ".join(f"ff{i + 1}={h}" for i, h in enumerate(ffh)))
+    fork = {r: tr_ri(os.path.join(p["wdir"], r, "data", "router.info"))[0] for r in ("srv", "cli")}
+    print("e9_fork_routers " + " ".join(f"{r}={h}" for r, h in fork.items()))
+    if not all(ffh):
+        print("  FAIL: cannot read the floodfills' identities")
+        return 1
+
+    def opts(n):
+        return (p["owner_opts"] + f";inim.allowlist=true;inim.allowlist.key.0={D[peer[n]]['ls_pub_b64']}"
+                + f";explicitPeers={','.join(ffh)}")
+
+    owners = {}
+    for n in names:
+        owners[n] = E7Owner("unix:" + socks[where[n]][0], 0, helper, D[n]["keys"], lsp[n],
+                            [D[peer[n]]["auth_pub_b64"]], opts(n), tag=n)
+    ctls = {r: E7Ctl(socks[r][1]) for r in ("srv", "cli")}
+
+    def objs():
+        return list(owners.values()) + list(ctls.values())
+
+    def run(budget, cond=lambda: False):
+        return e7_pump(objs, budget, cond)
+
+    tails = {r: E2LogTail(logs[r], 0) for r in logs}
+    ff_tails = [E2LogTail(x, 0) for x in p["ff_log_paths"]]
+
+    def accepted(n):
+        tails[where[n]].poll()
+        return f"Encrypted LeaseSet2 accepted: store hash {D[n]['store_hash']}," in tails[where[n]].text
+
+    def on_ff(n):
+        needle = f"Store request: LeaseSet2 of type 5 for {D[n]['store_hash']}"
+        return [(t.poll(), needle in t.text)[1] for t in ff_tails]
+
+    r = ctls["srv"].req("subscribe", dest=D["S"]["hash"])
+    run(120, lambda: all(o.ls_sent or (o.status is not None and o.status != SESSION_CREATED) for o in owners.values()))
+    run(30, lambda: all(accepted(n) for n in names))
+    run(150, lambda: all(all(on_ff(n)) for n in names))
+
+    def verified():
+        o = owners["S"]
+        return bool(o.published) and any(e.get("ev") == "leaseset_verified" and (e.get("published") or 0) >= o.published[0]
+                                          for e in ctls["srv"].events)
+    run(120, verified)
+    st = {n: ctls[where[n]].req("status", dest=D[n]["hash"]) for n in names}
+    print("e9_owners " + " ".join(
+        f"{n}_created={owners[n].status == SESSION_CREATED} {n}_accepted={accepted(n)} "
+        f"{n}_on_ff1={on_ff(n)[0]} {n}_on_ff2={on_ff(n)[1]} "
+        f"{n}_allowlist={((st[n].get('allowlist') or {}).get('enabled'))}/{((st[n].get('allowlist') or {}).get('keys'))}"
+        for n in names) + f" S_verified={verified()} subscribe={bool(r.get('ok'))}")
+    kr = {}
+    for n in names:
+        rr = ctls[where[n]].req("keyring.set", dest=D[n]["hash"], blinded=i2p_b64_decode(D[peer[n]]["blinded_b64"]),
+                                key=i2p_b64_decode(cred[n]), static=[D[peer[n]]["static"]])
+        kr[n] = bool(rr.get("ok"))
+    res = {}
+    for n in names:
+        rc, ident = e2_resolve(owners[n], [o for o in objs() if not o.dead], D[peer[n]]["b33"] + ".b32.i2p", budget=45)
+        res[n] = (rc, bool(ident) and e2_sha_b32(ident) == D[peer[n]]["ident_b32"])
+    print("e9_resolve " + " ".join(f"{n}_keyring={kr[n]} {n}_resolves_{peer[n]}={res[n][0]} {n}_identity={res[n][1]}"
+                                   for n in names))
+    # datagrams, alternating, one every 0.5 s
+    nonce = [9000]
+    sent = {n: 0 for n in names}
+    for i in range(E9_DATAGRAMS):
+        for n in names:
+            if res[n][1]:
+                nonce[0] += 1
+                e7_send(owners[n], D[peer[n]]["full"], n, peer[n], str(i + 1), nonce[0])
+                sent[n] += 1
+            run(0.5)
+
+    def got(n):
+        key = f"e7|{peer[n]}|".encode()
+        return len({d.split(b"|")[3] for _, d in owners[n].rx if d.startswith(key)})
+    run(30, lambda: all(got(n) >= sent[peer[n]] for n in names))
+    print("e9_datagrams " + " ".join(f"{n}_to_{peer[n]}_sent={sent[n]} {n}_to_{peer[n]}_delivered={got(peer[n])}"
+                                     for n in names))
+    for n in names:
+        tails[where[n]].poll()
+    adj = {r: tails[r].text.count("tunnel length has been adjusted to 2 for explicit peers") for r in logs}
+    print(f"e9_explicit srv_adjusted_lines={adj['srv']} cli_adjusted_lines={adj['cli']}")
+    for o in owners.values():
+        if not o.dead:
+            try:
+                o.destroy()
+            except OSError:
+                pass
+    for c in ctls.values():
+        c.kill()
+    print("DONE (e9: facts recorded; the stand's system calls are audited after it stops, rows by e9-verdict.py)")
+    return 0
+
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -4979,6 +5691,12 @@ if __name__ == "__main__":
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e5":
         rc = run_e5(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e7":
+        rc = run_e7(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                    sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode == "e9":
+        rc = run_e9(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "e2":
         rc = run_e2(sys.argv[2], int(sys.argv[3]), sys.argv[4],

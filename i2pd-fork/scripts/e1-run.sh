@@ -39,6 +39,8 @@ rm -f "$E1MAT/pe3.json" "$E1MAT/e3-ls.dat" "$E1MAT"/e3-*.keys "$E1MAT"/e3-scan-*
 rm -f "$E1MAT/pe10.json" "$E1MAT/e10-ls.dat" "$E1MAT"/e10-*.keys
 rm -f "$E1MAT/papb.json" "$E1MAT/apb-ls.dat" "$E1MAT"/apb-*.keys
 rm -f "$E1MAT/pe5.json" "$E1MAT/e5-ls.dat" "$E1MAT"/e5-*.keys
+rm -f "$E1MAT/pe7.json" "$E1MAT/e7-ls.dat" "$E1MAT"/e7-*.keys
+rm -f "$E1MAT/pe9.json" "$E1MAT/e9-ls.dat" "$E1MAT"/e9-*.keys
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -694,6 +696,145 @@ EOF
   echo "[e1-run] E-5: S (srv.keys) on srv; C1, C2, C3, R1, R2, R3 on cli; sockets in $CTL_SOCKDIR"
 fi
 
+# E-7 stand mode (docs/plans/e7-test-matrix.md): restart persistence. S =
+# srv.keys, owner on srv; C1, C2 owners on cli. As for E-5, every LeaseSet key
+# and client-auth key is generated here and goes to the probe (the core) by
+# environment only; the probe gives them to the routers again after every
+# restart. e1-stand.sh halt / relaunch restart one router.
+E7_SECRETS=""; E7_LS_PRIVS=""; E7_CREDS=""
+if [ "$CASE" = e7 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  e7_lskey() {   # prints "<pub_b64> <priv_hex> <priv_b64>" of a fresh LeaseSet X25519 key
+    local pub hex b64
+    pub=$("$HELPER" gen-lskey "$E1MAT/e7-ls.dat" | sed -n 's/^pub_b64=//p')
+    hex=$(head -c 64 "$E1MAT/e7-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    b64=$(head -c 64 "$E1MAT/e7-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e7-ls.dat"
+    [ -n "$pub" ] && [ "${#hex}" = 64 ] || return 1
+    echo "$pub $hex $b64"
+  }
+  E7_DEST=""
+  for n in S C1 C2; do
+    if [ "$n" = S ]; then
+      A_KEYS="$E1MAT/srv.keys"; A_PUB="$SRV_PUB"; A_AUTH_PUB="$SRV_AUTH_PUB"; A_B33="$SRV_B33"; A_BLINDED="$SRV_BLINDED"
+      E7_CREDS="S=$SRV_AUTH_PRIV"
+    else
+      A_KEYS="$E1MAT/e7-$n.keys"
+      "$HELPER" gen "$A_KEYS" > /dev/null || { echo "[e1-run] FAIL: e7-$n keygen" >&2; exit 1; }
+      IFS=';' read -r A_K64 A_PUB A_AUTH_PUB A_AUTH_PRIV A_B33 A_BLINDED <<< "$("$HELPER" derive "$A_KEYS")"
+      [ -n "$A_PUB" ] && [ -n "$A_AUTH_PRIV" ] || { echo "[e1-run] FAIL: e7-$n derive" >&2; exit 1; }
+      E7_SECRETS="$E7_SECRETS $A_K64 $A_AUTH_PRIV"
+      E7_CREDS="$E7_CREDS,$n=$A_AUTH_PRIV"
+    fi
+    read -r A_LSPUB h b <<< "$(e7_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: $n LeaseSet key" >&2; exit 1; }
+    E7_LS_PRIVS="$E7_LS_PRIVS${E7_LS_PRIVS:+,}$n=$h"; E7_SECRETS="$E7_SECRETS $b"
+    E7_DEST="$E7_DEST${E7_DEST:+,
+}    \"$n\": { \"keys\": \"$A_KEYS\", \"b33\": \"$A_B33\", \"blinded_b64\": \"$A_BLINDED\", \"auth_pub_b64\": \"$A_AUTH_PUB\", \"ls_pub_b64\": \"$A_LSPUB\", \"pub_b64\": \"$A_PUB\" }"
+  done
+  FF_JSON="\"$WDIR/ff1.stdout\""; [ "$FF_COUNT" != "1" ] && FF_JSON="$FF_JSON, \"$WDIR/ff2.stdout\""
+  cat > "$E1MAT/pe7.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "srv_ctl": "$CTL_SOCKDIR/srv-ctl.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "dest": {
+$E7_DEST
+  },
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": [$FF_JSON],
+  "stand_script": "$HERE/e1-stand.sh",
+  "wdir": "$WDIR",
+  "ff_count": $FF_COUNT
+}
+EOF
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["dest"]) == 3' "$E1MAT/pe7.json" \
+    || { echo "[e1-run] FAIL: pe7.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-7: S (srv.keys) on srv; C1, C2 on cli; sockets in $CTL_SOCKDIR"
+fi
+
+# E-9 stand mode (docs/plans/e9-test-matrix.md, part A): traffic audit. The
+# floodfills are stock i2pd releases -- ff1 2.61.0 (the pinned base, no
+# patch), ff2 3.0.0.1 -- given as E1_STOCK_FF1 / E1_STOCK_FF2 (the CI job
+# builds them); srv and cli are the fork. Every router runs under strace
+# (E1_STRACE_DIR, e1-stand.sh); e9-audit.py classifies the calls after the
+# stand stops. S = srv.keys, owner on srv; C, owner on cli.
+E9_SECRETS=""; E9_LS_PRIVS=""; E9_CREDS=""
+if [ "$CASE" = e9 ]; then
+  for pair in E1_STOCK_FF1:2.61.0 E1_STOCK_FF2:3.0.0; do
+    var=${pair%%:*}; want=${pair#*:}; b=${!var:-}
+    if [ -z "$b" ] || [ ! -x "$b" ]; then
+      echo "[e1-run] FAIL: $var is not set to a stock i2pd binary" >&2; exit 1
+    fi
+    ver=$("$b" --version 2>/dev/null | head -1)
+    case "$ver" in "i2pd version $want "*) ;; *) echo "[e1-run] FAIL: $var is '$ver', not i2pd $want" >&2; exit 1 ;; esac
+    if grep -aq "INIM fork" "$b"; then echo "[e1-run] FAIL: $var is a fork build, not stock" >&2; exit 1; fi
+    echo "[e1-run] E-9: $var = $b ($ver, stock)"
+  done
+  export I2PD_ff1="$E1_STOCK_FF1" I2PD_ff2="$E1_STOCK_FF2"
+  export E1_STRACE_DIR="$E1MAT/e9-strace"
+  rm -rf "$E1_STRACE_DIR"; mkdir -p "$E1_STRACE_DIR"
+  command -v strace > /dev/null || { echo "[e1-run] FAIL: strace not installed" >&2; exit 1; }
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  e9_lskey() {   # prints "<pub_b64> <priv_hex> <priv_b64>" of a fresh LeaseSet X25519 key
+    local pub hex b64
+    pub=$("$HELPER" gen-lskey "$E1MAT/e9-ls.dat" | sed -n 's/^pub_b64=//p')
+    hex=$(head -c 64 "$E1MAT/e9-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    b64=$(head -c 64 "$E1MAT/e9-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/e9-ls.dat"
+    [ -n "$pub" ] && [ "${#hex}" = 64 ] || return 1
+    echo "$pub $hex $b64"
+  }
+  E9_DEST=""
+  for n in S C; do
+    if [ "$n" = S ]; then
+      A_KEYS="$E1MAT/srv.keys"; A_PUB="$SRV_PUB"; A_AUTH_PUB="$SRV_AUTH_PUB"; A_B33="$SRV_B33"; A_BLINDED="$SRV_BLINDED"
+      E9_CREDS="S=$SRV_AUTH_PRIV"
+    else
+      A_KEYS="$E1MAT/e9-$n.keys"
+      "$HELPER" gen "$A_KEYS" > /dev/null || { echo "[e1-run] FAIL: e9-$n keygen" >&2; exit 1; }
+      IFS=';' read -r A_K64 A_PUB A_AUTH_PUB A_AUTH_PRIV A_B33 A_BLINDED <<< "$("$HELPER" derive "$A_KEYS")"
+      [ -n "$A_PUB" ] && [ -n "$A_AUTH_PRIV" ] || { echo "[e1-run] FAIL: e9-$n derive" >&2; exit 1; }
+      E9_SECRETS="$E9_SECRETS $A_K64 $A_AUTH_PRIV"
+      E9_CREDS="$E9_CREDS,$n=$A_AUTH_PRIV"
+    fi
+    read -r A_LSPUB h b <<< "$(e9_lskey)" && [ -n "$h" ] || { echo "[e1-run] FAIL: $n LeaseSet key" >&2; exit 1; }
+    E9_LS_PRIVS="$E9_LS_PRIVS${E9_LS_PRIVS:+,}$n=$h"; E9_SECRETS="$E9_SECRETS $b"
+    E9_DEST="$E9_DEST${E9_DEST:+,
+}    \"$n\": { \"keys\": \"$A_KEYS\", \"b33\": \"$A_B33\", \"blinded_b64\": \"$A_BLINDED\", \"auth_pub_b64\": \"$A_AUTH_PUB\", \"ls_pub_b64\": \"$A_LSPUB\", \"pub_b64\": \"$A_PUB\" }"
+  done
+  cat > "$E1MAT/pe9.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "srv_ctl": "$CTL_SOCKDIR/srv-ctl.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "owner_opts": "inim.requireClientAuthLeaseSet=true",
+  "dest": {
+$E9_DEST
+  },
+  "srv_log_path": "$WDIR/srv.stdout",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": ["$WDIR/ff1.stdout", "$WDIR/ff2.stdout"],
+  "ff_router_infos": ["$WDIR/ff1/data/router.info", "$WDIR/ff2/data/router.info"],
+  "wdir": "$WDIR"
+}
+EOF
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["dest"]) == 2' "$E1MAT/pe9.json" \
+    || { echo "[e1-run] FAIL: pe9.json invalid" >&2; exit 1; }
+  echo "[e1-run] E-9: S (srv.keys) on srv, C on cli; floodfills stock; strace in $E1_STRACE_DIR; sockets in $CTL_SOCKDIR"
+fi
+
 # Server tunnel (srv): publishes an ENCRYPTED LeaseSet2 (type 5) with DH
 # per-client auth. The client-auth public key (SRV_AUTH_PUB) is encoded as
 # "name:base64" per ClientDestination::ReadAuthKey.
@@ -796,7 +937,7 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|apb|e5|tr1|lsq1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|apb|e5|e7|e9|tr1|lsq1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
     # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
     rm -f "$E1MAT/keyring.json"
@@ -834,7 +975,7 @@ fi
 # F-9 (docs/plans/f9-test-matrix.md): about 10 min with four owner sessions;
 # the same rule as E-4 (no owner LeaseSet built in the last 10 min before UTC
 # midnight), so the same start window
-if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ] || [ "$CASE" = apb ] || [ "$CASE" = e5 ]; then
+if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ] || [ "$CASE" = apb ] || [ "$CASE" = e5 ] || [ "$CASE" = e7 ] || [ "$CASE" = e9 ]; then
   DG_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
   if [ "$DG_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] F-9 UTC-midnight guard: waiting ${DG_GUARD_WAIT}s (until 00:00:30 UTC)"
@@ -984,6 +1125,8 @@ case "$CASE" in
   e10) PROBE_LAST="$E1MAT/pe10.json";;
   apb) PROBE_LAST="$E1MAT/papb.json";;
   e5) PROBE_LAST="$E1MAT/pe5.json";;
+  e7) PROBE_LAST="$E1MAT/pe7.json";;
+  e9) PROBE_LAST="$E1MAT/pe9.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
   lsq1) PROBE_LAST="$E1MAT/plsq.json";;
 esac
@@ -1036,12 +1179,22 @@ if [ "$CASE" = e5 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E5_LS_PRIVS="$E5_LS_PRIVS" E1_E5_CREDS="$E5_CREDS"
 fi
+# E-7: the three LeaseSet keys and client-auth keys (the core's state)
+if [ "$CASE" = e7 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E7_LS_PRIVS="$E7_LS_PRIVS" E1_E7_CREDS="$E7_CREDS"
+fi
+# E-9: S's and C's LeaseSet keys and client-auth keys
+if [ "$CASE" = e9 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_E9_LS_PRIVS="$E9_LS_PRIVS" E1_E9_CREDS="$E9_CREDS"
+fi
 E1_CTL_CLIENT_KEY_B64="$CTL_KEY_ENV" E1_PROBE_LS_PRIV_HEX="$CLI_LS_PRIV_HEX" E1_OWNER_LS_PRIV_HEX="$OWNER_LS_PRIV_HEX" python3 "$HERE/e1-probe.py" $PROBE_MODE "$PROBE_HOST" "$PROBE_PORT" "${SRV_B33}.b32.i2p" "$HELPER" "$E1MAT/cli.keys" "$E1MAT/srv.keys" "$PROBE_LAST" \
   2>&1 | tee "$LOGDIR/$CASE.txt"
 PROBE_RC=${PIPESTATUS[0]}
 unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
 unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED E1_E10_LS_PRIVS E1_E10_CRED
-unset E1_APB_LS_PRIVS E1_APB_CREDS E1_E5_LS_PRIVS E1_E5_CREDS
+unset E1_APB_LS_PRIVS E1_APB_CREDS E1_E5_LS_PRIVS E1_E5_CREDS E1_E7_LS_PRIVS E1_E7_CREDS E1_E9_LS_PRIVS E1_E9_CREDS
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1436,6 +1589,24 @@ done
 
 echo "[e1-run] stop stand"
 bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
+# E-9 (docs/plans/e9-test-matrix.md): the system calls of every router over
+# the whole run, classified after all stopped (e9-audit.py). The traces stay
+# in E1MAT, out of the evidence; the classes and up to 10 samples per router
+# go to e9.txt.
+if [ "$CASE" = e9 ]; then
+  CTL_DIR=$(head -1 "$E1MAT/ctl.enable" 2>/dev/null)
+  {
+    echo ""
+    echo "---- E-9 system calls (e9-audit.py over each router's strace, whole run) ----"
+    for spec in ff1:20111:20112,20113,20114 ff2:20112:20111,20113,20114 srv:20113:20111,20112,20114 cli:20114:20111,20112,20113; do
+      r=${spec%%:*}; rest=${spec#*:}; own=${rest%%:*}; peers=${rest#*:}
+      bin_var="I2PD_$r"; bin=${!bin_var:-$I2PD}
+      echo "e9_router $r version=$("$bin" --version 2>/dev/null | head -1 | awk '{print $3}') stock=$(grep -aq "INIM fork" "$bin" && echo False || echo True) sha256=$(sha256sum "$bin" | cut -c1-16) trace_lines=$(wc -l < "$E1_STRACE_DIR/$r.strace" 2>/dev/null || echo 0)"
+      python3 -I "$HERE/e9-audit.py" stand "$E1_STRACE_DIR/$r.strace" "$own" "$peers" "$CTL_DIR/$r-i2cp.sock,$CTL_DIR/$r-ctl.sock" \
+        | sed -e "s/^e9_net /e9_net $r /" -e "s/^e9_net_violation /e9_net_violation $r /"
+    done
+  } >> "$LOGDIR/$CASE.txt"
+fi
 
 echo "[e1-run] collect logs (run-isolated, this run only)"
 # F-4 stand cases: srv-side criteria (docs/plans/f4-test-matrix.md).
@@ -2329,6 +2500,35 @@ if [ "$CASE" = e5 ]; then
   [ "$E5_RC" = 0 ] || PROBE_RC=1
 fi
 
+# E-9 stand mode (docs/plans/e9-test-matrix.md, part A): rows from the probe's
+# facts, the audit's classes and the routers' logs and configs (e9-verdict.py;
+# a missing fact fails); V7's store hash as for the other owner modes.
+if [ "$CASE" = e9 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-9 stand rows (e9-test-matrix.md, part A) ----"; } >> "$CL"
+  PUB1=$(grep -aoE "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+, published [0-9]+" "$WDIR/srv.stdout" | head -1 | awk '{print $NF}')
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  python3 "$HERE/e9-verdict.py" "$CL" "$WDIR/srv/i2pd.conf" "$WDIR/cli/i2pd.conf" \
+    "$WDIR/srv.stdout" "$WDIR/cli.stdout" "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" > "$LOGDIR/e9-rows.tmp" 2>&1
+  E9_RC=$?
+  cat "$LOGDIR/e9-rows.tmp" >> "$CL"; rm -f "$LOGDIR/e9-rows.tmp"
+  [ "$E9_RC" = 0 ] || PROBE_RC=1
+fi
+
+# E-7 stand mode (docs/plans/e7-test-matrix.md): rows from the probe's facts
+# and the routers' configs (e7-verdict.py; a missing fact fails); V7's store
+# hash from srv.log's first accept line, as for the other owner modes.
+if [ "$CASE" = e7 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- E-7 stand rows (e7-test-matrix.md) ----"; } >> "$CL"
+  PUB1=$(grep -aoE "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+, published [0-9]+" "$WDIR/srv.stdout" | head -1 | awk '{print $NF}')
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  python3 "$HERE/e7-verdict.py" "$CL" "$WDIR/srv/i2pd.conf" "$WDIR/cli/i2pd.conf" > "$LOGDIR/e7-rows.tmp" 2>&1
+  E7_RC=$?
+  cat "$LOGDIR/e7-rows.tmp" >> "$CL"; rm -f "$LOGDIR/e7-rows.tmp"
+  [ "$E7_RC" = 0 ] || PROBE_RC=1
+fi
+
 for r in ff1 ff2 srv cli; do
   cp "$WDIR/$r.stdout" "$LOGDIR/$r.log" 2>/dev/null
 done
@@ -2342,7 +2542,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|ev*|e2|e4|e6|dg1|e10|apb|e5) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4|e6|dg1|e10|apb|e5|e7|e9) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -2371,6 +2571,10 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$APB_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $APB_SECRETS"
 # E-5: the six keys files, K1..K3, the seven LeaseSet keys
 [ -n "$E5_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E5_SECRETS"
+# E-7: C1's and C2's keys files and client-auth keys, the three LeaseSet keys
+[ -n "$E7_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E7_SECRETS"
+# E-9: C's keys file and client-auth key, both LeaseSet keys
+[ -n "$E9_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E9_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

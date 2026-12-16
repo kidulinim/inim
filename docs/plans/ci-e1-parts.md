@@ -4,7 +4,7 @@ Owner decision of 2026-12-14. The stand modes of the CI job `e1` ran one after
 another on one runner: 29 modes took 132 minutes in run 49229625256, close to
 the job limit of 165 minutes, and every further Phase 1 experiment (E-5, E-7,
 E-9) adds modes. The job is now a matrix of parts that run in parallel (three
-from 2026-12-14, four from 2026-12-15);
+from 2026-12-14, four from 2026-12-15, five from 2026-12-16);
 a whole workflow run takes about an hour instead of about 2 h 20 min.
 
 ## Parts
@@ -19,7 +19,8 @@ every mode). Minutes are from run 49229625256; `apb` is new.
 | 1 | E-1 cases: case1, case1b, case2, case3, case4, case5, case4nc, case5nc, case6 | ≈ 47 |
 | 2 | Fork features: case7, f4allow, f4deny, f4revoke, els1, els2, elsdeny, elsrevoke, ctl1, ctl2, ev1, ev2, tr1, lsq1 | ≈ 47 |
 | 3 | Experiments and Appendix B: e2, e4, e6, dg1, e3, e10, apb | ≈ 43 |
-| 4 | Later experiments: e5 (E-5, 2026-12-15); E-7 and E-9 join it | ≈ 20 |
+| 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | ≈ 45 |
+| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1) | ≈ 20 |
 
 Each part is a whole `e1` job as before: it builds the test-hook image from
 the pinned sources and the patch series itself (about 3 minutes), runs the
@@ -29,7 +30,9 @@ its own keys and materials and starts its own four routers.
 A new mode goes into the part with the fewest minutes; when a part passes
 about 60 minutes the parts are rebalanced (or a part added) in the same
 change. Part 4 was added for `e5`: part 1 would have reached about 70
-minutes.
+minutes. `e7` joined part 4 (≈ 45 minutes with `e5`). Part 5 was added for
+`e9`: it needs two more builds (the stock routers) that no other part needs,
+and part 4 would have passed 60 minutes.
 
 **Job limit: 120 minutes** (was 90 until 2026-12-15). Run 49414963486 started
 at 23:10 UTC: the UTC-midnight guard held `dg1` for 28.5 minutes and `ev2` for

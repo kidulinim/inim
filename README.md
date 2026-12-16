@@ -13,7 +13,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **Phase 3 done (13 of 13)** — the last two: recovery of a `FORKED` copy (AC-T-17) and Marmot byte vectors (AC-T-22); CI run of record [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) ([results](docs/plans/p3-results.md)) |
-| Next | **Phase 4** (enrollment and real I2P transport); **E-7, E-9** (L2); Phase 0 sign-off; see Parallel work |
+| Next | **E-7, E-9** CI run of record (L2, implemented); then the Phase 1 gate review; **Phase 4** (enrollment and real I2P transport); Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 27 %** of the project (effort estimate); criteria register: **54 of 154 (35 %)** |
@@ -78,7 +78,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **Phase 4** start: enrollment and real I2P transport — and **E-7** (restart), **E-9** (traffic audit, incl. interop with stock i2pd routers) — L2 stand; **E-8** (Android resource use) on the owner's tablet.
+1. **E-7** (restart, mode `e7`) and **E-9** (traffic audit with stock i2pd routers, mode `e9` and the cold start) — implemented, CI run of record pending; **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review and **Phase 4**: enrollment and real I2P transport.
 3. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now
@@ -88,7 +88,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 (restart), E-9 (traffic audit) | E-8 after a device (F-10's run of record done: 49121345409) |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 (restart, mode `e7`) and E-9 (traffic audit, mode `e9` with stock floodfills, cold start in the build job) implemented, CI pending | E-8 after a device (F-10's run of record done: 49121345409) |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) done — run [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526); AC-P3-D07 COMPLETE — run [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`; owner decision 2026-12-16): finding 9 was three causes, all fixed — a removed member never told (9c), a stale rejoin offer (9a, frame `OFFER_STATE`), the engine counting witnesses by local history (9b, INIM's MDK fork, now `v0.23.0-inim.2`, ADR-022); E-5's status 5 handled in the binding; V1: 20 consecutive local runs clean (400 seeds) after finding 11 (a removed member's node failing on an ACK) and finding 12 (MDK reusing a returning member's sender-ratchet generations; fork `v0.23.0-inim.2`) were fixed | Phase 3 done (AC-T-17 and AC-T-22 by L2 for L3, run 49811179607); next Phase 4 |
 
 Rules in short:
@@ -103,7 +103,7 @@ Owner decision (2026-12-14): E-10 belongs to the Phase 1 exit gate.
 
 - [x] ADR-002 decided from E-3 (A, datagram-first; CI run 49144302859)
 - [x] Appendix B filled with verified behaviour (two-router test and non-secret logs per row) — CI run 49414963486
-- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-6 ✔, E-10 ✔; E-5, E-7, E-8, E-9 open)
+- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-5 ✔, E-6 ✔, E-10 ✔; E-7, E-9 implemented, CI pending; E-8 open)
 - [ ] Fork requirements built and tested with CI evidence
 - [ ] Gate review signed off
 

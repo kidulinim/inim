@@ -106,6 +106,36 @@ record.
   it and drops a New Session Reply from one (`MessageStatus` 5 over I2CP). A
   stand mode that turns the allowlist on must add the peer's key before
   anything is sent to that peer.
+- E-7 (stand mode `e7`, 32nd mode, part 4 after `e5`, about 20 minutes;
+  [design](docs/plans/e7-restart.md), [criteria](docs/plans/e7-test-matrix.md)):
+  the probe is the core and restarts it (closes its I2CP and control
+  connections without DestroySession) and each router through
+  `e1-stand.sh halt <router> term|kill` / `relaunch <router>` (the log is
+  appended; the pid file is the router's). Rows by `e7-verdict.py` from the
+  `e7_*` facts. A mode that stops a router must keep the owners' tunnels off
+  it: `e7`'s owners use `explicitPeers` = the two floodfills (two hops). On
+  four routers a restarted router is otherwise a hop of most tunnels; a
+  router that saw it refuse a connection marks it unreachable for 480 s
+  (`PEER_PROFILE_UNREACHABLE_INTERVAL`, local run 1), and after a data reset
+  the others keep choosing its old identity (local run 2) — no tunnel for
+  minutes. A send before the contact's b33 is resolved again makes the
+  router look up the contact's plain identity hash at the floodfills (spec
+  §7.10): after any restart the probe resolves first, then sends.
+- E-9 (stand mode `e9`, 33rd mode, alone in part 5; part B in the build job;
+  [design](docs/plans/e9-traffic-audit.md), [criteria](docs/plans/e9-test-matrix.md)):
+  `E1_STRACE_DIR` makes `e1-stand.sh` start every router under strace
+  (network calls, appended per start; pid file = the router); `I2PD_<router>`
+  gives one router another binary — `e9` runs ff1 on stock 2.61.0 and ff2 on
+  stock 3.0.0.1, which part 5 builds (`E1_STOCK_FF1` / `E1_STOCK_FF2`).
+  `e9-audit.py` classifies the calls (`selftest`: T168). Part B,
+  `e9-coldstart.py`, needs root for its namespace (`sudo unshare --net
+  --mount`) and takes about 4 minutes (the reseed gives up after 180 s).
+  A new router option or listener must be added to `e9-audit.py`'s rules, or
+  `e9` fails.
+- Never edit `e1-run.sh`, `e1-stand.sh` or `e1-probe.py` while a local stand
+  run uses them: bash reads a script as it runs, a run then fails with a
+  syntax error halfway and leaves its routers alive. Run local modes from a
+  copy of `i2pd-fork/`.
 - A hang at process exit: attach gdb (`thread apply all bt`) to the hung
   process before killing it; `d3loop`-style loops over one scenario
   (dozens of runs) show rare hangs a single CI run cannot

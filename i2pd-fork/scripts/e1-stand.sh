@@ -22,9 +22,17 @@
 # 10 seconds (repeat identical lines are a report bug, not script behaviour).
 #
 # Usage:  bash i2pd-fork/scripts/e1-stand.sh [start|status|stop|logs]
+#         bash i2pd-fork/scripts/e1-stand.sh halt <router> term|kill
+#         bash i2pd-fork/scripts/e1-stand.sh relaunch <router>
+#           (E-7: stop one router with SIGTERM or SIGKILL; start it again with
+#           the same config and data dir, its log appended to)
 # Env:    WDIR (default /tmp/e1-stand), NETID (default 77),
 #         I2PD (default /home/i2pd-src/i2pd), WAIT (default 90 seconds),
-#         FF_COUNT (default 2; 1 for round-9 bisection).
+#         FF_COUNT (default 2; 1 for round-9 bisection),
+#         I2PD_<router> (e.g. I2PD_ff1: another binary for that router; E-9
+#           runs the floodfills on stock i2pd releases),
+#         E1_STRACE_DIR (E-9: every router runs under strace, network system
+#           calls only, appended to <dir>/<router>.strace).
 set +e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -166,12 +174,64 @@ CONF
   fi
 }
 
+# The binary of one router: I2PD_<name> if set, else I2PD.
+router_bin() {
+  local v="I2PD_$1"
+  echo "${!v:-$I2PD}"
+}
+
+# E-9 (docs/plans/e9-traffic-audit.md): the network system calls strace
+# records -- every socket, address and send of the process and its threads.
+STRACE_CALLS="socket,connect,bind,listen,accept,accept4,sendto,sendmsg,sendmmsg"
+
+# launch <name> [append]: start one router in the background. The pid file
+# holds the router's pid (never strace's), so stop and restart signal the
+# router itself; under strace, strace's pid goes to <name>.strace.pid and
+# strace ends with the router. 'append' keeps the router's earlier log (E-7
+# restart); otherwise the log starts empty, as always.
 launch() {
-  local name="$1"
-  "$I2PD" --conf="$WDIR/$name/i2pd.conf" --tunconf="$WDIR/$name/tunnels.conf" \
-         --datadir="$WDIR/$name/data" > "$WDIR/$name.stdout" 2>&1 &
-  echo $! > "$WDIR/$name.pid"
+  local name="$1" mode="${2:-}" bin spid pid w=0
+  bin=$(router_bin "$name")
+  [ "$mode" = append ] || : > "$WDIR/$name.stdout"
+  if [ -n "${E1_STRACE_DIR:-}" ]; then
+    mkdir -p "$E1_STRACE_DIR"
+    strace -f -qq -tt -yy -s 0 --seccomp-bpf -e signal=none -e trace="$STRACE_CALLS" \
+      -A -o "$E1_STRACE_DIR/$name.strace" -- \
+      "$bin" --conf="$WDIR/$name/i2pd.conf" --tunconf="$WDIR/$name/tunnels.conf" \
+      --datadir="$WDIR/$name/data" >> "$WDIR/$name.stdout" 2>&1 &
+    spid=$!
+    echo "$spid" > "$WDIR/$name.strace.pid"
+    pid=""
+    while [ -z "$pid" ] && [ $w -lt 50 ]; do
+      pid=$(pgrep -P "$spid" 2>/dev/null | head -1)
+      [ -z "$pid" ] && sleep 0.1
+      w=$((w + 1))
+    done
+    echo "${pid:-$spid}" > "$WDIR/$name.pid"
+  else
+    "$bin" --conf="$WDIR/$name/i2pd.conf" --tunconf="$WDIR/$name/tunnels.conf" \
+           --datadir="$WDIR/$name/data" >> "$WDIR/$name.stdout" 2>&1 &
+    echo $! > "$WDIR/$name.pid"
+  fi
   echo "[e1-stand]   launched $name (pid $(cat "$WDIR/$name.pid"))"
+}
+
+# a process is gone when it no longer exists or is a zombie (an orphaned
+# router whose new parent has not reaped it yet)
+gone() {
+  local st
+  st=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)
+  [ -z "$st" ] || [ "$st" = Z ]
+}
+
+# strace of <name> (E-9) ends with its router; wait up to 5 s, then end it
+end_strace() {
+  local spid w=0
+  spid=$(cat "$WDIR/$1.strace.pid" 2>/dev/null)
+  [ -n "$spid" ] || return 0
+  while ! gone "$spid" && [ $w -lt 50 ]; do sleep 0.1; w=$((w + 1)); done
+  gone "$spid" || kill -9 "$spid" 2>/dev/null
+  rm -f "$WDIR/$1.strace.pid"
 }
 
 # Round 13: floodfill pair visibility. Each floodfill must publish its
@@ -231,8 +291,10 @@ start() {
   case "$WDIR" in
     ""|"/"|"/tmp"|"/tmp/") echo "[e1-stand] refusing to wipe WDIR='$WDIR'"; return 2 ;;
   esac
-  for n in ff1 ff2 srv cli; do rm -rf "${WDIR:?}/$n"; rm -f "$WDIR/$n.stdout" "$WDIR/$n.pid"; done
+  for n in ff1 ff2 srv cli; do rm -rf "${WDIR:?}/$n"; rm -f "$WDIR/$n.stdout" "$WDIR/$n.pid" "$WDIR/$n.strace.pid"; done
   rm -f "$WDIR/reseed.zip" "$WDIR/reseed-ff1.zip" "$WDIR/.t0" "$WDIR/mapping.txt"
+  # E-9: a retried start traces from its own beginning
+  [ -n "${E1_STRACE_DIR:-}" ] && rm -f "$E1_STRACE_DIR"/*.strace
   mkdir -p "$WDIR"
 
   for spec in $ROUTERS; do
@@ -264,6 +326,7 @@ start() {
     kill "$(cat "$WDIR/$name.pid")" 2>/dev/null
   done
   sleep 3
+  for n in $ALL_NAMES; do end_strace "$n"; done
 
   echo "[e1-stand] phase 2: build reseed.zip from floodfills' router.info ($FFS)"
 python3 - "$WDIR" $FFS <<'PY'
@@ -520,7 +583,52 @@ stop() {
       kill -9 "$pid" 2>/dev/null && echo "[e1-stand] stopped $name"
       rm -f "$WDIR/$name.pid"
     fi
+    end_strace "$name"
   done
+}
+
+# E-7 (docs/plans/e7-restart.md): halt <name> term|kill stops one router with
+# SIGTERM (a clean stop: the router runs its shutdown and exits) or SIGKILL (a
+# crash) and waits until it is gone; relaunch <name> starts it again with the
+# same config and data dir, its log appended. Between the two the caller reads
+# the data dir. One line each for the caller to parse:
+#   E1_STAND_HALTED <name> signal=<term|kill> stop_ms=<ms>
+#   E1_STAND_RELAUNCHED <name> pid=<pid>
+halt() {
+  local name="$1" how="$2" pid t0 t1 w=0
+  case "$name:$how" in
+    ff1:*|ff2:*|srv:*|cli:*) ;;
+    *) echo "[e1-stand] halt: unknown router '$name'"; return 2 ;;
+  esac
+  case "$how" in term|kill) ;; *) echo "[e1-stand] halt: term or kill, not '$how'"; return 2 ;; esac
+  pid=$(cat "$WDIR/$name.pid" 2>/dev/null)
+  if [ -z "$pid" ] || gone "$pid"; then
+    echo "[e1-stand] halt: $name is not running"; return 2
+  fi
+  t0=$(date +%s%N)
+  if [ "$how" = kill ]; then kill -9 "$pid" 2>/dev/null; else kill -TERM "$pid" 2>/dev/null; fi
+  # a clean stop of the stand routers takes a few seconds; 60 s is a hang
+  while ! gone "$pid" && [ $w -lt 600 ]; do sleep 0.1; w=$((w + 1)); done
+  t1=$(date +%s%N)
+  if ! gone "$pid"; then
+    kill -9 "$pid" 2>/dev/null
+    echo "[e1-stand] halt: $name did not stop within 60 s after SIG${how^^}; killed"
+    end_strace "$name"
+    return 2
+  fi
+  end_strace "$name"
+  rm -f "$WDIR/$name.pid"
+  echo "E1_STAND_HALTED $name signal=$how stop_ms=$(( (t1 - t0) / 1000000 ))"
+}
+
+relaunch() {
+  local name="$1"
+  case "$name" in ff1|ff2|srv|cli) ;; *) echo "[e1-stand] relaunch: unknown router '$name'"; return 2 ;; esac
+  if [ -f "$WDIR/$name.pid" ] && ! gone "$(cat "$WDIR/$name.pid")"; then
+    echo "[e1-stand] relaunch: $name is still running"; return 2
+  fi
+  launch "$name" append
+  echo "E1_STAND_RELAUNCHED $name pid=$(cat "$WDIR/$name.pid")"
 }
 
 logs() {
@@ -536,5 +644,7 @@ case "${1:-start}" in
   status) status ;;
   stop)   stop ;;
   logs)   logs ;;
-  *)      echo "usage: $0 [start|status|stop|logs]"; exit 1 ;;
+  halt)     halt "$2" "$3" ;;
+  relaunch) relaunch "$2" ;;
+  *)      echo "usage: $0 [start|status|stop|logs] | halt <router> term|kill | relaunch <router>"; exit 1 ;;
 esac

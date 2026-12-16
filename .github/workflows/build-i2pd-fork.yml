@@ -45,7 +45,7 @@ jobs:
           set -o pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev
+            build-essential libboost-dev libboost-program-options-dev libssl-dev zlib1g-dev strace
 
       - name: Record toolchain version
         run: |
@@ -127,6 +127,19 @@ jobs:
           bash ../i2pd-fork/scripts/f7-build-check.sh regular 2>&1 | tee -a ../build.log
           echo "=== F-7: surface check (regular, offline router) ===" | tee -a ../build.log
           python3 -I ../i2pd-fork/scripts/f7-surface-check.py --i2pd ./i2pd --build regular 2>&1 | tee -a ../build.log
+
+      # E-9 part B (docs/plans/e9-test-matrix.md, rows B1-B6): the regular
+      # router with its default configuration, in a network namespace of its
+      # own (loopback only, a resolver that records every name), under strace
+      # until its reseed gave up -- about 4 minutes. Root only for the
+      # namespace and the resolver's port 53; nothing leaves the namespace.
+      - name: E-9 cold start, regular build, isolated network (V2)
+        id: e9cold
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          echo "=== E-9: cold start (regular, default configuration, isolated network) ===" | tee -a ../build.log
+          sudo unshare --net --mount -- python3 -I ../i2pd-fork/scripts/e9-coldstart.py --i2pd ./i2pd --build regular 2>&1 | tee -a ../build.log
 
       - name: Hook symbol absent in regular build (V6a)
         id: hookabsent
@@ -239,7 +252,7 @@ jobs:
   # build record. E1_EXPECTED=1 is set unconditionally once this job runs:
   # V7 must go RED -- never skip -- whenever the e1/ evidence is missing.
   #
-  # Three parts in parallel (docs/plans/ci-e1-parts.md): the modes of each part
+  # Five parts in parallel (docs/plans/ci-e1-parts.md): the modes of each part
   # are listed in i2pd-fork/scripts/e1-parts.txt and read by ci-e1-cases.sh and
   # ci-evidence.sh (E1_PART). The parts share runs/<sha>/e1/<run id>-<attempt>/;
   # each writes result-part<N>.txt. fail-fast is off: a red part does not
@@ -251,8 +264,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
-    timeout-minutes: 120  # parts 1-3 ~47-50 min (run 49414963486), part 4 (e5) ~25 min; room for two retried modes and the UTC-midnight guard (up to ~30 min)
+        part: [1, 2, 3, 4, 5]
+    timeout-minutes: 120  # parts 1-3 ~47-50 min (run 49414963486), part 4 (e5, e7) ~45 min, part 5 (e9 + two stock builds) ~20 min; room for two retried modes and the UTC-midnight guard (up to ~30 min)
     permissions:
       contents: write
     steps:
@@ -268,7 +281,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential libboost-dev libboost-program-options-dev \
-            libssl-dev zlib1g-dev netcat-openbsd
+            libssl-dev zlib1g-dev netcat-openbsd strace
       - name: Fetch clean i2pd 2.61.0 (pinned commit)
         id: fetch
         env:
@@ -293,6 +306,36 @@ jobs:
           grep -q MaybeLoadTestKeyRing ../e1-nm.txt || { echo "hook symbol missing" | tee -a ../e1-build.log; exit 1; }
           grep -q MaybeStartTestKeyRingRemove ../e1-nm.txt || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
           grep -q MaybeStartTestAllowlistCtl ../e1-nm.txt || { echo "allowlist hook symbol missing" | tee -a ../e1-build.log; exit 1; }
+      # E-9 part A (docs/plans/e9-test-matrix.md): the stand's floodfills run
+      # stock i2pd -- the pinned base 2.61.0 without a patch, and 3.0.0.1, the
+      # latest upstream release (pinned commit, checked against the tag) --
+      # built here from upstream, only in part 5 (mode e9).
+      - name: Build the stock i2pd releases for E-9 (part 5)
+        id: stock
+        if: matrix.part == 5
+        env:
+          STOCK_261: 635b013a612ff47278ef02acf8580a28e10e26c5
+          STOCK_3001: 56958857c9f00b1de2cbbe55dd3a853310e608be
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git stock-src
+          mkdir -p stock
+          {
+            echo "=== E-9: stock i2pd for the floodfills ==="
+            cd stock-src
+            test "$(git rev-parse '2.61.0^{commit}')" = "$STOCK_261"
+            test "$(git rev-parse '3.0.0.1^{commit}')" = "$STOCK_3001"
+            for c in "2.61.0:$STOCK_261" "3.0.0.1:$STOCK_3001"; do
+              v=${c%%:*}; h=${c#*:}
+              git checkout -q "$h"
+              git clean -qfdx
+              make -j"$(nproc)" DEBUG=no > "../stock/build-$v.log" 2>&1 || { tail -20 "../stock/build-$v.log"; exit 1; }
+              mkdir -p "../stock/$v"
+              cp i2pd "../stock/$v/i2pd"
+              echo "stock $v: commit $h, $("../stock/$v/i2pd" --version | head -1), sha256 $(sha256sum "../stock/$v/i2pd" | cut -d' ' -f1)"
+            done
+          } 2>&1 | tee -a e1-stock.log
+
       - name: Selftest (e1-selftest.sh, all rule checks)
         id: selftest
         run: |
@@ -303,6 +346,8 @@ jobs:
         id: cases
         env:
           E1_PART: ${{ matrix.part }}
+          E1_STOCK_FF1: ${{ github.workspace }}/stock/2.61.0/i2pd
+          E1_STOCK_FF2: ${{ github.workspace }}/stock/3.0.0.1/i2pd
         run: |
           set -o pipefail
           chmod +x i2pd-fork/scripts/e1-stand.sh i2pd-fork/scripts/e1-run.sh \

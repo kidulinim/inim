@@ -621,6 +621,34 @@ rc=$?
   && grep -qx 'passed on retry: rf' "$RT/w/e1-summary.txt"
 t "T167 retries per part are capped (E1_RETRY_MAX=1): the second failing mode is not retried, part rc 2" 0 $?
 
+# E-9 (docs/plans/e9-test-matrix.md): the classifier of the routers' system
+# calls, against built-in lines -- every allowed class and one mutation per rule
+echo "[selftest] === E-9: e9-audit.py ==="
+python3 -I "$HERE/e9-audit.py" selftest > "$TMP/e9a.out" 2>&1; rc=$?
+grep -q 'e9-audit selftest: all checks passed' "$TMP/e9a.out" && [ "$rc" = 0 ]
+t "T168 e9-audit.py: stand rules, unfinished/resumed lines, every mutation a violation ($(tail -1 "$TMP/e9a.out"))" 0 $?
+printf '1 10:00:00.000001 connect(5<TCP:[1]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("198.18.0.1")}, 16) = -1 ENETUNREACH (x)\n' > "$TMP/e9v.strace"
+python3 -I "$HERE/e9-audit.py" stand "$TMP/e9v.strace" 20113 20111,20112,20114 /s/a.sock,/s/b.sock | grep -q '^e9_net calls=1 violations=1$'
+t "T169 e9-audit.py stand: a connect to an outside address is counted as a violation" 0 $?
+# E-7 / E-9 verdicts: a missing fact is a FAIL, never a pass
+: > "$TMP/empty.txt"; : > "$TMP/empty.conf"
+python3 -I "$HERE/e7-verdict.py" "$TMP/empty.txt" "$TMP/empty.conf" "$TMP/empty.conf" > "$TMP/e7v.out" 2>&1; rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c 'FAIL(e7)' "$TMP/e7v.out")" = 9 ] && [ "$(grep -c 'OK(e7)' "$TMP/e7v.out")" = 1 ]
+t "T170 e7-verdict.py without facts: rows C0, 1-8 FAIL (row 0 reads the configs), rc 1" 0 $?
+python3 -I "$HERE/e9-verdict.py" "$TMP/empty.txt" "$TMP/empty.conf" "$TMP/empty.conf" "$TMP/empty.txt" "$TMP/empty.txt" "$TMP/empty.txt" "$TMP/empty.txt" > "$TMP/e9v.out" 2>&1; rc=$?
+[ "$rc" = 1 ] && [ "$(grep -c 'OK(e9)' "$TMP/e9v.out")" = 0 ]
+t "T171 e9-verdict.py without facts: every row FAIL, rc 1" 0 $?
+# E-7: e1-stand.sh halt / relaunch refuse what they cannot do (no stand needed)
+mkdir -p "$TMP/wd"
+WDIR="$TMP/wd" bash "$HERE/e1-stand.sh" halt bogus term > /dev/null 2>&1; t "T172 e1-stand.sh halt: unknown router -> rc 2" 2 $?
+WDIR="$TMP/wd" bash "$HERE/e1-stand.sh" halt srv stop > /dev/null 2>&1; t "T173 e1-stand.sh halt: a signal other than term|kill -> rc 2" 2 $?
+WDIR="$TMP/wd" bash "$HERE/e1-stand.sh" halt srv term > /dev/null 2>&1; t "T174 e1-stand.sh halt: router not running -> rc 2" 2 $?
+sleep 30 & echo $! > "$TMP/wd/srv.pid"; disown $!
+WDIR="$TMP/wd" bash "$HERE/e1-stand.sh" relaunch srv > /dev/null 2>&1; t "T175 e1-stand.sh relaunch: router still running -> rc 2" 2 $?
+WDIR="$TMP/wd" bash "$HERE/e1-stand.sh" halt srv kill > "$TMP/halt.out" 2>&1
+grep -qE '^E1_STAND_HALTED srv signal=kill stop_ms=[0-9]+$' "$TMP/halt.out" && [ ! -f "$TMP/wd/srv.pid" ]
+t "T176 e1-stand.sh halt srv kill: process gone, pid file removed, E1_STAND_HALTED line" 0 $?
+
 if [ "$FAIL" = "0" ]; then
   echo "[selftest] ALL PASS ($NT)"
   exit 0

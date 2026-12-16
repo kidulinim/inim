@@ -3,8 +3,11 @@
 # of a part run in this order. ci-e1-cases.sh and ci-evidence.sh both read this
 # file; e1-selftest.sh checks it. Minutes per part from run 49229625256.
 # Part 4 (2026-12-15): e5 (E-5, about 20 min) would have taken part 1 past
-# 60 minutes; E-7 and E-9 join it.
+# 60 minutes; e7 (E-7, about 25 min) joined it on 2026-12-16. Part 5
+# (2026-12-16): e9 (E-9 part A) alone -- its job also builds the two stock
+# i2pd releases the stand's floodfills run.
 1 case1 case1b case2 case3 case4 case5 case4nc case5nc case6
 2 case7 f4allow f4deny f4revoke els1 els2 elsdeny elsrevoke ctl1 ctl2 ev1 ev2 tr1 lsq1
 3 e2 e4 e6 dg1 e3 e10 apb
-4 e5
+4 e5 e7
+5 e9
