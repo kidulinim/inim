@@ -105,16 +105,17 @@ libsqlite3-sys = { git = "https://github.com/rusqlite/rusqlite.git", rev = "0f1a
 hax-lib-macros = { git = "https://github.com/cryspen/hax.git", rev = "8f9cb576e58f6cc7e9ed249a7d4439b0f7ed0da7" }
 
 # INIM's fork of MDK v0.23.0 (DEPENDENCIES.md, ADR-022): github.com/kidulinim/mdk
-# tag v0.23.0-inim.1 = v0.23.0 plus one commit, the patch kept for review in
-# docs/patches/mdk/0001-witness-completeness.patch (results finding 9b). Every
+# tag v0.23.0-inim.2 = v0.23.0 plus one commit per reviewed patch, kept in
+# docs/patches/mdk/ (0001 witness completeness, results finding 9b; 0002 own
+# sender ratchet after a rebuild, finding 12). Every
 # package of the MDK repository in the build comes from it; the dependency
 # lines above keep naming upstream v0.23.0. A new fix is a new tag; the patch
 # goes when MDK ships the same rule and V1 passes on MDK's release. The pin
-# test (inim-mls E0-1c) checks the fork is v0.23.0 plus exactly this patch.
+# test (inim-mls E0-1c) checks the fork is v0.23.0 plus exactly these patches.
 [patch."https://github.com/marmot-protocol/mdk"]
-cgka-engine = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
-cgka-traits = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
-fs-private = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
-marmot-forensics = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
-media-store = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
-storage-sqlite = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.1" }
+cgka-engine = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }
+cgka-traits = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }
+fs-private = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }
+marmot-forensics = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }
+media-store = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }
+storage-sqlite = { git = "https://github.com/kidulinim/mdk", tag = "v0.23.0-inim.2" }

@@ -3,7 +3,8 @@
 Status: **accepted** (2026-12-14) — the engine's convergence; INIM's
 CR-1…CR-4 withdrawn (spec v0.12 §6.7). **Revision 2 (2026-12-16):** the
 engine is built from INIM's fork of the same tag with one patch to what
-counts as a witness (ADR-022); the rules below are unchanged. Verified by E-0 locally and by the CI run of record [49204527254](
+counts as a witness and one to the own sender ratchet after a rebuild
+(ADR-022 P-1, P-2); the rules below are unchanged. Verified by E-0 locally and by the CI run of record [49204527254](
 https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 repeats it over real frames.
 
 ## Context
@@ -14,7 +15,7 @@ wins, CR-4 ACK carries epoch + authenticator, FORKED on mismatch.
 
 ## Decision
 The pinned engine (ADR-001, MDK `v0.23.0`) implements commit ordering as part
-of Marmot v2, and INIM uses it as it is, built from its fork `v0.23.0-inim.1`
+of Marmot v2, and INIM uses it as it is, built from its fork `v0.23.0-inim.2`
 (ADR-022):
 
 - **Publish-before-apply**: a local commit is staged, published, and applied

@@ -1,6 +1,6 @@
-# ADR-022: INIM's fork of MDK — witness completeness
+# ADR-022: INIM's fork of MDK — witness completeness (P-1), own sender ratchet (P-2)
 
-Status: **accepted** (owner decision 2026-12-16; P-1 of results finding 9).
+Status: **accepted** (owner decisions 2026-12-16: P-1 of results finding 9; P-2 of results finding 12).
 Adapts the pinned engine, which spec v0.12 §1 allows only by ADR.
 
 ## Context
@@ -36,8 +36,9 @@ finding 9b) and reproduced on MDK alone:
 A public repository **github.com/kidulinim/mdk**, not a GitHub fork (no
 link to upstream, no sync button): upstream history up to the tag `v0.23.0`
 (`64d29df981a28d20c9280ecf49edb779ec225d73`, MIT licence kept), branch
-`inim`, tag **`v0.23.0-inim.1`** = `v0.23.0` plus one commit
-(`771562304fbb4eef25ccec136017766222fb63d3`). The commit is
+`inim`, first tag **`v0.23.0-inim.1`** = `v0.23.0` plus one commit
+(`771562304fbb4eef25ccec136017766222fb63d3`), now **`v0.23.0-inim.2`** =
+`v0.23.0` plus that commit and P-2's (`64f6d470c588ad83dfdcf76b6756f1012d3520e8`, below). The first commit is
 [docs/patches/mdk/0001-witness-completeness.patch](../patches/mdk/0001-witness-completeness.patch),
 kept here for review:
 
@@ -60,6 +61,41 @@ is a new tag (`v0.23.0-inim.2`, or `vX-inim.1` on a new MDK tag); the patch
 is removed only when MDK ships the same rule and V1 passes on MDK's release.
 The issue and patch for MDK are prepared separately; sending them is the
 owner's decision.
+
+## P-2: own sender ratchet after a rebuild (results finding 12)
+**Context.** MDK applies a switch of the canonical branch by rolling live
+state back to a retained anchor and replaying the selected branch
+(`apply_openmls_canonicalization_result_with_profile_policy`). Anchors are
+taken at each epoch's entry, so a tip rebuilt that way restarts the device's
+own application sender ratchet at the epoch's first generation. A device
+that sent application messages in an epoch, was moved to another branch at
+equal depth by witnesses and came back to the same epoch (same epoch
+authenticator) then reused their generations: its next message was refused
+by every receiver that had consumed them (`SecretReuseError`, reported as
+`Ignored { InvalidEncoding }`) and ACKed by INIM's binding, so the sender saw
+it published; one key encrypted two plaintexts (MLS's reuse guard keeps the
+AES-GCM nonce apart with high probability, but the key is reused). Found by
+V1 (about 1 in 850 seeds), reproduced deterministically on MDK v0.23.0 alone
+and on `v0.23.0-inim.1`; no fix found in MDK's master.
+
+**Decision.** A second commit on the fork,
+[docs/patches/mdk/0002-own-sender-ratchet-after-rebuild.patch](../patches/mdk/0002-own-sender-ratchet-after-rebuild.patch),
+tag `v0.23.0-inim.2` (`64f6d470c588ad83dfdcf76b6756f1012d3520e8`): the apply reports that it rebuilt the tip
+from an anchor, and the convergence pass, in the same transaction, moves the
+device's own application ratchet past the application messages it already
+sent in the rebuilt epoch (own messages are counted by the epoch
+authenticator in their send-time stamp; one empty application message per
+own message is encrypted and dropped, never sent). Counting can only
+overshoot, and a skipped generation is harmless to receivers (far below the
+1 000-generation forward limit). With proposals pending in the rebuilt state
+nothing can be sent in that epoch until a commit moves to fresh secrets, so
+the ratchet is left alone. Handshake messages are plaintext in Marmot
+(`PURE_PLAINTEXT_WIRE_FORMAT_POLICY`), so the application ratchet is the
+only one concerned.
+
+**Cost.** A count of the epoch's own application rows and one encryption and
+signature per own message of that epoch, only on an apply that rewound to an
+anchor (a reorg).
 
 ## Inputs of branch selection (finding 9, 2d)
 What decides whether a received message counts for branch selection, and
@@ -95,5 +131,12 @@ them only after the anchors failed (one AEAD attempt each).
   five new tests stressed 5 times. Two of them fail on v0.23.0 (the
   reproducers above); three guard the patch (one `AppMessageInvalidated` per
   message for each withdrawal reason).
-- INIM: E0-1c (the fork is v0.23.0 plus exactly the reviewed patch), V8
-  (fails on v0.23.0, passes on the fork), V1.
+- INIM: E0-1c (the fork is v0.23.0 plus exactly the reviewed patches, one
+  commit each), V8 (fails on v0.23.0, passes on the fork), V10 (fails on
+  `v0.23.0-inim.1`, passes on `v0.23.0-inim.2`), V1.
+- P-2 (local, 2026-12-16): `cargo test -p cgka-engine --features
+  test-policy-overrides,test-crash-hooks` 1 250 passed (unit 276, engine 951,
+  `crash_recovery_sqlite` 22, `convergence_policy_pin` 1); clippy `-D warnings`
+  (default and both test features); fmt. The two new tests fail on
+  `v0.23.0-inim.1`. The simulator smoke selection was not rerun for P-2: it
+  needs MDK's Odin toolchain, not available in this environment.

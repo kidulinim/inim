@@ -7,10 +7,15 @@ use std::process::Command;
 
 /// MDK v0.23.0 (the tag the dependency lines name).
 const MDK_V0_23_0: &str = "64d29df981a28d20c9280ecf49edb779ec225d73";
-/// INIM's fork: v0.23.0 plus docs/patches/mdk/0001-witness-completeness.patch
-/// (ADR-022).
-const FORK_COMMIT: &str = "771562304fbb4eef25ccec136017766222fb63d3";
-const FORK_SOURCE: &str = "git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.1#771562304fbb4eef25ccec136017766222fb63d3";
+/// INIM's fork: v0.23.0 plus one commit per reviewed patch in
+/// docs/patches/mdk/, oldest first (ADR-022).
+const FORK_TAG: &str = "v0.23.0-inim.2";
+const FORK_COMMIT: &str = "64f6d470c588ad83dfdcf76b6756f1012d3520e8";
+const FORK_SOURCE: &str = "git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.2#64f6d470c588ad83dfdcf76b6756f1012d3520e8";
+const FORK_PATCHES: [&str; 2] = [
+    "0001-witness-completeness.patch",
+    "0002-own-sender-ratchet-after-rebuild.patch",
+];
 /// Every package of the MDK repository in the build.
 const MDK_PACKAGES: [&str; 6] = [
     "cgka-engine",
@@ -125,7 +130,8 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 }
 
 /// E0-1c: every MDK package comes from INIM's fork, and the fork is MDK
-/// v0.23.0 plus exactly the reviewed patch (ADR-022, DEPENDENCIES.md).
+/// v0.23.0 plus exactly the reviewed patches, one commit each (ADR-022,
+/// DEPENDENCIES.md).
 #[test]
 fn e0_1c_fork_is_the_tag_plus_the_patch() {
     // Cargo.lock: the six packages at the fork's tag commit, none upstream.
@@ -169,14 +175,13 @@ fn e0_1c_fork_is_the_tag_plus_the_patch() {
     for name in MDK_PACKAGES {
         assert!(
             patch.contains(&format!(
-                "{name} = {{ git = \"https://github.com/kidulinim/mdk\", tag = \"v0.23.0-inim.1\" }}"
+                "{name} = {{ git = \"https://github.com/kidulinim/mdk\", tag = \"{FORK_TAG}\" }}"
             )),
             "{name} patched to the fork tag"
         );
     }
-    // The fork's checkout: HEAD is the pinned commit, its one parent is
-    // v0.23.0, and the change between them is the reviewed patch byte for
-    // byte.
+    // The fork's checkout: HEAD is the pinned commit, a series of one commit
+    // per reviewed patch on v0.23.0.
     // Cargo checks a git dependency out under $CARGO_HOME/git/checkouts/
     // <repository>-<hash>/<first 7 hex of the commit>, as a git work tree.
     let cargo_home = std::env::var_os("CARGO_HOME")
@@ -191,42 +196,61 @@ fn e0_1c_fork_is_the_tag_plus_the_patch() {
         .collect();
     let checkout = checkouts.first().expect("the fork checkout").as_path();
     assert_eq!(git(checkout, &["rev-parse", "HEAD"]).trim(), FORK_COMMIT);
+    // One commit per reviewed patch on v0.23.0, oldest first: HEAD~n is
+    // v0.23.0, every commit has one parent, and each commit's change is its
+    // patch byte for byte.
+    let n = FORK_PATCHES.len();
     assert_eq!(
-        git(checkout, &["rev-list", "--parents", "-n", "1", "HEAD"]).trim(),
-        format!("{FORK_COMMIT} {MDK_V0_23_0}"),
-        "one commit on v0.23.0"
+        git(checkout, &["rev-parse", &format!("HEAD~{n}")]).trim(),
+        MDK_V0_23_0,
+        "{n} commits on v0.23.0"
     );
-    let diff = git(
-        checkout,
-        &[
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--full-index",
-            "--no-renames",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "HEAD^",
-            "HEAD",
-        ],
-    );
-    let reviewed = std::fs::read_to_string(
-        workspace()
-            .parent()
-            .expect("repository")
-            .join("docs/patches/mdk/0001-witness-completeness.patch"),
-    )
-    .expect("the reviewed patch");
-    let reviewed = &reviewed[reviewed.find("diff --git").expect("a diff")..];
-    assert!(
-        diff == reviewed,
-        "the fork differs from v0.23.0 by exactly the reviewed patch"
-    );
+    let mut sizes = Vec::new();
+    for (i, file) in FORK_PATCHES.iter().enumerate() {
+        let commit = git(checkout, &["rev-parse", &format!("HEAD~{}", n - 1 - i)])
+            .trim()
+            .to_string();
+        let parents = git(checkout, &["rev-list", "--parents", "-n", "1", &commit]);
+        assert_eq!(
+            parents.split_whitespace().count(),
+            2,
+            "{file}: one parent ({parents})"
+        );
+        let diff = git(
+            checkout,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--full-index",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                &format!("{commit}^"),
+                &commit,
+            ],
+        );
+        let reviewed = std::fs::read_to_string(
+            workspace()
+                .parent()
+                .expect("repository")
+                .join("docs/patches/mdk")
+                .join(file),
+        )
+        .expect("the reviewed patch");
+        let reviewed = &reviewed[reviewed.find("diff --git").expect("a diff")..];
+        assert!(
+            diff == reviewed,
+            "commit {} differs from docs/patches/mdk/{file}",
+            &commit[..9]
+        );
+        sizes.push(format!("{file} ({} diff bytes)", diff.len()));
+    }
     support::report(&format!(
-        "E0-1c MDK packages {fork:?} from the fork {}; fork = v0.23.0 ({}) + docs/patches/mdk/0001-witness-completeness.patch ({} diff bytes)",
+        "E0-1c MDK packages {fork:?} from the fork {} ({FORK_TAG}); fork = v0.23.0 ({}) + {}",
         &FORK_COMMIT[..9],
         &MDK_V0_23_0[..9],
-        diff.len()
+        sizes.join(" + ")
     ));
 }
 

@@ -20,7 +20,7 @@
 #       root (toolchain.txt last line = uid), so the skip is never silent
 #   C7  e0-report.txt: the E-0 measurements were written (E0-1a, E0-1b,
 #       E0-1c, E0-2a, E0-2b, E0-3, E0-4a, E0-4e PASS, E0-5, E0-6 n=2/32/100;
-#       and V8, whose engine-level harness reports here)
+#       and V8 and V10, whose engine-level harness reports here)
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK)
@@ -135,6 +135,7 @@ v6_policy_refusal_pauses_commits_and_ends_messages
 v7_rejoin_offer_follows_its_author
 v8_same_messages_select_the_same_branch
 v9_removed_member_gets_the_ack_of_its_regenerated_message
+v10_a_member_back_in_an_epoch_it_sent_in_is_heard
 a_messages_on_both_branches
 a_one_message_on_the_tie_break_losing_branch
 a_message_on_the_winning_branch_after_the_switch
@@ -191,7 +192,7 @@ else
 fi
 # C7
 if [ -f e0-report.txt ]; then
-  for m in '^E0-1a ' '^E0-1b ' '^E0-1c ' '^E0-2a ' '^E0-2b ' '^E0-3 ' '^E0-4a ' '^E0-4e .* PASS ' '^E0-5 ' '^E0-6 n=2:' '^E0-6 n=32:' '^E0-6 n=100:' '^V8 '; do
+  for m in '^E0-1a ' '^E0-1b ' '^E0-1c ' '^E0-2a ' '^E0-2b ' '^E0-3 ' '^E0-4a ' '^E0-4e .* PASS ' '^E0-5 ' '^E0-6 n=2:' '^E0-6 n=32:' '^E0-6 n=100:' '^V8 ' '^V10 '; do
     grep -q -E "$m" e0-report.txt || fail "C7:$m"
   done
 else

@@ -1,0 +1,290 @@
+From 64f6d470c588ad83dfdcf76b6756f1012d3520e8 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:51:11 +0000
+Subject: [PATCH] cgka-engine: own sender ratchet after a rebuild (INIM patch
+ 0002)
+
+A device that sent application messages in an epoch, was moved off that
+branch by a reorg and came back to the same epoch (same epoch
+authenticator) reused their sender-ratchet generations. The canonical apply
+rolls live state back to a retained anchor and replays the selected branch;
+anchors are captured at each epoch's entry, so the rebuilt tip restarted the
+device's own application ratchet at the epoch's first generation. Its next
+message took a generation every receiver had already consumed: they refused
+it (OpenMLS SecretReuseError, reported as Ignored { InvalidEncoding }) while
+the sender saw it published, and one key encrypted two plaintexts.
+
+OpenMlsApplyOutput now reports rebuilt_from_anchor. After such an apply, in
+the same transaction, the convergence pass counts this device's application
+rows of the tip epoch whose own_application_stamp names the tip's epoch
+authenticator and encrypts and drops one empty application message per row
+(never sent), so the next real message takes the next unused generation.
+Counting can only overshoot; a skipped generation is harmless to receivers
+(far below maximum_forward_distance). With proposals pending nothing can be
+sent in that epoch until a commit moves to fresh secrets, so the ratchet is
+left alone. Handshake messages are plaintext, so only the application
+ratchet is concerned.
+
+Tests (fail on v0.23.0-inim.1, pass here):
+- epoch_sealed_transport::own_ratchet_a_member_back_in_an_epoch_it_sent_in_is_heard
+- epoch_sealed_transport::own_ratchet_passes_without_a_rebuild_leave_the_ratchet_alone
+On v0.23.0 alone the same loss reproduces with five members (see INIM
+results finding 12).
+
+Local checks: cargo test -p cgka-engine --features
+test-policy-overrides,test-crash-hooks (1250 passed: unit 276, engine 951,
+crash_recovery_sqlite 22, convergence_policy_pin 1); clippy -D warnings
+(default and both test features); fmt.
+
+INIM fork of marmot-protocol/mdk v0.23.0 (MIT). See INIM DEPENDENCIES.md and
+ADR-022. Remove when MDK ships the same rule and INIM's V1 passes on it.
+---
+ .../own-sender-ratchet-after-rebuild.md       |  3 +
+ .../src/distributed_convergence.rs            | 89 +++++++++++++++++++
+ crates/cgka-engine/src/openmls_projection.rs  |  7 ++
+ .../tests/engine/epoch_sealed_transport.rs    | 86 ++++++++++++++++++
+ 4 files changed, 185 insertions(+)
+ create mode 100644 crates/cgka-engine/changelog.d/own-sender-ratchet-after-rebuild.md
+
+diff --git a/crates/cgka-engine/changelog.d/own-sender-ratchet-after-rebuild.md b/crates/cgka-engine/changelog.d/own-sender-ratchet-after-rebuild.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..89ab2ee3cbc46fcf0e31b59b5bd08e7e055269e7
+--- /dev/null
++++ b/crates/cgka-engine/changelog.d/own-sender-ratchet-after-rebuild.md
+@@ -0,0 +1,3 @@
++### Fixed
++
++- A device that sent application messages in an epoch, was moved off that branch by a reorg and came back to the same epoch no longer reuses their sender-ratchet generations. A canonical apply that rolls back to a retained anchor rebuilds the tip from its epoch-entry snapshot, which restarted the device's own application ratchet at the epoch's first generation: its next message reused a generation the receivers had already consumed, every receiver refused it (`SecretReuseError`, reported as `Ignored { InvalidEncoding }`) while the sender saw it published, and one key encrypted two plaintexts. After such an apply the engine now moves its own ratchet past the application messages it already sent in the rebuilt epoch.
+diff --git a/crates/cgka-engine/src/distributed_convergence.rs b/crates/cgka-engine/src/distributed_convergence.rs
+index 419068716fa39b71ca3d70b6b6ffe96020cddeb9..97fdcef862498dd9a41203666a28c1ee9597f34f 100644
+--- a/crates/cgka-engine/src/distributed_convergence.rs
++++ b/crates/cgka-engine/src/distributed_convergence.rs
+@@ -2536,6 +2536,13 @@ impl<S: StorageProvider> Engine<S> {
+                     replay_profile_policy,
+                     sibling_context.as_ref(),
+                 )?;
++                // INIM patch 0002: a tip rebuilt from retained anchors restarts
++                // this device's own application sender ratchet; move it past
++                // what it already sent in that epoch, in the same transaction.
++                if output.rebuilt_from_anchor {
++                    self.advance_own_application_ratchet_in(storage, group_id)
++                        .map_err(|error| OpenMlsProjectionError::Replay(error.to_string()))?;
++                }
+                 // Membership cleanup belongs to canonical apply: a failed queue or
+                 // leave-request write must roll back MLS and the completed pass too.
+                 let membership_effects = if let Some(before) = previous_membership.as_ref() {
+@@ -3379,6 +3386,88 @@ fn decode_convergence_policy(
+     Ok(policy)
+ }
+ 
++/// Every state an own application message's stored row can be in.
++const OWN_APPLICATION_ROW_STATES: [MessageState; 7] = [
++    MessageState::Sent,
++    MessageState::Created,
++    MessageState::Processed,
++    MessageState::Retryable,
++    MessageState::ConvergenceDeferred,
++    MessageState::EpochInvalidated,
++    MessageState::Failed,
++];
++
++impl<S: StorageProvider> Engine<S> {
++    /// INIM patch 0002 (own sender ratchet after a rebuild). A canonical apply
++    /// that rolled back to a retained anchor rebuilt the tip epoch's OpenMLS
++    /// state from its epoch-entry snapshot, so this device's application
++    /// sender ratchet starts again at the epoch's first generation. When the
++    /// device already sent application messages in that same epoch (same
++    /// epoch authenticator) before a reorg took it off the branch, its next
++    /// message would reuse their generations: every receiver that consumed
++    /// them rejects it (`SecretReuseError`), and one key encrypts twice.
++    ///
++    /// Moves the ratchet past them: one empty application message per own
++    /// message of the epoch is encrypted and dropped, never sent. Counting
++    /// can only overshoot (if the rebuilt state had already consumed some),
++    /// and a skipped generation is harmless to receivers, far below
++    /// `maximum_forward_distance`. With proposals pending in the rebuilt
++    /// state no application message can be sent in this epoch until a commit
++    /// moves to fresh secrets, so the ratchet is left alone. Returns how many
++    /// generations were advanced.
++    pub(crate) fn advance_own_application_ratchet_in(
++        &self,
++        storage: &S,
++        group_id: &GroupId,
++    ) -> Result<u32, EngineError> {
++        let Some(mut mls_group) = self.load_mls_group_in(storage.mls_storage(), group_id)? else {
++            return Ok(0);
++        };
++        if !mls_group.is_active() || mls_group.pending_proposals().next().is_some() {
++            return Ok(0);
++        }
++        let epoch = mls_group.epoch().as_u64();
++        let authenticator = hex::encode(mls_group.epoch_authenticator().as_slice());
++        let me = self.identity.self_id().clone();
++        let mut sent = 0_u32;
++        for record in storage.list_messages_in_states(
++            group_id,
++            &OWN_APPLICATION_ROW_STATES,
++            EpochId(epoch),
++        )? {
++            if record.epoch.0 != epoch {
++                continue;
++            }
++            let Ok(payload) = StoredMessagePayload::decode(&record.payload) else {
++                continue;
++            };
++            if payload.own_application_stamp().is_some_and(|stamp| {
++                stamp.sender == me && stamp.source_epoch_authenticator == authenticator
++            }) {
++                sent = sent.saturating_add(1);
++            }
++        }
++        if sent == 0 {
++            return Ok(0);
++        }
++        let provider =
++            crate::provider::EngineOpenMlsProvider::<S>::new(&self.crypto, storage.mls_storage());
++        let signer = self.signer_for_ciphersuite(mls_group.ciphersuite())?;
++        for _ in 0..sent {
++            mls_group
++                .create_message(&provider, &signer, &[])
++                .map_err(|e| EngineError::Backend(format!("advance own ratchet: {e:?}")))?;
++        }
++        tracing::debug!(
++            target: "cgka_engine::distributed_convergence",
++            method = "advance_own_application_ratchet_in",
++            generations = sent,
++            "rebuilt tip: own application sender ratchet moved past this epoch's own messages"
++        );
++        Ok(sent)
++    }
++}
++
+ #[cfg(test)]
+ pub(crate) mod tests {
+     use std::sync::Arc;
+diff --git a/crates/cgka-engine/src/openmls_projection.rs b/crates/cgka-engine/src/openmls_projection.rs
+index 83c2c6851be869fbc32f62dcceeb526ffa29d8c4..ca0ff1b27932575845020ea9ccccac4f50db6417 100644
+--- a/crates/cgka-engine/src/openmls_projection.rs
++++ b/crates/cgka-engine/src/openmls_projection.rs
+@@ -380,6 +380,11 @@ pub(crate) struct OpenMlsApplyOutput {
+     pub(crate) observations: Vec<OpenMlsReplayObservation>,
+     pub(crate) group_changes: Vec<AppliedGroupChanges>,
+     pub(crate) roster_tag_keys: Vec<RosterTagSighting>,
++    /// The apply rolled live state back to a retained anchor and replayed the
++    /// selected branch: the tip's OpenMLS state was rebuilt from epoch-entry
++    /// snapshots, with this device's own sender ratchet at the epoch's first
++    /// generation (INIM patch 0002, own sender ratchet after a rebuild).
++    pub(crate) rebuilt_from_anchor: bool,
+ }
+ 
+ #[derive(Debug)]
+@@ -3667,6 +3672,7 @@ pub(crate) fn apply_openmls_canonicalization_result_with_profile_policy<S: Stora
+             profile_policy,
+         )?;
+         attach_late_application_source_metadata(&mut apply_output.observations, &late_sources)?;
++        apply_output.rebuilt_from_anchor = rewind_to_retained_anchor;
+         if rewind_to_retained_anchor {
+             crate::test_crash_hooks::pause_if_requested("historical-apply-before-commit");
+         }
+@@ -4222,6 +4228,7 @@ fn apply_openmls_canonicalization_result_inner<S: StorageProvider>(
+             observations: output.observations,
+             group_changes: output.group_changes,
+             roster_tag_keys: output.roster_tag_keys,
++            rebuilt_from_anchor: false,
+         })
+     })
+ }
+diff --git a/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs b/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
+index 9e7f0dc0285f3e356ab060b59eb15c6fcdfd730f..cbcac482119ff8b528b344034e5efcaba3463a98 100644
+--- a/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
++++ b/crates/cgka-engine/tests/engine/epoch_sealed_transport.rs
+@@ -1586,3 +1586,89 @@ fn witness_completeness_witnesses_below_a_tip_count_in_any_arrival_order() {
+         );
+     }
+ }
++
++// ----------------------------------------------------------------------------
++// Own sender ratchet after a rebuild (INIM patch 0002): a member that sent in
++// an epoch, left that branch on witnesses and came back to the same epoch must
++// not reuse the generations of what it already sent there.
++// ----------------------------------------------------------------------------
++
++/// A fork at one epoch, both branches one commit deep. The member `s` on the
++/// branch whose committer wins a full tie sends `x` there, moves to the other
++/// branch when that one alone has a witness quorum, and comes back to the
++/// same epoch when its own branch reaches the quorum too. Returns the members,
++/// `s`, the committer `w` of its branch and `s`'s first message after the
++/// return.
++fn back_in_an_epoch_it_sent_in(tag: &str) -> (Members, usize, usize, TransportMessage) {
++    let mut m = Members::found(tag);
++    // A full tie goes to the smaller committer: `s` sits on that side.
++    let (w, l) = if m.engines[B].self_id().as_slice() < m.engines[A].self_id().as_slice() {
++        (B, A)
++    } else {
++        (A, B)
++    };
++    let (s, o) = if w == B { (D, C) } else { (C, D) };
++    let gw = m.rename(w, "W1");
++    m.deliver(s, &[&gw]);
++    let gl = m.rename(l, "L1");
++    m.deliver(o, &[&gl]);
++    let x = m.chat(s, "s first on W");
++    m.deliver(w, &[&x]);
++    // L alone has two senders: `s` moves there and withdraws `x`.
++    let ml = m.chat(l, "l on L");
++    let mo = m.chat(o, "o on L");
++    m.deliver(l, &[&mo]);
++    m.deliver(o, &[&ml]);
++    m.deliver(s, &[&gl, &ml, &mo]);
++    assert_eq!(
++        m.views()[s].1,
++        "L1",
++        "s moves to the branch with the quorum"
++    );
++    // W reaches the quorum (`w` and `s`'s withdrawn `x`): a full tie, which
++    // W's smaller committer wins, so `s` is back in the epoch it sent `x` in.
++    let mw = m.chat(w, "w on W");
++    m.deliver(s, &[&mw]);
++    assert_eq!(m.views()[s].1, "W1", "s returns to the same epoch of W");
++    let y = m.chat(s, "s again on W");
++    (m, s, w, y)
++}
++
++#[test]
++fn own_ratchet_a_member_back_in_an_epoch_it_sent_in_is_heard() {
++    // Pre-fix, the rebuilt tip restarted `s`'s sender ratchet: `y` reused
++    // `x`'s generation and `w`, which had consumed it, refused `y` as
++    // `Ignored { InvalidEncoding }` (OpenMLS `SecretReuseError`).
++    let (mut m, s, w, y) = back_in_an_epoch_it_sent_in("own-ratchet-back");
++    let group_id = m.group_id.clone();
++    let outcome = m.engines[w].ingest(route(y, &group_id)).unwrap();
++    assert!(
++        matches!(outcome, IngestOutcome::Processed),
++        "the first message after the return reaches the member that consumed \
++         the epoch's earlier one: {outcome:?}"
++    );
++    let z = m.chat(s, "s third on W");
++    let outcome = m.engines[w].ingest(route(z, &group_id)).unwrap();
++    assert!(matches!(outcome, IngestOutcome::Processed), "{outcome:?}");
++}
++
++#[test]
++fn own_ratchet_passes_without_a_rebuild_leave_the_ratchet_alone() {
++    // Later passes that rebuild nothing must not move the ratchet again: the
++    // member's messages keep arriving in order, far below any forward limit.
++    let (mut m, s, w, y) = back_in_an_epoch_it_sent_in("own-ratchet-steady");
++    let group_id = m.group_id.clone();
++    let outcome = m.engines[w].ingest(route(y, &group_id)).unwrap();
++    assert!(matches!(outcome, IngestOutcome::Processed), "{outcome:?}");
++    for i in 0..5 {
++        for member in [A, B, C, D] {
++            m.deliver(member, &[]);
++        }
++        let next = m.chat(s, &format!("s steady {i}"));
++        let outcome = m.engines[w].ingest(route(next, &group_id)).unwrap();
++        assert!(
++            matches!(outcome, IngestOutcome::Processed),
++            "{i}: {outcome:?}"
++        );
++    }
++}

@@ -47,7 +47,7 @@ measurements with `--nocapture`).
 | Row | Test | Pass criterion |
 |---|---|---|
 | E0-1a | `e0_1a_pins` | `Cargo.lock`: every MDK package source is `git+https://github.com/marmot-protocol/mdk?tag=v0.23.0#64d29df981a28d20c9280ecf49edb779ec225d73`; `openmls` source is the git rev `d8f4c85cd43e8ee62723e4ba1d28ec618dd90562`; exactly one `libsqlite3-sys` (rusqlite git rev `0f1ab7393ae5d62d44a94a5a5107c00b23d4ed58`) and `sqlcipher-src` `420.0.0+sqlcipher-4.20.0…`; exactly one `nostr` package (git rev `4904ffb85f60178375a1dda659a61793f36f03b8`, the one MDK uses) |
-| E0-1c | `e0_1c_fork_is_the_tag_plus_the_patch` | (added 2026-12-16, ADR-022) `Cargo.lock`: the six packages of the MDK repository (`cgka-engine`, `cgka-traits`, `fs-private`, `marmot-forensics`, `media-store`, `storage-sqlite`) come from `git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.1#771562304fbb4eef25ccec136017766222fb63d3` and none from upstream; `crates/Cargo.toml` names upstream `v0.23.0` in the dependency lines and maps those six to the fork's tag in `[patch."https://github.com/marmot-protocol/mdk"]`; in the fork's checkout HEAD is that commit, its one parent is `64d29df981a28d20c9280ecf49edb779ec225d73` (v0.23.0), and `git diff` between them equals the diff of `docs/patches/mdk/0001-witness-completeness.patch` byte for byte |
+| E0-1c | `e0_1c_fork_is_the_tag_plus_the_patch` | (added 2026-12-16, ADR-022) `Cargo.lock`: the six packages of the MDK repository (`cgka-engine`, `cgka-traits`, `fs-private`, `marmot-forensics`, `media-store`, `storage-sqlite`) come from `git+https://github.com/kidulinim/mdk?tag=v0.23.0-inim.2#64f6d470c588ad83dfdcf76b6756f1012d3520e8` and none from upstream; `crates/Cargo.toml` names upstream `v0.23.0` in the dependency lines and maps those six to the fork's tag in `[patch."https://github.com/marmot-protocol/mdk"]`; in the fork's checkout HEAD is that commit, `HEAD~2` is `64d29df981a28d20c9280ecf49edb779ec225d73` (v0.23.0), each of the two commits has one parent, and the `git diff` of each equals the diff of `docs/patches/mdk/0001-witness-completeness.patch` and `docs/patches/mdk/0002-own-sender-ratchet-after-rebuild.patch` respectively, byte for byte |
 | E0-1b | `e0_1b_no_transport_crates` | No package in `Cargo.lock` named `transport-*`, `nostr-sdk`, `nostr-relay-pool`, `nostr-gossip`, `nostr-directory`, `nostr-relay-builder`, `marmot-session`, `marmot-app`, `marmot-observability`, `tungstenite`, `tokio-tungstenite`, `async-wsocket`, `reqwest`, `hyper`; `cargo tree -p inim-mls -e normal` contains no `tokio` (the engine needs no async runtime) |
 | E0-2a | `e0_2a_one_to_one` | Alice founds a 1:1 group with Bob (`FoundingGroupCreated`); the Welcome goes raw over the bus (H1); Bob joins; 3 messages each way arrive once, with the right text and a `sender` equal to the author's x-only key (= npub); both at the same epoch with equal exporter secrets; both engine DB files are SQLCipher files (first 16 bytes are not `SQLite format 3\0`) and do not open with another root key |
 | E0-2b | `e0_2b_group_invite_remove` | 3 members: Alice founds with Bob, invites Carol (commit fanout to Bob, Welcome released only after confirmation, H1–H2); each member's message reaches the other two; Alice removes Carol; after the removal Carol's engine reports her removal and does **not** deliver Alice's next message, which Bob receives |
@@ -66,7 +66,10 @@ engine is built from INIM's fork of `v0.23.0`. E0-1a's MDK clause ("every
 MDK package source is `…marmot-protocol/mdk?tag=v0.23.0#64d29df9…`") no
 longer holds and moves to the new row E0-1c, which checks the stronger
 fact: the fork is exactly `v0.23.0` plus the reviewed patch. E0-1a's other
-pins are unchanged and still tested.
+pins are unchanged and still tested. Later the same day, before any CI run
+of E0-1c, the pin moved to `v0.23.0-inim.2` (ADR-022 P-2, results finding
+12): E0-1c checks the fork's series of reviewed patches, one commit each,
+as strictly as before.
 
 ## Decision rule (ADR-001)
 
