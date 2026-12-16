@@ -184,8 +184,9 @@ record.
   in `main` as it ran (register, "Lanes and rules", Evidence). Phase 3 broke
   this once (owner decision 2026-12-15): run 49467038526 ran on `daf2fa2`,
   the close-out was amended into it and `main` got `2b14dd8`; the tag
-  `evidence/p3-daf2fa2` keeps `daf2fa2`, and the D07 close-out moves Phase
-  3's run of record to a run on a commit in `main`.
+  `evidence/p3-daf2fa2` keeps `daf2fa2`. The D07 close-out (2026-12-16)
+  moved Phase 3's run of record to run 49757417238 on `3f34c5d`, a commit in
+  `main`.
 - Criteria for a new experiment go into its matrix before the first run and are
   not revised after it.
 - Pipes into `grep -q` under `set -o pipefail` are order-dependent (the writer
