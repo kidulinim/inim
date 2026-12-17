@@ -16,6 +16,7 @@ members = [
     "inim-mls",
     "inim-wire",
     "inim-node",
+    "inim-i2cp",
 ]
 
 [workspace.package]
@@ -33,6 +34,7 @@ inim-ipc = { path = "inim-ipc" }
 inim-wire = { path = "inim-wire" }
 inim-mls = { path = "inim-mls" }
 inim-node = { path = "inim-node" }
+inim-i2cp = { path = "inim-i2cp" }
 
 # Marmot engine (spec v0.12 §4, ADR-001): the MDK engine crates pinned by git
 # tag v0.23.0 (commit 64d29df9), built from INIM's fork of that tag (the
@@ -62,6 +64,10 @@ subtle = "2.6"
 hex = "0.4"
 sha2 = "0.10"
 hkdf = "0.12"
+# Phase 4 (inim-i2cp): the I2P Destination keys (Ed25519 signing, X25519
+# static key), the versions the OpenMLS RustCrypto provider already locks.
+ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }
+x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

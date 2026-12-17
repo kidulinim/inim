@@ -35,9 +35,10 @@ check the sources below in `crates/Cargo.lock`.
 Engine behaviour INIM relies on (host contract H1–H5, ADR-007): convergence
 cutoff 1 000 ms; background work bounded to 500 ms per call; queued sends
 behind a pending convergence; SQLCipher memory security on (process-wide).
-Test only: `ed25519-dalek` 3.0.0 (the version OpenMLS's RustCrypto provider
-already locks), with which row X7 (AC-T-22) checks the MLS signatures of
-INIM's KeyPackages itself.
+`ed25519-dalek` 3.0.0 (the version OpenMLS's RustCrypto provider already
+locks) is test-only in `inim-node`, where row X7 (AC-T-22) checks the MLS
+signatures of INIM's KeyPackages itself; since Phase 4 WP1 it ships in
+`inim-i2cp` (below).
 Superseded: `mdk-core` 0.8.0 / `openmls` 0.8.3 / MIP `0a827b7` (Path 1,
 closed — [p0-pins.md](docs/plans/p0-pins.md)).
 
@@ -97,9 +98,14 @@ dependencies as resolved on 2026-12-14:
 | `thiserror` | 2.0.21 | error types |
 | `hex` | 0.4.3 | encodings |
 | `tempfile` | 3.27.0 | tests only (and `inim-node`'s test-only feature `sim`) |
+| `ed25519-dalek` | 3.0.0 | `inim-i2cp`: the I2P Destination's signing key (sig type 7): SessionConfig, plain LeaseSet2 and Datagram2 signatures; verification of received Datagram2 (added 2026-12-17, Phase 4 WP1; the version OpenMLS's RustCrypto provider locks, no new package in `Cargo.lock`) |
+| `x25519-dalek` | 3.0.0 | `inim-i2cp`: the Destination's and LeaseSet's X25519 keys (crypto type 4), feature `static_secrets` (added 2026-12-17, same lock rule) |
 
 Test-only tooling: `python3` (standard library only) runs the independent
 decoder of the binding vectors (`crates/ci/wire-vectors.py`, test W3).
+The Phase 4 stand job (`p4-stand`) builds the fork's test-hook router and the
+stand's `e1-keyhelper` from the pinned i2pd sources with the fork's patches
+(as the fork CI does) and reads `i2pd-fork/scripts/` without changing it.
 
 Every version that ships goes into this file. MSRV 1.90 of the engine-free
 crates is checked by the `build-core` workflow (job `msrv`).

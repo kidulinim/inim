@@ -6,8 +6,9 @@
 # "success" is declared only when the logs prove it (the job status alone is
 # not trusted, same rule as i2pd-fork/scripts/ci-evidence.sh):
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
-#       docs/plans/e0-test-matrix.md and docs/plans/p3-test-matrix.md is
-#       listed as "... ok" (CRITERIA below is generated from those tables;
+#       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
+#       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
+#       V2) is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -164,6 +165,8 @@ f1_validation
 f2_distribution
 f3_display
 f4_import
+keyhelper_vectors
+control_frames_match_inimctl
 "
 
 overall="$OVERALL"

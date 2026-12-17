@@ -40,8 +40,9 @@ access. How does an npub alone lead to a way of contacting its owner?
 
 **Discovery slots.** For an npub `P` and slot `i = 0 … K−1` (K = 4), every
 INIM app computes the same **discovery Destination** `D_i`: its signing key
-from `SHA-256("INIM/discovery/v1" ‖ P ‖ i)` (RedDSA, as every INIM
-Destination), its X25519 key and one client-auth key the same way. Nothing
+from `SHA-256("INIM/discovery/v1" ‖ P ‖ i)` (Ed25519, sig type 7, as every
+INIM Destination; its Encrypted LeaseSet is signed with the blinded RedDSA
+key, type 11), its X25519 key and one client-auth key the same way. Nothing
 is looked up to find `D_i`; it follows from the npub.
 
 **The record.** The owner publishes in each slot an Encrypted LeaseSet with
@@ -98,11 +99,44 @@ the slot carries leases of the link Destination.
   discovery link's Destination is closed at once, so no new request can
   arrive; records already published stay in the network until they expire
   — at most until the end of the next UTC day, since records are published
-  a day ahead — but lead nowhere. **On again:** a new discovery link with
+  a day ahead, and up to a year where a dishonest helper keeps publishing
+  (below) — but lead nowhere. **On again:** a new discovery link with
   new keys, published under the same slots; found again within minutes. An
   agent changing it is an `approval_required` action (§10.3).
 - The discovery link is separate from the links a person shares by hand
   (ADR-005); switching discovery does not touch them.
+
+## When the owner is offline: helpers (owner, 2026-12-17)
+
+Records must appear every day, but a person may be offline for a month or a
+year. The owner decided a horizon of **one year**.
+
+- **Pre-signed records.** The owner's app gives a few of the owner's
+  contacts — the **helpers**, chosen by the app among contacts that are often
+  online, visible and changeable in the settings — the npub-signed records
+  for each of the next **365 days** (one record per day, about 130 KB per
+  helped person on each helper). Building a slot's Encrypted LeaseSet needs
+  only the slot keys, which every app can compute (Facts 1); the record is
+  what only the npub can sign. The owner's app renews the bundle whenever it
+  is online, so the year always runs from the owner's last visit.
+- **Publishing.** Each helper's app publishes the next day's record in the
+  four slots, as the owner would (lock the day, a day ahead). Several
+  publishers of the same day's record do no harm: an i2pd floodfill replaces
+  a stored LeaseSet only by a strictly newer `published`, so it keeps the
+  first copy (Java I2P: *verify*).
+- **Requests while the owner is away.** A searcher's app that found the
+  record keeps the link request and retries delivering it to the link
+  Destination with growing intervals, for up to a year; the request reaches
+  the owner when the owner's app is online again.
+- **Limits.** A helper's load (how many people one app helps, what it
+  publishes per day) is capped; the numbers are fixed in WP4 with the
+  measured cost of a publish.
+- **Switching off.** The owner's app tells its helpers to stop and closes
+  the discovery link's Destination, so new requests lead nowhere at once.
+  Records already given out stay valid until their day: an honest helper
+  stops, a **dishonest contact can keep publishing them for up to a year**.
+  They then lead to a closed link Destination. "On again" creates a new
+  discovery link and new bundles.
 
 ## Rejected
 
@@ -120,5 +154,9 @@ the slot carries leases of the link Destination.
   an attacker holding the slot keys on the stand — what each mitigation
   achieves, measured and recorded; off stops requests at once, on again
   works; agents off by default.
+- Helpers (WP4): an owner offline on the stand stays findable through a
+  helper; a request waits at the searcher and is delivered when the owner
+  returns; switching off stops honest helpers; the helper limits with their
+  measured cost.
 - On the real network (WP6 b): time to find an npub; records found on
   stock floodfills.

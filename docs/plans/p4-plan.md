@@ -5,8 +5,9 @@
 [ADR-018](../adr/ADR-018-encrypted-leaseset-construction.md),
 [ADR-021](../adr/ADR-021-i2p-transport-binding.md),
 [ADR-023](../adr/ADR-023-lanes.md). Criteria per work package go into
-`p4-test-matrix.md` before that package's first run (the file is created
-with WP1).
+[`p4-test-matrix.md`](p4-test-matrix.md) before that package's first run;
+results in [`p4-results.md`](p4-results.md). WP1 delivered 2026-12-17
+(crate `inim-i2cp`, job `p4-stand`).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -23,6 +24,8 @@ two real routers carry the conversation end to end.
 | D4 | **Lanes**: more peers than one LeaseSet holds (78) go to further Destinations of the profile. | ADR-023 |
 | D5 | LeaseSet padding: **one bucket, T = 82** (App. E item 3; L2's recommendation, confirmed by the owner the same day, as the lane cap of 8). Rule: if lookups of an 82-entry LeaseSet fail on the real network noticeably more often than of a 16-entry one (§7 below), the numbers go back to the owner. | spec §7.5 |
 | D6 | **Discovery by npub**: an npub alone finds its owner. Four npub-derived slots carry an npub-signed record with the owner's discovery link; cannot be forged or read, can be blocked by an attacker targeting one npub (mitigations measured). First start asks, "yes" preselected; agents and headless off by default; switchable at any time. | ADR-024, spec §6.5 |
+| D7 | Discovery while the owner is offline: **helpers** — contacts that hold the owner's npub-signed records for the next **365 days** (horizon decided by the owner) and publish them daily; requests wait at the searcher for up to a year; a dishonest helper can keep a switched-off discovery visible for up to a year (it leads to a closed link Destination) | ADR-024 |
+| D8 | A router in Rust (for example `emissary`, an I2P router in Rust: NTCP2, SSU2, I2CP and SAMv3) is evaluated **after the app works end to end**, as a later improvement; Phase 4 stays on the i2pd fork | §9 below |
 
 ## 2. Scope
 
@@ -103,7 +106,9 @@ AC-T-30. Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the
-fork's `netdb.publish` (an L1 patch, F-13). Rows: D10, AC-T-32.
+fork's `netdb.publish` (an L1 patch, F-13); then the helpers (D7, ADR-024:
+the 365-day bundle, publishing by a helper, the waiting request, the helper
+limits with their measured cost). Rows: D10, AC-T-32.
 
 **WP5 — `inimd` and the CLI.**
 The router as a child process with a generated config (desktop/headless),
@@ -153,3 +158,16 @@ patch where possible, each with its own CI run of record and close-out.
   stand's pass/fail; its runs are evidence with their own criteria.
 - **Battery** of lanes and enrollment/link Destinations on Android: costs
   are known once E-8 has run; Phase 4 runs on desktop/headless.
+
+## 9. Later (after the app works end to end)
+
+- **Router in Rust (D8).** The fork carries 21 patches, several for upstream
+  bugs that stay unfixed, and strips most of i2pd. A router in Rust in the
+  same process as the core is worth an evaluation once INIM works end to
+  end: candidates (`emissary` first), what INIM needs of a router (the F-1 …
+  F-12 behaviour, NTCP2/SSU2, floodfill interplay with stock routers,
+  Android), interoperability on the real network, maintenance and licence.
+  The I2CP and control-channel boundary of `inim-i2cp` is what such a
+  router would have to offer, so the core does not depend on the choice.
+  The spec keeps "pure-Rust router" under Phase 13+ (§13); this item only
+  brings the evaluation forward to when the app works.

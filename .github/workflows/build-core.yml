@@ -1,7 +1,8 @@
 name: build-core
 # INIM Rust core CI (lane L3: crates/ only; docs/PROJECT-STATUS.md → Parallel
-# work). Independent of build-i2pd-fork: it never touches i2pd-fork/ and an L3
-# branch reruns only this workflow.
+# work). Independent of build-i2pd-fork: it never changes i2pd-fork/ and an L3
+# branch reruns only this workflow (job p4-stand reads i2pd-fork/ to build the
+# stand, as below).
 #
 # Jobs:
 #   msrv  — `cargo build --locked` of every target of the crates without the
@@ -16,6 +17,13 @@ name: build-core
 #           test-only code; then the record goes to the ci-evidence branch
 #           under runs/<sha>/core/<run id>-<attempt>/ with validation C1–C9
 #           (crates/ci/core-evidence.sh), also on red runs.
+#   p4-stand — Phase 4 stand tests (docs/plans/p4-test-matrix.md): the fork's
+#           test-hook router built from the pinned i2pd with the patch series
+#           (i2pd-fork/ read only), the four-router loopback stand
+#           (e1-stand.sh) and the Rust tests of crates/inim-i2cp/tests/stand.rs
+#           against it (crates/ci/p4-stand.sh); record under
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P4
+#           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
@@ -50,7 +58,7 @@ jobs:
         working-directory: crates
         run: |
           set -o pipefail
-          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
+          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -145,3 +153,73 @@ jobs:
         run: |
           set -o pipefail
           sh crates/ci/core-evidence.sh
+
+  p4-stand:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60  # router build ~10 min, stand start ~2-4 min (one retry allowed), tests ~2 min
+    # contents: write only for the final evidence step (ci-evidence branch, never main).
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        id: deps
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev \
+            libssl-dev zlib1g-dev netcat-openbsd pkg-config
+
+      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+        id: fetch
+        env:
+          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+
+      - name: Apply the patch series and build the test-hook router (i2pd-fork/ read only)
+        id: router
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          bash ../i2pd-fork/scripts/apply-patches.sh 2>&1 | tee ../p4-router.log
+          make -j"$(nproc)" NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../p4-router.log
+          test -x ./i2pd
+          nm -C ./i2pd > ../p4-nm.txt
+          grep -q MaybeLoadTestKeyRing ../p4-nm.txt
+          echo "hook symbol present" | tee -a ../p4-router.log
+
+      - name: Record toolchain (crates/rust-toolchain.toml)
+        working-directory: crates
+        run: |
+          set -o pipefail
+          rustup show active-toolchain
+          { rustc --version; cargo --version; cc --version | head -1; } | tee ../p4-toolchain.txt
+
+      - name: Phase 4 stand tests (crates/ci/p4-stand.sh)
+        id: stand
+        run: |
+          set -o pipefail
+          I2PD="$PWD/i2pd-src/i2pd" I2PD_SRC="$PWD/i2pd-src" OUT="$PWD/p4-out" \
+            bash crates/ci/p4-stand.sh 2>&1 | tee p4-stand.log
+
+      - name: Record evidence to ci-evidence branch
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OVERALL: ${{ job.status }}
+          S_DEPS: ${{ steps.deps.outcome }}
+          S_FETCH: ${{ steps.fetch.outcome }}
+          S_ROUTER: ${{ steps.router.outcome }}
+          S_STAND: ${{ steps.stand.outcome }}
+          CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          set -o pipefail
+          sh crates/ci/p4-evidence.sh
