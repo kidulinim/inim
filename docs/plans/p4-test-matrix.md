@@ -64,6 +64,9 @@ results). The tests are not retried.
 
 ## WP2 — Encrypted LeaseSet builder (`crates/inim-els`)
 
+**Met** in CI run 50167011729 (commit `7f64702`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 Criteria fixed on 2026-12-18, before the first run. With the CI run of
 record WP2 closes **AC-P1-F03** (the core pads the client list: one bucket,
 T = 82) and ADR-018 **C-7** (the `els*` stand modes with the Rust builder).

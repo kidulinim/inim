@@ -7,7 +7,9 @@
 [ADR-023](../adr/ADR-023-lanes.md). Criteria per work package go into
 [`p4-test-matrix.md`](p4-test-matrix.md) before that package's first run;
 results in [`p4-results.md`](p4-results.md). WP1 complete 2026-12-17
-(crate `inim-i2cp`, job `p4-stand`; CI run of record 50139658594).
+(crate `inim-i2cp`, job `p4-stand`; CI run of record 50139658594). WP2
+complete 2026-12-18 (crate `inim-els`, the `els*` stand modes with the Rust
+builder; CI run of record 50167011729; closes AC-P1-F03).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its

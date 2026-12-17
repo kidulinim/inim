@@ -13,13 +13,13 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.12 |
 | Current phase | **Phase 4 — enrollment and real I2P transport** (started 2026-12-17 before the Phase 1 gate, owner decision; [plan](docs/plans/p4-plan.md)) |
 | Last milestone | **E-7 and E-9 passed** — restart persistence of Destination and authorization; traffic audit, interop with stock i2pd floodfills; CI run of record [49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809) ([E-7](docs/plans/e7-results.md), [E-9](docs/plans/e9-results.md)). Before: Phase 3 done (13 of 13), run [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) |
-| Next | Phase 4 WP2 (Encrypted LeaseSet builder in Rust; WP1, the I2CP and control-channel client `inim-i2cp` with the stand job `p4-stand`, complete: CI run 50139658594); **E-8** on the owner's tablet and the Phase 1 gate review when the tablet is free; Phase 0 sign-off; see Parallel work |
+| Next | Phase 4 WP3 (`inim-transport`: lanes, enrollment and link Destinations over the fork, ADR-025) and, in parallel, WP4 (contact establishment); WP1 (`inim-i2cp`, CI run 50139658594) and WP2 (`inim-els`, the Encrypted LeaseSet builder, CI run 50167011729) complete; **E-8** on the owner's tablet and the Phase 1 gate review when the tablet is free; Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 27 %** of the project (effort estimate); criteria register: **56 of 160 (35 %)** |
-| Latest status audit | 2026-12-17 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 27 %** of the project (effort estimate); criteria register: **57 of 160 (35 %)** |
+| Latest status audit | 2026-12-18 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (160 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 56 of 160. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 92 % (E-8 and the gate review left), Phase 2 done, Phase 3 done (run of record 49811179607), Phase 4 planned (its weight raised for the public contact link, lanes and discovery by npub, owner 2026-12-17), Phases 5–12 not started → ≈ 27 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (160 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 57 of 160. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 92 % (E-8 and the gate review left), Phase 2 done, Phase 3 done (run of record 49811179607), Phase 4 planned (its weight raised for the public contact link, lanes and discovery by npub, owner 2026-12-17), Phases 5–12 not started → ≈ 27 % of the total.
 
 ## What INIM is intended to provide
 
@@ -80,7 +80,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **Phase 4** ([plan](docs/plans/p4-plan.md)): WP1 I2CP and control-channel client in Rust, WP2 the Encrypted LeaseSet builder, then the transport with lanes, contact establishment (invitations, the new public contact link and discovery by npub alone), `inimd`, two real routers. Owner decisions of 2026-12-17 in [ADR-005](docs/adr/ADR-005-card-invitation-enrollment.md), [ADR-023](docs/adr/ADR-023-lanes.md) and [ADR-024](docs/adr/ADR-024-discovery-by-npub.md). **E-8** (Android resource use) and the Phase 1 gate review follow when the owner's tablet is free.
+1. **Phase 4** ([plan](docs/plans/p4-plan.md)): WP1 I2CP and control-channel client in Rust and WP2 the Encrypted LeaseSet builder (both done), then the transport with lanes, contact establishment (invitations, the new public contact link and discovery by npub alone), `inimd`, two real routers. Owner decisions of 2026-12-17 in [ADR-005](docs/adr/ADR-005-card-invitation-enrollment.md), [ADR-023](docs/adr/ADR-023-lanes.md) and [ADR-024](docs/adr/ADR-024-discovery-by-npub.md). **E-8** (Android resource use) and the Phase 1 gate review follow when the owner's tablet is free.
 2. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now
@@ -116,7 +116,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Pinning, ADRs, experiment plan; resolve blocking `[TV]` items; E-0 | IN PROGRESS — 6/7 criteria; pins and E-0 verified by run 49204527254; sign-off left |
-| 1 | i2pd fork and transport proof of concept; experiments E-1…E-10 (E-10 by owner decision, 2026-12-14) | IN PROGRESS — 30/33 criteria (E-1, E-2, E-3, E-4, E-5, E-6, E-7, E-9, E-10, F-1, F-2, F-4…F-12, ADR-002, ADR-018, Appendix B B-01…B-07, the E-10 gate decision); left: E-8, the gate review, F-3 (Phase 4) |
+| 1 | i2pd fork and transport proof of concept; experiments E-1…E-10 (E-10 by owner decision, 2026-12-14) | IN PROGRESS — 31/33 criteria (E-1, E-2, E-3, E-4, E-5, E-6, E-7, E-9, E-10, F-1…F-12 — F-3 by the core in Phase 4 WP2, ADR-002, ADR-018, Appendix B B-01…B-07, the E-10 gate decision); left: E-8, the gate review |
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | DONE — 7/7, verified by `build-core` run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) |
 | 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | DONE — 13/13 criteria (D01…D09, AC-T-16, AC-T-17, AC-T-22, AC-T-23; run of record 49811179607) |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation and public contact link, discovery by npub, Enrollment, credential rotation, allowlist, `transport.offer`, lanes, two real routers | IN PROGRESS — planned 2026-12-17 ([plan](docs/plans/p4-plan.md)); 0/23 |

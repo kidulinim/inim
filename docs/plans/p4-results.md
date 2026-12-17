@@ -84,7 +84,30 @@ seeds, four of them with a rejoin) and the new V13.
 
 ## WP2 — Encrypted LeaseSet builder (`crates/inim-els`)
 
-**Status:** implemented; CI run of record pending.
+**Status:** COMPLETE — criteria met in the CI run of record 50167011729
+(commit `7f64702`, workflow `build-core`: `msrv`, `core`, `p4-stand` all
+success). Closes AC-P1-F03 and ADR-018 C-7.
+
+### Run of record: CI run 50167011729 (commit `7f64702`)
+
+Evidence: `ci-evidence` → `runs/7f647022…/core/50167011729-1/` and
+`runs/7f647022…/p4/50167011729-1/`, checked by L2 from that branch.
+
+| Check | Result |
+|---|---|
+| `core` | `overall: success`, `validation: C1-C9 ok`, 180 tests passed (171 before WP2); U2 (`blind`, `reddsa`), W1 `size_is_one_bucket_whatever_the_counts`, W2 `every_client_and_the_self_entry_open_it_nobody_else`, W3 `c3_rules`, W4 `client_list_limits`, W5 `i2pd_vectors` ok |
+| `msrv` | success (`inim-els` builds on Rust 1.90) |
+| `p4-stand` | `overall: success`, `validation: P1-P6 ok`; stand started at the first attempt; WP1 rows S1 … S11 PASS again (`keyhelper_live`, `stand_wp1` ok, 99 s) |
+| W6, W7 | `live_against_i2pd` ok (0.7 s): fresh vectors byte-equal with the job's `libi2pd.a`; a Rust-built LeaseSet opened by i2pd with every authorised key, refused for a stranger, accepted by F-12 |
+| W8 `els1` | rc 0, 175 s; 7 of 7 `OK`; 3 LeaseSets accepted, all Rust-built (1, 2, 3 leases); resolve 22:06:11 result 0, ping received at once, pong 2 s later |
+| W8 `els2` | rc 0, 181 s; 5 of 5 `OK`; 3 LeaseSets accepted; resolve refused (result 1, `Client cookie DH not found` on cli) |
+| W8 `elsdeny` | rc 0, 204 s; 7 of 7 `OK`; 5 LeaseSets accepted; resolved, the ping dropped by F-4 (`not_allowlisted=1`, one line) |
+| W8 `elsrevoke` | rc 0, 190 s; 7 of 7 `OK`; 5 LeaseSets accepted; the unsolicited republish (published 1797545729) accepted once and confirmed 12 s later; a fresh session B refused (result 1) |
+| `els-builder.log` | 16 lines = the 16 F-12 accept lines of the four modes; every one 3991 bytes, leases + clients + dummies + 1 = 82 |
+
+The coder's report of this run gave four of elsrevoke's five accept lines
+(1797545725 left out when copying); `els/elsrevoke.txt` in `ci-evidence`
+has all five and P6 checked them.
 
 ### Reference and vectors
 
