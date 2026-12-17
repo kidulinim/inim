@@ -13,7 +13,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.12 |
 | Current phase | **Phase 4 — enrollment and real I2P transport** (started 2026-12-17 before the Phase 1 gate, owner decision; [plan](docs/plans/p4-plan.md)) |
 | Last milestone | **E-7 and E-9 passed** — restart persistence of Destination and authorization; traffic audit, interop with stock i2pd floodfills; CI run of record [49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809) ([E-7](docs/plans/e7-results.md), [E-9](docs/plans/e9-results.md)). Before: Phase 3 done (13 of 13), run [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) |
-| Next | Phase 4 WP1 (I2CP and control-channel client in Rust, crate `inim-i2cp`, job `p4-stand`) — implemented, CI run of record pending; WP2 (Encrypted LeaseSet builder); **E-8** on the owner's tablet and the Phase 1 gate review when the tablet is free; Phase 0 sign-off; see Parallel work |
+| Next | Phase 4 WP2 (Encrypted LeaseSet builder in Rust; WP1, the I2CP and control-channel client `inim-i2cp` with the stand job `p4-stand`, complete: CI run 50139658594); **E-8** on the owner's tablet and the Phase 1 gate review when the tablet is free; Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 27 %** of the project (effort estimate); criteria register: **56 of 160 (35 %)** |

@@ -291,6 +291,10 @@ Phase 3 moves to that run, which is on a commit in `main`.
     fix with the network settled, all 12 once after it. The slow clock is a
     simulator knob (`NodeOptions::monotonic`, `SimNet::slow_engine`); V1
     itself keeps the system clock, which is how the defect showed.
+    Verified in CI run 50139658594 (commit `27eb5b6`, `core` C1–C9 ok): V13
+    passed (12 messages deferred at Erin, her copy at epoch 5, none
+    missing), V1 passed on all 20 seeds (four with a rejoin: 1001, 1003,
+    1012, 1018) and V1b on all 20; the fault suite took 612 s.
 
 ## Not done in Phase 3 (by design)
 Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8);

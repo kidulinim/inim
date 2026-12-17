@@ -6,8 +6,8 @@
 [ADR-021](../adr/ADR-021-i2p-transport-binding.md),
 [ADR-023](../adr/ADR-023-lanes.md). Criteria per work package go into
 [`p4-test-matrix.md`](p4-test-matrix.md) before that package's first run;
-results in [`p4-results.md`](p4-results.md). WP1 delivered 2026-12-17
-(crate `inim-i2cp`, job `p4-stand`).
+results in [`p4-results.md`](p4-results.md). WP1 complete 2026-12-17
+(crate `inim-i2cp`, job `p4-stand`; CI run of record 50139658594).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its

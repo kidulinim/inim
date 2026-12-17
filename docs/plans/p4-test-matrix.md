@@ -9,6 +9,9 @@ Lane L3 (`crates/`). The stand job uses `i2pd-fork/scripts/` read-only.
 
 ## WP1 — I2CP and control-channel client (`crates/inim-i2cp`)
 
+**Met** in CI run 50139658594 (commit `27eb5b6`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 No register row closes with WP1: it is the base of WP2 (AC-P1-F03), WP3
 (D05, D09, AC-T-06 … AC-T-10, AC-T-31) and WP6 (D07).
 

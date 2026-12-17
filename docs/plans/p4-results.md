@@ -4,8 +4,9 @@ Criteria: [p4-test-matrix.md](p4-test-matrix.md). Plan: [p4-plan.md](p4-plan.md)
 
 ## WP1 — I2CP and control-channel client (`crates/inim-i2cp`)
 
-**Status:** implemented; `p4-stand` green in CI run 50075422766; run of
-record pending (that run's `core` job failed on Phase 3 finding 14, below).
+**Status:** COMPLETE — criteria met in the CI run of record 50139658594
+(commit `27eb5b6`, workflow `build-core`: `msrv`, `core`, `p4-stand` all
+success).
 
 ### Local runs (before the first CI run)
 
@@ -55,6 +56,28 @@ comparison with a freshly built keyhelper and fresh keys (S0).
   Phase 3 results finding 14, fixed with row V13. U1, V1 (`keyhelper_vectors`)
   and V2 (`control_frames_match_inimctl`) passed in that job.
 
-### Run of record
+### Run of record: CI run 50139658594 (commit `27eb5b6`)
 
-Pending: the next `build-core` run, on the commit with finding 14's fix.
+Evidence: `ci-evidence` → `runs/27eb5b6…/core/50139658594-1/` and
+`runs/27eb5b6…/p4/50139658594-1/`.
+
+| Check | Result |
+|---|---|
+| `core` | `overall: success`, `validation: C1-C9 ok`, 171 tests passed; U1 (26 unit tests), V1 `keyhelper_vectors` ok, V2 `control_frames_match_inimctl` ok |
+| `msrv` | success (`inim-i2cp` builds on Rust 1.90) |
+| `p4-stand` | `overall: success`, `validation: P1-P4 ok`; stand started at the first attempt; `keyhelper_live` (S0) and `stand_wp1` ok; stand tests 89 s |
+| S1 | 12 operations on both control channels, `impl` `i2pd-inim` 2.61.0 |
+| S2 | Encrypted LeaseSet taken, `ready`, `leaseset_verified` after 53 s (budget 180 s); the router asked for 4 LeaseSets, 2 `leaseset_published` before the verification, 0 `leaseset_verify_failed` |
+| S3 | the client's Rust-built LeaseSet2 taken (5 requests), `ready` as an event |
+| S4 | b33 lookup: result 1 before `keyring.set`, 0 at the first lookup after it |
+| S5 | Datagram2 delivered at the first send (MessageStatus 1, then 4), signature verified over the owner's hash; `session_up` `in` for the client's key |
+| S6 | Datagram3 owner → client delivered |
+| S7 | genuine Datagram3 delivered, the forged one not |
+| S8 | `ready`, allowlist on with 1 key, `ecies_sessions` 1, all drop counters 0 |
+| S9 | `allowed=0`, `revoked=1`, `ecies_sessions` 1 → 0, `session_down` `revoked`, nothing delivered after |
+| S10 | `keyring.remove` true, `transit.get` fields present, `unsubscribe` ok |
+| S11 | SessionStatus 0 on both; the router closed both connections |
+
+Earlier CI run 50075422766 (`48492ba`) had `p4-stand` green and `core` red
+on Phase 3 finding 14; this run is on the fix and also re-confirms V1 (20
+seeds, four of them with a rejoin) and the new V13.
