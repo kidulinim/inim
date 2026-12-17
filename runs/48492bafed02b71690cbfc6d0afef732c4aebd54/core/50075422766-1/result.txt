@@ -1,0 +1,8 @@
+commit: 48492bafed02b71690cbfc6d0afef732c4aebd54
+date_utc: 2026-12-17T15:32:33Z
+workflow: build-core
+run: https://github.com/kidulinim/inim/actions/runs/50075422766
+overall: invalid
+steps: msrv=success fmt=success clippy=success tests=failure mls_vectors=skipped release=skipped
+tests_passed: 161
+validation: C1:v1_fault_campaign C2:failed C5:no-release.log C8:^V1 20 seeds .*finding 10:  C9:no-mls-vectors.log C6:skip-not-reported
