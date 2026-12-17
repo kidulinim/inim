@@ -266,6 +266,20 @@ pub fn build_engine(
     nostr_secret: &Key32,
     clock: Option<Arc<dyn ConvergenceClock>>,
 ) -> Result<Engine<SqliteAccountStorage>, EngineError> {
+    build_engine_with(storage, nostr_secret, clock, None)
+}
+
+/// [`build_engine`] with the engine's monotonic clock replaced: the clock
+/// MDK's work budgets read (a background convergence slice yields after
+/// 500 ms of it, a foreground deferred peel after 250 ms). `None` keeps the
+/// system clock (production). The simulator gives a slow clock to make every
+/// budget run out (p3-results finding 14, row V13).
+pub fn build_engine_with(
+    storage: SqliteAccountStorage,
+    nostr_secret: &Key32,
+    clock: Option<Arc<dyn ConvergenceClock>>,
+    monotonic: Option<Arc<dyn cgka_traits::maintenance::MonotonicClock>>,
+) -> Result<Engine<SqliteAccountStorage>, EngineError> {
     let signer = NostrProofSigner::new(nostr_secret).map_err(EngineError::Other)?;
     let id = signer.member_id();
     let mut b = EngineBuilder::new(storage)
@@ -275,6 +289,9 @@ pub fn build_engine(
         .peeler(Box::new(I2pPeeler));
     if let Some(c) = clock {
         b = b.convergence_clock(c);
+    }
+    if let Some(m) = monotonic {
+        b = b.monotonic_clock(m);
     }
     b.build()
 }

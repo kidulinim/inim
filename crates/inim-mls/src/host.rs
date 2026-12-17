@@ -219,8 +219,20 @@ impl Host {
         nostr_secret: &Key32,
         clock: Option<Arc<dyn ConvergenceClock>>,
     ) -> Result<Host> {
+        Self::open_with(path, root, nostr_secret, clock, None)
+    }
+
+    /// [`Self::open`] with the engine's monotonic clock replaced
+    /// ([`crate::build_engine_with`]).
+    pub fn open_with(
+        path: &Path,
+        root: &Key32,
+        nostr_secret: &Key32,
+        clock: Option<Arc<dyn ConvergenceClock>>,
+        monotonic: Option<Arc<dyn cgka_traits::maintenance::MonotonicClock>>,
+    ) -> Result<Host> {
         let storage = crate::open_engine_storage(path, root).map_err(HostError::Storage)?;
-        let mut engine = crate::build_engine(storage.clone(), nostr_secret, clock)?;
+        let mut engine = crate::build_engine_with(storage.clone(), nostr_secret, clock, monotonic)?;
         engine.hydrate_all_stored_groups()?;
         let id = engine.self_id();
         Ok(Host {
@@ -801,29 +813,50 @@ impl Host {
     /// proposals), and return when the engine needs the next tick.
     ///
     /// `None` means idle. The engine bounds each call's background work
-    /// (500 ms), so a call can return before the work is done: the wakeup
-    /// stays armed while a convergence cutoff is pending, queued intents
-    /// remain, a SelfRemove auto-commit is scheduled, or a leave step is
-    /// owed — the engine's own scheduler duties.
+    /// (500 ms of the monotonic clock), so a call can return before the work
+    /// is done: the wakeup stays armed while a convergence cutoff is pending,
+    /// queued intents remain, a SelfRemove auto-commit is scheduled, a leave
+    /// step is owed, or the engine scheduled the group again during this call
+    /// (a slice that ran out of its budget, for example over retained
+    /// deferred rows after a rejoin; p3-results finding 14) — the engine's own
+    /// scheduler duties.
     pub fn advance(
         &mut self,
         gid: &GroupId,
         now_ms: u64,
         wire: &mut dyn Wire,
     ) -> Result<Option<u64>> {
-        for other in self.engine.drain_pending_convergence_groups() {
-            if !self.pending_groups.contains(&other) {
-                self.pending_groups.push(other);
-            }
-        }
-        self.pending_groups.retain(|g| g != gid);
+        self.collect_pending_groups(gid);
         for result in self.engine.advance_convergence(gid)? {
             if let Some(mut fanout) = self.freeze_result(gid, result, now_ms)? {
                 self.transmit(&mut fanout, now_ms, wire)?;
             }
         }
         self.publish_automatic(now_ms, wire)?;
-        self.next_wake(gid)
+        // Drained before the call, the engine's pending set may hold `gid`
+        // again now: left there, nothing would wake it.
+        let again = self.collect_pending_groups(gid);
+        let wake = self.next_wake(gid)?;
+        Ok(if again {
+            Some(wake.map_or(QUEUE_POLL_MS, |w| w.min(QUEUE_POLL_MS)))
+        } else {
+            wake
+        })
+    }
+
+    /// Moves the engine's pending groups into [`Self::take_pending_groups`],
+    /// except `gid`; returns whether the engine had `gid` among them.
+    fn collect_pending_groups(&mut self, gid: &GroupId) -> bool {
+        let mut own = false;
+        for other in self.engine.drain_pending_convergence_groups() {
+            if &other == gid {
+                own = true;
+            } else if !self.pending_groups.contains(&other) {
+                self.pending_groups.push(other);
+            }
+        }
+        self.pending_groups.retain(|g| g != gid);
+        own
     }
 
     /// Commits and proposals the engine produced by itself (lifecycle

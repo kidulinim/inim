@@ -1129,3 +1129,131 @@ fn v9_removed_member_gets_the_ack_of_its_regenerated_message() {
     assert_eq!(reached, vec!["a", "b"]);
     g0(&net, "v9");
 }
+
+/// V13 (p3-results finding 14; CI run 50075422766, V1 seed 1016: "e missing
+/// s1016 m30 c"): a member that consents to a rejoin offer gets every message
+/// sent to it while it held only the offer, also when each of its engine's
+/// work budgets runs out at once (a slow or loaded machine). Those messages
+/// arrive while the member's copy is on the branch that lost, so its engine
+/// keeps them (`TransportDeferred`) and the member ACKs them. After the
+/// consent the engine applies the commit that followed the re-issued invite
+/// and opens the messages of the next epoch in budgeted slices; a slice that
+/// runs out schedules its group again, and the host must keep waking that
+/// group until the slices are done.
+#[test]
+fn v13_rejoined_member_gets_what_arrived_while_it_held_the_offer() {
+    let names = ["alice", "bob", "carol", "dave", "erin"];
+    let mut net = SimNet::new(&names, 12_001).expect("net");
+    let group = found(
+        &mut net,
+        "alice",
+        &["bob", "carol", "dave"],
+        &["bob", "carol"],
+    );
+    let side: BTreeSet<usize> = ["alice", "carol", "erin"]
+        .iter()
+        .map(|n| net.idx(n))
+        .collect();
+    let t0 = net.now;
+    net.partitions.push(Partition {
+        from_ms: t0,
+        until_ms: t0 + 180_000,
+        side,
+    });
+    // Alice's branch: a rename and Erin's invite; Bob's branch: three
+    // renames, deeper, so it wins when the partition heals and Alice
+    // re-issues the invite on it (a rejoin offer at Erin).
+    net.call("alice", |n, now| n.rename(&group, "from alice", now))
+        .expect("rename");
+    net.call("bob", |n, now| n.rename(&group, "from bob", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let erin = net.npub("erin");
+    net.call("alice", |n, now| n.invite(&group, &[erin], now))
+        .expect("invite");
+    net.run_for(30_000).expect("run");
+    for i in 2..=3 {
+        let name = format!("from bob {i}");
+        net.call("bob", |n, now| n.rename(&group, &name, now))
+            .expect("rename");
+        net.run_for(20_000).expect("run");
+    }
+    net.run_until(t0 + 500_000).expect("run");
+    let offers = net.n("erin").rejoin_offers(&group).expect("offers");
+    assert_eq!(offers.len(), 1, "Erin holds Alice's re-issued invite");
+    let w = offers[0].welcome_id.clone();
+    // From here every budget of Erin's engine runs out after a few readings.
+    net.slow_engine("erin", 60).expect("slow engine");
+    let deferred_before = net.n("erin").stat("in_transport_deferred");
+    // One more commit after the re-issued invite: the messages below are
+    // sent in the epoch after the one Erin's new copy will start in, so
+    // after the consent her engine must apply that commit and then open them
+    // (in V1 seed 1016 the commit was Alice's removal of d).
+    net.call("bob", |n, now| n.rename(&group, "from bob 4", now))
+        .expect("rename");
+    net.run_for(20_000).expect("run");
+    let mut sent = Vec::new();
+    for round in 0..3 {
+        for who in ["alice", "bob", "carol", "dave"] {
+            let text = format!("v13 {round} {who}");
+            say_now(&mut net, who, &group, &text);
+            sent.push(text);
+            net.run_for(2_000).expect("run");
+        }
+    }
+    assert!(net.settle(600_000).expect("settle"));
+    let deferred = net.n("erin").stat("in_transport_deferred") - deferred_before;
+    // The scenario holds: the messages reached Erin while she held only the
+    // offer, and they were sent in an epoch of her future copy.
+    assert!(
+        deferred >= sent.len() as u64,
+        "deferred at Erin: {deferred}"
+    );
+    net.call("erin", |n, now| n.confirm_rejoin(&group, &w, now))
+        .expect("consent");
+    let settled = net.settle(3_600_000).expect("settle");
+    let joined = net
+        .n("erin")
+        .host()
+        .engine
+        .group_record(&inim_mls::cgka_traits::types::GroupId::new(group.clone()))
+        .map(|g| g.local_copy_install_epoch.0)
+        .expect("Erin's copy");
+    let bob_rows = rows(&mut net, "bob", &group);
+    let epoch_at_bob = |text: &str| {
+        bob_rows.iter().find_map(|r| {
+            let app = inim_mls::cgka_traits::app_event::MarmotAppEvent::decode(&r.payload).ok()?;
+            (app.content == text).then_some(r.epoch).flatten()
+        })
+    };
+    let erin_texts = texts(&mut net, "erin", &group);
+    let missing: Vec<&String> = sent
+        .iter()
+        .filter(|t| !erin_texts.iter().any(|(_, x)| x == *t))
+        .collect();
+    report(&format!(
+        "V13 {} messages deferred at Erin while she held the offer ({deferred} deferred ingests), \
+         her copy installed at epoch {joined}, settled {settled}; missing at Erin after consent: {missing:?}",
+        sent.len()
+    ));
+    for t in &sent {
+        if t.ends_with("bob") {
+            continue;
+        }
+        let e = epoch_at_bob(t).expect("Bob has it");
+        assert!(
+            e > joined,
+            "{t} at epoch {e}, not after Erin's copy ({joined})"
+        );
+    }
+    assert!(settled);
+    assert!(missing.is_empty(), "missing at Erin: {missing:?}");
+    for t in &sent {
+        assert_eq!(
+            erin_texts.iter().filter(|(_, x)| x == t).count(),
+            1,
+            "{t} once at Erin"
+        );
+    }
+    g0(&net, "v13");
+}

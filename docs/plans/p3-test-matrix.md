@@ -59,6 +59,7 @@ than 6 571 bytes was handed to the simulated transport.
 | V10 | D07 | `crates/inim-mls/tests/own_ratchet.rs`, `v10_a_member_back_in_an_epoch_it_sent_in_is_heard` | engine level (E-0 harness, INIM's peeler): partition {a, c} \| {b, d}, a fork in epoch 1 one commit deep on each side; `d` sends on B; A alone has a witness quorum and `d` moves there; `b` writes on B, a full tie goes to B's smaller committer and `d` is back in the same epoch of B; `d`'s next two messages reach `b` and no delivery is refused (fails on `v0.23.0-inim.1`: the first of them is refused as `InvalidEncoding`, results finding 12; ADR-022 P-2) |
 | V11 | AC-T-17 | `crates/inim-node/tests/recovery.rs`, `v11_forked_member_halts_and_recovers` | 4 nodes, admins Alice and Bob, a 2\|2 partition {Alice, Carol} \| {Bob, Dave} in which both admins rename in one epoch; after the heal Carol takes in Bob's rival commit and then loses the retained anchor of the fork epoch (Marmot `conformance.md` restart scenario 8): her node shows `FORKED` and emits `GroupForked` once; `send_text` and `rename` are refused with `group_forked`, the engine refuses a send (`GroupUnrecoverableRepairRequired`), no fanout is staged; while the others post and rename her epoch does not move; after a restart she is still `FORKED` and is told again (her `RECOVERY` frames held until then); then one admin's `RecoverMembers` commit and its Welcome recover her (`GroupRecovered` naming an admin, `MemberRecovered` at that admin, exactly one recovery commit in the network), her stored rows stay, each member's message after the recovery reaches the three others once, and all four snapshots are equal |
 | V12 | AC-T-17 | `crates/inim-node/tests/recovery.rs`, `v12_recovery_refused_for_a_healthy_copy` | `RECOVERY` frames injected from a member with a healthy copy: a request naming another member's signing key is refused by the admin (`recovery_refused_member`, no challenge); a request with his own key is challenged, the grant that follows with a forged signature is refused (`recovery_refused_source`); a request to a member who is no admin is refused (`recovery_refused_not_admin`); his engine refuses to sign a grant for his usable copy (`GroupRecoverySourceMismatch`); no recovery commit, no epoch moves, all snapshots equal |
+| V13 | D07 | `v13_rejoined_member_gets_what_arrived_while_it_held_the_offer` | 5 nodes, partition {Alice, Carol, Erin} \| {Bob, Dave}: Alice invites Erin on her branch, Bob's three renames make his branch win, Alice re-issues the invite on it and Erin holds a rejoin offer; Erin's engine then gets a monotonic clock that advances 60 ms per reading (`SimNet::slow_engine`: every MDK work budget runs out after a few readings, as on a slow or loaded machine); Bob renames once more and the four others send 12 messages in that next epoch, which reach Erin while she holds only the offer (each a `TransportDeferred` ingest, ACKed); Erin consents: the network settles, her copy starts in the epoch before the messages', and she has each of the 12 exactly once (fails before the fix with 11 of 12 missing and the network settled: results finding 14) |
 | X1 | D08 | `x1_bip340` | all 19 BIP-340 test vectors (bitcoin/bips `bip-0340/test-vectors.csv`): where a secret key is given, signing with the given aux randomness reproduces the signature; verification gives the expected result — with the k256 code INIM signs account proofs with |
 | X2 | D08 | `x2_marmot_app_event` | the spec's kind-1210 example reproduces id `126e47076e4d0a75…`; a `profile.update` app event round-trips through the engine unchanged |
 | X3 | D08 | `x3_mdk_vectors` | MDK `current-profile-required-set/v1` replayed over INIM's binding: its steps succeed and the groups carry the required set it pins (`0x0006`, `0x0008`, `0x8003`, `0x8009`); the list of the other scenario vectors with the reason each is not run is printed |
@@ -168,6 +169,18 @@ no existing criterion changed.
   vectors gain three `RECOVERY` frames and four malformed bodies, and the
   "unknown type" vector moves from 12 to 13 (criteria unchanged).
 - `build-core` gains the step `MLS interop vectors` (X6) and validation C9.
+
+## Row added for results finding 14 (2026-12-17)
+
+Added after CI run 50075422766 (commit `48492ba`), whose `core` job failed V1
+at seed 1016 (`e missing s1016 m30 c`); no existing criterion changed.
+
+- **V13**: the failure, made deterministic. On a normal machine MDK's
+  500 ms slice usually opens every deferred row at once, so V1 shows it only
+  rarely (none in about 260 local campaigns at normal speed; the same message
+  missing at the first rejoin campaign with the slow clock). The slow clock
+  is a test knob of the simulator only (`NodeOptions::monotonic`); a node
+  outside it keeps the system clock.
 
 ## Run
 

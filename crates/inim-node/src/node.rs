@@ -227,6 +227,9 @@ pub struct NodeOptions {
     /// The account's Nostr secret key.
     pub nostr_secret: Key32,
     pub clock: Option<Arc<dyn ConvergenceClock>>,
+    /// The engine's monotonic clock (its work budgets); `None`: the system
+    /// clock. Only the simulator sets it (row V13).
+    pub monotonic: Option<Arc<dyn inim_mls::cgka_traits::maintenance::MonotonicClock>>,
 }
 
 impl std::fmt::Debug for NodeOptions {
@@ -377,11 +380,12 @@ impl Node {
     /// resumed with all their fragments.
     pub fn open(opts: &NodeOptions, now: u64) -> Result<Node> {
         let db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
-        let host = Host::open(
+        let host = Host::open_with(
             &opts.engine_db,
             &opts.root,
             &opts.nostr_secret,
             opts.clock.clone(),
+            opts.monotonic.clone(),
         )?;
         let signer = SigningKey::from_slice(opts.nostr_secret.expose())
             .map_err(|_| NodeError::Refused("nostr_key"))?;

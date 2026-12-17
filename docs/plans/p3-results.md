@@ -267,6 +267,30 @@ Phase 3 moves to that run, which is on a commit in `main`.
     case), the anchor's absence is found by convergence and the copy halts.
     MDK's Nostr transport seals the same way. A member whose history is
     lost that way needs a new invite (or Phase 8 catch-up).
+14. **A group the engine scheduled again during an advance was not woken
+    (fixed in the host, row V13; found 2026-12-17).** CI run 50075422766
+    (commit `48492ba`, Phase 4 WP1; nothing of Phase 3 changed) failed V1 at
+    seed 1016: `e missing s1016 m30 c`. In that campaign's variant Erin (`e`)
+    joined on the branch that lost and held a rejoin offer while the others
+    went on; every message to her then arrived as `TransportDeferred` (her
+    copy could not open it) and she ACKed it, as she must — her engine keeps
+    the row. After her consent the engine applied the deferred removal of
+    `d` and opened the deferred messages of that epoch in background slices
+    of 500 ms on its monotonic clock (real time, not the simulation's). A
+    slice that runs out puts its group back into the engine's pending set.
+    The host drained that set only before calling the engine, so a group
+    put back during the call stayed there with no wake: the node went idle
+    with rows unopened, and in a quiet group they would wait for its next
+    commit or message. Not reproduced in about 260 local V1 campaigns at
+    normal speed; with every engine's clock slowed to 60 ms per reading the
+    first rejoin campaign of seed 1016 lost exactly `s1016 m30 c`. Fixed in
+    `Host::advance`: it drains the pending set again after the call and,
+    when the group is in it, wakes the group again within `QUEUE_POLL_MS`
+    (200 ms); spec §6.7 H5 says so. V13 makes it deterministic (Erin's
+    engine alone gets the slow clock): 11 of 12 messages missing before the
+    fix with the network settled, all 12 once after it. The slow clock is a
+    simulator knob (`NodeOptions::monotonic`, `SimNet::slow_engine`); V1
+    itself keeps the system clock, which is how the defect showed.
 
 ## Not done in Phase 3 (by design)
 Enrollment, Cards, real I2CP (Phase 4); `SYNC_*` catch-up (Phase 8);

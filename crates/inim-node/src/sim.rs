@@ -74,6 +74,32 @@ pub struct Partition {
     pub side: BTreeSet<usize>,
 }
 
+/// A monotonic clock that advances `step` at every reading
+/// ([`SimNet::slow_engine`]).
+#[derive(Debug)]
+pub struct SteppingClock {
+    readings: std::sync::atomic::AtomicU64,
+    step_ms: u64,
+}
+
+impl SteppingClock {
+    pub fn new(step_ms: u64) -> Self {
+        SteppingClock {
+            readings: std::sync::atomic::AtomicU64::new(0),
+            step_ms,
+        }
+    }
+}
+
+impl inim_mls::cgka_traits::maintenance::MonotonicClock for SteppingClock {
+    fn elapsed(&self) -> std::time::Duration {
+        let n = self
+            .readings
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::time::Duration::from_millis(n.saturating_mul(self.step_ms))
+    }
+}
+
 /// One datagram handed to the network.
 #[derive(Debug, Clone)]
 pub struct Sent {
@@ -215,6 +241,7 @@ impl SimNet {
             root: key_of(&format!("root/{name}")),
             nostr_secret: nostr,
             clock: Some(clock),
+            monotonic: None,
         };
         self.nodes.push(SimNode {
             name: name.to_owned(),
@@ -277,6 +304,16 @@ impl SimNet {
     pub fn restart(&mut self, i: usize) -> Result<()> {
         self.crash(i);
         self.start(i)
+    }
+
+    /// Restarts node `name` with an engine whose monotonic clock advances
+    /// `step_ms` at every reading: each of MDK's work budgets (500 ms per
+    /// background slice, 250 ms per foreground peel) runs out after a few
+    /// readings, as on a slow or loaded machine (row V13).
+    pub fn slow_engine(&mut self, name: &str, step_ms: u64) -> Result<()> {
+        let i = self.idx(name);
+        self.nodes[i].opts.monotonic = Some(Arc::new(SteppingClock::new(step_ms)));
+        self.restart(i)
     }
 
     fn dest_index(&self, d: &Dest) -> Option<usize> {

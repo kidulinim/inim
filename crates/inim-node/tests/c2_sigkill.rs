@@ -41,6 +41,7 @@ fn opts(dir: &Path, name: &str) -> NodeOptions {
         root: key_of(&format!("root/{name}")),
         nostr_secret: key_of(&format!("nostr/{name}")),
         clock: None,
+        monotonic: None,
     }
 }
 

@@ -4,8 +4,8 @@ Criteria: [p4-test-matrix.md](p4-test-matrix.md). Plan: [p4-plan.md](p4-plan.md)
 
 ## WP1 — I2CP and control-channel client (`crates/inim-i2cp`)
 
-**Status:** implemented; CI run of record pending (job `p4-stand` of
-`build-core`, and the job `core` for U1, V1, V2).
+**Status:** implemented; `p4-stand` green in CI run 50075422766; run of
+record pending (that run's `core` job failed on Phase 3 finding 14, below).
 
 ### Local runs (before the first CI run)
 
@@ -43,6 +43,18 @@ id, SessionConfig, signature, CreateLeaseSet2 body), as did the five
 control-channel frames against `inimctl.py`. The stand job repeats the
 comparison with a freshly built keyhelper and fresh keys (S0).
 
+### CI run 50075422766 (commit `48492ba`) — not a run of record
+
+- `p4-stand`: success, P1–P4 ok; stand started at the first attempt; every
+  row S1–S11 PASS (S2: Encrypted LeaseSet verified in 18 s; the router asked
+  for one LeaseSet per session; S4 lookup refused before `keyring.set`, found
+  at the first lookup after it; S5 first Datagram2 delivered at the first
+  send; S9 `revoked=1`, `ecies_sessions` 1 → 0); the stand tests took 55 s.
+- `core`: failure (C1 `v1_fault_campaign`): Phase 3 row V1 at seed 1016,
+  `e missing s1016 m30 c`. Not WP1's code: a defect of the host scheduler,
+  Phase 3 results finding 14, fixed with row V13. U1, V1 (`keyhelper_vectors`)
+  and V2 (`control_frames_match_inimctl`) passed in that job.
+
 ### Run of record
 
-Pending.
+Pending: the next `build-core` run, on the commit with finding 14's fix.
