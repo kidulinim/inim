@@ -4,9 +4,10 @@ Design [`e9-traffic-audit.md`](e9-traffic-audit.md), criteria
 [`e9-test-matrix.md`](e9-test-matrix.md) (fixed before the first CI run).
 Register AC-P1-E09.
 
-**Status: IMPLEMENTED — VERIFICATION PENDING** (CI run of record to come).
-Locally every row of both parts passes on fork `0001–0021`. No router change.
-In CI part B has passed; part A has not run yet (below, "CI").
+**Status: COMPLETE** — verified by CI run of record
+[49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809)
+(commit `01eec66` in `main`): part A in part 5, every row OK; part B in the
+build job, 7 of 7 checks. No router change.
 
 ## Answer
 
@@ -52,19 +53,42 @@ test-hook binary (CI runs it on the regular one): every check passed.
 
 ## CI
 
-- **Run 49859543370** on `fa2ab34` (in `main`), 2026-12-16: red, and not a
-  run of the criteria for part A. Part 5 stopped in its first own step, the
-  stock build: i2pd 3.0.x links Boost.JSON and Boost.URL (`Makefile.linux`:
-  `-lboost_json -lboost_url`), whose libraries the job did not install
-  (their headers come with `libboost-dev`, so it compiled and failed at the
-  link). The local runs had them installed. `e9` did not start; the
-  criteria are unchanged. The step now installs `libboost-json-dev` and
-  `libboost-url-dev`; the step, run as CI runs it, builds both releases
-  (2.61.0, 3.0.0.1 reporting 3.0.0).
-- Part B passed in the same run's build job on the regular image: the same
-  7 checks as locally, I2CP after 181 s, 15 names (140 questions), 70
-  connects to reseed hosts on their URL ports, 370 network calls, nothing
-  else.
+**Run of record 49882418809** on `01eec66` (in `main`), 2026-12-16.
+
+- **Part A** (part 5, 9 minutes with both stock builds): every row OK, V7 ok,
+  secret scan clean, V8 markers present
+  (`runs/01eec66…/e1/49882418809-1/e9-20261216T194446Z`). ff1 stock 2.61.0
+  (sha256 `107ad4cc0bd52632…`), ff2 stock 3.0.0.1 reporting 3.0.0
+  (`633da3168cf2b77c…`), srv and cli the fork (`ffed4a018876049a…`). A1: S's
+  and C's Encrypted LS2 stored on both stock floodfills, S's publication
+  verified; A2: both owners' tunnels only through the stock routers, transit
+  tunnels ff1 37, ff2 41; A3: datagrams 20 of 20 each way; A4: srv 246
+  calls, cli 216 — links to stand routers, own listener, own I2CP and
+  control sockets — **violations 0**; A5: 4 LeaseSet stores, all type 5 for
+  S or C, no other local destination, no reseed download; A6 (recorded):
+  ff1 394 calls, ff2 355, violations 0.
+- **Part B** (build job, regular image): 7 of 7 checks — I2CP after 181 s,
+  15 reseed names (140 questions), 70 connects to reseed hosts on their URL
+  ports, 370 network calls, nothing else.
+- **Trace lines and calls.** `e9_router` prints the trace's lines, `e9_net`
+  the calls (srv 264 and 246, cli 227 and 216, ff2 357 and 355). The
+  difference is strace's split lines: a call interrupted by another thread is
+  written as `<unfinished ...>` and `<... resumed>` and counted once. In the
+  four local traces every line is accounted for this way (srv 256 lines = 248
+  calls + 4 split pairs). The CI traces are not kept in the evidence, so the
+  next stand patch copies them there, and `e9-audit.py` reports the line
+  accounting and classifies a call that is never resumed (cut off when the
+  process ends) by its arguments instead of dropping it (finding 3).
+- Other modes of the run: all passed; `lsq1` passed on retry
+  (`failed-lsq1-20261216T202210Z/`, rows 1–2): a finding, see
+  [e7-results.md](e7-results.md) "CI" and the audit log.
+
+Earlier: run 49859543370 on `fa2ab34` was red, and not a run of the criteria
+for part A: part 5 stopped in the stock build (i2pd 3.0.x links Boost.JSON
+and Boost.URL, `Makefile.linux`: `-lboost_json -lboost_url`, which the job
+did not install). The step now installs `libboost-json-dev` and
+`libboost-url-dev`; the criteria are unchanged. Part B passed in that run
+too.
 
 ## Findings
 
@@ -78,6 +102,11 @@ test-hook binary (CI runs it on the regular one): every check passed.
    servers are clearnet hosts that see the router's address — the expected
    "reseed" of §15.1; INIM's own reseed choice (bundled file, own servers)
    is Phase 4's (onboarding, §10.1).
+3. **The audit drops a call that strace never finished** (`e9-audit.py`
+   `parse`: an `<unfinished ...>` line with no `<... resumed>`, as when a
+   router ends during a call). None was seen locally, and the routers stop
+   by SIGTERM; the next stand patch audits such a call by its arguments and
+   prints the line accounting, and keeps the traces in the evidence.
 
 ## Not covered
 
@@ -87,6 +116,9 @@ routers.
 
 ## Evidence
 
+- CI run of record 49882418809 on `01eec66`: part A
+  `runs/01eec66…/e1/49882418809-1/e9-20261216T194446Z/` (`e9.txt`, router
+  logs; the traces were not kept — finding 3); part B in
+  `runs/01eec66…/build.log`.
+- Earlier CI run 49859543370 on `fa2ab34`: part B passed; part A did not run.
 - Local: part A `e9-20261216T164959Z`; part B the cold-start output above.
-- CI: part B passed in run 49859543370 (`runs/fa2ab34…/build.log`); part A
-  to come (part 5 of the `e1` job).

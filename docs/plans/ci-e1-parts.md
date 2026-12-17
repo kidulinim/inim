@@ -12,15 +12,16 @@ a whole workflow run takes about an hour instead of about 2 h 20 min.
 `i2pd-fork/scripts/e1-parts.txt` is the only list of the modes: one line per
 part, the modes in the order they run. Every mode is in exactly one part
 (`e1-selftest.sh` checks it, and that `ci-evidence.sh` has V8 markers for
-every mode). Minutes are from run 49229625256; `apb` is new.
+every mode). Minutes are from the run of record 49882418809 (2026-12-16),
+each with its build of about 3 minutes.
 
 | Part | Modes | Minutes |
 |---|---|---|
-| 1 | E-1 cases: case1, case1b, case2, case3, case4, case5, case4nc, case5nc, case6 | ≈ 47 |
-| 2 | Fork features: case7, f4allow, f4deny, f4revoke, els1, els2, elsdeny, elsrevoke, ctl1, ctl2, ev1, ev2, tr1, lsq1 | ≈ 47 |
-| 3 | Experiments and Appendix B: e2, e4, e6, dg1, e3, e10, apb | ≈ 43 |
-| 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | ≈ 45 |
-| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | ≈ 20 |
+| 1 | E-1 cases: case1, case1b, case2, case3, case4, case5, case4nc, case5nc, case6 | 50 |
+| 2 | Fork features: case7, f4allow, f4deny, f4revoke, els1, els2, elsdeny, elsrevoke, ctl1, ctl2, ev1, ev2, tr1, lsq1 | 54 (one `lsq1` retry) |
+| 3 | Experiments and Appendix B: e2, e4, e6, dg1, e3, e10, apb | 46 |
+| 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | 36 |
+| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | 9 |
 
 Each part is a whole `e1` job as before: it builds the test-hook image from
 the pinned sources and the patch series itself (about 3 minutes), runs the
@@ -30,7 +31,7 @@ its own keys and materials and starts its own four routers.
 A new mode goes into the part with the fewest minutes; when a part passes
 about 60 minutes the parts are rebalanced (or a part added) in the same
 change. Part 4 was added for `e5`: part 1 would have reached about 70
-minutes. `e7` joined part 4 (≈ 45 minutes with `e5`). Part 5 was added for
+minutes. `e7` joined part 4 (36 minutes with `e5` in the run of record). Part 5 was added for
 `e9`: it needs two more builds (the stock routers) that no other part needs,
 and part 4 would have passed 60 minutes.
 
@@ -83,7 +84,10 @@ the failures was in the code under test.
   in the results document being closed (its regression line, with the
   `failed-<mode>-<UTC>` directory) and in the audit log entry. A mode that
   needs a retry in two runs of record in a row is a finding to investigate,
-  not a flake.
+  not a flake. First case: `lsq1`, rows 1–2, in runs of record 49534927143
+  and 49882418809 — investigated 2026-12-17: the test's timing, not the
+  router; new procedure for rows 1–2 by owner decision
+  ([i2cp-ls-update.md](i2cp-ls-update.md)).
 
 ## Re-running
 

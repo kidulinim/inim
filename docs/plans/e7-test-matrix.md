@@ -75,3 +75,10 @@ text is unchanged.
   part green; build V1–V6 with 21 patches (no patch added).
 - `e1-stand.sh` (`halt`, `relaunch`, `I2PD_<router>`, `E1_STRACE_DIR`) changes
   nothing for the other modes: every other mode passes unchanged.
+
+**Met** by the CI run of record
+[49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809)
+(commit `01eec66` in `main`): `e7` in part 4 after `e5`, every row OK; every
+mode of every part green (`lsq1` in part 2 on retry, a finding of its own:
+[e7-results.md](e7-results.md) "CI"); build V1–V6 with 21 patches. The
+criteria were not changed after the first CI run (49859543370).

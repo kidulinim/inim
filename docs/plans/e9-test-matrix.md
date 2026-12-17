@@ -58,7 +58,7 @@ resolver on 127.0.0.1:53 answers A queries with addresses of its own from
 
 ## Changes before the first CI run
 
-None yet.
+None.
 
 ## Run-level
 
@@ -67,3 +67,13 @@ None yet.
   the cold-start marker; build V1–V6 with 21 patches (no patch added).
 - Every other mode passes unchanged (`E1_STRACE_DIR` and `I2PD_<router>` are
   set only for `e9`).
+
+**Met** by the CI run of record
+[49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809)
+(commit `01eec66` in `main`): `e9` alone in part 5 with both stock routers
+built, every row OK; the build job's V2 with
+`e9-coldstart (regular): all checks passed (7 checks)`; every mode of every
+part green (`lsq1` in part 2 on retry, a finding of its own:
+[e7-results.md](e7-results.md) "CI"); build V1–V6 with 21 patches. The first
+CI run (49859543370) stopped before `e9` at the stock build, an
+infrastructure failure fixed in the workflow; the criteria are unchanged.

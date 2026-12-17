@@ -4,9 +4,10 @@ Design [`e7-restart.md`](e7-restart.md), criteria
 [`e7-test-matrix.md`](e7-test-matrix.md) (fixed before the first CI run).
 Register AC-P1-E07.
 
-**Status: IMPLEMENTED — VERIFICATION PENDING** (CI run of record to come).
-Locally every row passes on fork `0001–0021` (run 3 below), and in the first
-CI run (below, "CI"). No router change.
+**Status: COMPLETE** — verified by CI run of record
+[49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809)
+(commit `01eec66` in `main`, part 4: every row OK, V1–V8 ok). No router
+change.
 
 ## Answer
 
@@ -19,7 +20,7 @@ The authorization after a restart is exactly what the core gives the session
 again — the allowlist from the session options is in force from its creation,
 the key ring is empty (lookups fail closed) until the core sets it, and a
 contact revoked before the restarts stays refused. Delivery resumed both ways
-10–54 s after each restart.
+25–56 s after each restart in the run of record (10–54 s locally).
 
 ## Stand mode `e7`, local, fork `0001–0021`
 
@@ -60,14 +61,49 @@ New Session replaces the old session at once (both sessions were older than
 
 ## CI
 
-**Run 49859543370** on `fa2ab34` (in `main`), 2026-12-16, part 4: `e5` and
-`e7` green, every `e7` row OK, V1–V8 ok
-(`runs/fa2ab34…/e1/49859543370-1/e7-20261216T175640Z`). Delivery again
-(C2 → S / S → C2): `core` 30.7 / 29.7 s, `term` 59.2 / 58.2 s, `kill`
-58.1 / 57.1 s, `cli` 48.6 / 49.6 s, `reset` 63.8 / 62.8 s; stops: SIGTERM
-417–932 ms, SIGKILL 2 ms. The run as a whole is red (part 5 stopped at the
-stock i2pd build, [e9-results.md](e9-results.md)), so it is not the run of
-record; the next all-green run is.
+**Run of record 49882418809** on `01eec66` (in `main`), 2026-12-16, part 4
+(`e5`, `e7`; 36 minutes): every `e7` row OK, V7 ok, secret scan clean, V8
+markers present (`runs/01eec66…/e1/49882418809-1/e7-20261216T195212Z`).
+
+| Phase | C2 → S | S → C2 | Stop |
+|---|---|---|---|
+| `core` | 55.2 s | 54.2 s | the router dropped S's session 1 ms after the connections closed |
+| `term` | 26.2 s | 25.2 s | 522 ms |
+| `kill` | 49.5 s | 48.5 s | 3 ms |
+| `cli` | ≈ 41 s by srv.log (the probe printed 1.0 s, see below) | 42.0 s | 732 ms |
+| `reset` | 40.7 s | 39.7 s | 523 ms; new router identity |
+
+Each relaunched router's I2CP answered in 0.2 s; every restarted owner was
+created at the first attempt, its LeaseSet accepted under the same store
+hash on both floodfills; after each stop the data dir held 6–7 files, none
+under `destinations/` or `tags/`, no Destination secret. C1 sent 22–31
+datagrams per phase after its revocation (737 in all): none reached S, which
+counted 21 per srv phase and 151 in phase `cli` as `not_allowlisted`; C2's
+`not_allowlisted` 0.
+
+**Phase `cli`, C2 → S.** The probe takes the first datagram S receives after
+the restart, also one sent before it. In phase `cli` S stays up, and a
+datagram the old C2 sent just before cli stopped reached S 1.0 s after the
+restart. srv.log has the restarted C2's first New Session at S at 20:07:10
+(`Destination: Remote LeaseSet updated`, then `... already exists` for the
+next one), 40–41 s after the restart (20:06:29.7); S → C2 took 42.0 s. Both
+directions were delivered again within 180 s, so row 8 holds. In the srv
+phases S's router or session is gone, so nothing sent before the restart
+reaches S; S's own datagrams from before the stop could still reach C2, but
+the S → C2 times (25–54 s) show none did. Local run 3's `cli` value (9.8 s)
+may be the same effect. The next stand patch counts only datagrams sent after
+the restart (each payload carries its send time) (finding 5).
+
+Other modes of the run: all passed; `lsq1` (part 2) passed on retry — failed
+attempt `failed-lsq1-20261216T202210Z/`, rows 1–2, as in the previous run of
+record (E-5, 49534927143). Two runs of record in a row make it a finding
+([ci-e1-parts.md](ci-e1-parts.md), "Close-out"): investigated, the cause is
+the test's timing, the router's queueing works; owner decision 2026-12-17:
+lsq1's rows 1–2 get a new procedure in the next stand patch
+([i2cp-ls-update.md](i2cp-ls-update.md)).
+
+Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
+(delivery again 30–64 s); red because of part 5 ([e9-results.md](e9-results.md)).
 
 ## Findings
 
@@ -116,6 +152,10 @@ record; the next all-green run is.
    identity (row 4, `reset`); the Destination and its LeaseSet key, held by
    the core (spec §9.3), are untouched — the case the specification gives as
    the reason the core holds the LeaseSet key.
+5. **The probe's delivery time counts a datagram in flight at the restart**
+   (run of record, phase `cli`): see "CI". The criterion holds by srv.log;
+   the measurement is fixed in the next stand patch (only datagrams sent
+   after the restart count).
 
 ## Not covered
 
@@ -125,6 +165,9 @@ and Android process death, the real network.
 
 ## Evidence
 
+- CI run of record 49882418809 on `01eec66`, part 4:
+  `runs/01eec66…/e1/49882418809-1/e7-20261216T195212Z/` (`e7.txt`, router
+  logs).
+- Earlier CI run 49859543370 on `fa2ab34`, part 4 (every row OK; the run red
+  because of part 5).
 - Local: run 3, `e7-20261216T163201Z` (rows above).
-- CI: run 49859543370, part 4 (every row OK; the run is red because of part
-  5); the run of record to come.

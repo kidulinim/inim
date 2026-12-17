@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.12](docs/spec/I2P-Messenger-Technical-Specification-v0.12.md).
 
-> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) has passed its CI runs; F-6 (runtime transit policy) has passed its CI run; F-10 (embedded router and Android library, patch `0019`) and E-3 (datagrams against streaming, ADR-002 decided A) have passed their CI runs. The Rust core's Phase 2 skeleton and experiment E-0 (the MDK engine over an INIM transport stand-in, spec v0.12) are implemented and pass locally and on CI (their `build-core` run of record: [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254)). No production-ready messenger is claimed.
+> **Current state:** research and transport proof of concept. Phase 1 is active; experiment E-1 (Secret LeaseSet with per-client DH authorization) has passed; the F-4 router allowlist (ECIES-X25519 static keys) has passed its CI run; ADR-018 (the core builds the Encrypted LeaseSet over I2CP, accepted 2026-12-07) and the F-12 router side have passed their CI run; F-8 (I2CP and the control channel on Unix sockets, no TCP listener) has passed its CI run; F-5 (events on the control channel, incl. LeaseSet verification) has passed its CI run; E-6 has passed (capacity T ≤ 82). F-9 (Datagram2/3 over I2CP with a router-side sender check, patch `0012`) has passed its CI runs; F-6 (runtime transit policy) has passed its CI run; F-10 (embedded router and Android library, patch `0019`) and E-3 (datagrams against streaming, ADR-002 decided A) have passed their CI runs; so have E-10 (frame size), Appendix B (patch `0020`), E-5 (runtime revoke, patch `0021`), E-7 (restart persistence) and E-9 (traffic audit with stock i2pd floodfills). The Rust core's Phase 2 skeleton and experiment E-0 (the MDK engine over an INIM transport stand-in, spec v0.12) are implemented and pass locally and on CI (their `build-core` run of record: [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254)). No production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -12,14 +12,14 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
-| Last milestone | **Phase 3 done (13 of 13)** — the last two: recovery of a `FORKED` copy (AC-T-17) and Marmot byte vectors (AC-T-22); CI run of record [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) ([results](docs/plans/p3-results.md)) |
-| Next | **E-7, E-9** CI run of record (L2, implemented); then the Phase 1 gate review; **Phase 4** (enrollment and real I2P transport); Phase 0 sign-off; see Parallel work |
+| Last milestone | **E-7 and E-9 passed** — restart persistence of Destination and authorization; traffic audit, interop with stock i2pd floodfills; CI run of record [49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809) ([E-7](docs/plans/e7-results.md), [E-9](docs/plans/e9-results.md)). Before: Phase 3 done (13 of 13), run [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) |
+| Next | stand patch: the `lsq1` test fix (owner decision 2026-12-17) and two measurement fixes (L2); **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review; **Phase 4** (enrollment and real I2P transport); Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
-| **Completion** | **≈ 27 %** of the project (effort estimate); criteria register: **54 of 154 (35 %)** |
-| Latest status audit | 2026-12-16 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 28 %** of the project (effort estimate); criteria register: **56 of 154 (36 %)** |
+| Latest status audit | 2026-12-17 ([register](docs/PROJECT-STATUS.md)) |
 
-**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 54 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 85 %, Phase 2 done, Phase 3 done (run of record 49811179607), Phases 4–12 not started → ≈ 27 % of the total.
+**How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (154 criteria) with its status and evidence; only COMPLETE counts, so the criteria figure is 56 of 154. Because a criterion count treats a one-line deliverable like a whole experiment, the register also gives an effort-weighted estimate: Phase 0 about 80 % done, Phase 1 about 92 % (E-8 and the gate review left), Phase 2 done, Phase 3 done (run of record 49811179607), Phases 4–12 not started → ≈ 28 % of the total.
 
 ## What INIM is intended to provide
 
@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, eighteen patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned 2.61.0 base, twenty-one patches ([details](i2pd-fork/README.md)):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -62,8 +62,10 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0016` F-6 — runtime transit policy over the control channel (`transit.get`, `transit.set` with the state read back in the router thread, `transit` event); stand mode `tr1` ([design](docs/plans/f6-transit-policy.md), [results](docs/plans/f6-results.md));
   - `0017` I2CP fix — a LeaseSet update that comes while the client creates a LeaseSet is queued, not lost; stand mode `lsq1` ([plan](docs/plans/i2cp-ls-update.md));
   - `0018` logger fix — `Log::Stop ()` without a lost wakeup or a racing flush (a router refusing to start sometimes never exited); unit test `test-log-stop` ([plan](docs/plans/log-stop.md));
-  - `0020` Appendix B (B-01, B-03) — an I2CP session that can publish its LeaseSet must require a client-built Encrypted LeaseSet2 with DH auth (refused at creation otherwise; a reconfigure cannot make it public), and F-12 refuses PSK client auth; unit test `test-i2cp-session-options`, stand mode `apb` ([design](docs/plans/appendix-b.md), [results](docs/plans/appendix-b-results.md)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`: 30 modes) in three parallel parts, about an hour per run ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0019` F-10 — the router as a library inside the app's process: C API `daemon/InimEmbed.h` (`libi2pdembed.a`), I2CP and control channel over socketpair ends only, no listener; Android library `libinim_i2pd.so`, reproducible. PASSED in CI run 49121345409 ([design](docs/plans/f10-embedded-android.md), [results](docs/plans/f10-results.md));
+  - `0020` Appendix B (B-01, B-03) — an I2CP session that can publish its LeaseSet must require a client-built Encrypted LeaseSet2 with DH auth (refused at creation otherwise; a reconfigure cannot make it public), and F-12 refuses PSK client auth; unit test `test-i2cp-session-options`, stand mode `apb` ([design](docs/plans/appendix-b.md), [results](docs/plans/appendix-b-results.md));
+  - `0021` F-4 both ways (E-5) — with the allowlist on, a destination neither opens nor uses a session to a key that is not on it; a send to a revoked contact gets `MessageStatus` 5; unit test `test-allowlist-outbound`, stand mode `e5` ([design](docs/plans/e5-revoke.md), [results](docs/plans/e5-results.md)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`, E-5 `e5`, E-7 `e7`, E-9 `e9`: 33 modes) in five parallel parts, under an hour per run; E-9's cold start runs in the build job ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -78,7 +80,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **E-7** (restart, mode `e7`) and **E-9** (traffic audit with stock i2pd routers, mode `e9` and the cold start) — implemented, CI run of record pending; **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review and **Phase 4**: enrollment and real I2P transport.
+1. Stand patch (L2): the `lsq1` test fix — rows 1–2 with at most three held requests (owner decision 2026-12-17, [plan](docs/plans/i2cp-ls-update.md)) — and two measurement fixes (`e7` counts only datagrams sent after a restart; `e9-audit.py` keeps its traces in the evidence); **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review and **Phase 4**: enrollment and real I2P transport.
 3. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now
@@ -88,7 +90,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
 | **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
-| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 (restart, mode `e7`) and E-9 (traffic audit, mode `e9` with stock floodfills, cold start in the build job) implemented, CI pending | E-8 after a device (F-10's run of record done: 49121345409) |
+| **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 done (mode `e7`, run 49882418809), E-9 done (mode `e9` with stock floodfills, cold start in the build job, run 49882418809) | E-8 after a device (F-10's run of record done: 49121345409) |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) done — run [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526); AC-P3-D07 COMPLETE — run [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`; owner decision 2026-12-16): finding 9 was three causes, all fixed — a removed member never told (9c), a stale rejoin offer (9a, frame `OFFER_STATE`), the engine counting witnesses by local history (9b, INIM's MDK fork, now `v0.23.0-inim.2`, ADR-022); E-5's status 5 handled in the binding; V1: 20 consecutive local runs clean (400 seeds) after finding 11 (a removed member's node failing on an ACK) and finding 12 (MDK reusing a returning member's sender-ratchet generations; fork `v0.23.0-inim.2`) were fixed | Phase 3 done (AC-T-17 and AC-T-22 by L2 for L3, run 49811179607); next Phase 4 |
 
 Rules in short:
@@ -103,7 +105,7 @@ Owner decision (2026-12-14): E-10 belongs to the Phase 1 exit gate.
 
 - [x] ADR-002 decided from E-3 (A, datagram-first; CI run 49144302859)
 - [x] Appendix B filled with verified behaviour (two-router test and non-secret logs per row) — CI run 49414963486
-- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-5 ✔, E-6 ✔, E-10 ✔; E-7, E-9 implemented, CI pending; E-8 open)
+- [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-5 ✔, E-6 ✔, E-7 ✔, E-9 ✔, E-10 ✔; E-8 open)
 - [ ] Fork requirements built and tested with CI evidence
 - [ ] Gate review signed off
 
@@ -158,7 +160,7 @@ docs/spec/       Technical specification (v0.12)
 docs/adr/        Architecture Decision Records
 docs/plans/      Experiment matrices, results, design notes (E-1..E-6, F-4..F-9, ADR-018)
 docs/            Status register, verification notes
-i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (30 stand modes)
+i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (33 stand modes)
 tools/           Repository tooling (release keys)
 crates/          Rust core, transport and bindings (from Phase 2)
 android/         Android app (from Phase 7)

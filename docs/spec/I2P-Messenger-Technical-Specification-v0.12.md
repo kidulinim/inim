@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16; the privacy reason of the re-resolution rule (§7.10) and the E-7 and E-9 results (App. C) added 2026-12-17
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -115,6 +115,7 @@
 | §4 | Marmot specification snapshot `487afcd1` (last spec commit before the MDK tag); one `nostr` revision (the MDK tag's) in the build. | E-0. |
 | §7.4, App. C E-3, App. D | **ADR-002 decided: A, datagram-first** — Datagram3 with the router's sender check, Datagram2 for the retry; frame-layer requirements measured (one unit then wait for its `ACK` to a peer without a session, a retry timer on every unit, 8 × 4 KiB window). | E-3 [M], CI run 49144302859. |
 | App. A F-10 | Embedded router (fork patch `0019`, C API) and Android library `libinim_i2pd.so`, reproducible. | F-10 [M], CI run 49121345409. |
+| §7.10, App. C E-7, E-9 | The re-resolution rule's privacy reason: a send by identity without a cached LeaseSet makes the router look up the contact's plain identity hash at the floodfills. E-7: no key regeneration across core and router restarts and a router data reset; E-9: the router originates only router links and reseed, interop with stock i2pd. | E-7, E-9 [M], CI run 49882418809. |
 
 ---
 
@@ -547,7 +548,7 @@ Revocation prevents future access only: it cannot erase received data or MLS sec
 
 ### 7.10 `I2pTransport` contract
 
-**Re-resolution rule (v0.10).** Over I2CP a plain by-hash request cannot fetch an Encrypted LeaseSet. The core therefore issues HostLookup on the contact's b33 before sending when the cached LeaseSet is missing or expired, on `NoLeaseSet`, and after the daily blinded-key rotation; it rejects any remote LeaseSet without per-client auth (DH). See §0.7 and App. A F-11.
+**Re-resolution rule (v0.10).** Over I2CP a plain by-hash request cannot fetch an Encrypted LeaseSet. The core therefore issues HostLookup on the contact's b33 before sending when the cached LeaseSet is missing or expired, on `NoLeaseSet`, and after the daily blinded-key rotation; it rejects any remote LeaseSet without per-client auth (DH). The rule also protects privacy: a send by identity without a cached LeaseSet makes the router look up the contact's plain identity hash at the floodfills, once per send, which the blinded, daily rotating store hash exists to hide [M: E-7, finding 3]. After every session (re)creation the cache is empty, so the core resolves each contact's b33 before its first send to that contact. See §0.7 and App. A F-11.
 
 ```rust
 #[async_trait]
@@ -1007,9 +1008,9 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 | E-4 | Can a server reply to a client whose LeaseSet it cannot decrypt? | [M] Yes, by identity, until the client's bundled LeaseSet expires (§6.5 step 3) |
 | E-5 | Runtime revoke: time to effect, cached LeaseSet, active sessions | [M] Claims hold with fork patch 0021 (F-4 both ways); §7.9 B corrected: steps 3 and 4 before step 2 (`e5-results.md`, CI run 49534927143) |
 | E-6 | Maximum client entries per Encrypted LeaseSet; padding behavior | [M] T ≤ 82; padding of the total in buckets (§7.5) |
-| E-7 | Router/core restart persistence of Destination and authorization | No key regeneration |
+| E-7 | Router/core restart persistence of Destination and authorization | [M] No key regeneration: the router keeps no key or authorization of a Destination; after a core restart, a router stop (SIGTERM, SIGKILL) and a router data reset the core's keys, session options and key ring restore it, a revoked contact stays refused (`e7-results.md`, CI run 49882418809) |
 | E-8 | Android resource use: tunnel quantities, transit on/off, battery | Defaults chosen |
-| E-9 | Traffic audit | Only router links, reseed, INIM data |
+| E-9 | Traffic audit | [M] The router originates only router links and reseed; INIM's Encrypted LS2 and tunnels work through stock i2pd 2.61.0 and 3.0.0.1 floodfills; `inimd` joins the audit in Phase 4 (`e9-results.md`, CI run 49882418809) |
 | E-10 | Does a Datagram path accept ≥ 8 KB reliably; fragmentation thresholds | MTU fixed |
 | E-11 | OpenMLS/MDK cost at 100 / 1 000 / 5 000 / 10 000 members on a mid-range phone and a desktop: tree memory, Welcome size, commit creation/processing time, batched-commit behavior | Tier B cap and commit-window defaults chosen |
 | E-12 | Hub fan-out over I2P: throughput and latency for one hub serving N connected members, and for a tree of hubs; behavior when a hub disappears | Tier B/C distribution design chosen |

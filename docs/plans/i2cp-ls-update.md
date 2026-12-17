@@ -87,6 +87,45 @@ A loop mutation proves the new row 3 still catches a loop: MQ3 (request again
 after every installed LeaseSet) — 3970 further requests in 20 s against 0 new
 tunnels, row 3 red.
 
+### Amendment after the runs of record 49534927143 and 49882418809 — owner decision 2026-12-17
+
+Both runs of record passed `lsq1` only on its in-job retry, each time with
+rows 1 and 2 red in the first attempt (`failed-lsq1-20261215T125610Z/`,
+`failed-lsq1-20261216T202210Z/`); a retry in two runs of record in a row is
+a finding ([ci-e1-parts.md](ci-e1-parts.md), "Close-out"). The router is not
+the cause:
+
+- **Two clocks.** The probe can hold an answer for at most 8 s: the router
+  ends the session 10 s after a request (`I2CP_LEASESET_CREATION_TIMEOUT`).
+  A pool builds missing tunnels only when it is managed, every 10–14 s
+  (`TunnelPool::ManageTunnels`: `TUNNEL_POOL_MANAGE_INTERVAL` 10 s + up to
+  4 s), and a build that failed is tried again at the next turn.
+- **Both failures.** H's first round gave 1 of its 3 inbound tunnels (cli.log
+  20:24:48 and 12:58:50): the first request came with it, and the hold ended
+  8 s later with nothing queued. The other tunnels came together 15 s after
+  the first (20:25:03, 12:59:05); the request they caused was answered at
+  once, two more tunnels met its creation, and the router logged
+  `update queued` twice and `requesting a new LeaseSet` once — rows 1 and 2's
+  events, one round late. Row 3 passed in both.
+- **So** when the first round gives one tunnel, rows 1–2 fail on any router;
+  of the 15 runs of `lsq1` in the evidence branch, rows 1–2 failed in these
+  two.
+
+New procedure for rows 1–2 (rows 0 and 3 unchanged): the probe holds every
+request, at most three, until cli.log shows `update queued` or 8 s pass; the
+first hold that sees the line is the exercised one and later requests are
+answered at once.
+
+| # | Check |
+|---|---|
+| 1 | One of at most three held requests (each held at most 8 s) sees `I2CP: LeaseSet is being created, update queued` in cli.log; the probe prints which hold, its lease count and the holds before it |
+| 2 | After that hold's answer a request arrives within 10 s, with at least 2 leases and at least as many as the held one; cli.log has `I2CP: Queued LeaseSet update, requesting a new LeaseSet` |
+| 3 | As before, counted from the answer to the exercised hold |
+
+Before its first CI run the new procedure is checked locally with MQ1 and
+MQ2 (rows 1–2 still red: without `0017` no hold can see the line, and MQ2
+never requests again) and MQ3 (row 3 red).
+
 ### Mutations (local, before the first run)
 
 | # | Mutation | Expected red |
