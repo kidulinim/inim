@@ -1,0 +1,79 @@
+ Downloading crates ...
+  Downloaded cexpr v0.6.0
+  Downloaded js-sys v0.3.95
+  Downloaded minimal-lexical v0.2.1
+  Downloaded uuid v1.23.1
+  Downloaded hax-lib-macros v0.4.2
+  Downloaded wasm-bindgen v0.2.118
+  Downloaded bindgen v0.72.1
+  Downloaded core-models v0.0.7
+  Downloaded glob v0.3.3
+  Downloaded hax-lib v0.3.7
+  Downloaded rustversion v1.0.22
+  Downloaded once_cell_polyfill v1.70.2
+  Downloaded hax-lib v0.4.2
+  Downloaded hax-lib-macros-types v0.4.2
+  Downloaded num-integer v0.1.46
+  Downloaded bumpalo v3.20.2
+  Downloaded num-bigint v0.4.8
+  Downloaded fiat-crypto v0.3.0
+  Downloaded crabgrind v0.3.1
+  Downloaded anstyle-wincon v3.0.11
+  Downloaded itertools v0.13.0
+  Downloaded libloading v0.8.9
+  Downloaded prettyplease v0.2.37
+  Downloaded wasi v0.11.1+wasi-snapshot-preview1
+  Downloaded rustc-hash v2.1.2
+  Downloaded wit-bindgen v0.57.1
+  Downloaded pastey v0.2.2
+  Downloaded nom v7.1.3
+  Downloaded r-efi v5.3.0
+  Downloaded wasm-bindgen-shared v0.2.118
+  Downloaded regex v1.12.3
+  Downloaded wasm-bindgen-macro v0.2.118
+  Downloaded windows-link v0.2.1
+  Downloaded zerocopy-derive v0.8.48
+  Downloaded r-efi v7.2.0
+  Downloaded clang-sys v1.8.1
+  Downloaded wasip2 v1.0.3+wasi-0.2.9
+  Downloaded wasm-bindgen-macro-support v0.2.118
+  Downloaded windows-sys v0.61.2
+X6 OpenMLS d8f4c85cd43e8ee62723e4ba1d28ec618dd90562 from /home/runner/.cargo/git/checkouts/openmls-5f1d9effd259731d/d8f4c85
+e42d1ad35b6b863ae5f23093515e34abc24d8008c55336fd978c35fbcf7f9572  ./crypto-basics.json
+c74b1cb2a12827702efa0a598245b89cfbc63105ad784d18f2cd004e93e339b7  ./deserialization.json
+ed66289b48617ade8ad6459abe05006c438d3b2a06c4d58550a95f3d2eaa9797  ./kat_encryption_openmls.json
+ee133cf4a4e99f42397dea137ff5eadf6f77afd4e2752c1b909253fc55c8f3dd  ./kat_tree_kem_openmls.json
+6f153f3446db3caf9198821abd470dfcdef7f15e2a094cf710d68645dff5c291  ./key-schedule-pq.json
+05aa9a68bd2538ace72d8c53375984cc728ef62220ebf314df675708546d97a7  ./key-schedule.json
+1d29f6eca12a219f459d9c889488d39694aefc70828fba6be7bface176a81787  ./message-protection.json
+b194abe1561995223482dbad51c180146920dc2f637e74d01e07a388308791fb  ./messages.json
+b24949fdf857bf79d511f57504a8bdc7ce3247eb199684745e439c11b1a1da21  ./passive-client-handling-commit.json
+0095d863e9d316872e237fc708debcd20ba2687ee905a3e831f97dd3e578d3c1  ./passive-client-random.json
+92ebb04b67b1aca4290965ae363650921842ceebe275bd79a2733414078d849c  ./passive-client-welcome.json
+193d87f4db7b2b8a19fe9f38a68daf3f27ec397825cf658318ccd1790e041e07  ./psk_secret.json
+08f92e6272452e2c832e32d38e16cf0c4aa28967e47d3842c60bc354c6b67a94  ./secret-tree.json
+1e4f89ca08d836a6339bc09c358bd4daeb3ba313790caadfc6e8980e7de1837c  ./storage-stability.json
+c9e5f2834ed2e53a4faa3aff4361686cc6fa75cd788ba7be21317e2526f920a2  ./targeted-messages.json
+0cd5311a86c8736401f042ce1618632972623f71a21ca09ded8662003f84b466  ./transcript-hashes.json
+27f04891f56106593b74b674445f01b845e173953770c084deb2f8cf5592e2fc  ./tree-math.json
+139da46bb3d6e65d8672724e1217207b96b060866ec0bce03311cb6e17bf690b  ./tree-operations.json
+b66a432d93b520623f0640835ed43b9dfc95e116b8be081d81581d7c11e67a37  ./tree-validation.json
+d8bbdf78394797f21db7476fd286af6830ebcb18d2e3b2c839fecd4eb11056f8  ./treekem.json
+06be9d5c99817ef2545e4b15b8e73fd9b604685a8e55b59ca168eda98e236502  ./welcome.json
+test binary_tree::array_representation::kat_treemath::read_test_vectors_tm ... ok
+test group::mls_group::tests_and_kats::kats::welcome::test_read_vectors ... ok
+test ciphersuite::tests_and_kats::kat_crypto_basics::read_test_vectors ... ok
+test group::tests_and_kats::kats::transcript_hashes::read_test_vectors_transcript ... ok
+test schedule::tests_and_kats::kats::key_schedule::read_test_vectors_key_schedule_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test schedule::tests_and_kats::kats::psk_secret::read_test_vectors_ps_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test group::tests_and_kats::kats::messages::read_test_vectors_messages ... ok
+test kat_vl::read_test_vectors_deserialize ... ok
+test tree::tests_and_kats::kats::kat_message_protection::read_test_vectors_mp_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test treesync::tests_and_kats::kats::kat_tree_operations::read_test_vectors_tree_operations_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test tree::tests_and_kats::kats::secret_tree::read_test_vectors_st_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test treesync::tests_and_kats::kats::kat_tree_validation::read_test_vectors_tree_validation_rustcrypto_MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 ... ok
+test treesync::tests_and_kats::kats::kat_treekem::read_test_vectors_treekem ... ok
+test tree::tests_and_kats::kats::kat_encryption::read_test_vectors_encryption ... ok
+test group::mls_group::tests_and_kats::kats::passive_client::test_read_vectors ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 379 filtered out; finished in 43.50s
+X6 ALL OK n=15
