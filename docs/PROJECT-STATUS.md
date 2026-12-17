@@ -13,11 +13,11 @@ open-ended and not counted.
 
 | Measure | Value |
 |---|---|
-| Criteria complete | **56 of 158 → 35 %** (`floor(100 × 56 / 158)`) |
-| Effort-weighted estimate | **≈ 27 %** ((2×0.8 + 12×0.92 + 6×1.0 + 10×1.0) / 106 = 27.0 %: Phase 0 weight 2 × done 0.8 (sign-off left), Phase 1 weight 12 × done 0.92 (E-8 and the gate review left), Phase 2 weight 6 × done 1.0, Phase 3 weight 10 × done 1.0; Phase 4 weight 10 (8 + 2 for the public contact link and lanes, owner 2026-12-17); weights in the table below) |
+| Criteria complete | **56 of 160 → 35 %** (`floor(100 × 56 / 160)`) |
+| Effort-weighted estimate | **≈ 27 %** ((2×0.8 + 12×0.92 + 6×1.0 + 10×1.0) / 107 = 26.8 %: Phase 0 weight 2 × done 0.8 (sign-off left), Phase 1 weight 12 × done 0.92 (E-8 and the gate review left), Phase 2 weight 6 × done 1.0, Phase 3 weight 10 × done 1.0; Phase 4 weight 11 (8 + 3 for the public contact link, lanes and discovery by npub, owner 2026-12-17); weights in the table below) |
 | In progress / verification pending | 0 |
 | Blocked | 0 |
-| Not started / not verified | 102 (102 NOT STARTED) |
+| Not started / not verified | 104 (104 NOT STARTED) |
 
 The criteria count treats a one-line deliverable and a whole experiment alike, so
 it understates early, heavy work. The effort estimate weights each phase by its
@@ -29,7 +29,7 @@ expected size (relative units) and multiplies by the share done.
 | 1 | i2pd fork and transport proof of concept | 30 / 33 | 12 | ~92 % | open — E-1, E-2, E-4, E-6, F-1, F-2, F-4, F-5, F-11, ADR-018, F-12, F-8, F-9, F-7, F-6, F-10, E-3, ADR-002, E-10, E-5, Appendix B (B-01 … B-07), E-7, E-9 done; left: E-8 (owner's tablet), the gate review (AC-P1-G04; F-3 is the core's, Phase 4); Phase 4 started first (owner 2026-12-17) |
 | 2 | Core skeleton, identity, storage, daemon, CLI | 7 / 7 | 6 | 100 % | **done** — verified by `build-core` run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) (79 tests, C1–C7 ok) |
 | 3 | Marmot engine over simulated transport | 13 / 13 | 10 | 100 % | **done (L3; tail by L2)** — binding, KeyPackages, groups, persistence, crash safety, vectors, profiles, convergence under faults (D07), concurrent commits (AC-T-16), recovery of a `FORKED` copy (AC-T-17), Marmot byte vectors (AC-T-22) — CI run of record [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) (commit `7373a31`, 142 tests, C1–C9 ok) |
-| 4 | Enrollment and real I2P transport | 0 / 21 | 10 | 0 | **current** — started 2026-12-17 before the Phase 1 gate (owner); [plan](plans/p4-plan.md): WP1 … WP6; scope + public contact link (D08, AC-T-30) and lanes (D09, AC-T-31) |
+| 4 | Enrollment and real I2P transport | 0 / 23 | 11 | 0 | **current** — started 2026-12-17 before the Phase 1 gate (owner); [plan](plans/p4-plan.md): WP1 … WP6; scope + public contact link (D08, AC-T-30), lanes (D09, AC-T-31), discovery by npub (D10, AC-T-32) |
 | 5 | Messaging reliability; MVP gate (non-Android) | 0 / 24 | 8 | 0 | not started |
 | 6 | Agent API and MCP | 0 / 12 | 6 | 0 | not started |
 | 7 | Android MVP | 0 / 11 | 12 | 0 | not started |
@@ -38,7 +38,7 @@ expected size (relative units) and multiplies by the share done.
 | 10 | Real-time calls | 0 / 3 | 8 | 0 | not started |
 | 11 | Security hardening | 0 / 7 | 8 | 0 | not started |
 | 12 | I2P relays, group hubs, Tier B | 0 / 7 | 10 | 0 | not started |
-| | **Total** | **56 / 158** | **106** | **≈ 27 %** | |
+| | **Total** | **56 / 160** | **107** | **≈ 27 %** | |
 
 Phase counts include the §15.1 tests and §15.3 MVP items mapped to that phase.
 
@@ -71,7 +71,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | **MDK/OpenMLS and MIP pins** (ADR-001 pinning check: build + tests) | AC-P0-01, AC-P0-02 | L3 core | — | `DEPENDENCIES.md`, ADR-001, a pin test under `crates/` — **owner: Path 2 (MDK `v0.23.0`, 2026-12-13); E-0 implemented in `crates/inim-mls`, 13 rows local PASS 2026-12-14 (engine over an INIM transport stand-in, crash and SIGKILL safety, no Nostr routing, Welcome sizes); ADR-001/004/007 accepted, ADR-021 drafted; `build-core` CI run of record [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) done** ([review](plans/p0-pins.md), [E-0 criteria](plans/e0-test-matrix.md), [results](plans/e0-results.md)) |
 | **Phase 3** — Marmot over simulated transport (the INIM binding, ADR-021); E-11 | AC-P3-D01…D09, E-11 | L3 core | E-10 done: frame size 6571 B (ADR-021 item 2) | `crates/` only, own CI workflow — **done, 13 of 13 — CI run of record [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) (commit `7373a31` in `main`, every row incl. AC-T-17 and AC-T-22; before it [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) on `3f34c5d` (D07, AC-T-16) and [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526) on `daf2fa2`)** ([design](plans/p3-binding.md), [criteria](plans/p3-test-matrix.md), [results](plans/p3-results.md), [ADR-021](adr/ADR-021-i2p-transport-binding.md)) |
 
-| **Phase 4** — enrollment and real I2P transport (owner 2026-12-17: before the Phase 1 gate) | AC-P4-D01 … D09, AC-T-01 … AC-T-10, AC-T-30, AC-T-31, AC-P1-F03 | L2 (core and stand) | Phase 3, F-5 (done) | `crates/` (new `inim-i2cp`, `inim-els`, `inim-transport`), a new CI job; `i2pd-fork/scripts/` read-only — **plan: [p4-plan.md](plans/p4-plan.md); decisions in [ADR-005](adr/ADR-005-card-invitation-enrollment.md), [ADR-023](adr/ADR-023-lanes.md)** |
+| **Phase 4** — enrollment and real I2P transport (owner 2026-12-17: before the Phase 1 gate) | AC-P4-D01 … D10, AC-T-01 … AC-T-10, AC-T-30 … AC-T-32, AC-P1-F03 | L2 (core and stand) | Phase 3, F-5 (done) | `crates/` (new `inim-i2cp`, `inim-els`, `inim-transport`), a new CI job; `i2pd-fork/scripts/` read-only — **plan: [p4-plan.md](plans/p4-plan.md); decisions in [ADR-005](adr/ADR-005-card-invitation-enrollment.md), [ADR-023](adr/ADR-023-lanes.md), [ADR-024](adr/ADR-024-discovery-by-npub.md)** |
 
 ### Waits for another item
 
@@ -228,6 +228,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-P4-D07 | §13 P4 | Two real routers end-to-end | NOT STARTED | carries over from Phase 1: the E-9 audit (`e9-audit.py` over strace) re-run with `inimd` in front, for the product row of §15.1 'Traffic audit' ([e9-traffic-audit.md](plans/e9-traffic-audit.md) §1); the binding resolves every contact's b33 after each session (re)creation before its first send ([e7-results.md](plans/e7-results.md), finding 3) |
 | AC-P4-D08 | §13 P4, §6.5, ADR-005 | Public contact link: multi-use, revocable, off by default; request queue with limits; accept / reject / block (blocklist by npub, revokes a contact; the link keeps working for others) | NOT STARTED | owner decision 2026-12-17; [plan](plans/p4-plan.md) WP4 |
 | AC-P4-D09 | §13 P4, §7.2, §7.5, ADR-023 | Lanes: further Destinations of a profile when one LeaseSet (78 peers) is full; placement, card per lane, per-lane revocation, retirement, cap | NOT STARTED | owner decision 2026-12-17; [plan](plans/p4-plan.md) WP3 |
+| AC-P4-D10 | §13 P4, §6.5, ADR-024 | Discovery by npub: four npub-derived slots with an npub-signed record leading to the discovery link; mitigations against blocking; first start asks ("yes" preselected), agents and headless off; switchable | NOT STARTED | owner decision 2026-12-17; [plan](plans/p4-plan.md) WP4 |
 
 ### Phase 5 — deliverables (§13)
 
@@ -356,6 +357,7 @@ change the gates: each phase gate is still reviewed in §13 order.
 | AC-T-29 | §15.1 | Database restore / rollback detected | NOT STARTED |  |
 | AC-T-30 | §15.1 | Public contact link: requests queued, limits hold, reject leaves nothing, a blocked npub dropped on every link and revoked if a contact while the link keeps working for others, a revoked link reaches nothing, no lane address before acceptance | NOT STARTED | Phase 4 (owner 2026-12-17) |
 | AC-T-31 | §15.1 | Lanes: the 79th peer in lane 2, delivery both ways in both lanes, revocation in one lane leaves the other untouched, an emptied extra lane closes | NOT STARTED | Phase 4 (owner 2026-12-17) |
+| AC-T-32 | §15.1 | Discovery by npub: found by npub alone, a forged record rejected, an attacker holding the slot keys (effect of each mitigation measured), off stops requests at once, agents off by default | NOT STARTED | Phase 4 (owner 2026-12-17) |
 
 ### MVP acceptance gate (§15.3)
 
@@ -447,3 +449,4 @@ change the gates: each phase gate is still reviewed in §13 order.
 | 2026-12-17 | 1 | Stand patch (L2), no router change, no status change: (1) `lsq1` rows 1–2 with the owner's procedure of 2026-12-17 — every request held, at most three, until `update queued` or 8 s ([i2cp-ls-update.md](plans/i2cp-ls-update.md)); locally 4 runs OK, one of them the CI case (hold 1 empty, hold 2 exercised), MQ1 rows 1–2, MQ2 row 2, MQ3 row 3 red; (2) `e7` row 8 counts only datagrams sent after the restart, `e7_delivery` prints the in-flight ones (E-7 finding 5; local run every row OK, 19–35 s); (3) `e9-audit.py` audits a call strace never finished, prints `e9_lines` accounting, the traces go to the evidence (E-9 finding 3; local `e9` every row OK, cold start 7/7). Selftest 177 (T177). CI run of record to come: every mode of every part, `lsq1` with the new rows 1–2. |
 | 2026-12-17 | 1 | Stand patch closed out on CI run of record [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847) (commit `029c8b1` in `main`; build V1–V6 with 21 patches, the E-9 cold start 7/7; f10 and parts 1–5 green, V7/V8 ok): `lsq1` PASS at the first attempt with the new rows 1–2 (hold 1 exercised after 0.5 s) — the `lsq1` finding is closed; `e7` every row OK, delivery again 30–53 s, no datagram in flight at a restart; `e9` every row OK, violations 0, `e9_lines` for all four routers (srv 255 lines = 237 calls + 18 split pairs; unresumed 0, skipped 0), traces in the evidence. Passed on retry: `e3` in part 3 (`failed-e3-20261217T063419Z/`: srv's tunnels failed their tests and builds timed out from 06:37 on, rows C0, 1–6; retry passed) — no `e3` retry in the previous run of record, so named, not a finding ([i2cp-ls-update.md](plans/i2cp-ls-update.md), [ci-e1-parts.md](plans/ci-e1-parts.md)). No status change; tallies unchanged (56 of 154). |
 | 2026-12-17 | 4 | Phase 4 planned; owner decisions of 2026-12-17: (D1) Phase 4 starts before the Phase 1 gate — E-8 needs the owner's tablet and only sets Android defaults, E-8 and AC-P1-G04 follow; (D2) enrollment through a separate enrollment Destination (App. E item 4; ADR-005 decisions accepted); (D3) new **public contact link**, multi-use and revocable, off by default, request queue with limits, blocklist by npub that also revokes a contact while the link keeps working for others (ADR-005, spec §6.5); (D4) **lanes** when one LeaseSet is full (ADR-023, accepted); (D5) LeaseSet padding one bucket T = 82 (App. E item 3 — the owner left it open, L2's recommendation taken; the real-network numbers of Phase 4 can reopen it). Spec v0.12 updated (§6.5, §7.2, §7.5, §7.10, §13, §14.2, §15.1, App. D, App. E, §0.9), ADR-005 rewritten, ADR-023 new, ADR-018 points to ADR-023, [p4-plan.md](plans/p4-plan.md) new. New criteria: AC-P4-D08 (public link), AC-P4-D09 (lanes), AC-T-30, AC-T-31 → 158 criteria, Phase 4 0 / 21; Phase 4 weight 8 → 10 for the added scope (total 106). Tallies: 56 of 158 complete (35 %), 0 in progress, 102 not started; effort ≈ 27 %. No code changed. |
+| 2026-12-17 | 4 | Owner, same day: LeaseSet padding T = 82 and the lane cap of 8 confirmed; new **discovery by npub** ("an ordinary person needs nothing but an npub"): the owner rejected a directory inside I2P; ADR-024 (accepted): four npub-derived discovery slots carry an npub-signed record with the owner's discovery link — cannot be forged or read, can be blocked by an attacker targeting one npub (no secp256k1→Ed25519 map exists, so the slots' keys are public; mitigations to be measured on the stand); first start asks with "yes" preselected, agents and headless off by default, switchable at any time. Possible fork item F-13 `netdb.publish` (decided after the ADR-024 checks). Spec v0.12 (§6.5, §13, §14.2, §15.1, App. D, App. E, §0.9), ADR-005, ADR-023, p4-plan updated. New criteria AC-P4-D10, AC-T-32 → 160; Phase 4 0 / 23, weight 10 → 11 (total 107). Tallies: 56 of 160 (35 %), 104 not started; effort ≈ 27 %. No code changed. |

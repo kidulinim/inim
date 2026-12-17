@@ -48,7 +48,8 @@ bucket, T = 82; App. E item 3, owner 2026-12-17) and its own tunnel pools.
    revoked peer cannot use it anyway.
 7. **Cost and cap.** Every lane runs its own tunnels and publishes its own
    LeaseSet, so lanes cost battery and data (Android numbers come from E-8).
-   Default cap: **8 lanes** (624 peers) on every platform; desktop and
+   Default cap: **8 lanes** (624 peers) on every platform (confirmed by the
+   owner, 2026-12-17); desktop and
    headless can raise it in the settings, Android shows the cost before a
    ninth lane. At the cap a new contact is refused with a clear error
    (`lanes_full`), never silently dropped.

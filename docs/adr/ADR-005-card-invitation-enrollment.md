@@ -143,7 +143,10 @@ revoking it stops new requests at once.
 
 - **Creating a link** starts a link Destination with fresh keys and `lk`;
   the Invitation (`mode = link`) carries `lk_priv` openly. A profile may
-  hold several links (default cap 4), each revocable on its own.
+  hold several links (default cap 4), each revocable on its own. The
+  discovery link that makes a person findable by npub alone is one more
+  link of this kind, published under npub-derived slots
+  ([ADR-024](ADR-024-discovery-by-npub.md), owner 2026-12-17).
 - **Requests.** A requester does steps 2–3 as above (bootstrap expiry =
   the request lifetime, 14 days). At the link Destination Alice's core does
   only cheap checks on arrival — size (≤ 4 fragments), CBOR, signature, link

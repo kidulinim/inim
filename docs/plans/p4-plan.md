@@ -21,15 +21,16 @@ two real routers carry the conversation end to end.
 | D2 | Enrollment through a separate **enrollment Destination**, not an exception in the router (App. E item 4). Lanes keep a strict F-4 allowlist at all times. | ADR-005 |
 | D3 | New feature: a **public contact link** — multi-use, revocable, off by default; requests wait in a queue for the owner's decision; a blocked npub's requests are dropped on every link and, if it is a contact, its access is revoked, while the link keeps working for others. | ADR-005, spec §6.5 |
 | D4 | **Lanes**: more peers than one LeaseSet holds (78) go to further Destinations of the profile. | ADR-023 |
-| D5 | LeaseSet padding: **one bucket, T = 82** (App. E item 3). The owner did not choose; this is L2's recommendation, taken as the decision. Rule: if lookups of an 82-entry LeaseSet fail on the real network noticeably more often than of a 16-entry one (§7 below), the numbers go back to the owner. | spec §7.5 |
+| D5 | LeaseSet padding: **one bucket, T = 82** (App. E item 3; L2's recommendation, confirmed by the owner the same day, as the lane cap of 8). Rule: if lookups of an 82-entry LeaseSet fail on the real network noticeably more often than of a 16-entry one (§7 below), the numbers go back to the owner. | spec §7.5 |
+| D6 | **Discovery by npub**: an npub alone finds its owner. Four npub-derived slots carry an npub-signed record with the owner's discovery link; cannot be forged or read, can be blocked by an attacker targeting one npub (mitigations measured). First start asks, "yes" preselected; agents and headless off by default; switchable at any time. | ADR-024, spec §6.5 |
 
 ## 2. Scope
 
 Register rows: AC-P4-D01 ContactCard, D02 Invitation, D03 Enrollment, D04
 credential rotation, D05 allowlist (core side), D06 `transport.offer`, D07
 two real routers end-to-end, and new **D08 public contact link**, **D09
-lanes**; tests AC-T-01 … AC-T-10 and new **AC-T-30** (public link),
-**AC-T-31** (lanes); AC-P1-F03 (padding, core requirement since ADR-018)
+lanes**, **D10 discovery by npub**; tests AC-T-01 … AC-T-10 and new
+**AC-T-30** (public link), **AC-T-31** (lanes), **AC-T-32** (discovery); AC-P1-F03 (padding, core requirement since ADR-018)
 closes with WP2.
 
 Not in Phase 4: full Tier A mesh groups (Phase 8; Phase 4 delivers
@@ -43,7 +44,8 @@ proof-of-work for link requests.
 |---|---|---|---|---|---|
 | Lane (ADR-023) | 1 … 8 (default cap) | persistent; lane n > 1 closes 24 h after its last peer | on: its peers' static keys | its peers' client keys | normal (Android: E-8) |
 | Enrollment (ADR-005) | 0 or 1 | while one-time invitations are outstanding, + 10 min | off | one `ik` per invitation | 1–2 |
-| Link (ADR-005) | 0 … 4 (default cap) | until the owner revokes the link | off | its `lk` | 1–2 |
+| Link (ADR-005) | 0 … 4 (default cap), + the discovery link | until the owner revokes the link (the discovery link: until discovery is switched off) | off | its `lk` | 1–2 |
+| Discovery slot (ADR-024) | 4 per npub | publication only, one record per day ahead | — | the npub-derived client key | none if the fork publishes it (`netdb.publish`, F-13), else the discovery link's |
 
 Every one is an I2CP session of its own with `inim.requireClientAuthLeaseSet=true`
 and `inim.requireDatagramSender=true`; every LeaseSet is built by the core
@@ -97,7 +99,11 @@ First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005
 and given byte vectors. Then the protocol and its state machines against
 the Phase 3 simulated network (every step, every crash point, restarts),
 then on the stand over WP3. Rows: D01 … D04, D06, D08, AC-T-01 … AC-T-05,
-AC-T-30.
+AC-T-30. Then discovery by npub (ADR-024): first the *verify* points of
+ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
+leases, Java I2P floodfill behaviour from its source), with an attacker
+that holds the slot keys; then the slots, the record and, if chosen, the
+fork's `netdb.publish` (an L1 patch, F-13). Rows: D10, AC-T-32.
 
 **WP5 — `inimd` and the CLI.**
 The router as a child process with a generated config (desktop/headless),
@@ -136,6 +142,7 @@ patch where possible, each with its own CI run of record and close-out.
 | The daily window around 00:00 UTC | ADR-018 C-5: moved to Phase 4 by the owner on 2026-12-15 |
 | Time from invitation import to established conversation; from link request to established after acceptance | user-visible numbers for the UI and docs |
 | `leaseset_verified` after a republish; revocation `router_confirmed` time | §7.9 B on the real network (E-5 was loopback) |
+| Time to find a person by npub; discovery records found on stock floodfills | D6, ADR-024 |
 
 ## 8. Risks
 
