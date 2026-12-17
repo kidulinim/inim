@@ -1,0 +1,148 @@
+# Phase 4 plan — enrollment and real I2P transport
+
+**Status:** plan (L2, 2026-12-17). Spec v0.12 §13 Phase 4, §6.5, §6.6, §7,
+§9.3, §15.1; [ADR-005](../adr/ADR-005-card-invitation-enrollment.md),
+[ADR-018](../adr/ADR-018-encrypted-leaseset-construction.md),
+[ADR-021](../adr/ADR-021-i2p-transport-binding.md),
+[ADR-023](../adr/ADR-023-lanes.md). Criteria per work package go into
+`p4-test-matrix.md` before that package's first run (the file is created
+with WP1).
+
+Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
+the core speaks I2CP and the INIM control channel itself, builds its
+Encrypted LeaseSets, establishes contacts by invitation or public link, and
+two real routers carry the conversation end to end.
+
+## 1. Decisions of 2026-12-17 (owner)
+
+| # | Decision | Where |
+|---|---|---|
+| D1 | Phase 4 starts before the Phase 1 gate. E-8 needs the owner's tablet and only sets Android defaults (Phase 7); E-8 and the gate review (AC-P1-G04) follow when the tablet is free. Everything Phase 4 uses from Phase 1 is verified (F-1 … F-12, E-1 … E-7, E-9, E-10, Appendix B). | register, dependencies |
+| D2 | Enrollment through a separate **enrollment Destination**, not an exception in the router (App. E item 4). Lanes keep a strict F-4 allowlist at all times. | ADR-005 |
+| D3 | New feature: a **public contact link** — multi-use, revocable, off by default; requests wait in a queue for the owner's decision; a blocked npub's requests are dropped on every link and, if it is a contact, its access is revoked, while the link keeps working for others. | ADR-005, spec §6.5 |
+| D4 | **Lanes**: more peers than one LeaseSet holds (78) go to further Destinations of the profile. | ADR-023 |
+| D5 | LeaseSet padding: **one bucket, T = 82** (App. E item 3). The owner did not choose; this is L2's recommendation, taken as the decision. Rule: if lookups of an 82-entry LeaseSet fail on the real network noticeably more often than of a 16-entry one (§7 below), the numbers go back to the owner. | spec §7.5 |
+
+## 2. Scope
+
+Register rows: AC-P4-D01 ContactCard, D02 Invitation, D03 Enrollment, D04
+credential rotation, D05 allowlist (core side), D06 `transport.offer`, D07
+two real routers end-to-end, and new **D08 public contact link**, **D09
+lanes**; tests AC-T-01 … AC-T-10 and new **AC-T-30** (public link),
+**AC-T-31** (lanes); AC-P1-F03 (padding, core requirement since ADR-018)
+closes with WP2.
+
+Not in Phase 4: full Tier A mesh groups (Phase 8; Phase 4 delivers
+`transport.offer` and its policy), messaging reliability beyond what the
+Phase 3 node already does (Phase 5), Android (Phase 7), lane compaction,
+proof-of-work for link requests.
+
+## 3. Destinations of a profile
+
+| Destination | Count | Lives | F-4 allowlist | Client list | Tunnels |
+|---|---|---|---|---|---|
+| Lane (ADR-023) | 1 … 8 (default cap) | persistent; lane n > 1 closes 24 h after its last peer | on: its peers' static keys | its peers' client keys | normal (Android: E-8) |
+| Enrollment (ADR-005) | 0 or 1 | while one-time invitations are outstanding, + 10 min | off | one `ik` per invitation | 1–2 |
+| Link (ADR-005) | 0 … 4 (default cap) | until the owner revokes the link | off | its `lk` | 1–2 |
+
+Every one is an I2CP session of its own with `inim.requireClientAuthLeaseSet=true`
+and `inim.requireDatagramSender=true`; every LeaseSet is built by the core
+(ADR-018) and padded to T = 82. On enrollment and link Destinations the
+core accepts only `ENROLL_REQ` and drops everything else, counted.
+
+## 4. Shape of the code
+
+| Crate | New or changed | Holds | I/O |
+|---|---|---|---|
+| `inim-i2cp` | new | I2CP client (messages the fork uses: session, LeaseSet request/creation, HostLookup, SendMessageExpires, MessagePayload, MessageStatus, DestroySession), Datagram2/3 encoding (`f9-datagrams.md` §3), INIM control-channel client (CBOR, `f8-control-channel.md`: `hello`, `keyring.*`, `allowlist.*`, `status`, `router.subscribe` events, `transit.*`) | over a stream it is given (Unix socket on desktop/headless, socketpair fd from `inim_router_*_connect` on Android) |
+| `inim-els` | new | Encrypted LeaseSet2 builder (ADR-018 C-1 … C-3): inner LS2, RedDSA blinding (sig type 11), DH client auth, padding to T = 82, `published` rules | none |
+| `inim-transport` | new | `I2pTransport` (§7.10, amended for lanes): lanes, enrollment and link Destinations, keys (§9.3), re-resolution (§7.10), allowlist and key ring per lane, `peer_key_mismatch` (§7.6), revocation (§7.9 B), midnight republish (C-5), transit policy, status | async, owns the I2CP and control connections |
+| `inim-node` | changed | enrollment and link-request state machines (ADR-005), cards, invitations, `transport.rotate`, `transport.offer`, `card.update`; `peer_auth` gets lanes and credentials | none (stays sans-IO) |
+| `inimd` | changed | runs the router (desktop/headless: child process with a generated config, §7.8; ADR-008), connects transport and node | yes |
+| `inim-cli` | changed | `invite`, `link create/list/revoke`, `requests` with `accept/reject/block`, `contacts`, `revoke`, `send` (for the end-to-end tests) | via `inimd` |
+
+New crypto dependencies (RedDSA blinding and signing, X25519, ChaCha20,
+HKDF) are recorded in `DEPENDENCIES.md` with their versions, as every
+dependency is.
+
+## 5. Work packages
+
+**WP1 — I2CP and control-channel client** (`inim-i2cp`).
+Verified by unit vectors against the stand's own encoders (`e1-probe.py`,
+`inimctl.py --selftest`) and by a Rust test binary on the stand (fork
+routers on loopback): create a session, answer RequestVariableLeaseSet with
+the stand's `e1-keyhelper build-els` output, resolve a b33, send and receive
+Datagram2/3 with the router's sender check, receive F-5 events, run F-1 and
+F-4 commands.
+
+**WP2 — Encrypted LeaseSet builder** (`inim-els`).
+Byte-level vectors cross-checked with `e1-keyhelper build-els` (same keys,
+same randomness injected); then ADR-018 C-7: the stand modes `els1`,
+`els2`, `elsdeny`, `elsrevoke` pass with the Rust builder in place of the
+keyhelper, and an 82-entry LeaseSet passes F-12 and is resolved. Closes
+AC-P1-F03.
+
+**WP3 — `I2pTransport` with lanes** (`inim-transport`).
+One lane first, then lanes (ADR-023). Verified on the stand: restart of the
+core and of the router keeps every Destination and authorization (the E-7
+results, now product level); revocation returns `router_confirmed` only on
+`leaseset_verified` (§7.9 B order from E-5); `peer_key_mismatch`; unknown
+Destination dropped; re-resolution after session (re)creation and after
+00:00 UTC; lanes with a test-only lane size so that a stand of a few
+profiles exercises lane 2. Rows: D05, D09, AC-T-06 … AC-T-10 (product
+level), AC-T-31.
+
+**WP4 — Contact establishment** (`inim-node`).
+First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005
+and given byte vectors. Then the protocol and its state machines against
+the Phase 3 simulated network (every step, every crash point, restarts),
+then on the stand over WP3. Rows: D01 … D04, D06, D08, AC-T-01 … AC-T-05,
+AC-T-30.
+
+**WP5 — `inimd` and the CLI.**
+The router as a child process with a generated config (desktop/headless),
+its sockets, its start and stop; the CLI commands above. Verified by the
+end-to-end runs of WP6.
+
+**WP6 — Two real routers end to end.**
+(a) Stand: two `inimd` with fork routers on loopback, the whole path —
+invitation, enrollment, Welcome, messages both ways, rotation, revocation,
+public link with queue, accept, reject and block, lanes; with the E-9
+audit (strace) over `inimd` and its router (the D07 carry-over).
+(b) The real I2P network: two `inimd` on a CI runner, each with its own
+router, reseeded from the real network: enrollment and messages both ways;
+the measurements of §7. Row D07.
+
+**Order.** WP1 → WP2 → WP3 → WP5 → WP6; WP4's logic runs on the simulated
+network in parallel with WP2/WP3 and joins at WP3. One work package per
+patch where possible, each with its own CI run of record and close-out.
+
+## 6. CI
+
+- `build-core` keeps the unit and simulated-network tests.
+- A new job runs the Rust stand tests: it builds the fork's test-hook
+  router with the existing build steps and uses `i2pd-fork/scripts/`
+  read-only (`e1-stand.sh`); Rust code stays under `crates/`. New stand
+  modes, if any, follow the L2 rules (own block only).
+- The real-network job (WP6 b) runs on demand and on a schedule that spans
+  00:00 UTC (for the daily window, C-5). Its evidence goes to `ci-evidence`
+  like every run of record.
+
+## 7. Measurements on the real network (WP6 b)
+
+| Measurement | Why |
+|---|---|
+| Lookup success and time of an 82-entry LeaseSet, against a 16-entry one from a test-only setting | D5: one bucket costs ~4 KB and ~5 tunnel messages per lookup; if 82 fails noticeably more often, the owner decides again with the numbers |
+| The daily window around 00:00 UTC | ADR-018 C-5: moved to Phase 4 by the owner on 2026-12-15 |
+| Time from invitation import to established conversation; from link request to established after acceptance | user-visible numbers for the UI and docs |
+| `leaseset_verified` after a republish; revocation `router_confirmed` time | §7.9 B on the real network (E-5 was loopback) |
+
+## 8. Risks
+
+- **RedDSA and the layer encryption in Rust** are new code with no library
+  doing exactly this: byte vectors against the keyhelper and F-12 at the
+  router catch errors (the router refuses a wrong LeaseSet, ADR-018).
+- **Real-network flakiness** in CI: the real-network job is not part of the
+  stand's pass/fail; its runs are evidence with their own criteria.
+- **Battery** of lanes and enrollment/link Destinations on Android: costs
+  are known once E-8 has run; Phase 4 runs on desktop/headless.

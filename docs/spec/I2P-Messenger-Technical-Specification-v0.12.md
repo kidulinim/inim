@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
 **Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16; the privacy reason of the re-resolution rule (§7.10) and the E-7 and E-9 results (App. C) added 2026-12-17
+**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16; the privacy reason of the re-resolution rule (§7.10) and the E-7 and E-9 results (App. C) added 2026-12-17; owner decisions of 2026-12-17 — enrollment Destinations and the public contact link (§6.5), lanes (§7.2, §7.5), one padding bucket (§7.5), App. E — added 2026-12-17
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -103,7 +103,7 @@
 | §4, ADR-003 | Deterministic CBOR profile **accepted** for every INIM-own structure (owner). | Already used by the fork control channel (F-8) and the core. |
 | §4 | Toolchain: the pinned MDK tag's Rust version (1.97.1 at `v0.23.0`); `rusqlite` line follows the engine (0.41). | One libsqlite3-sys per build. |
 | App. A F-2/F-3/F-12, §7.9, §7.10, App. B | ADR-018 Option A written in: the core builds the Encrypted LeaseSet over I2CP; the fork verifies and publishes it (F-12); confirmation = F-5 `leaseset_verified`. | ADR-018 accepted 2026-12-07; CI-verified. |
-| §6.5 step 3, App. C E-4 | [TV] closed: the server can reply by identity from the client's LeaseSet bundled in its own messages, until that LeaseSet expires. Enrollment under the F-4 allowlist needs a rule (open, ADR-005). | E-4 [M]. |
+| §6.5 step 3, App. C E-4 | [TV] closed: the server can reply by identity from the client's LeaseSet bundled in its own messages, until that LeaseSet expires. Enrollment under the F-4 allowlist needs a rule (decided 2026-12-17: enrollment Destinations, ADR-005). | E-4 [M]. |
 | §7.5, App. C E-6 | Capacity **T ≤ 82** (client entries + self entry + leases) per Encrypted LeaseSet; padding of the total in buckets (F-3, core). | E-6 [M]. |
 | §7.4, App. A F-9 | Datagram2/3 over I2CP present; router-side sender check `inim.requireDatagramSender`; largest I2CP payload 62 686 bytes. | F-9 [M]. |
 | §7.7 | Transit mapping to `notransit` / `share` / `limits.transittunnels` verified; runtime change through the control channel (F-6). | F-6 [M]. |
@@ -115,6 +115,7 @@
 | §4 | Marmot specification snapshot `487afcd1` (last spec commit before the MDK tag); one `nostr` revision (the MDK tag's) in the build. | E-0. |
 | §7.4, App. C E-3, App. D | **ADR-002 decided: A, datagram-first** — Datagram3 with the router's sender check, Datagram2 for the retry; frame-layer requirements measured (one unit then wait for its `ACK` to a peer without a session, a retry timer on every unit, 8 × 4 KiB window). | E-3 [M], CI run 49144302859. |
 | App. A F-10 | Embedded router (fork patch `0019`, C API) and Android library `libinim_i2pd.so`, reproducible. | F-10 [M], CI run 49121345409. |
+| §6.5, §7.2, §7.5, §7.10, §13, §14.2, §15.1, App. E, ADR-005, ADR-023 | Owner decisions of 2026-12-17: enrollment through a separate **enrollment Destination** (lanes keep a strict allowlist); a **public contact link** (multi-use, revocable, off by default; request queue, blocklist by npub); **lanes** — further Destinations of a profile when one LeaseSet (78 peers) is full; LeaseSet padding to **one bucket, T = 82**. | App. E items 3 and 4; owner request: open contact for those who want it, no limit on contacts. |
 | §7.10, App. C E-7, E-9 | The re-resolution rule's privacy reason: a send by identity without a cached LeaseSet makes the router look up the contact's plain identity hash at the floodfills. E-7: no key regeneration across core and router restarts and a router data reset; E-9: the router originates only router links and reseed, interop with stock i2pd. | E-7, E-9 [M], CI run 49882418809. |
 
 ---
@@ -332,34 +333,44 @@ Requirements:
 **Objects** (formats in ADR-005; all signatures are BIP-340 by the npub over deterministic CBOR (ADR-003) with a domain-separation prefix such as `"INIM/card/v1"`; this is an INIM extension, not part of Marmot, and MUST be documented as such):
 
 ```text
-ContactCard   (no secrets; may be public)
+ContactCard   (no secrets; names ONE lane of the profile, ADR-023; handed only to the peer placed in it)
   v, npub, dest_b33 (+flags: secret-required, auth=DH), ecies_static_pub[] (one per enc type in use), features[], created_at, sig
   // ecies_static_pub[] = the X25519 key(s) of the LeaseSet encryption-key section
   // of dest_b33 (the remote static key of ECIES-X25519 ratchet sessions), owned,
   // persisted and kept stable by the core (§9.3); not the identity's crypto key
 
-Invitation    (SECRET until consumed or expired)
-  v, ContactCard (inviter), invite_id[16],
-  bootstrap_auth_priv   // X25519 client-auth key for the inviter's Destination
-  expires_at, policy_hint, inviter_name? (optional hint, ≤ 64 chars, shown unverified, §5.4),
+Invitation    mode "once": SECRET until consumed or expired; mode "link": public contact link, multi-use
+  v, mode, npub (inviter), id[16] (invite_id | link_id),
+  enroll = b33 + ecies_static_pub[]   // the enrollment Destination (once) or the link Destination (link)
+  key                                 // X25519 client-auth key for that Destination's LeaseSet (ik | lk)
+  expires_at (once: 10 min in person, 24 h remote; link: none by default), policy_hint,
+  inviter_name? (optional hint, ≤ 64 chars, shown unverified, §5.4),
   sig (by inviter npub over all fields)
   Encodings: QR, and a text URI  inim://i/<base64url(cbor)>  (agents cannot scan QR)
 ```
 
-A ContactCard alone grants nothing: without an authorized client key the Encrypted LeaseSet cannot be decrypted. There is intentionally no cold-contact path.
+A ContactCard alone grants nothing: without an authorized client key the Encrypted LeaseSet cannot be decrypted. An Invitation carries no lane card: the invitee learns the inviter's lane only on acceptance, so a leaked invitation or link discloses no lane address. The only path for a stranger is the owner's optional **public contact link** (below): off by default, and every request waits for the owner's decision.
+
+**Enrollment Destinations** (owner decision 2026-12-17, App. E item 4; ADR-005). Requests do not arrive at a lane. While one-time invitations are outstanding the profile runs one **enrollment Destination**; each public link has its own **link Destination**. Both have fresh keys, small tunnel pools, F-4 off, an Encrypted LeaseSet whose client list holds only the invitation keys (`ik` per invitation, or the link's `lk`), and accept only `ENROLL_REQ`. The lanes keep a strict F-4 allowlist at all times; outstanding invitations no longer use lane slots. (The rejected alternative, a narrow F-4 exception on the main Destination while an invitation is open, would have re-admitted unknown keys there — revoked contacts included — and needed a router change.) Because F-4 works in both directions (patch `0021`), the invitee's lane allowlists the enrollment/link Destination's static key from the Invitation, and `ENROLL_RESP` comes from the Destination that received the request.
 
 **Protocol** (Alice invites Bob). Private keys marked ⟶ cross the network only inside I2P's end-to-end encrypted, destination-authenticated session, and only as short-lived bootstrap material.
 
-1. **Alice creates the Invitation.** She generates `ik` (X25519), authorizes `ik_pub` in her Destination's client list with label `invite:<id>` and `expires_at` (default: 10 min for in-person QR, 24 h for remote link), and signs the Invitation. Outstanding invitations are limited (default 8) because each consumes a client-list slot (§7.5).
-2. **Bob imports it.** He verifies Alice's signature and expiry. He generates `kBA` (client key for **Alice's** Destination; private half stays on Bob forever) and `kAB` (client key for **Bob's** Destination), authorizes `kAB_pub` on his own Destination with label `bootstrap:<id>` and a short expiry, and creates a KeyPackage event.
-3. **Bob → Alice `ENROLL_REQ`**, sent using `ik`: `invite_id`, Bob's ContactCard, `kBA_pub`, `kAB_priv` ⟶ (bootstrap, reverse direction), Bob's KeyPackage event, nonce, signature by Bob's npub over `(domain, invite_id, alice_npub, alice_dest, bob_card, kBA_pub, nonce)`.
-   *Why `kAB_priv` is sent:* Alice cannot reach Bob until Bob has authorized an Alice key, and a reply over Bob's Encrypted LeaseSet needs exactly that. [M: E-4] A server *can* reply by identity, using the client's inner LeaseSet that the router bundles in the client's own messages, until that LeaseSet expires (then `NoLeaseSet`); it can never resolve the client's b33. Enrollment therefore does not rely on that window for anything but the immediate `ENROLL_RESP`.
-   **Open (ADR-005, before Phase 4):** with the F-4 allowlist on, Alice's router drops Bob's first New Session because Bob's static key is unknown [E-4 finding]. Options: (a) while an invitation is outstanding, a narrow F-4 exception that admits unknown static keys only for sessions whose first payload decrypts as an `ENROLL_REQ` under `ik`, rate-limited; (b) a separate short-lived enrollment Destination per profile (no allowlist, accepts only `ENROLL_REQ`), its LeaseSet encrypted with `ik`; the main Destination keeps a strict allowlist. Option (b) is the L3 recommendation.
-4. **Alice validates:** invitation valid/unexpired/unused; both signatures; the connecting Destination equals `bob_card.dest`; KeyPackage is valid (engine validation incl. the account identity proof) and its credential identity equals `bob_npub`. Policy: `auto_accept` (agents, trusted contexts) or `ask` (human default; shows Bob's npub, requires confirmation). She then authorizes `kBA_pub` (label `contact:<bob_npub>`), marks the invitation consumed (first confirmed npub wins; later attempts fail), and stores `kAB_priv` in the key ring for Bob's Destination.
-5. **Alice → Bob `ENROLL_RESP`**, via a new connection using `kAB_priv`: accept, Alice's card (echo), signature, and **creates the 1:1 MLS group with Bob's KeyPackage** (engine `create_group`) and sends the Welcome as an `EVENT` (binding's inbox delivery). Alice removes `ik` after the first frame from Bob that arrives *after* `ENROLL_REQ` (it can only have used `kBA`, since `ik` is no longer needed once `kBA` is published) or after a 10-minute grace period.
+1. **Alice creates the Invitation.** She generates `ik` (X25519), starts the enrollment Destination if none runs, adds `ik_pub` to its client list (label `invite:<id>`, `expires_at`) and signs the Invitation. At most 8 one-time invitations are outstanding by default.
+2. **Bob imports it.** He verifies Alice's signature and expiry; places Alice in one of his lanes (ADR-023); generates `kBA` (client key for **Alice's** lane; private half stays on Bob forever) and `kAB` (client key for **Bob's** lane); authorizes `kAB_pub` on that lane with label `bootstrap:<id>` and a short expiry; adds the enrollment Destination's static key to that lane's allowlist and `ik` to his key ring for its b33; creates a KeyPackage event.
+3. **Bob → Alice `ENROLL_REQ`**, from his lane to the enrollment Destination: `invite_id`, Bob's ContactCard (his lane), `kBA_pub`, `kAB_priv` ⟶ (bootstrap, reverse direction), Bob's KeyPackage event, nonce, signature by Bob's npub over `(domain, invite_id, alice_npub, enrollment_dest, bob_card, kBA_pub, nonce)`.
+   *Why `kAB_priv` is sent:* Alice cannot reach Bob until Bob has authorized an Alice key, and a reply over Bob's Encrypted LeaseSet needs exactly that. [M: E-4] A server *can* reply by identity, using the client's inner LeaseSet that the router bundles in the client's own messages, until that LeaseSet expires (then `NoLeaseSet`); it can never resolve the client's b33. Enrollment therefore does not rely on that window.
+4. **Alice validates:** invitation valid/unexpired/unused; both signatures; the sending Destination (Datagram2, router-proven, F-9) equals `bob_card.dest`; KeyPackage is valid (engine validation incl. the account identity proof) and its credential identity equals `bob_npub`. Policy: `auto_accept` (agents, trusted contexts) or `ask` (human default; shows Bob's npub, requires confirmation).
+5. **Alice accepts:** places Bob in one of her lanes (a new lane if all are full, ADR-023), allowlists Bob's static keys there, authorizes `kBA_pub` (label `contact:<bob_npub>`), stores `kAB_priv` in the key ring for Bob's Destination, marks the invitation consumed (first confirmed npub wins; later attempts fail), and sends **`ENROLL_RESP`** from the enrollment Destination: accept, Alice's card (the lane Bob is placed in), signature. Bob stores the card, allowlists that lane's static key and acknowledges; on that acknowledgement Alice **creates the 1:1 MLS group with Bob's KeyPackage** (engine `create_group`) and sends the Welcome as an `EVENT` from her lane (binding's inbox delivery). Alice removes `ik` after consumption; the enrollment Destination closes 10 min after its last invitation is consumed or expired.
 6. **Bob processes the Welcome** (engine validation: app components, admins, membership, account proofs); the conversation becomes *established* only after MLS processing and persistence succeed (§8.4). Bob sends an `ACK`. Both sides then send `profile.update` (§5.4).
-7. **Optional SAS:** both sides derive a 6-digit code from `H(invite_id, alice_npub, bob_npub, alice_dest, bob_dest, kBA_pub)` and may compare it out of band. Recommended for remote invitations.
-8. **Credential rotation:** within 1 hour of establishment, each side replaces credentials it did not generate. Alice generates `kAB'` (a client key for Bob's Destination) and sends `kAB'_pub` in an MLS application message (`transport.rotate`); Bob authorizes it, confirms in MLS, Alice switches, Bob removes `kAB`. After this, **no private authorization key has ever been transmitted except the bootstrap ones, and those are revoked**. Unrotated bootstrap credentials are auto-revoked at expiry.
+7. **Optional SAS:** both sides derive a 6-digit code from `H(invite_id, alice_npub, bob_npub, alice_lane_dest, bob_lane_dest, kBA_pub)` and may compare it out of band. Recommended for remote invitations.
+8. **Credential rotation:** within 1 hour of establishment, each side replaces credentials it did not generate. Alice generates `kAB'` (a client key for Bob's lane) and sends `kAB'_pub` in an MLS application message (`transport.rotate`); Bob authorizes it, confirms in MLS, Alice switches, Bob removes `kAB`. After this, **no private authorization key has ever been transmitted except the bootstrap ones, and those are revoked**. Unrotated bootstrap credentials are auto-revoked at expiry.
+
+**Public contact link** (owner decision 2026-12-17; ADR-005). For users who choose to accept contact requests from people they do not know; **off by default**, and the UI states before the first link: anyone who sees the link can ask to become a contact, each request is decided by the user, the link shows the npub and optional name but no address, revoking it stops new requests at once.
+
+- An Invitation with `mode = link` and its own link Destination; `lk` is public by design. Several links per profile (default cap 4), each revocable.
+- A requester runs steps 2–3 (bootstrap expiry = the request lifetime). The link Destination's core does only cheap checks on arrival and puts the request in a **request queue**: per link at most 20 new requests per hour, 100 pending, one pending per requester npub, 14 days lifetime; the rest is dropped and counted. Requests are not messages: they are listed, not notified one by one.
+- **Accept** runs steps 4–8 with the link Destination in place of the enrollment Destination. **Reject** deletes the request and sends nothing. **Block** puts the npub on the profile's blocklist: its requests through any link are dropped on arrival and, if it is a contact, its transport access is revoked (§7.9 B); the link keeps working for everyone else. **Revoking a link** destroys its Destination; the old link reaches nothing.
+- A stranger learns the npub, the optional name and the link Destination's address before acceptance, and the card of one lane after it. New npubs cost nothing, so a block stops one identity: the limits bound the rest, and a link under a wave of new identities is revoked and replaced (proof-of-work may be added later).
 
 Retries, duplicates, interrupted enrollment, restarts and expired KeyPackages follow the state machine in ADR-005; every step is idempotent keyed by `invite_id`.
 
@@ -462,9 +473,9 @@ Every connection uses the Encrypted LeaseSet (type 5) with per-client DH authori
 
 Over I2CP the core builds and signs the Encrypted LeaseSet itself (ADR-018, accepted; fork F-12 verifies and publishes it) [M: ADR-018 CI run 47778299808]. I2CP option names present in the i2pd source at 2.58 **[V]**: `i2cp.leaseSetType`, `i2cp.leaseSetEncType`, `i2cp.leaseSetAuthType` (1 = DH, 2 = PSK), `i2cp.leaseSetClient.dh.nnn`, `i2cp.leaseSetClient.psk.nnn`, `i2cp.leaseSetPrivKey`. The I2P spec also lists `i2cp.leaseSetSecret` (blinding secret) [V for the spec, **[TV]** for i2pd]. Direction, lifecycle and runtime-update behavior of each option must be established by the Appendix B mapping and E-1..E-5 before any claim is made.
 
-### 7.2 One persistent Destination per profile
+### 7.2 Persistent Destinations of a profile: lanes
 
-Keep v0.4's decision: one persistent inbound/outbound Destination per profile, stable address, fewer tunnels (important on Android). Each peer receives its own client credential. Never share one credential among peers.
+Keep v0.4's decision of a persistent, stable address per peer and few tunnels (important on Android), extended by the owner on 2026-12-17 (ADR-023): a profile has one or more **lanes**. Lane 1 exists from the start; another lane is added when every lane is full (78 peers, §7.5), up to a default cap of 8 (more on desktop/headless by setting; Android shows the cost first). Each peer is placed in exactly one lane, and the card it receives names that lane. Each peer receives its own client credential. Never share one credential among peers. Enrollment and link Destinations (§6.5) are not lanes: they carry only `ENROLL_REQ`.
 
 ### 7.3 Authorization key direction
 
@@ -492,8 +503,8 @@ Whatever is chosen, the sender of every inbound unit must be an **authenticated 
 ### 7.5 Encrypted LeaseSet capacity and metadata
 
 - [M: E-6] An Encrypted LeaseSet of an INIM Destination is `711 + 40·T` bytes, T = client entries (incl. the self entry) + leases. **T ≤ 82** on the pinned fork (83 is the network limit of this format). Everything that takes a client slot — contacts, outstanding invitations, Tier A mesh peers — shares `82 − 1 − L` slots, L = leases; the core fixes `L_max` (e.g. 3) so the budget is constant.
-- The core pads the **total T** (client entries + leases) with dummy entries to size buckets (F-3, core requirement since ADR-018). Default buckets {16, 32, 64, 82}; a single bucket (always 82) hides the count completely at ~4 KB per publish and lookup — owner choice (App. E).
-- If a profile needs more peers than one LeaseSet can hold, introduce additional "lanes" (more Destinations) through an ADR; never a larger LeaseSet.
+- The core pads the **total T** (client entries + leases) with dummy entries to **one bucket, T = 82** (F-3, core requirement since ADR-018; App. E item 3, 2026-12-17): every INIM LeaseSet — lanes, enrollment and link Destinations — is 3 991 bytes, so its size reveals nothing, at ~4 KB and about 5 tunnel messages per publish and lookup. If lookups at T = 82 fail on the real network noticeably more often than at T = 16 (Phase 4 measures it), the owner decides again with the numbers.
+- More peers than one LeaseSet holds go to further **lanes** (ADR-023, §7.2); never a larger LeaseSet.
 
 ### 7.6 Inbound policy
 
@@ -578,7 +589,7 @@ pub trait I2pTransport: Send + Sync + 'static {
 }
 ```
 
-Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
+With lanes (ADR-023) the owner-side calls take the lane, `ensure_destination()` becomes `ensure_lane(LaneId)` plus `lanes()`, and `Incoming` names the lane; enrollment and link Destinations (§6.5) are further sessions of the same transport. Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
 
 ---
 
@@ -766,7 +777,7 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 
 **Phase 3 — Marmot engine over a simulated transport.** The INIM I2P binding (ADR-021) over an in-process transport; KeyPackages; 1:1 and group creation; Welcome/commit/application messages; profiles (§5.4); persistence with the store-of-record split (ADR-007 D); convergence under injected delay/duplication/partition; crash injection around send, ingest and ACK; byte-level vectors against the engine's conformance vectors.
 
-**Phase 4 — Enrollment and real I2P transport.** ContactCard, Invitation, Enrollment (incl. the ADR-005 enrollment rule under F-4), credential rotation, allowlist, `transport.offer`, LeaseSet construction and padding in the core (ADR-018, F-3); two real routers.
+**Phase 4 — Enrollment and real I2P transport.** ContactCard, Invitation and the public contact link, Enrollment through enrollment and link Destinations (ADR-005), credential rotation, allowlist, `transport.offer`, LeaseSet construction and padding in the core (ADR-018, F-3), lanes (ADR-023); two real routers. Started before the Phase 1 gate by owner decision of 2026-12-17 (E-8 and the gate follow when the device is free).
 
 **Phase 5 — Messaging reliability.** Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart, offline, lost-ACK, duplicate tests. *Gate: the MVP acceptance criteria that do not need Android (§15.3).*
 
@@ -809,7 +820,8 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 | Contact/bundle substitution | Signed cards/invitations, npub in KeyPackage credential with account identity proof, explicit confirmation |
 | Display-name impersonation | Profiles self-declared and marked unverified; local petnames; npub fingerprints shown on name collisions (§5.4) |
 | Hostile group member learns Destinations | Disclosed at join; `ask`/`never` policies; cannot connect without approval |
-| LeaseSet client-count leak | Padding buckets (F-3); published capacity limit |
+| LeaseSet client-count leak | Padding to one bucket, T = 82 (F-3); lanes beyond 78 peers (ADR-023) |
+| Spam through a public contact link | Off by default; request queue with rate and size limits; blocklist by npub (also revokes a contact); link revocation (ADR-005) |
 | Another Android app reaching I2CP | Embedded router / Unix socket; no open TCP port (F-8) |
 | Stolen device/database | SQLCipher, Keystore-wrapped key, lock |
 | MLS state corruption / rollback | Transactions, integrity checks, fail closed, rollback detection |
@@ -860,6 +872,8 @@ No protection against compromised endpoints or malware on an unlocked device; pa
 | Group removal | Removed member cannot decrypt new epoch |
 | Group removal isolation | Other conversations and Destinations unaffected |
 | Transport offer under `ask`/`never` | No authorization without approval |
+| Public contact link | Requests queued; limits hold; reject leaves nothing; a blocked npub dropped on every link and, if a contact, revoked, while the link keeps working for others; a revoked link reaches nothing; no lane address before acceptance |
+| Lanes | The 79th peer is placed in lane 2; delivery both ways in both lanes; revocation in one lane leaves the other untouched; an emptied extra lane closes |
 | Marmot byte vectors | Engine conformance vectors (KeyPackages, Welcomes, group messages, account proofs) verified |
 | No relay list leakage | No group, KeyPackage or Welcome carries a relay URL or the Nostr routing component |
 | Profiles | Valid / tampered / older / oversize kind-0 events: newest valid kept, others ignored; URL fields dropped; names marked untrusted; petname wins |
@@ -1019,7 +1033,7 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 
 ## Appendix D — ADR index
 
-001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment under F-4, migration · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P.
+001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment and link Destinations, public contact link, migration — decisions accepted 2026-12-17 · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P · 023 Lanes: further Destinations of a profile when one LeaseSet is full — accepted 2026-12-17.
 
 ---
 
@@ -1035,10 +1049,10 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 
 1. Whether and when to move the release keys to a hardware token (§10.1 sets the rules; the owner holds the keys on their own computer for now).
 2. If Marmot/WhiteNoise still have no large-group design when Phase 12 starts: choose between Light MLS and epoch-keyed channels (ADR-016), including which guarantees are acceptable for communities of 10⁴+ members.
-3. LeaseSet padding (F-3, §7.5): four buckets {16, 32, 64, 82} or one bucket (always 82).
-4. Enrollment under the F-4 allowlist (§6.5 step 3): narrow exception or separate enrollment Destination (ADR-005).
 
 **Also decided (2026-12-14):** E-10 belongs to the Phase 1 exit gate.
+
+**Also decided (2026-12-17):** enrollment under the F-4 allowlist through a separate enrollment Destination (§6.5, ADR-005); a public contact link, multi-use and revocable, off by default, with a request queue and a blocklist by npub (§6.5, ADR-005); lanes when one LeaseSet is full (§7.2, ADR-023); Phase 4 starts before the Phase 1 gate. LeaseSet padding: one bucket, T = 82 (§7.5) — the owner left the choice open and L2's recommendation was taken; the real-network numbers of Phase 4 can reopen it.
 
 ---
 

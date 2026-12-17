@@ -209,7 +209,7 @@ Rejected alternatives:
 | # | Requirement |
 |---|---|
 | C-1 | **Inner LS2.** Standard LS2 signed with the Destination key, flag `published-encrypted`. Leases come from the last RequestVariableLeaseSet. Key sections: the profile's stable ECIES-X25519 key(s) (§6.5, §9.3), the same keys handed over in CreateLeaseSet2. |
-| C-2 | **Outer Encrypted LS2.** RedDSA blinding (sig type 11) for the UTC day of `published`, both layers, DH client auth. The entries are, in random order: one per authorised contact, the **self entry**, and dummy entries up to the size bucket (F-3, E-6). No PSK, no auth type 0. |
+| C-2 | **Outer Encrypted LS2.** RedDSA blinding (sig type 11) for the UTC day of `published`, both layers, DH client auth. The entries are, in random order: one per authorised contact, the **self entry**, and dummy entries up to the size bucket (F-3, E-6; one bucket, T = 82, owner 2026-12-17). No PSK, no auth type 0. |
 | C-3 | **Timestamps.** `published` strictly increasing per Destination, including two answers to RequestVariableLeaseSet within one second. The router can ask again within the same second; the core then waits for the next second. An equal `published` is refused, and a refused pending creation ends the session (CI run 47712375941, `elsdeny`). `published + expires` ≤ min(last lease end, next 00:00 UTC). |
 | C-4 | **Session options.** `inim.requireClientAuthLeaseSet=true`; the F-4 options (or F-8 commands). Never `i2cp.leaseSetPrivKey`: it is refused (F-1, patch `0002`). |
 | C-5 | **Republish.** Answer every RequestVariableLeaseSet within 10 s (`I2CP_LEASESET_CREATION_TIMEOUT`), otherwise the router ends the session. Republish without being asked on every auth-list change, and at 00:00:00 UTC with the new day's LeaseSet (`published` ≥ midnight). The router may delay a publish by up to 20 s (`PUBLISH_MIN_INTERVAL`). The daily window of fact 8 is unavoidable: a lookup that fails between 23:59:00 and 00:01:00 UTC is retried after 00:00:30, not reported as "unreachable". The length of the window on the real network is measured in Phase 4, with the real I2P transport (owner decision 2026-12-15: E-5's stand is four routers on loopback and cannot show it; earlier text: "measured in E-5"). |
@@ -265,4 +265,5 @@ Rejected alternatives:
 - PSK client auth: not used (App. B B05).
 - Offline (transient) signing keys for the inner LS2: not used now; F-12
   accepts them.
-- More than one LeaseSet per profile ("lanes", §7.5): a later ADR, after E-6.
+- More than one LeaseSet per profile ("lanes", §7.5): decided in
+  [ADR-023](ADR-023-lanes.md) (owner, 2026-12-17).
