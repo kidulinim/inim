@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 029c8b14d445887b7f4a25f6168b48c3bf75d75f | 2026-12-17T06:14:20Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49987462847 |
 | 029c8b14d445887b7f4a25f6168b48c3bf75d75f | 2026-12-17T06:04:50Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49987462847 |
 | 01eec66b33bb036db66f66ce5a69eee5e41b49b9 | 2026-12-16T20:28:31Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped passed_on_retry=lsq1 | https://github.com/kidulinim/inim/actions/runs/49882418809 |
 | 01eec66b33bb036db66f66ce5a69eee5e41b49b9 | 2026-12-16T20:28:22Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49882418809 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 3f34c5d83fdf4f44ab0afe5fcf94ef08b384b680 | 2026-12-16T10:04:20Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/49757417238 |
 | b623cac0d25b9ffc4f5acab7e46fed081f383bf4 | 2026-12-15T13:02:30Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped passed_on_retry=lsq1 | https://github.com/kidulinim/inim/actions/runs/49534927143 |
 | b623cac0d25b9ffc4f5acab7e46fed081f383bf4 | 2026-12-15T12:56:45Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49534927143 |
-| b623cac0d25b9ffc4f5acab7e46fed081f383bf4 | 2026-12-15T12:55:12Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49534927143 |
