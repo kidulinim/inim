@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 48492bafed02b71690cbfc6d0afef732c4aebd54 | 2026-12-17T14:32:11Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50075422766 |
 | 029c8b14d445887b7f4a25f6168b48c3bf75d75f | 2026-12-17T07:28:10Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped passed_on_retry=e3 | https://github.com/kidulinim/inim/actions/runs/49987462847 |
 | 029c8b14d445887b7f4a25f6168b48c3bf75d75f | 2026-12-17T06:54:15Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49987462847 |
 | 029c8b14d445887b7f4a25f6168b48c3bf75d75f | 2026-12-17T06:53:26Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49987462847 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T18:26:32Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49859543370 |
 | fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T18:15:51Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49859543370 |
 | fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T17:47:38Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/49859543370 |
-| fa2ab34184c5bf34caa08ada2422dcf9c09e96a2 | 2026-12-16T17:46:34Z | invalid | e1:skipped | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=FAIL V8=FAIL V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/49859543370 |
