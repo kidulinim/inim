@@ -161,7 +161,11 @@ Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
    `e7-20261217T051800Z`: every row OK, delivery again 19–35 s (`core`
    20.1 / 19.1, `term` 35.2 / 34.2, `kill` 30.2 / 29.2, `cli` 25.4 / 26.4,
    `reset` 31.8 / 30.8 s); no datagram was in flight at a restart in that
-   run (both counts 0 in every phase).
+   run (both counts 0 in every phase). Verified by CI run of record
+   [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847) (commit `029c8b1`,
+   part 4): every row OK, delivery again 30–53 s (`core` 35.9 / 34.9,
+   `term` 33.8 / 32.8, `kill` 39.3 / 38.3, `cli` 51.6 / 52.6, `reset`
+   31.3 / 30.3 s), no datagram sent before a restart arrived after it.
 
 ## Not covered
 

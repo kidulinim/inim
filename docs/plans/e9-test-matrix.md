@@ -86,3 +86,6 @@ infrastructure failure fixed in the workflow; the criteria are unchanged.
   accounting (lines = calls + split pairs + skipped lines); the four traces
   are copied to the run directory and so to the evidence. Rows A1–A6 and
   B1–B6 are unchanged.
+- Verified by CI run of record [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847)
+  (commit `029c8b1`): every row OK; `e9_lines` for all four routers
+  (unresumed 0, skipped 0), the four traces in the evidence.

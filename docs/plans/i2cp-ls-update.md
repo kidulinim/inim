@@ -147,5 +147,16 @@ test-hook build; the mutations built on the same series):
 
 Run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), commit `9cc50cf`, `lsq1` PASS with the amended row 3 and the zero-length outbound setup; `e6` PASS (`0017` caught the race in CI). See [f6-results.md](f6-results.md), section "Patch 0017".
 
-Rows 1–2 with the procedure of 2026-12-17: CI run of record to come (the
-stand patch of 2026-12-17).
+Rows 1–2 with the procedure of 2026-12-17: run of record
+[49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847), commit `029c8b1`
+in `main`: `lsq1` PASS at the first attempt (part 2, `e1_passed_on_retry:
+none`); hold 1 exercised after 0.5 s (`update queued` x2), the next request
+0.0 s after its answer with 3 leases and `requesting a new LeaseSet` x1;
+row 3: no further request, no creation timeout. Other modes of the run: all
+passed; `e3` (part 3) passed on retry — failed attempt
+`failed-e3-20261217T063419Z/`: srv's tunnels failed their tests from 06:37
+on and its tunnel builds timed out (250 in 06:38–06:46), so the streaming
+open and every fresh sender failed (rows C0, 1–6); the retry passed in
+5 minutes. The previous run of record had no `e3` retry, so by the CI rule
+it is named here, not yet a finding ([ci-e1-parts.md](ci-e1-parts.md),
+"Close-out").

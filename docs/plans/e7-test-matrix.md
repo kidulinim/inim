@@ -91,3 +91,5 @@ criteria were not changed after the first CI run (49859543370).
   the delivery again. `e7_delivery` also prints how many of those arrived
   (`sent_before_restart_c2_to_s`, `sent_before_restart_s_to_c2`). The
   criterion is unchanged.
+- Verified by CI run of record [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847)
+  (commit `029c8b1`): every row OK; `sent_before_restart_*` 0 in every phase.

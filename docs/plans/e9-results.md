@@ -113,7 +113,13 @@ too.
    221 calls + 5 split pairs, cli 226 = 224 + 2, ff1 417 = 417, ff2 383 =
    383; nothing unresumed or skipped; violations 0. The cold start with the
    new parser: 7 of 7, 370 calls, as in CI. Selftest T177 and two
-   `e9-audit.py` self-checks cover it.
+   `e9-audit.py` self-checks cover it. Verified by CI run of record
+   [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847) (commit `029c8b1`):
+   part A every row OK, violations 0; the four traces are in the evidence
+   (218 KB); srv 255 lines = 237 calls + 18 split pairs, cli 225 = 219 + 6,
+   ff1 401, ff2 387; nothing unresumed or skipped at any router. The 18
+   lines of srv in run 49882418809 (264 − 246) fit the same explanation.
+   Part B 7 of 7.
 
 ## Not covered
 

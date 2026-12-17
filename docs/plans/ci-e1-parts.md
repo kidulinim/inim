@@ -23,6 +23,10 @@ each with its build of about 3 minutes.
 | 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | 36 |
 | 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | 9 |
 
+In run 49987462847 the parts took 49, 48, 83, 37 and 10 minutes: part 3
+included a failed `e3` attempt of 36 minutes (its rows ran into their
+timeouts) before the 5-minute retry. A part's limit is 120 minutes.
+
 Each part is a whole `e1` job as before: it builds the test-hook image from
 the pinned sources and the patch series itself (about 3 minutes), runs the
 selftest and its modes. The modes do not share anything: each one generates
@@ -87,7 +91,8 @@ the failures was in the code under test.
   not a flake. First case: `lsq1`, rows 1–2, in runs of record 49534927143
   and 49882418809 — investigated 2026-12-17: the test's timing, not the
   router; new procedure for rows 1–2 by owner decision
-  ([i2cp-ls-update.md](i2cp-ls-update.md)).
+  ([i2cp-ls-update.md](i2cp-ls-update.md)), first attempt PASS in the run
+  of record 49987462847.
 
 ## Re-running
 

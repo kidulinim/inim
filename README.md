@@ -13,7 +13,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | Specification baseline | v0.12 |
 | Current phase | **Phase 1 — i2pd fork and transport proof of concept** |
 | Last milestone | **E-7 and E-9 passed** — restart persistence of Destination and authorization; traffic audit, interop with stock i2pd floodfills; CI run of record [49882418809](https://github.com/kidulinim/inim/actions/runs/49882418809) ([E-7](docs/plans/e7-results.md), [E-9](docs/plans/e9-results.md)). Before: Phase 3 done (13 of 13), run [49811179607](https://github.com/kidulinim/inim/actions/runs/49811179607) |
-| Next | stand patch: the `lsq1` test fix (owner decision 2026-12-17) and two measurement fixes (L2); **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review; **Phase 4** (enrollment and real I2P transport); Phase 0 sign-off; see Parallel work |
+| Next | **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review; **Phase 4** (enrollment and real I2P transport); Phase 0 sign-off; see Parallel work |
 | Phase 0 exit gate | open — pins and E-0 verified by CI run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); sign-off (AC-P0-06) pending |
 | Phase 1 exit gate | open |
 | **Completion** | **≈ 28 %** of the project (effort estimate); criteria register: **56 of 154 (36 %)** |
@@ -80,8 +80,8 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. Stand patch (L2): the `lsq1` test fix — rows 1–2 with at most three held requests (owner decision 2026-12-17, [plan](docs/plans/i2cp-ls-update.md)) — and two measurement fixes (`e7` counts only datagrams sent after a restart; `e9-audit.py` keeps its traces in the evidence); **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review and **Phase 4**: enrollment and real I2P transport.
-3. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
+1. **E-8** (Android resource use) on the owner's tablet; then the Phase 1 gate review and **Phase 4**: enrollment and real I2P transport. The stand's `lsq1` test fix and two measurement fixes passed their CI run of record [49987462847](https://github.com/kidulinim/inim/actions/runs/49987462847) on 2026-12-17.
+2. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now
 
