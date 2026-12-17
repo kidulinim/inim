@@ -12,6 +12,8 @@ use crate::msg::{Lease, store_type};
 
 /// Flag "unpublished" of a LeaseSet2 header.
 pub const FLAG_UNPUBLISHED: u16 = 0x0002;
+/// Flag "published encrypted" (the inner LeaseSet2 of an Encrypted LeaseSet).
+pub const FLAG_PUBLISHED_ENCRYPTED: u16 = 0x0004;
 /// Most leases in a standard LeaseSet2 (`MAX_NUM_LEASES`).
 pub const MAX_LEASES: usize = 16;
 /// Shortest `expires` written (seconds after `published`).
@@ -35,33 +37,55 @@ pub fn create_leaseset2_body(
             expires = (end - u64::from(published)).min(65_535) as u32;
         }
     }
-    let mut body = Vec::with_capacity(391 + 16 + 32 + 1 + leases.len() * 40 + 64);
-    body.extend_from_slice(keys.destination().as_bytes());
-    body.extend_from_slice(&published.to_be_bytes());
-    body.extend_from_slice(&(expires as u16).to_be_bytes());
-    body.extend_from_slice(&FLAG_UNPUBLISHED.to_be_bytes());
-    body.extend_from_slice(&0u16.to_be_bytes()); // properties
-    body.push(1); // key sections
-    body.extend_from_slice(&CRYPTO_TYPE_X25519.to_be_bytes());
-    body.extend_from_slice(&32u16.to_be_bytes());
-    body.extend_from_slice(&x25519_public(ls_private));
-    body.push(leases.len() as u8);
-    for l in leases {
-        body.extend_from_slice(&l.gateway);
-        body.extend_from_slice(&l.tunnel_id.to_be_bytes());
-        body.extend_from_slice(&((l.end_ms / 1000) as u32).to_be_bytes());
-    }
-    let mut signed = Vec::with_capacity(1 + body.len());
-    signed.push(store_type::STANDARD_LEASESET2);
-    signed.extend_from_slice(&body);
-    let sig = keys.sign(&signed);
+    let signed = leaseset2(
+        keys,
+        &x25519_public(ls_private),
+        leases,
+        published,
+        expires as u16,
+        FLAG_UNPUBLISHED,
+    );
     let mut out = Zeroizing::new(signed);
-    out.extend_from_slice(&sig);
     out.push(1); // private keys
     out.extend_from_slice(&CRYPTO_TYPE_X25519.to_be_bytes());
     out.extend_from_slice(&32u16.to_be_bytes());
     out.extend_from_slice(ls_private);
     Ok(out)
+}
+
+/// A signed standard LeaseSet2 with its store type byte (3): the Destination,
+/// `published`, `expires`, `flags`, no properties, one ECIES-X25519 key,
+/// the leases (at most 16 are written; the caller chooses), the signature
+/// over store type ‖ body.
+pub fn leaseset2(
+    keys: &LocalKeys,
+    ls_public: &[u8; 32],
+    leases: &[Lease],
+    published: u32,
+    expires: u16,
+    flags: u16,
+) -> Vec<u8> {
+    let leases = &leases[..leases.len().min(MAX_LEASES)];
+    let mut out = Vec::with_capacity(1 + 391 + 16 + 32 + 1 + leases.len() * 40 + 64);
+    out.push(store_type::STANDARD_LEASESET2);
+    out.extend_from_slice(keys.destination().as_bytes());
+    out.extend_from_slice(&published.to_be_bytes());
+    out.extend_from_slice(&expires.to_be_bytes());
+    out.extend_from_slice(&flags.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes()); // properties
+    out.push(1); // key sections
+    out.extend_from_slice(&CRYPTO_TYPE_X25519.to_be_bytes());
+    out.extend_from_slice(&32u16.to_be_bytes());
+    out.extend_from_slice(ls_public);
+    out.push(leases.len() as u8);
+    for l in leases {
+        out.extend_from_slice(&l.gateway);
+        out.extend_from_slice(&l.tunnel_id.to_be_bytes());
+        out.extend_from_slice(&((l.end_ms / 1000) as u32).to_be_bytes());
+    }
+    let sig = keys.sign(&out);
+    out.extend_from_slice(&sig);
+    out
 }
 
 /// Seconds since the epoch, for `published`.

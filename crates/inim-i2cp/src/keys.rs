@@ -209,6 +209,17 @@ impl LocalKeys {
         self.signing.sign(msg).to_bytes()
     }
 
+    /// The clamped Ed25519 secret scalar `a` (the first half of SHA-512 of the
+    /// seed, as i2pd's `Ed25519::ExpandPrivateKey`): the input of the daily
+    /// key blinding of the Encrypted LeaseSet (`inim-els`). Secret.
+    pub fn signing_scalar_bytes(&self) -> Zeroizing<[u8; 32]> {
+        let mut a = Zeroizing::new(self.signing.to_scalar_bytes());
+        a[0] &= 0xf8;
+        a[31] &= 0x3f;
+        a[31] |= 0x40;
+        a
+    }
+
     /// The i2pd keys file (`PrivateKeys::ToBuffer`): identity, X25519 private
     /// key, Ed25519 seed. Secret: the caller stores it with mode 0600.
     pub fn to_i2pd_keys(&self) -> Zeroizing<Vec<u8>> {

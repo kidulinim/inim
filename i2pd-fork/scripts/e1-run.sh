@@ -56,6 +56,24 @@ g++ -std=c++20 -I"$I2PD_SRC/libi2pd" \
     "$HERE/e1-keyhelper.cpp" "$I2PD_SRC/libi2pd.a" \
     -lssl -lcrypto -lz -lboost_program_options -lpthread -o "$HELPER" || {
   echo "helper build FAILED"; exit 1; }
+# Phase 4 WP2 (ADR-018 C-7): with E1_ELS_BUILDER set to INIM's Rust builder
+# (crates/inim-els, example stand-build-els: same arguments and output), the
+# ADR-018 modes' owner builds its Encrypted LeaseSet2 with it; "build-els" in
+# DH mode goes there, every other helper call to e1-keyhelper. Unset (every
+# existing CI job): nothing changes.
+if [ -n "${E1_ELS_BUILDER:-}" ]; then
+  [ -x "$E1_ELS_BUILDER" ] || { echo "[e1-run] FAIL: E1_ELS_BUILDER=$E1_ELS_BUILDER is not executable" >&2; exit 1; }
+  mv -f "$HELPER" "$HELPER.real"
+  cat > "$HELPER" << EOF
+#!/bin/sh
+if [ "\$1" = build-els ] && { [ \$# -eq 5 ] || [ "\$6" = dh ]; }; then
+  exec "$E1_ELS_BUILDER" "\$@"
+fi
+exec "$HELPER.real" "\$@"
+EOF
+  chmod 755 "$HELPER"
+  echo "[e1-run] ADR-018 C-7: build-els (DH) by $E1_ELS_BUILDER"
+fi
 
 echo "[e1-run] generating server keys"
 "$HELPER" gen "$E1MAT/srv.keys" > /dev/null || { echo "srv keygen FAILED"; exit 1; }

@@ -21,8 +21,11 @@ name: build-core
 #           test-hook router built from the pinned i2pd with the patch series
 #           (i2pd-fork/ read only), the four-router loopback stand
 #           (e1-stand.sh) and the Rust tests of crates/inim-i2cp/tests/stand.rs
-#           against it (crates/ci/p4-stand.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P4
+#           against it; inim-els against i2pd's own code (tests/live.rs) and
+#           the ADR-018 stand modes els1 els2 elsdeny elsrevoke with the Rust
+#           Encrypted LeaseSet builder (e1-run.sh, E1_ELS_BUILDER)
+#           (crates/ci/p4-stand.sh); record under
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P6
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
@@ -58,7 +61,7 @@ jobs:
         working-directory: crates
         run: |
           set -o pipefail
-          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
+          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inim-els -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -156,7 +159,7 @@ jobs:
 
   p4-stand:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60  # router build ~10 min, stand start ~2-4 min (one retry allowed), tests ~2 min
+    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write

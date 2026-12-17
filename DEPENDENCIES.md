@@ -88,7 +88,7 @@ dependencies as resolved on 2026-12-14:
 | `argon2` | 0.5.3 | passphrase KDF |
 | `chacha20poly1305` | 0.10.1 | DB-key wrap; group-message wrap of the binding (`inim-mls`) |
 | `sha2` | 0.10.9 | migration checksums, transport ids |
-| `hkdf` | 0.12.4 | database keys |
+| `hkdf` | 0.12.4 | database keys; Encrypted LeaseSet2 keys and blinding seed (`inim-els`) |
 | `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`), profile events (`inim-node`) |
 | `getrandom` | 0.3.4 | key, salt, nonce, token generation |
 | `zeroize` / `subtle` | 1.9.0 / 2.6.1 | secret wiping, constant-time compares |
@@ -99,13 +99,18 @@ dependencies as resolved on 2026-12-14:
 | `hex` | 0.4.3 | encodings |
 | `tempfile` | 3.27.0 | tests only (and `inim-node`'s test-only feature `sim`) |
 | `ed25519-dalek` | 3.0.0 | `inim-i2cp`: the I2P Destination's signing key (sig type 7): SessionConfig, plain LeaseSet2 and Datagram2 signatures; verification of received Datagram2 (added 2026-12-17, Phase 4 WP1; the version OpenMLS's RustCrypto provider locks, no new package in `Cargo.lock`) |
-| `x25519-dalek` | 3.0.0 | `inim-i2cp`: the Destination's and LeaseSet's X25519 keys (crypto type 4), feature `static_secrets` (added 2026-12-17, same lock rule) |
+| `x25519-dalek` | 3.0.0 | `inim-i2cp`: the Destination's and LeaseSet's X25519 keys (crypto type 4), feature `static_secrets` (added 2026-12-17, same lock rule); `inim-els`: DH client authorisation of the Encrypted LeaseSet2 |
+| `curve25519-dalek` | 5.1.0 | `inim-els`: RedDSA key blinding of the Encrypted LeaseSet2 (sig type 11, ADR-018 C-2): scalar arithmetic mod ℓ and point addition; features `alloc`, `zeroize`, `precomputed-tables` (added 2026-12-18, Phase 4 WP2; already locked under `ed25519-dalek`/`x25519-dalek`, no new package in `Cargo.lock`) |
+| `chacha20` | 0.9.1 | `inim-els`: the two ChaCha20 layers and the client cookies of the Encrypted LeaseSet2 (RFC 7539, counter 1 as i2pd), feature `zeroize` (added 2026-12-18; already locked under `chacha20poly1305`, no new package) |
 
 Test-only tooling: `python3` (standard library only) runs the independent
 decoder of the binding vectors (`crates/ci/wire-vectors.py`, test W3).
 The Phase 4 stand job (`p4-stand`) builds the fork's test-hook router and the
 stand's `e1-keyhelper` from the pinned i2pd sources with the fork's patches
 (as the fork CI does) and reads `i2pd-fork/scripts/` without changing it.
+Since WP2 it also builds `crates/inim-els/tests/cxx/els-check.cpp` against
+the same `libi2pd.a`: i2pd's own Encrypted LeaseSet2 code as the reference
+for `inim-els` (test-only, never shipped).
 
 Every version that ships goes into this file. MSRV 1.90 of the engine-free
 crates is checked by the `build-core` workflow (job `msrv`).

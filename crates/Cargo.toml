@@ -17,6 +17,7 @@ members = [
     "inim-wire",
     "inim-node",
     "inim-i2cp",
+    "inim-els",
 ]
 
 [workspace.package]
@@ -35,6 +36,7 @@ inim-wire = { path = "inim-wire" }
 inim-mls = { path = "inim-mls" }
 inim-node = { path = "inim-node" }
 inim-i2cp = { path = "inim-i2cp" }
+inim-els = { path = "inim-els" }
 
 # Marmot engine (spec v0.12 §4, ADR-001): the MDK engine crates pinned by git
 # tag v0.23.0 (commit 64d29df9), built from INIM's fork of that tag (the
@@ -68,6 +70,11 @@ hkdf = "0.12"
 # static key), the versions the OpenMLS RustCrypto provider already locks.
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }
 x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"] }
+# Phase 4 WP2 (inim-els): RedDSA blinding and signing of the Encrypted
+# LeaseSet (the curve under ed25519-dalek 3.0) and its ChaCha20 layers (the
+# version chacha20poly1305 0.10 already locks).
+curve25519-dalek = { version = "5.1", default-features = false, features = ["alloc", "zeroize", "precomputed-tables"] }
+chacha20 = { version = "0.9", default-features = false, features = ["zeroize"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

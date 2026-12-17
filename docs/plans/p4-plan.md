@@ -81,11 +81,14 @@ Datagram2/3 with the router's sender check, receive F-5 events, run F-1 and
 F-4 commands.
 
 **WP2 — Encrypted LeaseSet builder** (`inim-els`).
-Byte-level vectors cross-checked with `e1-keyhelper build-els` (same keys,
-same randomness injected); then ADR-018 C-7: the stand modes `els1`,
-`els2`, `elsdeny`, `elsrevoke` pass with the Rust builder in place of the
-keyhelper, and an 82-entry LeaseSet passes F-12 and is resolved. Closes
-AC-P1-F03.
+Byte-level vectors cross-checked with i2pd's own Encrypted LeaseSet2 code
+(same keys, same entries, same time, same randomness injected; 2026-12-18:
+through a test program on the fork's `libi2pd.a`, `els-check`, because
+`e1-keyhelper build-els` shuffles and draws randomness itself — see
+[p4-test-matrix.md](p4-test-matrix.md) WP2); then ADR-018 C-7: the stand
+modes `els1`, `els2`, `elsdeny`, `elsrevoke` pass with the Rust builder in
+place of the keyhelper, and an 82-entry LeaseSet passes F-12 and is
+resolved. Closes AC-P1-F03.
 
 **WP3 — `I2pTransport` with lanes** (`inim-transport`).
 One lane first, then lanes (ADR-023). Verified on the stand: restart of the
@@ -134,7 +137,9 @@ patch where possible, each with its own CI run of record and close-out.
 - A new job runs the Rust stand tests: it builds the fork's test-hook
   router with the existing build steps and uses `i2pd-fork/scripts/`
   read-only (`e1-stand.sh`); Rust code stays under `crates/`. New stand
-  modes, if any, follow the L2 rules (own block only).
+  modes, if any, follow the L2 rules (own block only). WP2 adds one such
+  block to `e1-run.sh` (2026-12-18): `E1_ELS_BUILDER` sends the owner's
+  `build-els` to the Rust builder (ADR-018 C-7); unset, nothing changes.
 - The real-network job (WP6 b) runs on demand and on a schedule that spans
   00:00 UTC (for the daily window, C-5). Its evidence goes to `ci-evidence`
   like every run of record.

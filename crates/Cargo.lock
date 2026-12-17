@@ -1392,6 +1392,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "inim-els"
+version = "0.1.0"
+dependencies = [
+ "chacha20 0.9.1",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hex",
+ "hkdf 0.12.4",
+ "inim-i2cp",
+ "sha2 0.10.9",
+ "thiserror",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "inim-i2cp"
 version = "0.1.0"
 dependencies = [

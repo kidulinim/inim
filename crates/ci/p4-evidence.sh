@@ -11,6 +11,14 @@
 #   P3  p4-out/p4-run.txt: the stand started in 1 or 2 attempts; tests rc=0
 #   P4  p4-router.log: every patch of i2pd-fork/patches/ applied and the
 #       hook symbol present (test-hook router)
+#   P5  p4-out/p4-els-live.log: live_against_i2pd "... ok", "1 passed", no
+#       FAILED; p4-run.txt "els_live rc=0" (WP2 W6, W7)
+#   P6  p4-out/els/<mode>.txt for els1 els2 elsdeny elsrevoke (WP2 W8):
+#       p4-run.txt "els_mode <mode> rc=0"; the probe's PASS line; every
+#       criterion OK(<mode>) of the mode (els1 7, els2 5, elsdeny 7,
+#       elsrevoke 7), no FAIL; at least one F-12 accept line, and each one
+#       ("f12: accept <published> <store hash>") is a LeaseSet of
+#       els-builder.log (the Rust builder) of 3991 bytes and T = 82
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -63,6 +71,42 @@ else
   fail "P4:no-p4-router.log"
 fi
 
+# P5
+if [ -f "$O/p4-els-live.log" ]; then
+  grep -q -E '^test live_against_i2pd \.\.\. ok$' "$O/p4-els-live.log" || fail "P5:live"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-els-live.log" && fail "P5:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-els-live.log" || fail "P5:count"
+else
+  fail "P5:no-p4-els-live.log"
+fi
+grep -q -E '^els_live rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P5:rc"
+# P6
+for m in els1 els2 elsdeny elsrevoke; do
+  f="$O/els/$m.txt"
+  case $m in els2) want=5;; *) want=7;; esac
+  grep -q -E "^els_mode $m rc=0 " "$O/p4-run.txt" 2>/dev/null || fail "P6:$m:rc"
+  if [ ! -f "$f" ]; then fail "P6:$m:no-log"; continue; fi
+  grep -q '^  PASS (scenario expectations' "$f" || fail "P6:$m:probe"
+  grep -q 'FAIL' "$f" && fail "P6:$m:fail-line"
+  n_ok=$(grep -c "^  OK($m): " "$f" || true)
+  [ "$n_ok" = "$want" ] || fail "P6:$m:ok=$n_ok/$want"
+  n_acc=0
+  while read -r _ _ pub sh; do
+    n_acc=$((n_acc + 1))
+    grep -q -E "^published $pub store_hash $sh bytes 3991 leases [0-3] clients [0-9]+ dummies [0-9]+$" "$O/els-builder.log" 2>/dev/null \
+      || fail "P6:$m:not-rust-built:$pub"
+  done <<EOT
+$(grep -E '^  f12: accept [0-9]+ [a-z2-7]+$' "$f")
+EOT
+  [ "$n_acc" -ge 1 ] || fail "P6:$m:no-accept"
+done
+if [ -f "$O/els-builder.log" ]; then
+  awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
+    || fail "P6:builder-line"
+else
+  fail "P6:no-els-builder.log"
+fi
+
 if [ "$OVERALL" = success ] && [ "$overall" = success ]; then
   :
 elif [ "$overall" != invalid ]; then
@@ -78,7 +122,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "overall: $overall"
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
-  echo "validation:${notes:- P1-P4 ok}"
+  echo "validation:${notes:- P1-P6 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -103,9 +147,14 @@ publish_once() {
   cp ../p4-result.txt "$DEST/result.txt"
   [ -f ../p4-router.log ] && gzip -c ../p4-router.log > "$DEST/p4-router.log.gz"
   [ -f ../p4-toolchain.txt ] && cp ../p4-toolchain.txt "$DEST/toolchain.txt"
-  for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz; do
+  for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
+           els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done
+  if [ -d "../$O/els" ]; then
+    mkdir -p "$DEST/els"
+    cp ../"$O"/els/* "$DEST/els/" 2>/dev/null || true
+  fi
   if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
     {
       echo '# CI evidence index'

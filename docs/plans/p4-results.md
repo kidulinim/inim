@@ -81,3 +81,66 @@ Evidence: `ci-evidence` → `runs/27eb5b6…/core/50139658594-1/` and
 Earlier CI run 50075422766 (`48492ba`) had `p4-stand` green and `core` red
 on Phase 3 finding 14; this run is on the fix and also re-confirms V1 (20
 seeds, four of them with a rejoin) and the new V13.
+
+## WP2 — Encrypted LeaseSet builder (`crates/inim-els`)
+
+**Status:** implemented; CI run of record pending.
+
+### Reference and vectors
+
+i2pd's own code is the reference: `tests/cxx/els-check.cpp` on the fork's
+`libi2pd.a` (patches `0001–0021`) with an injected OpenSSL `RAND_METHOD`.
+i2pd's builder drew exactly 208 random bytes per LeaseSet (outer salt, auth
+cookie, ephemeral key, inner salt, RedDSA nonce seed), in the order
+`inim-els` draws them. `tests/vectors/els-i2pd.txt` (`gen-els-vectors.sh`):
+blinding for 2026-12-18, 2028-02-29 and 2030-01-01 and two whole LeaseSets
+(2 leases + 80 entries; 1 lease + 81 entries at 23:58:20 UTC) — every value
+equal at the first full comparison, the LeaseSets byte for byte (3991 bytes
+each). One finding while building the vectors: the RedDSA secret is the
+**clamped** SHA-512 half of the Ed25519 seed (as i2pd's
+`BlindedPublicKey::BlindPrivateKey`); `ed25519-dalek`'s
+`to_scalar_bytes()` returns it unclamped, so `inim-i2cp`'s
+`signing_scalar_bytes()` clamps it.
+
+Checked with `els-check` beyond the criteria: of 150 LeaseSets built by the
+example with fresh keys, all 113 with 1 to 3 leases passed the fork's F-12
+check and opened for the client; the 37 without a lease were refused
+("inner LeaseSet2 expired"), as are the keyhelper's — the reason for the
+note on leases in the test matrix.
+
+### Local runs (before the first CI run)
+
+Machine: 2 cores; the fork's test-hook router from the pinned i2pd with
+patches `0001–0021`.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 (the four modes by hand, `E1_ELS_BUILDER`) | els2, elsdeny PASS; els1, elsrevoke FAIL | els1: the stand — cli's session A got no inbound tunnel in 90 s (13 build requests timed out, none refused; the owner's LeaseSet was accepted 4 times and was on both floodfills); not the builder. elsrevoke: **my error** — the builder binary was rebuilt with the unit-level mutations (below) while the mode ran; the router refused the mutated LeaseSet (F-12, `Client cookie DH not found`). Invalid run; since then `p4-stand.sh` gives the modes a copy of the builder |
+| 2 (`crates/ci/p4-stand.sh` as CI runs it) | everything PASS, `exit 0` | WP1 rows S0 … S11 (stand at the first attempt, tests 83 s); W6, W7 (`live_against_i2pd`, 0.6 s); W8: els1 171 s, els2 171 s, elsdeny 209 s, elsrevoke 210 s, every mode rc 0 with all its `OK` lines (7, 5, 7, 7) and the probe's PASS; 16 F-12 accept lines (els1 3, els2 1, elsdeny 4, elsrevoke 8), each a Rust-built LeaseSet in `els-builder.log`, all 3991 bytes, 82 entries + leases (1 to 3 leases). `p4-evidence.sh` on these outputs (`PUSH=0`): P1–P3, P5, P6 ok; P4 has no router build log locally |
+
+In run 2: els1 resolved the 82-entry LeaseSet, ping and pong delivered
+(resolve 21:22:21, ping 21:22:22, pong 21:22:24); els2 resolve refused
+(result 1, `Client cookie DH not found` on cli); elsdeny resolved and the
+ping was dropped by F-4; elsrevoke: the unsolicited republish accepted once
+(published 1797543115 at 21:31:55), publish confirmed at 21:32:06 (11 s), a fresh session B
+refused (result 1).
+
+### Mutations
+
+Unit level (source restored after each; `cargo test -p inim-els`):
+
+| # | Mutation | Killed by |
+|---|---|---|
+| M1 | dummy keys keep the top bit | W1, W2, W3, W4 (i2pd ignores such a key; the builder refuses it) |
+| M2 | ChaCha20 counter 0 instead of 1 | W5 (not byte-equal with i2pd) |
+| M3 | entries not shuffled | W4 (the self entry always last) |
+| M4 | `expires` not capped at midnight | W3 |
+| M5 | bucket 81 | W1 |
+| M6 | blinding for the next day | W2 |
+| M7 | auth cookie and ephemeral key drawn in swapped order | W5 |
+| M8 | the three earliest-ending leases | W3 |
+| M9 | no self entry | W2, W4 |
+
+On the stand: M9 as the builder of `els1` — the router refused the LeaseSet
+(`Client cookie DH not found`, F-12 refused), C1, C3 and rows 1–4 FAIL,
+rc 1.
