@@ -77,3 +77,12 @@ part green (`lsq1` in part 2 on retry, a finding of its own:
 [e7-results.md](e7-results.md) "CI"); build V1–V6 with 21 patches. The first
 CI run (49859543370) stopped before `e9` at the stock build, an
 infrastructure failure fixed in the workflow; the criteria are unchanged.
+
+## After the run of record
+
+- 2026-12-17 (finding 3 of [e9-results.md](e9-results.md)): a call strace
+  never finished (`<unfinished ...>` with no `<... resumed>`) is audited by
+  its arguments instead of dropped; `e9_lines <router>` prints the line
+  accounting (lines = calls + split pairs + skipped lines); the four traces
+  are copied to the run directory and so to the evidence. Rows A1–A6 and
+  B1–B6 are unchanged.

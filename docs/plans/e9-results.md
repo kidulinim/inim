@@ -105,8 +105,15 @@ too.
 3. **The audit drops a call that strace never finished** (`e9-audit.py`
    `parse`: an `<unfinished ...>` line with no `<... resumed>`, as when a
    router ends during a call). None was seen locally, and the routers stop
-   by SIGTERM; the next stand patch audits such a call by its arguments and
-   prints the line accounting, and keeps the traces in the evidence.
+   by SIGTERM. Fixed in the stand patch of 2026-12-17: such a call is
+   audited by its arguments (result `?`), a resumed line of another call no
+   longer drops the pending one, `e9_lines <router>` prints the accounting,
+   and the four traces go to the run directory (about 220 KB; `-s 0`, no
+   payload). Local run `e9-20261217T053510Z`: every row OK; srv 226 lines =
+   221 calls + 5 split pairs, cli 226 = 224 + 2, ff1 417 = 417, ff2 383 =
+   383; nothing unresumed or skipped; violations 0. The cold start with the
+   new parser: 7 of 7, 370 calls, as in CI. Selftest T177 and two
+   `e9-audit.py` self-checks cover it.
 
 ## Not covered
 
@@ -121,4 +128,6 @@ routers.
   logs; the traces were not kept — finding 3); part B in
   `runs/01eec66…/build.log`.
 - Earlier CI run 49859543370 on `fa2ab34`: part B passed; part A did not run.
-- Local: part A `e9-20261216T164959Z`; part B the cold-start output above.
+- Local: part A `e9-20261216T164959Z`, and after finding 3's fix
+  `e9-20261217T053510Z` (traces in the run directory); part B the cold-start
+  output above.

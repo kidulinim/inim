@@ -122,9 +122,18 @@ answered at once.
 | 2 | After that hold's answer a request arrives within 10 s, with at least 2 leases and at least as many as the held one; cli.log has `I2CP: Queued LeaseSet update, requesting a new LeaseSet` |
 | 3 | As before, counted from the answer to the exercised hold |
 
-Before its first CI run the new procedure is checked locally with MQ1 and
-MQ2 (rows 1–2 still red: without `0017` no hold can see the line, and MQ2
-never requests again) and MQ3 (row 3 red).
+**Local check of the new procedure** (2026-12-17, fork `0001–0021`,
+test-hook build; the mutations built on the same series):
+
+| Run | Holds | Result |
+|---|---|---|
+| fork 1 | hold 1 saw the line after 0.0 s | rows 0–3 OK; second request 0.0 s after the answer, 3 leases |
+| fork 2 | hold 1, after 0.5 s | rows 0–3 OK |
+| fork 3 | hold 1: nothing in 8.0 s (first tunnel and request at 05:04:48, the other tunnels at 05:05:03 — the pattern of both CI failures); hold 2 (request #2, 2 leases) saw the line after 0.5 s | rows 0–3 OK; the old procedure would have failed rows 1–2 here |
+| fork 4 (final code) | hold 1, after 0.0 s | rows 0–3 OK (row 3: 1 further request, 2 new tunnels) |
+| MQ1 | hold 1: nothing in 8.0 s; no further request in 60 s (the dropped updates are lost, H's LeaseSet keeps 1 lease) | rows 1, 2 red |
+| MQ2 | hold 2 saw the line; no request after its answer | row 2 red |
+| MQ3 | hold 1 saw the line; 4067 further requests in 20 s against 0 new tunnels | row 3 red |
 
 ### Mutations (local, before the first run)
 
@@ -137,3 +146,6 @@ never requests again) and MQ3 (row 3 red).
 ## Results
 
 Run of record: [48985755875](https://github.com/kidulinim/inim/actions/runs/48985755875), commit `9cc50cf`, `lsq1` PASS with the amended row 3 and the zero-length outbound setup; `e6` PASS (`0017` caught the race in CI). See [f6-results.md](f6-results.md), section "Patch 0017".
+
+Rows 1–2 with the procedure of 2026-12-17: CI run of record to come (the
+stand patch of 2026-12-17).

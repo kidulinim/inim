@@ -3013,26 +3013,66 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         crit(0, h.held is not None, f"first request: {h.rvls[0][1] if h.rvls else 'none'} leases")
         if h.held is None:
             return 1
-        t1, n1 = h.rvls[0]
-        # 1
-        e2_pump([h], max(0.0, t1 + 8 - time.time()), lambda: (tail.poll(), queued in tail.text)[1])
-        tail.poll()
-        crit(1, queued in tail.text,
-             f"'{queued}' x{tail.text.count(queued)} within {time.time() - t1:.1f} s of the first request")
+        # 1 (amendment after the runs of record 49534927143 and 49882418809,
+        # owner decision 2026-12-17; docs/plans/i2cp-ls-update.md): every
+        # request is held, at most three, until cli.log shows the queued line
+        # or 8 s pass (the router ends the session 10 s after a request); the
+        # first hold that sees the line is the exercised one. One hold failed
+        # when H's first round built one tunnel: the pool retries a failed
+        # build when it is next managed, 10-14 s later, after the hold.
+        holds = []          # (hold, request no., leases, queued seen, held s)
+        no_next = None      # seconds waited in vain for the next request
+        base = 0
+        while True:
+            k = len(holds) + 1
+            req = len(h.rvls)
+            th, nh = h.rvls[-1]
+            tail.poll()
+            base = tail.text.count(queued)
+            e2_pump([h], max(0.0, th + 8 - time.time()),
+                    lambda: (tail.poll(), tail.text.count(queued) > base)[1])
+            tail.poll()
+            seen = tail.text.count(queued) > base
+            held_s = time.time() - th
+            holds.append((k, req, nh, seen, held_s))
+            print(f"lsq1_hold {k} request=#{req} leases={nh} queued={'yes' if seen else 'no'} held_s={held_s:.1f}")
+            if seen or k == 3:
+                break
+            h.release()
+            h.hold = True
+            t_wait = time.time()
+            e2_pump([h], 60, lambda: h.held is not None)
+            if h.held is None:
+                no_next = time.time() - t_wait
+                h.hold = False
+                break
+        k, req, nh, seen, held_s = holds[-1]
+        earlier = "; ".join(f"hold {x[0]}: request #{x[1]}, {x[2]} leases, nothing queued in {x[4]:.1f} s"
+                            for x in (holds[:-1] if seen else holds)) or "none"
+        if seen:
+            crit(1, True, f"'{queued}' x{tail.text.count(queued) - base} in hold {k} of at most 3 "
+                          f"(request #{req}, {nh} leases, after {held_s:.1f} s); holds before it: {earlier}")
+        else:
+            why = (f"no further request within {no_next:.0f} s after the last answer"
+                   if no_next is not None else "three holds")
+            crit(1, False, f"'{queued}' in no hold ({why}): {earlier}")
         # 2
         tail.poll()
-        mark = len(tail.text)   # row 3 counts the inbound tunnels cli creates from here on
-        h.release()
+        mark = len(tail.text)   # rows 2 and 3 read cli.log from here on
+        if h.held is not None:
+            h.release()
         t_ans = time.time()
-        e2_pump([h], 10, lambda: len(h.rvls) >= 2)
+        nreq = len(h.rvls)
+        e2_pump([h], 10, lambda: len(h.rvls) > nreq)
         tail.poll()
-        n2 = h.rvls[1][1] if len(h.rvls) >= 2 else 0
-        dt = h.rvls[1][0] - t_ans if len(h.rvls) >= 2 else None
-        crit(2, len(h.rvls) >= 2 and n2 >= 2 and n2 >= n1 and again in tail.text,
-             f"second request {'%.1f s after the answer' % dt if dt is not None else 'none within 10 s'}: "
-             f"{n2} leases (first {n1}); '{again}' x{tail.text.count(again)}")
+        n2 = h.rvls[nreq][1] if len(h.rvls) > nreq else 0
+        dt = h.rvls[nreq][0] - t_ans if len(h.rvls) > nreq else None
+        crit(2, seen and dt is not None and n2 >= 2 and n2 >= nh and again in tail.text[mark:],
+             f"request after the hold's answer {'%.1f s later' % dt if dt is not None else 'none within 10 s'}: "
+             f"{n2} leases (the held request had {nh}); '{again}' x{tail.text[mark:].count(again)}")
         # 3 (amended after CI run 48956980581: a new inbound tunnel may cause one
-        # request; a request loop would need none -- docs/plans/i2cp-ls-update.md)
+        # request; a request loop would need none -- docs/plans/i2cp-ls-update.md;
+        # counted from the exercised hold's answer)
         before = len(h.rvls)
         e2_pump([h], 20)
         tail.poll()
@@ -3041,7 +3081,7 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         timeout_line = "LeaseSet creation timeout expired" in tail.text
         bad_status = [x for x in h.statuses if x not in (1, 2)]
         crit(3, not timeout_line and not bad_status and extra <= new_tunnels,
-             f"20 s after: further requests={extra}, new inbound tunnels since the first answer={new_tunnels}, "
+             f"20 s after: further requests={extra}, new inbound tunnels since the hold's answer={new_tunnels}, "
              f"statuses={h.statuses}, creation timeout line={timeout_line}")
     except Exception as ex:
         print(f"  FAIL: exception {type(ex).__name__}: {ex}")
@@ -5306,13 +5346,27 @@ def run_e7(host, port, b33name, helper, keysfile, srvkeys, params_path):
     def run(budget, cond=lambda: False):
         return e7_pump(objs, budget, cond, tick)
 
-    def delivered(a, b, after):
+    def sent_at(d):
+        """send time of an 'e7|...|<send ms>' payload (e7_send), 0 if unreadable"""
+        try:
+            return int(d.rsplit(b"|", 1)[1]) / 1000.0
+        except (IndexError, ValueError):
+            return 0.0
+
+    def delivered(a, b, after, sent_after=False):
+        """a's datagrams received by b after `after`; with sent_after only
+        those also sent after it"""
         key = f"e7|{a}|".encode()
-        return sum(1 for t, d in rx_all[b] if t > after and d.startswith(key))
+        return sum(1 for t, d in rx_all[b] if t > after and d.startswith(key)
+                   and (not sent_after or sent_at(d) >= after))
 
     def first(a, b, after):
+        """arrival of a's first datagram sent after `after` (row 8): one sent
+        before a restart and still in flight does not show the delivery
+        again (run of record 49882418809, phase cli: 1.0 s; e7-results.md,
+        finding 5)"""
         key = f"e7|{a}|".encode()
-        return next((t for t, d in rx_all[b] if t > after and d.startswith(key)), None)
+        return next((t for t, d in rx_all[b] if t > after and d.startswith(key) and sent_at(d) >= after), None)
 
     def s_verified():
         """leaseset_verified for a LeaseSet of S's current session"""
@@ -5480,14 +5534,17 @@ def run_e7(host, port, b33name, helper, keysfile, srvkeys, params_path):
             target_ok[("C1", "S")] = ident_is(idc, "S")
         print(f"e7_revoked_resolve {ph} c1_resolve={rcc} S_identity={ident_is(idc, 'S')}")
         # delivery again, both ways
-        run(E7_BACK - (time.time() - t_r), lambda: delivered("C2", "S", t_r) > 0 and delivered("S", "C2", t_r) > 0)
+        run(E7_BACK - (time.time() - t_r), lambda: first("C2", "S", t_r) is not None and first("S", "C2", t_r) is not None)
         f_cs = first("C2", "S", t_r)
         f_sc = first("S", "C2", t_r)
         t_recovered = max([x for x in (f_cs, f_sc) if x is not None], default=time.time())
         run(20)
         st_s, st_c2 = status("S"), status("C2")
         gap = lambda x: f"{x - t_r:.1f}" if x else "-"   # noqa: E731
+        in_flight = (delivered("C2", "S", t_r) - delivered("C2", "S", t_r, True),
+                     delivered("S", "C2", t_r) - delivered("S", "C2", t_r, True))
         print(f"e7_delivery {ph} c2_to_s_s={gap(f_cs)} s_to_c2_s={gap(f_sc)} "
+              f"sent_before_restart_c2_to_s={in_flight[0]} sent_before_restart_s_to_c2={in_flight[1]} "
               f"c2_not_allowlisted={((st_c2.get('drops') or {}).get('not_allowlisted'))} "
               f"s_not_allowlisted={((st_s.get('drops') or {}).get('not_allowlisted'))} "
               f"c1_to_s_delivered_since_revoke={delivered('C1', 'S', t_rev)} "

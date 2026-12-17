@@ -82,3 +82,12 @@ text is unchanged.
 mode of every part green (`lsq1` in part 2 on retry, a finding of its own:
 [e7-results.md](e7-results.md) "CI"); build V1–V6 with 21 patches. The
 criteria were not changed after the first CI run (49859543370).
+
+## After the run of record
+
+- 2026-12-17 (finding 5 of [e7-results.md](e7-results.md)): row 8's times
+  count only datagrams sent after `t_r` (each payload carries its send time);
+  a datagram sent before the restart and still in flight no longer shows as
+  the delivery again. `e7_delivery` also prints how many of those arrived
+  (`sent_before_restart_c2_to_s`, `sent_before_restart_s_to_c2`). The
+  criterion is unchanged.

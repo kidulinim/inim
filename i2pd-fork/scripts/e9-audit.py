@@ -15,8 +15,9 @@ that fails still counts: the audit is about what the router tries to reach.
 
 usage:
   e9-audit.py stand <strace file> <own NTCP2 port> <peer ports, comma> <own Unix socket, comma>
-      prints one line 'e9_net calls=N <class>=n ... violations=n' and up to 10
-      'e9_net_violation <line>' samples; exit 0
+      prints one line 'e9_net calls=N <class>=n ... violations=n', up to 10
+      'e9_net_violation <line>' samples and the line accounting
+      'e9_lines lines=N calls=N split=N unresumed=N skipped=N'; exit 0
   e9-audit.py selftest
       the rules against built-in lines (positive cases and one mutation per
       rule); 'e9-audit selftest: all checks passed (N checks)', exit 1 on a failure
@@ -61,30 +62,55 @@ class Event:
                 self.addrs.append((m.group(1), "", None))
 
 
-def parse(lines):
+def parse(lines, stats=None):
     """Events of strace lines; an '<unfinished ...>' call is joined with its
-    '<... resumed>' line of the same pid. Lines that are not calls (exit,
-    signal) are skipped."""
+    '<... resumed>' line of the same pid. A call that is never resumed (the
+    process ended in it) is still an event, with its arguments up to the cut
+    and result '?': the audit is about what the router tries to reach. Lines
+    that are not calls (exit, signal) are skipped. stats, if given, gets the
+    accounting: lines = calls + split + skipped (split: joined pairs, each
+    two lines for one call; unresumed: calls never resumed, among calls)."""
+    st = stats if stats is not None else {}
+    for k in ("lines", "calls", "split", "unresumed", "skipped"):
+        st[k] = 0
     pending = {}
     for raw in lines:
         raw = raw.rstrip("\n")
+        st["lines"] += 1
         m = LINE.match(raw)
         if not m:
+            st["skipped"] += 1
             continue
         pid, t, rest = m.group(1), m.group(2), m.group(3)
         u = UNFINISHED.match(rest)
         if u:
-            pending[pid] = (u.group(1), u.group(2), t)
+            if pid in pending:   # one thread has one call at a time; audit the older one anyway
+                call, args, t0, raw0 = pending.pop(pid)
+                st["calls"] += 1
+                st["unresumed"] += 1
+                yield Event(pid, t0, call, args, "?", raw0)
+            pending[pid] = (u.group(1), u.group(2), t, raw)
             continue
         r = RESUMED.match(rest)
-        if r and pid in pending:
-            call, args, t0 = pending.pop(pid)
-            if call == r.group(1):
+        if r:
+            if pid in pending and pending[pid][0] == r.group(1):
+                call, args, t0, _ = pending.pop(pid)
+                st["calls"] += 1
+                st["split"] += 1
                 yield Event(pid, t0, call, args + r.group(2), r.group(3), raw)
+            else:
+                st["skipped"] += 1
             continue
         c = CALL.match(rest)
         if c and c.group(1) in NETWORK_CALLS:
+            st["calls"] += 1
             yield Event(pid, t, c.group(1), c.group(2), c.group(3), raw)
+        else:
+            st["skipped"] += 1
+    for pid, (call, args, t0, raw0) in pending.items():
+        st["calls"] += 1
+        st["unresumed"] += 1
+        yield Event(pid, t0, call, args, "?", raw0)
 
 
 def endpoints(info):
@@ -176,9 +202,9 @@ def classify_stand(ev, own_port, peer_ports, own_unix):
     return f"violation:{c} unclassified"
 
 
-def audit_stand(lines, own_port, peer_ports, own_unix):
+def audit_stand(lines, own_port, peer_ports, own_unix, stats=None):
     counts, samples, n = {}, [], 0
-    for ev in parse(lines):
+    for ev in parse(lines, stats):
         n += 1
         k = classify_stand(ev, own_port, peer_ports, own_unix)
         if k.startswith("violation:"):
@@ -242,12 +268,32 @@ def selftest():
         if not ok:
             failures += 1
             print(f"FAIL: want {want}, got {got}: {line[:120]}")
-    n, counts, samples = audit_stand(lines, 20113, {20111, 20112, 20114}, own_unix)
+    st = {}
+    n, counts, samples = audit_stand(lines, 20113, {20111, 20112, 20114}, own_unix, st)
     checks += 1
     nviol = sum(1 for w, _ in SELFTEST_STAND if w == "violation")
     if counts.get("violations") != nviol or len(samples) != min(10, nviol):
         failures += 1
         print(f"FAIL: audit_stand counted {counts.get('violations')} violations, want {nviol}")
+    # line accounting: every line is a call, half of a joined pair, or skipped
+    checks += 1
+    if not (st["lines"] == len(lines) == st["calls"] + st["split"] + st["skipped"]
+            and st["split"] == 1 and st["unresumed"] == 0 and st["skipped"] == 0 and st["calls"] == n):
+        failures += 1
+        print(f"FAIL: line accounting {st} for {len(lines)} lines, {n} events")
+    # a call never resumed (the process ended in it) is audited by its
+    # arguments: an outside connect cut off at the end is a violation, and a
+    # resumed line of another call does not hide it
+    cut = ['9 10:00:02.000001 connect(40<TCP:[21000]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("198.18.0.2")}, 16 <unfinished ...>',
+           '9 10:00:02.000002 <... sendmsg resumed>) = 64',
+           '7 10:00:02.000003 exit_group(0) = ?']
+    st = {}
+    n, counts, samples = audit_stand(cut, 20113, {20111, 20112, 20114}, own_unix, st)
+    checks += 1
+    if not (n == 1 and counts.get("violations") == 1 and st["unresumed"] == 1 and st["skipped"] == 2
+            and st["lines"] == st["calls"] + st["split"] + st["skipped"]):
+        failures += 1
+        print(f"FAIL: unresumed call: {n} events, {counts}, {st}")
     if failures:
         print(f"e9-audit selftest: {failures} of {checks} checks FAILED")
         return 1
@@ -260,9 +306,10 @@ def main(argv):
         return selftest()
     if len(argv) == 6 and argv[1] == "stand":
         path, own, peers, unix = argv[2], int(argv[3]), {int(x) for x in argv[4].split(",") if x}, set(argv[5].split(","))
+        stats = {}
         try:
             with open(path, errors="replace") as f:
-                n, counts, samples = audit_stand(f, own, peers, unix)
+                n, counts, samples = audit_stand(f, own, peers, unix, stats)
         except OSError:
             print("e9_net calls=0 missing=True violations=0")
             return 0
@@ -270,6 +317,7 @@ def main(argv):
         print("e9_net calls=%d %s" % (n, " ".join(f"{k}={v}" for k, v in sorted(counts.items()))))
         for s in samples:
             print(f"e9_net_violation {s}")
+        print("e9_lines " + " ".join(f"{k}={stats[k]}" for k in ("lines", "calls", "split", "unresumed", "skipped")))
         return 0
     print(__doc__)
     return 2

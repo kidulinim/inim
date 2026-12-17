@@ -1590,9 +1590,10 @@ done
 echo "[e1-run] stop stand"
 bash "$HERE/e1-stand.sh" stop 2>&1 | tee -a "$LOGDIR/stand.txt"
 # E-9 (docs/plans/e9-test-matrix.md): the system calls of every router over
-# the whole run, classified after all stopped (e9-audit.py). The traces stay
-# in E1MAT, out of the evidence; the classes and up to 10 samples per router
-# go to e9.txt.
+# the whole run, classified after all stopped (e9-audit.py). The classes, up
+# to 10 samples and the line accounting per router go to e9.txt; the traces
+# themselves (-s 0: no payload bytes) are copied to the run directory, so the
+# evidence holds what was audited (e9-results.md, finding 3).
 if [ "$CASE" = e9 ]; then
   CTL_DIR=$(head -1 "$E1MAT/ctl.enable" 2>/dev/null)
   {
@@ -1603,7 +1604,8 @@ if [ "$CASE" = e9 ]; then
       bin_var="I2PD_$r"; bin=${!bin_var:-$I2PD}
       echo "e9_router $r version=$("$bin" --version 2>/dev/null | head -1 | awk '{print $3}') stock=$(grep -aq "INIM fork" "$bin" && echo False || echo True) sha256=$(sha256sum "$bin" | cut -c1-16) trace_lines=$(wc -l < "$E1_STRACE_DIR/$r.strace" 2>/dev/null || echo 0)"
       python3 -I "$HERE/e9-audit.py" stand "$E1_STRACE_DIR/$r.strace" "$own" "$peers" "$CTL_DIR/$r-i2cp.sock,$CTL_DIR/$r-ctl.sock" \
-        | sed -e "s/^e9_net /e9_net $r /" -e "s/^e9_net_violation /e9_net_violation $r /"
+        | sed -e "s/^e9_net /e9_net $r /" -e "s/^e9_net_violation /e9_net_violation $r /" -e "s/^e9_lines /e9_lines $r /"
+      [ -f "$E1_STRACE_DIR/$r.strace" ] && cp "$E1_STRACE_DIR/$r.strace" "$LOGDIR/$r.strace"
     done
   } >> "$LOGDIR/$CASE.txt"
 fi

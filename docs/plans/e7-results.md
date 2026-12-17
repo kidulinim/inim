@@ -153,9 +153,15 @@ Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
    the core (spec §9.3), are untouched — the case the specification gives as
    the reason the core holds the LeaseSet key.
 5. **The probe's delivery time counts a datagram in flight at the restart**
-   (run of record, phase `cli`): see "CI". The criterion holds by srv.log;
-   the measurement is fixed in the next stand patch (only datagrams sent
-   after the restart count).
+   (run of record, phase `cli`): see "CI". The criterion holds by srv.log.
+   Fixed in the stand patch of 2026-12-17: row 8's times count only
+   datagrams sent after `t_r` (the payload's send time), and `e7_delivery`
+   prints how many datagrams sent before the restart arrived after it
+   (`sent_before_restart_c2_to_s`, `sent_before_restart_s_to_c2`). Local run
+   `e7-20261217T051800Z`: every row OK, delivery again 19–35 s (`core`
+   20.1 / 19.1, `term` 35.2 / 34.2, `kill` 30.2 / 29.2, `cli` 25.4 / 26.4,
+   `reset` 31.8 / 30.8 s); no datagram was in flight at a restart in that
+   run (both counts 0 in every phase).
 
 ## Not covered
 
@@ -170,4 +176,5 @@ and Android process death, the real network.
   logs).
 - Earlier CI run 49859543370 on `fa2ab34`, part 4 (every row OK; the run red
   because of part 5).
-- Local: run 3, `e7-20261216T163201Z` (rows above).
+- Local: run 3, `e7-20261216T163201Z` (rows above); after the measurement
+  fix, `e7-20261217T051800Z` (finding 5).

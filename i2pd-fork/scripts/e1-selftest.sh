@@ -630,6 +630,10 @@ t "T168 e9-audit.py: stand rules, unfinished/resumed lines, every mutation a vio
 printf '1 10:00:00.000001 connect(5<TCP:[1]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("198.18.0.1")}, 16) = -1 ENETUNREACH (x)\n' > "$TMP/e9v.strace"
 python3 -I "$HERE/e9-audit.py" stand "$TMP/e9v.strace" 20113 20111,20112,20114 /s/a.sock,/s/b.sock | grep -q '^e9_net calls=1 violations=1$'
 t "T169 e9-audit.py stand: a connect to an outside address is counted as a violation" 0 $?
+printf '1 10:00:00.000001 connect(5<TCP:[1]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("198.18.0.1")}, 16 <unfinished ...>\n' > "$TMP/e9u.strace"
+python3 -I "$HERE/e9-audit.py" stand "$TMP/e9u.strace" 20113 20111,20112,20114 /s/a.sock,/s/b.sock > "$TMP/e9u.out"
+grep -q '^e9_net calls=1 violations=1$' "$TMP/e9u.out" && grep -qx 'e9_lines lines=1 calls=1 split=0 unresumed=1 skipped=0' "$TMP/e9u.out"
+t "T177 e9-audit.py stand: a call strace never finished is audited by its arguments (violation), line accounting printed" 0 $?
 # E-7 / E-9 verdicts: a missing fact is a FAIL, never a pass
 : > "$TMP/empty.txt"; : > "$TMP/empty.conf"
 python3 -I "$HERE/e7-verdict.py" "$TMP/empty.txt" "$TMP/empty.conf" "$TMP/empty.conf" > "$TMP/e7v.out" 2>&1; rc=$?
