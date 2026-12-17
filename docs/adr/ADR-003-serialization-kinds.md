@@ -64,7 +64,7 @@ per value.
 | 4 | `KP_FETCH` | defined; empty body |
 | 5 | `KP_RESP` | defined; body `{q, k}` or `{q, e}` |
 | 6, 7 | `SYNC_REQ`, `SYNC_RESP` | codes fixed; bodies Phase 8 |
-| 8, 9 | `ENROLL_REQ`, `ENROLL_RESP` | codes fixed; bodies Phase 4 (ADR-005) |
+| 8, 9 | `ENROLL_REQ`, `ENROLL_RESP` | defined (frozen 2026-12-18, ADR-005 "Wire formats (frozen)"); `ENROLL_REQ` body `{v, i, n, dh, c, kb, ka, kp, r, t, nm?, nt?, sig}`, `ENROLL_RESP` body `{v, i, n, q, s, c?, sig}`; codec and vectors `crates/inim-wire` (`contact`) |
 | 10 | `PING` | defined; empty body, answered by RECEIVED |
 | 11 | `OFFER_STATE` | defined (added 2026-12-16, ADR-021 item 9); body `{w, n, s}` (state of a rejoin offer) or `{w}` (query) |
 | 12 | `RECOVERY` | defined (added 2026-12-16, ADR-021 item 10); body `{g, r, x, k}` with `d` (request), `s` (challenge) or `s, p, sig` (grant); `s` = `{e, a, l, h, d, c}` |
@@ -81,4 +81,7 @@ INIM's own application payloads are Marmot app events of **kind 30078**
 `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`,
 `inim.read.v1`. One kind for all of them, so no collision with the kinds
 Marmot allocates (its registry is not an allowlist); this table is the
-registry of the `d` tags.
+registry of the `d` tags. The three transport payloads (frozen 2026-12-18,
+ADR-005) carry as content base64url without padding of a CBOR map in this
+profile: `inim.transport.rotate.v1` `{v, s, q, k?}`,
+`inim.transport.offer.v1` `{v, to, k, c}`, `inim.card.update.v1` `{v, c}`.

@@ -11,12 +11,19 @@
 //! Datagram2 retry as well); a longer body is cut into at most
 //! [`MAX_FRAGMENTS`] fragments.
 //!
+//! The contact objects of Phase 4 (ADR-005 "Wire formats (frozen)": cards,
+//! invitations, the `ENROLL_REQ` / `ENROLL_RESP` bodies, the transport app
+//! payloads) are in [`contact`], with the text rule of names and notes in
+//! [`text`].
+//!
 //! The crate does no I/O and has no engine dependency.
 
 pub mod body;
+pub mod contact;
 pub mod frag;
 pub mod frame;
 pub mod ids;
+pub mod text;
 
 pub use body::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult, OfferState,

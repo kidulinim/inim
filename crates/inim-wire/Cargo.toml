@@ -1,6 +1,6 @@
 [package]
 name = "inim-wire"
-description = "INIM frames (spec §6.3): codec, bodies, ids, fragmentation — the I2P binding's wire layer (ADR-021)"
+description = "INIM frames (spec §6.3): codec, bodies, ids, fragmentation — the I2P binding's wire layer (ADR-021); contact objects (ADR-005)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,18 @@ publish.workspace = true
 inim-cbor.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# BIP-340 signatures of the contact objects (ADR-005); the version inim-node
+# and the engine already lock.
+k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
+# The X25519 public-key rule of the contact objects (ADR-005): the version
+# inim-i2cp and OpenMLS already lock.
+x25519-dalek.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
+# Contact vectors (rows N1 … N7): the Destinations they name are built by
+# the I2CP crate's own key code, so hash, b33 and key-ring id are i2pd's.
+inim-i2cp.workspace = true
 serde_json.workspace = true
 
 [lints]

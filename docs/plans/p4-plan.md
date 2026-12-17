@@ -4,7 +4,8 @@
 §9.3, §15.1; [ADR-005](../adr/ADR-005-card-invitation-enrollment.md),
 [ADR-018](../adr/ADR-018-encrypted-leaseset-construction.md),
 [ADR-021](../adr/ADR-021-i2p-transport-binding.md),
-[ADR-023](../adr/ADR-023-lanes.md). Criteria per work package go into
+[ADR-023](../adr/ADR-023-lanes.md),
+[ADR-025](../adr/ADR-025-core-transport-interface.md). Criteria per work package go into
 [`p4-test-matrix.md`](p4-test-matrix.md) before that package's first run;
 results in [`p4-results.md`](p4-results.md). WP1 complete 2026-12-17
 (crate `inim-i2cp`, job `p4-stand`; CI run of record 50139658594). WP2
@@ -28,6 +29,14 @@ two real routers carry the conversation end to end.
 | D6 | **Discovery by npub**: an npub alone finds its owner. Four npub-derived slots carry an npub-signed record with the owner's discovery link; cannot be forged or read, can be blocked by an attacker targeting one npub (mitigations measured). First start asks, "yes" preselected; agents and headless off by default; switchable at any time. | ADR-024, spec §6.5 |
 | D7 | Discovery while the owner is offline: **helpers** — contacts that hold the owner's npub-signed records for the next **365 days** (horizon decided by the owner) and publish them daily; requests wait at the searcher for up to a year; a dishonest helper can keep a switched-off discovery visible for up to a year (it leads to a closed link Destination) | ADR-024 |
 | D8 | A router in Rust (for example `emissary`, an I2P router in Rust: NTCP2, SSU2, I2CP and SAMv3) is evaluated **after the app works end to end**, as a later improvement; Phase 4 stays on the i2pd fork | §9 below |
+
+Decisions of 2026-12-18 (owner; recommended jointly by the WP3 and WP4
+authors):
+
+| # | Decision | Where |
+|---|---|---|
+| D9 | A contact request (`ENROLL_REQ`, both modes) carries an optional unverified **name** (≤ 64 characters) and **note** (≤ 256), signed with the request; no kind-0 profile in it. One **text rule** for names and notes (refused control, separator and bidi code points and hidden text — tag characters outside the three recommended subdivision flags, chains of variation selectors, added on the WP3 author's review the same day; removed by the sender's core before signing; display isolated, unverified, links inactive, untrusted for agents); deleted on reject, block and expiry. Limits unchanged. | ADR-005 "Wire formats (frozen)", spec §5.4, §6.5 |
+| D10 | Where WP4's rows close: AC-T-01 with the formats (patch A); D01, D02, AC-T-02, AC-T-03 on the simulated network (patch B1; the register says "verified on the simulated network"); AC-T-04 after one stand scenario in which the inviter's core restarts during an enrollment; D03, D04, D06, D08, AC-T-05, AC-T-30 only on the stand over WP3. A stand run that later finds a fault in a row closed on the simulated network reopens it. | §5 WP4, register |
 
 ## 2. Scope
 
@@ -63,8 +72,8 @@ core accepts only `ENROLL_REQ` and drops everything else, counted.
 |---|---|---|---|
 | `inim-i2cp` | new | I2CP client (messages the fork uses: session, LeaseSet request/creation, HostLookup, SendMessageExpires, MessagePayload, MessageStatus, DestroySession), Datagram2/3 encoding (`f9-datagrams.md` §3), INIM control-channel client (CBOR, `f8-control-channel.md`: `hello`, `keyring.*`, `allowlist.*`, `status`, `router.subscribe` events, `transit.*`) | over a stream it is given (Unix socket on desktop/headless, socketpair fd from `inim_router_*_connect` on Android) |
 | `inim-els` | new | Encrypted LeaseSet2 builder (ADR-018 C-1 … C-3): inner LS2, RedDSA blinding (sig type 11), DH client auth, padding to T = 82, `published` rules | none |
-| `inim-transport` | new | `I2pTransport` (§7.10, amended for lanes): lanes, enrollment and link Destinations, keys (§9.3), re-resolution (§7.10), allowlist and key ring per lane, `peer_key_mismatch` (§7.6), revocation (§7.9 B), midnight republish (C-5), transit policy, status | async, owns the I2CP and control connections |
-| `inim-node` | changed | enrollment and link-request state machines (ADR-005), cards, invitations, `transport.rotate`, `transport.offer`, `card.update`; `peer_auth` gets lanes and credentials | none (stays sans-IO) |
+| `inim-transport` | new | the transport side of [ADR-025](../adr/ADR-025-core-transport-interface.md) (replaces the async trait of §7.10): sessions of lanes, enrollment and link Destinations with the options of their role, client lists (with `inim-els`), allowlists and key rings applied as the node's desired state, **keys held in memory only**, re-resolution (§7.10), `peer_key_mismatch` (§7.6), the measured order of a revocation (§7.9 B), midnight republish (C-5), re-applying everything after a router restart; transit policy and status are called by `inimd` directly | async, owns the I2CP and control connections |
+| `inim-node` | changed | the node side of ADR-025: **creates and stores** (INIM database, migration `0004`) every key of every local Destination, the client lists, allowlists and credentials, each in the transaction of the contact state that needs it; placement in lanes (ADR-023 items 2, 3, 7); enrollment and link-request state machines (ADR-005), cards, invitations, `transport.rotate`, `transport.offer`, `card.update`; `peer_auth` gets lanes and credentials. Contact objects (formats, signatures, text rule) in `inim-wire` | none (stays sans-IO) |
 | `inimd` | changed | runs the router (desktop/headless: child process with a generated config, §7.8; ADR-008), connects transport and node | yes |
 | `inim-cli` | changed | `invite`, `link create/list/revoke`, `requests` with `accept/reject/block`, `contacts`, `revoke`, `send` (for the end-to-end tests) | via `inimd` |
 
@@ -107,7 +116,15 @@ First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005
 and given byte vectors. Then the protocol and its state machines against
 the Phase 3 simulated network (every step, every crash point, restarts),
 then on the stand over WP3. Rows: D01 … D04, D06, D08, AC-T-01 … AC-T-05,
-AC-T-30. Then discovery by npub (ADR-024): first the *verify* points of
+AC-T-30. Patches (2026-12-18): **A** formats frozen (ADR-005, ADR-025,
+`inim-wire` `contact` and `text`, vectors and an independent checker;
+AC-T-01); **B1** local Destinations and the ADR-025 actions in the node,
+`SimNet` as the transport, migration `0004`, one-time invitations (D01,
+D02, AC-T-02, AC-T-03 on the simulated network; AC-T-04 there and in one
+stand scenario); **B2** the public link with its queue, limits and
+blocklist; **C** rotation, `transport.offer`, `card.update`; **D** the
+same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
+AC-T-04, AC-T-05 and AC-T-30 (owner decision D10). Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

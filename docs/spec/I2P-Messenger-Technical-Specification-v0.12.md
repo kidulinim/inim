@@ -118,6 +118,8 @@
 | §6.5, §7.2, §7.5, §7.10, §13, §14.2, §15.1, App. E, ADR-005, ADR-023 | Owner decisions of 2026-12-17: enrollment through a separate **enrollment Destination** (lanes keep a strict allowlist); a **public contact link** (multi-use, revocable, off by default; request queue, blocklist by npub); **lanes** — further Destinations of a profile when one LeaseSet (78 peers) is full; LeaseSet padding to **one bucket, T = 82**. | App. E items 3 and 4; owner request: open contact for those who want it, no limit on contacts. |
 | §6.5, §13, §14.2, §15.1, App. E, ADR-024 | **Discovery by npub** (owner, 2026-12-17): an npub alone leads to its owner's discovery link through four npub-derived slots carrying an npub-signed record; cannot be forged or read, can be blocked by an attacker who targets one npub (mitigated, measured in Phase 4). First start asks, "yes" preselected; agents and headless off by default; switchable. While the owner is offline, helpers among the owner's contacts publish records signed in advance for 365 days. | Owner: "an ordinary person needs nothing but an npub"; helpers' horizon one year (owner). |
 | §7.10, App. C E-7, E-9 | The re-resolution rule's privacy reason: a send by identity without a cached LeaseSet makes the router look up the contact's plain identity hash at the floodfills. E-7: no key regeneration across core and router restarts and a router data reset; E-9: the router originates only router links and reseed, interop with stock i2pd. | E-7, E-9 [M], CI run 49882418809. |
+| §5.4, §6.5, App. E, ADR-005 | Owner decisions of 2026-12-18: a contact request carries an optional unverified **name** (≤ 64 characters) and **note** (≤ 256), signed with it; one **text rule** for names and notes (and the profile fields). Contact objects' wire formats frozen (ADR-005): cards and invitations name a Destination in compact form (the b33 alone does not give its hash), KeyPackages in `ENROLL_REQ` as TLS bytes. | Owner: a stranger's request is decided with a name and a note; WP4 patch A. |
+| §7.10, §7.9 B, §9.1, App. D, ADR-025 | The async `I2pTransport` trait is replaced, as the shape of the boundary, by **sans-IO actions and events** (ADR-025): the core creates and stores every Destination key, client list, allowlist and credential; the transport holds them in memory and applies them as desired state. | Agreed by the WP3 and WP4 authors, 2026-12-18. |
 
 ---
 
@@ -256,7 +258,7 @@ A profile is what a user says about themselves: optional, untrusted, and only ev
 - **Distribution:** never in the ContactCard (a card may be public, a QR may be photographed) and never published. Sent as an MLS application message (Marmot app event of kind 30078, tag `["d", "inim.profile.v1"]`, content = the signed kind-0 event; ADR-003) into each established 1:1 conversation, after establishment and on change; into groups per the user's setting (default: on). The Invitation may carry only an optional `inviter_name` hint so the invitee knows who invited them; it is shown as unverified.
 - **Receiving:** keep the newest valid event per npub (`created_at`, signature, size, allowed fields); an older or invalid one is ignored, never an error to the sender.
 - **Display:** a **local petname** set by the user always wins and is never shared. Otherwise the self-declared name is shown marked as unverified together with a short fingerprint of the npub; two contacts with the same name are always shown with fingerprints. Names are untrusted data (§10.5) for agents and the UI alike.
-- Formats and limits go into ADR-005; tests in §15.1.
+- Formats and limits go into ADR-005; tests in §15.1. The text rule of names and notes (ADR-005 "Text fields", owner 2026-12-18) applies to `name`, `display_name` and `about`: refused control, separator and bidi code points and hidden text (tag characters outside the recommended subdivision flags, chains of variation selectors), removed by the own core before signing (a pasted kind-0 with them is cleaned and re-signed with a fresh `created_at`); a received profile with them is ignored like any invalid one.
 
 ## 6. Marmot-over-I2P profile (relay-less)
 
@@ -335,17 +337,20 @@ Requirements:
 
 ```text
 ContactCard   (no secrets; names ONE lane of the profile, ADR-023; handed only to the peer placed in it)
-  v, npub, dest_b33 (+flags: secret-required, auth=DH), ecies_static_pub[] (one per enc type in use), features[], created_at, sig
+  v, npub, dest (compact form: signing key, identity X25519 key, padding block; its
+  b33 with the client-auth flag, its hash and key-ring id follow), ecies_static_pub[]
+  (one per enc type in use), features[], created_at, sig
   // ecies_static_pub[] = the X25519 key(s) of the LeaseSet encryption-key section
-  // of dest_b33 (the remote static key of ECIES-X25519 ratchet sessions), owned,
+  // of the lane (the remote static key of ECIES-X25519 ratchet sessions), owned,
   // persisted and kept stable by the core (§9.3); not the identity's crypto key
+  // Exact CBOR keys: ADR-005 "Wire formats (frozen)" (2026-12-18)
 
 Invitation    mode "once": SECRET until consumed or expired; mode "link": public contact link, multi-use
   v, mode, npub (inviter), id[16] (invite_id | link_id),
-  enroll = b33 + ecies_static_pub[]   // the enrollment Destination (once) or the link Destination (link)
+  enroll = dest (compact form) + ecies_static_pub[]   // the enrollment Destination (once) or the link Destination (link)
   key                                 // X25519 client-auth key for that Destination's LeaseSet (ik | lk)
   expires_at (once: 10 min in person, 24 h remote; link: none by default), policy_hint,
-  inviter_name? (optional hint, ≤ 64 chars, shown unverified, §5.4),
+  inviter_name? (optional hint, ≤ 64 chars, shown unverified, §5.4; text rule of ADR-005),
   sig (by inviter npub over all fields)
   Encodings: QR, and a text URI  inim://i/<base64url(cbor)>  (agents cannot scan QR)
 ```
@@ -358,7 +363,7 @@ A ContactCard alone grants nothing: without an authorized client key the Encrypt
 
 1. **Alice creates the Invitation.** She generates `ik` (X25519), starts the enrollment Destination if none runs, adds `ik_pub` to its client list (label `invite:<id>`, `expires_at`) and signs the Invitation. At most 8 one-time invitations are outstanding by default.
 2. **Bob imports it.** He verifies Alice's signature and expiry; places Alice in one of his lanes (ADR-023); generates `kBA` (client key for **Alice's** lane; private half stays on Bob forever) and `kAB` (client key for **Bob's** lane); authorizes `kAB_pub` on that lane with label `bootstrap:<id>` and a short expiry; adds the enrollment Destination's static key to that lane's allowlist and `ik` to his key ring for its b33; creates a KeyPackage event.
-3. **Bob → Alice `ENROLL_REQ`**, from his lane to the enrollment Destination: `invite_id`, Bob's ContactCard (his lane), `kBA_pub`, `kAB_priv` ⟶ (bootstrap, reverse direction), Bob's KeyPackage event, nonce, signature by Bob's npub over `(domain, invite_id, alice_npub, enrollment_dest, bob_card, kBA_pub, nonce)`.
+3. **Bob → Alice `ENROLL_REQ`**, from his lane to the enrollment Destination: `invite_id`, Alice's npub, the enrollment Destination's hash, Bob's ContactCard (his lane), `kBA_pub`, `kAB_priv` ⟶ (bootstrap, reverse direction), Bob's KeyPackage (TLS bytes, as `KP_RESP`), nonce, `created_at`, an optional unverified **name** (≤ 64 characters) and **note** (≤ 256; owner decision 2026-12-18, so that a stranger's request can be decided), signature by Bob's npub over all of it (ADR-005 "Wire formats (frozen)").
    *Why `kAB_priv` is sent:* Alice cannot reach Bob until Bob has authorized an Alice key, and a reply over Bob's Encrypted LeaseSet needs exactly that. [M: E-4] A server *can* reply by identity, using the client's inner LeaseSet that the router bundles in the client's own messages, until that LeaseSet expires (then `NoLeaseSet`); it can never resolve the client's b33. Enrollment therefore does not rely on that window.
 4. **Alice validates:** invitation valid/unexpired/unused; both signatures; the sending Destination (Datagram2, router-proven, F-9) equals `bob_card.dest`; KeyPackage is valid (engine validation incl. the account identity proof) and its credential identity equals `bob_npub`. Policy: `auto_accept` (agents, trusted contexts) or `ask` (human default; shows Bob's npub, requires confirmation).
 5. **Alice accepts:** places Bob in one of her lanes (a new lane if all are full, ADR-023), allowlists Bob's static keys there, authorizes `kBA_pub` (label `contact:<bob_npub>`), stores `kAB_priv` in the key ring for Bob's Destination, marks the invitation consumed (first confirmed npub wins; later attempts fail), and sends **`ENROLL_RESP`** from the enrollment Destination: accept, Alice's card (the lane Bob is placed in), signature. Bob stores the card, allowlists that lane's static key and acknowledges; on that acknowledgement Alice **creates the 1:1 MLS group with Bob's KeyPackage** (engine `create_group`) and sends the Welcome as an `EVENT` from her lane (binding's inbox delivery). Alice removes `ik` after consumption; the enrollment Destination closes 10 min after its last invitation is consumed or expired.
@@ -592,7 +597,7 @@ pub trait I2pTransport: Send + Sync + 'static {
 }
 ```
 
-With lanes (ADR-023) the owner-side calls take the lane, `ensure_destination()` becomes `ensure_lane(LaneId)` plus `lanes()`, and `Incoming` names the lane; enrollment and link Destinations (§6.5) are further sessions of the same transport. Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
+With lanes (ADR-023) the owner-side calls take the lane, `ensure_destination()` becomes `ensure_lane(LaneId)` plus `lanes()`, and `Incoming` names the lane; enrollment and link Destinations (§6.5) are further sessions of the same transport. **Since 2026-12-18 the trait above is replaced, as the shape of the boundary, by the sans-IO actions and events of ADR-025**: the core creates and stores every key, client list, allowlist and credential and emits them as desired state; the transport holds them in memory only, applies them in the measured order and answers with `LeaseSetVerified`, `AllowlistApplied`, `CredentialCleared`, `Refused` and the other events; `set_transit_policy` and `status` are called by the daemon directly. The rules of this section are unchanged. Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
 
 ---
 
@@ -1038,7 +1043,7 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 
 ## Appendix D — ADR index
 
-001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment and link Destinations, public contact link, migration — decisions accepted 2026-12-17 · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P · 023 Lanes: further Destinations of a profile when one LeaseSet is full — accepted 2026-12-17 · 024 Discovery by npub — accepted 2026-12-17.
+001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment and link Destinations, public contact link, migration — decisions accepted 2026-12-17, wire formats frozen 2026-12-18 · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P · 023 Lanes: further Destinations of a profile when one LeaseSet is full — accepted 2026-12-17 · 024 Discovery by npub — accepted 2026-12-17 · 025 Core ↔ transport interface (sans-IO actions and events; replaces the §7.10 trait as the boundary) — accepted 2026-12-18.
 
 ---
 
@@ -1058,6 +1063,8 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 **Also decided (2026-12-14):** E-10 belongs to the Phase 1 exit gate.
 
 **Also decided (2026-12-17):** enrollment under the F-4 allowlist through a separate enrollment Destination (§6.5, ADR-005); a public contact link, multi-use and revocable, off by default, with a request queue and a blocklist by npub (§6.5, ADR-005); lanes when one LeaseSet is full (§7.2, ADR-023); Phase 4 starts before the Phase 1 gate; LeaseSet padding: one bucket, T = 82 (§7.5), and a cap of 8 lanes (L2's recommendations, confirmed by the owner; the real-network numbers of Phase 4 can reopen the padding); discovery by npub through npub-derived slots, asked at first start with "yes" preselected, off by default for agents and headless profiles (§6.5, ADR-024), kept up while the owner is offline by helpers holding records signed for 365 days; a router in Rust is evaluated after the app works end to end (Phase 13+ "pure-Rust router" unchanged).
+
+**Also decided (2026-12-18):** a contact request carries an optional unverified name (≤ 64 characters) and note (≤ 256) under one text rule for names and notes (ADR-005); WP4's register rows close as in p4-plan D10 — formats on their vectors, the state machine's rows (D01, D02, AC-T-02, AC-T-03) on the simulated network, AC-T-04 after one stand scenario, the rows that depend on real authorization and revocation only on the stand.
 
 ---
 

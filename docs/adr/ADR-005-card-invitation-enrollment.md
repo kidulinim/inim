@@ -2,14 +2,21 @@
 
 **Status:** decisions **accepted** (owner, 2026-12-17): enrollment through a
 separate enrollment Destination (App. E item 4), and a new **public contact
-link** — multi-use, revocable, off by default. Field lists below are the
-design; the exact CBOR keys are frozen in this ADR at the start of Phase 4
-WP4, before any enrollment code ([p4-plan.md](../plans/p4-plan.md)). Profile
-event: decided in Phase 3 (2026-12-14), unchanged.
+link** — multi-use, revocable, off by default. **Wire formats frozen**
+2026-12-18 (Phase 4 WP4 patch A, before any enrollment code;
+[p4-plan.md](../plans/p4-plan.md)): section [Wire formats
+(frozen)](#wire-formats-frozen), vectors and an independent checker. Owner
+decision of 2026-12-18: a request carries an optional unverified name and
+note; one text rule for names and notes. The interface to the transport is
+[ADR-025](ADR-025-core-transport-interface.md). Profile event: decided in
+Phase 3 (2026-12-14), unchanged.
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
-BIP-340 by the signer's npub over `"INIM/<object>/v1" || canonical_cbor(fields)`.
-This is an INIM extension, not part of Marmot, and is documented as such.
+BIP-340 by the signer's npub over the 32-byte message
+`SHA-256("INIM/<object>/v1" ‖ canonical_cbor(fields without sig))`: a 32-byte
+message is what every BIP-340 implementation signs alike (frozen
+2026-12-18). This is an INIM extension, not part of Marmot, and is
+documented as such.
 
 ## Destinations used for contact establishment
 
@@ -39,25 +46,36 @@ This is an INIM extension, not part of Marmot, and is documented as such.
 ## Objects
 
 **ContactCard** (`INIM/card/v1`; no secrets; names **one lane**, ADR-023):
-`v`, `npub`, lane `dest_b33` (+ flags: secret-required, auth = DH),
+`v`, `npub`, the lane's Destination in **compact form** (below),
 `ecies_static_pub[]` (the X25519 key(s) of the lane's LeaseSet encryption
 section, one per enc type in use; owned, persisted and kept stable by the
 core, §9.3), `features[]`, `created_at`, `sig`. A card is never published;
 it is handed to the peer placed in that lane (`ENROLL_RESP`,
 `transport.offer`, `card.update`).
 
+*Why not a b33 address (corrected 2026-12-18):* a b33 carries only the
+Destination's signing key, but the Destination hash — which the router
+proves for a Datagram2 sender (F-9) and which step 4 compares with the card
+— is SHA-256 of all 391 bytes, which also hold the identity's X25519 key
+and a random padding block. The compact form (signing key, identity X25519
+key, padding block: 96 bytes) gives the whole Destination of the INIM shape,
+and from it the hash, the b33 (client-auth flag set: every INIM LeaseSet is
+encrypted with DH client auth, §7.1, so the flags of the earlier design are
+implied by `v = 1`) and the key-ring id. Any other Destination is caught by
+the hash check after resolution (ADR-025 E6).
+
 **Invitation** (`INIM/invite/v1`), one object with two modes:
 
 | Field | `once` (one-time invitation) | `link` (public contact link) |
 |---|---|---|
-| `v`, `mode` | `1`, `"once"` | `1`, `"link"` |
+| `v`, `mode` | `1`, `0` (`once`) | `1`, `1` (`link`) |
 | `npub` | inviter | link owner |
 | `id[16]` | `invite_id` | `link_id` |
-| `enroll` | enrollment Destination: `b33`, `ecies_static_pub[]` | link Destination: `b33`, `ecies_static_pub[]` |
+| `enroll` | enrollment Destination: compact form, `ecies_static_pub[]` | link Destination: compact form, `ecies_static_pub[]` |
 | `key` | `ik_priv`: X25519 client-auth key for the enrollment Destination | `lk_priv`: the same for the link Destination; public by design |
-| `expires_at` | 10 min in person, 24 h remote (defaults) | none by default; the owner may set one |
+| `expires_at` | 10 min in person, 24 h remote (defaults); at most 7 days | none by default; the owner may set one |
 | `policy_hint` | `auto_accept` / `ask` | always `ask` for humans |
-| `name?` | optional hint ≤ 64 chars, shown unverified (§5.4) | same |
+| `name?` | optional hint ≤ 64 chars, shown unverified (§5.4), text rule below | same |
 | `sig` | by `npub` over all fields | same |
 
 Encodings: QR, and the text URI `inim://i/<base64url(cbor)>` (agents cannot
@@ -72,21 +90,41 @@ photographed or leaked invitation or link discloses no lane address.
 hash (binds the request to that Destination), the invitee's **card** (the
 invitee's lane in which the inviter is placed), `kBA_pub` (client key for the
 inviter's lane; private half stays with the invitee), `kAB_priv` ⟶
-(bootstrap client key for the invitee's lane), the invitee's KeyPackage
-event (Marmot JSON, opaque), `nonce[16]`, `created_at`, `sig`. Sent as a
-Datagram2 (the first unit to a peer, §7.4).
+(bootstrap client key for the invitee's lane), the invitee's KeyPackage as
+**TLS-serialized bytes**, as `KP_RESP` carries it (ADR-021 item 4; corrected
+2026-12-18 — the earlier "Marmot JSON" predates ADR-021), `nonce[16]`,
+`created_at`, optional **`name`** (≤ 64 characters) and **`note`** (≤ 256
+characters; owner decision 2026-12-18, both under the text rule below),
+`sig` over all of it. The signer is the npub of the invitee's card. Sent as
+a Datagram2 (the first unit to a peer, §7.4).
+
+*Name and note* (owner, 2026-12-18): one format for one-time invitations and
+links; a stranger's request with only an npub cannot be decided, the note
+works as the "message request" of other messengers. No kind-0 profile in a
+request: §5.4 keeps the profile for people already in an MLS conversation,
+and the full profile still arrives by `profile.update` after acceptance.
+Shown marked unverified with the npub fingerprint (a petname set by the
+user wins), isolated in direction, links never active, untrusted text for
+agents (§10.5); deleted on reject, block and expiry. The limits (20 per
+hour, queue 100) are unchanged; the request stays within 4 fragments.
 
 **`ENROLL_RESP` body** (frame type 9; signed by the inviter, `INIM/enroll-resp/v1`):
-`id`, `req` = SHA-256 of the request body it answers, `result`
+`id`, the inviter's `npub` (the signer; frozen 2026-12-18 so that a
+`consumed` or `expired` answer, which has no card, names its signer too),
+`req` = SHA-256 of the exact request body bytes it answers, `result`
 (`accepted` / `consumed` / `expired`), on `accepted` the inviter's **card**
-(the lane in which the invitee is placed), `sig`. A rejected link request
-gets no answer (below).
+(the lane in which the invitee is placed; its npub is the inviter's), `sig`.
+A rejected link request gets no answer (below).
 
-**MLS app payloads** (kind 30078, `d` tags registered in ADR-003):
-`inim.transport.rotate.v1` (`k_pub` for the receiver's lane, `seq`),
-`inim.transport.offer.v1` (target npub, `k_pub` for the target's lane, the
-sender's card for the lane in which it places the target), `inim.card.update.v1`
-(a new card of the sender's lane: key change, migration).
+**MLS app payloads** (kind 30078, `d` tags registered in ADR-003; the
+event's content is base64url without padding of the payload's CBOR map):
+`inim.transport.rotate.v1` (`k_pub` for the receiver's lane, `seq`; and the
+receiver's "applied" for that `seq`), `inim.transport.offer.v1` (target npub,
+`k_pub` for the target's lane, the sender's card for the lane in which it
+places the target), `inim.card.update.v1` (a new card of the sender's lane:
+key change, migration). They are authenticated by MLS; the cards inside
+carry their own signature, and the node checks that a card's npub is the
+MLS sender's.
 
 ## Protocol — one-time invitation (Alice invites Bob)
 
@@ -171,9 +209,17 @@ revoking it stops new requests at once.
   removes the entry.
 - **Requests are not messages:** they are collected in their own list and do
   not raise a notification each; the UI shows how many are waiting.
-- **Revoking a link** destroys its Destination and deletes its keys; the old
-  link reaches nothing any more. Requests already in the queue stay for a
-  decision unless the user clears them. A new link is a new Destination.
+- **Revoking a link** stops it at once: its Destination stops publishing
+  (the old link resolves to nothing any more) and every request naming its
+  `link_id` is dropped on arrival. Requests already in the queue stay for a
+  decision unless the user clears them. Because an `ENROLL_RESP` must leave
+  from the Destination that received the request (F-4 works both ways, the
+  requester's lane admits only that Destination's key), the link's keys are
+  kept until the last queued request of that link is decided or expires
+  (at most 14 days); its session is opened again only to answer an accepted
+  request, then the keys are deleted (corrected 2026-12-18: the earlier text
+  deleted the keys at once and kept the queue, which could not both hold).
+  A new link is a new Destination.
 - **What a stranger learns:** before acceptance — the owner's npub, the
   optional name and the link Destination's address; after acceptance — the
   card of the lane they are placed in. **What the owner learns from a
@@ -186,6 +232,105 @@ revoking it stops new requests at once.
   the owner, and a link under a wave of new identities is revoked and
   replaced. Proof-of-work per request may be added later if this is not
   enough.
+
+## Wire formats (frozen)
+
+Frozen 2026-12-18 (Phase 4 WP4 patch A). Code: `crates/inim-wire`
+(`contact`, `text`). Vectors: `crates/inim-wire/vectors/contact.v1.json`;
+independent checker: `crates/ci/contact-vectors.py` (standard-library
+Python, its own CBOR, BIP-340 and Destination code; it also passes the
+published BIP-340 vectors). Rows N1 … N7 of
+[p4-test-matrix.md](../plans/p4-test-matrix.md).
+
+**Common rules.** Every object is a CBOR map in the ADR-003 profile; the
+decoder accepts exactly the keys below (unknown key: refused) and never
+normalises. `v` = 1 is read first: another value is `protocol_mismatch`,
+never a downgrade. A signed object carries `sig` (64 bytes); its signing
+message is `SHA-256(domain ‖ CBOR of the map without sig)`, signed with
+BIP-340 by the npub named below (the auxiliary randomness is fresh; the
+vectors use all-zero bytes so that their bytes repeat). A receiver checks,
+in this order: CBOR and shape (`cbor`, `protocol_mismatch`, `shape`,
+`text`, `too_large`) → signatures, nested cards first (`signature`) → time
+(`expired`, `future`). Times are seconds since the Unix epoch. Private keys
+(`k` of an Invitation, `ka`) and the Destination keys `s`, `c` must not be
+all zero. **Every X25519 public key** — the client keys `kb` and the `k` of
+`transport.offer` and `transport.rotate`, and the type-4 LeaseSet keys in
+`x` — must be **usable**: its top bit clear and not of small order (X25519
+with it gives the all-zero result; libsodium's blocklist of seven values).
+Refused as `shape` (WP3 author's review, 2026-12-18): i2pd refuses such a
+key, and `inim-els` refuses to build a LeaseSet holding one, so a single
+bad key from a stranger accepted through a link or from any group member
+would take down the LeaseSet of a whole lane (ADR-025 A3, E8).
+
+**Compact Destination** `d` (not versioned): `{s, c, p}` — `s` Ed25519
+signing key (32), `c` the identity's X25519 key (32), `p` the padding block
+(32). The 391-byte Destination is `c ‖ p×7 ‖ p×3 ‖ s ‖ 05 00 04 00 07 00
+04` (KEY certificate: sig type 7, crypto type 4), as `inim-i2cp`'s
+`LocalKeys` builds it; its hash is SHA-256 of those bytes; its b33 has flags
+`0x04` (client auth), sig type 7, blinded type 11; its key-ring id is
+`SHA-256(00 07 ‖ s)`.
+
+**LeaseSet keys** `x` (`ecies_static_pub[]`): an array of 1 … 4 entries
+`[enc_type, key]`, `enc_type` ≤ 65 535 and strictly ascending, `key` 32
+bytes; type 4 (ECIES-X25519) must be there and be a usable X25519 public
+key. Keys of other types (not all zero) are carried and ignored.
+
+| Object (domain) | Keys | Rules |
+|---|---|---|
+| **ContactCard** (`INIM/card/v1`) | `v`, `n` npub (32), `d`, `x`, `f`?, `t` created_at, `sig` | signer `n`; `f`: 1 … 16 feature names of 1 … 32 bytes `[a-z0-9._-]`, strictly ascending, absent when none (none are defined in v1; unknown ones are ignored); refused when `t` > now + 600 s (`future`) |
+| **Invitation** (`INIM/invite/v1`) | `v`, `m` mode (0 once, 1 link), `n` npub (32), `i` id (16), `d`, `x`, `k` client-auth key `ik`/`lk` (32), `e` expires_at?, `h` policy (0 ask, 1 auto-accept), `nm` name?, `sig` | signer `n`; once: `e` required, refused (`future`) when `e` > now + 7 days + 60 s; link: `h` = 0; expired when now > `e` + 60 s; at most 1 024 bytes (`too_large`, checked before decoding) |
+| **`ENROLL_REQ` body** (`INIM/enroll-req/v1`) | `v`, `i` id (16), `n` inviter npub (32), `dh` hash of the enrollment/link Destination (32), `c` the invitee's card, `kb` kBA_pub (32, a usable X25519 key), `ka` kAB_priv (32), `kp` KeyPackage (1 … 4 096 bytes), `r` nonce (16), `t` created_at, `nm` name?, `nt` note?, `sig` | signer: `c`'s npub (the card is verified first); refused when `t` > now + 600 s |
+| **`ENROLL_RESP` body** (`INIM/enroll-resp/v1`) | `v`, `i` id (16), `n` inviter npub (32), `q` SHA-256 of the request body bytes (32), `s` result (0 accepted, 1 consumed, 2 expired), `c` card (only with `s` = 0), `sig` | signer `n`; `c`'s npub = `n` |
+| `inim.transport.rotate.v1` | `v`, `s` (0 new key, 1 applied), `q` seq (≥ 1), `k` new client key (32, only with `s` = 0) | inside MLS, no signature of its own; `k` a usable X25519 key |
+| `inim.transport.offer.v1` | `v`, `to` target npub (32), `k` client key for the target's lane (32), `c` the sender's card | the card's signature; the node checks its npub is the MLS sender; `k` a usable X25519 key |
+| `inim.card.update.v1` | `v`, `c` the new card | as above |
+
+App payloads go into the Marmot app event's content as base64url without
+padding (at most 4 096 characters).
+
+**Text fields** (owner decision 2026-12-18; `inim_wire::text`): one rule for
+the Invitation's `nm`, the request's `nm` and `nt` and, from WP4 patch B1,
+the profile fields of §5.4. Length in Unicode scalar values: a name 1 … 64
+(≤ 256 bytes UTF-8), a note 1 … 256 (≤ 1 024 bytes); an empty text is left
+out, never sent. Refused code points: C0 controls U+0000 … U+001F (a note
+keeps U+000A, the line feed), DEL U+007F, C1 controls U+0080 … U+009F,
+U+2028 and U+2029 (line and paragraph separators: a second line break, and
+U+2029 ends a bidi paragraph that display isolation cannot hold), and the
+bidi controls U+061C, U+200E, U+200F, U+202A … U+202E, U+2066 … U+2069.
+ZWJ and ZWNJ (U+200D, U+200C) stay (emoji sequences, Persian and Indic
+scripts). **Hidden text** a person does not see but a language model reads
+(WP3 author's review, 2026-12-18; agents read notes, §10.5): tag characters
+U+E0000 … U+E007F ("ASCII smuggling") are refused, except inside the three
+subdivision flags Unicode recommends — U+1F3F4, the tags of `gbeng`,
+`gbsct` or `gbwls`, then U+E007F (England, Scotland, Wales) — so no emoji a
+user can type is lost; a variation selector (U+FE00 … U+FE0F, U+E0100 …
+U+E01EF) directly after another one is refused (chains of selectors hide
+bytes after an emoji), while one selector — VS16 of an emoji, an
+ideographic variant in a Japanese name — stays. The sender's cleaning
+removes tag characters outside those flags and every selector that
+directly follows another. The sender's core removes refused code points before it signs
+(keyboards for right-to-left scripts insert U+200F themselves); a receiver
+refuses a request or invitation that still holds one (dropped, counted). A
+received profile (§5.4) with one is ignored, as §5.4 ignores any invalid
+profile; a pasted kind-0 of the own npub with one is cleaned and re-signed
+on import with a fresh `created_at`, so that INIM receivers do not ignore
+the owner's profile. Display: marked unverified, direction isolated (FSI …
+PDI, or `unicode-bidi: isolate`), links never made active, untrusted text
+for agents (§10.5).
+
+**Invitation URI**: `inim://i/` and base64url (RFC 4648 §5) without padding
+of the Invitation's CBOR. Strict: the exact lower-case prefix, only the
+alphabet, no `=`, no other character (spaces and line breaks included), a
+length that is not 1 mod 4, zero unused bits in the last character (one
+text per byte string), at most 1 366 characters (`too_large`). A one-time
+invitation is about 340 bytes, about 460 characters (row N6 records the
+exact sizes).
+
+**SAS** (step 9): the first 8 bytes of
+`SHA-256("INIM/sas/v1" ‖ CBOR [id, inviter npub, invitee npub, hash of the
+inviter's lane, hash of the invitee's lane, kBA_pub])` (an array of six byte
+strings) as a big-endian integer, modulo 10⁶, shown as six digits with
+leading zeros.
 
 ## State machines
 
@@ -234,4 +379,5 @@ Destinations, migration), and the new **AC-T-30** (public link: queue,
 limits, accept, reject leaves nothing, a blocked npub's requests dropped on
 every link and its contact access revoked while the link keeps working for
 others, revoke stops new requests, no lane address before acceptance).
-Criteria in the Phase 4 matrix before the first run.
+Criteria in the Phase 4 matrix before the first run. The formats above:
+rows N1 … N7 (WP4 patch A; AC-T-01 at the object level).

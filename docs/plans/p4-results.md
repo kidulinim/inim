@@ -167,3 +167,111 @@ Unit level (source restored after each; `cargo test -p inim-els`):
 On the stand: M9 as the builder of `els1` — the router refused the LeaseSet
 (`Client cookie DH not found`, F-12 refused), C1, C3 and rows 1–4 FAIL,
 rc 1.
+
+## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
+
+Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:
+owner decision D10 (2026-12-18, [p4-plan.md](p4-plan.md)).
+
+### Patch A — wire formats frozen
+
+**Status:** implemented; CI run of record pending. Closes AC-T-01 at the
+object level with its run of record.
+
+What the patch contains: ADR-005 "Wire formats (frozen)" (exact CBOR keys
+of every contact object, the text rule, the invitation URI, the SAS);
+ADR-025 (core ↔ transport interface, agreed with the WP3 author);
+`crates/inim-wire` modules `contact` and `text`; the vectors
+`crates/inim-wire/vectors/contact.v1.json` (15 valid objects, 103 refused,
+16 validity cases, 15 URI cases, 37 texts, 2 SAS codes, 5 request/response
+bindings, 6 Destinations, 4 test accounts); the independent checker
+`crates/ci/contact-vectors.py`.
+
+Found while freezing (written into ADR-005):
+
+1. A card or invitation cannot name its Destination by a b33: the b33 holds
+   only the signing key, while the Destination hash that F-9 proves for a
+   Datagram2 sender (and that step 4 compares) covers all 391 bytes,
+   including the identity's X25519 key and a random padding block. They now
+   carry the compact form (96 bytes), from which hash, b33 and key-ring id
+   follow; the vectors check all three against `inim-i2cp`'s own code and
+   an independent Python implementation.
+2. The KeyPackage in `ENROLL_REQ` is TLS bytes as in `KP_RESP` (ADR-021 item
+   4); "Marmot JSON" was written before ADR-021.
+3. A revoked link could not both delete its keys at once and keep its queued
+   requests answerable (`ENROLL_RESP` must leave from the Destination that
+   received the request, F-4 in both directions): the keys stay, without a
+   published LeaseSet, until the last queued request of that link is
+   decided or expires.
+4. `ENROLL_RESP` names its signer (`n`): a `consumed` or `expired` answer has
+   no card to name it.
+
+Found by the WP3 author's review of the first version (2026-12-18, before
+any CI run):
+
+5. The decoders took any 32 bytes but zero as an X25519 public key. A key
+   with the top bit set or of small order passed `kb`, the offer's and the
+   rotation's `k` and the signature check; `inim-els` then refuses to build
+   the LeaseSet holding it (`BadKey`), so one such key from a stranger
+   accepted through a link, or from any group member through an offer,
+   would take a whole lane's LeaseSet down (ADR-025 A3 → E8), and i2pd
+   refuses such keys anyway. Now every X25519 public key on the wire, the
+   type-4 LeaseSet keys included, must be usable (top bit clear, not of
+   small order; Rust checks with an X25519 exchange, Python with libsodium's
+   blocklist of seven values).
+6. The text rule closed bidi controls but not text a person does not see and
+   a language model reads: tag characters ("ASCII smuggling") and chains of
+   variation selectors. Both refused now. The WP3 author proposed refusing
+   every tag character (the flags of England, Scotland and Wales would turn
+   into a black flag); the three recommended subdivision flags are kept as
+   whole sequences instead, which leaves no room to hide text and keeps the
+   owner's rule that the emoji people type survive.
+
+### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1 (the MDK tag's) and 1.90.0 (MSRV).
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | N1 FAIL (fixture) | the test fixture listed a card's features as `test.a`, `test-b_1`; bytewise `-` (0x2D) sorts before `.` (0x2E), so the encoder refused the card as the rule says. Fixture corrected; no criterion changed |
+| 2 | N1 … N7 PASS | first version (sent for review): N1 69 decode-stage refusals; N2 11 564 flips; N3 Python `ALL OK n=198`; N7 26 texts |
+| 3 | N1 … N7 PASS | after the review (findings 5, 6; rebuilt on `d98814c`, the WP2 close-out): N1: 17 objects round-trip, the seven small-order keys and their top-bit twins unusable, 256 public keys usable, 82 decode-stage refusals; N2: 11 560 decodable single-bit flips all fail verification (four fewer decode now: flips that made a LeaseSet key unusable), 15 signature refusals; N3: 149 vectors in Rust, Python `ALL OK n=222` (19 BIP-340 vectors, 4 accounts, 6 Destinations, 15 valid, 5 bindings, 2 SAS, 15 URIs, 37 texts, 103 refused, 16 validity); N4: 10 accepted, 12 rejected; N5: 200 000 inputs, 25 195 accepted and re-encoded to themselves, no panic; N6: one-time invitation 337 B CBOR / 459 characters, link with a name 347 B / 472; N7: 37 texts, 23 refused |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings` clean,
+`cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p inim-cbor -p
+inim-wire --all-targets --locked` (MSRV) clean, the Phase 3 wire rows W1 …
+W4 still pass.
+
+### Mutations (source restored after each)
+
+Rust (each killed by the first failing test binary of N1 … N7):
+
+| # | Mutation | Killed by |
+|---|---|---|
+| M1 | text rule without U+200F | N1 |
+| M2 | expiry skew 60 → 61 s | N3 (and N4) |
+| M3 | base64url without the unused-bits check | N3 (and N6) |
+| M4 | signing digest without the domain | N2 |
+| M5 | LeaseSet keys without the order check | N1 |
+| M6 | decoder without the unknown-key check | N1 |
+| M7 | request verified without its card's signature | N2 |
+| M8 | Invitation size checked only after decoding | N1 |
+| M9 | a link with auto-accept allowed | N1 |
+| M10 | card `created_at` not checked against the clock | N3 (and N4) |
+| M11 | X25519 rule without the top-bit check | N1, N3 |
+| M12 | X25519 rule without the small-order check (only "not zero") | N1, N3 |
+| M13 | `kb` checked only for zero, as in the first version | N1, N3 |
+| M14 | tag characters not refused | N1, N3, N7 |
+| M15 | chained variation selectors not refused | N1, N3, N7 |
+| M16 | a subdivision flag accepted without its cancel tag | N3, N7 |
+
+(M11 … M16 with `--no-fail-fast`: every failing test listed.)
+
+Python checker (it must not pass a wrong rule): a changed card domain (20
+failures), the b33 without the client-auth flag (6), U+2029 allowed (2), an
+expiry skew of 61 s (5), base64url without the unused-bits check (1),
+BIP-340 verification without the even-y check of R (1: published vector
+6), BIP-340 signing without the even-y negation of k (6); a vector file
+with one changed valid byte and one wrong SAS code (3 failures); without
+the small-order blocklist (10), tag characters allowed (6), chained
+selectors allowed (3).
