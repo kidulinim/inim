@@ -5,7 +5,8 @@ separate enrollment Destination (App. E item 4), and a new **public contact
 link** — multi-use, revocable, off by default. **Wire formats frozen**
 2026-12-18 (Phase 4 WP4 patch A, before any enrollment code;
 [p4-plan.md](../plans/p4-plan.md)): section [Wire formats
-(frozen)](#wire-formats-frozen), vectors and an independent checker. Owner
+(frozen)](#wire-formats-frozen), vectors and an independent checker;
+verified by CI run of record 50192144451 (commit `7abaac1`). Owner
 decision of 2026-12-18: a request carries an optional unverified name and
 note; one text rule for names and notes. The interface to the transport is
 [ADR-025](ADR-025-core-transport-interface.md). Profile event: decided in

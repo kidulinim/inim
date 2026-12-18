@@ -10,7 +10,9 @@
 results in [`p4-results.md`](p4-results.md). WP1 complete 2026-12-17
 (crate `inim-i2cp`, job `p4-stand`; CI run of record 50139658594). WP2
 complete 2026-12-18 (crate `inim-els`, the `els*` stand modes with the Rust
-builder; CI run of record 50167011729; closes AC-P1-F03).
+builder; CI run of record 50167011729; closes AC-P1-F03). WP4 patch A
+complete 2026-12-18 (contact wire formats frozen in ADR-005, ADR-025 in
+force; CI run of record 50192144451; closes AC-T-01).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its

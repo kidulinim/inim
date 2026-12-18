@@ -175,8 +175,9 @@ owner decision D10 (2026-12-18, [p4-plan.md](p4-plan.md)).
 
 ### Patch A — wire formats frozen
 
-**Status:** implemented; CI run of record pending. Closes AC-T-01 at the
-object level with its run of record.
+**Status:** COMPLETE — criteria met in the CI run of record 50192144451
+(commit `7abaac1`, workflow `build-core`: `msrv`, `core`, `p4-stand` all
+success). Closes AC-T-01 at the object level (D10).
 
 What the patch contains: ADR-005 "Wire formats (frozen)" (exact CBOR keys
 of every contact object, the text rule, the invitation URI, the SAS);
@@ -275,3 +276,20 @@ BIP-340 verification without the even-y check of R (1: published vector
 with one changed valid byte and one wrong SAS code (3 failures); without
 the small-order blocklist (10), tag characters allowed (6), chained
 selectors allowed (3).
+
+### Run of record: CI run 50192144451 (commit `7abaac1`)
+
+Evidence: `ci-evidence` → `runs/7abaac1b…/core/50192144451-1/` and
+`runs/7abaac1b…/p4/50192144451-1/`, checked by L3 from that branch. The
+commit's tree is the one of patch A version 2 (after the WP3 author's
+review), applied on `d98814c`.
+
+| Check | Result |
+|---|---|
+| `core` | `overall: success`, `validation: C1-C9 ok`, 188 tests passed, 0 failed (180 before: N1 … N7 and `text::tests::rule_boundaries` added); `n1_contact_codec`, `n2_contact_signatures`, `n3_contact_vectors` (the Python checker inside it: the test asserts `ALL OK`), `n4_validity`, `n5_contact_fuzz`, `n6_invitation_uri`, `n7_text_rules` ok; the Phase 3 rows, `v1_fault_campaign` included, ok |
+| C8 | `N6 sizes: one-time invitation 337 B CBOR, 459 chars URI; link (with a name) 347 B, 472 chars; 15 URI cases as expected` (the local figures) |
+| `msrv` | success (`inim-wire` with `k256` and `x25519-dalek` builds on Rust 1.90) |
+| `p4-stand` | `overall: success`, `validation: P1-P6 ok`; stand started at the first attempt; `keyhelper_live`, `stand_wp1` ok (WP1 S1 … S11 PASS again); `els_live` and the four `els*` modes rc 0 (WP2 W6 … W8 again; 16 Rust-built LeaseSets) |
+| toolchain | Rust 1.97.1; X6 (OpenMLS interop vectors) `ALL OK n=15` |
+
+The coder's report matches the record line for line.

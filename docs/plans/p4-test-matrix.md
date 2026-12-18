@@ -171,3 +171,6 @@ Evidence: `crates/ci/core-evidence.sh` C1 lists the seven test names (C2
 counts them); C8 requires the `N6 sizes` line in `p3-report.txt`. The MSRV job
 builds `inim-wire` with its new dependency (`k256`, already locked) on
 Rust 1.90.
+
+**Met** in CI run 50192144451 (commit `7abaac1`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
