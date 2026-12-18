@@ -11,7 +11,8 @@ decision of 2026-12-18: a request carries an optional unverified name and
 note; one text rule for names and notes. The interface to the transport is
 [ADR-025](ADR-025-core-transport-interface.md). Profile event: decided in
 Phase 3 (2026-12-14), unchanged. **One-time invitations implemented**
-2026-12-18 (Phase 4 WP4 patch B1, on the simulated network): section
+2026-12-18 (Phase 4 WP4 patch B1, on the simulated network; verified by CI
+run of record 50348896434, commit `5411041`): section
 [Implementation notes (patch B1)](#implementation-notes-patch-b1).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is

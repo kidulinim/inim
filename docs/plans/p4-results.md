@@ -344,11 +344,12 @@ The coder's report matches the record line for line.
 
 ### Patch B1 — one-time invitations on the simulated network
 
-**Status:** IMPLEMENTED — VERIFICATION PENDING (local runs below; COMPLETE
-only with the CI run of record). Rows EN1 … EN9 of
-[p4-test-matrix.md](p4-test-matrix.md); on the simulated network they close
-AC-P4-D01, D02, AC-T-02 and AC-T-03 (owner decision D10, marked so in the
-register) and the simulated part of AC-T-04.
+**Status:** COMPLETE — criteria met in the CI run of record 50348896434
+(commit `5411041`, workflow `build-core`: `msrv`, `core`, `p4-stand` all
+success). Rows EN1 … EN9 of [p4-test-matrix.md](p4-test-matrix.md); on the
+simulated network they close AC-P4-D01, D02, AC-T-02 and AC-T-03 (owner
+decision D10, marked so in the register) and pass the simulated part of
+AC-T-04, which closes after the stand scenario of patch D.
 
 What the patch contains:
 
@@ -467,3 +468,22 @@ Sizes (EN1): a one-time invitation URI of 459 characters; a request of
 989 B and a response of 437 B, one Datagram2 each; established 1.25 s of
 virtual time after use with the default one-way delay of 250 ms and
 immediate E3.
+
+#### Run of record: CI run 50348896434 (commit `5411041`)
+
+Evidence: `ci-evidence` → `runs/5411041…/core/50348896434-1/` and
+`runs/5411041…/p4/50348896434-1/`, checked by L3 from that branch. The
+tree of `5411041` is the one of the delivered patch (applied on
+`1ab72e6`).
+
+| Check | Result |
+|---|---|
+| `core` | `overall: success`, `validation: C1-C9 ok`, 203 tests passed (194 before + EN1 … EN9), none failed; `en1` … `en9` ok (`enrollment`: 9 passed, 0 ignored, 138 s); the lines `EN1` … `EN9` in `p3-report.txt` (C8), with the figures of the local runs (EN1: URI 459 characters, request 989 B, response 437 B, established in 1 250 ms of virtual time) |
+| Phase 3 | every row passes unchanged: V1 20 seeds, split seeds none (finding 10: withdrawn at the sender 46, delivered to a final member 0); V1b 20 seeds, snapshots equal every time |
+| `msrv` | success (`inim-core` with migration `0004` builds on Rust 1.90) |
+| `p4-stand` | `overall: success`, `validation: P1-P6 ok`; stand started at the first attempt (WP1 and WP2 rows pass again) |
+| toolchain | Rust 1.97.1; X6 (OpenMLS interop vectors) `ALL OK n=15` |
+
+The coder's report matches the record. (Its remark "9 passed; 0 failed;
+1 ignored; … 752.85 s" is the line of `faults`, whose `v1_trace` is
+ignored by design; `enrollment` has no ignored test.)

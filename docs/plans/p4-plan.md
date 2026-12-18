@@ -13,8 +13,9 @@ complete 2026-12-18 (crate `inim-els`, the `els*` stand modes with the Rust
 builder; CI run of record 50167011729; closes AC-P1-F03). WP4 patch A
 complete 2026-12-18 (contact wire formats frozen in ADR-005, ADR-025 in
 force; CI run of record 50192144451; closes AC-T-01). WP4 patch B1
-implemented 2026-12-18, verification pending (one-time invitations on the
-simulated network through ADR-025, migration `0004`; rows EN1 … EN9).
+complete 2026-12-19 (one-time invitations on the simulated network through
+ADR-025, migration `0004`; rows EN1 … EN9; CI run of record 50348896434;
+closes AC-P4-D01, D02, AC-T-02, AC-T-03 on the simulated network).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -136,8 +137,8 @@ AC-T-30. Patches (2026-12-18): **A** formats frozen (ADR-005, ADR-025,
 AC-T-01); **B1** local Destinations and the ADR-025 actions in the node,
 `SimNet` as the transport, migration `0004`, one-time invitations (D01,
 D02, AC-T-02, AC-T-03 on the simulated network; AC-T-04 there and in one
-stand scenario; implemented 2026-12-18, rows EN1 … EN9, verification
-pending; lane placement by ADR-023 with keys counted, which WP3 patch 2
+stand scenario; complete 2026-12-19, rows EN1 … EN9, CI run of record
+50348896434; lane placement by ADR-023 with keys counted, which WP3 patch 2
 joins for D09; the bootstrap key's expiry waits for rotation in patch C);
 **B2** the public link with its queue, limits and
 blocklist; **C** rotation, `transport.offer`, `card.update`; **D** the

@@ -251,3 +251,6 @@ others) and row P1's rules on table names.
 
 Evidence: `crates/ci/core-evidence.sh` C1 lists the nine test names (C2
 counts them); C8 requires the lines `EN1 ` … `EN9 ` in `p3-report.txt`.
+
+**Met** in CI run 50348896434 (commit `5411041`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
