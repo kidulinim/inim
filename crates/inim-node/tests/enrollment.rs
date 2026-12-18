@@ -508,7 +508,8 @@ fn en3_expired_and_tampered() {
         matches!(r, Err(NodeError::Refused("own_invitation"))),
         "{r:?}"
     );
-    // A public link (patch B2) is told apart and refused here.
+    // A public link is told apart (its use is LK1's: since patch B2 it is
+    // no longer refused, as this row's own text foresaw).
     let mut link = Invitation::from_uri(&uri).expect("uri");
     link.mode = InviteMode::Link;
     link.expires_at = None;
@@ -521,11 +522,6 @@ fn en3_expired_and_tampered() {
             .preview_invitation(&link_uri, now)
             .expect("p")
             .link
-    );
-    let r = net.call("bob", |n, now| n.use_invitation(&link_uri, None, None, now));
-    assert!(
-        matches!(r, Err(NodeError::Refused("link_not_supported"))),
-        "{r:?}"
     );
     assert_eq!(net.log.len(), log0, "nothing sent");
     assert!(
@@ -593,7 +589,7 @@ fn en3_expired_and_tampered() {
     assert!(contacts(&mut net, "alice").is_empty() && contacts(&mut net, "bob").is_empty());
     contract_clean(&net, "EN3");
     report(
-        "EN3 expired, tampered, own and link invitations refused before anything is stored or sent; a request pending at the expiry answered expired, requester restored; one that reached nothing before the expiry ended rejected at its bootstrap expiry, restored",
+        "EN3 expired, tampered and own invitations refused before anything is stored or sent, a link invitation told apart; a request pending at the expiry answered expired, requester restored; one that reached nothing before the expiry ended rejected at its bootstrap expiry, restored",
     );
 }
 

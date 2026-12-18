@@ -721,3 +721,94 @@ tree of `5411041` is the one of the delivered patch (applied on
 The coder's report matches the record. (Its remark "9 passed; 0 failed;
 1 ignored; … 752.85 s" is the line of `faults`, whose `v1_trace` is
 ignored by design; `enrollment` has no ignored test.)
+
+### Patch B2 — public link, blocklist and revocation on the simulated network
+
+Implemented 2026-12-19 (L3, second expert): `crates/inim-node`
+(`node/links.rs`, `node/revoke.rs`, `db/links.rs`; the request rows of
+`node/enroll.rs` shared by one-time claims and link requests), migration
+`0005`; rows LK1 … LK6 of [p4-test-matrix.md](p4-test-matrix.md), fixed
+before the first CI run. No register row closes (D08 and AC-T-30 on the
+stand, owner decision D10; the revocation rows on the stand over WP3, whose
+tests drive `Node::revoke_contact`). Verification pending: the CI run of
+record follows.
+
+Found (written into ADR-005 "Implementation notes (patch B2)"):
+
+1. **One request per owner at a time** also holds across links: a
+   requester whose request the owner rejected in silence still waits (14
+   days) and cannot use another link of the same owner meanwhile (local
+   run 1, LK4 used the same user for two links; the test now uses
+   another). Kept: it bounds what one npub puts in front of one owner;
+   blocking the owner ends the request at once.
+2. **A revocation is `applied` only with E4 and E9:** E3 alone confirms
+   nothing (LK6 withholds E9). With the order of §7.9 B the session closes
+   at A4, so E4 reports it and E9 reports 0; the typed result adds both.
+3. **The owner's own send to a revoked 1:1 peer is refused**
+   (`AccessRevoked`, ADR-021 item 8), not sent and dropped: LK3 checks the
+   refusal and that no A7 goes to the peer.
+4. **A revoked contact enrolled again must be allowed again:** the
+   node's refused set (ADR-021 item 8) would otherwise keep refusing it in
+   the new 1:1 group; placement in a lane now allows it (LK3, mutation
+   B2-M23).
+5. **Sessions opened by a send alone** were not counted by LK6 at first
+   (mutation B2-M28 survived: messages both ways hid the sender side); LK6
+   now sends one datagram with nothing heard back and counts it.
+6. **A due timer whose item is not resolved spins the node** (mutations
+   B2-M8 and B2-M9: the wake is armed again at the same past instant, the
+   test never ends and was stopped). With the code as delivered every due
+   item is resolved by the tick that is armed for it; recorded as the
+   reason both mutations count as killed.
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | EN1 … EN9: EN3 FAIL | its sub-check `link_not_supported` ends with this patch as its text says; `en3` keeps the preview check |
+| 2 | LK1, LK2 PASS; LK3 FAIL | finding 3: the owner's send to the revoked peer is refused, the test expected it sent and lost |
+| 3 | LK4 FAIL | finding 1; then the expiry instant (the link ends 1 s after its `e`) |
+| 4 | LK1 … LK6 PASS | LK1 extended (a contact's request at another link), LK3 (re-enrollment, finding 4), LK6 (E9 withheld, finding 2) |
+| 5 | full workspace (`cargo test --workspace --locked --no-fail-fast`, as CI), on `55f4e40` + B2 | every test passed: 208 here (CI adds K8's second run: 209), 6 ignored as before; every name of C1 is `ok` (with `lk1` … `lk6`), every C8 line written (`EN1` … `EN9`, `LK1` … `LK6`, `N6 sizes`, `V1 20 seeds … finding 10`); V1 (20 seeds, split seeds none) and V1b (20 seeds, snapshots equal) pass unchanged; `links` 6 passed in 273 s on this machine |
+| 6 | rebuilt on `6fcf2a6` (WP3 patch 1b and its close-out: no change in `inim-node` or in a crate it is built from; `inim-transport`'s stand test drives the node through `take_actions` and `on_transport_event` only): `links`, `enrollment`, `binding`, `c2_sigkill`, `inim-core`, `inim-transport`, `inim-transport-api` | every test passed: `links` 6, `enrollment` 9, `binding` 6, `c2_sigkill` 1 (1 ignored as before), `inim-core`, `inim-transport` (TU tests 15) and `inim-transport-api` all `ok`; clippy, fmt and the MSRV build clean |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean, `cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p
+inim-core --all-targets --locked` (MSRV, the new migration) clean, each
+again on `6fcf2a6`; `git am` of the patch on a fresh clone of `6fcf2a6`
+gives the same tree. In CI the count of `core` grows by the six LK tests
+(218 → 224).
+
+#### Mutations (source restored after each; each killed by its LK test)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| B2-M1 | the hourly limit lets the 21st in | LK2 |
+| B2-M2 | a full queue does not expire its oldest request | LK2 |
+| B2-M3 | an older request replaces a pending one | LK2 |
+| B2-M4 | a request older than 14 days taken | LK2 |
+| B2-M5 | a request at a revoked link (open to answer) taken | LK4 |
+| B2-M6 | a link's keys never deleted | LK4 |
+| B2-M7 | a revoked link not opened to answer an accepted request | LK4 |
+| B2-M8 | queued requests never expire | LK2 (finding 6) |
+| B2-M9 | a link never expires | LK4 (finding 6) |
+| B2-M10 | the KeyPackage not validated on acceptance | LK2 |
+| B2-M11 | the requester's bootstrap key of a link computed as a one-time invitation's (its expiry, or now, + 1 h), not 14 days | LK1 |
+| B2-M12 | the blocklist not checked on arrival | LK3 |
+| B2-M13 | the revocation hands out A3 before A4 and A6 | LK3 |
+| B2-M14 | sends to a revoked contact not stopped | LK3 |
+| B2-M15 | `applied` without E9 | LK6 |
+| B2-M16 | A6 of an unanswered revocation not handed out again after a start | LK5 |
+| B2-M17 | E4's `sessions_closed` not counted | LK6 |
+| B2-M18 | an E8 for a revocation's action ignored | LK6 |
+| B2-M19 | a link Destination opened at every start | LK5 |
+| B2-M20 | simulated transport: A5 with 17 keys taken | LK6 |
+| B2-M21 | simulated transport: A4 closes no session | LK6 |
+| B2-M22 | a link's queue change does not reach its Destination (keys kept) | LK4 |
+| B2-M23 | a revoked contact enrolled again stays refused | LK3 (finding 4) |
+| B2-M24 | blocking does not end my own requests to the blocked npub | LK3 |
+| B2-M25 | `revoke_contact` again refused instead of changing nothing | LK6 |
+| B2-M26 | a contact's request at a link not dropped | LK1 |
+| B2-M27 | a fifth active link allowed | LK4 |
+| B2-M28 | simulated transport: a send opens no session on the sender's side | LK6 (after finding 5) |

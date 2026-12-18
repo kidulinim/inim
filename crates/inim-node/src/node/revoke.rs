@@ -1,0 +1,398 @@
+//! Revoking a contact's access to my lane (spec §7.9 B) with its typed
+//! result (B.7, ADR-025 "The typed revocation result"), and the blocklist
+//! (ADR-005 "Protocol — public contact link": block, unblock).
+//!
+//! A revocation runs steps 3 and 4 first (A4 without the contact's statics,
+//! A6 of its credential), then step 2 (A3 without its client key), and is
+//! persisted before any of them is handed out (B.5): after a restart the
+//! lane's full desired state no longer holds the contact, and A6 is handed
+//! out again until it is answered.
+
+use inim_transport_api::{ActionKind, LocalId, Version};
+use inim_wire::contact::ContactCard;
+
+use super::dests::card_remote;
+use super::enroll::{
+    CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_CLOSED, CLAIM_PENDING, IN_ACCEPTED, IN_ACK, IN_REQUESTED,
+    refused,
+};
+use super::{CrashPoint, Node, NodeEvent};
+use crate::db::{ClaimRow, Db, RevocationRow};
+use crate::{Dest, NodeError, Npub, Result};
+
+const REV_PENDING: &str = "pending";
+const REV_APPLIED: &str = "applied";
+const REV_CONFIRMED: &str = "router_confirmed";
+const REV_FAILED: &str = "failed";
+
+/// Where a revocation stands (§7.9 B.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationState {
+    /// Handed out; not every answer is in.
+    Pending,
+    /// The router removed the statics (E4) and the credential (E9); the
+    /// client list without the key is not confirmed yet.
+    Applied,
+    /// …and a LeaseSet without the key was verified (E3, F-5): success.
+    RouterConfirmed,
+    /// The transport refused one of its actions (E8).
+    Failed,
+}
+
+/// The typed result of a revocation (§7.9 B.7, ADR-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RevocationStatus {
+    pub state: RevocationState,
+    /// E4 and E9 are in.
+    pub applied: bool,
+    /// The sessions the router closed: E4's and E9's added.
+    pub sessions_closed: u64,
+    /// E3 for the client list without the key, after `applied`.
+    pub router_confirmed: bool,
+    /// Neither confirmed nor failed yet.
+    pub pending: bool,
+}
+
+/// An answer of the transport that may concern a revocation.
+pub(super) enum Answer {
+    /// E4.
+    Allowlist {
+        version: Version,
+        sessions_closed: u64,
+    },
+    /// E9.
+    Cleared {
+        remote_hash: Dest,
+        sessions_closed: u64,
+    },
+    /// E3.
+    Republished(Version),
+    /// E8.
+    Refused {
+        action: ActionKind,
+        version: Option<Version>,
+    },
+}
+
+fn status_of(r: &RevocationRow) -> RevocationStatus {
+    let state = match r.state.as_str() {
+        REV_FAILED => RevocationState::Failed,
+        REV_CONFIRMED => RevocationState::RouterConfirmed,
+        REV_APPLIED => RevocationState::Applied,
+        _ => RevocationState::Pending,
+    };
+    RevocationStatus {
+        state,
+        applied: r.allowlist_applied && r.cleared,
+        sessions_closed: r.sessions_closed,
+        router_confirmed: state == RevocationState::RouterConfirmed,
+        pending: matches!(state, RevocationState::Pending | RevocationState::Applied),
+    }
+}
+
+/// The state its answers give a revocation that has not failed.
+fn derived(r: &RevocationRow) -> &'static str {
+    let applied = r.allowlist_applied && r.cleared;
+    if applied && r.republished {
+        REV_CONFIRMED
+    } else if applied {
+        REV_APPLIED
+    } else {
+        REV_PENDING
+    }
+}
+
+impl Node {
+    /// Revokes a contact's access to my lane (§7.9 B): in one transaction
+    /// the contact leaves its lane (`peer_lane`) and the revocation is
+    /// persisted; then the contact's statics leave the lane's allowlist
+    /// (A4), its credential my key ring (A6), its client key the lane's
+    /// client list (A3), in that order, each with a new version; nothing
+    /// more goes out to it (as [`Self::set_access`] `false`). The lane's
+    /// other contacts do not change. Calling it again for a revoked contact
+    /// changes nothing and hands out nothing; an npub that never was a
+    /// contact in a lane is refused (`not_a_contact`). The result is
+    /// followed with [`Self::revocation_status`] and
+    /// [`NodeEvent::RevocationChanged`].
+    pub fn revoke_contact(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        self.alive()?;
+        if !self.revoke_inner(npub, now)? {
+            let revoked = self.db.revocations()?.iter().any(|r| r.npub == *npub);
+            if !revoked {
+                return Err(NodeError::Refused("not_a_contact"));
+            }
+            self.bump("revoke_repeated");
+            return Ok(());
+        }
+        self.pump(now)
+    }
+
+    /// The typed result of the latest revocation of `npub`.
+    pub fn revocation_status(&self, npub: &Npub) -> Result<Option<RevocationStatus>> {
+        Ok(self
+            .db
+            .revocations()?
+            .iter()
+            .rev()
+            .find(|r| r.npub == *npub)
+            .map(status_of))
+    }
+
+    /// Blocks an npub (ADR-005): its requests are dropped on every link and
+    /// at the enrollment Destination, its queued and in-flight requests are
+    /// deleted (an accepted one rolled back), my own requests to it end, and
+    /// if it is a contact its access is revoked (§7.9 B). The links keep
+    /// working for everyone else.
+    pub fn block(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        self.alive()?;
+        if *npub == self.npub {
+            return Err(NodeError::Refused("own_npub"));
+        }
+        self.db.tx(|c| Db::block(c, npub, now / 1000))?;
+        self.bump("blocked");
+        self.apply_block(npub, now)?;
+        self.refresh_enroll_wake()?;
+        self.pump(now)
+    }
+
+    /// Removes an npub from the blocklist. A revoked access stays revoked:
+    /// it comes back only with a new enrollment.
+    pub fn unblock(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        self.alive()?;
+        self.db.tx(|c| Db::unblock(c, npub))?;
+        self.bump("unblocked");
+        self.pump(now)
+    }
+
+    /// The blocklist (npubs only).
+    pub fn blocklist(&self) -> Result<Vec<Npub>> {
+        self.db.blocklist()
+    }
+
+    fn apply_block(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        self.stop_enrollments_with(npub, now)?;
+        self.revoke_inner(npub, now)?;
+        Ok(())
+    }
+
+    /// Every enrollment in progress with `npub` ends: as owner, its pending
+    /// requests are deleted, an accepted one rolled back, an answer not
+    /// sent; as requester, my requests to its invitations and links end.
+    fn stop_enrollments_with(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        for c in self.db.claims()? {
+            if c.claimant != *npub {
+                continue;
+            }
+            match c.state.as_str() {
+                CLAIM_PENDING => self.drop_claim(&c, now)?,
+                CLAIM_ACCEPTED => self.roll_back_claim(&c, "blocked", now)?,
+                CLAIM_ANSWERED => self.close_answer(&c, now)?,
+                _ => {}
+            }
+        }
+        for r in self.db.invite_ins()? {
+            let live = [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str());
+            if r.inviter == *npub && live {
+                self.end_request(&r, "blocked", now)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A `consumed` or `expired` answer that is not to go out.
+    fn close_answer(&mut self, c: &ClaimRow, now: u64) -> Result<()> {
+        let now_s = now / 1000;
+        let hash = inim_wire::contact::EnrollReq::decode(&c.request)
+            .map(|r| card_remote(&r.card).hash())
+            .ok();
+        let dest = self.claim_dest(c)?;
+        self.db.tx(|tx| {
+            Db::update_claim(
+                tx,
+                &ClaimRow {
+                    state: CLAIM_CLOSED.into(),
+                    ..c.clone()
+                },
+                now_s,
+            )
+        })?;
+        if let (Some(d), Some(h)) = (dest, hash) {
+            if let Some(f) = c.resp_frame {
+                let pk = self.pair_key(d, h);
+                self.elink.remove(&pk, &f);
+            }
+            self.emit_clear(d, h);
+        }
+        Ok(())
+    }
+
+    /// §7.9 B for a contact placed in one of my lanes; `false` if `npub`
+    /// is none.
+    fn revoke_inner(&mut self, npub: &Npub, now: u64) -> Result<bool> {
+        let now_s = now / 1000;
+        let Some(p) = self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub) else {
+            return Ok(false);
+        };
+        let card = ContactCard::decode(&p.card).map_err(|e| refused(&e))?;
+        let remote_hash = card_remote(&card).hash();
+        let lane = p.local_id;
+        let row = self.db.tx(|c| {
+            Db::mark_revoked(c, npub)?;
+            Db::bump_allowlist(c, lane)?;
+            Db::bump_clients(c, lane)?;
+            let (cv, av): (i64, i64) = c.query_row(
+                "SELECT clients_version, allowlist_version FROM local_dest WHERE id = ?1",
+                [lane],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let mut r = RevocationRow {
+                id: 0,
+                npub: *npub,
+                local_id: lane,
+                remote_hash,
+                allowlist_version: av as u64,
+                clients_version: cv as u64,
+                allowlist_applied: false,
+                cleared: false,
+                republished: false,
+                sessions_closed: 0,
+                state: REV_PENDING.into(),
+            };
+            r.id = Db::insert_revocation(c, &r, now_s)?;
+            Ok(r)
+        })?;
+        self.reload_dests()?;
+        self.bump("contact_revoked");
+        self.hit(CrashPoint::RevokeAfterPersisted)?;
+        // Steps 3 and 4, then step 2 (E-5).
+        self.emit_allowlist(lane)?;
+        self.emit_clear(lane, remote_hash);
+        self.emit_clients(lane)?;
+        self.refuse_peer(*npub)?;
+        if let Some(d) = self.dest_of.remove(npub) {
+            self.by_dest.remove(&d);
+        }
+        self.lane_of.remove(npub);
+        self.events.push(NodeEvent::RevocationChanged {
+            npub: *npub,
+            status: status_of(&row),
+        });
+        Ok(true)
+    }
+
+    /// An answer of the transport for `id`, applied to its revocations not
+    /// yet settled (ADR-025: `applied` from E4 and E9, `router_confirmed`
+    /// from E3, `failed` from E8). One E4 answers every allowlist version
+    /// up to its own; its `sessions_closed` goes to the newest revocation it
+    /// answers, the one whose A4 it is.
+    pub(super) fn revocation_answer(&mut self, id: LocalId, a: Answer, now: u64) -> Result<()> {
+        let rows: Vec<RevocationRow> = self
+            .db
+            .revocations()?
+            .into_iter()
+            .filter(|r| r.local_id == id && (r.state == REV_PENDING || r.state == REV_APPLIED))
+            .collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let e4_target = match &a {
+            Answer::Allowlist { version, .. } => rows
+                .iter()
+                .filter(|r| !r.allowlist_applied && r.allowlist_version <= *version)
+                .map(|r| r.id)
+                .max(),
+            _ => None,
+        };
+        let mut e9_taken = false;
+        for old in rows {
+            let mut r = old.clone();
+            match &a {
+                Answer::Allowlist {
+                    version,
+                    sessions_closed,
+                } => {
+                    if !r.allowlist_applied && r.allowlist_version <= *version {
+                        r.allowlist_applied = true;
+                        if Some(r.id) == e4_target {
+                            r.sessions_closed += sessions_closed;
+                        }
+                    }
+                }
+                Answer::Cleared {
+                    remote_hash,
+                    sessions_closed,
+                } => {
+                    if !r.cleared && r.remote_hash == *remote_hash {
+                        r.cleared = true;
+                        if !e9_taken {
+                            r.sessions_closed += sessions_closed;
+                            e9_taken = true;
+                        }
+                    }
+                }
+                Answer::Republished(v) => {
+                    if !r.republished && r.clients_version <= *v {
+                        r.republished = true;
+                    }
+                }
+                Answer::Refused { action, version } => {
+                    let failed = match action {
+                        ActionKind::A4 => {
+                            !r.allowlist_applied
+                                && version.is_some_and(|v| r.allowlist_version <= v)
+                        }
+                        ActionKind::A3 => {
+                            !r.republished && version.is_some_and(|v| r.clients_version <= v)
+                        }
+                        ActionKind::A6 => !r.cleared,
+                        _ => false,
+                    };
+                    if failed {
+                        r.state = REV_FAILED.into();
+                    }
+                }
+            }
+            if r.state != REV_FAILED {
+                r.state = derived(&r).into();
+            }
+            if r != old {
+                self.db.tx(|c| Db::update_revocation(c, &r, now / 1000))?;
+                if r.state != old.state {
+                    self.bump(match r.state.as_str() {
+                        REV_FAILED => "revocation_failed",
+                        REV_CONFIRMED => "revocation_confirmed",
+                        _ => "revocation_applied",
+                    });
+                    self.events.push(NodeEvent::RevocationChanged {
+                        npub: r.npub,
+                        status: status_of(&r),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// After a start: a block persisted just before a crash is carried out;
+    /// A6 of an unanswered revocation goes out again (the lane's full state
+    /// already left the contact out).
+    pub(super) fn revoke_resume(&mut self, now: u64) -> Result<()> {
+        for npub in self.db.blocklist()? {
+            let busy = self.db.claims()?.iter().any(|c| {
+                c.claimant == npub
+                    && [CLAIM_PENDING, CLAIM_ACCEPTED, CLAIM_ANSWERED].contains(&c.state.as_str())
+            }) || self.db.invite_ins()?.iter().any(|r| {
+                r.inviter == npub && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
+            }) || self.db.peer_lanes()?.iter().any(|p| p.npub == npub);
+            if busy {
+                self.apply_block(&npub, now)?;
+            }
+        }
+        for r in self.db.revocations()? {
+            if (r.state == REV_PENDING || r.state == REV_APPLIED) && !r.cleared {
+                self.emit_clear(r.local_id, r.remote_hash);
+            }
+        }
+        self.refresh_enroll_wake()
+    }
+}

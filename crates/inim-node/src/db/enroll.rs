@@ -80,9 +80,12 @@ pub struct InviteOutRow {
     pub settled_at: Option<u64>,
 }
 
-/// A request for one of my invitations (`invite_claim`).
+/// A request for one of my one-time invitations (`invite_claim`) or, with
+/// `link`, for one of my public links (`link_request`; `id` is the link id,
+/// `claimant` the requester, state `pending` = queued).
 #[derive(Debug, Clone)]
 pub struct ClaimRow {
+    pub link: bool,
     pub id: [u8; 16],
     pub claimant: Npub,
     pub request: Vec<u8>,
@@ -137,11 +140,24 @@ fn role_of(role: &str, lane: Option<i64>, link: Option<Vec<u8>>) -> rusqlite::Re
     }
 }
 
-const CLAIM_COLS: &str = "id, claimant, request, state, response, resp_frame, lane_id, \
-     wait_version, group_id, received_at";
+/// Both tables of requests, the second with a flag.
+const CLAIMS_UNION: &str = "SELECT id, claimant, request, state, response, resp_frame, lane_id, \
+     wait_version, group_id, received_at, 0 AS link FROM invite_claim \
+     UNION ALL SELECT link_id, requester, request, state, response, resp_frame, lane_id, \
+     wait_version, group_id, received_at, 1 AS link FROM link_request";
+
+/// The table, id column and claimant column of a request.
+fn claim_table(link: bool) -> (&'static str, &'static str, &'static str) {
+    if link {
+        ("link_request", "link_id", "requester")
+    } else {
+        ("invite_claim", "id", "claimant")
+    }
+}
 
 fn claim_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ClaimRow> {
     Ok(ClaimRow {
+        link: r.get::<_, i64>(10)? != 0,
         id: arr16(r.get(0)?)?,
         claimant: arr32(r.get(1)?)?,
         request: r.get(2)?,
@@ -447,10 +463,13 @@ impl Db {
     // ---- invite_claim ----
 
     pub(crate) fn insert_claim(c: &Connection, row: &ClaimRow, now_secs: u64) -> Result<()> {
+        let (t, i, k) = claim_table(row.link);
         c.execute(
-            "INSERT INTO invite_claim (id, claimant, request, state, response, resp_frame,
+            &format!(
+                "INSERT INTO {t} ({i}, {k}, request, state, response, resp_frame,
                  lane_id, wait_version, group_id, received_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"
+            ),
             params![
                 &row.id[..],
                 &row.claimant[..],
@@ -469,10 +488,13 @@ impl Db {
 
     /// Writes every mutable field of a claim.
     pub(crate) fn update_claim(c: &Connection, row: &ClaimRow, now_secs: u64) -> Result<()> {
+        let (t, i, k) = claim_table(row.link);
         c.execute(
-            "UPDATE invite_claim SET request = ?3, state = ?4, response = ?5, resp_frame = ?6,
+            &format!(
+                "UPDATE {t} SET request = ?3, state = ?4, response = ?5, resp_frame = ?6,
                  lane_id = ?7, wait_version = ?8, group_id = ?9, updated_at = ?10
-             WHERE id = ?1 AND claimant = ?2",
+             WHERE {i} = ?1 AND {k} = ?2"
+            ),
             params![
                 &row.id[..],
                 &row.claimant[..],
@@ -489,27 +511,36 @@ impl Db {
         Ok(())
     }
 
-    pub(crate) fn delete_claim(c: &Connection, id: &[u8; 16], claimant: &Npub) -> Result<()> {
+    pub(crate) fn delete_claim(
+        c: &Connection,
+        link: bool,
+        id: &[u8; 16],
+        claimant: &Npub,
+    ) -> Result<()> {
+        let (t, i, k) = claim_table(link);
         c.execute(
-            "DELETE FROM invite_claim WHERE id = ?1 AND claimant = ?2",
+            &format!("DELETE FROM {t} WHERE {i} = ?1 AND {k} = ?2"),
             params![&id[..], &claimant[..]],
         )?;
         Ok(())
     }
 
+    /// Every request, of one-time invitations and of links.
     pub fn claims(&self) -> Result<Vec<ClaimRow>> {
         let mut st = self.c().prepare(&format!(
-            "SELECT {CLAIM_COLS} FROM invite_claim ORDER BY received_at, id, claimant"
+            "SELECT * FROM ({CLAIMS_UNION}) ORDER BY received_at, id, claimant"
         ))?;
         let rows = st.query_map([], claim_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// The request of `claimant` for the invitation or link `id` (ids are
+    /// random 16 bytes: one table holds it).
     pub fn claim(&self, id: &[u8; 16], claimant: &Npub) -> Result<Option<ClaimRow>> {
         Ok(self
             .c()
             .query_row(
-                &format!("SELECT {CLAIM_COLS} FROM invite_claim WHERE id = ?1 AND claimant = ?2"),
+                &format!("SELECT * FROM ({CLAIMS_UNION}) WHERE id = ?1 AND claimant = ?2"),
                 params![&id[..], &claimant[..]],
                 claim_row,
             )

@@ -48,6 +48,10 @@ use crate::{DatagramKind, Dest, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptio
 /// order of magnitude of a tunnel hop chain; E-3 measured RTTs of 0.5–2 s).
 pub const DEFAULT_ONE_WAY_MS: u64 = 250;
 
+/// The most keys of a remote A5 takes (the router's limit, agreed for
+/// ADR-025): more are refused with E8 `TooManyKeys`.
+pub const MAX_REMOTE_KEYS: usize = 16;
+
 /// Deterministic key material for test identities.
 pub fn key_of(label: &str) -> Key32 {
     let d = Sha256::digest(label.as_bytes());
@@ -163,6 +167,10 @@ pub struct SimSession {
     pub allowlist: Vec<[u8; 32]>,
     /// remote hash → its `RemoteRef` and the public half of the key.
     pub keyring: BTreeMap<DestHash, (RemoteRef, [u8; 32])>,
+    /// The static keys of the remotes this session has a live ECIES session
+    /// with (one sent to, or one heard from): what A4 (F-4
+    /// `allowlist.remove`) and A6 (`keyring.remove`) close and count.
+    pub ecies: BTreeSet<[u8; 32]>,
 }
 
 /// One action handed to the simulated transport, without secrets (order
@@ -219,6 +227,9 @@ struct InFlight {
     bytes: Vec<u8>,
     /// Between Phase 3 aliases: delivered whatever the receiver's sessions.
     legacy: bool,
+    /// Through the contract: the sender's static key (the receiver's side
+    /// of the ECIES session).
+    src_static: Option<[u8; 32]>,
 }
 
 /// A router timer.
@@ -236,6 +247,7 @@ enum Timer {
 }
 
 type DropFilter = Box<dyn FnMut(&Sent) -> bool>;
+type AnswerFilter = Box<dyn FnMut(usize, &Event) -> bool>;
 
 pub struct SimNet {
     pub dir: PathBuf,
@@ -258,6 +270,10 @@ pub struct SimNet {
     pub lost: u64,
     /// Returns `true` to drop a datagram (tests that drop one fragment).
     pub drop_filter: Option<DropFilter>,
+    /// Returns `true` to withhold one of the router's immediate answers
+    /// from node `i` (a lost control answer: tests of the typed revocation
+    /// result).
+    pub answer_filter: Option<AnswerFilter>,
     /// `(owner, contact)` of Phase 3 pairs: the owner's router no longer
     /// holds the contact's key in its F-4 allowlist (E-5, fork patch 0021).
     /// The owner's sends to the contact get E2 (the owner's node is told,
@@ -286,6 +302,8 @@ pub struct SimNet {
     pub f4_dropped: u64,
     /// Sends from a session that is not up yet.
     pub down_dropped: u64,
+    /// `(node, id, A4 or A6, sessions_closed)` of every E4 and E9.
+    pub closed: Vec<(usize, LocalId, ActionKind, u64)>,
 }
 
 impl std::fmt::Debug for SimNet {
@@ -392,6 +410,7 @@ impl SimNet {
             refused: 0,
             lost: 0,
             drop_filter: None,
+            answer_filter: None,
             revoked: BTreeSet::new(),
             status5: 0,
             publish_delay_ms: 0,
@@ -403,6 +422,7 @@ impl SimNet {
             not_authorized: 0,
             f4_dropped: 0,
             down_dropped: 0,
+            closed: Vec::new(),
         };
         for name in names {
             net.add_node(name)?;
@@ -653,6 +673,7 @@ impl SimNet {
                     allowlist_version: 0,
                     allowlist: Vec::new(),
                     keyring: BTreeMap::new(),
+                    ecies: BTreeSet::new(),
                     keys,
                 };
                 self.nodes[i].sessions.insert(id, session);
@@ -739,22 +760,41 @@ impl SimNet {
                 if version <= s.allowlist_version {
                     return;
                 }
+                // F-4: no session with a key off the allowlist (patch 0021).
+                let before = s.ecies.len();
+                s.ecies.retain(|k| statics.contains(k));
+                let closed = (before - s.ecies.len()) as u64;
                 s.allowlist = statics;
                 s.allowlist_version = version;
+                self.closed.push((i, id, ActionKind::A4, closed));
                 answers.push(Event::AllowlistApplied {
                     id,
                     version,
-                    sessions_closed: 0,
+                    sessions_closed: closed,
                 });
             }
             Action::SetCredential { id, remote, key } => {
-                let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
+                if !self.nodes[i].sessions.contains_key(&id) {
                     let e = self.refuse(i, id, ActionKind::A5, Refusal::UnknownId);
                     answers.push(e);
                     return;
-                };
+                }
+                // The A5 rule agreed for ADR-025: at least one type-4 key,
+                // at most 16 keys.
+                if remote.x25519_statics().is_empty() {
+                    let e = self.refuse(i, id, ActionKind::A5, Refusal::NoX25519Key);
+                    answers.push(e);
+                    return;
+                }
+                if remote.statics.len() > MAX_REMOTE_KEYS {
+                    let e = self.refuse(i, id, ActionKind::A5, Refusal::TooManyKeys);
+                    answers.push(e);
+                    return;
+                }
                 let public = x25519_public(&key);
-                s.keyring.insert(remote.hash(), (remote, public));
+                if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
+                    s.keyring.insert(remote.hash(), (remote, public));
+                }
             }
             Action::ClearCredential { id, remote_hash } => {
                 let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
@@ -762,12 +802,22 @@ impl SimNet {
                     answers.push(e);
                     return;
                 };
-                let existed = s.keyring.remove(&remote_hash).is_some();
+                let removed = s.keyring.remove(&remote_hash);
+                let existed = removed.is_some();
+                // `keyring.remove` closes the sessions keyed by the remote's
+                // statics: before − after of `ecies_sessions`.
+                let before = s.ecies.len();
+                if let Some((remote, _)) = removed {
+                    let statics = remote.x25519_statics();
+                    s.ecies.retain(|k| !statics.contains(k));
+                }
+                let closed = (before - s.ecies.len()) as u64;
+                self.closed.push((i, id, ActionKind::A6, closed));
                 answers.push(Event::CredentialCleared {
                     id,
                     remote_hash,
                     existed,
-                    sessions_closed: 0,
+                    sessions_closed: closed,
                 });
             }
             Action::Send { .. } => {}
@@ -854,6 +904,7 @@ impl SimNet {
             kind,
             bytes: sent.bytes.clone(),
             legacy: true,
+            src_static: None,
         };
         self.transmit(sent, flight);
     }
@@ -927,6 +978,10 @@ impl SimNet {
             self.f4_dropped += 1;
             return;
         }
+        let peer_static = t.ls_public;
+        if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
+            s.ecies.insert(peer_static);
+        }
         self.max_unit = self.max_unit.max(bytes.len());
         let sent = Sent {
             at: self.now,
@@ -948,6 +1003,7 @@ impl SimNet {
             kind,
             bytes: sent.bytes.clone(),
             legacy: false,
+            src_static: Some(src_static),
         };
         self.transmit(sent, flight);
     }
@@ -989,6 +1045,11 @@ impl SimNet {
             }
             if let Event::SendRefused { id, to } = &ev
                 && !seen_e2.insert((*id, *to))
+            {
+                continue;
+            }
+            if let Some(f) = self.answer_filter.as_mut()
+                && f(i, &ev)
             {
                 continue;
             }
@@ -1202,6 +1263,10 @@ impl SimNet {
             if !f.legacy && !self.nodes[f.to].sessions.contains_key(&f.local) {
                 self.lost += 1; // its session closed meanwhile
                 continue;
+            }
+            if let (Some(k), Some(s)) = (f.src_static, self.nodes[f.to].sessions.get_mut(&f.local))
+            {
+                s.ecies.insert(k);
             }
             let now = self.now;
             let to = f.to;

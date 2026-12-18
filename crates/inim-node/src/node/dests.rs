@@ -165,6 +165,13 @@ impl Node {
                     }
                 }
             }
+            // A link Destination is open only while its `lk` is wanted:
+            // the link is active, or it answers an accepted request.
+            Some(Role::Link { link_id }) => {
+                if let Some(l) = self.db.link(&link_id)? {
+                    keys.insert(l.lk_pub);
+                }
+            }
             _ => {}
         }
         Ok(keys.into_iter().collect())
@@ -231,7 +238,20 @@ impl Node {
                         || c.state == super::CLAIM_ACCEPTED
                         || c.state == CLAIM_ANSWERED;
                     if live
+                        && !c.link
                         && mine.contains(&c.id)
+                        && let Ok(req) = EnrollReq::decode(&c.request)
+                    {
+                        out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
+                    }
+                }
+            }
+            Some(Role::Link { link_id }) => {
+                for c in self.db.claims()? {
+                    let live = c.state == CLAIM_PENDING || c.state == super::CLAIM_ACCEPTED;
+                    if live
+                        && c.link
+                        && c.id == link_id
                         && let Ok(req) = EnrollReq::decode(&c.request)
                     {
                         out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
@@ -241,6 +261,31 @@ impl Node {
             _ => {}
         }
         Ok(out)
+    }
+
+    /// Whether `id` is to be open at the transport: lanes and the
+    /// enrollment Destination while they exist, a link Destination while
+    /// its link is active or one of its accepted requests waits for its
+    /// answer (ADR-005, patch B2).
+    pub(super) fn wants_open(&self, id: LocalId) -> Result<bool> {
+        match self.role_of(id) {
+            Some(Role::Link { link_id }) => match self.db.link(&link_id)? {
+                Some(l) => Ok(self.link_needs(&l)?.0),
+                None => Ok(false),
+            },
+            Some(_) => Ok(true),
+            None => Ok(false),
+        }
+    }
+
+    /// A2: the transport forgets `id`; its keys stay in the database while
+    /// a row needs them.
+    pub(super) fn close_dest(&mut self, id: LocalId) {
+        self.out.push(Action::CloseDestination { id });
+        self.open_dests.remove(&id);
+        self.pairs.retain(|_, (d, _)| *d != id);
+        self.verified.remove(&id);
+        self.up.remove(&id);
     }
 
     // ------------------------------------------------------------ actions
@@ -253,10 +298,16 @@ impl Node {
             keys: d.keys.clone(),
         };
         self.out.push(a);
+        self.open_dests.insert(id);
         Ok(())
     }
 
+    // A3 … A6 go only to an open Destination (A1 carries its full state).
+
     pub(super) fn emit_clients(&mut self, id: LocalId) -> Result<()> {
+        if !self.open_dests.contains(&id) {
+            return Ok(());
+        }
         let version = self.dest(id)?.clients_version;
         let keys = self.clients_of(id)?;
         self.out.push(Action::SetClients { id, version, keys });
@@ -264,6 +315,9 @@ impl Node {
     }
 
     pub(super) fn emit_allowlist(&mut self, id: LocalId) -> Result<()> {
+        if !self.open_dests.contains(&id) {
+            return Ok(());
+        }
         let d = self.dest(id)?;
         if !d.role.allowlist() {
             return Ok(());
@@ -279,6 +333,9 @@ impl Node {
     }
 
     pub(super) fn emit_credential(&mut self, id: LocalId, remote: RemoteRef, key: [u8; 32]) {
+        if !self.open_dests.contains(&id) {
+            return;
+        }
         self.out.push(Action::SetCredential {
             id,
             remote,
@@ -287,6 +344,9 @@ impl Node {
     }
 
     pub(super) fn emit_clear(&mut self, id: LocalId, remote_hash: Dest) {
+        if !self.open_dests.contains(&id) {
+            return;
+        }
         self.out.push(Action::ClearCredential { id, remote_hash });
     }
 
@@ -365,10 +425,11 @@ impl Node {
             } => self.on_datagram(id, from, &bytes, now),
             Event::SendRefused { id, to } => self.on_send_refused(id, to, now),
             Event::LeaseSetVerified { id, version } => self.on_leaseset_verified(id, version, now),
-            Event::AllowlistApplied { id, version, .. } => {
-                self.on_allowlist_applied(id, version);
-                Ok(())
-            }
+            Event::AllowlistApplied {
+                id,
+                version,
+                sessions_closed,
+            } => self.on_allowlist_applied(id, version, sessions_closed, now),
             Event::DestinationState { id, up } => {
                 self.on_destination_state(id, up);
                 Ok(())
@@ -382,20 +443,23 @@ impl Node {
                 Ok(())
             }
             Event::Refused {
-                id, action, reason, ..
-            } => {
-                self.on_refused(id, action, &reason);
-                Ok(())
-            }
-            Event::CredentialCleared { .. } => {
-                self.bump("credential_cleared");
-                Ok(())
-            }
+                id,
+                action,
+                version,
+                reason,
+            } => self.on_refused(id, action, version, &reason, now),
+            Event::CredentialCleared {
+                id,
+                remote_hash,
+                sessions_closed,
+                ..
+            } => self.on_credential_cleared(id, remote_hash, sessions_closed, now),
         }
     }
 
     /// E3: the highest verified client-list version of `id`. What waited
-    /// for it leaves now (an accepted `ENROLL_RESP`, ADR-005 step 5).
+    /// for it leaves now (an accepted `ENROLL_RESP`, ADR-005 step 5); a
+    /// revocation whose republish it confirms is `router_confirmed`.
     pub fn on_leaseset_verified(&mut self, id: LocalId, version: Version, now: u64) -> Result<()> {
         self.alive()?;
         let v = self.verified.entry(id).or_default();
@@ -403,14 +467,49 @@ impl Node {
             *v = version;
         }
         self.bump("leaseset_verified");
+        self.revocation_answer(id, super::revoke::Answer::Republished(version), now)?;
         self.send_ready_responses(now)?;
         self.pump(now)
     }
 
-    /// E4.
-    pub fn on_allowlist_applied(&mut self, id: LocalId, version: Version) {
-        let _ = (id, version);
+    /// E4: `sessions_closed` goes to the revocation this version answers.
+    pub fn on_allowlist_applied(
+        &mut self,
+        id: LocalId,
+        version: Version,
+        sessions_closed: u64,
+        now: u64,
+    ) -> Result<()> {
+        self.alive()?;
         self.bump("allowlist_applied");
+        self.revocation_answer(
+            id,
+            super::revoke::Answer::Allowlist {
+                version,
+                sessions_closed,
+            },
+            now,
+        )
+    }
+
+    /// E9.
+    pub fn on_credential_cleared(
+        &mut self,
+        id: LocalId,
+        remote_hash: Dest,
+        sessions_closed: u64,
+        now: u64,
+    ) -> Result<()> {
+        self.alive()?;
+        self.bump("credential_cleared");
+        self.revocation_answer(
+            id,
+            super::revoke::Answer::Cleared {
+                remote_hash,
+                sessions_closed,
+            },
+            now,
+        )
     }
 
     /// E5.
@@ -441,9 +540,18 @@ impl Node {
         });
     }
 
-    /// E8: counted per action; shown in diagnostics.
-    pub fn on_refused(&mut self, id: LocalId, action: inim_transport_api::ActionKind, r: &Refusal) {
-        let _ = (id, r);
+    /// E8: counted per action; shown in diagnostics. A refused action of a
+    /// revocation makes it `failed` (ADR-025).
+    pub fn on_refused(
+        &mut self,
+        id: LocalId,
+        action: inim_transport_api::ActionKind,
+        version: Option<Version>,
+        r: &Refusal,
+        now: u64,
+    ) -> Result<()> {
+        self.alive()?;
+        let _ = r;
         use inim_transport_api::ActionKind as K;
         self.bump(match action {
             K::A1 => "refused_a1",
@@ -454,5 +562,6 @@ impl Node {
             K::A6 => "refused_a6",
             K::A7 => "refused_a7",
         });
+        self.revocation_answer(id, super::revoke::Answer::Refused { action, version }, now)
     }
 }

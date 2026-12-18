@@ -46,14 +46,20 @@ use crate::{
 
 mod dests;
 mod enroll;
+mod links;
 mod recovery;
+mod revoke;
 
 pub use enroll::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
     InvitationView, InviteOptions, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_OUTSTANDING_INVITES,
 };
 use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED};
+pub use links::{
+    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, LinkView, MAX_LINK_QUEUE, MAX_LINKS,
+};
 pub use recovery::RecoveryStatus;
+pub use revoke::{RevocationState, RevocationStatus};
 
 /// The transport kind of a unit (ADR-025 `Kind`).
 fn wire_kind(k: DatagramKind) -> Kind {
@@ -96,6 +102,11 @@ pub enum CrashPoint {
     EnrollAfterResponseDelivered,
     /// Inviter: the 1:1 group created, its id not stored.
     EnrollAfterGroupCreated,
+    /// Link owner: a request queued (`pending`), no credential handed out,
+    /// no `ACK` sent (patch B2).
+    LinkAfterRequestPersisted,
+    /// A revocation persisted (§7.9 B.5), no action handed out.
+    RevokeAfterPersisted,
 }
 
 /// What happened, for the application (the daemon / agent API later).
@@ -246,6 +257,22 @@ pub enum NodeEvent {
     PeerKeyMismatch {
         local: LocalId,
         remote: Dest,
+    },
+    /// The queue of my public link `link_id` changed: `waiting` requests
+    /// pending (listed by [`Node::enrollment_requests`]; no notification
+    /// per request, ADR-005).
+    LinkRequests {
+        link_id: [u8; 16],
+        waiting: usize,
+    },
+    /// One of my public links expired.
+    LinkExpired {
+        link_id: [u8; 16],
+    },
+    /// The typed result of a revocation changed (§7.9 B.7).
+    RevocationChanged {
+        npub: Npub,
+        status: RevocationStatus,
     },
 }
 
@@ -407,8 +434,12 @@ pub struct Node {
     dest_of: BTreeMap<Npub, Dest>,
     /// What the transport must do, in order (ADR-025 A1 … A7).
     out: Vec<Action>,
-    /// The open local Destinations (migration 0004).
+    /// The local Destinations (migration 0004).
     dests: BTreeMap<LocalId, LocalDestRow>,
+    /// The local Destinations the transport holds open (A1 handed out, no
+    /// A2 since): a revoked link keeps its keys closed (patch B2). Actions
+    /// for another `id` are not handed out; its full state goes with A1.
+    open_dests: BTreeSet<LocalId>,
     /// Lane 1: Phase 3 peers authorized by hash live there.
     lane1: LocalId,
     /// The lane of each contact made by enrollment.
@@ -505,6 +536,7 @@ impl Node {
             dest_of: BTreeMap::new(),
             out: Vec::new(),
             dests: BTreeMap::new(),
+            open_dests: BTreeSet::new(),
             lane1: 0,
             lane_of: BTreeMap::new(),
             lane_keys: opts.lane_keys.clamp(1, crate::LANE_KEYS),
@@ -544,7 +576,9 @@ impl Node {
         }
         let ids: Vec<LocalId> = node.dests.keys().copied().collect();
         for id in ids {
-            node.emit_full(id)?;
+            if node.wants_open(id)? {
+                node.emit_full(id)?;
+            }
         }
         node.check_invalidated()?;
         node.drain_events()?;
@@ -560,6 +594,8 @@ impl Node {
         }
         node.pump(now)?;
         node.enroll_resume(now)?;
+        node.link_resume(now)?;
+        node.revoke_resume(now)?;
         node.pump(now)?;
         Ok(node)
     }
@@ -726,7 +762,13 @@ impl Node {
         self.lane_of.insert(npub, lane);
         let mut w = Collect::default();
         self.host.resume(now, &mut w)?;
-        self.dispatch(w)
+        self.dispatch(w)?;
+        if self.refused.contains(&npub) {
+            // A revoked contact enrolled again is allowed again (§7.9 B,
+            // ADR-021 item 8).
+            self.set_access(npub, true, now)?;
+        }
+        Ok(())
     }
 
     /// The transport reports that our own router refused a datagram from

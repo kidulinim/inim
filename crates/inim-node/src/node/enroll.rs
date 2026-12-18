@@ -1,7 +1,9 @@
 //! One-time invitations and enrollment (ADR-005 "Protocol — one-time
 //! invitation", "State machines"; spec §6.5), both sides, over the
-//! enrollment Destination. The public link follows in patch B2, rotation,
-//! `transport.offer` and `card.update` in patch C.
+//! enrollment Destination; the requests of public links (module `links`,
+//! patch B2) share the inviter's states from the acceptance on and the
+//! whole requester side. Rotation, `transport.offer` and `card.update`
+//! follow in patch C.
 //!
 //! Every transition is persisted before its effect leaves the node; every
 //! step is idempotent by `(invitation id, requester npub)`; after a restart
@@ -76,8 +78,8 @@ pub(super) const CLAIM_ANSWERED: &str = "answered";
 const CLAIM_DELIVERED: &str = "delivered";
 const CLAIM_WELCOMED: &str = "welcomed";
 const CLAIM_ESTABLISHED: &str = "established";
-const CLAIM_CLOSED: &str = "closed";
-const CLAIM_FAILED: &str = "failed";
+pub(super) const CLAIM_CLOSED: &str = "closed";
+pub(super) const CLAIM_FAILED: &str = "failed";
 
 /// How a new one-time invitation is made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,10 +116,13 @@ pub struct InvitationView {
     pub name: Option<String>,
 }
 
-/// A request waiting for the owner's decision (`ask`).
+/// A request waiting for the owner's decision (`ask`, or queued at a
+/// public link).
 #[derive(Clone, PartialEq, Eq)]
 pub struct EnrollRequestView {
+    /// The invitation id, or the link id with `link`.
     pub id: [u8; 16],
+    pub link: bool,
     pub npub: Npub,
     /// Unverified, untrusted for agents (spec §10.5); display isolated.
     pub name: Option<String>,
@@ -136,7 +141,7 @@ impl std::fmt::Debug for EnrollRequestView {
     }
 }
 
-fn refused(e: &ContactError) -> NodeError {
+pub(super) fn refused(e: &ContactError) -> NodeError {
     NodeError::Refused(e.category())
 }
 
@@ -156,7 +161,7 @@ fn enroll_stat(e: &ContactError) -> &'static str {
 
 /// The sender's text rule: refused code points removed before signing; an
 /// empty result is left out; still too long is refused.
-fn clean_text(s: Option<&str>, kind: TextKind) -> Result<Option<String>> {
+pub(super) fn clean_text(s: Option<&str>, kind: TextKind) -> Result<Option<String>> {
     let Some(s) = s else { return Ok(None) };
     let Some(c) = text::clean(s, kind) else {
         return Ok(None);
@@ -285,7 +290,7 @@ impl Node {
         Ok(self.db.invite_out(id)?.map(|r| r.state))
     }
 
-    /// Requests waiting for my decision (`ask`).
+    /// Requests waiting for my decision (`ask`, and the queues of links).
     pub fn enrollment_requests(&self) -> Result<Vec<EnrollRequestView>> {
         let mut out = Vec::new();
         for c in self.db.claims()? {
@@ -295,6 +300,7 @@ impl Node {
             if let Ok(req) = EnrollReq::decode(&c.request) {
                 out.push(EnrollRequestView {
                     id: c.id,
+                    link: c.link,
                     npub: c.claimant,
                     name: req.name,
                     note: req.note,
@@ -305,8 +311,10 @@ impl Node {
         Ok(out)
     }
 
-    /// Accepts a pending request (ADR-005 step 5): the first confirmed npub
-    /// wins, every other request for the invitation is answered `consumed`.
+    /// Accepts a pending request (ADR-005 step 5): for a one-time invitation
+    /// the first confirmed npub wins and every other request for it is
+    /// answered `consumed`; a link's request is validated in full first
+    /// (its KeyPackage by the engine) and the link stays.
     pub fn accept_request(&mut self, id: &[u8; 16], npub: &Npub, now: u64) -> Result<()> {
         self.alive()?;
         self.accept_claim(id, npub, now)?;
@@ -314,7 +322,7 @@ impl Node {
     }
 
     /// Rejects a pending request: it is deleted (card, KeyPackage, name and
-    /// note) and nothing is sent; the invitation stays outstanding.
+    /// note) and nothing is sent; the invitation or link stays.
     pub fn reject_request(&mut self, id: &[u8; 16], npub: &Npub, now: u64) -> Result<()> {
         self.alive()?;
         let Some(c) = self.db.claim(id, npub)? else {
@@ -323,16 +331,39 @@ impl Node {
         if c.state != CLAIM_PENDING {
             return Err(NodeError::Refused("no_pending_request"));
         }
-        let hash = EnrollReq::decode(&c.request)
-            .map(|r| card_remote(&r.card).hash())
-            .ok();
-        self.db.tx(|tx| Db::delete_claim(tx, id, npub))?;
-        if let (Some(h), Some(eid)) = (hash, self.enrollment_dest()) {
-            self.emit_clear(eid, h);
-        }
+        self.drop_claim(&c, now)?;
         self.bump("enroll_rejected");
         self.refresh_enroll_wake()?;
         self.pump(now)
+    }
+
+    /// Deletes a pending request and the credential its answer would have
+    /// needed (reject, block, a link's queue limits and expiry).
+    pub(super) fn drop_claim(&mut self, c: &ClaimRow, now: u64) -> Result<()> {
+        let hash = EnrollReq::decode(&c.request)
+            .map(|r| card_remote(&r.card).hash())
+            .ok();
+        let dest = self.claim_dest(c)?;
+        self.db
+            .tx(|tx| Db::delete_claim(tx, c.link, &c.id, &c.claimant))?;
+        if let (Some(h), Some(d)) = (hash, dest)
+            && self.open_dests.contains(&d)
+        {
+            self.emit_clear(d, h);
+        }
+        if c.link {
+            self.link_queue_changed(&c.id, now)?;
+        }
+        Ok(())
+    }
+
+    /// The Destination a request arrived at and is answered from.
+    pub(super) fn claim_dest(&self, c: &ClaimRow) -> Result<Option<LocalId>> {
+        Ok(if c.link {
+            self.db.link(&c.id)?.and_then(|l| l.local_id)
+        } else {
+            self.db.invite_out(&c.id)?.and_then(|o| o.local_id)
+        })
     }
 
     fn accept_claim(&mut self, id: &[u8; 16], claimant: &Npub, now: u64) -> Result<()> {
@@ -343,16 +374,31 @@ impl Node {
         if claim.state != CLAIM_PENDING {
             return Err(NodeError::Refused("no_pending_request"));
         }
-        let Some(inv) = self.db.invite_out(id)? else {
-            return Err(NodeError::Refused("no_pending_request"));
-        };
-        if inv.state != OUT_OUTSTANDING {
-            return Err(NodeError::Refused("invitation_consumed"));
-        }
-        if now_s > inv.expires_at {
-            return Err(NodeError::Refused("invitation_expired"));
-        }
         let req = EnrollReq::decode(&claim.request).map_err(|e| refused(&e))?;
+        let bootstrap_until = if claim.link {
+            // A queued request is validated in full only now (ADR-005).
+            if self.db.is_blocked(claimant)? || self.db.is_active_peer(claimant)? {
+                self.drop_claim(&claim, now)?;
+                return Err(NodeError::Refused("no_pending_request"));
+            }
+            if let Err(why) = self.validate_key_package(claimant, req.key_package.clone(), now) {
+                self.drop_claim(&claim, now)?;
+                self.bump("link_kp_invalid");
+                return Err(NodeError::Refused(why));
+            }
+            req.created_at + super::links::LINK_REQUEST_S
+        } else {
+            let Some(inv) = self.db.invite_out(id)? else {
+                return Err(NodeError::Refused("no_pending_request"));
+            };
+            if inv.state != OUT_OUTSTANDING {
+                return Err(NodeError::Refused("invitation_consumed"));
+            }
+            if now_s > inv.expires_at {
+                return Err(NodeError::Refused("invitation_expired"));
+            }
+            inv.expires_at + BOOTSTRAP_EXTRA_S
+        };
         let placement = self.place()?;
         let lane_keys = match &placement {
             Placement::Existing(l) => self.dest(*l)?.keys.clone(),
@@ -364,10 +410,11 @@ impl Node {
         let remote = card_remote(&req.card);
         let rhash = remote.hash();
         let card_bytes = req.card.encode().map_err(|e| refused(&e))?;
-        // Every other request for this invitation is answered `consumed`.
+        // Every other request for a one-time invitation is answered
+        // `consumed` (a link stays for the others).
         let mut others: Vec<ClaimRow> = Vec::new();
         for c in self.db.claims()? {
-            if c.id == *id && c.claimant != *claimant && c.state == CLAIM_PENDING {
+            if !claim.link && c.id == *id && c.claimant != *claimant && c.state == CLAIM_PENDING {
                 let r = self.build_response(id, &c.request, EnrollResult::Consumed)?;
                 others.push(ClaimRow {
                     state: CLAIM_ANSWERED.into(),
@@ -384,7 +431,7 @@ impl Node {
             card: card_bytes,
             client_key: req.kba_pub,
             credential: Zeroizing::new(req.kab_priv),
-            bootstrap_until: Some(inv.expires_at + BOOTSTRAP_EXTRA_S),
+            bootstrap_until: Some(bootstrap_until),
             invite_id: Some(*id),
             inviter: Some(me),
         };
@@ -399,7 +446,9 @@ impl Node {
                 &rhash,
                 now_s,
             )?;
-            Db::consume_invite(c, id, claimant)?;
+            if !claim.link {
+                Db::consume_invite(c, id, claimant)?;
+            }
             Db::bump_clients(c, lane)?;
             Db::bump_allowlist(c, lane)?;
             let v: i64 = c.query_row(
@@ -441,6 +490,11 @@ impl Node {
         });
         for o in others {
             self.enqueue_answer(&o)?;
+        }
+        if claim.link {
+            // A revoked link's session opens again to answer (ADR-005).
+            self.sync_link_session(id)?;
+            self.link_queue_changed(id, now)?;
         }
         self.send_ready_responses(now)?;
         self.refresh_enroll_wake()
@@ -540,6 +594,15 @@ impl Node {
             self.bump("enroll_own");
             return Ok(());
         }
+        if self.db.is_blocked(&claimant)? {
+            // The blocklist holds on every link and, as well, on the
+            // enrollment Destination.
+            self.bump("enroll_blocked");
+            return Ok(());
+        }
+        if let Some(Role::Link { link_id }) = self.role_of(eid) {
+            return self.on_link_req(eid, link_id, from, frame, &req, body, now);
+        }
         let Some(inv) = self.db.invite_out(&req.id)? else {
             self.bump("enroll_unknown_id");
             return Ok(());
@@ -582,6 +645,7 @@ impl Node {
             None
         };
         let base = ClaimRow {
+            link: false,
             id: req.id,
             claimant,
             request: body.to_vec(),
@@ -636,9 +700,12 @@ impl Node {
         let (Some(resp), Some(frame)) = (&c.response, c.resp_frame) else {
             return Ok(());
         };
-        let Some(eid) = self.db.invite_out(&c.id)?.and_then(|o| o.local_id) else {
+        let Some(eid) = self.claim_dest(c)? else {
             return Ok(());
         };
+        if !self.open_dests.contains(&eid) {
+            return Ok(());
+        }
         let Ok(req) = EnrollReq::decode(&c.request) else {
             return Ok(());
         };
@@ -683,7 +750,7 @@ impl Node {
         let Some(c) = self.db.claim(id, claimant)? else {
             return Ok(());
         };
-        let eid = self.db.invite_out(id)?.and_then(|o| o.local_id);
+        let eid = self.claim_dest(&c)?;
         let hash = EnrollReq::decode(&c.request)
             .map(|r| card_remote(&r.card).hash())
             .ok();
@@ -715,20 +782,30 @@ impl Node {
                 },
                 now_s,
             )?;
-            Db::settle_invite(tx, id, false, now_s)?;
-            if let Some(e) = eid {
-                Db::bump_clients(tx, e)?;
+            if !c.link {
+                Db::settle_invite(tx, id, false, now_s)?;
+                if let Some(e) = eid {
+                    Db::bump_clients(tx, e)?;
+                }
             }
             Ok(())
         })?;
         self.reload_dests()?;
         self.bump("enroll_response_delivered");
         self.hit(CrashPoint::EnrollAfterResponseDelivered)?;
-        if let Some(e) = eid {
-            self.emit_clients(e)?;
+        if let Some(e) = eid
+            && self.open_dests.contains(&e)
+        {
+            if !c.link {
+                self.emit_clients(e)?;
+            }
             if let Some(h) = hash {
                 self.emit_clear(e, h);
             }
+        }
+        if c.link {
+            self.sync_link_session(id)?;
+            self.link_queue_changed(id, now)?;
         }
         self.create_enroll_group(id, claimant, &c.request, now)?;
         self.check_enrollment_close(now)
@@ -889,10 +966,7 @@ impl Node {
         } else if close_at.is_some_and(|t| now_s >= t) {
             self.db.tx(|c| Db::delete_local_dest(c, eid))?;
             self.reload_dests()?;
-            self.out.push(Action::CloseDestination { id: eid });
-            self.pairs.retain(|_, (id, _)| *id != eid);
-            self.verified.remove(&eid);
-            self.up.remove(&eid);
+            self.close_dest(eid);
             self.bump("enrollment_destination_closed");
         }
         self.refresh_enroll_wake()
@@ -925,11 +999,13 @@ impl Node {
         })
     }
 
-    /// Uses a one-time invitation (ADR-005 steps 2–3): places the inviter
-    /// in one of my lanes, persists the request and sends it from that lane
-    /// to the enrollment Destination. `name` and `note` are cleaned by the
-    /// text rule before signing. Using the same invitation again returns its
-    /// id and sends nothing new.
+    /// Uses an invitation (ADR-005 steps 2–3): places the inviter in one of
+    /// my lanes, persists the request and sends it from that lane to the
+    /// enrollment Destination, or to the link Destination of a public link
+    /// (whose request waits in the owner's queue up to
+    /// [`LINK_REQUEST_S`](super::LINK_REQUEST_S): my bootstrap key lives as
+    /// long). `name` and `note` are cleaned by the text rule before signing.
+    /// Using the same invitation again returns its id and sends nothing new.
     pub fn use_invitation(
         &mut self,
         uri: &str,
@@ -940,14 +1016,14 @@ impl Node {
         self.alive()?;
         let now_s = now / 1000;
         let inv = self.checked_invitation(uri, now)?;
-        if inv.mode != InviteMode::Once {
-            return Err(NodeError::Refused("link_not_supported"));
-        }
         if inv.npub == self.npub {
             return Err(NodeError::Refused("own_invitation"));
         }
         if self.db.invite_in(&inv.id, &inv.npub)?.is_some() {
             return Ok(inv.id);
+        }
+        if self.db.is_blocked(&inv.npub)? {
+            return Err(NodeError::Refused("blocked"));
         }
         if self.db.is_active_peer(&inv.npub)? {
             return Err(NodeError::Refused("already_contact"));
@@ -1004,7 +1080,10 @@ impl Node {
             request: body,
             req_frame: random16(),
             state: IN_REQUESTED.into(),
-            until: inv.expires_at.unwrap_or(now_s) + BOOTSTRAP_EXTRA_S,
+            until: match inv.mode {
+                InviteMode::Once => inv.expires_at.unwrap_or(now_s) + BOOTSTRAP_EXTRA_S,
+                InviteMode::Link => now_s + super::links::LINK_REQUEST_S,
+            },
             enroll_open: true,
             updated_at: now_s,
         };
@@ -1278,7 +1357,7 @@ impl Node {
         }
     }
 
-    fn pair_ack(&mut self, id: LocalId, to: Dest, frame: [u8; 16]) {
+    pub(super) fn pair_ack(&mut self, id: LocalId, to: Dest, frame: [u8; 16]) {
         self.pair_ack_entries(id, to, vec![delivered(frame)]);
     }
 
@@ -1441,7 +1520,7 @@ impl Node {
             }
             let mut answers = Vec::new();
             for c in self.db.claims()? {
-                if c.id == o.id && c.state == CLAIM_PENDING {
+                if !c.link && c.id == o.id && c.state == CLAIM_PENDING {
                     let r = self.build_response(&o.id, &c.request, EnrollResult::Expired)?;
                     answers.push(ClaimRow {
                         state: CLAIM_ANSWERED.into(),
@@ -1479,14 +1558,16 @@ impl Node {
             if c.state != CLAIM_ACCEPTED {
                 continue;
             }
-            let Some(o) = self.db.invite_out(&c.id)? else {
+            let Some(until) = self.claim_bootstrap_until(&c)? else {
                 continue;
             };
-            if now_s <= o.expires_at + BOOTSTRAP_EXTRA_S + EXPIRY_SKEW_S {
+            if now_s <= until + EXPIRY_SKEW_S {
                 continue;
             }
-            self.roll_back_claim(&c, &o, now)?;
+            self.roll_back_claim(&c, "response_undelivered", now)?;
         }
+        // Link owner: links expire, queued requests too.
+        self.link_tick(now)?;
         // Invitee: an unanswered request times out (`rejected`).
         for r in self.db.invite_ins()? {
             let lane = r.local_id;
@@ -1494,27 +1575,8 @@ impl Node {
                 .map(|inv| invitation_remote(&inv).hash())
                 .ok();
             if (r.state == IN_REQUESTED || r.state == IN_ACK) && now_s > r.until {
-                self.db.tx(|c| {
-                    Db::set_invite_in(c, &r.id, &r.inviter, IN_REJECTED, false, now_s)?;
-                    Db::bump_clients(c, lane)?;
-                    Db::bump_allowlist(c, lane)?;
-                    Ok(())
-                })?;
-                self.reload_dests()?;
-                self.forget_enroll_kp(&r);
-                self.emit_clients(lane)?;
-                self.emit_allowlist(lane)?;
-                if let Some(h) = enroll {
-                    self.emit_clear(lane, h);
-                    let pk = self.pair_key(lane, h);
-                    self.elink.remove(&pk, &r.req_frame);
-                }
+                self.end_request(&r, "timeout", now)?;
                 self.bump("enroll_timeout");
-                self.events.push(NodeEvent::EnrollmentFailed {
-                    id: r.id,
-                    npub: r.inviter,
-                    reason: "timeout",
-                });
                 continue;
             }
             let finished =
@@ -1539,13 +1601,36 @@ impl Node {
         self.refresh_enroll_wake()
     }
 
-    fn roll_back_claim(&mut self, c: &ClaimRow, o: &InviteOutRow, now: u64) -> Result<()> {
+    /// The end of the requester's bootstrap window of an accepted request
+    /// (seconds): the invitation's expiry + [`BOOTSTRAP_EXTRA_S`], or the
+    /// link request's creation + [`LINK_REQUEST_S`](super::LINK_REQUEST_S).
+    pub(super) fn claim_bootstrap_until(&self, c: &ClaimRow) -> Result<Option<u64>> {
+        if c.link {
+            return Ok(EnrollReq::decode(&c.request)
+                .ok()
+                .map(|r| r.created_at + super::links::LINK_REQUEST_S));
+        }
+        Ok(self
+            .db
+            .invite_out(&c.id)?
+            .map(|o| o.expires_at + BOOTSTRAP_EXTRA_S))
+    }
+
+    /// An accepted request that will not be answered (its response never
+    /// acknowledged in time, or its requester blocked): the contact goes,
+    /// in the order of §7.9 B (allowlist, credential, then client list).
+    pub(super) fn roll_back_claim(
+        &mut self,
+        c: &ClaimRow,
+        reason: &'static str,
+        now: u64,
+    ) -> Result<()> {
         let now_s = now / 1000;
         let Some(lane) = c.lane_id else { return Ok(()) };
         let hash = EnrollReq::decode(&c.request)
             .map(|r| card_remote(&r.card).hash())
             .ok();
-        let eid = o.local_id;
+        let eid = self.claim_dest(c)?;
         self.db.tx(|tx| {
             Db::delete_contact(tx, &c.claimant)?;
             Db::update_claim(
@@ -1556,12 +1641,14 @@ impl Node {
                 },
                 now_s,
             )?;
-            Db::settle_invite(tx, &c.id, true, now_s)?;
+            if !c.link {
+                Db::settle_invite(tx, &c.id, true, now_s)?;
+                if let Some(e) = eid {
+                    Db::bump_clients(tx, e)?;
+                }
+            }
             Db::bump_clients(tx, lane)?;
             Db::bump_allowlist(tx, lane)?;
-            if let Some(e) = eid {
-                Db::bump_clients(tx, e)?;
-            }
             Ok(())
         })?;
         self.reload_dests()?;
@@ -1569,26 +1656,69 @@ impl Node {
             self.by_dest.remove(&d);
         }
         self.lane_of.remove(&c.claimant);
-        self.emit_clients(lane)?;
         self.emit_allowlist(lane)?;
         if let Some(h) = hash {
             self.emit_clear(lane, h);
-            if let Some(e) = eid
-                && self.dests.contains_key(&e)
-            {
+        }
+        self.emit_clients(lane)?;
+        if let Some(h) = hash
+            && let Some(e) = eid
+            && self.dests.contains_key(&e)
+        {
+            if !c.link {
                 self.emit_clients(e)?;
-                self.emit_clear(e, h);
-                if let Some(f) = c.resp_frame {
-                    let pk = self.pair_key(e, h);
-                    self.elink.remove(&pk, &f);
-                }
             }
+            self.emit_clear(e, h);
+            if let Some(f) = c.resp_frame {
+                let pk = self.pair_key(e, h);
+                self.elink.remove(&pk, &f);
+            }
+        }
+        if c.link {
+            self.link_queue_changed(&c.id, now)?;
         }
         self.bump("enroll_rolled_back");
         self.events.push(NodeEvent::EnrollmentFailed {
             id: c.id,
             npub: c.claimant,
-            reason: "response_undelivered",
+            reason,
+        });
+        Ok(())
+    }
+
+    /// Invitee: my request ends without a contact (`rejected`): its
+    /// bootstrap key leaves my lane's client list, the invitation's
+    /// Destination my allowlist and key ring.
+    pub(super) fn end_request(
+        &mut self,
+        r: &InviteInRow,
+        reason: &'static str,
+        now: u64,
+    ) -> Result<()> {
+        let now_s = now / 1000;
+        let lane = r.local_id;
+        let enroll = Invitation::decode(&r.invitation)
+            .map(|inv| invitation_remote(&inv).hash())
+            .ok();
+        self.db.tx(|c| {
+            Db::set_invite_in(c, &r.id, &r.inviter, IN_REJECTED, false, now_s)?;
+            Db::bump_clients(c, lane)?;
+            Db::bump_allowlist(c, lane)?;
+            Ok(())
+        })?;
+        self.reload_dests()?;
+        self.forget_enroll_kp(r);
+        self.emit_clients(lane)?;
+        self.emit_allowlist(lane)?;
+        if let Some(h) = enroll {
+            self.emit_clear(lane, h);
+            let pk = self.pair_key(lane, h);
+            self.elink.remove(&pk, &r.req_frame);
+        }
+        self.events.push(NodeEvent::EnrollmentFailed {
+            id: r.id,
+            npub: r.inviter,
+            reason,
         });
         Ok(())
     }
@@ -1607,10 +1737,28 @@ impl Node {
             }
         }
         for c in self.db.claims()? {
-            if c.state == CLAIM_ACCEPTED
-                && let Some(o) = outs.iter().find(|o| o.id == c.id)
+            if c.state == CLAIM_ACCEPTED {
+                let until = if c.link {
+                    EnrollReq::decode(&c.request)
+                        .ok()
+                        .map(|r| r.created_at + super::links::LINK_REQUEST_S)
+                } else {
+                    outs.iter()
+                        .find(|o| o.id == c.id)
+                        .map(|o| o.expires_at + BOOTSTRAP_EXTRA_S)
+                };
+                if let Some(u) = until {
+                    arm(u + EXPIRY_SKEW_S + 1);
+                }
+            } else if c.link && c.state == CLAIM_PENDING {
+                arm(c.received_at + super::links::LINK_REQUEST_S + 1);
+            }
+        }
+        for l in self.db.links()? {
+            if l.state == super::links::LINK_ACTIVE
+                && let Some(e) = l.expires_at
             {
-                arm(o.expires_at + BOOTSTRAP_EXTRA_S + EXPIRY_SKEW_S + 1);
+                arm(e + 1);
             }
         }
         for r in self.db.invite_ins()? {

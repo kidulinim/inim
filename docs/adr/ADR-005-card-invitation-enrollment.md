@@ -13,7 +13,10 @@ note; one text rule for names and notes. The interface to the transport is
 Phase 3 (2026-12-14), unchanged. **One-time invitations implemented**
 2026-12-18 (Phase 4 WP4 patch B1, on the simulated network; verified by CI
 run of record 50348896434, commit `5411041`): section
-[Implementation notes (patch B1)](#implementation-notes-patch-b1).
+[Implementation notes (patch B1)](#implementation-notes-patch-b1). **Public
+link, blocklist and revocation implemented** 2026-12-19 (Phase 4 WP4 patch
+B2, on the simulated network; verification pending): section
+[Implementation notes (patch B2)](#implementation-notes-patch-b2).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
 BIP-340 by the signer's npub over the 32-byte message
@@ -412,6 +415,73 @@ open, or what the implementation showed:
 8. **Not yet:** the bootstrap key's expiry and rotation (step 10) come
    with patch C — until then the bootstrap key stays (expiring it without
    rotation would cut the contact); the public link with patch B2.
+
+## Implementation notes (patch B2)
+
+Phase 4 WP4 patch B2, 2026-12-19: the public link, its queue and limits,
+the blocklist and the revocation of a contact's access in `inim-node`
+(`node/links.rs`, `node/revoke.rs`, migration `0005`), on the simulated
+network (rows LK1 … LK6 of [p4-test-matrix.md](../plans/p4-test-matrix.md)).
+What the text above left open, or what the implementation showed:
+
+1. **One request row per (link, npub), in the inviter's states.** A queued
+   request is `pending`; from the acceptance on it follows the one-time
+   inviter's states (`accepted` → `delivered` → `welcomed` →
+   `established`, or `failed` when rolled back), the requester's side is
+   the one-time invitee's unchanged. `rejected`, `blocked` and `expired`
+   of the state machine above are deletions: nothing of the request is
+   kept. A rolled-back (`failed`) request leaves room for a new one from
+   the same npub.
+2. **The checks on arrival, in order:** the checks every request gets
+   (≤ 4 fragments, CBOR, signatures, time, inviter, binding to this
+   Destination, the router-proven sender equals the card's lane, not the
+   own npub), then the **blocklist** (also at the enrollment Destination),
+   the link id, the link active and not past its expiry, the request not
+   older than 14 days (`created_at`), a duplicate (acknowledged again while
+   pending or accepted) or a replacement (only a newer `created_at` replaces
+   a pending request; an older one is dropped), an existing contact, the
+   hourly limit, the queue cap. Only then is the request stored, its
+   `kAB_priv` given to the link Destination (A5) and acknowledged.
+   Dropped requests are not acknowledged and do not count against the
+   hourly limit (it counts what entered the queue: 20 in any 3 600 s);
+   the requester retries until its own 14 days.
+3. **Full validation on acceptance:** the KeyPackage is checked by the
+   engine (as in step 4) only when the owner accepts; an invalid one
+   deletes the request and the acceptance is refused. A request is
+   accepted no later than its own 14 days; an accepted response not
+   acknowledged by then (+ 60 s) is rolled back as in note 6.
+4. **The link Destination's state:** its client list is `lk_pub` alone;
+   it is open (A1, its full state) while the link is active or an accepted
+   request waits for its answer, and closed (A2) otherwise; its keys stay
+   while a request of it is pending or accepted and are deleted with the
+   last one (`link_out.local_id` becomes NULL). An expired link ends like
+   a revoked one. Its queue changes are an event with the number waiting
+   (`LinkRequests`), not one per request.
+5. **One request per owner at a time** (as for one-time invitations): a
+   requester whose request waits — also one the owner rejected in silence —
+   cannot use another link of the same owner until it ends (14 days, or
+   by blocking the owner).
+6. **Block** puts the npub on the blocklist and, in this order: deletes its
+   pending requests (and their credentials), rolls back an accepted one
+   whose response is not acknowledged, closes an unsent answer, ends my own
+   requests to it (`EnrollmentFailed` `blocked`, my lane restored), and
+   revokes its access if it is a contact. A block persisted just before a
+   crash is carried out after the start. Using an invitation of a blocked
+   npub is refused. Unblock removes the entry only.
+7. **Revocation of a contact** (spec §7.9 B, `Node::revoke_contact`, also
+   used by block): one transaction removes the contact from its lane
+   (`peer_lane`, `peer_auth` → `blocked`), raises the lane's versions and
+   persists the revocation (`revocations`, B.5); then A4, A6 and A3 in
+   this order; nothing more is sent to the contact (as `set_access`
+   `false`). The typed result follows ADR-025: `applied` = E4 and E9 in,
+   `sessions_closed` = their sum (one E4 answers every allowlist version up
+   to its own; its count goes to the newest revocation it answers),
+   `router_confirmed` = applied and E3 for the client list without the key,
+   `failed` = an E8 for one of its actions (final). After a start the
+   lane's full state leaves the contact out and A6 of a revocation not yet
+   answered goes out again. Calling it again for a revoked contact changes
+   nothing. A revoked contact enrolled again is allowed again (ADR-021
+   item 8).
 
 ## Destination migration (lost device)
 
