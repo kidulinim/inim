@@ -2,12 +2,15 @@
 //! `docs/plans/p3-binding.md`): a sans-IO state machine over the MDK engine
 //! (`inim-mls`) and INIM's frames (`inim-wire`).
 //!
-//! A node is driven by three calls — [`Node::on_datagram`],
-//! [`Node::on_tick`] and the user operations — and hands out what to send
-//! ([`Node::take_datagrams`]) and when to wake ([`Node::next_wake`]).
-//! Nothing in it blocks, sleeps or opens a socket: Phase 4 puts it behind
-//! the daemon and I2CP; the Phase 3 tests drive it from the simulated
-//! network in [`sim`] (feature `sim`).
+//! A node is driven by three calls — [`Node::on_transport_event`] (the transport's
+//! events of ADR-025, [`Node::on_datagram`] among them), [`Node::on_tick`]
+//! and the user operations — and hands out what the transport must do
+//! ([`Node::take_actions`]: the actions of ADR-025, the desired state of
+//! every local Destination and the datagrams) and when to wake
+//! ([`Node::next_wake`]). Nothing in it blocks, sleeps or opens a socket:
+//! Phase 4 puts it behind the daemon and `inim-transport`; the tests drive
+//! it from the simulated network in [`sim`] (feature `sim`), which
+//! implements the same contract.
 
 pub mod db;
 mod link;
@@ -18,8 +21,10 @@ pub mod sim;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
-    CrashPoint, GroupStatus, Node, NodeEvent, NodeOptions, OfferCheck, OpId, RecoveryStatus,
-    RejoinOffer,
+    ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, CrashPoint, ENROLL_CLOSE_S, ENROLL_LINGER_S,
+    EnrollRequestView, GroupStatus, InvitationView, InviteOptions, MAX_CLAIMS,
+    MAX_ENROLL_FRAGMENTS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OfferCheck, OpId,
+    RecoveryStatus, RejoinOffer,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
@@ -35,13 +40,11 @@ pub enum DatagramKind {
     D2,
 }
 
-/// One datagram for the transport.
-#[derive(Debug, Clone)]
-pub struct Datagram {
-    pub to: Dest,
-    pub kind: DatagramKind,
-    pub bytes: Vec<u8>,
-}
+/// Keys on one lane's client list (ADR-023: `82 − 1 − L_max`, L_max = 3;
+/// `inim-els`'s bound, ADR-025 A3).
+pub const LANE_KEYS: usize = inim_transport_api::MAX_CLIENT_KEYS;
+/// Lanes of a profile by default (ADR-023 item 7: `lanes_full` beyond).
+pub const MAX_LANES: u8 = 8;
 
 /// First retry after an attempt (E-3, E-10).
 pub const FIRST_RETRY_MS: u64 = 3_000;

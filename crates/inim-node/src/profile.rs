@@ -2,10 +2,20 @@
 //! the npub, carried in MLS as a Marmot app event of kind 30078 with tag
 //! `["d", "inim.profile.v1"]`. Self-declared: shown marked unverified, with
 //! the npub fingerprint, unless the user set a petname.
+//!
+//! From Phase 4 WP4 patch B1 the text fields follow the one text rule of
+//! names and notes (ADR-005 "Text fields", `inim_wire::text`): `name` and
+//! `display_name` as names (≤ 64 characters, ≤ 256 bytes, one line),
+//! `about` as a note (≤ 256 characters, ≤ 1 024 bytes, line feeds kept).
+//! The own core removes refused code points before it signs ([`sign`]); a
+//! received profile that still holds one is refused ([`verify`],
+//! `profile_field_text`) and so ignored; an empty text counts as absent.
 
 use k256::schnorr::SigningKey;
 use nostr::prelude::{Event, Kind, PublicKey, Signature, Timestamp, UnsignedEvent};
 use serde_json::{Map, Value};
+
+use inim_wire::text::{self, TextError, TextKind};
 
 use crate::Npub;
 
@@ -15,8 +25,8 @@ pub const INIM_APP_KIND: u64 = 30078;
 pub const PROFILE_D_TAG: &str = "inim.profile.v1";
 /// Largest kind-0 event accepted, as JSON bytes.
 pub const MAX_PROFILE_EVENT: usize = 2048;
-pub const MAX_NAME_CHARS: usize = 64;
-pub const MAX_ABOUT_CHARS: usize = 256;
+pub const MAX_NAME_CHARS: usize = text::NAME_MAX_CHARS;
+pub const MAX_ABOUT_CHARS: usize = text::NOTE_MAX_CHARS;
 
 /// The fields INIM keeps from a kind-0 event; every other field is dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,6 +57,8 @@ pub enum ProfileRefusal {
     ContentNotJson,
     FieldType,
     FieldTooLong,
+    /// A refused code point (the text rule).
+    FieldText,
 }
 
 impl ProfileRefusal {
@@ -60,19 +72,39 @@ impl ProfileRefusal {
             ProfileRefusal::ContentNotJson => "profile_content_not_json",
             ProfileRefusal::FieldType => "profile_field_type",
             ProfileRefusal::FieldTooLong => "profile_field_too_long",
+            ProfileRefusal::FieldText => "profile_field_text",
         }
+    }
+}
+
+/// One text of a profile under the text rule: refused (`check`) or, when
+/// `clean`, cleaned first (the own core before signing).
+fn rule(s: &str, kind: TextKind, clean: bool) -> Result<Option<String>, ProfileRefusal> {
+    let s = if clean {
+        match text::clean(s, kind) {
+            Some(c) => c,
+            None => return Ok(None),
+        }
+    } else {
+        s.to_owned()
+    };
+    match text::check(&s, kind) {
+        Ok(()) => Ok(Some(s)),
+        Err(TextError::Empty) => Ok(None),
+        Err(TextError::TooLong) => Err(ProfileRefusal::FieldTooLong),
+        Err(TextError::Refused) => Err(ProfileRefusal::FieldText),
     }
 }
 
 fn text_field(
     obj: &Map<String, Value>,
     key: &str,
-    max: usize,
+    kind: TextKind,
+    clean: bool,
 ) -> Result<Option<String>, ProfileRefusal> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) if s.chars().count() <= max => Ok(Some(s.clone())),
-        Some(Value::String(_)) => Err(ProfileRefusal::FieldTooLong),
+        Some(Value::String(s)) => rule(s, kind, clean),
         Some(_) => Err(ProfileRefusal::FieldType),
     }
 }
@@ -80,6 +112,17 @@ fn text_field(
 /// Parses and verifies a kind-0 event by `author` (the MLS-authenticated
 /// sender, or the own npub on import).
 pub fn verify(event_json: &str, author: &Npub) -> Result<Profile, ProfileRefusal> {
+    verify_with(event_json, author, false)
+}
+
+/// [`verify`] with the text fields cleaned instead of refused: for a pasted
+/// kind-0 of the own npub, which the core then signs again (ADR-005 "Text
+/// fields"). The signature and the author are checked all the same.
+pub fn verify_cleaned(event_json: &str, author: &Npub) -> Result<Profile, ProfileRefusal> {
+    verify_with(event_json, author, true)
+}
+
+fn verify_with(event_json: &str, author: &Npub, clean: bool) -> Result<Profile, ProfileRefusal> {
     if event_json.len() > MAX_PROFILE_EVENT {
         return Err(ProfileRefusal::TooLarge);
     }
@@ -93,7 +136,7 @@ pub fn verify(event_json: &str, author: &Npub) -> Result<Profile, ProfileRefusal
     if event.pubkey.to_bytes() != *author {
         return Err(ProfileRefusal::WrongAuthor);
     }
-    let fields = parse_content(&event.content)?;
+    let fields = parse_content_with(&event.content, clean)?;
     Ok(Profile {
         npub: *author,
         created_at: event.created_at.as_secs(),
@@ -103,6 +146,10 @@ pub fn verify(event_json: &str, author: &Npub) -> Result<Profile, ProfileRefusal
 }
 
 pub fn parse_content(content: &str) -> Result<ProfileFields, ProfileRefusal> {
+    parse_content_with(content, false)
+}
+
+fn parse_content_with(content: &str, clean: bool) -> Result<ProfileFields, ProfileRefusal> {
     let v: Value = serde_json::from_str(content).map_err(|_| ProfileRefusal::ContentNotJson)?;
     let Value::Object(obj) = v else {
         return Err(ProfileRefusal::ContentNotJson);
@@ -113,28 +160,28 @@ pub fn parse_content(content: &str) -> Result<ProfileFields, ProfileRefusal> {
         Some(_) => return Err(ProfileRefusal::FieldType),
     };
     Ok(ProfileFields {
-        name: text_field(&obj, "name", MAX_NAME_CHARS)?,
-        display_name: text_field(&obj, "display_name", MAX_NAME_CHARS)?,
-        about: text_field(&obj, "about", MAX_ABOUT_CHARS)?,
+        name: text_field(&obj, "name", TextKind::Name, clean)?,
+        display_name: text_field(&obj, "display_name", TextKind::Name, clean)?,
+        about: text_field(&obj, "about", TextKind::Note, clean)?,
         automated,
     })
 }
 
-/// Content JSON of the fields (only the set ones).
+/// Content JSON of the fields (only the set ones), each cleaned by the text
+/// rule (a field left empty is dropped; one still too long is refused).
 pub fn content_of(f: &ProfileFields) -> Result<String, ProfileRefusal> {
     let mut obj = Map::new();
-    let mut put = |k: &str, v: &Option<String>, max: usize| -> Result<(), ProfileRefusal> {
-        if let Some(s) = v {
-            if s.chars().count() > max {
-                return Err(ProfileRefusal::FieldTooLong);
-            }
-            obj.insert(k.into(), Value::String(s.clone()));
+    let mut put = |k: &str, v: &Option<String>, kind: TextKind| -> Result<(), ProfileRefusal> {
+        if let Some(s) = v
+            && let Some(c) = rule(s, kind, true)?
+        {
+            obj.insert(k.into(), Value::String(c));
         }
         Ok(())
     };
-    put("name", &f.name, MAX_NAME_CHARS)?;
-    put("display_name", &f.display_name, MAX_NAME_CHARS)?;
-    put("about", &f.about, MAX_ABOUT_CHARS)?;
+    put("name", &f.name, TextKind::Name)?;
+    put("display_name", &f.display_name, TextKind::Name)?;
+    put("about", &f.about, TextKind::Note)?;
     if let Some(b) = f.automated {
         obj.insert("automated".into(), Value::Bool(b));
     }

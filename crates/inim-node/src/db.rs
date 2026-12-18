@@ -1,7 +1,10 @@
 //! The INIM database's Phase 3 tables (migration 0002; p3-binding §7):
 //! peer_auth, issued KeyPackages, delivered and sent app payloads, profiles,
-//! petnames; the state of rejoin offers (migration 0003, ADR-021 item 9). Opened through `inim-core` (SQLCipher, key derived from the
-//! profile root key with `INIM/db/core/v1`, migrations).
+//! petnames; the state of rejoin offers (migration 0003, ADR-021 item 9);
+//! local Destinations, contacts' lanes and keys, one-time invitations
+//! (migration 0004, Phase 4 WP4, module `enroll`). Opened through
+//! `inim-core` (SQLCipher, key derived from the profile root key with
+//! `INIM/db/core/v1`, migrations).
 
 use std::path::Path;
 
@@ -11,6 +14,10 @@ use inim_core::storage::Storage;
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Dest, NodeError, Npub, Result};
+
+mod enroll;
+
+pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 
 impl From<rusqlite::Error> for NodeError {
     fn from(e: rusqlite::Error) -> Self {

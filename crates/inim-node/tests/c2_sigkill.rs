@@ -42,6 +42,7 @@ fn opts(dir: &Path, name: &str) -> NodeOptions {
         nostr_secret: key_of(&format!("nostr/{name}")),
         clock: None,
         monotonic: None,
+        lane_keys: inim_node::LANE_KEYS,
     }
 }
 
@@ -133,10 +134,14 @@ impl World {
 
     fn flush(&mut self) {
         for (i, n) in NAMES.iter().enumerate() {
-            for d in self.nodes[i].take_datagrams() {
-                assert!(d.bytes.len() <= inim_wire::FRAME_SIZE, "G0");
-                self.max_unit = self.max_unit.max(d.bytes.len());
-                self.bus.put(&dest(n), &d.to, &d.bytes);
+            // The datagrams (A7) of the node's actions; its local
+            // Destinations' state actions have no network to apply to here.
+            for a in self.nodes[i].take_actions() {
+                if let inim_transport_api::Action::Send { to, bytes, .. } = a {
+                    assert!(bytes.len() <= inim_wire::FRAME_SIZE, "G0");
+                    self.max_unit = self.max_unit.max(bytes.len());
+                    self.bus.put(&dest(n), &to, &bytes);
+                }
             }
         }
     }
@@ -153,8 +158,9 @@ impl World {
             let from: Dest = b[..32].try_into().expect("from");
             let to: Dest = b[32..64].try_into().expect("to");
             if let Some(i) = NAMES.iter().position(|n| dest(n) == to) {
+                let lane = self.nodes[i].lane1();
                 self.nodes[i]
-                    .on_datagram(from, &b[64..], now_ms())
+                    .on_datagram(lane, from, &b[64..], now_ms())
                     .expect("datagram");
             }
             fs::remove_file(&f).expect("consume");

@@ -1,9 +1,30 @@
-//! The in-process simulated network of the Phase 3 tests (feature `sim`):
-//! virtual time shared with the engines' convergence clock, seeded faults
-//! (loss, duplication, delay and so reordering, partitions), per-datagram
-//! drop filters, crash and restart of nodes, and the router limits E-10
-//! measured (a datagram from 62 608 B is dropped silently, above 62 686 B
-//! refused). Every datagram handed to it is logged with its size (G0).
+//! The in-process simulated network of the tests (feature `sim`): virtual
+//! time shared with the engines' convergence clock, seeded faults (loss,
+//! duplication, delay and so reordering, partitions), per-datagram drop
+//! filters, crash and restart of nodes, and the router limits E-10 measured
+//! (a datagram from 62 608 B is dropped silently, above 62 686 B refused).
+//! Every datagram handed to it is logged with its size (G0).
+//!
+//! **The transport and the router (ADR-025 "Simulated network").** Each
+//! node's actions A1 … A7 are applied to a model of its I2CP sessions: one
+//! session per local Destination with its role, its client list (with
+//! versions; the published list is what a lookup decrypts with, after
+//! [`SimNet::publish_delay_ms`]), its F-4 allowlist on lanes in both
+//! directions, its key ring; a remote is resolved by its b33 (its signing
+//! key), decrypted only with a key on its published client list, checked
+//! against the `RemoteRef` (hash and LeaseSet key: E6, nothing sent);
+//! senders are router-proven (E1); E2 before sending when the allowlist of
+//! the sending lane lacks the remote's static; refusals E8. The answers go
+//! back to the node as events E2 … E9 at once (or after the delays set). A
+//! node that crashes loses its sessions, as `inimd` loses its I2CP sessions
+//! when it dies; restarted, it opens them again from its database.
+//!
+//! **Phase 3 pairs.** [`SimNet::new`] authorizes every node to every other
+//! by a hash alias (`SimNode::dest`, [`Node::add_peer`]): such datagrams
+//! travel between the nodes' lane 1 as in Phase 3, with the same faults
+//! and the same order of random draws, and do not pass the checks above.
+//! Nodes of [`SimNet::unpaired`] know nobody: their contacts come from
+//! enrollment and every datagram between them passes every check.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -11,11 +32,17 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use inim_core::Key32;
+use inim_i2cp::keys::x25519_public;
 use inim_mls::cgka_engine::{ConvergenceClock, ManualConvergenceClock};
+use inim_transport_api::{
+    Action, ActionKind, ClientKey, DestHash, DestKeys, Event, Kind, LocalId, MAX_CLIENT_KEYS,
+    MAX_DATAGRAM, Refusal, RemoteRef, Role, Version,
+};
+use inim_wire::contact::is_usable_x25519;
 use inim_wire::{GARLIC_SILENT_DROP_FROM, I2CP_MAX_PAYLOAD};
 use sha2::{Digest, Sha256};
 
-use crate::{DatagramKind, Dest, Node, NodeError, NodeEvent, NodeOptions, Npub, Result};
+use crate::{DatagramKind, Dest, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptions, Npub, Result};
 
 /// One-way delay of every datagram unless a test sets other faults (an
 /// order of magnitude of a tunnel hop chain; E-3 measured RTTs of 0.5–2 s).
@@ -108,17 +135,104 @@ pub struct Sent {
     pub to: Option<usize>,
     pub kind: DatagramKind,
     pub bytes: Vec<u8>,
+    /// The sender's local Destination.
+    pub local_from: LocalId,
+    /// The receiver's local Destination (`None`: unresolved).
+    pub local_to: Option<LocalId>,
+}
+
+/// One I2CP session of a node in the simulated router (ADR-025).
+#[derive(Debug, Clone)]
+pub struct SimSession {
+    pub role: Role,
+    keys: DestKeys,
+    pub hash: DestHash,
+    /// Ed25519 key: the b33 a remote is looked up by.
+    pub signing: [u8; 32],
+    /// The LeaseSet encryption key (type 4): the static key of its ECIES
+    /// sessions, what a peer's allowlist and `RemoteRef` must hold.
+    pub ls_public: [u8; 32],
+    /// E5 sent: the session took its first LeaseSet.
+    pub up: bool,
+    pub clients_version: Version,
+    pub clients: Vec<ClientKey>,
+    /// What a lookup decrypts with (after `publish_delay_ms`).
+    pub published_version: Version,
+    pub published: Vec<ClientKey>,
+    pub allowlist_version: Version,
+    pub allowlist: Vec<[u8; 32]>,
+    /// remote hash → its `RemoteRef` and the public half of the key.
+    pub keyring: BTreeMap<DestHash, (RemoteRef, [u8; 32])>,
+}
+
+/// One action handed to the simulated transport, without secrets (order
+/// checks of ADR-025 decision 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionRecord {
+    pub at: u64,
+    pub node: usize,
+    pub id: LocalId,
+    pub kind: ActionKind,
+    pub version: Option<Version>,
+    /// A5, A6, A7: the remote's hash.
+    pub remote: Option<DestHash>,
+    /// A3: the number of keys; A4: of statics; A7: bytes.
+    pub size: usize,
+    /// A1: the role.
+    pub role: Option<Role>,
+}
+
+/// A refusal of the simulated transport (E8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusalRecord {
+    pub at: u64,
+    pub node: usize,
+    pub id: LocalId,
+    pub action: ActionKind,
+    pub reason: Refusal,
 }
 
 #[derive(Debug)]
 pub struct SimNode {
     pub name: String,
     pub opts: NodeOptions,
+    /// The Phase 3 alias of the node (its peers' `add_peer` hash).
     pub dest: Dest,
     pub npub: Npub,
     pub node: Option<Node>,
     pub events: Vec<NodeEvent>,
     pub crashes: u32,
+    /// The node's I2CP sessions (ADR-025): gone while it is down.
+    pub sessions: BTreeMap<LocalId, SimSession>,
+    /// Its lane 1 (where Phase 3 datagrams arrive).
+    pub lane1: Option<LocalId>,
+}
+
+/// A datagram on its way.
+#[derive(Debug, Clone)]
+struct InFlight {
+    from: usize,
+    to: usize,
+    local: LocalId,
+    src: DestHash,
+    kind: Kind,
+    bytes: Vec<u8>,
+    /// Between Phase 3 aliases: delivered whatever the receiver's sessions.
+    legacy: bool,
+}
+
+/// A router timer.
+#[derive(Debug, Clone)]
+enum Timer {
+    /// The session's first lease: E5 up.
+    Up { node: usize, id: LocalId },
+    /// A client list published: lookups see it, E3.
+    Publish {
+        node: usize,
+        id: LocalId,
+        version: Version,
+        keys: Vec<ClientKey>,
+    },
 }
 
 type DropFilter = Box<dyn FnMut(&Sent) -> bool>;
@@ -130,7 +244,8 @@ pub struct SimNet {
     pub start_ms: u64,
     pub now: u64,
     pub nodes: Vec<SimNode>,
-    queue: BTreeMap<(u64, u64), (usize, usize, Vec<u8>)>,
+    queue: BTreeMap<(u64, u64), InFlight>,
+    timers: BTreeMap<(u64, u64), Timer>,
     seq: u64,
     pub rng: Rng,
     pub faults: Faults,
@@ -143,14 +258,34 @@ pub struct SimNet {
     pub lost: u64,
     /// Returns `true` to drop a datagram (tests that drop one fragment).
     pub drop_filter: Option<DropFilter>,
-    /// `(owner, contact)`: the owner's router no longer holds the contact's
-    /// key in its F-4 allowlist (E-5, fork patch 0021). The owner's sends to
-    /// the contact get I2CP `MessageStatus` 5 (the owner's node is told,
+    /// `(owner, contact)` of Phase 3 pairs: the owner's router no longer
+    /// holds the contact's key in its F-4 allowlist (E-5, fork patch 0021).
+    /// The owner's sends to the contact get E2 (the owner's node is told,
     /// [`Node::on_send_refused`]); the contact's datagrams to the owner are
     /// dropped silently.
     pub revoked: BTreeSet<(usize, usize)>,
-    /// Datagrams refused with `MessageStatus` 5.
+    /// Datagrams refused with E2 (Phase 3 pairs and the contract).
     pub status5: u64,
+    /// The delay between A3 and the publication of its list (E3); 0: at
+    /// once. The stand measured 6–7 s.
+    pub publish_delay_ms: u64,
+    /// The delay between A1 and the session's first lease (E5).
+    pub up_delay_ms: u64,
+    /// Every action handed to the transport, without secrets.
+    pub actions: Vec<ActionRecord>,
+    /// Every E8.
+    pub refusals: Vec<RefusalRecord>,
+    /// E6 events.
+    pub mismatches: u64,
+    /// Sends whose remote was not found (no session with that b33).
+    pub unresolved: u64,
+    /// Sends whose credential is not on the remote's published client list
+    /// (the LeaseSet cannot be decrypted: nothing sent, nothing reported).
+    pub not_authorized: u64,
+    /// Datagrams the receiving lane's F-4 allowlist dropped.
+    pub f4_dropped: u64,
+    /// Sends from a session that is not up yet.
+    pub down_dropped: u64,
 }
 
 impl std::fmt::Debug for SimNet {
@@ -169,13 +304,53 @@ fn wall_now_ms() -> u64 {
     ms - ms % 1000
 }
 
+fn datagram_kind(k: Kind) -> DatagramKind {
+    match k {
+        Kind::D2 => DatagramKind::D2,
+        Kind::D3 => DatagramKind::D3,
+    }
+}
+
+fn record(at: u64, node: usize, a: &Action) -> ActionRecord {
+    let (version, remote, size, role) = match a {
+        Action::OpenDestination { role, .. } => (None, None, 0, Some(*role)),
+        Action::CloseDestination { .. } => (None, None, 0, None),
+        Action::SetClients { version, keys, .. } => (Some(*version), None, keys.len(), None),
+        Action::SetAllowlist {
+            version, statics, ..
+        } => (Some(*version), None, statics.len(), None),
+        Action::SetCredential { remote, .. } => (None, Some(remote.hash()), 0, None),
+        Action::ClearCredential { remote_hash, .. } => (None, Some(*remote_hash), 0, None),
+        Action::Send { to, bytes, .. } => (None, Some(*to), bytes.len(), None),
+    };
+    ActionRecord {
+        at,
+        node,
+        id: a.id(),
+        kind: a.kind(),
+        version,
+        remote,
+        size,
+        role,
+    }
+}
+
 impl SimNet {
     /// A network of fresh nodes under a temporary directory, every node a
-    /// peer of every other.
+    /// Phase 3 peer of every other.
     pub fn new(names: &[&str], seed: u64) -> Result<SimNet> {
+        Self::fresh(names, seed, true)
+    }
+
+    /// A network of fresh nodes that know nobody (contacts by enrollment).
+    pub fn unpaired(names: &[&str], seed: u64) -> Result<SimNet> {
+        Self::fresh(names, seed, false)
+    }
+
+    fn fresh(names: &[&str], seed: u64, paired: bool) -> Result<SimNet> {
         let tmp = tempfile::tempdir().map_err(|e| NodeError::Db(e.to_string()))?;
         let dir = tmp.path().to_owned();
-        let mut net = SimNet::in_dir(&dir, names, seed, wall_now_ms())?;
+        let mut net = SimNet::in_dir_with(&dir, names, seed, wall_now_ms(), paired)?;
         net._tmp = Some(tmp);
         Ok(net)
     }
@@ -183,6 +358,16 @@ impl SimNet {
     /// A network whose node files live in `dir` (kept), starting at wall
     /// time `start_ms`. Reopening the same `dir` reopens the same nodes.
     pub fn in_dir(dir: &Path, names: &[&str], seed: u64, start_ms: u64) -> Result<SimNet> {
+        Self::in_dir_with(dir, names, seed, start_ms, true)
+    }
+
+    fn in_dir_with(
+        dir: &Path,
+        names: &[&str],
+        seed: u64,
+        start_ms: u64,
+        paired: bool,
+    ) -> Result<SimNet> {
         let clock = ManualConvergenceClock::new(1_000, start_ms);
         let mut net = SimNet {
             dir: dir.to_owned(),
@@ -192,6 +377,7 @@ impl SimNet {
             now: start_ms,
             nodes: Vec::new(),
             queue: BTreeMap::new(),
+            timers: BTreeMap::new(),
             seq: 0,
             rng: Rng::new(seed),
             faults: Faults {
@@ -208,16 +394,27 @@ impl SimNet {
             drop_filter: None,
             revoked: BTreeSet::new(),
             status5: 0,
+            publish_delay_ms: 0,
+            up_delay_ms: 0,
+            actions: Vec::new(),
+            refusals: Vec::new(),
+            mismatches: 0,
+            unresolved: 0,
+            not_authorized: 0,
+            f4_dropped: 0,
+            down_dropped: 0,
         };
         for name in names {
             net.add_node(name)?;
         }
-        let all: Vec<(Npub, Dest)> = net.nodes.iter().map(|n| (n.npub, n.dest)).collect();
-        for i in 0..net.nodes.len() {
-            for (npub, dest) in &all {
-                if *npub != net.nodes[i].npub {
-                    let now = net.now;
-                    net.node(i).add_peer(*npub, *dest, now)?;
+        if paired {
+            let all: Vec<(Npub, Dest)> = net.nodes.iter().map(|n| (n.npub, n.dest)).collect();
+            for i in 0..net.nodes.len() {
+                for (npub, dest) in &all {
+                    if *npub != net.nodes[i].npub {
+                        let now = net.now;
+                        net.node(i).add_peer(*npub, *dest, now)?;
+                    }
                 }
             }
         }
@@ -242,6 +439,7 @@ impl SimNet {
             nostr_secret: nostr,
             clock: Some(clock),
             monotonic: None,
+            lane_keys: LANE_KEYS,
         };
         self.nodes.push(SimNode {
             name: name.to_owned(),
@@ -251,6 +449,8 @@ impl SimNet {
             node: None,
             events: Vec::new(),
             crashes: 0,
+            sessions: BTreeMap::new(),
+            lane1: None,
         });
         let i = self.nodes.len() - 1;
         self.start(i)?;
@@ -285,6 +485,27 @@ impl SimNet {
         self.nodes[i].node.is_some()
     }
 
+    /// The sessions of node `name` in the simulated router.
+    pub fn sessions(&self, name: &str) -> &BTreeMap<LocalId, SimSession> {
+        &self.nodes[self.idx(name)].sessions
+    }
+
+    /// The session of node `name` for its local Destination of `role`.
+    pub fn session_of(&self, name: &str, role: Role) -> Option<(LocalId, &SimSession)> {
+        self.sessions(name)
+            .iter()
+            .find(|(_, s)| s.role == role)
+            .map(|(id, s)| (*id, s))
+    }
+
+    /// Restarts node `name` with one lane holding at most `keys` keys
+    /// (ADR-023 with a test-only lane size).
+    pub fn set_lane_keys(&mut self, name: &str, keys: usize) -> Result<()> {
+        let i = self.idx(name);
+        self.nodes[i].opts.lane_keys = keys;
+        self.restart(i)
+    }
+
     /// Opens node `i` from its files (H4 resume happens inside).
     pub fn start(&mut self, i: usize) -> Result<()> {
         let node = Node::open(&self.nodes[i].opts, self.now)?;
@@ -293,12 +514,17 @@ impl SimNet {
         Ok(())
     }
 
-    /// Drops node `i` and every handle it holds, finishing nothing.
+    /// Drops node `i` and every handle it holds, finishing nothing; its
+    /// I2CP sessions end with it.
     pub fn crash(&mut self, i: usize) {
         if let Some(mut n) = self.nodes[i].node.take() {
             self.nodes[i].events.extend(n.take_events());
         }
         self.nodes[i].crashes += 1;
+        self.nodes[i].sessions.clear();
+        self.timers.retain(|_, t| match t {
+            Timer::Up { node, .. } | Timer::Publish { node, .. } => *node != i,
+        });
     }
 
     pub fn restart(&mut self, i: usize) -> Result<()> {
@@ -328,86 +554,484 @@ impl SimNet {
         })
     }
 
-    /// Takes node `i`'s datagrams and events into the network.
+    /// The session with this b33 (signing key), of a running node.
+    fn resolve(&self, signing: &[u8; 32]) -> Option<(usize, LocalId)> {
+        self.nodes.iter().enumerate().find_map(|(j, n)| {
+            n.sessions
+                .iter()
+                .find(|(_, s)| &s.signing == signing)
+                .map(|(id, _)| (j, *id))
+        })
+    }
+
+    fn refuse(&mut self, i: usize, id: LocalId, action: ActionKind, reason: Refusal) -> Event {
+        self.refuse_v(i, id, action, None, reason)
+    }
+
+    /// E8 with the version of the refused A3 or A4.
+    fn refuse_v(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        action: ActionKind,
+        version: Option<Version>,
+        reason: Refusal,
+    ) -> Event {
+        self.refusals.push(RefusalRecord {
+            at: self.now,
+            node: i,
+            id,
+            action,
+            reason: reason.clone(),
+        });
+        Event::Refused {
+            id,
+            action,
+            version,
+            reason,
+        }
+    }
+
+    fn schedule(&mut self, at: u64, t: Timer) {
+        self.seq += 1;
+        self.timers.insert((at, self.seq), t);
+    }
+
+    /// Publishes a client list of `id` of node `i` now (lookups see it) and
+    /// returns E3.
+    fn publish(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        version: Version,
+        keys: Vec<ClientKey>,
+    ) -> Option<Event> {
+        let s = self.nodes[i].sessions.get_mut(&id)?;
+        if version < s.published_version {
+            return None;
+        }
+        s.published = keys;
+        s.published_version = version;
+        Some(Event::LeaseSetVerified { id, version })
+    }
+
+    /// A state action (A1 … A6) applied to node `i`'s sessions; the
+    /// router's answers are pushed to `answers`.
+    fn apply(&mut self, i: usize, a: Action, answers: &mut Vec<Event>) {
+        let now = self.now;
+        match a {
+            Action::OpenDestination { id, role, keys } => {
+                if !role.supported() {
+                    let e = self.refuse(i, id, ActionKind::A1, Refusal::RoleNotSupported);
+                    answers.push(e);
+                    return;
+                }
+                let Some(ls) = keys.x25519_ls_key().copied() else {
+                    let e = self.refuse(i, id, ActionKind::A1, Refusal::NoX25519Key);
+                    answers.push(e);
+                    return;
+                };
+                if let Some(s) = self.nodes[i].sessions.get(&id) {
+                    if !s.keys.same_as(&keys) {
+                        let e = self.refuse(i, id, ActionKind::A1, Refusal::OtherKeys);
+                        answers.push(e);
+                    }
+                    return;
+                }
+                let dest = keys.local_keys().destination().clone();
+                let up = self.up_delay_ms == 0;
+                let session = SimSession {
+                    role,
+                    hash: dest.ident_hash(),
+                    signing: dest.signing_key(),
+                    ls_public: x25519_public(&ls),
+                    up,
+                    clients_version: 0,
+                    clients: Vec::new(),
+                    published_version: 0,
+                    published: Vec::new(),
+                    allowlist_version: 0,
+                    allowlist: Vec::new(),
+                    keyring: BTreeMap::new(),
+                    keys,
+                };
+                self.nodes[i].sessions.insert(id, session);
+                if role == (Role::Lane { n: 1 }) {
+                    self.nodes[i].lane1 = Some(id);
+                }
+                if up {
+                    answers.push(Event::DestinationState { id, up: true });
+                } else {
+                    let at = now + self.up_delay_ms;
+                    self.schedule(at, Timer::Up { node: i, id });
+                }
+            }
+            Action::CloseDestination { id } => {
+                if self.nodes[i].sessions.remove(&id).is_some() {
+                    answers.push(Event::DestinationState { id, up: false });
+                }
+            }
+            Action::SetClients { id, version, keys } => {
+                let Some(s) = self.nodes[i].sessions.get(&id) else {
+                    let e = self.refuse_v(i, id, ActionKind::A3, Some(version), Refusal::UnknownId);
+                    answers.push(e);
+                    return;
+                };
+                if keys.len() > MAX_CLIENT_KEYS {
+                    let e =
+                        self.refuse_v(i, id, ActionKind::A3, Some(version), Refusal::TooManyKeys);
+                    answers.push(e);
+                    return;
+                }
+                let distinct: BTreeSet<&ClientKey> = keys.iter().collect();
+                let bad = distinct.len() != keys.len()
+                    || keys
+                        .iter()
+                        .any(|k| !is_usable_x25519(k) || *k == s.ls_public);
+                if bad {
+                    let e = self.refuse_v(i, id, ActionKind::A3, Some(version), Refusal::BadKey);
+                    answers.push(e);
+                    return;
+                }
+                if version <= s.clients_version {
+                    return;
+                }
+                let up = s.up;
+                if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
+                    s.clients = keys.clone();
+                    s.clients_version = version;
+                }
+                if self.publish_delay_ms == 0 && up {
+                    if let Some(e) = self.publish(i, id, version, keys) {
+                        answers.push(e);
+                    }
+                } else if up {
+                    let at = now + self.publish_delay_ms;
+                    self.schedule(
+                        at,
+                        Timer::Publish {
+                            node: i,
+                            id,
+                            version,
+                            keys,
+                        },
+                    );
+                }
+                // Not up yet: published with the first lease (ADR-025
+                // amendment item 3).
+            }
+            Action::SetAllowlist {
+                id,
+                version,
+                statics,
+            } => {
+                let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
+                    let e = self.refuse_v(i, id, ActionKind::A4, Some(version), Refusal::UnknownId);
+                    answers.push(e);
+                    return;
+                };
+                if !s.role.allowlist() {
+                    let e =
+                        self.refuse_v(i, id, ActionKind::A4, Some(version), Refusal::NoAllowlist);
+                    answers.push(e);
+                    return;
+                }
+                if version <= s.allowlist_version {
+                    return;
+                }
+                s.allowlist = statics;
+                s.allowlist_version = version;
+                answers.push(Event::AllowlistApplied {
+                    id,
+                    version,
+                    sessions_closed: 0,
+                });
+            }
+            Action::SetCredential { id, remote, key } => {
+                let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
+                    let e = self.refuse(i, id, ActionKind::A5, Refusal::UnknownId);
+                    answers.push(e);
+                    return;
+                };
+                let public = x25519_public(&key);
+                s.keyring.insert(remote.hash(), (remote, public));
+            }
+            Action::ClearCredential { id, remote_hash } => {
+                let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
+                    let e = self.refuse(i, id, ActionKind::A6, Refusal::UnknownId);
+                    answers.push(e);
+                    return;
+                };
+                let existed = s.keyring.remove(&remote_hash).is_some();
+                answers.push(Event::CredentialCleared {
+                    id,
+                    remote_hash,
+                    existed,
+                    sessions_closed: 0,
+                });
+            }
+            Action::Send { .. } => {}
+        }
+    }
+
+    /// The faults every datagram meets on its way (the same draws, in the
+    /// same order, as in Phase 3).
+    fn transmit(&mut self, sent: Sent, flight: InFlight) {
+        let (i, to) = (flight.from, flight.to);
+        if let Some(f) = self.drop_filter.as_mut()
+            && f(&sent)
+        {
+            self.lost += 1;
+            return;
+        }
+        if self.partitioned(i, to) || self.rng.unit() < self.faults.loss {
+            self.lost += 1;
+            return;
+        }
+        let copies = if self.rng.unit() < self.faults.dup {
+            2
+        } else {
+            1
+        };
+        for _ in 0..copies {
+            let delay = self.faults.base_delay_ms + self.rng.below(self.faults.jitter_ms + 1);
+            self.seq += 1;
+            self.queue
+                .insert((self.now + delay, self.seq), flight.clone());
+        }
+    }
+
+    /// A7 between Phase 3 aliases (unchanged from Phase 3).
+    fn send_legacy(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        to: Dest,
+        kind: Kind,
+        bytes: Vec<u8>,
+        answers: &mut Vec<Event>,
+    ) {
+        let to_idx = self.dest_index(&to);
+        self.max_unit = self.max_unit.max(bytes.len());
+        let sent = Sent {
+            at: self.now,
+            from: i,
+            to: to_idx,
+            kind: datagram_kind(kind),
+            bytes,
+            local_from: id,
+            local_to: to_idx.and_then(|j| self.nodes[j].lane1),
+        };
+        if self.keep_log {
+            self.log.push(sent.clone());
+        }
+        if sent.bytes.len() > I2CP_MAX_PAYLOAD {
+            self.refused += 1;
+            return;
+        }
+        if sent.bytes.len() >= GARLIC_SILENT_DROP_FROM {
+            self.silent_drops += 1;
+            return;
+        }
+        let Some(j) = to_idx else {
+            self.lost += 1;
+            return;
+        };
+        if self.revoked.contains(&(i, j)) {
+            self.status5 += 1;
+            answers.push(Event::SendRefused { id, to });
+            return;
+        }
+        if self.revoked.contains(&(j, i)) {
+            self.lost += 1;
+            return;
+        }
+        let flight = InFlight {
+            from: i,
+            to: j,
+            local: self.nodes[j].lane1.unwrap_or(1),
+            src: self.nodes[i].dest,
+            kind,
+            bytes: sent.bytes.clone(),
+            legacy: true,
+        };
+        self.transmit(sent, flight);
+    }
+
+    /// A7 through the contract (ADR-025): E8, E2, resolution, client
+    /// authorisation, E6, the receiver's F-4, then the network.
+    fn send_contract(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        to: Dest,
+        kind: Kind,
+        bytes: Vec<u8>,
+        answers: &mut Vec<Event>,
+    ) {
+        let Some(s) = self.nodes[i].sessions.get(&id) else {
+            let e = self.refuse(i, id, ActionKind::A7, Refusal::UnknownId);
+            answers.push(e);
+            return;
+        };
+        if bytes.len() > MAX_DATAGRAM {
+            let e = self.refuse(i, id, ActionKind::A7, Refusal::TooLarge);
+            answers.push(e);
+            return;
+        }
+        let Some((remote, cred)) = s.keyring.get(&to).cloned() else {
+            let e = self.refuse(i, id, ActionKind::A7, Refusal::UnknownRemote);
+            answers.push(e);
+            return;
+        };
+        // Amendment item 2: E2 before sending when the allowlist of a lane
+        // does not hold every type-4 static of the remote.
+        if s.role.allowlist()
+            && !remote
+                .x25519_statics()
+                .iter()
+                .all(|k| s.allowlist.contains(k))
+        {
+            self.status5 += 1;
+            answers.push(Event::SendRefused { id, to });
+            return;
+        }
+        if !s.up {
+            self.down_dropped += 1;
+            return;
+        }
+        let (src, src_static) = (s.hash, s.ls_public);
+        let Some((j, l)) = self.resolve(&remote.signing) else {
+            self.unresolved += 1;
+            return;
+        };
+        let t = &self.nodes[j].sessions[&l];
+        if !t.up {
+            self.unresolved += 1;
+            return;
+        }
+        if !t.published.contains(&cred) {
+            // The LeaseSet does not decrypt with this key.
+            self.not_authorized += 1;
+            return;
+        }
+        if t.hash != remote.hash() || !remote.x25519_statics().contains(&t.ls_public) {
+            self.mismatches += 1;
+            answers.push(Event::PeerKeyMismatch {
+                id,
+                remote_hash: to,
+            });
+            return;
+        }
+        if t.role.allowlist() && !t.allowlist.contains(&src_static) {
+            self.f4_dropped += 1;
+            return;
+        }
+        self.max_unit = self.max_unit.max(bytes.len());
+        let sent = Sent {
+            at: self.now,
+            from: i,
+            to: Some(j),
+            kind: datagram_kind(kind),
+            bytes,
+            local_from: id,
+            local_to: Some(l),
+        };
+        if self.keep_log {
+            self.log.push(sent.clone());
+        }
+        let flight = InFlight {
+            from: i,
+            to: j,
+            local: l,
+            src,
+            kind,
+            bytes: sent.bytes.clone(),
+            legacy: false,
+        };
+        self.transmit(sent, flight);
+    }
+
+    /// Takes node `i`'s actions and events into the network; the router's
+    /// answers go back to the node at once.
     pub fn collect(&mut self, i: usize) {
         let Some(node) = self.nodes[i].node.as_mut() else {
             return;
         };
-        let out = node.take_datagrams();
+        let actions = node.take_actions();
         let evs = node.take_events();
         self.nodes[i].events.extend(evs);
-        let mut status5: Vec<Dest> = Vec::new();
-        for d in out {
-            let to = self.dest_index(&d.to);
-            self.max_unit = self.max_unit.max(d.bytes.len());
-            let sent = Sent {
-                at: self.now,
-                from: i,
-                to,
-                kind: d.kind,
-                bytes: d.bytes,
-            };
-            if self.keep_log {
-                self.log.push(sent.clone());
-            }
-            if sent.bytes.len() > I2CP_MAX_PAYLOAD {
-                self.refused += 1;
-                continue;
-            }
-            if sent.bytes.len() >= GARLIC_SILENT_DROP_FROM {
-                self.silent_drops += 1;
-                continue;
-            }
-            let Some(to) = to else {
-                self.lost += 1;
-                continue;
-            };
-            if self.revoked.contains(&(i, to)) {
-                self.status5 += 1;
-                status5.push(self.nodes[to].dest);
-                continue;
-            }
-            if self.revoked.contains(&(to, i)) {
-                self.lost += 1;
-                continue;
-            }
-            if let Some(f) = self.drop_filter.as_mut()
-                && f(&sent)
-            {
-                self.lost += 1;
-                continue;
-            }
-            if self.partitioned(i, to) || self.rng.unit() < self.faults.loss {
-                self.lost += 1;
-                continue;
-            }
-            let copies = if self.rng.unit() < self.faults.dup {
-                2
-            } else {
-                1
-            };
-            for _ in 0..copies {
-                let delay = self.faults.base_delay_ms + self.rng.below(self.faults.jitter_ms + 1);
-                self.seq += 1;
-                self.queue
-                    .insert((self.now + delay, self.seq), (i, to, sent.bytes.clone()));
+        let mut answers: Vec<Event> = Vec::new();
+        for a in actions {
+            self.actions.push(record(self.now, i, &a));
+            match a {
+                Action::Send {
+                    id,
+                    to,
+                    kind,
+                    bytes,
+                } => {
+                    if self.dest_index(&to).is_some() {
+                        self.send_legacy(i, id, to, kind, bytes, &mut answers);
+                    } else {
+                        self.send_contract(i, id, to, kind, bytes, &mut answers);
+                    }
+                }
+                other => self.apply(i, other, &mut answers),
             }
         }
-        // The router answers a refused send at once; the node may stop
-        // sending to that peer (and emits nothing more to it).
-        status5.dedup();
-        for dest in status5 {
+        // The router answers at once; the node may act on it (and emits
+        // nothing more to a refused peer).
+        let mut seen_e2: BTreeSet<(LocalId, Dest)> = BTreeSet::new();
+        for ev in answers {
+            if self.nodes[i].node.is_none() {
+                break;
+            }
+            if let Event::SendRefused { id, to } = &ev
+                && !seen_e2.insert((*id, *to))
+            {
+                continue;
+            }
+            let now = self.now;
+            let r = self.node(i).on_transport_event(ev, now);
+            let _ = self.after_call(i, r);
+        }
+    }
+
+    /// Hands `action` to node `name`'s transport as if the node had emitted
+    /// it (tests of the contract itself; the node's own desired state is
+    /// emitted again by its next start, ADR-025 decision 3).
+    pub fn submit(&mut self, name: &str, action: Action) {
+        let i = self.idx(name);
+        let mut answers = Vec::new();
+        self.actions.push(record(self.now, i, &action));
+        match action {
+            Action::Send {
+                id,
+                to,
+                kind,
+                bytes,
+            } => {
+                if self.dest_index(&to).is_some() {
+                    self.send_legacy(i, id, to, kind, bytes, &mut answers);
+                } else {
+                    self.send_contract(i, id, to, kind, bytes, &mut answers);
+                }
+            }
+            other => self.apply(i, other, &mut answers),
+        }
+        for ev in answers {
             if self.nodes[i].node.is_none() {
                 break;
             }
             let now = self.now;
-            let r = self.node(i).on_send_refused(dest, now);
+            let r = self.node(i).on_transport_event(ev, now);
             let _ = self.after_call(i, r);
         }
     }
 
     /// `owner`'s router stops accepting `contact` (allowlist entry removed,
-    /// E-5). The owner's node is not told: it learns from `MessageStatus` 5.
+    /// E-5). The owner's node is not told: it learns from E2.
     pub fn revoke(&mut self, owner: &str, contact: &str) {
         let (o, c) = (self.idx(owner), self.idx(contact));
         self.revoked.insert((o, c));
@@ -422,11 +1046,19 @@ impl SimNet {
         self.call(owner, |n, now| n.set_access(npub, true, now))
     }
 
-    /// Sends a datagram as if from `from` (a Destination that may not be a
-    /// node: a stranger).
+    /// Delivers a datagram to node `to`'s lane 1 as if from `from` (a
+    /// Destination that may not be a node: a stranger).
     pub fn inject(&mut self, from: Dest, to: usize, bytes: &[u8]) -> Result<()> {
+        let local = self.nodes[to].lane1.unwrap_or(1);
+        self.inject_at(to, local, from, bytes)
+    }
+
+    /// Delivers a datagram to node `to`'s local Destination `local` with
+    /// the router-proven sender `from`, past every check (an attacker's
+    /// router, a replay).
+    pub fn inject_at(&mut self, to: usize, local: LocalId, from: Dest, bytes: &[u8]) -> Result<()> {
         let now = self.now;
-        let r = self.node(to).on_datagram(from, bytes, now);
+        let r = self.node(to).on_datagram(local, from, bytes, now);
         self.after_call(to, r)
     }
 
@@ -478,16 +1110,72 @@ impl SimNet {
         }
     }
 
-    /// The next moment something happens: a datagram arrives or a node
-    /// wakes.
+    /// The next moment something happens: a datagram arrives, a router
+    /// timer fires or a node wakes.
     pub fn next_event(&self) -> Option<u64> {
         let mut t = self.queue.keys().next().map(|(t, _)| *t);
+        if let Some((r, _)) = self.timers.keys().next() {
+            t = Some(t.map_or(*r, |x| x.min(*r)));
+        }
         for n in &self.nodes {
             if let Some(w) = n.node.as_ref().and_then(|n| n.next_wake()) {
                 t = Some(t.map_or(w, |x| x.min(w)));
             }
         }
         t.map(|t| t.max(self.now))
+    }
+
+    /// Router timers due now: their events go to the nodes.
+    fn fire_timers(&mut self) -> Result<()> {
+        while let Some((&(at, seq), _)) = self.timers.iter().next() {
+            if at > self.now {
+                break;
+            }
+            let Some(t) = self.timers.remove(&(at, seq)) else {
+                break;
+            };
+            let (i, ev) = match t {
+                Timer::Up { node, id } => {
+                    let Some(s) = self.nodes[node].sessions.get_mut(&id) else {
+                        continue;
+                    };
+                    s.up = true;
+                    let (version, keys) = (s.clients_version, s.clients.clone());
+                    if version > 0 {
+                        let at = self.now + self.publish_delay_ms;
+                        self.schedule(
+                            at,
+                            Timer::Publish {
+                                node,
+                                id,
+                                version,
+                                keys,
+                            },
+                        );
+                    }
+                    (node, Event::DestinationState { id, up: true })
+                }
+                Timer::Publish {
+                    node,
+                    id,
+                    version,
+                    keys,
+                } => match self.publish(node, id, version, keys) {
+                    Some(e) => (node, e),
+                    None => continue,
+                },
+            };
+            if self.nodes[i].node.is_none() {
+                continue;
+            }
+            let now = self.now;
+            let r = self.node(i).on_transport_event(ev, now);
+            match self.after_call(i, r) {
+                Ok(()) | Err(NodeError::Crashed(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// Advances to the next event and processes everything due then.
@@ -499,20 +1187,31 @@ impl SimNet {
             return Ok(false);
         };
         self.advance_to(t);
+        self.fire_timers()?;
         while let Some((&(at, seq), _)) = self.queue.iter().next() {
             if at > self.now {
                 break;
             }
-            let Some((from, to, bytes)) = self.queue.remove(&(at, seq)) else {
+            let Some(f) = self.queue.remove(&(at, seq)) else {
                 break;
             };
-            if self.nodes[to].node.is_none() {
+            if self.nodes[f.to].node.is_none() {
                 self.lost += 1; // the receiver is down: the datagram is gone
                 continue;
             }
-            let src = self.nodes[from].dest;
+            if !f.legacy && !self.nodes[f.to].sessions.contains_key(&f.local) {
+                self.lost += 1; // its session closed meanwhile
+                continue;
+            }
             let now = self.now;
-            let r = self.node(to).on_datagram(src, &bytes, now);
+            let to = f.to;
+            let ev = Event::Datagram {
+                id: f.local,
+                from: f.src,
+                kind: f.kind,
+                bytes: f.bytes,
+            };
+            let r = self.node(to).on_transport_event(ev, now);
             match self.after_call(to, r) {
                 Ok(()) | Err(NodeError::Crashed(_)) => {}
                 Err(e) => return Err(e),
@@ -553,9 +1252,10 @@ impl SimNet {
         self.run_until(until)
     }
 
-    /// Every running node idle and nothing in flight.
+    /// Every running node idle, nothing in flight, no router timer.
     pub fn quiet(&self) -> bool {
         self.queue.is_empty()
+            && self.timers.is_empty()
             && self
                 .nodes
                 .iter()

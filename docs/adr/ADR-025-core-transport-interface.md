@@ -103,7 +103,8 @@ transport what to apply?
 | Discovery | — | reserved (ADR-024: none if the fork publishes, F-13) |
 
 On enrollment and link Destinations the node accepts only `ENROLL_REQ` and
-drops everything else, counted (ADR-005); the transport does not filter.
+the `ACK`s of its own responses and drops everything else, counted
+(ADR-005, implementation note 1); the transport does not filter.
 
 ## Events (transport → node)
 
@@ -176,6 +177,21 @@ directions on lanes, key rings per session, router-proven senders,
 node through the same actions and events the stand uses, so the node code
 under test is the one WP3 runs.
 
+As built in WP4 patch B1 (2026-12-18; `crates/inim-node/src/sim.rs`): the
+node's `take_actions` are applied to its sessions and the answers go back
+through `on_transport_event` at once, or after a publication delay (E3) and
+a delay to the first lease (E5) a test sets; a remote is resolved by its
+b33 (signing key), decrypted only with a key on its **published** list,
+then checked against the `RemoteRef` (hash, LeaseSet key: E6, nothing
+sent); E2 before sending (amendment item 2); the receiving lane's F-4 drops
+silently. A node that crashes loses its sessions, as `inimd` loses its I2CP
+sessions when it dies, and opens them again from its database. The cache
+lag of E-5 is left for the revocation patch. The Phase 3 tests keep their
+peers authorized by a hash alias (`add_peer`): their datagrams travel
+between the nodes' lane 1 as in Phase 3, with the same random draws, and
+bypass the checks; nodes made with `SimNet::unpaired` know nobody and all
+their traffic passes the checks (rows EN1 … EN9).
+
 ## Consequences
 
 - WP3: `inim-transport` implements A1–A7 and E1–E9; `inim-i2cp` gets the
@@ -185,7 +201,14 @@ under test is the one WP3 runs.
 - WP4: `inim-node` gets local Destinations (`on_datagram` and `Datagram`
   name the local Destination; lane 1 is the Phase 3 default), emits the
   actions and handles the events (patch B1); `SimNet` implements the
-  contract.
+  contract. As built (2026-12-18): `Node::take_actions` replaces
+  `take_datagrams` (A1 … A7 in order, a datagram is `Action::Send` from the
+  lane of its peer), `Node::on_transport_event` takes E1 … E9 and calls
+  `on_datagram(id, from, bytes, now)`, `on_send_refused(id, to, now)`,
+  `on_leaseset_verified`, `on_allowlist_applied`, `on_destination_state`,
+  `on_peer_key_mismatch`, `on_session_down`, `on_refused`; `Node::open`
+  emits the complete desired state of every local Destination before
+  anything else (decision 3).
 - p4-plan §4: keys, client lists, allowlists and credentials belong to
   `inim-node`; `inim-transport` holds them in memory and applies them.
 

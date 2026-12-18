@@ -23,6 +23,7 @@ use inim_mls::cgka_traits::transport::{
 use inim_mls::cgka_traits::types::{GroupId, MemberId, MessageId};
 use inim_mls::cgka_traits::{FanoutTargetStatus, OutboundFanout};
 use inim_mls::host::{Acked, Host, Refusal, Wire, endpoint_for, member_of};
+use inim_transport_api::{Action, Kind, LocalId, Version};
 use inim_wire::frag::{Insert, Reassembler, ReassemblyLimits};
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, KpResp,
@@ -31,19 +32,36 @@ use inim_wire::{
 use k256::schnorr::SigningKey;
 use sha2::{Digest, Sha256};
 
-use crate::db::{Db, Direction, IssuedKp, IssuedOffer, MessageRow, MessageState, SeenOffer};
+use crate::db::{
+    Db, Direction, IssuedKp, IssuedOffer, LocalDestRow, MessageRow, MessageState, SeenOffer,
+};
 use crate::link::{Link, Unit, What};
 use crate::profile::{
     self, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
 };
 use crate::{
-    DONE_MEMORY_MS, Datagram, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
+    DONE_MEMORY_MS, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
     MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, Result, SYNC_WINDOW_MS,
 };
 
+mod dests;
+mod enroll;
 mod recovery;
 
+pub use enroll::{
+    ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
+    InvitationView, InviteOptions, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_OUTSTANDING_INVITES,
+};
+use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED};
 pub use recovery::RecoveryStatus;
+
+/// The transport kind of a unit (ADR-025 `Kind`).
+fn wire_kind(k: DatagramKind) -> Kind {
+    match k {
+        DatagramKind::D2 => Kind::D2,
+        DatagramKind::D3 => Kind::D3,
+    }
+}
 
 /// Handle of a user operation that completes later (KeyPackages first).
 pub type OpId = u64;
@@ -63,6 +81,21 @@ pub enum CrashPoint {
     AfterDeliveredBeforeConfirm,
     /// Commit confirmed, owed Welcomes not yet sent.
     AfterConfirmBeforeWelcome,
+    /// Invitee: the request and every key persisted, nothing handed out
+    /// (ADR-005 steps 2–3).
+    EnrollAfterRequestPersisted,
+    /// Inviter: a valid request persisted (`claimed`), no `ACK` sent.
+    EnrollAfterClaimPersisted,
+    /// Inviter: the acceptance persisted (placed, consumed), nothing handed
+    /// out (step 5).
+    EnrollAfterAcceptPersisted,
+    /// Invitee: the inviter's card stored (`accepted`), no `ACK` sent
+    /// (step 6).
+    EnrollAfterResponseStored,
+    /// Inviter: the response's `ACK` persisted, no group created (step 7).
+    EnrollAfterResponseDelivered,
+    /// Inviter: the 1:1 group created, its id not stored.
+    EnrollAfterGroupCreated,
 }
 
 /// What happened, for the application (the daemon / agent API later).
@@ -178,6 +211,42 @@ pub enum NodeEvent {
         welcomer: Option<Npub>,
         epoch: u64,
     },
+    /// A request for one of my `ask` invitations waits for my decision
+    /// ([`Node::enrollment_requests`], [`Node::accept_request`],
+    /// [`Node::reject_request`]).
+    EnrollRequest {
+        id: [u8; 16],
+        npub: Npub,
+    },
+    /// A contact was placed in my lane `local` (ADR-023 item 2).
+    ContactAdded {
+        npub: Npub,
+        local: LocalId,
+    },
+    /// The enrollment of the invitation `id` with `npub` is established:
+    /// the Welcome of its 1:1 group was processed (invitee) or delivered
+    /// (inviter).
+    EnrollmentEstablished {
+        id: [u8; 16],
+        npub: Npub,
+    },
+    /// An enrollment ended without a contact: `consumed`, `expired`,
+    /// `timeout` (invitee), `response_undelivered` (inviter, rolled back).
+    EnrollmentFailed {
+        id: [u8; 16],
+        npub: Npub,
+        reason: &'static str,
+    },
+    /// One of my invitations expired.
+    InvitationExpired {
+        id: [u8; 16],
+    },
+    /// ADR-025 E6 (§7.6): a remote's resolved Destination or LeaseSet key
+    /// is not the one its card names; nothing was sent to it.
+    PeerKeyMismatch {
+        local: LocalId,
+        remote: Dest,
+    },
 }
 
 /// What the author of a rejoin offer says of it ([`NodeEvent::OfferChecked`]).
@@ -230,6 +299,9 @@ pub struct NodeOptions {
     /// The engine's monotonic clock (its work budgets); `None`: the system
     /// clock. Only the simulator sets it (row V13).
     pub monotonic: Option<Arc<dyn inim_mls::cgka_traits::maintenance::MonotonicClock>>,
+    /// Keys one lane's client list holds ([`crate::LANE_KEYS`], 78; tests
+    /// set fewer to exercise further lanes, ADR-023).
+    pub lane_keys: usize,
 }
 
 impl std::fmt::Debug for NodeOptions {
@@ -333,7 +405,29 @@ pub struct Node {
     wakes: BTreeMap<Vec<u8>, u64>,
     by_dest: BTreeMap<Dest, Npub>,
     dest_of: BTreeMap<Npub, Dest>,
-    out: Vec<Datagram>,
+    /// What the transport must do, in order (ADR-025 A1 … A7).
+    out: Vec<Action>,
+    /// The open local Destinations (migration 0004).
+    dests: BTreeMap<LocalId, LocalDestRow>,
+    /// Lane 1: Phase 3 peers authorized by hash live there.
+    lane1: LocalId,
+    /// The lane of each contact made by enrollment.
+    lane_of: BTreeMap<Npub, LocalId>,
+    lane_keys: usize,
+    /// E5 per local Destination.
+    up: BTreeMap<LocalId, bool>,
+    /// E3: the highest verified client-list version per local Destination
+    /// (per transport session: not persisted).
+    verified: BTreeMap<LocalId, Version>,
+    /// The enrollment frame layer (Datagram2 only), keyed by pair.
+    elink: Link,
+    ereasm: Reassembler<[u8; 32]>,
+    /// Pair key → (local Destination, remote Destination).
+    pairs: BTreeMap<[u8; 32], (LocalId, Dest)>,
+    /// The enrollment whose 1:1 group is being created.
+    enroll_create: Option<([u8; 16], Npub)>,
+    /// When the next enrollment timer is due.
+    enroll_wake: Option<u64>,
     events: Vec<NodeEvent>,
     /// Commits this device applied that lost to another branch, for the
     /// engine's decision on their intents (handled in `pump`).
@@ -410,6 +504,17 @@ impl Node {
             by_dest: BTreeMap::new(),
             dest_of: BTreeMap::new(),
             out: Vec::new(),
+            dests: BTreeMap::new(),
+            lane1: 0,
+            lane_of: BTreeMap::new(),
+            lane_keys: opts.lane_keys.clamp(1, crate::LANE_KEYS),
+            up: BTreeMap::new(),
+            verified: BTreeMap::new(),
+            elink: Link::d2_only(),
+            ereasm: Reassembler::new(ReassemblyLimits::default()),
+            pairs: BTreeMap::new(),
+            enroll_create: None,
+            enroll_wake: None,
             events: Vec::new(),
             superseded_due: Vec::new(),
             reinvite_due: false,
@@ -426,9 +531,20 @@ impl Node {
             crash: None,
             dead: false,
         };
+        // ADR-025 decision 3: the local Destinations and their complete
+        // desired state, before anything is sent.
+        node.ensure_lane1(now)?;
+        node.reload_dests()?;
         for (n, d) in node.db.peers()? {
             node.by_dest.insert(d, n);
             node.dest_of.insert(n, d);
+        }
+        for p in node.db.peer_lanes()? {
+            node.lane_of.insert(p.npub, p.local_id);
+        }
+        let ids: Vec<LocalId> = node.dests.keys().copied().collect();
+        for id in ids {
+            node.emit_full(id)?;
         }
         node.check_invalidated()?;
         node.drain_events()?;
@@ -442,6 +558,8 @@ impl Node {
         for g in node.host.engine.unrecoverable_group_ids() {
             node.forked_due.insert(g.as_slice().to_vec());
         }
+        node.pump(now)?;
+        node.enroll_resume(now)?;
         node.pump(now)?;
         Ok(node)
     }
@@ -494,7 +612,8 @@ impl Node {
         self.bump(name);
     }
 
-    pub fn take_datagrams(&mut self) -> Vec<Datagram> {
+    /// What the transport must do (ADR-025 A1 … A7), in order.
+    pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.out)
     }
 
@@ -506,6 +625,7 @@ impl Node {
     /// pending operation, no engine work scheduled.
     pub fn is_idle(&self) -> bool {
         self.link.is_idle()
+            && self.elink.is_idle()
             && self.fetches.is_empty()
             && self.ops.is_empty()
             && self.wakes.is_empty()
@@ -521,6 +641,12 @@ impl Node {
         }
         let mut wake = self.link.next_wake();
         let mut arm = |t: u64| wake = Some(wake.map_or(t, |w: u64| w.min(t)));
+        if let Some(t) = self.elink.next_wake() {
+            arm(t);
+        }
+        if let Some(t) = self.enroll_wake {
+            arm(t);
+        }
         for t in self.wakes.values() {
             arm(*t);
         }
@@ -530,7 +656,11 @@ impl Node {
         if let Some(t) = self.recovery_wake() {
             arm(t);
         }
-        if !self.link.is_idle() || self.reasm.in_progress() > 0 {
+        if !self.link.is_idle()
+            || !self.elink.is_idle()
+            || self.reasm.in_progress() > 0
+            || self.ereasm.in_progress() > 0
+        {
             arm(self.last_maintain + 60_000);
         }
         wake
@@ -585,12 +715,27 @@ impl Node {
         Ok(())
     }
 
-    /// The transport reports that our own router refused a datagram to
-    /// `to` (I2CP `MessageStatus` 5: the F-4 allowlist no longer holds its
+    /// A contact made by enrollment is placed in `lane`: frames from its
+    /// Destination are taken there, sends to it leave from there, and what
+    /// waited for it goes out.
+    fn peer_placed(&mut self, npub: Npub, dest: Dest, lane: LocalId, now: u64) -> Result<()> {
+        if let Some(old) = self.dest_of.insert(npub, dest) {
+            self.by_dest.remove(&old);
+        }
+        self.by_dest.insert(dest, npub);
+        self.lane_of.insert(npub, lane);
+        let mut w = Collect::default();
+        self.host.resume(now, &mut w)?;
+        self.dispatch(w)
+    }
+
+    /// The transport reports that our own router refused a datagram from
+    /// `id` to `to` (ADR-025 E2: the allowlist of `id` does not hold `to`'s
     /// key, fork patch 0021). Final for application messages; commits and
     /// Welcomes wait (ADR-021 item 8).
-    pub fn on_send_refused(&mut self, to: Dest, now: u64) -> Result<()> {
+    pub fn on_send_refused(&mut self, id: LocalId, to: Dest, now: u64) -> Result<()> {
         self.alive()?;
+        let _ = id;
         let Some(peer) = self.by_dest.get(&to).copied() else {
             return Ok(());
         };
@@ -728,7 +873,13 @@ impl Node {
             self.bump("no_destination");
             return false;
         };
-        self.out.push(Datagram { to, kind, bytes });
+        let id = self.lane_of.get(peer).copied().unwrap_or(self.lane1);
+        self.out.push(Action::Send {
+            id,
+            to,
+            kind: wire_kind(kind),
+            bytes,
+        });
         true
     }
 
@@ -780,6 +931,7 @@ impl Node {
         if crash_between && handed {
             self.hit(CrashPoint::BetweenFragments)?;
         }
+        self.pump_pairs(now);
         Ok(())
     }
 
@@ -1194,14 +1346,29 @@ impl Node {
         self.publish_profile(now)
     }
 
-    /// Imports a kind-0 event of the own npub, keeping its signature.
+    /// Imports a kind-0 event of the own npub, keeping its signature. One
+    /// whose text holds a code point the text rule refuses (ADR-005 "Text
+    /// fields") is cleaned and signed again with a fresh `created_at`, so
+    /// that INIM receivers do not ignore it.
     pub fn import_profile(&mut self, event_json: &str, now: u64) -> Result<()> {
         self.alive()?;
-        let p =
-            profile::verify(event_json, &self.npub).map_err(|r| NodeError::Refused(r.as_str()))?;
+        let (json, created_at) = match profile::verify(event_json, &self.npub) {
+            Ok(p) => (p.event_json, p.created_at),
+            Err(profile::ProfileRefusal::FieldText) => {
+                let p = profile::verify_cleaned(event_json, &self.npub)
+                    .map_err(|r| NodeError::Refused(r.as_str()))?;
+                let prev = self.db.profile(&self.npub)?.map_or(0, |(_, c)| c);
+                let created_at = (now / 1000).max(prev + 1).max(p.created_at + 1);
+                let json = profile::sign(&self.signer.0, &p.fields, created_at, &random32())
+                    .map_err(|r| NodeError::Refused(r.as_str()))?;
+                self.bump("profile_reissued");
+                (json, created_at)
+            }
+            Err(r) => return Err(NodeError::Refused(r.as_str())),
+        };
         if !self
             .db
-            .put_profile(&self.npub, &p.event_json, p.created_at, now / 1000)?
+            .put_profile(&self.npub, &json, created_at, now / 1000)?
         {
             return Err(NodeError::Refused("profile_not_newer"));
         }
@@ -1463,7 +1630,13 @@ impl Node {
                         self.dispatch(w)?;
                         let g = gid.as_slice().to_vec();
                         self.wake(&g, now);
-                        self.events.push(NodeEvent::GroupCreated { op, group: g });
+                        self.events.push(NodeEvent::GroupCreated {
+                            op,
+                            group: g.clone(),
+                        });
+                        if let Some(k) = self.enroll_create.take() {
+                            self.enroll_group_created(k, &g, now)?;
+                        }
                     }
                     Err(_) => {
                         self.bump("create_refused");
@@ -1538,13 +1711,36 @@ impl Node {
 
     // ------------------------------------------------------------ inbound
 
-    /// One datagram from the transport.
-    pub fn on_datagram(&mut self, from: Dest, bytes: &[u8], now: u64) -> Result<()> {
+    /// One datagram from the transport (ADR-025 E1): it arrived at the
+    /// local Destination `id` from the router-proven sender `from`. A
+    /// contact's frames are taken only at the lane it is placed in
+    /// (ADR-023); at the enrollment Destination only `ENROLL_REQ` and the
+    /// `ACK`s of its own responses; from any other sender nothing.
+    pub fn on_datagram(&mut self, id: LocalId, from: Dest, bytes: &[u8], now: u64) -> Result<()> {
         self.alive()?;
+        match self.role_of(id) {
+            Some(inim_transport_api::Role::Lane { .. }) => {}
+            Some(inim_transport_api::Role::Enrollment | inim_transport_api::Role::Link { .. }) => {
+                self.on_enroll_datagram(id, from, bytes, now, true)?;
+                return self.pump(now);
+            }
+            _ => {
+                self.bump("dropped_unknown_local");
+                return Ok(());
+            }
+        }
         let Some(peer) = self.by_dest.get(&from).copied() else {
+            if self.is_counterpart(id, &from)? {
+                self.on_enroll_datagram(id, from, bytes, now, false)?;
+                return self.pump(now);
+            }
             self.bump("dropped_not_peer");
             return Ok(());
         };
+        if self.lane_of.get(&peer).copied().unwrap_or(self.lane1) != id {
+            self.bump("dropped_wrong_lane");
+            return Ok(());
+        }
         self.link.heard(&peer, now);
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
@@ -1791,6 +1987,7 @@ impl Node {
                         group: group.clone(),
                         to: peer,
                     });
+                    self.enroll_welcome_delivered(&group, &peer, now)?;
                     if !group.is_empty() {
                         self.send_profile_to(&group, now)?;
                     }
@@ -1798,7 +1995,9 @@ impl Node {
                 What::KpFetch
                 | What::Offer { .. }
                 | What::OfferQuery { .. }
-                | What::Recovery { .. } => {}
+                | What::Recovery { .. }
+                | What::EnrollReq { .. }
+                | What::EnrollResp { .. } => {}
             }
         }
         Ok(())
@@ -2507,6 +2706,7 @@ impl Node {
             });
             self.wake(&group, now);
             self.send_profile_to(&group, now)?;
+            self.enroll_joined(welcomer, now)?;
         }
         Ok(())
     }
@@ -2551,6 +2751,8 @@ impl Node {
                 What::Offer { .. } => true,
                 What::OfferQuery { welcome } => self.offer_queries.contains_key(welcome),
                 What::Recovery { group, request } => self.recovery_live(group, request),
+                // Enrollment frames travel in their own frame layer.
+                What::EnrollReq { .. } | What::EnrollResp { .. } => false,
             };
             if keep {
                 self.bump("retry");
@@ -2559,6 +2761,20 @@ impl Node {
                 self.link.remove(&peer, &frame);
             }
         }
+        for (pk, frame) in self.elink.due(now) {
+            let (what, attempt) = match self.elink.outbound().find(|(k, _)| **k == (pk, frame)) {
+                Some((_, o)) => (o.what.clone(), o.attempt),
+                None => continue,
+            };
+            if self.enroll_keep(&what, attempt, now)? {
+                self.bump("enroll_retry");
+                self.elink.retry(&pk, &frame);
+            } else {
+                self.elink.remove(&pk, &frame);
+            }
+        }
+        self.enroll_tick(now)?;
+        self.ereasm.expire(now);
         let due: Vec<Vec<u8>> = self
             .wakes
             .iter()

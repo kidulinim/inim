@@ -155,11 +155,16 @@ fn b2_size_discipline() {
     let group = found(&mut net, "alice", &["bob"], &[]);
     // The last check before the transport.
     let n = net.n("alice");
+    let sends = |a: Vec<inim_transport_api::Action>| {
+        a.iter()
+            .filter(|a| matches!(a, inim_transport_api::Action::Send { .. }))
+            .count()
+    };
     assert!(!n.emit_raw_for_test(&bob, vec![0u8; FRAME_SIZE + 1]));
-    assert!(n.take_datagrams().is_empty());
+    assert_eq!(sends(n.take_actions()), 0);
     assert_eq!(n.stat("oversize_refused"), 1);
     assert!(n.emit_raw_for_test(&bob, vec![0u8; FRAME_SIZE]));
-    assert_eq!(n.take_datagrams().len(), 1);
+    assert_eq!(sends(n.take_actions()), 1);
     // An app payload over the limit is refused before the engine.
     let r = net.call("alice", |n, now| {
         n.send_text(&group, &"y".repeat(300_000), now / 1000, now)

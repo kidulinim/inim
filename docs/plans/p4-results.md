@@ -341,3 +341,129 @@ review), applied on `d98814c`.
 | toolchain | Rust 1.97.1; X6 (OpenMLS interop vectors) `ALL OK n=15` |
 
 The coder's report matches the record line for line.
+
+### Patch B1 — one-time invitations on the simulated network
+
+**Status:** IMPLEMENTED — VERIFICATION PENDING (local runs below; COMPLETE
+only with the CI run of record). Rows EN1 … EN9 of
+[p4-test-matrix.md](p4-test-matrix.md); on the simulated network they close
+AC-P4-D01, D02, AC-T-02 and AC-T-03 (owner decision D10, marked so in the
+register) and the simulated part of AC-T-04.
+
+What the patch contains:
+
+- **The node side of ADR-025** (`crates/inim-node/src/node/dests.rs`):
+  local Destinations with every key created and stored by the core (lane 1
+  from the first start; further lanes by ADR-023 placement, which counts
+  keys as ADR-025 "Capacity of a lane" says; the enrollment Destination);
+  their client lists, allowlists and credentials derived from the rows that
+  need each entry (a contact, an invitation, a request, an imported
+  invitation) and emitted as A1 … A7 with versions persisted per
+  Destination; after every start the complete desired state comes first
+  (decision 3). `Node::take_actions` replaces `take_datagrams` (a datagram
+  is A7 from the lane of its peer); `Node::on_transport_event` takes E1 …
+  E9; `on_datagram` names the local Destination and takes a contact's frame
+  only at its lane.
+- **Migration `0004`** (`crates/inim-core/migrations/0004_contacts.sql`):
+  `local_dest`, `peer_lane` (a contact's lane, its card, the client key on my
+  list, my credential for its lane), `invite_out`, `invite_claim`,
+  `invite_in`.
+- **One-time invitations, both sides** (`node/enroll.rs`, ADR-005 steps
+  1–9): create (an enrollment Destination opened if none runs), preview,
+  use (placement, keys, KeyPackage, request in one transaction), the
+  inviter's checks of step 4, acknowledgement, `ask` with accept and
+  reject, auto-accept, the accepted response after its lane's E3, the 1:1
+  group on its acknowledgement, cleanup, expiry, the requester's timeout,
+  the roll-back of an acceptance never acknowledged, the SAS; six
+  enrollment crash points. Enrollment frames have their own frame layer,
+  keyed by (local Destination, remote Destination), Datagram2 on every
+  attempt.
+- **The text rule on profiles** (`profile.rs`): the own fields cleaned
+  before signing; a received kind 0 with a refused code point ignored
+  (`profile_field_text`); a pasted own one cleaned and signed again
+  (`profile_reissued`); an empty text absent.
+- **The simulated network as the transport** (`sim.rs`): sessions per local
+  Destination, versions, published lists, resolution by b33, client
+  authorisation, E6 by hash and by LeaseSet key, E2 before sending, the
+  receiving lane's F-4, E8, delays for E3 and E5, a crashed node's sessions
+  lost; the Phase 3 pairs (hash aliases) keep their path and their random
+  draws.
+
+Found (written into ADR-005 "Implementation notes (patch B1)"):
+
+1. **The enrollment Destination must take the `ACK`s of its own
+   responses.** ADR-005 said "`ENROLL_REQ` only", which would have dropped
+   the invitee's acknowledgement that step 7 waits for. Corrected in
+   ADR-005, ADR-025, spec §6.5 and p4-plan §3.
+2. **A request after the cleanup reaches nothing.** Step 8 removes `ik`
+   from the list when the response is acknowledged; a later user of the
+   invitation cannot decrypt the enrollment Destination's LeaseSet, gets no
+   answer and ends `rejected` at its bootstrap expiry (the invitation's
+   expiry + 1 h). Only a request in the window between acceptance and
+   cleanup is answered `consumed`, and one pending at the expiry `expired`.
+   The first test versions expected `consumed` after the cleanup (local
+   run 1); the tests and EN3, EN4 were written to the protocol before any
+   CI run. For the UI: a reused one-time invitation shows "waiting" until
+   its expiry + 1 h (the public link of patch B2 keeps its key and answers).
+3. **An auto-accept request persisted just before a crash was never
+   accepted** (local run 2, EN6 at `EnrollAfterClaimPersisted`): the
+   requester's retries were acknowledged as duplicates. Now accepted on
+   start.
+4. **A request from an existing contact** would have reached the database
+   (`peer_lane` primary key) and failed out of `on_datagram`; now dropped
+   and counted (`enroll_already_contact`). Found while planning mutations;
+   EN5 covers it.
+5. **Datagram2 was decided twice** (the enrollment link and its pump), so a
+   mutation of one survived (B1-M4); now the link decides alone.
+6. **The group found after a crash** by the fallback (the live 1:1 group)
+   was marked established before its Welcome was delivered when the owed
+   Welcome was not looked at (B1-M6); EN6 now checks that the owed Welcome
+   finds it (`welcomed`).
+7. **The bootstrap key's expiry is not enforced yet:** without rotation
+   (patch C) it would cut every contact one hour after its invitation
+   expired. Recorded; patch C enforces it together with rotation.
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | EN1, EN2, EN5 PASS; EN3, EN4 FAIL | finding 2: the tests expected `consumed` after the cleanup; rewritten to the protocol (criteria written so before any CI run) |
+| 2 | EN6 FAIL at `EnrollAfterClaimPersisted` | finding 3, fixed in the node |
+| 3 | EN7 PASS but the LeaseSet-key E6 not exercised | the test now sends after the wrong static and counts two E6; EN5 extended (KeyPackage of another account, existing contact, a response bound to another request) |
+| 4 | EN1 … EN9 PASS | after findings 4–6; every Phase 3 test of `inim-node` that ran passed (binding B1 … B7, C2 SIGKILL, V13, V1b 20 seeds; the run stopped at the background limit of the machine during V1's last seed and was repeated in run 5) |
+| 5 | full workspace (`cargo test --workspace --locked --no-fail-fast`, as CI) | every test passed but EN4: the existing-contact check (finding 4) stood before the duplicate check, so the accepted requester's own replayed request was counted as a contact's new request. Duplicates are recognised first now (a contact's *new* request still dropped); EN4, EN5 pass, B1-M16 still killed |
+| 6 | EN1 … EN9 PASS | on the final code (after run 5's fix); with run 5's other results: every test of the workspace passes — 202 here (CI adds K8's second run: 203), every name of C1 is `ok`, every C8 line written (`EN1` … `EN9`, `N6 sizes`, `V1 20 seeds … finding 10`); V1 (20 seeds, split seeds none) and V1b (20 seeds) pass unchanged |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean, `cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p
+inim-core --all-targets --locked` (MSRV, the new migration) clean; `git am`
+of the patch on a fresh clone of `1ab72e6` gives the same tree.
+
+#### Mutations (source restored after each; each killed by its EN test)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| B1-M1 | no check that the router-proven sender is the card's lane | EN5 |
+| B1-M2 | other pending requests not answered `consumed` at an acceptance | EN5 |
+| B1-M3 | the accepted response does not wait for its lane's E3 | EN7 |
+| B1-M4 | enrollment frames not Datagram2 on every attempt | EN1 (after finding 5) |
+| B1-M5 | a start does not send an unacknowledged request again | EN6 |
+| B1-M6 | a group created before a crash not found by its owed Welcome | EN6 (after finding 6) |
+| B1-M7 | the lane's allowlist without the enrollment Destination | EN1 |
+| B1-M8 | a contact's frame taken on any lane | EN8 |
+| B1-M9 | a settled invitation's `ik` kept on the list | EN4 |
+| B1-M10 | simulated transport without E2 before sending | EN7 |
+| B1-M11 | simulated router: a LeaseSet decrypts with any key | EN4 |
+| B1-M12 | simulated router: a crashed node keeps its sessions | EN6 |
+| B1-M13 | a pasted profile with a refused code point not signed again | EN9 |
+| B1-M14 | a start does not emit the credentials (A5) | EN7 |
+| B1-M15 | an auto-accept request persisted before a crash not accepted on start | EN6 |
+| B1-M16 | a request from an existing contact not dropped | EN5 |
+| B1-M17 | a response not checked against the request it answers | EN5 |
+
+Sizes (EN1): a one-time invitation URI of 459 characters; a request of
+989 B and a response of 437 B, one Datagram2 each; established 1.25 s of
+virtual time after use with the default one-way delay of 250 ms and
+immediate E3.

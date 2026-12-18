@@ -12,7 +12,9 @@ results in [`p4-results.md`](p4-results.md). WP1 complete 2026-12-17
 complete 2026-12-18 (crate `inim-els`, the `els*` stand modes with the Rust
 builder; CI run of record 50167011729; closes AC-P1-F03). WP4 patch A
 complete 2026-12-18 (contact wire formats frozen in ADR-005, ADR-025 in
-force; CI run of record 50192144451; closes AC-T-01).
+force; CI run of record 50192144451; closes AC-T-01). WP4 patch B1
+implemented 2026-12-18, verification pending (one-time invitations on the
+simulated network through ADR-025, migration `0004`; rows EN1 … EN9).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -66,7 +68,8 @@ proof-of-work for link requests.
 Every one is an I2CP session of its own with `inim.requireClientAuthLeaseSet=true`
 and `inim.requireDatagramSender=true`; every LeaseSet is built by the core
 (ADR-018) and padded to T = 82. On enrollment and link Destinations the
-core accepts only `ENROLL_REQ` and drops everything else, counted.
+core accepts only `ENROLL_REQ` and the `ACK`s of its own responses and
+drops everything else, counted (ADR-005 implementation note 1).
 
 ## 4. Shape of the code
 
@@ -133,7 +136,10 @@ AC-T-30. Patches (2026-12-18): **A** formats frozen (ADR-005, ADR-025,
 AC-T-01); **B1** local Destinations and the ADR-025 actions in the node,
 `SimNet` as the transport, migration `0004`, one-time invitations (D01,
 D02, AC-T-02, AC-T-03 on the simulated network; AC-T-04 there and in one
-stand scenario); **B2** the public link with its queue, limits and
+stand scenario; implemented 2026-12-18, rows EN1 … EN9, verification
+pending; lane placement by ADR-023 with keys counted, which WP3 patch 2
+joins for D09; the bootstrap key's expiry waits for rotation in patch C);
+**B2** the public link with its queue, limits and
 blocklist; **C** rotation, `transport.offer`, `card.update`; **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
 AC-T-04, AC-T-05 and AC-T-30 (owner decision D10). Then discovery by npub (ADR-024): first the *verify* points of

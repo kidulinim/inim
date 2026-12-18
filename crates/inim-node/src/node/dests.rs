@@ -1,0 +1,458 @@
+//! The node side of ADR-025: the profile's local Destinations, their
+//! desired state (client lists, allowlists, credentials) derived from the
+//! rows that need each entry, the actions that carry it, the events of the
+//! transport, and placement in lanes (ADR-023 items 1–3, ADR-025 "Capacity
+//! of a lane").
+
+use std::collections::BTreeSet;
+
+use inim_transport_api::{
+    Action, ClientKey, DestKeys, DownReason, ENC_TYPE_X25519, EncKey, Event, LocalId, Refusal,
+    RemoteRef, Role, SecretEncKey, Version,
+};
+use inim_wire::contact::{ContactCard, DestRef, EnrollReq, Invitation, StaticKey};
+use zeroize::Zeroizing;
+
+use super::{CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED, Node, NodeEvent, random32};
+use crate::db::{Db, LocalDestRow};
+use crate::{Dest, MAX_LANES, NodeError, Npub, Result};
+
+/// Where a new peer goes (ADR-023 item 2).
+pub(super) enum Placement {
+    Existing(LocalId),
+    New { n: u8, keys: DestKeys, hash: Dest },
+}
+
+/// Fresh keys of a local Destination: Ed25519 seed, identity X25519 key,
+/// padding block, LeaseSet key of type 4 (§9.3).
+pub(super) fn new_dest_keys() -> DestKeys {
+    DestKeys {
+        seed: Zeroizing::new(random32()),
+        crypto: Zeroizing::new(random32()),
+        padding: random32(),
+        ls_keys: vec![SecretEncKey {
+            enc_type: ENC_TYPE_X25519,
+            key: Zeroizing::new(random32()),
+        }],
+    }
+}
+
+pub(super) fn hash_of(keys: &DestKeys) -> Dest {
+    keys.local_keys().destination().ident_hash()
+}
+
+/// The remote of a card or an invitation (ADR-025 `RemoteRef`).
+pub(super) fn remote_of(d: &DestRef, statics: &[StaticKey]) -> RemoteRef {
+    RemoteRef {
+        signing: d.signing,
+        crypto: d.crypto,
+        padding: d.padding,
+        statics: statics
+            .iter()
+            .map(|s| EncKey {
+                enc_type: s.enc_type,
+                key: s.key,
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn card_remote(card: &ContactCard) -> RemoteRef {
+    remote_of(&card.dest, &card.statics)
+}
+
+pub(super) fn invitation_remote(inv: &Invitation) -> RemoteRef {
+    remote_of(&inv.dest, &inv.statics)
+}
+
+/// The type-4 static of a remote (v1: exactly one, ADR-005).
+fn type4(r: &RemoteRef) -> Vec<[u8; 32]> {
+    r.x25519_statics()
+}
+
+impl Node {
+    /// Lane 1 exists from the first start (ADR-023 item 1).
+    pub(super) fn ensure_lane1(&mut self, now: u64) -> Result<()> {
+        if self
+            .db
+            .local_dests()?
+            .iter()
+            .any(|d| d.role == Role::Lane { n: 1 })
+        {
+            return Ok(());
+        }
+        let keys = new_dest_keys();
+        let hash = hash_of(&keys);
+        self.db.tx(|c| {
+            Db::insert_local_dest(c, Role::Lane { n: 1 }, &keys, &hash, now / 1000)?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn reload_dests(&mut self) -> Result<()> {
+        self.dests = self
+            .db
+            .local_dests()?
+            .into_iter()
+            .map(|d| (d.id, d))
+            .collect();
+        if let Some(d) = self.dests.values().find(|d| d.role == Role::Lane { n: 1 }) {
+            self.lane1 = d.id;
+        }
+        Ok(())
+    }
+
+    pub(super) fn role_of(&self, id: LocalId) -> Option<Role> {
+        self.dests.get(&id).map(|d| d.role)
+    }
+
+    pub(super) fn dest(&self, id: LocalId) -> Result<&LocalDestRow> {
+        self.dests
+            .get(&id)
+            .ok_or(NodeError::Refused("unknown_local"))
+    }
+
+    pub(super) fn enrollment_dest(&self) -> Option<LocalId> {
+        self.dests
+            .values()
+            .find(|d| d.role == Role::Enrollment)
+            .map(|d| d.id)
+    }
+
+    /// The local Destinations: id, role and hash (diagnostics, tests).
+    pub fn local_destinations(&self) -> Vec<(LocalId, Role, Dest)> {
+        self.dests
+            .values()
+            .map(|d| (d.id, d.role, d.hash))
+            .collect()
+    }
+
+    /// Lane 1 (where Phase 3 peers authorized by hash are).
+    pub fn lane1(&self) -> LocalId {
+        self.lane1
+    }
+
+    /// The lane a contact is placed in (lane 1 for a Phase 3 peer).
+    pub fn lane_of(&self, npub: &Npub) -> Option<LocalId> {
+        if !self.dest_of.contains_key(npub) {
+            return None;
+        }
+        Some(self.lane_of.get(npub).copied().unwrap_or(self.lane1))
+    }
+
+    // ------------------------------------------------------ desired state
+
+    /// The client list of `id` (A3), from the rows that hold each key.
+    pub fn clients_of(&self, id: LocalId) -> Result<Vec<ClientKey>> {
+        let mut keys: BTreeSet<ClientKey> = BTreeSet::new();
+        match self.role_of(id) {
+            Some(Role::Lane { .. }) => {
+                for p in self.db.peer_lanes()? {
+                    if p.local_id == id {
+                        keys.insert(p.client_key);
+                    }
+                }
+                for r in self.db.invite_ins()? {
+                    if r.local_id == id && (r.state == IN_REQUESTED || r.state == IN_ACK) {
+                        keys.insert(r.kab_pub);
+                    }
+                }
+            }
+            Some(Role::Enrollment) => {
+                for o in self.db.invite_outs()? {
+                    if o.local_id == Some(id) && o.settled_at.is_none() {
+                        keys.insert(o.ik_pub);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(keys.into_iter().collect())
+    }
+
+    /// The F-4 allowlist of a lane (A4): the type-4 statics of its
+    /// contacts and of the enrollment Destinations its pending requests go
+    /// to.
+    pub fn allowlist_of(&self, id: LocalId) -> Result<Vec<[u8; 32]>> {
+        let mut keys: BTreeSet<[u8; 32]> = BTreeSet::new();
+        for p in self.db.peer_lanes()? {
+            if p.local_id == id
+                && let Ok(card) = ContactCard::decode(&p.card)
+            {
+                keys.extend(type4(&card_remote(&card)));
+            }
+        }
+        for r in self.db.invite_ins()? {
+            if r.local_id == id
+                && r.enroll_open
+                && let Ok(inv) = Invitation::decode(&r.invitation)
+            {
+                keys.extend(type4(&invitation_remote(&inv)));
+            }
+        }
+        Ok(keys.into_iter().collect())
+    }
+
+    /// The credentials of `id` (A5): what it reads each remote's LeaseSet
+    /// with.
+    pub(super) fn credentials_of(
+        &self,
+        id: LocalId,
+    ) -> Result<Vec<(RemoteRef, Zeroizing<[u8; 32]>)>> {
+        let mut out = Vec::new();
+        match self.role_of(id) {
+            Some(Role::Lane { .. }) => {
+                for p in self.db.peer_lanes()? {
+                    if p.local_id == id
+                        && let Ok(card) = ContactCard::decode(&p.card)
+                    {
+                        out.push((card_remote(&card), p.credential.clone()));
+                    }
+                }
+                for r in self.db.invite_ins()? {
+                    if r.local_id == id
+                        && r.enroll_open
+                        && let Ok(inv) = Invitation::decode(&r.invitation)
+                    {
+                        out.push((invitation_remote(&inv), Zeroizing::new(inv.key)));
+                    }
+                }
+            }
+            Some(Role::Enrollment) => {
+                let mine: BTreeSet<[u8; 16]> = self
+                    .db
+                    .invite_outs()?
+                    .into_iter()
+                    .filter(|o| o.local_id == Some(id))
+                    .map(|o| o.id)
+                    .collect();
+                for c in self.db.claims()? {
+                    let live = c.state == CLAIM_PENDING
+                        || c.state == super::CLAIM_ACCEPTED
+                        || c.state == CLAIM_ANSWERED;
+                    if live
+                        && mine.contains(&c.id)
+                        && let Ok(req) = EnrollReq::decode(&c.request)
+                    {
+                        out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(out)
+    }
+
+    // ------------------------------------------------------------ actions
+
+    pub(super) fn emit_open(&mut self, id: LocalId) -> Result<()> {
+        let d = self.dest(id)?;
+        let a = Action::OpenDestination {
+            id,
+            role: d.role,
+            keys: d.keys.clone(),
+        };
+        self.out.push(a);
+        Ok(())
+    }
+
+    pub(super) fn emit_clients(&mut self, id: LocalId) -> Result<()> {
+        let version = self.dest(id)?.clients_version;
+        let keys = self.clients_of(id)?;
+        self.out.push(Action::SetClients { id, version, keys });
+        Ok(())
+    }
+
+    pub(super) fn emit_allowlist(&mut self, id: LocalId) -> Result<()> {
+        let d = self.dest(id)?;
+        if !d.role.allowlist() {
+            return Ok(());
+        }
+        let version = d.allowlist_version;
+        let statics = self.allowlist_of(id)?;
+        self.out.push(Action::SetAllowlist {
+            id,
+            version,
+            statics,
+        });
+        Ok(())
+    }
+
+    pub(super) fn emit_credential(&mut self, id: LocalId, remote: RemoteRef, key: [u8; 32]) {
+        self.out.push(Action::SetCredential {
+            id,
+            remote,
+            key: Zeroizing::new(key),
+        });
+    }
+
+    pub(super) fn emit_clear(&mut self, id: LocalId, remote_hash: Dest) {
+        self.out.push(Action::ClearCredential { id, remote_hash });
+    }
+
+    /// The complete desired state of `id` (ADR-025 decision 3: after every
+    /// start).
+    pub(super) fn emit_full(&mut self, id: LocalId) -> Result<()> {
+        self.emit_open(id)?;
+        self.emit_clients(id)?;
+        self.emit_allowlist(id)?;
+        for (remote, key) in self.credentials_of(id)? {
+            self.emit_credential(id, remote, *key);
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------- placement
+
+    /// ADR-023 item 2 with ADR-025's count of keys: the lowest lane with a
+    /// free slot, else a new lane, at the cap `lanes_full`.
+    pub(super) fn place(&self) -> Result<Placement> {
+        let mut lanes: Vec<(u8, LocalId)> = self
+            .dests
+            .values()
+            .filter_map(|d| match d.role {
+                Role::Lane { n } => Some((n, d.id)),
+                _ => None,
+            })
+            .collect();
+        lanes.sort();
+        for (_, id) in &lanes {
+            if self.clients_of(*id)?.len() < self.lane_keys {
+                return Ok(Placement::Existing(*id));
+            }
+        }
+        let next = lanes.last().map_or(1, |(n, _)| n + 1);
+        if next > MAX_LANES {
+            return Err(NodeError::Refused("lanes_full"));
+        }
+        let keys = new_dest_keys();
+        let hash = hash_of(&keys);
+        Ok(Placement::New {
+            n: next,
+            keys,
+            hash,
+        })
+    }
+
+    /// Inside a transaction: the lane of a placement (inserting a new one).
+    pub(super) fn placed_lane(
+        c: &rusqlite::Connection,
+        p: &Placement,
+        now: u64,
+    ) -> Result<(LocalId, bool)> {
+        match p {
+            Placement::Existing(id) => Ok((*id, false)),
+            Placement::New { n, keys, hash } => Ok((
+                Db::insert_local_dest(c, Role::Lane { n: *n }, keys, hash, now / 1000)?,
+                true,
+            )),
+        }
+    }
+
+    pub(super) fn secret(&self) -> Zeroizing<[u8; 32]> {
+        let mut b = Zeroizing::new([0u8; 32]);
+        b.copy_from_slice(&self.signer.0.to_bytes());
+        b
+    }
+
+    // ------------------------------------------------------------- events
+
+    /// One event of the transport (ADR-025 E1 … E9).
+    pub fn on_transport_event(&mut self, ev: Event, now: u64) -> Result<()> {
+        match ev {
+            Event::Datagram {
+                id, from, bytes, ..
+            } => self.on_datagram(id, from, &bytes, now),
+            Event::SendRefused { id, to } => self.on_send_refused(id, to, now),
+            Event::LeaseSetVerified { id, version } => self.on_leaseset_verified(id, version, now),
+            Event::AllowlistApplied { id, version, .. } => {
+                self.on_allowlist_applied(id, version);
+                Ok(())
+            }
+            Event::DestinationState { id, up } => {
+                self.on_destination_state(id, up);
+                Ok(())
+            }
+            Event::PeerKeyMismatch { id, remote_hash } => {
+                self.on_peer_key_mismatch(id, remote_hash);
+                Ok(())
+            }
+            Event::SessionDown { id, reason, .. } => {
+                self.on_session_down(id, &reason);
+                Ok(())
+            }
+            Event::Refused {
+                id, action, reason, ..
+            } => {
+                self.on_refused(id, action, &reason);
+                Ok(())
+            }
+            Event::CredentialCleared { .. } => {
+                self.bump("credential_cleared");
+                Ok(())
+            }
+        }
+    }
+
+    /// E3: the highest verified client-list version of `id`. What waited
+    /// for it leaves now (an accepted `ENROLL_RESP`, ADR-005 step 5).
+    pub fn on_leaseset_verified(&mut self, id: LocalId, version: Version, now: u64) -> Result<()> {
+        self.alive()?;
+        let v = self.verified.entry(id).or_default();
+        if version > *v {
+            *v = version;
+        }
+        self.bump("leaseset_verified");
+        self.send_ready_responses(now)?;
+        self.pump(now)
+    }
+
+    /// E4.
+    pub fn on_allowlist_applied(&mut self, id: LocalId, version: Version) {
+        let _ = (id, version);
+        self.bump("allowlist_applied");
+    }
+
+    /// E5.
+    pub fn on_destination_state(&mut self, id: LocalId, up: bool) {
+        self.up.insert(id, up);
+        self.bump(if up {
+            "destination_up"
+        } else {
+            "destination_down"
+        });
+    }
+
+    /// E6 (§7.6): nothing was sent to that remote.
+    pub fn on_peer_key_mismatch(&mut self, id: LocalId, remote_hash: Dest) {
+        self.bump("peer_key_mismatch");
+        self.events.push(NodeEvent::PeerKeyMismatch {
+            local: id,
+            remote: remote_hash,
+        });
+    }
+
+    /// E7.
+    pub fn on_session_down(&mut self, id: LocalId, reason: &DownReason) {
+        let _ = id;
+        self.bump(match reason {
+            DownReason::Revoked => "session_down_revoked",
+            _ => "session_down",
+        });
+    }
+
+    /// E8: counted per action; shown in diagnostics.
+    pub fn on_refused(&mut self, id: LocalId, action: inim_transport_api::ActionKind, r: &Refusal) {
+        let _ = (id, r);
+        use inim_transport_api::ActionKind as K;
+        self.bump(match action {
+            K::A1 => "refused_a1",
+            K::A2 => "refused_a2",
+            K::A3 => "refused_a3",
+            K::A4 => "refused_a4",
+            K::A5 => "refused_a5",
+            K::A6 => "refused_a6",
+            K::A7 => "refused_a7",
+        });
+    }
+}

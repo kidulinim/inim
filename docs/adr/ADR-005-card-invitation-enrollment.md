@@ -10,7 +10,9 @@ verified by CI run of record 50192144451 (commit `7abaac1`). Owner
 decision of 2026-12-18: a request carries an optional unverified name and
 note; one text rule for names and notes. The interface to the transport is
 [ADR-025](ADR-025-core-transport-interface.md). Profile event: decided in
-Phase 3 (2026-12-14), unchanged.
+Phase 3 (2026-12-14), unchanged. **One-time invitations implemented**
+2026-12-18 (Phase 4 WP4 patch B1, on the simulated network): section
+[Implementation notes (patch B1)](#implementation-notes-patch-b1).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
 BIP-340 by the signer's npub over the 32-byte message
@@ -24,8 +26,8 @@ documented as such.
 | Destination | Lives | F-4 allowlist | Client list of its Encrypted LeaseSet | Accepts |
 |---|---|---|---|---|
 | **Lane** (ADR-023) | persistent | on: static keys of the peers placed in it | the peers' client keys | everything a peer sends (frames, §6.3) |
-| **Enrollment Destination** | while one or more one-time invitations are outstanding, + 10 min grace | off | one `ik` per outstanding invitation | `ENROLL_REQ` only |
-| **Link Destination** | from creation of a public link until the owner revokes it | off | the link's `lk` | `ENROLL_REQ` only, rate-limited |
+| **Enrollment Destination** | while one or more one-time invitations are outstanding, + 10 min grace | off | one `ik` per outstanding invitation | `ENROLL_REQ` only (and the `ACK`s of its own `ENROLL_RESP`, 2026-12-18) |
+| **Link Destination** | from creation of a public link until the owner revokes it | off | the link's `lk` | `ENROLL_REQ` only, rate-limited (and the `ACK`s of its own `ENROLL_RESP`) |
 
 - All three publish Encrypted LeaseSets with DH client auth, built by the
   core (ADR-018) and padded to the one bucket, T = 82 (App. E item 3, 2026-12-17):
@@ -348,6 +350,68 @@ duplicates, restarts and expired KeyPackages (a fresh one is asked for).
 - Every transition is persisted before its effect leaves the core; after a
   restart each side resumes from its last persisted state.
 
+## Implementation notes (patch B1)
+
+Phase 4 WP4 patch B1, 2026-12-18: one-time invitations on both sides in
+`inim-node` (`node/enroll.rs`, migration `0004`), driven through the actions
+and events of ADR-025 on the simulated network (rows EN1 … EN9 of
+[p4-test-matrix.md](../plans/p4-test-matrix.md)). What the text above left
+open, or what the implementation showed:
+
+1. **The enrollment Destination also takes the `ACK`s of its own
+   responses** (corrected 2026-12-18). "Accepts `ENROLL_REQ` only" would
+   drop the invitee's acknowledgement of `ENROLL_RESP` (step 6), on which
+   step 7 waits. It takes `ENROLL_REQ` from anyone and an `ACK` only from a
+   Destination it has a response outstanding to; everything else is
+   dropped and counted. At a lane, the enrollment Destination of a request
+   sent from that lane is heard before it is a contact, for `ENROLL_RESP`
+   and the `ACK` of the request only. Enrollment frames travel in their own
+   frame layer keyed by (local Destination, remote Destination), every
+   attempt a Datagram2 (§7.4).
+2. **The inviter acknowledges a valid request at once** (step 4): it puts
+   `kAB_priv` from the verified request into the key ring of the enrollment
+   Destination (A5) in the transaction that stores the request, so that it
+   can acknowledge it (the invitee's retries stop, state `requested
+   (acknowledged)`) and later answer it from there. A request with an
+   invalid KeyPackage is dropped unacknowledged; one from an existing
+   contact is dropped (its own core refuses such an invitation); at most 8
+   requests are kept per invitation.
+3. **The accepted response waits for its lane's E3** (step 5, ADR-025
+   decision 4): not only for a new lane — for the client-list version that
+   holds `kBA_pub` in any lane, so that the invitee's first lookup of the
+   inviter's lane finds its key. The response is built and stored with the
+   acceptance and sent unchanged on every attempt and after a restart.
+4. **The cleanup (step 8) at the acknowledgement of the response:** `ik`
+   leaves the list then. A request that arrives between acceptance and
+   cleanup is answered `consumed`; one after the cleanup cannot reach the
+   enrollment Destination any more (its key is off the list) and ends
+   `rejected (timeout)` at its bootstrap expiry, like any unanswered
+   request; a request still pending (`ask`) when its invitation expires is
+   answered `expired`. The enrollment Destination closes 10 min after
+   nothing of it is unsettled.
+5. **Invitee:** `imported` is the preview (nothing stored); using the
+   invitation stores the request, the keys, the KeyPackage and the
+   placement in one transaction (`requested`). The enrollment Destination
+   stays in the lane's allowlist and key ring until 60 s after the
+   enrollment ended (the last `ACK` leaves first) or until the bootstrap
+   expiry. The enrollment KeyPackage is recorded as issued to the inviter
+   once the inviter is a contact, so that the Welcome consumes it like any
+   other (p3-binding §5); otherwise it is deleted.
+6. **Inviter, an unacknowledged acceptance:** a response never
+   acknowledged by the end of the requester's bootstrap window (invitation
+   expiry + 1 h + 60 s) is rolled back: the contact, its keys and its
+   lane entries are removed.
+7. **Restarts:** every state above is persisted before its effect leaves
+   the core; after a start each side resumes (requests and answers sent
+   again, an auto-accept request persisted before a crash accepted, an
+   accepted response waits for E3 again, a group created but not recorded
+   is found by its owed Welcome or as the live 1:1 group, a missed join
+   found). Verified at six crash points and five restarts between steps
+   (row EN6).
+8. **Not yet:** the bootstrap key's expiry and rotation (step 10) come
+   with patch C — until then the bootstrap key stays (expiring it without
+   rotation would cut the contact); the public link with patch B2.
+
 ## Destination migration (lost device)
 
 An unknown Destination may only deliver MLS-protected `EVENT` frames; a
@@ -381,4 +445,7 @@ limits, accept, reject leaves nothing, a blocked npub's requests dropped on
 every link and its contact access revoked while the link keeps working for
 others, revoke stops new requests, no lane address before acceptance).
 Criteria in the Phase 4 matrix before the first run. The formats above:
-rows N1 … N7 (WP4 patch A; AC-T-01 at the object level).
+rows N1 … N7 (WP4 patch A; AC-T-01 at the object level). One-time
+invitations on the simulated network: rows EN1 … EN9 (WP4 patch B1; D01,
+D02, AC-T-02, AC-T-03 on the simulated network and the simulated part of
+AC-T-04, owner decision D10).

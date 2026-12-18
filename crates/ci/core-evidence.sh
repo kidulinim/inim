@@ -8,7 +8,7 @@
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
-#       V2, W1 … W5, N1 … N7, T1 … T5) is listed as "... ok" (CRITERIA below is generated from those tables;
+#       V2, W1 … W5, N1 … N7, T1 … T5, EN1 … EN9) is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -24,7 +24,8 @@
 #       and V8 and V10, whose engine-level harness reports here)
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
-#       ALL OK; and the "N6 sizes" line of p4-test-matrix.md WP4)
+#       ALL OK; and the "N6 sizes" and EN1 … EN9 lines of p4-test-matrix.md
+#       WP4)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
@@ -186,6 +187,15 @@ n4_validity
 n5_contact_fuzz
 n6_invitation_uri
 n7_text_rules
+en1_one_time_invitation
+en2_ask_accept_reject
+en3_expired_and_tampered
+en4_reuse_after_consumption
+en5_replay_and_concurrent_claims
+en6_interrupted_enrollment
+en7_transport_contract
+en8_lane_placement
+en9_profile_text_rule
 "
 
 overall="$OVERALL"
@@ -232,7 +242,8 @@ if [ -f p3-report.txt ]; then
            '^G1 ' '^G2 ' '^G3 ' '^G4 ' '^P1 ' '^P2 ' '^P3 ' '^C1 ' '^C2 .* PASS: ' '^V1 20 seeds .*finding 10: ' '^V1b [0-9]+ seeds' '^V2 ' '^V3 [0-9]+ of [0-9]+ runs' '^B7 ' \
            '^V5 ' '^V6 ' '^V7 ' '^V9 ' '^V11 ' '^V12 ' \
            '^X1 ' '^X2 ' '^X3 current-profile' '^X4 ' '^X5 ' '^X7 ' '^F1 ' '^F2 ' '^F3 ' '^F4 ' '^G0 ' \
-           '^N6 sizes: '; do
+           '^N6 sizes: ' \
+           '^EN1 ' '^EN2 ' '^EN3 ' '^EN4 ' '^EN5 ' '^EN6 ' '^EN7 ' '^EN8 ' '^EN9 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

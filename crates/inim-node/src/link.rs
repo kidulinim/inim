@@ -31,6 +31,10 @@ pub(crate) enum What {
     /// A `RECOVERY` step of the request `request` for `group` (ADR-021
     /// item 10); a newer step of it replaces an older one.
     Recovery { group: Vec<u8>, request: [u8; 32] },
+    /// An `ENROLL_REQ` for the invitation `id` of `inviter` (ADR-005 step 3).
+    EnrollReq { id: [u8; 16], inviter: Npub },
+    /// An `ENROLL_RESP` to `claimant`'s request for the invitation `id`.
+    EnrollResp { id: [u8; 16], claimant: Npub },
 }
 
 /// Outbound frames, all or one peer's.
@@ -92,6 +96,9 @@ pub(crate) struct Link {
     out: BTreeMap<(Npub, [u8; 16]), Outbound>,
     peers: BTreeMap<Npub, PeerLink>,
     next_seq: u64,
+    /// Every attempt as Datagram2: the enrollment link, whose first unit
+    /// goes to a peer that may not hold the sender's LeaseSet (§7.4).
+    d2_only: bool,
 }
 
 /// Datagram kind of an attempt (ADR-002): Datagram3 first, Datagram2 on the
@@ -121,6 +128,14 @@ pub fn retry_delay_ms(frame: &[u8; 16], peer: &Npub, attempt: u32) -> u64 {
 }
 
 impl Link {
+    /// A link that sends every attempt as Datagram2 (§7.4: enrollment).
+    pub fn d2_only() -> Link {
+        Link {
+            d2_only: true,
+            ..Link::default()
+        }
+    }
+
     pub fn is_idle(&self) -> bool {
         self.out.is_empty() && self.peers.values().all(|p| p.queue.is_empty())
     }
@@ -242,7 +257,11 @@ impl Link {
             return;
         };
         ob.attempt += 1;
-        let kind = kind_of_attempt(ob.attempt);
+        let kind = if self.d2_only {
+            DatagramKind::D2
+        } else {
+            kind_of_attempt(ob.attempt)
+        };
         let all: Vec<u16> = (0..ob.units.len() as u16).collect();
         let mut send: Vec<u16> = all
             .iter()
@@ -348,6 +367,14 @@ impl Link {
 
     pub fn retry(&mut self, peer: &Npub, frame: &[u8; 16]) {
         self.start_attempt(peer, frame);
+    }
+
+    /// Whether any frame to `peer` is outbound.
+    pub fn has_peer(&self, peer: &Npub) -> bool {
+        self.out
+            .range((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+            .next()
+            .is_some()
     }
 
     pub fn remove(&mut self, peer: &Npub, frame: &[u8; 16]) -> Option<Outbound> {
