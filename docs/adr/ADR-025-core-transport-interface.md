@@ -110,11 +110,11 @@ drops everything else, counted (ADR-005); the transport does not filter.
 | # | Event | Meaning | Node call |
 |---|---|---|---|
 | E1 | `Datagram { id, from: hash, kind, bytes }` | a datagram whose sender the router proved (F-9, `inim.requireDatagramSender`); a Datagram2's signature is also verified by the transport over **this** Destination's hash (the receiver's check caught upstream bug U1, WP1 mutation M2) | `on_datagram(id, from, bytes, now)` |
-| E2 | `SendRefused { id, to }` | I2CP `MessageStatus` 5: the F-4 allowlist of `id` does not hold `to`'s key (patch 0021) | `on_send_refused(id, to, now)` |
+| E2 | `SendRefused { id, to }` | I2CP `MessageStatus` 5: the F-4 allowlist of `id` does not hold `to`'s key (patch 0021) (see amendment item 2) | `on_send_refused(id, to, now)` |
 | E3 | `LeaseSetVerified { id, version }` | the **highest** client-list version of `id` confirmed so far (lower ones are implied): a LeaseSet was verified (F-5) whose `published` ≥ that of the first LeaseSet built with this version (C-6). This is `router_confirmed` of §7.9 B.7. It may come again after a reconnection to the router; the node handles it idempotently | `on_leaseset_verified` |
 | E4 | `AllowlistApplied { id, version, sessions_closed }` | the router answered A4; `sessions_closed` is the `revoked` field of the `allowlist.remove` answer (the sessions it revoked; `ecies_sessions` counts every session of the Destination). 0 when nothing was removed | `on_allowlist_applied` |
 | E5 | `DestinationState { id, up }` | the session is ready (its first LeaseSet taken) or down (session ended; the router or the control connection gone — then for every `id`, and the transport re-applies on reconnection) | `on_destination_state` |
-| E6 | `PeerKeyMismatch { id, remote_hash }` | a resolved LeaseSet of a remote whose Destination hash differs from its `RemoteRef`, or whose encryption keys are not all in its `ecies_static_pub[]` (§7.6): nothing was sent to it | `on_peer_key_mismatch` |
+| E6 | `PeerKeyMismatch { id, remote_hash }` | a resolved LeaseSet of a remote whose Destination hash differs from its `RemoteRef`, or whose encryption keys are not all in its `ecies_static_pub[]` (§7.6): nothing was sent to it (see amendment item 2) | `on_peer_key_mismatch` |
 | E7 | `SessionDown { id, static_key, reason }` | F-5 `session_down` (for example `revoked` by F-4): counted, shown in diagnostics | `on_session_down` |
 | E8 | `Refused { id, action, version, reason }` | the transport or the router refused an action: A1 with other keys than the open session; A3 with more than 78 keys or refused at the router (F-12); A4 for a role without F-4; A7 longer than 6 571 bytes or for an unknown `id`; an operation the control channel answered with `ok: false` (its code is the `reason`). `action` names A1 … A7, `version` is set for A3 and A4. A lost connection is not a refusal (E5). **A refused LeaseSet:** the transport never publishes an older client list instead (that would give a revoked contact its access back); it hands the refused version over once more with a newer `published`, in case the refusal was one of time (C-3); refused again, the Destination stays down (E5 and E8) until the node sends a new A3 | `on_refused` |
 | E9 | `CredentialCleared { id, remote_hash, existed, sessions_closed }` | the answer to A6: `existed` = `removed` of `keyring.remove`; `sessions_closed` = before − after of its `ecies_sessions`, the only count `keyring.remove` gives | `on_credential_cleared` |
@@ -188,6 +188,47 @@ under test is the one WP3 runs.
   contract.
 - p4-plan §4: keys, client lists, allowlists and credentials belong to
   `inim-node`; `inim-transport` holds them in memory and applies them.
+
+## Amendment of 2026-12-18 (WP3 author, patch 0)
+
+1. **Where the types live.** A1 … A7, E1 … E9 and their types are the
+   crate `inim-transport-api` (data only, no I/O, no async, no engine):
+   `inim-node` emits them, `inim-transport` applies them. A1 is
+   `Action::OpenDestination`, …, E9 `Event::CredentialCleared`; the refusal
+   reasons of E8 are `Refusal`, the reasons of E7 `DownReason`. The order of
+   decision 4 is `ActionKind::is_state` and `ActionKind::delays_sends`.
+2. **MessageStatus 5 is not only F-4, and how E6 is found** (§7.6). In
+   i2pd a send gets status 5 when the router has no routing session for
+   the remote — F-4's outbound refusal of patch 0021 — and also when it has
+   **no outbound tunnel or no lease of the remote that has not expired**
+   (`I2CPDestination::SendMsg`). The second is transient, and the node
+   ends application messages on E2 (ADR-021 item 8). Nor does a status
+   say which key the router refused, or for which remote. So:
+   - **E2** only when the allowlist of `id` (A4, the node's own decision)
+     does not hold every type-4 static of the remote. The transport checks
+     this **before it sends**: E2 comes without a send and without waiting
+     for the router (the node's `SimNet` does the same). An enrollment or
+     link Destination has no allowlist and gives no E2. Any other status 5
+     is not reported: the frame layer retries, and the transport looks the
+     remote up again before its next send.
+   - **E6, the Destination hash**: after each resolution, against the
+     `RemoteRef`, before anything is sent, on every role.
+   - **E6, the LeaseSet key**: of a remote's LeaseSet keys the router keeps
+     and encrypts to one, the one it picks (i2pd keeps no other); that key
+     is the one checked. WP3 patch 1 adds an L1 patch (0022, INIM policy
+     like 0021, not for i2pd-hardened): with a session option that the
+     transport sets on every session, the router opens no session, new or
+     existing, to a remote whose picked key is not among the statics A5
+     gave for that remote (`keyring.set`, field `static`), and an F-5 event
+     `outbound_refused` gives the remote's hash, the refused key and the
+     reason (`allowlist` for patch 0021, `pinned` for 0022). A refused key
+     not in the remote's `ecies_static_pub[]` is E6. Nothing was sent, on
+     every role. F-5 `session_up` is not used for E6: it names no remote,
+     and for an outbound session it comes only with the remote's reply.
+3. **A3 before the first lease.** A session that has no lease yet cannot
+   publish (F-12 refuses a LeaseSet without a lease). A3 is then kept and
+   counts as answered for decision 4; its LeaseSet goes out with the
+   router's first RequestVariableLeaseSet.
 
 ## Specification (proposed for v0.12)
 

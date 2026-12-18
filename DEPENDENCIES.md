@@ -82,7 +82,7 @@ dependencies as resolved on 2026-12-14:
 
 | Crate | Version | Use |
 |---|---|---|
-| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous) |
+| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous); `inim-i2cp`'s async clients, behind its feature `client` (2026-12-18: without it `inim-i2cp` has no tokio, as `inim-node` and `inim-transport-api` use it) |
 | `clap` | 4.6.1 | CLI / daemon arguments |
 | `serde` / `serde_json` | 1.0.228 / 1.0.157 | JSON-RPC (local IPC) |
 | `argon2` | 0.5.3 | passphrase KDF |

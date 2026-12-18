@@ -16,7 +16,15 @@ sha2.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "time"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"], optional = true }
+
+[features]
+default = ["client"]
+# The async I2CP and control-channel clients (modules `client`, `control`),
+# over tokio. Without it the crate is the sans-IO part only: keys and
+# addresses, the messages as bytes, the plain LeaseSet2, Datagram2/3 — what
+# `inim-node`, `inim-els` and `inim-transport-api` use (ADR-025).
+client = ["dep:tokio"]
 
 [dev-dependencies]
 hex.workspace = true
@@ -24,3 +32,12 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 
 [lints]
 workspace = true
+
+# Both test the clients (the control frames, the stand).
+[[test]]
+name = "vectors"
+required-features = ["client"]
+
+[[test]]
+name = "stand"
+required-features = ["client"]

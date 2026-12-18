@@ -77,6 +77,45 @@ impl Destination {
         Sha256::digest(&self.0[..]).into()
     }
 
+    /// The Destination of these public parts in the INIM shape (the compact
+    /// form of ADR-005: Ed25519 public key, identity X25519 public key,
+    /// padding block; `RemoteRef` of ADR-025). The same 391 bytes as
+    /// [`LocalKeys::from_parts`] builds from the secrets.
+    pub fn from_parts(signing: &[u8; 32], crypto: &[u8; 32], padding: &[u8; 32]) -> Self {
+        let mut d = Box::new([0u8; DEST_LEN]);
+        d[..32].copy_from_slice(crypto);
+        for i in 1..8 {
+            d[32 * i..32 * (i + 1)].copy_from_slice(padding);
+        }
+        for i in 0..3 {
+            d[256 + 32 * i..256 + 32 * (i + 1)].copy_from_slice(padding);
+        }
+        d[SIGNING_KEY_AT..SIGNING_KEY_AT + 32].copy_from_slice(signing);
+        d[384] = CERT_KEY;
+        d[385..387].copy_from_slice(&4u16.to_be_bytes());
+        d[387..389].copy_from_slice(&SIG_TYPE_ED25519.to_be_bytes());
+        d[389..391].copy_from_slice(&CRYPTO_TYPE_X25519.to_be_bytes());
+        Destination(d)
+    }
+
+    /// The compact form (signing key, identity X25519 key, padding block)
+    /// when this Destination has the INIM shape — one 32-byte padding block
+    /// repeated 7 + 3 times — else `None` (such a Destination cannot be put
+    /// in a card; ADR-005).
+    pub fn compact(&self) -> Option<([u8; 32], [u8; 32], [u8; 32])> {
+        let mut p = [0u8; 32];
+        p.copy_from_slice(&self.0[32..64]);
+        let blocks = (1..8)
+            .map(|i| &self.0[32 * i..32 * (i + 1)])
+            .chain((0..3).map(|i| &self.0[256 + 32 * i..256 + 32 * (i + 1)]));
+        for b in blocks {
+            if b != p {
+                return None;
+            }
+        }
+        Some((self.signing_key(), self.crypto_key(), p))
+    }
+
     /// The Ed25519 public key.
     pub fn signing_key(&self) -> [u8; 32] {
         let mut k = [0u8; 32];
@@ -180,21 +219,13 @@ impl LocalKeys {
     /// the padding block (deterministic; for vectors and for reloading).
     pub fn from_parts(seed: &[u8; 32], crypto: &[u8; 32], padding: &[u8; 32]) -> Self {
         let signing = SigningKey::from_bytes(seed);
-        let mut d = Box::new([0u8; DEST_LEN]);
-        d[..32].copy_from_slice(&x25519_public(crypto));
-        for i in 1..8 {
-            d[32 * i..32 * (i + 1)].copy_from_slice(padding);
-        }
-        for i in 0..3 {
-            d[256 + 32 * i..256 + 32 * (i + 1)].copy_from_slice(padding);
-        }
-        d[SIGNING_KEY_AT..SIGNING_KEY_AT + 32].copy_from_slice(&signing.verifying_key().to_bytes());
-        d[384] = CERT_KEY;
-        d[385..387].copy_from_slice(&4u16.to_be_bytes());
-        d[387..389].copy_from_slice(&SIG_TYPE_ED25519.to_be_bytes());
-        d[389..391].copy_from_slice(&CRYPTO_TYPE_X25519.to_be_bytes());
+        let dest = Destination::from_parts(
+            &signing.verifying_key().to_bytes(),
+            &x25519_public(crypto),
+            padding,
+        );
         LocalKeys {
-            dest: Destination(d),
+            dest,
             signing,
             crypto: Zeroizing::new(*crypto),
         }
@@ -266,6 +297,31 @@ impl LocalKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-025 `RemoteRef`: the Destination rebuilt from its public parts
+    /// is byte for byte the one `LocalKeys` builds from the secrets, and its
+    /// compact form gives the parts back; a Destination whose padding is not
+    /// one repeated block has no compact form.
+    #[test]
+    fn destination_from_public_parts() {
+        for _ in 0..256 {
+            let k = LocalKeys::generate().expect("rng");
+            let d = k.destination();
+            let (s, c, p) = d.compact().expect("INIM shape");
+            assert_eq!(s, d.signing_key());
+            assert_eq!(c, d.crypto_key());
+            let r = Destination::from_parts(&s, &c, &p);
+            assert_eq!(r.as_bytes(), d.as_bytes());
+            assert_eq!(r.ident_hash(), d.ident_hash());
+        }
+        let k = LocalKeys::from_parts(&[1; 32], &[2; 32], &[3; 32]);
+        for at in [32usize, 255, 256, 351] {
+            let mut b = *k.destination().as_bytes();
+            b[at] ^= 1;
+            let other = Destination::parse(&b).expect("parse");
+            assert!(other.compact().is_none(), "padding byte {at} changed");
+        }
+    }
 
     fn fixed() -> LocalKeys {
         LocalKeys::from_parts(&[1u8; 32], &[2u8; 32], &[3u8; 32])

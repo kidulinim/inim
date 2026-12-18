@@ -111,7 +111,16 @@ results, now product level); revocation returns `router_confirmed` only on
 Destination dropped; re-resolution after session (re)creation and after
 00:00 UTC; lanes with a test-only lane size so that a stand of a few
 profiles exercises lane 2. Rows: D05, D09, AC-T-06 … AC-T-10 (product
-level), AC-T-31.
+level), AC-T-31. Patches (2026-12-18): **0** the ADR-025 types in
+`inim-transport-api` (shared with WP4 patch B1) and `inim-i2cp`'s feature
+`client`, the `Destination` from its public parts; **1** `inim-transport`
+for one profile on the stand, with L1 patch 0022 (the router opens no
+session to a remote's LeaseSet key outside the statics A5 gave for it, on
+every role, and reports it by the F-5 event `outbound_refused`: E6 with
+nothing sent; ADR-025 amendment item 2): D05, AC-T-06 … AC-T-10, the restarts,
+re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
+WP4's placement: D09, AC-T-31 (at the first stand run with both,
+ADR-025).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

@@ -136,6 +136,34 @@ script behaves as before.
 | P5 | `p4-els-live.log`: `live_against_i2pd ... ok`, `1 passed`, no `FAILED`; `p4-run.txt`: `els_live rc=0` |
 | P6 | for each of the four modes: `p4-run.txt` `els_mode <mode> rc=0`; `els/<mode>.txt` has the probe's `PASS`, exactly the mode's count of `OK(<mode>)` lines, no `FAIL`, at least one F-12 accept line, and each accept line matches a line of `els-builder.log` (3991 bytes); every line of `els-builder.log` has 3991 bytes and 82 entries + leases |
 
+## WP3 — Transport with lanes (`crates/inim-transport`, `crates/inim-transport-api`)
+
+WP3 comes in three patches (plan §5): **0** the ADR-025 types and the
+`inim-i2cp` split, so that WP4 patch B1 and WP3 build on the same types;
+**1** the transport of one profile on the stand (D05, AC-T-06 … AC-T-10, the
+E-7 restarts at product level, re-resolution, `peer_key_mismatch`, the
+revocation order of §7.9 B), with L1 patch 0022 (a remote's LeaseSet key
+pinned to the statics A5 gave for it, on every role, and the new F-5 event
+`outbound_refused`; ADR-025 amendment item 2); **2** lanes over WP4's placement (D09,
+AC-T-31, at the first stand run with both, ADR-025). The criteria of each
+patch are written here before its first run.
+
+### Patch 0 — the interface types (job `core`)
+
+Criteria fixed on 2026-12-18, before the first run. No register row closes
+with it.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| T1 | `destination_from_public_parts` (`inim-i2cp`) | 256 random Destinations: `Destination::from_parts` of the compact form (signing key, identity X25519 key, padding block) rebuilds the 391 bytes and the hash `LocalKeys` builds; `compact()` gives the parts back; a Destination with one padding byte changed (four places) has no compact form |
+| T2 | `remote_ref_is_the_local_destination` | the `RemoteRef` of a `DestKeys` has the Destination, hash, b33 (client auth), key-ring id of `LocalKeys`, and the public half of the LeaseSet key as its type-4 static |
+| T3 | `keys_compare_and_need_one_x25519_key` | the same keys compare equal (A1 no-op), another LeaseSet key is other keys (A1 refused); no type-4 LeaseSet key or two give none (A1 refused) |
+| T4 | `roles_and_order` | F-4 on for lanes only; light tunnels for enrollment and link; lanes 1 … 8 supported, 0, 9 and discovery not; A1 … A6 are state actions; A1, A2, A4, A5, A6 delay sends, A3 and A7 do not (decision 4); F-5 reasons mapped |
+| T5 | `bounds_match_their_crates` · `debug_prints_no_secret` | `MAX_CLIENT_KEYS` = `inim_els::MAX_CLIENTS` (78), `MAX_DATAGRAM` = `inim_wire::FRAME_SIZE` (6 571); `Debug` of `DestKeys`, A1 and A5 shows no byte of a secret; `DestKeys` and A1 show the own Destination's address, A5 and `RemoteRef` no remote address or hash (spec §4 "Logging": no contact lists; ADR-025 decision 5) |
+
+Also in job `msrv`: `inim-transport-api` builds on Rust 1.90, and
+`inim-i2cp` builds without its feature `client` (no tokio).
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

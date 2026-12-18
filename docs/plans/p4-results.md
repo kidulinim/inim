@@ -168,6 +168,39 @@ On the stand: M9 as the builder of `els1` — the router refused the LeaseSet
 (`Client cookie DH not found`, F-12 refused), C1, C3 and rows 1–4 FAIL,
 rc 1.
 
+## WP3 — Transport with lanes (`crates/inim-transport`)
+
+### Patch 0 — the interface types
+
+**Status:** implemented; CI run of record pending.
+
+Local run (2 cores, toolchain 1.97.1 and the MSRV 1.90): `inim-i2cp` 27
+unit tests (T1 new) and its two vector tests; `inim-transport-api` 5 tests
+(T2 … T5); `inim-els` and `inim-wire` unchanged and passing; clippy
+`-D warnings` and fmt clean; `inim-i2cp --no-default-features --all-targets`
+builds and lints (no tokio), `inim-transport-api` has no tokio in its tree.
+
+Mutations (source restored after each): M1 three padding blocks in the
+signing area → two (killed by T1 and `layout`); M2 `compact()` skipping the
+signing area's blocks (T1); M3 A3 delaying sends (T4); M4 `same_as`
+ignoring the number of LeaseSet keys (T3 — survived the first version of
+T3, which then got the assertion "one more LeaseSet key is other keys");
+M5 `Debug` of A5 printing the key (T5); M6 F-4 on for enrollment and link
+Destinations (T4).
+
+Found by the WP4 author's review (2026-12-18, before the first run): `Debug`
+of A5 printed the remote's b32, and `RemoteRef`'s derived `Debug` its keys;
+logged remotes add up to a contact list (spec §4 "Logging", ADR-025
+decision 5). Now A5 prints only `id` and `RemoteRef` only its number of
+statics; T5 checks that the own Destination's address is printed and a
+remote's is not. His test looked only for the b32 and a hex hash; the
+derived `Debug` prints keys as a list of numbers, so it gained checks of the
+remote's key bytes in three forms. Mutations: M7 `RemoteRef` back to the
+derived `Debug`; M8 A5 printing the remote's b32; M9 `RemoteRef` printing
+its hash as `{:02x?}`; M10 printing its padding; M11 printing its signing
+key in hex; M12 A1 without the own address — all killed by T5. The
+review's version of the test killed only M8.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

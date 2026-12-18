@@ -8,7 +8,7 @@
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
-#       V2, W1 … W5, N1 … N7) is listed as "... ok" (CRITERIA below is generated from those tables;
+#       V2, W1 … W5, N1 … N7, T1 … T5) is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -173,6 +173,12 @@ every_client_and_the_self_entry_open_it_nobody_else
 c3_rules
 client_list_limits
 i2pd_vectors
+destination_from_public_parts
+remote_ref_is_the_local_destination
+keys_compare_and_need_one_x25519_key
+roles_and_order
+bounds_match_their_crates
+debug_prints_no_secret
 n1_contact_codec
 n2_contact_signatures
 n3_contact_vectors

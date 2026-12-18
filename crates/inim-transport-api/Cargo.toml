@@ -1,0 +1,23 @@
+[package]
+name = "inim-transport-api"
+description = "INIM core <-> transport interface: the actions and events of ADR-025 (Phase 4 WP3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Data only: no I/O, no async, no engine. Shared by inim-node (WP4, emits
+# the actions) and inim-transport (WP3, applies them).
+[dependencies]
+inim-i2cp.workspace = true
+zeroize.workspace = true
+
+# The bounds here must be the ones of the crates that enforce them.
+[dev-dependencies]
+inim-wire.workspace = true
+inim-els.workspace = true
+
+[lints]
+workspace = true
