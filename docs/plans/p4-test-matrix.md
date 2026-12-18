@@ -146,7 +146,9 @@ revocation order of §7.9 B), with L1 patch 0022 (a remote's LeaseSet key
 pinned to the statics A5 gave for it, on every role, and the new F-5 event
 `outbound_refused`; ADR-025 amendment item 2); **2** lanes over WP4's placement (D09,
 AC-T-31, at the first stand run with both, ADR-025). The criteria of each
-patch are written here before its first run.
+patch are written here before its first run. Patch 1 is delivered in two
+parts: **1a** the fork patch 0022 with its own `build-i2pd-fork` run, **1b**
+the transport on the stand (`build-core`), which uses the fork with 0022.
 
 ### Patch 0 — the interface types (job `core`)
 
@@ -166,6 +168,45 @@ Also in job `msrv`: `inim-transport-api` builds on Rust 1.90, and
 
 **Met** in CI run 50238780248 (commit `7b595d8`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
+
+### Patch 1a — fork patch 0022: remote keys pinned, `outbound_refused` (workflow `build-i2pd-fork`)
+
+Criteria fixed on 2026-12-19, before the first run. No register row closes
+with it (it serves AC-T-08 at product level in patch 1b).
+
+With the session option `inim.pinRemoteKeys=true`, `GetRoutingSession` gives
+no session, new or existing, to a remote Destination whose ECIES-X25519
+static key is not among the static keys the key ring holds for that remote
+(`keyring.set` field `static`); a refusal is counted and reported by the F-5
+event `outbound_refused` {`remote`, `static`, `reason`}, which F-4's outbound
+refusal of 0021 now also sends (`reason` `allowlist`). Unit test
+`tests/test-outbound-pinned.cpp`, in-process, no network:
+
+| Row | Pass criterion |
+|---|---|
+| Q1 | `inim.pinRemoteKeys`: off by default, on with `true`, off with `false` |
+| Q2 | option off: a session whatever the key ring holds; no event, pin counter 0 (stock) |
+| Q3 | on: the key-ring id used is `SHA256(sig type ‖ signing key)`, the one `inim-i2cp` computes (`keyring_id`) and `BlindedPublicKey::GetIdentHash`; the remote's key among its pinned keys → a session, no event |
+| Q4 | on: the remote's LeaseSet key not pinned → no session (new or existing), nothing added to the session map, pin counter + 1 each time, F-4 counter unchanged; event {`remote` = the remote's identity hash, `static` = the refused key, `pinned`}; its pinned key still gets a session |
+| Q5 | on: no key-ring entry, an empty key list, an entry removed by `RemoveKeyRingKey` → no session (fail closed), event `pinned` each |
+| Q6 | on: an existing session to the key is not used once the key is no longer pinned (it stays in the map, not revoked); pinned again → used |
+| Q7 | on, with the F-4 allowlist: a key off the allowlist → `allowlist` (0021's counter; checked first, pin counter unchanged); allowlisted but not pinned → `pinned`; allowlisted and pinned → a session |
+| Q8 | on: a router (not a Destination) gets its session; an ElGamal Destination → none, event with an all-zero `static` |
+| Q9 | control channel: `outbound_refused` is a subscribable name (eight names accepted; a repeated name → `bad_args`); the frame carries `t`, `ev`, `dest`, `seq`, `remote`, `static`, `reason`; a subscription without a list receives it too |
+
+Evidence (workflow `build-i2pd-fork`, `ci-evidence.sh`): the line
+`test-outbound-pinned: all checks passed` in both images (regular and
+`-DINIM_TEST_HOOKS`, V2 ≥ 2); V4 the series `0001`–`0022` applied (22/22); V5
+compile lines for `Garlic.cpp`, `Destination.cpp`, `InimControl.cpp`; every
+other row of the run as before (V1–V10, the `e1` parts). The new event is
+predicate-checked by every existing stand mode except `ev1`, whose
+criterion 7 lists the allowed events; `ev1` sends to no remote, so it gets
+none.
+
+Also on the same commit, workflow `build-core`: job `p4-stand` builds its
+router from the whole series, so from this commit on it carries 0022 (the
+option is off in every existing stand row). `validation: C1-C9 ok` and
+`P1-P6 ok` as before: the baseline for patch 1b.
 
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 

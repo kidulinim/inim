@@ -1,0 +1,741 @@
+From 84361acd6949074460ada311a5edea2f66c82d07 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:00:00 +0000
+Subject: [PATCH] Pinned remote keys: no outbound session to a key the key ring
+ does not pin; F-5 event outbound_refused
+
+INIM fork patch 0022 (INIM ADR-025 amendment item 2; docs/plans/p4-test-matrix.md
+WP3 patch 1a, rows Q1-Q9).
+
+The core gives the router, with each remote's credential, the static keys of
+that remote's card or invitation (keyring.set field static; until now used
+only to close sessions on revoke). A send to the remote still went to
+whatever ECIES-X25519 key the remote's LeaseSet carried: on a lane F-4 of
+0021 refused a key off the allowlist, but on an enrollment or link
+Destination (allowlist off) nothing checked it, and over I2CP a refused send
+is only MessageStatus 5 -- the same status as no outbound tunnel or no live
+lease -- so the core could not tell a wrong key from a transient failure.
+
+- Destination.h, Destination.cpp: session option inim.pinRemoteKeys
+  (true/false, default false), read in LeaseSetDestination's constructor
+  like the allowlist, so I2CP sessions get it. IsOutboundPinned
+  (destination): with the option on, a remote Destination's static key (as
+  GetRoutingSession reads it) must be among the key ring's static keys for
+  that remote; the entry is found by the remote's key-ring id
+  SHA256(sig type || signing key), computed from its identity, so it does
+  not matter how its LeaseSet reached the cache. No entry, an empty list or
+  no ECIES-X25519 key: refused (fail closed). Routers are not remotes.
+- Garlic.h, Garlic.cpp: GetRoutingSession checks IsOutboundPinned after
+  0021's IsOutboundAllowed and gives no session, new or existing. Refusals
+  counted (GetNumPinRefusals) and logged "Garlic: outbound session to a key
+  not pinned for its destination refused: <n> since last report;
+  total=<t>" at the cadence of the F-4 lines. Both refusals call the new
+  listener method OnOutboundRefused (remote identity hash, static key --
+  all zero without an ECIES-X25519 key -- and reason "allowlist" or
+  "pinned").
+- InimControl.h, InimControl.cpp: F-5 event outbound_refused {remote,
+  static, reason}, subscription bit 128; a subscription takes 1-8 names,
+  one without a list gets it too.
+
+Over I2CP a refused send still gets MessageStatus 5; the event says which
+key of which remote was refused, so the core reports a key mismatch only
+for a mismatch. With the option off and F-4 off nothing changes; 0021's
+refusal, counter and log line are unchanged.
+
+tests/test-outbound-pinned.cpp (new), rows Q1-Q9: the option; off is
+stock; the key-ring id is the one inim-i2cp computes; pinned -> session;
+not pinned -> none, nothing added, counted, event; no entry, empty list,
+entry removed -> none; an existing session not used once unpinned; with
+F-4 the allowlist is checked first; a router keeps its session, an ElGamal
+destination is refused with a zero key; the event over the control channel.
+
+INIM policy, not for i2pd-hardened (as 0020, 0021).
+---
+ libi2pd/Destination.cpp        |  30 +++
+ libi2pd/Destination.h          |   7 +-
+ libi2pd/Garlic.cpp             |  37 +++
+ libi2pd/Garlic.h               |  14 ++
+ libi2pd_client/InimControl.cpp |  11 +-
+ libi2pd_client/InimControl.h   |   3 +-
+ tests/Makefile                 |   7 +-
+ tests/test-outbound-pinned.cpp | 413 +++++++++++++++++++++++++++++++++
+ 8 files changed, 518 insertions(+), 4 deletions(-)
+ create mode 100644 tests/test-outbound-pinned.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 1b27ad2d..20246249 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -110,6 +110,14 @@ namespace client
+ 				// every destination -- I2CP sessions (I2CPDestination, the INIM path,
+ 				// ADR-018) as well as tunnels.conf destinations (ClientDestination).
+ 				ReadAllowlist (params);
++				// INIM fork patch 0022: read in the common base as the allowlist, so it
++				// applies to I2CP sessions (the INIM path) and every other destination
++				bool pin = false;
++				if (params->Get (INIM_PARAM_PIN_REMOTE_KEYS, pin) && pin)
++				{
++					m_PinRemoteKeys = true;
++					LogPrint (eLogInfo, "Destination: outbound sessions pinned to the key ring's static keys");
++				}
+ 			}
+ 		}
+ 		catch (std::exception & ex)
+@@ -1855,6 +1863,28 @@ namespace client
+ 			}
+ 	}
+ 
++	bool LeaseSetDestination::IsOutboundPinned (const i2p::data::RoutingDestination& destination) const
++	{
++		// INIM fork patch 0022 (INIM policy, ADR-025 amendment item 2): the remote's static
++		// key must be one the key ring holds for it (keyring.set field static, set by the
++		// core from the remote's card or invitation). Fail closed: no entry, no key list or
++		// no ECIES-X25519 key is a refusal. Routers are not remotes.
++		if (!m_PinRemoteKeys || !destination.IsDestination ()) return true;
++		if (destination.GetEncryptionType () < i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
++			return false;
++		uint8_t staticKey[32];
++		destination.Encrypt (nullptr, staticKey); // the static key, as GetRoutingSession reads it
++		// the remote's key-ring id, SHA256(sig type || signing key) as a b33 carries it
++		// (F-1): independent of how its LeaseSet reached the cache
++		auto blindedIdent = i2p::data::BlindedPublicKey (destination.GetIdentity ()).GetIdentHash ();
++		std::lock_guard<std::mutex> lock (m_KeyRingMutex);
++		auto it = m_KeyRingSessionKeys.find (blindedIdent);
++		if (it == m_KeyRingSessionKeys.end ()) return false;
++		for (const auto& k: it->second)
++			if (!memcmp (k, staticKey, 32)) return true;
++		return false;
++	}
++
+ 	void LeaseSetDestination::ReadAllowlist (const i2p::util::Mapping * params)
+ 	{
+ 		// INIM fork F-4: inim.allowlist=true enables the inbound allowlist; the
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index 7fcd5a85..1c6b5e53 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -84,6 +84,8 @@ namespace client
+ 	// INIM fork F-4: inbound allowlist by the sender's ECIES-X25519 static key
+ 	const char INIM_PARAM_ALLOWLIST[] = "inim.allowlist"; // true/false, default false
+ 	const char INIM_PARAM_ALLOWLIST_KEY[] = "inim.allowlist.key"; // group of inim.allowlist.key.nnn = static public key, base64
++	// INIM fork patch 0022: outbound sessions only to a static key the key ring pins for the remote
++	const char INIM_PARAM_PIN_REMOTE_KEYS[] = "inim.pinRemoteKeys"; // true/false, default false
+ 
+ 	// latency
+ 	const char I2CP_PARAM_MIN_TUNNEL_LATENCY[] = "latency.min";
+@@ -239,6 +241,7 @@ namespace client
+ 			void HandleCleanupTimer (const boost::system::error_code& ecode);
+ 			void CleanupRemoteLeaseSets ();
+ 			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4: every destination type
++			bool IsOutboundPinned (const i2p::data::RoutingDestination& destination) const override; // INIM fork patch 0022
+ 
+ 		private:
+ 
+@@ -282,13 +285,15 @@ namespace client
+ 			// time. See ADR-008 and ADR-019.
+ 			std::map<i2p::data::IdentHash, i2p::data::Tag<32> > m_KeyRing; // INIM fork F-1: key ring by blinded ident
+ 			std::map<i2p::data::IdentHash, std::pair<i2p::data::IdentHash, i2p::data::IdentHash> > m_KeyRingCacheKeys; // blindedIdent -> (real ident, store hash) for cache eviction on revoke
+-			std::map<i2p::data::IdentHash, std::vector<i2p::data::Tag<32> > > m_KeyRingSessionKeys; // blindedIdent -> peer ECIES static keys, to terminate sessions on revoke
++			std::map<i2p::data::IdentHash, std::vector<i2p::data::Tag<32> > > m_KeyRingSessionKeys; // blindedIdent -> peer ECIES static keys, to terminate sessions on revoke; with inim.pinRemoteKeys also the only keys an outbound session may use (patch 0022)
++			bool m_PinRemoteKeys = false; // INIM fork patch 0022: inim.pinRemoteKeys, set in the constructor
+ 		public:
+ 			// for HTTP only
+ 			int GetNumRemoteLeaseSets () const { return m_RemoteLeaseSets.size (); };
+ 			const decltype(m_RemoteLeaseSets)& GetLeaseSets () const { return m_RemoteLeaseSets; };
+ 			bool IsEncryptedLeaseSet () const { return m_LeaseSetType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2; };
+ 			bool IsPerClientAuth () const { return m_AuthType > 0; };
++			bool IsPinRemoteKeys () const { return m_PinRemoteKeys; }; // INIM fork patch 0022
+ 			void SetKeyRingKey (const i2p::data::IdentHash& blindedIdent, std::string keyBase64); // INIM fork F-1
+ 			bool GetKeyRingKey (const i2p::data::IdentHash& blindedIdent, i2p::data::Tag<32> & k) const; // INIM fork F-1/F-11
+ 			void RemoveKeyRingKey (const i2p::data::IdentHash& blindedIdent); // INIM fork F-1
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index a6f5da91..06fadfac 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -760,6 +760,15 @@ namespace garlic
+ 		{
+ 			// INIM fork F-4 (0021): no session, new or existing, with a key off the allowlist
+ 			CountOutboundRefusal ();
++			ReportOutboundRefused (*destination, "allowlist"); // INIM fork patch 0022: F-5 event
++			return nullptr;
++		}
++		if (!IsOutboundPinned (*destination))
++		{
++			// INIM fork patch 0022: no session, new or existing, with a key the key ring
++			// does not pin for this destination
++			CountPinRefusal ();
++			ReportOutboundRefused (*destination, "pinned");
+ 			return nullptr;
+ 		}
+ 		if (destination->GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+@@ -1211,6 +1220,34 @@ namespace garlic
+ 		}
+ 	}
+ 
++	void GarlicDestination::CountPinRefusal ()
++	{
++		m_PinRefusals++;
++		// the cadence of the F-4 lines: the first refusal after a quiet interval at
++		// once, then at most one line per INBOUND_DROP_REPORT_INTERVAL
++		auto ts = i2p::util::GetSecondsSinceEpoch ();
++		if (ts >= m_LastPinRefusalReport + INBOUND_DROP_REPORT_INTERVAL)
++		{
++			uint64_t total = m_PinRefusals;
++			LogPrint (eLogWarning, "Garlic: outbound session to a key not pinned for its destination refused: ",
++				total - m_PinRefusalsReported, " since last report; total=", total);
++			m_LastPinRefusalReport = ts;
++			m_PinRefusalsReported = total;
++		}
++	}
++
++	void GarlicDestination::ReportOutboundRefused (const i2p::data::RoutingDestination& destination, const char * reason)
++	{
++		// INIM fork patch 0022: F-5 event outbound_refused; the static key as
++		// GetRoutingSession reads it, all zero for a destination without an ECIES-X25519 key
++		if (!m_EventListener) return;
++		uint8_t staticKey[32];
++		memset (staticKey, 0, 32);
++		if (destination.GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
++			destination.Encrypt (nullptr, staticKey);
++		m_EventListener->OnOutboundRefused (destination.GetIdentHash (), staticKey, reason);
++	}
++
+ 	bool GarlicDestination::IsAllowedStaticKey (const uint8_t * key) const
+ 	{
+ 		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index f55565c8..ba5a9623 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -271,6 +271,10 @@ namespace garlic
+ 			virtual void OnSessionDown (const uint8_t * staticKey, const char * reason) {};
+ 			// F-4 drop totals, at most once per INBOUND_DROP_REPORT_INTERVAL (with the log line)
+ 			virtual void OnInboundDrops (uint64_t notAllowlisted, uint64_t anonymous, uint64_t elgamal, uint64_t authFailed) {};
++			// INIM fork patch 0022: GetRoutingSession refused a session to a destination;
++			// remote = its identity hash, staticKey = the key it would have used (all zero if it
++			// has no ECIES-X25519 key), reason "allowlist" (F-4, 0021) or "pinned" (0022)
++			virtual void OnOutboundRefused (const i2p::data::IdentHash& remote, const uint8_t * staticKey, const char * reason) {};
+ 	};
+ 
+ 	class GarlicDestination: public i2p::data::LocalDestination
+@@ -340,6 +344,13 @@ namespace garlic
+ 			bool IsOutboundAllowed (const i2p::data::RoutingDestination& destination) const;
+ 			void CountOutboundRefusal ();
+ 			uint64_t GetNumOutboundRefusals () const { return m_OutboundRefusals; }
++			// INIM fork patch 0022 (INIM policy, ADR-025 amendment item 2): with
++			// inim.pinRemoteKeys=true (LeaseSetDestination) GetRoutingSession gives no session,
++			// new or existing, to a destination whose ECIES-X25519 static key is not among the
++			// static keys the key ring holds for it (keyring.set field static). Base: no pinning.
++			virtual bool IsOutboundPinned (const i2p::data::RoutingDestination& destination) const { return true; };
++			void CountPinRefusal ();
++			uint64_t GetNumPinRefusals () const { return m_PinRefusals; }
+ 			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
+ 			uint8_t * GetPayloadBuffer ();
+ 
+@@ -378,6 +389,7 @@ namespace garlic
+ 		private:
+ 
+ 			bool SupportsRatchets () const { return GetRatchetsHighestCryptoType () > 0; }
++			void ReportOutboundRefused (const i2p::data::RoutingDestination& destination, const char * reason); // INIM fork patch 0022
+ 			void HandleAESBlock (uint8_t * buf, size_t len, std::shared_ptr<AESDecryption> decryption,
+ 				std::shared_ptr<i2p::tunnel::InboundTunnel> from);
+ 			void HandleGarlicPayload (uint8_t * buf, size_t len, std::shared_ptr<i2p::tunnel::InboundTunnel> from);
+@@ -412,6 +424,8 @@ namespace garlic
+ 			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
+ 			std::atomic<uint64_t> m_OutboundRefusals{0}; // INIM fork F-4 (0021)
+ 			uint64_t m_LastOutboundRefusalReport = 0, m_OutboundRefusalsReported = 0; // destination thread
++			std::atomic<uint64_t> m_PinRefusals{0}; // INIM fork patch 0022
++			uint64_t m_LastPinRefusalReport = 0, m_PinRefusalsReported = 0; // destination thread
+ 			std::shared_ptr<DestinationEventListener> m_EventListener; // INIM fork F-5; destination thread
+ 
+ 		public:
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+index fe60e6b0..3fe97363 100644
+--- a/libi2pd_client/InimControl.cpp
++++ b/libi2pd_client/InimControl.cpp
+@@ -212,7 +212,8 @@ namespace client
+ 		{
+ 			{ "ready", eInimEvReady }, { "leaseset_published", eInimEvLeaseSetPublished },
+ 			{ "leaseset_verified", eInimEvLeaseSetVerified }, { "leaseset_verify_failed", eInimEvLeaseSetVerifyFailed },
+-			{ "session_up", eInimEvSessionUp }, { "session_down", eInimEvSessionDown }, { "drops", eInimEvDrops }
++			{ "session_up", eInimEvSessionUp }, { "session_down", eInimEvSessionDown }, { "drops", eInimEvDrops },
++			{ "outbound_refused", eInimEvOutboundRefused } // INIM fork patch 0022
+ 		};
+ 		auto it = bits.find (name);
+ 		return it != bits.end () ? it->second : 0;
+@@ -279,6 +280,14 @@ namespace client
+ 				  .Set ("elgamal", Value::Uint (elgamal)).Set ("auth_failed", Value::Uint (authFailed));
+ 				Post (eInimEvDrops, ev);
+ 			}
++			void OnOutboundRefused (const i2p::data::IdentHash& remote, const uint8_t * staticKey, const char * reason) override
++			{
++				// INIM fork patch 0022: remote = the destination's identity hash
++				auto ev = Event ("outbound_refused");
++				ev.Set ("remote", Value::Bytes (remote, 32)).Set ("static", Value::Bytes (staticKey, 32))
++				  .Set ("reason", Value::Text (reason));
++				Post (eInimEvOutboundRefused, ev);
++			}
+ 
+ 		private:
+ 
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+index 4ad3685d..ba5a2a9e 100644
+--- a/libi2pd_client/InimControl.h
++++ b/libi2pd_client/InimControl.h
+@@ -44,7 +44,8 @@ namespace client
+ 	{
+ 		eInimEvReady = 1, eInimEvLeaseSetPublished = 2, eInimEvLeaseSetVerified = 4,
+ 		eInimEvLeaseSetVerifyFailed = 8, eInimEvSessionUp = 16, eInimEvSessionDown = 32,
+-		eInimEvDrops = 64, eInimEvAll = 127
++		eInimEvDrops = 64, eInimEvOutboundRefused = 128, // INIM fork patch 0022
++		eInimEvAll = 255
+ 	};
+ 	uint32_t InimEventBitByName (const std::string& name); // 0 if unknown
+ 
+diff --git a/tests/Makefile b/tests/Makefile
+index 4a58d3ef..f4253b6b 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -12,7 +12,7 @@ TESTS = \
+ 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+ 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+ 	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
+-	test-embed test-i2cp-session-options test-allowlist-outbound
++	test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -117,6 +117,11 @@ test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI
+ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0022: outbound sessions pinned to the key ring's static keys,
++# F-5 event outbound_refused (also exercises InimControlServer, libi2pdclient)
++test-outbound-pinned: test-outbound-pinned.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork F-7: options that ask for surfaces the fork does not build, defaults,
+ # no shared local destination, address book off (libi2pdclient)
+ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
+diff --git a/tests/test-outbound-pinned.cpp b/tests/test-outbound-pinned.cpp
+new file mode 100644
+index 00000000..f737bcef
+--- /dev/null
++++ b/tests/test-outbound-pinned.cpp
+@@ -0,0 +1,413 @@
++// INIM fork patch 0022: outbound sessions pinned to the key ring's static keys, and
++// the F-5 event outbound_refused (INIM docs/plans/p4-test-matrix.md, WP3 patch 1a,
++// rows Q1-Q9; ADR-025 amendment item 2).
++// With inim.pinRemoteKeys=true a destination opens and uses no session to a remote
++// destination whose ECIES-X25519 static key is not among the static keys its key
++// ring holds for that remote (keyring.set field static). In-process, no network:
++//  Q1) the option: off by default, on with "true", off with "false";
++//  Q2) option off: stock, a session whatever the key ring says, no event;
++//  Q3) on: the key-ring id is SHA256(sig type || signing key) (inim-i2cp keyring_id,
++//      BlindedPublicKey::GetIdentHash); the remote's key pinned -> session, no event;
++//  Q4) on: the remote's LeaseSet key not pinned -> none, nothing added, counted
++//      (pin counter, not the F-4 one), event {remote, static, "pinned"};
++//  Q5) on: no entry, an empty key list, an entry removed (RemoveKeyRingKey) -> none;
++//  Q6) on: an existing session is not used once its key is no longer pinned (kept,
++//      not revoked); pinned again -> used;
++//  Q7) on with the F-4 allowlist: off the allowlist -> "allowlist" (F-4 counter, as
++//      0021, checked first); allowlisted but not pinned -> "pinned";
++//  Q8) on: a router still gets its session; an ElGamal destination -> none, event
++//      with an all-zero static key;
++//  Q9) control channel: "outbound_refused" is a subscribable name (8 names), the
++//      frame {t, ev, dest, seq, remote, static, reason}; the default subscription
++//      carries it too.
++#include <cassert>
++#include <cstring>
++#include <functional>
++#include <future>
++#include <iostream>
++#include <memory>
++#include <string>
++#include <thread>
++#include <vector>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include <openssl/sha.h>
++#include "Destination.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "Identity.h"
++#include "Log.h"
++#include "InimCbor.h"
++#include "InimControl.h"
++#include "inim-test-sock.h"
++
++using namespace i2p::data;
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static Tag<32> RandKey ()
++{
++	Tag<32> k;
++	RAND_bytes (k, 32);
++	return k;
++}
++
++class TestDest: public i2p::client::ClientDestination
++{
++	public:
++		TestDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			ClientDestination (service, NewKeys (), false, params) {}
++};
++
++// What GetRoutingSession reads of a LeaseSet or a RouterInfo (as test-allowlist-outbound).
++class Peer: public RoutingDestination
++{
++	public:
++		Peer (std::shared_ptr<const IdentityEx> id, const uint8_t * key, CryptoKeyType type, bool isDestination):
++			m_Id (id), m_Type (type), m_IsDestination (isDestination) { memcpy (m_Key, key, 32); }
++		std::shared_ptr<const IdentityEx> GetIdentity () const override { return m_Id; }
++		void Encrypt (const uint8_t *, uint8_t * encrypted) const override { memcpy (encrypted, m_Key, 32); }
++		bool IsDestination () const override { return m_IsDestination; }
++		CryptoKeyType GetEncryptionType () const override { return m_Type; }
++	private:
++		std::shared_ptr<const IdentityEx> m_Id;
++		uint8_t m_Key[32];
++		CryptoKeyType m_Type;
++		bool m_IsDestination;
++};
++
++static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
++{
++	return d.GetEncryptionPublicKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++// a remote with d's identity and the LeaseSet key 'key' (its own by default)
++static std::shared_ptr<const Peer> PeerOf (const i2p::client::ClientDestination& d, const uint8_t * key = nullptr,
++	CryptoKeyType type = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, bool isDestination = true)
++{
++	return std::make_shared<Peer> (d.GetIdentity (), key ? key : StaticKey (d), type, isDestination);
++}
++
++// the F-1 key-ring id as inim-i2cp computes it: SHA256(sig type, big endian || signing key)
++static IdentHash KeyRingId (const i2p::client::ClientDestination& d)
++{
++	auto id = d.GetIdentity ();
++	uint8_t buf[2 + 32];
++	auto st = id->GetSigningKeyType ();
++	buf[0] = st >> 8; buf[1] = st & 0xFF;
++	assert (id->GetSigningPublicKeyLen () == 32);
++	memcpy (buf + 2, id->GetSigningPublicKeyBuffer (), 32);
++	IdentHash h;
++	SHA256 (buf, sizeof (buf), h);
++	return h;
++}
++
++static i2p::util::Mapping Params (bool pin, const std::vector<const uint8_t *>& allow = {}, const char * value = nullptr)
++{
++	i2p::util::Mapping params;
++	if (pin || value) params.Insert (i2p::client::INIM_PARAM_PIN_REMOTE_KEYS, value ? value : "true");
++	if (!allow.empty ())
++	{
++		params.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++		int i = 0;
++		for (auto k: allow)
++		{
++			char n[16];
++			snprintf (n, sizeof (n), ".%03d", i++);
++			params.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + n, ByteStreamToBase64 (k, 32));
++		}
++	}
++	return params;
++}
++
++struct Recorder: public i2p::garlic::DestinationEventListener
++{
++	std::vector<std::string> log;
++	void OnOutboundRefused (const IdentHash& remote, const uint8_t * key, const char * reason) override
++	{
++		log.push_back (remote.ToBase32 () + " " + Tag<32> (key).ToBase64 () + " " + reason);
++	}
++	static std::string Line (const IdentHash& remote, const uint8_t * key, const char * reason)
++	{
++		return remote.ToBase32 () + " " + Tag<32> (key).ToBase64 () + " " + reason;
++	}
++};
++
++// ---- control-channel client (as test-events) ----
++static void SendMsg (int fd, const Value& v)
++{
++	std::vector<uint8_t> body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	uint32_t len = body.size ();
++	uint8_t h[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
++	assert (WriteAll (fd, h, 4) && WriteAll (fd, body.data (), body.size ()));
++}
++
++static bool Recv (int fd, Value& out, int timeoutMs = 5000)
++{
++	uint8_t h[4];
++	if (ReadAll (fd, h, 4, timeoutMs) != 1) return false;
++	uint32_t len = ((uint32_t)h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
++	assert (len > 0 && len <= 65535);
++	std::vector<uint8_t> body (len);
++	if (ReadAll (fd, body.data (), len, timeoutMs) != 1) return false;
++	std::string err;
++	assert (i2p::inim::cbor::Decode (body.data (), body.size (), out, err));
++	return true;
++}
++
++static std::string Text (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	return (v && v->IsText ()) ? v->GetText () : std::string ("<none>");
++}
++
++static bool BytesEq (const Value& m, const char * k, const uint8_t * want)
++{
++	auto v = m.Get (k);
++	return v && v->IsBytes () && v->GetBytes ().size () == 32 && !memcmp (v->GetBytes ().data (), want, 32);
++}
++
++static uint64_t Uint (const Value& m, const char * k)
++{
++	auto v = m.Get (k);
++	assert (v && v->IsUint ());
++	return v->GetUint ();
++}
++
++static bool IsOk (const Value& m) { auto v = m.Get ("ok"); return v && v->IsBool () && v->GetBool (); }
++
++static Value Req (uint64_t id, const std::string& op, const IdentHash& dest)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (id)).Set ("op", Value::Text (op))
++	 .Set ("dest", Value::Bytes (dest, 32));
++	return m;
++}
++
++struct Conn
++{
++	int fd = -1;
++	Conn (i2p::client::InimControlServer& srv)
++	{
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		fd = sv[1];
++		auto h = Value::Map ();
++		h.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (1));
++		SendMsg (fd, h);
++		Value r; assert (Recv (fd, r) && Text (r, "t") == "hello");
++	}
++	~Conn () { if (fd >= 0) close (fd); }
++	Value Call (const Value& req)
++	{
++		SendMsg (fd, req);
++		Value r; assert (Recv (fd, r));
++		assert (Text (r, "t") == "res" && Uint (r, "id") == req.Get ("id")->GetUint ());
++		return r;
++	}
++};
++
++static void RunInDest (boost::asio::io_context& service, std::function<void ()> f)
++{
++	std::promise<void> done;
++	boost::asio::post (service, [&]() { f (); done.set_value (); });
++	done.get_future ().wait ();
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	boost::asio::io_context service;
++	TestDest alice (service, nullptr), carol (service, nullptr);
++	auto alicePeer = PeerOf (alice);
++	const uint8_t * aliceKey = StaticKey (alice), * carolKey = StaticKey (carol);
++	auto aliceId = KeyRingId (alice);
++
++	// Q1) the option
++	{
++		TestDest d0 (service, nullptr);
++		auto pOn = Params (true), pOff = Params (false, {}, "false");
++		TestDest d1 (service, &pOn), d2 (service, &pOff);
++		assert (!d0.IsPinRemoteKeys () && d1.IsPinRemoteKeys () && !d2.IsPinRemoteKeys ());
++		std::cout << "Q1) inim.pinRemoteKeys: off by default, on with true, off with false" << std::endl;
++	}
++
++	// Q2) option off: stock
++	{
++		TestDest bob (service, nullptr);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		auto other = RandKey ();
++		bob.SetKeyRingSessionKeys (aliceId, { other });
++		assert (bob.GetRoutingSession (alicePeer, true));
++		assert (bob.GetRoutingSession (PeerOf (alice, carolKey), true));
++		assert (bob.GetNumPinRefusals () == 0 && rec->log.empty ());
++		std::cout << "Q2) option off: a session whatever the key ring holds, no event (stock)" << std::endl;
++	}
++
++	// Q3) on: pinned key -> session; the key-ring id is the inim-i2cp one
++	{
++		assert (aliceId == BlindedPublicKey (alice.GetIdentity ()).GetIdentHash ());
++		auto p = Params (true);
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (carolKey), Tag<32> (aliceKey) });
++		assert (bob.GetRoutingSession (alicePeer, true));
++		assert (bob.GetNumPinRefusals () == 0 && bob.GetNumOutboundRefusals () == 0 && rec->log.empty ());
++		std::cout << "Q3) on: key-ring id = SHA256(sig type || signing key); the remote's key pinned -> session" << std::endl;
++	}
++
++	// Q4) on: the LeaseSet key not pinned
++	{
++		auto p = Params (true);
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		auto forged = PeerOf (alice, carolKey); // alice's identity, another LeaseSet key
++		assert (!bob.GetRoutingSession (forged, true));
++		assert (!bob.GetRoutingSession (forged, false));
++		assert (bob.GetECIESx25519Sessions ().empty ());
++		assert (bob.GetNumPinRefusals () == 2 && bob.GetNumOutboundRefusals () == 0);
++		auto want = Recorder::Line (alice.GetIdentHash (), carolKey, "pinned");
++		assert (rec->log.size () == 2 && rec->log[0] == want && rec->log[1] == want);
++		assert (bob.GetRoutingSession (alicePeer, true)); // the pinned key still works
++		std::cout << "Q4) on: LeaseSet key not pinned -> none, nothing added, pin counter 2, F-4 counter 0, "
++			<< "event {remote = identity hash, static = the refused key, pinned}" << std::endl;
++	}
++
++	// Q5) on: no entry, an empty list, an entry removed
++	{
++		auto p = Params (true);
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		assert (!bob.GetRoutingSession (alicePeer, true)); // no entry
++		bob.SetKeyRingSessionKeys (aliceId, {});
++		assert (!bob.GetRoutingSession (alicePeer, true)); // empty list
++		bob.SetKeyRingKey (aliceId, RandKey ().ToBase64 ());
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		assert (bob.GetRoutingSession (alicePeer, true));
++		bob.RemoveKeyRingKey (aliceId);
++		assert (!bob.GetRoutingSession (alicePeer, true)); // removed
++		assert (bob.GetNumPinRefusals () == 3 && rec->log.size () == 3);
++		for (auto& l: rec->log) assert (l == Recorder::Line (alice.GetIdentHash (), aliceKey, "pinned"));
++		std::cout << "Q5) on: no key-ring entry, an empty key list, an entry removed -> none (fail closed)" << std::endl;
++	}
++
++	// Q6) on: an existing session no longer pinned
++	{
++		auto p = Params (true);
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		bob.AddECIESx25519Session (aliceKey, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (&bob, false));
++		assert (bob.GetECIESx25519Sessions ().size () == 1);
++		assert (bob.GetRoutingSession (alicePeer, true));
++		bob.SetKeyRingSessionKeys (aliceId, { RandKey () });
++		assert (!bob.GetRoutingSession (alicePeer, true) && !bob.GetRoutingSession (alicePeer, false));
++		assert (bob.GetECIESx25519Sessions ().size () == 1); // kept, not revoked
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		assert (bob.GetRoutingSession (alicePeer, false));
++		assert (bob.GetNumPinRefusals () == 2 && rec->log.size () == 2);
++		std::cout << "Q6) on: an existing session is not used once its key is not pinned (kept), pinned again -> used" << std::endl;
++	}
++
++	// Q7) on, with the F-4 allowlist
++	{
++		auto p = Params (true, { carolKey });
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		assert (bob.IsInboundAllowlistEnabled ());
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		assert (!bob.GetRoutingSession (alicePeer, true)); // alice's key: pinned, not allowlisted
++		assert (bob.GetNumOutboundRefusals () == 1 && bob.GetNumPinRefusals () == 0);
++		assert (!bob.GetRoutingSession (PeerOf (alice, carolKey), true)); // allowlisted, not pinned
++		assert (bob.GetNumOutboundRefusals () == 1 && bob.GetNumPinRefusals () == 1);
++		assert (rec->log.size () == 2 && rec->log[0] == Recorder::Line (alice.GetIdentHash (), aliceKey, "allowlist")
++			&& rec->log[1] == Recorder::Line (alice.GetIdentHash (), carolKey, "pinned"));
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (carolKey) });
++		assert (bob.GetRoutingSession (PeerOf (alice, carolKey), true)); // allowlisted and pinned
++		std::cout << "Q7) on with F-4: off the allowlist -> allowlist (F-4 counter, checked first); "
++			<< "allowlisted, not pinned -> pinned; both -> session" << std::endl;
++	}
++
++	// Q8) on: router, ElGamal destination
++	{
++		auto p = Params (true);
++		TestDest bob (service, &p);
++		auto rec = std::make_shared<Recorder> ();
++		bob.SetEventListener (rec);
++		assert (bob.GetRoutingSession (PeerOf (carol, carolKey, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false), true));
++		bob.SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		assert (!bob.GetRoutingSession (PeerOf (alice, aliceKey, CRYPTO_KEY_TYPE_ELGAMAL), true));
++		uint8_t zero[32] = {0};
++		assert (bob.GetNumPinRefusals () == 1 && rec->log.size () == 1
++			&& rec->log[0] == Recorder::Line (alice.GetIdentHash (), zero, "pinned"));
++		std::cout << "Q8) on: a router gets its session; an ElGamal destination -> none, event with a zero static key" << std::endl;
++	}
++
++	// Q9) control channel
++	{
++		boost::asio::io_context destService;
++		auto p = Params (true);
++		auto bob = std::make_shared<TestDest> (destService, &p);
++		bob->SetKeyRingSessionKeys (aliceId, { Tag<32> (aliceKey) });
++		auto work = boost::asio::make_work_guard (destService);
++		std::thread destThread ([&destService]() { destService.run (); });
++		auto ident = bob->GetIdentHash ();
++		i2p::client::InimControlServer srv ("", [bob, ident](const IdentHash& h,
++			i2p::client::InimControlServer::DestinationHandler handler)
++			{
++				handler (h == ident ? std::static_pointer_cast<i2p::client::LeaseSetDestination> (bob) : nullptr);
++			});
++		srv.Start ();
++		{
++			Conn only (srv), all (srv), eight (srv);
++			auto sub = Req (1, "subscribe", ident);
++			sub.Set ("events", Value::Array ().Push (Value::Text ("outbound_refused")));
++			assert (IsOk (only.Call (sub)));
++			assert (IsOk (all.Call (Req (1, "subscribe", ident))));
++			auto names = Value::Array ();
++			for (auto n: { "ready", "leaseset_published", "leaseset_verified", "leaseset_verify_failed",
++				"session_up", "session_down", "drops", "outbound_refused" })
++				names.Push (Value::Text (n));
++			auto sub8 = Req (1, "subscribe", ident);
++			sub8.Set ("events", names);
++			assert (IsOk (eight.Call (sub8)));
++			auto rep = Req (2, "subscribe", ident);
++			rep.Set ("events", Value::Array ().Push (Value::Text ("outbound_refused")).Push (Value::Text ("outbound_refused")));
++			auto r = eight.Call (rep);
++			assert (!IsOk (r) && Text (r, "err") == "bad_args");
++			auto forged = PeerOf (alice, carolKey);
++			RunInDest (destService, [&]() { assert (!bob->GetRoutingSession (forged, true)); });
++			for (int fd: { only.fd, all.fd })
++			{
++				Value e;
++				assert (Recv (fd, e));
++				assert (Text (e, "t") == "ev" && Text (e, "ev") == "outbound_refused" && Text (e, "reason") == "pinned");
++				assert (BytesEq (e, "dest", ident) && BytesEq (e, "remote", alice.GetIdentHash ()) && BytesEq (e, "static", carolKey));
++				assert (Uint (e, "seq") == 1);
++			}
++		}
++		srv.Stop ();
++		work.reset ();
++		destService.stop ();
++		destThread.join ();
++		std::cout << "Q9) control channel: outbound_refused subscribable (8 names; repeated -> bad_args); "
++			<< "frame with dest, seq, remote, static, reason; in the default subscription too" << std::endl;
++	}
++
++	std::cout << "test-outbound-pinned: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

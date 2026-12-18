@@ -239,8 +239,9 @@ their traffic passes the checks (rows EN1 … EN9).
    - **E6, the LeaseSet key**: of a remote's LeaseSet keys the router keeps
      and encrypts to one, the one it picks (i2pd keeps no other); that key
      is the one checked. WP3 patch 1 adds an L1 patch (0022, INIM policy
-     like 0021, not for i2pd-hardened): with a session option that the
-     transport sets on every session, the router opens no session, new or
+     like 0021, not for i2pd-hardened): with the session option
+     `inim.pinRemoteKeys=true`, which the transport sets on every session,
+     the router opens no session, new or
      existing, to a remote whose picked key is not among the statics A5
      gave for that remote (`keyring.set`, field `static`), and an F-5 event
      `outbound_refused` gives the remote's hash, the refused key and the

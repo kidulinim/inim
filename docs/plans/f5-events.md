@@ -19,7 +19,7 @@ F-5 adds two operations and the `ev` message.
 
 | `op` | Arguments | Result |
 |---|---|---|
-| `subscribe` | `dest`, optional `events` [text…] (1…7 distinct names; all if absent) | `ready`, `inbound`, `outbound`, and if the destination has a LeaseSet: `leaseset` {`store_hash`, `published`, `verified`} |
+| `subscribe` | `dest`, optional `events` [text…] (1…8 distinct names since patch `0022`, 1…7 before; all if absent) | `ready`, `inbound`, `outbound`, and if the destination has a LeaseSet: `leaseset` {`store_hash`, `published`, `verified`} |
 | `unsubscribe` | `dest` | — |
 
 - A subscription belongs to one connection and one destination **object**. If
@@ -51,6 +51,7 @@ F-5 adds two operations and the `ev` message.
 | `session_up` | `static` (the peer's ECIES-X25519 public key), `dir` (`in` \| `out`) | An ECIES session entered the session map: inbound on its New Session, outbound on the New Session Reply |
 | `session_down` | `static`, `reason` (`expired` \| `terminated` \| `revoked` \| `replaced`) | It left the map: expired, ended by the peer or a send error, revoked (F-1 key removal or F-4 allowlist removal), replaced by a restarted session |
 | `drops` | `not_allowlisted`, `anonymous`, `elgamal`, `auth_failed` (totals) | F-4 drop totals, at the same cadence as the F-4 log line: at once for the first drop after a quiet minute, then at most once per 60 s. `status` always gives the current totals |
+| `outbound_refused` | `remote` (the remote Destination's identity hash), `static` (the ECIES-X25519 key of its LeaseSet that was refused; all zero if it has none), `reason` (`allowlist` \| `pinned`) | Patch `0022`: `GetRoutingSession` gave no session to a Destination — F-4's outbound refusal (`allowlist`, patch `0021`), or, with `inim.pinRemoteKeys=true`, a key the key ring does not pin for that remote (`pinned`). One event per refusal: over I2CP one per refused send (its `MessageStatus` is 5). ADR-025 amendment item 2 |
 
 `published` is the LeaseSet's `published` field in seconds; for type 5 the
 outer layer's. `store_hash` is the 32-byte NetDb key (for type 5 the daily

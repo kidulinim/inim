@@ -122,7 +122,8 @@ level), AC-T-31. Patches (2026-12-18): **0** the ADR-025 types in
 for one profile on the stand, with L1 patch 0022 (the router opens no
 session to a remote's LeaseSet key outside the statics A5 gave for it, on
 every role, and reports it by the F-5 event `outbound_refused`: E6 with
-nothing sent; ADR-025 amendment item 2): D05, AC-T-06 … AC-T-10, the restarts,
+nothing sent; ADR-025 amendment item 2; delivered as **1a**, the fork patch
+with its own `build-i2pd-fork` run, and **1b**, the transport): D05, AC-T-06 … AC-T-10, the restarts,
 re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
 WP4's placement: D09, AC-T-31 (at the first stand run with both,
 ADR-025).

@@ -216,6 +216,39 @@ its hash as `{:02x?}`; M10 printing its padding; M11 printing its signing
 key in hex; M12 A1 without the own address — all killed by T5. The
 review's version of the test killed only M8.
 
+### Patch 1a — fork patch 0022 (remote keys pinned, `outbound_refused`)
+
+**Status:** implemented; CI run of record pending (`build-i2pd-fork`, and
+`build-core` on the same commit as the baseline for patch 1b).
+
+Why: ADR-025 amendment item 2. Over I2CP a refused send is `MessageStatus`
+5, as is a send without an outbound tunnel or a live lease; on an
+enrollment or link Destination (F-4 off) nothing checked the key a remote's
+LeaseSet carried, and F-5 `session_up` names no remote and comes only with
+the remote's reply. Now the router pins each remote to the static keys the
+core gave with its credential and says which key of which remote it
+refused.
+
+Local run (2 cores, gcc 13.3, series `0001`–`0022` applied with `git am` on
+`635b013a`, 22/22, the result byte-equal to the development tree): regular
+build and `-DINIM_TEST_HOOKS` build, each from clean; in both
+`test-outbound-pinned` Q1 … Q9 pass, and `test-allowlist-outbound`,
+`test-events`, `test-control`, `test-allowlist` (both builds),
+`test-keyring-revocation`, `test-i2cp-session-options` (regular) still pass.
+New compiler warnings: none (the one in `InimControl.cpp`'s router event
+lookup predates 0022). An incremental build after a header change
+recompiled only three files (the tree had no dependency files): every
+build above is from clean.
+
+Mutations (each alone, libraries rebuilt, test rerun): M1 no pin check in
+`GetRoutingSession` (killed at Q4); M2 pinning without the option (Q2); M3
+no key-ring entry allowed (Q5); M4 the entry looked up by the identity
+hash instead of the key-ring id (Q3); M5 no event for 0021's refusal (Q7);
+M6 the event without the refused key (Q4); M7 `outbound_refused` not a
+subscribable name (Q9); M8 the default subscription without the new bit
+(Q9); M9 routers pinned (Q8); M10 pin refusals counted as F-4 refusals (Q4).
+All killed.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:
