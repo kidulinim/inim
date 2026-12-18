@@ -164,6 +164,9 @@ with it.
 Also in job `msrv`: `inim-transport-api` builds on Rust 1.90, and
 `inim-i2cp` builds without its feature `client` (no tokio).
 
+**Met** in CI run 50238780248 (commit `7b595d8`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

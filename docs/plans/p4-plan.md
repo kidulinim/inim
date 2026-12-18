@@ -113,7 +113,8 @@ Destination dropped; re-resolution after session (re)creation and after
 profiles exercises lane 2. Rows: D05, D09, AC-T-06 … AC-T-10 (product
 level), AC-T-31. Patches (2026-12-18): **0** the ADR-025 types in
 `inim-transport-api` (shared with WP4 patch B1) and `inim-i2cp`'s feature
-`client`, the `Destination` from its public parts; **1** `inim-transport`
+`client`, the `Destination` from its public parts (complete, CI run
+50238780248); **1** `inim-transport`
 for one profile on the stand, with L1 patch 0022 (the router opens no
 session to a remote's LeaseSet key outside the statics A5 gave for it, on
 every role, and reports it by the F-5 event `outbound_refused`: E6 with

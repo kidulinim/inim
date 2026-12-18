@@ -172,10 +172,25 @@ rc 1.
 
 ### Patch 0 — the interface types
 
-**Status:** implemented; CI run of record pending.
+**Status:** COMPLETE — criteria met in the CI run of record
+[50238780248](https://github.com/kidulinim/inim/actions/runs/50238780248)
+(commit `7b595d8`, tree `5d941ef9…`, workflow `build-core`: `msrv`, `core`,
+`p4-stand` all success). It closes no register row.
 
-Local run (2 cores, toolchain 1.97.1 and the MSRV 1.90): `inim-i2cp` 27
-unit tests (T1 new) and its two vector tests; `inim-transport-api` 5 tests
+| Row | Run of record |
+|---|---|
+| T1 … T5 | the six tests `ok` in `core/…/test.log` (C1 found all six names); 194 tests passed (188 before + 6), 0 failed, the same 6 ignored as in run 50192144451 |
+| msrv | `steps: msrv=success` in `core/…/result.txt`: on this commit the job builds `inim-transport-api` and `inim-i2cp --no-default-features --all-targets` under `set -o pipefail`; its log is the run's artifact `msrv-log` (3.08 KB), which is not copied to `ci-evidence` |
+| p4-stand | `validation: P1-P6 ok`, stand at the first attempt (unchanged by this patch) |
+
+Evidence: `runs/7b595d85f466c5531f63ddc3930d7e1d90b64324/core/50238780248-1/`
+and `…/p4/50238780248-1/`. The coder's report matches the record. L2's
+message to the coder asked for `msrv.log` from `ci-evidence`, where it has
+never been; WP3 patch 1 has the `core` job copy the `msrv-log` artifact into
+the evidence, so that the MSRV log is part of the record too.
+
+Local run before the CI run (2 cores, toolchain 1.97.1 and the MSRV 1.90):
+`inim-i2cp` 27 unit tests (T1 new) and its two vector tests; `inim-transport-api` 5 tests
 (T2 … T5); `inim-els` and `inim-wire` unchanged and passing; clippy
 `-D warnings` and fmt clean; `inim-i2cp --no-default-features --all-targets`
 builds and lints (no tokio), `inim-transport-api` has no tokio in its tree.
