@@ -1,0 +1,21 @@
+F-4 f4allow: b33=2ojgqfsexfl6tjtebymnr57iu54x7vom3jbycxzqwgxs5f27yymp2vsf.b32.i2p
+srv_identity=rew7ga2wntwurt56z4jiylihc5m3uaijxxuy6s556ylze4pe3cjq
+probe_static_key_b64=4bbCFY3I-HQyicNIDA7vyq0qYBi8GtmLEPqpLhYFk3I=
+  [A] <- SessionStatus status=1 sessionID=2637
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=19:33:01 result=0
+syn_send_time_local=19:33:01 established=True reply_time_local=19:33:01
+send1_time_local=19:33:01 statuses=[1, 4]
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- F-4 srv-side criteria (f4-test-matrix.md) ----
+  syn=19:33:01 send1=19:33:01 removal= send3=
+  OK(f4allow): srv allowlist enabled with 1 key
+  rx_in_window[send1..+15s]=1
+  OK(f4allow): srv received send1
+  drop_report[syn..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0
+  OK(f4allow): no F-4 drop for the allowlisted sender
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
