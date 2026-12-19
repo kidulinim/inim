@@ -15,7 +15,9 @@ complete 2026-12-18 (contact wire formats frozen in ADR-005, ADR-025 in
 force; CI run of record 50192144451; closes AC-T-01). WP4 patch B1
 complete 2026-12-19 (one-time invitations on the simulated network through
 ADR-025, migration `0004`; rows EN1 … EN9; CI run of record 50348896434;
-closes AC-P4-D01, D02, AC-T-02, AC-T-03 on the simulated network).
+closes AC-P4-D01, D02, AC-T-02, AC-T-03 on the simulated network). WP3
+patch 1a complete 2026-12-19 (fork patch `0022`: remote keys pinned, F-5
+event `outbound_refused`; CI runs of record 50369181117 and 50369186993).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -123,7 +125,7 @@ for one profile on the stand, with L1 patch 0022 (the router opens no
 session to a remote's LeaseSet key outside the statics A5 gave for it, on
 every role, and reports it by the F-5 event `outbound_refused`: E6 with
 nothing sent; ADR-025 amendment item 2; delivered as **1a**, the fork patch
-with its own `build-i2pd-fork` run, **1b**, the transport on the stand
+with its own `build-i2pd-fork` run (complete, CI run 50369181117), **1b**, the transport on the stand
 (AC-T-08; unauthorized and unknown Destinations, router and core restarts,
 re-resolution), and **1c**, the revocation rows over WP4 patch B2's
 `revoke_contact` (AC-T-06 revoked, AC-T-07, AC-T-09, D05, the order of

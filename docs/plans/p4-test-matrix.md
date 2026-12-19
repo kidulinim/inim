@@ -208,6 +208,10 @@ router from the whole series, so from this commit on it carries 0022 (the
 option is off in every existing stand row). `validation: C1-C9 ok` and
 `P1-P6 ok` as before: the baseline for patch 1b.
 
+**Met** in CI runs 50369181117 (`build-i2pd-fork`; job `e1/part4` of record
+is its attempt 2) and 50369186993 (`build-core`), commit `55f4e40` (results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 ### Patch 1b — `inim-transport` on the stand (job `core` and job `p4-stand`)
 
 Criteria fixed on 2026-12-19, before the first run. Rows that close with

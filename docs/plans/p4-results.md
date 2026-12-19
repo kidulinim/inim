@@ -218,8 +218,32 @@ review's version of the test killed only M8.
 
 ### Patch 1a — fork patch 0022 (remote keys pinned, `outbound_refused`)
 
-**Status:** implemented; CI run of record pending (`build-i2pd-fork`, and
-`build-core` on the same commit as the baseline for patch 1b).
+**Status:** complete 2026-12-19. CI runs of record on `55f4e40`:
+`build-i2pd-fork` [50369181117](https://github.com/kidulinim/inim/actions/runs/50369181117)
+and `build-core` [50369186993](https://github.com/kidulinim/inim/actions/runs/50369186993).
+Closes no register row by itself (it serves AC-T-08 in patch 1b).
+
+CI, verified from `ci-evidence` (`runs/55f4e40…/`):
+
+- `build-i2pd-fork`: `build` V1–V6 ok, the series `0001`–`0022` applied
+  (22/22); `test-outbound-pinned` Q1 … Q9 and `test-outbound-pinned: all
+  checks passed` in both images (regular and `-DINIM_TEST_HOOKS`); every
+  other unit test as before. The five `e1` parts `overall: success`, V1–V8
+  ok (part 3 passed `e3` on its retry, as runs before it did).
+- Job `e1/part4` was red in attempt 1 although its result was `success`
+  and its evidence commit `cd3272a` is on `ci-evidence`: the first push
+  went through, the client lost the answer ("HTTP/2 stream was not closed
+  cleanly"), and each retry, a new commit, was refused by the other parts'
+  pushes, so the script reported "NOT published after 6 attempts". The job
+  alone was run again (attempt 2, `runs/55f4e40…/e1/50369181117-2/`):
+  `overall: success`, V1–V8 ok, no case passed on a retry, one evidence
+  commit (`6fb8b08`); attempt 2 is of record. Patch 1b fixed the
+  publishing in the three evidence scripts.
+- `build-core` on the same commit: `core` C1–C9 ok (203 tests);
+  `p4-stand` P1–P6 ok, its router built from the whole series, so with
+  0022 (the option off in every existing row): the baseline for patch 1b.
+
+No criterion changed after its first run.
 
 Why: ADR-025 amendment item 2. Over I2CP a refused send is `MessageStatus`
 5, as is a send without an outbound tunnel or a live lease; on an
@@ -254,19 +278,12 @@ All killed.
 **Status:** implemented; CI run of record pending (`build-core`: `core`
 and `p4-stand`).
 
-Patch 1a's runs (2026-12-18, commit `55f4e40`): `build-core` 50369186993
-success (C1–C9 ok, 203 tests; P1–P6 ok, the stand router with 0022);
-`build-i2pd-fork` 50369181117: `build` V1–V6 ok, 22/22, Q1 … Q9 and
-`test-outbound-pinned: all checks passed` in both images; all five `e1`
-parts `overall: success`, V1–V8 ok — but job `e1/part4` red: its step
-"Record evidence" reported "NOT published after 6 attempts" although its
-own commit `cd3272a` ("e1/part4 success") is on `ci-evidence`. The first
-push went through, the client lost the answer (HTTP/2), and the retries,
-each a new commit, were refused by the other parts' pushes. Patch 1b
-fixes the publishing in all three evidence scripts (each attempt first
-looks for its own commit; HTTP/1.1; 8 attempts with jitter), checked
-locally with a push that reaches the server and fails at the client: one
-evidence commit, the second attempt stops ("already on ci-evidence").
+Patch 1b also fixes the publishing of the evidence (found in patch 1a's
+run 50369181117, job `e1/part4`) in all three evidence scripts: each
+attempt first looks for its own commit; HTTP/1.1; 8 attempts with jitter.
+Checked locally with a push that reaches the server and fails at the
+client: one evidence commit, the second attempt stops ("already on
+ci-evidence").
 
 `crates/inim-transport`: one task per local Destination with its own I2CP
 and control-channel connection; the logic is a sans-IO core (actions,
