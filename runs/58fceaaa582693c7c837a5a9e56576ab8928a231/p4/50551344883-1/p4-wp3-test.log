@@ -1,0 +1,109 @@
+   Compiling inim-i2cp v0.1.0 (/home/runner/work/inim/inim/crates/inim-i2cp)
+   Compiling inim-transport-api v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport-api)
+   Compiling inim-els v0.1.0 (/home/runner/work/inim/inim/crates/inim-els)
+   Compiling inim-node v0.1.0 (/home/runner/work/inim/inim/crates/inim-node)
+   Compiling inim-transport v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.37s
+     Running tests/stand.rs (target/debug/deps/stand-9ede06643b6a3efe)
+
+running 1 test
+test stand_wp3 ... FAILED
+
+failures:
+
+---- stand_wp3 stdout ----
+WP3 TS1 PASS alice-bob Some(45.897711457) s, alice-carol Some(31.005503536) s
+WP3 TS2 PASS alice-bob Some(0.107118017) s, alice-carol Some(0.079523672) s
+WP3 TS3 PASS resolved=true sent=3 delivered_to_node=0 not_allowlisted 0→3 router_allowlist=2 node_allowlist=2
+WP3 TS4 PASS e5_down=true e5_up=true after 32.8 s, alice-bob delivered in Some(3.092313028) s
+WP3 TS5 PASS e5_down=true e5_up=true, alice-bob delivered in Some(169.617319404) s
+WP3 TS6 PASS e5_up=true, alice-bob delivered in Some(182.547437797) s
+WP3 TS7 PASS alice_up=true e6=true (count 1) node_event=true outbound_refused=3 datagrams_at_carol_from_alice=0
+WP3 TS8 PASS identity-hash lookups at the floodfills: 0 (over 4 Destinations); b33 lookups by the transports: 42
+WP3 TS9 PASS E8 []; E2 0; E6 outside TS7 0
+WP3 TS10 PASS Destinations up without E3: []; events {"E1": 50, "E3": 17, "E4": 13, "E5": 16, "E6": 1, "E7": 7, "E9": 4}
+WP3 TS11 PASS e5_up=true, alice-bob Some(98.600064096) s, alice-carol Some(41.283296021) s
+WP3 TS12 PASS talk Some(64.21756579) s; actions [A4, A6, A3] a6_bob=true contents=true; e4 Some(29) ms e9 Some(29) ms existed=true e3 Some(6020) ms after the call; sessions_closed 1 (node 1), router ecies_sessions 2→1, e7_revoked_bob=1; router allowlist 2→1 node 1; states [Pending, Applied, RouterConfirmed], confirmed at Some(6022) ms; final Some(RouterConfirmed)
+WP3 TS13 PASS alice's send refused=true a7_to_bob=0 injected_a7_e8=true; bob sent=true, over 179 s: e1_from_bob=0 (every E1 from bob after the call, ms against E4: []) at_alice=0; router not_allowlisted 0→0
+WP3 TS14 PASS tunnels=true after 28 s; bob's credential: lookups [Some(1), Some(1), Some(1)] (Some(0) = resolved); carol's credential: lookups [Some(0)]
+WP3 TS15 PASS alice-carol Some(0.083851849) s; a6_carol=0 e7_revoked_carol=0 carol_in_allowlist_and_list=true carol_credential_resolves=true
+WP3 TS16 PASS e5_up=true; a5_bob=0 a6_bob=0 lists_without_bob=true; router allowlist 1 node 1; revocation Some(RouterConfirmed); alice-carol Some(3.462038418) s
+WP3 TS17 FAIL E8 [("alice", 1, A7, UnknownRemote)]; E2 0; E6 0; Destinations up without E3: ["alice 2"]
+WP3 TS18 PASS e5_up_lane1=true; alice-dave Some(38.313976541) s; lane 2 opened (A1 Lane 2), up and E3=true; dave's card names lane 2=true; dave in lane 2, carol in lane 1=true; A5 for dave's lane on lane 2=true; lane 2 A4 = dave's statics=true; lane 1 no A3/A4=true; router allowlist lane1 1 lane2 1
+WP3 TS19 PASS alice-carol Some(181.47239498) s, alice-dave Some(0.114536477) s; at alice in (lane1 carol, lane2 dave) (2, 3), on a wrong lane 0; out (lane1, lane2) (7, 3), wrong 0
+WP3 TS20 PASS lane 2 actions [A4, A6, A3]; e3 Some(5030) ms after the call; lane 1 A3/A4/A5/A6 meanwhile 0; router allowlist lane2 0 lane1 1→1; revocation Some(RouterConfirmed); alice-carol Some(23.332988158) s
+WP3 TS21 PASS A2 for lane 2 Some(60726) ms after the confirmation (idle 60 s); router knows lane 2=false; lane 2 in alice's database=false; after a restart: e5_up_lane1=true, actions for lane 2 0, alice-carol Some(199.759354793) s
+WP3 TS22 PASS E8 []; E2 0; E6 0; Destinations up without E3: []
+stats alice: {"ctl_event_other": 5, "datagram_in": 2, "lookups": 6, "ls_accepted": 2, "ls_published": 2, "ls_verified": 4, "sent": 6, "status_accepted": 6, "status_success": 6}
+stats bob: {"connection_lost": 3, "ctl_event_other": 15, "datagram_in": 24, "lookup_failed": 1, "lookups": 59, "ls_accepted": 6, "ls_published": 6, "ls_verified": 18, "send_dropped_down": 1, "send_dropped_lost": 0, "send_dropped_unresolved": 1, "sent": 65, "status_accepted": 65, "status_success": 65}
+stats carol: {"connection_lost": 3, "ctl_event_other": 16, "datagram_in": 29, "lookups": 43, "ls_accepted": 6, "ls_published": 6, "ls_verified": 17, "send_dropped_lost": 0, "sent": 49, "status_accepted": 49, "status_success": 49}
+stats dave: {"ctl_event_other": 8, "datagram_in": 6, "lookups": 9, "ls_accepted": 3, "ls_published": 3, "ls_verified": 6, "sent": 9, "status_accepted": 9, "status_success": 9}
+
+thread 'stand_wp3' (27160) panicked at inim-transport/tests/stand.rs:643:5:
+failed rows: ["WP3 TS17 FAIL E8 [(\"alice\", 1, A7, UnknownRemote)]; E2 0; E6 0; Destinations up without E3: [\"alice 2\"]"]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: stand::stand_wp3::{closure#0}
+             at ./tests/stand.rs:643:5
+   3: <core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>> as core::future::future::Future>::poll
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/future/future.rs:133:9
+   4: <core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>> as core::future::future::Future>::poll
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/future/future.rs:133:9
+   5: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:778:70
+   6: tokio::task::coop::with_budget::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/task/coop/mod.rs:167:5
+   7: tokio::task::coop::budget::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/task/coop/mod.rs:133:5
+   8: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:778:25
+   9: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:451:19
+  10: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:777:44
+  11: <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:865:68
+  12: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context/scoped.rs:40:9
+  13: tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context.rs:181:38
+  14: <std::thread::local::LocalKey<tokio::runtime::context::Context>>::try_with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/thread/local.rs:462:12
+  15: <std::thread::local::LocalKey<tokio::runtime::context::Context>>::with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/thread/local.rs:426:20
+  16: tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context.rs:181:17
+  17: <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:865:27
+  18: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:765:24
+  19: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:205:33
+  20: tokio::runtime::context::runtime::enter_runtime::<<tokio::runtime::scheduler::current_thread::CurrentThread>::block_on<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}, ()>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context/runtime.rs:65:16
+  21: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:193:9
+  22: <tokio::runtime::runtime::Runtime>::block_on_inner::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/runtime.rs:371:52
+  23: <tokio::runtime::runtime::Runtime>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/runtime.rs:345:18
+  24: stand::stand_wp3
+             at ./tests/stand.rs:643:58
+  25: stand::stand_wp3::{closure#0}
+             at ./tests/stand.rs:593:21
+  26: <stand::stand_wp3::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+  27: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    stand_wp3
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1611.67s
+
+error: test failed, to rerun pass `-p inim-transport --test stand`
