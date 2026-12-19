@@ -1,0 +1,17 @@
+WP3 TS1 PASS alice-bob Some(254.410760811) s, alice-carol Some(33.270712368) s
+WP3 TS2 PASS alice-bob Some(0.070140009) s, alice-carol Some(0.067124201) s
+WP3 TS3 PASS resolved=true sent=3 delivered_to_node=0 not_allowlisted 0→3 router_allowlist=2 node_allowlist=2
+WP3 TS4 PASS e5_down=true e5_up=true after 27.1 s, alice-bob delivered in Some(3.402546914) s
+WP3 TS5 PASS e5_down=true e5_up=true, alice-bob delivered in Some(237.024737059) s
+WP3 TS6 PASS e5_up=true, alice-bob delivered in Some(21.492188183) s
+WP3 TS7 PASS alice_up=true e6=true (count 1) node_event=true outbound_refused=4 datagrams_at_carol_from_alice=0
+WP3 TS8 PASS identity-hash lookups at the floodfills: 0 (over 4 Destinations); b33 lookups by the transports: 49
+WP3 TS9 PASS E8 []; E2 0; E6 outside TS7 0
+WP3 TS10 PASS Destinations up without E3: []; events {"E1": 56, "E3": 18, "E4": 13, "E5": 15, "E6": 1, "E7": 10, "E9": 4}
+WP3 TS11 PASS e5_up=true, alice-bob Some(194.054389384) s, alice-carol Some(2.5400563) s
+WP3 TS12 PASS talk Some(40.554448637) s; actions [A4, A6, A3] a6_bob=true contents=true; e4 Some(29) ms e9 Some(30) ms existed=true e3 Some(5041) ms after the call; sessions_closed 1 (node 1), router ecies_sessions 2→1, e7_revoked_bob=1; router allowlist 2→1 node 1; states [Pending, Applied, RouterConfirmed], confirmed at Some(5043) ms; final Some(RouterConfirmed)
+WP3 TS13 PASS alice's send refused=true a7_to_bob=0 injected_a7_e8=true; bob sent=true, over 179 s: e1_from_bob=0 at_alice=0; router not_allowlisted 0→0
+WP3 TS14 PASS tunnels=true after 12 s; bob's credential: lookups [Some(1), Some(1), Some(1)] (Some(0) = resolved); carol's credential: lookups [Some(0)]
+WP3 TS15 PASS alice-carol Some(0.094402512) s; a6_carol=0 e7_revoked_carol=0 carol_in_allowlist_and_list=true carol_credential_resolves=true
+WP3 TS16 PASS e5_up=true; a5_bob=0 a6_bob=0 lists_without_bob=true; router allowlist 1 node 1; revocation Some(RouterConfirmed); alice-carol Some(2.6986351219999998) s
+WP3 TS17 PASS E8 [("alice", 1, A7, UnknownRemote)]; E2 0; E6 0; Destinations up without E3: []
