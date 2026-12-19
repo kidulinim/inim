@@ -43,6 +43,15 @@ Other Android apps must not reach I2CP (it has no authentication). Frontends nev
   FFI), never Kotlin (spec 3: frontends never talk to i2pd), so there are no JNI
   bindings. One router per process, started once; option errors are returned, never
   `exit ()`. Design: [f10-embedded-android.md](../plans/f10-embedded-android.md).
+- **Implemented for desktop and headless (Phase 4 WP5a, 2026-12-20):** `inimd --router PATH`
+  runs the fork's router as its child once the profile is initialized, with a configuration it
+  writes at every start (`<profile>/router/i2pd.conf`: I2CP and the control channel on
+  `router/i2cp.sock` and `router/ctl.sock`, the F-7 options off, `reseed.verify = true` with the
+  router's certificates), in its own process group with an empty environment; ready when the
+  control channel answers, checked every 30 s, restarted after 1 … 60 s, stopped with SIGTERM
+  (SIGKILL after 10 s) when `inimd` stops; a router left by a killed `inimd` is stopped by the
+  next one (pid file and command line). Design: [p4-router.md](../plans/p4-router.md); rows RU1 …
+  RU5, RD1 … RD9 ([p4-test-matrix.md](../plans/p4-test-matrix.md) WP5).
 - No externally reachable I2CP port; no dependency on a separate i2pd app.
 - Android foreground-service type: evaluate `specialUse` + battery-optimization exemption in sideloaded builds; Play policy review does not apply. Android 15 limits `dataSync` foreground services in time [TV].
 - Updates: releases as signed artifacts through GitHub (manual download); later over I2P with signed release manifest verified against pinned release key (ADR-008 in spec 10.1). The app never contacts GitHub or any clearnet host itself.

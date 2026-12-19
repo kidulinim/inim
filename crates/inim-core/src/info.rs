@@ -103,7 +103,7 @@ impl TransportSection {
     pub fn not_configured() -> Self {
         TransportSection {
             status: "not_configured",
-            detail: "I2P transport arrives in Phase 4 (I2CP + control channel to the INIM i2pd fork)",
+            detail: "the core runs no router; inimd reports its router here (Phase 4 WP5a)",
         }
     }
 }

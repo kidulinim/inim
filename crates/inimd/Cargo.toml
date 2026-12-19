@@ -1,6 +1,6 @@
 [package]
 name = "inimd"
-description = "INIM owner daemon: the single process that owns a profile (spec §3, §9.4; Phase 2)"
+description = "INIM owner daemon: the single process that owns a profile and runs its router (spec §3, §7.8, §9.4)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,9 @@ name = "inimd"
 path = "src/main.rs"
 
 [dependencies]
+inim-cbor.workspace = true
 inim-core.workspace = true
+inim-i2cp = { workspace = true, features = ["client"] }
 inim-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

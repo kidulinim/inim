@@ -82,7 +82,7 @@ dependencies as resolved on 2026-12-14:
 
 | Crate | Version | Use |
 |---|---|---|
-| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous); `inim-i2cp`'s async clients, behind its feature `client` (2026-12-18: without it `inim-i2cp` has no tokio, as `inim-node` and `inim-transport-api` use it); `inim-transport` (2026-12-19, Phase 4 WP3: one task per local Destination; no new package) |
+| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous); `inim-i2cp`'s async clients, behind its feature `client` (2026-12-18: without it `inim-i2cp` has no tokio, as `inim-node` and `inim-transport-api` use it); `inim-transport` (2026-12-19, Phase 4 WP3: one task per local Destination; no new package); feature `process` (2026-12-20, Phase 4 WP5a: `inimd` runs the router as its child; no new package) |
 | `clap` | 4.6.1 | CLI / daemon arguments |
 | `serde` / `serde_json` | 1.0.228 / 1.0.157 | JSON-RPC (local IPC) |
 | `argon2` | 0.5.3 | passphrase KDF |
@@ -92,7 +92,7 @@ dependencies as resolved on 2026-12-14:
 | `k256` | 0.14.0 | BIP-340 account identity proofs (`inim-mls`), profile events (`inim-node`), signatures of the contact objects (`inim-wire`, ADR-005; added 2026-12-18, Phase 4 WP4: already locked, no new package in `Cargo.lock`; feature `schnorr`, builds on the MSRV 1.90) |
 | `getrandom` | 0.3.4 | key, salt, nonce, token generation |
 | `zeroize` / `subtle` | 1.9.0 / 2.6.1 | secret wiping, constant-time compares; `inim-node` wipes the keys of its local Destinations and its credentials held in memory (added 2026-12-18, Phase 4 WP4 patch B1: already locked, no new package in `Cargo.lock`) |
-| `rustix` | 1.1.4 | euid, umask, `O_NOFOLLOW`, signals in tests |
+| `rustix` | 1.1.4 | euid, umask, `O_NOFOLLOW`, signals (in tests; `inimd` stops its router with SIGTERM) |
 | `rpassword` | 7.5.5 | hidden terminal prompts |
 | `tracing` / `tracing-subscriber` | 0.1.44 / 0.3.23 | logs (never secrets) |
 | `thiserror` | 2.0.21 | error types |

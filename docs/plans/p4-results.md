@@ -1360,3 +1360,86 @@ LN1 … LN3 and B3 `ok` as before; V1 (20 seeds, split seeds none) and V1b
 not criteria, were 76 at the sender and 4 delivered to a final member:
 inside Phase 3's spread of 50–73 and 0–8 for the second one, the first
 slightly above it; V1 runs `SimNet::new` pairs, where no offer is made.
+
+## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
+
+### Patch 5a — the router under `inimd`
+
+**Status:** implemented 2026-12-20, rebased 2026-12-21 on `c450a98`
+(close-out of WP4 C2b; no code conflict); CI run pending. No register row closes
+with it (AC-P4-D07's groundwork; spec §7.8's reseed options).
+
+What it adds (criteria in [p4-test-matrix.md](p4-test-matrix.md), WP5
+patch 5a; design [p4-router.md](p4-router.md); ADR-008 "Implemented for
+desktop and headless"):
+
+- `crates/inimd/src/router.rs`: the options (`--router`, `--router-certs`,
+  `--reseed-file`, `--reseed-proxy`, `--test-net`, `--router-loglevel`,
+  `--router-log`), the generated configuration, the supervisor (start once
+  the profile is initialized, ready by the control channel, health check,
+  restart with backoff, stop), the stop of a router left by a killed
+  `inimd`, the router's output kept in memory.
+- `inimd`: `info.transport` from the supervisor, `info.transit.applied`
+  from the router's read-back; the router stops before the profile is
+  locked at shutdown. `inim daemon start` passes the router options on;
+  `inim daemon stop` waits up to 40 s.
+- Unit rows RU1 … RU5 (job `core`); rows RD1 … RD9 with the fork's router
+  (`crates/inimd/tests/router.rs`, job `p4-stand` after the WP3 stand, no
+  stand of their own); `p4-evidence.sh` P10.
+
+Found on the way (both in the design, §3 and §5):
+
+- i2pd 2.61.0 registers `reseed.verify` with default false and downloads
+  reseed bundles over HTTPS without a certificate check: with the defaults
+  a reseed is not authenticated. The generated configuration sets
+  `reseed.verify = true` and the certificates; on the I2P network `inimd`
+  refuses `.su3` reseeding without `reseed/*.crt`.
+- On a first start i2pd opens I2CP and the control channel only after its
+  reseed (`NetDb::Start`, synchronous, 180 s of retries): a first version
+  with a ready limit of 120 s would have killed it during the reseed and
+  started over forever. Local run: with a proxy that refuses, ready 180 s
+  after the start (RD9). The limit is 30 min.
+
+Local checks: `cargo fmt`, `clippy -D warnings` (`inimd`, `inim-cli`,
+`inim-core`, all targets) clean; Rust 1.90 builds `inim-cbor`, `inim-core`,
+`inim-ipc`, `inim-i2cp`, `inimd`, `inim-cli` (all targets, `--locked`);
+`inimd` (RU1 … RU5, D1 … D7) and `inim-cli` (E1 … E3) pass; `Cargo.lock`
+gains only `inimd`'s two workspace dependencies (tokio's feature `process`
+adds no package).
+
+Local run of RD1 … RD9 (router: the series `0001` … `0022` with
+`-DINIM_TEST_HOOKS`, the command of `p4-stand.sh`; 371 s):
+
+| Row | Result |
+|---|---|
+| RD1 | ready 0.3 s after `initialize`; argv exactly binary, `--conf=…`, `--datadir=…`; process group = its pid; environment empty; `router/` 0700, `i2pd.conf` 0600, sockets 0600; transit enabled 50 %, `applied` |
+| RD2 | 5 s uninitialized: no `router/`, no process; ready 0.3 s after `initialize` |
+| RD3 | one TCP listener (NTCP2, a random port), no UDP socket, Unix listeners `i2cp.sock` and `ctl.sock` |
+| RD4 | SIGKILL: new router ready 1.3 s later, restarts 1, `ended by signal 9` |
+| RD5 | SIGSTOP: three failed checks, killed, new router ready 136 s later (limit 180 s) |
+| RD6 | `shutdown`: `inimd` exit 0 in 0.8 s, router gone |
+| RD7 | the leftover router stopped (SIGTERM), new router ready 1.0 s after the start, `leftovers_stopped` 1 |
+| RD8 | `INIM fork F-8: control channel cannot start: another process listens on …/router/ctl.sock`; restarts at 1.0, 3.0, 7.0 s (gaps 2.1 and 4.0 s); ready 8.2 s after the socket was freed |
+| RD9 | 70 reseed downloads, each refused by the proxy; `info` while starting: `Reseed: Failed to reseed from servers. Waiting for 30 seconds`; ready 180 s after `initialize` without a restart; one TCP listener, one UDP socket (SSU2); no TCP off the host |
+
+A first local run failed RD7 (the test waited for the socket file, which a
+killed `inimd` leaves: it now waits until `inimd` answers) and RD9 (ready
+limit 60 s against the reseed above; the row was written with 300 s and the
+router's real behaviour before delivery). Each left one router running —
+the case P10's `wp5_leftover_routers` counts in CI; stopped by hand here.
+
+Mutations (each a local edit, the source restored after each, not in the
+patch):
+
+| Mutation | What it breaks | Caught by |
+|---|---|---|
+| MW1 | no own process group | RD1 |
+| MW2 | the environment is passed on | RD1 |
+| MW3 | a leftover router is not stopped | RD7 (the new router never starts: the old one holds the pid file) |
+| MW4 | a router that does not answer is never killed | RD5 |
+| MW5 | every restart waits 1 s | RU4 |
+| MW6 | no `reseed.verify = true` | RU1, RU2 |
+| MW7 | the router starts on an uninitialized profile | RD2 |
+| MW8 | `info.transit.applied` inverted | RD1 |
+| MW9 | the reason of a failed start is not the `INIM fork` line | RU5 |
+| MW10 | `.su3` reseeding on the I2P network without certificates allowed | RU3 |

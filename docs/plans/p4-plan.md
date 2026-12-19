@@ -202,7 +202,11 @@ limits with their measured cost). Rows: D10, AC-T-32.
 **WP5 — `inimd` and the CLI.**
 The router as a child process with a generated config (desktop/headless),
 its sockets, its start and stop; the CLI commands above. Verified by the
-end-to-end runs of WP6.
+end-to-end runs of WP6. Two patches (2026-12-20): **5a** the router under
+`inimd` — generated configuration, reseed options, supervision, restart and
+stop ([p4-router.md](p4-router.md); rows RU1 … RU5, RD1 … RD9 with the
+fork's router); **5b** the node and the transport inside `inimd` after
+unlock, the RPC methods and the CLI commands.
 
 **WP6 — Two real routers end to end.**
 (a) Stand: two `inimd` with fork routers on loopback, the whole path —

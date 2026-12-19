@@ -31,6 +31,10 @@ pub struct Daemon {
     pub token: Zeroizing<String>,
     pub profile_dir: PathBuf,
     pub shutdown_tx: watch::Sender<bool>,
+    /// The router, when inimd runs one (`--router`).
+    pub router: Option<Arc<crate::router::Router>>,
+    /// Turned true when the profile is initialized: the router may start.
+    pub router_go: watch::Sender<bool>,
 }
 
 impl Daemon {
@@ -81,6 +85,25 @@ where
     }
 }
 
+/// The `transport` section of `info` is the daemon's: the core has no router.
+/// `transit.applied` is true when the router reads back the policy shown.
+fn transport_info(d: &Daemon, v: &mut Value) {
+    let Some(r) = &d.router else {
+        v["transport"] = json!({
+            "status": "not_configured",
+            "detail": "inimd was started without --router: no I2P router, no network",
+        });
+        return;
+    };
+    v["transport"] = r.info_json();
+    if let Some(t) = r.transit() {
+        let shown = &v["transit"];
+        let same = shown["enabled"].as_bool() == Some(t.enabled)
+            && shown["share_percent"].as_u64() == Some(t.share);
+        v["transit"]["applied"] = json!(same);
+    }
+}
+
 fn hello_result(d: &Daemon, core: &Core) -> Value {
     let info = core.info();
     json!({
@@ -109,7 +132,9 @@ async fn dispatch(
         }
         "info" => {
             let _: NoParams = parse_params(raw)?;
-            with_core(d, |c| Ok(c.info())).await
+            let mut v = with_core(d, |c| Ok(c.info())).await?;
+            transport_info(d, &mut v);
+            Ok(v)
         }
         "initialize" => {
             let mut p: InitializeParams = parse_params(raw)?;
@@ -142,7 +167,9 @@ async fn dispatch(
                 lock_timeout_s: p.lock_timeout_s,
             };
             drop(p);
-            with_core(d, move |c| c.initialize(req)).await
+            let v = with_core(d, move |c| c.initialize(req)).await?;
+            d.router_go.send_replace(true);
+            Ok(v)
         }
         "unlock" => {
             let mut p: UnlockParams = parse_params(raw)?;

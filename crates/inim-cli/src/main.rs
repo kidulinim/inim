@@ -115,11 +115,47 @@ enum DaemonCmd {
     Start {
         #[arg(long, value_enum, default_value_t = Platform::Headless)]
         platform: Platform,
+        #[command(flatten)]
+        router: RouterFlags,
     },
     /// Lock the profile and stop inimd.
     Stop,
     /// Is inimd running for this profile, and in which state?
     Status,
+}
+
+/// Router options handed to inimd (see `inimd --help`).
+#[derive(Debug, Clone, Default, clap::Args)]
+struct RouterFlags {
+    /// The INIM fork's i2pd binary; inimd runs it once the profile is initialized.
+    #[arg(long, value_name = "PATH")]
+    router: Option<PathBuf>,
+    /// The router's certificates directory (default: certificates/ next to it).
+    #[arg(long, value_name = "DIR")]
+    router_certs: Option<PathBuf>,
+    /// First peers from a local bundle (.su3 or .zip) instead of the reseed servers.
+    #[arg(long, value_name = "FILE")]
+    reseed_file: Option<PathBuf>,
+    /// Reach the reseed servers through http://host:port or socks://host:port.
+    #[arg(long, value_name = "URL")]
+    reseed_proxy: Option<String>,
+}
+
+impl RouterFlags {
+    fn args(&self) -> Vec<std::ffi::OsString> {
+        let mut v = Vec::new();
+        let mut push = |flag: &str, val: Option<std::ffi::OsString>| {
+            if let Some(val) = val {
+                v.push(flag.into());
+                v.push(val);
+            }
+        };
+        push("--router", self.router.clone().map(Into::into));
+        push("--router-certs", self.router_certs.clone().map(Into::into));
+        push("--reseed-file", self.reseed_file.clone().map(Into::into));
+        push("--reseed-proxy", self.reseed_proxy.clone().map(Into::into));
+        v
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -255,7 +291,7 @@ fn log_tail(path: &Path) -> String {
         .join("\n")
 }
 
-fn daemon_start(dir: &Path, platform: Platform) -> Result<Value, Fail> {
+fn daemon_start(dir: &Path, platform: Platform, router: &RouterFlags) -> Result<Value, Fail> {
     if let Ok(mut c) = connect(dir) {
         let v = c.call("info", &NoParams {})?;
         return Ok(
@@ -279,6 +315,7 @@ fn daemon_start(dir: &Path, platform: Platform) -> Result<Value, Fail> {
             Platform::Headless => "headless",
             Platform::Desktop => "desktop",
         })
+        .args(router.args())
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(log2)
@@ -320,10 +357,11 @@ fn daemon_stop(dir: &Path) -> Result<Value, Fail> {
     let mut c = connect(dir)?;
     c.call("shutdown", &NoParams {})?;
     let sock = inim_core::ProfilePaths::new(dir).socket();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // inimd stops its router first (SIGTERM, SIGKILL after 10 s)
+    let deadline = Instant::now() + Duration::from_secs(40);
     while sock.exists() {
         if Instant::now() > deadline {
-            return Err(Fail::Other("inimd did not stop within 15 s".into()));
+            return Err(Fail::Other("inimd did not stop within 40 s".into()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -334,7 +372,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
     let dir = profile_dir(cli)?;
     match &cli.cmd {
         Cmd::Daemon { action } => match action {
-            DaemonCmd::Start { platform } => daemon_start(&dir, *platform),
+            DaemonCmd::Start { platform, router } => daemon_start(&dir, *platform, router),
             DaemonCmd::Stop => daemon_stop(&dir),
             DaemonCmd::Status => {
                 let mut c = connect(&dir)?;

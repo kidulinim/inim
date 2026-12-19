@@ -26,6 +26,10 @@
 #       p4-run.txt: its stand started in 1 or 2 attempts and "wp3 rc=0"
 #   P8  WP3 patch 1c: TS11 … TS17 (Alice revokes Bob) each PASS
 #   P9  WP3 patch 2: TS18 … TS22 (Dave in Alice's lane 2) each PASS
+#   P10 WP5 patch 5a: p4-out/p4-wp5.txt exactly the rows RD1 … RD9 in this
+#       order, each PASS; p4-wp5-test.log: the nine rd* tests "... ok",
+#       "9 passed", no FAILED; p4-run.txt "wp5 rc=0" and
+#       "wp5_leftover_routers 0"
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -132,6 +136,27 @@ else
 fi
 grep -q -E '^wp3_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P7:stand"
 grep -q -E '^wp3 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P7:rc"
+# P10
+if [ -f "$O/p4-wp5.txt" ]; then
+  rows=$(sed -n -E 's/^WP5 (RD[0-9]+) .*/\1/p' "$O/p4-wp5.txt" | tr '\n' ' ')
+  [ "$rows" = "RD1 RD2 RD3 RD4 RD5 RD6 RD7 RD8 RD9 " ] || fail "P10:rows=[$rows]"
+  [ "$(grep -c -E '^WP5 RD[1-9] PASS ' "$O/p4-wp5.txt")" = 9 ] || fail "P10:pass-count"
+else
+  fail "P10:no-p4-wp5.txt"
+fi
+if [ -f "$O/p4-wp5-test.log" ]; then
+  for t in rd1_start_files_process rd2_waits_for_initialize rd3_listeners rd4_crash_restart \
+           rd5_hang_restart rd6_clean_stop rd7_leftover_router rd8_refused_start_backoff \
+           rd9_main_network_config; do
+    grep -q -E "^test $t \.\.\. ok$" "$O/p4-wp5-test.log" || fail "P10:$t"
+  done
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp5-test.log" && fail "P10:failed"
+  grep -q -E '^test result: ok\. 9 passed' "$O/p4-wp5-test.log" || fail "P10:count"
+else
+  fail "P10:no-p4-wp5-test.log"
+fi
+grep -q -E '^wp5 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P10:rc"
+grep -q -E '^wp5_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P10:leftover"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -154,7 +179,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "overall: $overall"
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
-  echo "validation:${notes:- P1-P9 ok}"
+  echo "validation:${notes:- P1-P10 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -190,7 +215,8 @@ publish_once() {
   [ -f ../p4-toolchain.txt ] && cp ../p4-toolchain.txt "$DEST/toolchain.txt"
   for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
-           wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz; do
+           wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
+           p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done
   if [ -d "../$O/els" ]; then

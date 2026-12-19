@@ -692,3 +692,58 @@ it); C8 requires the line `OF7 ` in `p3-report.txt`.
 **Met** in CI run [50656747578](https://github.com/kidulinim/inim/actions/runs/50656747578) (commit `2774432`): OF7 PASS in job `core`
 (C1–C9 ok, 246 tests), the stand PASS (P1–P9 ok, WP3 TS1 … TS22). No
 criterion changed after its first run.
+
+## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
+
+Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;
+design: [p4-router.md](p4-router.md)); **5b** the node and the transport
+inside `inimd`, the RPC methods and CLI commands of plan §4. The end-to-end
+runs of WP6 verify the whole; each patch has its own rows.
+
+### Patch 5a — the router under `inimd` (jobs `core` and `p4-stand`)
+
+Criteria fixed on 2026-12-20, before the first run. No register row closes
+with 5a alone: it carries **AC-P4-D07**'s groundwork (WP6 runs the E-9
+audit over `inimd` and its router) and spec §7.8's reseed options (a), (b),
+(c).
+
+`inimd` as built for this patch: with `--router` it starts the router once
+the profile is initialized (at start or after `initialize`), whether the
+profile is locked or not; it writes `router/i2pd.conf` at every start (§2 of
+the design), runs the router in its own process group with an empty
+environment, calls it ready when both sockets exist and the control channel
+answers `hello` and `transit.get`, checks it every 30 s, kills it after three
+failed checks, restarts it after 1, 2, 4 … 60 s, stops a router an earlier
+`inimd` of the profile left running, and stops its router with SIGTERM
+(SIGKILL after 10 s) when it stops. Unit rows (job `core`; C1 lists them):
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| RU1 | the I2P network's configuration, line for line: `log = stdout`, `loglevel = error`, SSU2 and NTCP2 on and NTCP2 published, `notransit = false` and `share = 50` (headless and desktop), the eight F-7 options false, I2CP and the control channel on `router/i2cp.sock` and `router/ctl.sock` of the profile, `reseed.verify = true`, `certsdir` (default: `certificates/` next to the router); and the same plus exactly one of `reseed.file` (`.su3`), `reseed.zipfile` (`.zip`), `reseed.proxy` (`socks://127.0.0.1:9050`, `http://proxy.example:3128`, `socks://[::1]:1080/`); no `netid`, `host`, `reservedrange`, `nat`, `bandwidth`, exploratory length, `reseed.urls`, `tunconf`, `tunnelsdir`, `persist.profiles`; the same text twice | `inimd` `ru1_main_network_config` |
+| RU2 | a test network (`--test-net 77`): `netid = 77`, `host = 127.0.0.1`, `reservedrange = false`, `nat = false`, `bandwidth = X`, exploratory lengths 1, `persist.profiles = false`, `ssu2.enabled = false`, `reseed.urls` empty, `reseed.verify = true`, the F-7 lines and both sockets; no certificates needed (none set when none are found); a `.zip` bundle as `reseed.zipfile`; netid 0 and 2 refused (usage); `--reseed-proxy` refused with it (usage) | `inimd` `ru2_test_network_config` |
+| RU3 | refused before anything starts: no `--router` → no router, and any other router option alone refused (usage, "… needs --router"); a router binary that is missing or not executable (start error); `--reseed-file` with `--reseed-proxy` (usage), a missing bundle (start error), a bundle not ending in `.su3` or `.zip` (usage), a path with `#` (start error: the configuration cannot hold it); a proxy that is not `http://` or `socks://` host:port (eleven forms: other schemes, no port, port 0 or 99999, user and password, a path, `#`, a bad IPv6 literal, a space, no host); on the I2P network with `.su3` reseeding (the servers or a proxy) and no `reseed/*.crt`: refused (start error) — with a `.zip` bundle allowed; a log level outside none … debug (usage); socket paths over 107 bytes or a profile path with `#` (start error) | `inimd` `ru3_refused_options` |
+| RU4 | restart waits 1, 2, 4, 8, 16, 32, 60, 60 … s; the command line of a leftover router is recognized only with the exact `--conf=<profile>/router/i2pd.conf` argument (not another profile's, not the text inside another program's argument, not an empty command line) | `inimd` `ru4_backoff_and_leftover` |
+| RU5 | the router's output kept in memory: at most 16 lines of at most 512 bytes (valid UTF-8 cut), terminal colours removed, empty lines skipped; the reason of a failed start is the last `INIM fork …` text, else the last line | `inimd` `ru5_output_ring` |
+
+Rows with the fork's router (job `p4-stand`, `crates/inimd/tests/router.rs`,
+after the WP3 stand stopped; the test-hook build of the run; each row its
+own profile and `inimd`, the router on test network 77 without peers or
+reseed server unless the row says otherwise; profiles initialized in key-file
+mode):
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| RD1 | `info.transport.status` `ready`; `router.implementation` `i2pd-inim`, network `test`, netid 77, reseed `default`, restarts 0; the router's command line is exactly the router binary, `--conf=<profile>/router/i2pd.conf`, `--datadir=<profile>/router/data`; its process group is its own pid, not `inimd`'s; its environment is empty; `router/` and `router/data` 0700, `i2pd.conf` 0600 with the test-network and F-7 lines, `reseed.verify = true` and both socket paths; `i2cp.sock` and `ctl.sock` are sockets, mode 0600, the user's; the transit state read back is enabled, 50 %, and `info.transit.applied` is true | ready 60 s |
+| RD2 | an uninitialized profile: for 5 s `waiting_for_initialize`, no `router/` directory, no process with the profile's `--conf`; after `initialize` `ready` | ready 60 s |
+| RD3 | the router listens on exactly one TCP port (NTCP2), none of 4444, 4447, 7656, 7070, 7654, 2827, 7650; it has no UDP socket (SSU2 off); its Unix listeners are exactly `router/i2cp.sock` and `router/ctl.sock` | — |
+| RD4 | SIGKILL to the router: a new router `ready`, the old pid gone, restarts 1, `last_exit` `ended by signal 9` | 30 s |
+| RD5 | SIGSTOP to the router: a new router `ready`, the stopped one gone (killed), `last_exit` starting `unresponsive`, restarts 1 | 180 s |
+| RD6 | `shutdown`: `inimd` exits 0, its router gone, no process with the profile's `--conf` | 20 s |
+| RD7 | `inimd` SIGKILLed: its router still runs (own process group); a new `inimd` stops it (log "left over from an earlier inimd") and starts its own: `ready`, the old pid gone, `leftovers_stopped` 1, exactly one process with the profile's `--conf` | ready 60 s |
+| RD8 | a process accepts on `router/ctl.sock` before `inimd` starts: the router is never `ready`, `last_exit` `exited with status 1 before it was ready`, `last_error` starts `INIM fork F-8:` and says "another process listens"; the restarts come 2 s (1.8 … 3.5) and 4 s (3.8 … 5.5) apart; once that process is gone and the path removed, `ready` | 3 restarts 30 s; ready 30 s |
+| RD9 | the I2P network's configuration (`--router-certs` = the run's `contrib/certificates`, `--reseed-proxy socks://127.0.0.1:<a closed port>`): `i2pd.conf` holds `ssu2.enabled = true`, `reseed.verify = true`, `certsdir` (canonical), `reseed.proxy`, no `netid`, no `reseed.urls`; while it starts `info` shows a router line about the reseed; `ready` without a restart (network `main`, netid 2, reseed `proxy`, transit enabled 50 %); every reseed download (at least 10) was refused by the proxy (router log, level info); from the start until 20 s after `ready` the router has no TCP connection to an address other than loopback; then one TCP listener (none of the stock ports), one UDP socket (SSU2), the two Unix listeners | ready 300 s |
+
+Each row prints `WP5 RDn PASS …` into `p4-wp5.txt` with its measured facts.
+Evidence: `p4-evidence.sh` **P10**: rows RD1 … RD9 in this order, each PASS;
+the nine tests ok, `9 passed`; `wp5 rc=0`; `wp5_leftover_routers 0`
+(`validation: P1-P10 ok`). `core-evidence.sh` C1 lists RU1 … RU5.

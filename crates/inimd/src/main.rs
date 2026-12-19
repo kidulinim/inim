@@ -8,13 +8,16 @@
 //! 3. unlocks unattended if the profile says so (`keyfile` mode, or `fd`
 //!    mode with `--unlock-fd N`); otherwise stays locked until `inim unlock`;
 //! 4. writes a fresh owner token, binds `<profile>/inimd.sock` (0600);
-//! 5. serves until `shutdown`, SIGTERM or SIGINT, then locks the profile,
-//!    removes socket and token and exits 0.
+//! 5. with `--router`, runs the I2P router as its child once the profile is
+//!    initialized (Phase 4 WP5a, [`router`]);
+//! 6. serves until `shutdown`, SIGTERM or SIGINT, then stops the router,
+//!    locks the profile, removes socket and token and exits 0.
 //!
 //! Exit status: 0 normal stop · 1 start error · 2 usage · 3 profile owned
 //! by another process.
 
 mod ownership;
+mod router;
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -53,10 +56,43 @@ struct Args {
     /// Platform kind; decides defaults such as transit (spec §7.7).
     #[arg(long, value_enum, default_value_t = Platform::Headless)]
     platform: Platform,
+
+    /// The INIM fork's i2pd binary: inimd runs it as its child once the
+    /// profile is initialized (without it, no router and no network).
+    #[arg(long, env = "INIM_ROUTER", value_name = "PATH")]
+    router: Option<PathBuf>,
+
+    /// The router's certificates directory (reseed/, family/); default:
+    /// certificates/ next to the router binary.
+    #[arg(long, env = "INIM_ROUTER_CERTS", value_name = "DIR")]
+    router_certs: Option<PathBuf>,
+
+    /// First peers from a local bundle (.su3 signed, or .zip) instead of the
+    /// reseed servers (spec §7.8 b).
+    #[arg(long, env = "INIM_RESEED_FILE", value_name = "FILE")]
+    reseed_file: Option<PathBuf>,
+
+    /// Reach the reseed servers through this proxy: http://host:port or
+    /// socks://host:port (spec §7.8 c).
+    #[arg(long, env = "INIM_RESEED_PROXY", value_name = "URL")]
+    reseed_proxy: Option<String>,
+
+    /// Run the router on a test network with this id on loopback (never 2,
+    /// the I2P network); for test stands only.
+    #[arg(long, value_name = "NETID")]
+    test_net: Option<u8>,
+
+    /// The router's log level (none, critical, error, warn, info, debug;
+    /// default error). Its output stays in memory unless --router-log is given.
+    #[arg(long, value_name = "LEVEL")]
+    router_loglevel: Option<String>,
+
+    /// Append the router's output to this file (mode 0600).
+    #[arg(long, value_name = "FILE")]
+    router_log: Option<PathBuf>,
 }
 
-/// sun_path holds 108 bytes including the terminating NUL.
-const SUN_PATH_MAX: usize = 107;
+use router::SUN_PATH_MAX;
 
 fn bind_private(path: &Path) -> std::io::Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt;
@@ -143,6 +179,22 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(args: Args) -> Result<(), (u8, String)> {
+    let platform = match args.platform {
+        Platform::Headless => PlatformKind::Headless,
+        Platform::Desktop => PlatformKind::Desktop,
+    };
+    let router_opts = router::RouterOptions::from_args(
+        &router::RouterArgs {
+            router: args.router.clone(),
+            certs: args.router_certs.clone(),
+            reseed_file: args.reseed_file.clone(),
+            reseed_proxy: args.reseed_proxy.clone(),
+            test_net: args.test_net,
+            loglevel: args.router_loglevel.clone(),
+            log_file: args.router_log.clone(),
+        },
+        platform,
+    )?;
     let dir = args
         .profile
         .clone()
@@ -150,6 +202,10 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         .ok_or((2, "no --profile and no $HOME / $XDG_DATA_HOME".to_string()))?;
     inim_core::profile::ensure_private_dir(&dir).map_err(|e| (1, e.to_string()))?;
     let paths = ProfilePaths::new(&dir);
+    let router_paths = router::RouterPaths::new(&dir);
+    if let Some(o) = &router_opts {
+        o.check_paths(&router_paths)?;
+    }
 
     let _owner = ownership::acquire(&paths.lock()).map_err(|e| match e {
         ownership::OwnershipError::Owned(_) => (3, e.to_string()),
@@ -157,14 +213,14 @@ fn run(args: Args) -> Result<(), (u8, String)> {
     })?;
 
     let config = CoreConfig {
-        platform: match args.platform {
-            Platform::Headless => PlatformKind::Headless,
-            Platform::Desktop => PlatformKind::Desktop,
-        },
+        platform,
         ..CoreConfig::default()
     };
     let mut core = Core::open(paths.clone(), config).map_err(|e| (1, e.to_string()))?;
     unlock_at_start(&mut core, args.unlock_fd).map_err(|m| (1, m))?;
+    // The router starts once the profile is initialized (no network before
+    // `initialize`), and then runs whether the profile is locked or not.
+    let (router_go, router_go_rx) = watch::channel(core.unlock_mode().is_some());
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -176,11 +232,14 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             inim_ipc::write_token(&paths.token()).map_err(|e| (1, format!("token: {e}")))?;
         let listener = bind_private(&paths.socket()).map_err(|e| (1, format!("socket: {e}")))?;
         let (tx, rx) = watch::channel(false);
+        let router = router_opts.map(|o| router::Router::new(o, router_paths));
         let daemon = Arc::new(server::Daemon {
             core: Arc::new(Mutex::new(core)),
             token,
             profile_dir: dir.clone(),
             shutdown_tx: tx,
+            router: router.clone(),
+            router_go,
         });
         let mut sigterm = signal(SignalKind::terminate()).map_err(|e| (1, e.to_string()))?;
         let mut sigint = signal(SignalKind::interrupt()).map_err(|e| (1, e.to_string()))?;
@@ -188,6 +247,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
 
         let srv = tokio::spawn(server::serve(listener, daemon.clone(), rx.clone()));
         let idle = tokio::spawn(server::idle_lock_loop(daemon.clone(), rx.clone()));
+        let sup = router.map(|r| tokio::spawn(router::supervise(r, router_go_rx, rx.clone())));
         let mut rx_main = rx;
         tokio::select! {
             _ = sigterm.recv() => tracing::info!("SIGTERM"),
@@ -197,6 +257,15 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         daemon.request_shutdown();
         let _ = srv.await;
         let _ = idle.await;
+        if let Some(sup) = sup {
+            // SIGTERM, SIGKILL after 10 s (router::STOP_GRACE)
+            if tokio::time::timeout(std::time::Duration::from_secs(30), sup)
+                .await
+                .is_err()
+            {
+                tracing::error!("router supervisor did not stop");
+            }
+        }
 
         let core = daemon.core.clone();
         let locked = tokio::task::spawn_blocking(move || match core.lock() {

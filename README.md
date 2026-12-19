@@ -80,7 +80,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Next
 
-1. **Phase 4** ([plan](docs/plans/p4-plan.md)): WP1 I2CP and control-channel client in Rust and WP2 the Encrypted LeaseSet builder (both done), then the transport with lanes, contact establishment (invitations, the new public contact link and discovery by npub alone), `inimd`, two real routers. Owner decisions of 2026-12-17 in [ADR-005](docs/adr/ADR-005-card-invitation-enrollment.md), [ADR-023](docs/adr/ADR-023-lanes.md) and [ADR-024](docs/adr/ADR-024-discovery-by-npub.md). **E-8** (Android resource use) and the Phase 1 gate review follow when the owner's tablet is free.
+1. **Phase 4** ([plan](docs/plans/p4-plan.md)): WP1 I2CP and control-channel client in Rust, WP2 the Encrypted LeaseSet builder and WP3 the transport with lanes (done), contact establishment (invitations, the new public contact link and discovery by npub alone), `inimd` running the router (WP5a) and the node, two real routers. Owner decisions of 2026-12-17 in [ADR-005](docs/adr/ADR-005-card-invitation-enrollment.md), [ADR-023](docs/adr/ADR-023-lanes.md) and [ADR-024](docs/adr/ADR-024-discovery-by-npub.md). **E-8** (Android resource use) and the Phase 1 gate review follow when the owner's tablet is free.
 2. Phase 0 leftovers: the Phase 0 sign-off (AC-P0-06); the `build-core` run of record for the pins and E-0 is done (AC-P0-01/02/07, run 49204527254).
 
 ### Parallel work — what another reviewer/coder can take now

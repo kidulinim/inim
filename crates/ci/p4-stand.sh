@@ -16,6 +16,11 @@
 #        revocation; TS18 … TS22, patch 2: lane 2): four profiles, each an
 #        inim-node with inim-transport; it restarts srv and cli itself
 #        (e1-stand.sh halt / relaunch)
+#   WP5  crates/inimd/tests/router.rs after the WP3 stand stopped (rows
+#        RD1 … RD9, patch 5a): no stand; each row's inimd runs its own
+#        router as its child, on test network 77 (no peers, no reseed
+#        server) or with the I2P network's configuration behind a reseed
+#        proxy that refuses; never two at once (--test-threads=1)
 #
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
@@ -30,7 +35,9 @@
 #       (the modes' router logs, only when a mode failed), wp3-stand-start.log,
 #       p4-wp3-test.log, p4-wp3.txt (one line per row), wp3-stand-ctl.log
 #       (e1-stand.sh halt / relaunch from the WP3 test), wp3-routers.tar.gz
-#       (router logs, only when the WP3 test failed)
+#       (router logs, only when the WP3 test failed), p4-wp5-test.log,
+#       p4-wp5.txt (one line per row), wp5-logs.tar.gz (each row's inimd.log
+#       and router.log)
 # Exit: 0 only when the stand started and every test and mode passed.
 set -uo pipefail
 
@@ -59,7 +66,7 @@ log "els_check_build ok"
 
 # build the tests and the stand builder before the stand starts (the stand
 # does not wait for cargo)
-( cd "$ROOT/crates" && cargo test -p inim-i2cp -p inim-els -p inim-transport --tests --no-run --locked \
+( cd "$ROOT/crates" && cargo test -p inim-i2cp -p inim-els -p inim-transport -p inimd --tests --no-run --locked \
     && cargo build -p inim-els --example stand-build-els --locked ) > "$OUT/p4-test-build.log" 2>&1 \
   || { log "test_build FAIL"; exit 1; }
 # a copy: the modes use exactly this binary, whatever cargo does later
@@ -177,5 +184,21 @@ if [ "$started3" != 0 ]; then
 fi
 rm -rf "$SOCK3"
 
+# WP5 patch 5a: inimd runs the router (no stand; the WP3 stand has stopped)
+t0=$(date +%s)
+: > "$OUT/p4-wp5.txt"
+rm -rf "$OUT/wp5"
+( cd "$ROOT/crates" && INIM_TEST_ROUTER="$I2PD" INIM_TEST_ROUTER_CERTS="$I2PD_SRC/contrib/certificates" \
+    INIM_STAND_OUT="$OUT" cargo test -p inimd --test router --locked -- --ignored --test-threads=1 ) 2>&1 \
+  | tee "$OUT/p4-wp5-test.log"
+rc_wp5=${PIPESTATUS[0]}
+log "wp5 rc=$rc_wp5 seconds=$(( $(date +%s) - t0 ))"
+# a row that failed after killing its inimd could leave that inimd's router:
+# count (P10 wants 0) and stop only routers of these tests' profiles
+left=$(pgrep -fc -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' || true)
+log "wp5_leftover_routers ${left:-0}"
+pkill -f -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' 2>/dev/null || true
+[ -d "$OUT/wp5" ] && tar -czf "$OUT/wp5-logs.tar.gz" -C "$OUT" wp5 && rm -rf "$OUT/wp5"
+
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ]
+[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp5" = 0 ]
