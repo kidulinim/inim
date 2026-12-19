@@ -534,3 +534,7 @@ rotates right after the enrollment: its TS rows meet the rotation window
 
 Evidence: `crates/ci/core-evidence.sh` C1 lists the five test names (C2
 counts them); C8 requires the lines `RT1 ` … `RT5 ` in `p3-report.txt`.
+
+**Met** in CI run 50519613258 (commit `71e8264`; results:
+[p4-results.md](p4-results.md)), with the stand `P1-P8 ok`. No criterion
+changed after its first run.

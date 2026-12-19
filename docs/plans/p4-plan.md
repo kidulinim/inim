@@ -166,12 +166,17 @@ D10); **C1** the rotation of the bootstrap credential right after an
 enrollment (ADR-005 step 10 as amended by ADR-025 "Capacity of a lane":
 one client-list version, the confirmation after E3) and the end of an
 unrotated bootstrap key, migration `0006`, rows RT1 … RT5 on the simulated
-network, with the owner's amendment of EN1 and EN7 (2026-12-19); it closes
-no row (D04 and AC-T-05 on the stand, D10); **C2** `card.update` with the
+network, with the owner's amendment of EN1 and EN7 (2026-12-19) —
+complete, CI run of record 50519613258; it closes no row (D04 and AC-T-05
+on the stand, D10); **C2** `card.update` with the
 Destination migration path (AC-T-10's migration part) and
 `transport.offer` with its policy; **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
-AC-T-04, AC-T-05 and AC-T-30 (owner decision D10). Then discovery by npub (ADR-024): first the *verify* points of
+AC-T-04, AC-T-05 and AC-T-30 (owner decision D10); D also matches a
+refused A5 by E8's new `remote` (after WP3 patch 2) and sends a request
+only after E3 of its lane's list with `kAB`, for one-time invitations and
+links (both owner decisions 2026-12-20; B1's changed behaviour and its EN
+criteria fixed before D's first run). Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

@@ -956,8 +956,14 @@ a rule):
    other lookup strictly.
 4. **E8 names no remote** (design): an E8 for the rotation's A3 is matched
    by its version; one for an A5 only by its lane and time (30 s after a
-   rotation's A5 there). Enough for a router failure (`Control`); no
-   change of ADR-025 is asked for.
+   rotation's A5 there). Enough for a router failure (`Control`) answered
+   at once — but not, as the first expert showed after the run, for an A5
+   the transport carries out only after reconnecting to a router that was
+   down: then the refusal comes later than 30 s, the node takes the holder
+   as switched while the router keeps the old key, and the contact breaks
+   once the LeaseSet cache expires. Owner decision 2026-12-20: E8 gets
+   `remote` (ADR-025 amendment with WP3 patch 2), the node matches by it in
+   WP4 patch D (ADR-005 C1 note 5).
 5. **The key-in-use check is load-bearing**: without it a `NewKey` with
    another contact's key makes the node's transaction fail on the unique
    `client_key` of `peer_lane` (mutation C1-M6), an error from a peer's
@@ -998,3 +1004,40 @@ In CI the count of `core` grows by the five RT tests (224 → 229).
 | C1-M6 | another contact's key taken | RT5 (finding 5) |
 | C1-M7 | a `NewKey` that never left not sent again after a start | RT4 |
 | C1-M8 | the owner keeps `kAB` (the new key not listed) | RT1 |
+
+#### Run of record: CI run 50519613258 (commit `71e8264`)
+
+Verified from `ci-evidence` (`runs/71e82646974753c95e63f21272449a918c88d886/`);
+the commit's tree is the one delivered (`687e7d1`).
+
+- `core` (`core/50519613258-1/result.txt`): `overall: success`, every step
+  success (msrv, fmt, clippy, tests, mls_vectors, release),
+  `tests_passed: 229` (224 + RT1 … RT5), `validation: C1-C9 ok`; `test.log`:
+  229 passed, 0 failed, 7 ignored; `rotation` 5 passed in 139 s,
+  `enrollment` 9 in 289 s, `links` 6 in 178 s.
+- `p3-report.txt`: the lines `RT1 ` … `RT5 ` as in the local run 5 —
+  windows 250 ms without loss (RT1 both, Carol in RT2, the two crashes,
+  restart of Bob, E8 for A3), 3 205 ms (RT2, Applied held; 2 lookups off a
+  list, both in the windows), 3 751 ms (holder restarted before E3),
+  10 441 ms (holder restarted after E3, Applied held), 3 500 ms (E8 for
+  A5); every window under its limit (2 s, 30 s). RT3: the end of the window
+  at 1 797 711 880 s, 36 lookups off the list, all the holder's after the
+  removal. `EN1 … EN9` and `LK1 … LK6` lines unchanged in substance; V1 (20
+  seeds, split seeds none, finding 10: withdrawn at the sender 52, delivered
+  to a final member 0) and V1b (20 seeds, snapshots equal) pass.
+- `msrv` (`msrv.log`): the crates without the engine build on 1.90,
+  `inim-core` with migration `0006` included.
+- `p4-stand` (`p4/50519613258-1/result.txt`): `overall: success`,
+  `stand_start_attempts: 1`, `validation: P1-P8 ok`; `stand_wp3` (WP3's
+  TS1 … TS17, driving this node, which now rotates after each enrollment)
+  passed in 1 180 s: every TS row PASS, TS9 `E8 []`, TS17 only the injected
+  `A7 UnknownRemote`, `Destinations up without E3: []`.
+- Observation: TS1 alice-bob took 254 s against 44–47 s in the two runs
+  before (alice-carol 33 s as before). TS1 counts from the invitation's
+  creation, including the wait for the enrollment Destination's E3 on a
+  fresh router, up to `established`; the rotation starts only at
+  `established`, so it is not the cause. Stand variance of the same order
+  shows in TS5 and TS11; to watch in patch D.
+
+The coder's report matches the record. No criterion changed after the
+first run.

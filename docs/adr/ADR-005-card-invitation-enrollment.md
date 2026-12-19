@@ -534,7 +534,16 @@ open, or what the implementation showed:
    most 10 min). An E8 for an A5 on a lane within 30 s of a rotation's A5
    there brings that A5 again after the same backoff: E8 names no remote,
    and the transport answers an action at once. Both are held in memory;
-   a start's resync replaces them.
+   a start's resync replaces them. **Known gap** (the first expert, after
+   C1): the transport carries out an A5 given while its router is down
+   only after reconnecting (on the stand 20–40 s plus up to 10 s), so the
+   router's refusal can come later than 30 s; the node then takes the
+   holder as switched while the router keeps the old key, and once the
+   LeaseSet cache expires (up to 10 min) the holder no longer reaches the
+   owner's lane. Owner decision 2026-12-20: E8 gets `remote` (A5: the
+   remote's hash; A6: `remote_hash`; A7: the target; else none), ADR-025
+   amended with WP3 patch 2; the node matches a refused A5 by it, whenever
+   it comes, in WP4 patch D (with an RT4 case for it).
 6. **An unrotated bootstrap key** (spec §6.5 step 8): at the end of its
    window (the invitation's expiry + 1 h; for a link the request's 14 days)
    the owner removes it from its list (A3), stores its row `expired` with
