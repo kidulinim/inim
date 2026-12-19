@@ -1146,3 +1146,90 @@ the commit's tree is the one delivered (`687e7d1`).
 
 The coder's report matches the record. No criterion changed after the
 first run.
+
+### Patch C2 — Destination migration and transport offers on the simulated network
+
+Implemented 2026-12-20 (L3, second expert): `crates/inim-node`
+(`node/card.rs`, `node/offer.rs`, `db/offer.rs`; hooks in `node.rs`,
+`node/dests.rs`, `node/enroll.rs`, `node/rotation.rs`, `node/revoke.rs`;
+`sim.rs`), migration `0007`; rows CU1 … CU5 and OF1 … OF6 of
+[p4-test-matrix.md](p4-test-matrix.md), fixed before the first CI run. No
+register row closes (D06 on the stand, owner decision D10; AC-T-10 with a
+lane migrated on the stand, patch D).
+
+Found (written into ADR-005 "Implementation notes (patch C2)" where it is
+a rule):
+
+1. **The migration path met Phase 3 row B3** (local run 1). With every
+   unknown sender's `EVENT` handed to the engine, B3 failed: a stranger's
+   replay of a peer's frame reached the engine, where B3 (complete since
+   Phase 3) requires it dropped before parsing. §6.5's path is needed only
+   where the router admits a sender by a contact's static key (F-4, which
+   the new Destination keeps); so it holds only at a lane with a contact
+   placed in it, and at every other lane an unknown Destination is dropped
+   before parsing, as before. B3 passes unchanged; CU2 checks both sides
+   (C2-M3).
+2. **An offer cannot arrive without a relay** (before the code): its sender
+   cannot reach its target, by definition. Patch C2 implements of §6.6
+   step 2 only the relay of an offer to its target. The engine's message
+   id of a projected message is not the frame's transport id (checked by
+   printing both, and the stored record's id matches neither), so the
+   relaying member finds the offer's frame by its direct sender: it sends
+   the target every recent `EVENT` the offer's sender sent it, each once;
+   the target's engine drops what it holds (C2-M9).
+3. **Two migrations in one second gave equal card times** (local run 2,
+   CU5): the receiver's strictly-newer rule dropped the second card, and the
+   contact stayed on the first new Destination. The new Destination's
+   cards are now dated now + 1 s and past the lane's previous migration
+   (C2-M13).
+4. **An offer made inside a pump armed no resend** (local run 2, OF6): an
+   offer sent from the group scan (after a join, or a policy changed from
+   `never`) left the node without a wake, so an unanswered offer was never
+   sent again; OF2 had passed only because other timers refreshed the
+   wake. Making an offer now refreshes it (C2-M14).
+5. **A non-contact's `card.update` never reaches a node** in the simulated
+   network (local run 2, CU3): nothing but an offer is relayed, so the
+   `card_update_not_contact` case uses a Phase 3 pair, as RT5 did.
+6. **A refusal is one-sided by design** (OF2): there is no refusal message,
+   so the side that accepted completes alone and treats the other as a peer
+   it cannot reach yet, like a contact that is offline; the refusing side's
+   router drops its frames (F-4), and the refusing side stops offering.
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | every suite of `inim-node` (`--skip v1_fault_campaign --skip v1b`) with C2's code and OF1: all pass but B3 | finding 1; the path limited to lanes with a contact, B3 passes (121 s for `binding`) |
+| 2 | CU1 … CU5, OF1 … OF6: CU3, CU5, OF6 FAIL | finding 5 (CU3's case moved to a Phase 3 pair), finding 3 (CU5), finding 4 (OF6) |
+| 3 | CU1 … CU5, OF1 … OF6 PASS | `migration` 5 passed in 92 s, `offers` 6 in 114 s; values as in run 4 |
+| 4 | full workspace (`cargo test --workspace --locked --no-fail-fast`, as CI), on `13b8ccf` + C2 (the crates are those of `934b043` + C2: the close-out of patch 2 changed documents only) | every test passed: 243 here (CI adds K8's second run: 244), 7 ignored as before; every name of C1 is `ok` (196, with `cu1` … `cu5` and `of1` … `of6`), every C8 line written (`CU1` … `CU5`, `OF1` … `OF6`, `B3`, `RT1` … `RT5`, `EN1` … `EN9`, `LK1` … `LK6`, `LN1` … `LN3`, `N6 sizes`, `V1 20 seeds … finding 10`); V1 (20 seeds, split seeds none, finding 10: withdrawn at the sender 56, delivered to a final member 0) and V1b (20 seeds, snapshots equal) pass unchanged; `migration` 5 passed in 94 s, `offers` 6 in 112 s, `binding` 6 in 123 s, `lanes` 3 in 78 s, `rotation` 5 in 141 s on this machine. Values: CU1 the contacts followed in 250 ms (one unknown `EVENT` each, the `card.update`); OF1 met in 750 ms (Alice relayed 4 frames); OF2 Dave dropped 2 offers under `never`; OF3 met 600.5 s after the group's creation with 7 copies dropped (run 3: 601 s, 8 copies; the retry jitter follows the random frame ids); OF4 Alice saw 2 offers from Carol to Bob (the one sent after her start and a later one) |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean, `cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p
+inim-core --all-targets --locked` (MSRV, the new migration) clean;
+`git am` of the patch on a fresh clone of `934b043` gives the same tree.
+In CI the count of `core` grows by the eleven tests (233 → 244).
+
+#### Mutations (source restored after each; each killed by its CU or OF test)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| C2-M1 | an unknown Destination's `EVENT` acknowledged (to a contact of the lane) before a `card.update` binds it | CU2 |
+| C2-M2 | no limit on unknown-Destination `EVENT`s a minute | CU2 |
+| C2-M3 | the unknown-Destination path at every lane, also one with no contact | CU2 (finding 1) |
+| C2-M4 | a `card.update` taken in any group | CU3 |
+| C2-M5 | a card as old as the one held taken as newer | CU3 |
+| C2-M6 | the migrated lane gets a new LeaseSet key | CU1 |
+| C2-M7 | no A6 for the old remote after a `card.update` | CU1 |
+| C2-M8 | an offer under `ask` taken without the user | OF2 |
+| C2-M9 | no relay of an offer | OF1 (finding 2) |
+| C2-M10 | an unanswered offer never sent again (its timer still moves) | OF3 |
+| C2-M11 | an offered key already on a list of mine taken | OF5 |
+| C2-M12 | an outstanding offer does not keep its lane open | OF6 |
+| C2-M13 | the new Destination's cards dated now (not past the old ones) | CU5 (finding 3) |
+| C2-M14 | an offer made inside a pump arms no resend | OF6 (finding 4) |
+
+A first form of C2-M10 (no resend, its due time not moved) made the node
+spin at the due instant, as C1-M3 did (B2 finding 6); the test never ended
+and was stopped after 10 min; the form above is the one recorded.

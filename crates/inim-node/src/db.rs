@@ -5,7 +5,8 @@
 //! (migration 0004, Phase 4 WP4, module `enroll`); public links, the
 //! blocklist and revocations (migration 0005, module `links`); credential
 //! rotation and the inbox of INIM app payloads (migration 0006, module
-//! `rotate`). Opened through
+//! `rotate`); transport offers, owed card updates and lane migration
+//! (migration 0007, module `offer`). Opened through
 //! `inim-core` (SQLCipher, key derived from the profile root key with
 //! `INIM/db/core/v1`, migrations).
 
@@ -20,10 +21,12 @@ use crate::{Dest, NodeError, Npub, Result};
 
 mod enroll;
 mod links;
+mod offer;
 mod rotate;
 
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 pub use links::{LinkOutRow, RevocationRow};
+pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
 pub use rotate::{InboxRow, RotationRow};
 
 impl From<rusqlite::Error> for NodeError {

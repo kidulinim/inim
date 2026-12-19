@@ -24,8 +24,9 @@ pub use node::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, CrashPoint, ENROLL_CLOSE_S, ENROLL_LINGER_S,
     EnrollRequestView, GroupStatus, InvitationView, InviteOptions, LINK_RATE_PER_HOUR,
     LINK_REQUEST_S, LinkOptions, LinkView, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE,
-    MAX_LINKS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OfferCheck, OpId,
-    RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus,
+    MAX_LINKS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OFFER_RETRY_CAP_S,
+    OFFER_RETRY_S, OfferCheck, OpId, RecoveryStatus, RejoinOffer, RevocationState,
+    RevocationStatus,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
@@ -65,6 +66,12 @@ pub const INFLIGHT_TIMEOUT_MS: u64 = 3_000;
 pub const SYNC_WINDOW_MS: u64 = 14 * 24 * 3_600 * 1_000;
 /// `KP_FETCH` gives up after this many attempts (`kp_unavailable`).
 pub const KP_FETCH_ATTEMPTS: u32 = 6;
+/// Attempts of a relayed offer (patch C2); after them the sender's own
+/// resend of the offer covers the target's silence.
+pub const RELAY_ATTEMPTS: u32 = 8;
+/// `EVENT`s a lane takes per minute from Destinations no contact is bound
+/// to (spec §6.5, §7.6; patch C2: a migrated contact before its card update).
+pub const UNKNOWN_EVENTS_PER_MIN: u32 = 30;
 /// Unconsumed KeyPackages one peer may hold from this node.
 pub const MAX_UNCONSUMED_KP_PER_PEER: usize = 2;
 /// Largest app payload the node hands to the engine (its `EVENT` must fit in

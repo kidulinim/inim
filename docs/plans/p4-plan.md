@@ -176,9 +176,15 @@ network, with the owner's amendment of EN1 and EN7 (2026-12-19) —
 complete, CI run of record 50519613258; it closes no row (D04 and AC-T-05
 on the stand, D10); **C2** `card.update` with the
 Destination migration path (AC-T-10's migration part) and
-`transport.offer` with its policy; **D** the
+`transport.offer` with its policy (Tier A's offer, the relay of an offer to
+its target, the resend; ADR-005 "Implementation notes (patch C2)"), migration
+`0007`, rows CU1 … CU5 and OF1 … OF6 on the simulated network —
+implemented 2026-12-20, verification pending; it closes no row (D06 on the
+stand, D10; AC-T-10 with a migration on the stand, where the router admits
+the new Destination by its LeaseSet key); **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
-AC-T-04, AC-T-05 and AC-T-30 (owner decision D10); D also matches a
+AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10 with a lane
+migrated on the stand; D also matches a
 refused A5 by E8's new `remote` (after WP3 patch 2) and sends a request
 only after E3 of its lane's list with `kAB`, for one-time invitations and
 links (both owner decisions 2026-12-20; B1's changed behaviour and its EN

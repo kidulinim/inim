@@ -525,6 +525,17 @@ impl Node {
         keys: &inim_transport_api::DestKeys,
         now: u64,
     ) -> Result<ContactCard> {
+        self.card_with_aux(keys, now / 1000, &random32())
+    }
+
+    /// [`Node::card_for`] with `created_at` `t` (seconds) and the signature
+    /// randomness `aux` given (an offer rebuilt after a crash, patch C2).
+    pub(super) fn card_with_aux(
+        &self,
+        keys: &inim_transport_api::DestKeys,
+        t: u64,
+        aux: &[u8; 32],
+    ) -> Result<ContactCard> {
         let r = inim_transport_api::RemoteRef::of(keys);
         let mut card = ContactCard {
             npub: self.npub,
@@ -542,11 +553,10 @@ impl Node {
                 })
                 .collect(),
             features: Vec::new(),
-            created_at: now / 1000,
+            created_at: t,
             sig: [0; 64],
         };
-        card.sign(&self.secret(), &random32())
-            .map_err(|e| refused(&e))?;
+        card.sign(&self.secret(), aux).map_err(|e| refused(&e))?;
         Ok(card)
     }
 
@@ -1583,6 +1593,7 @@ impl Node {
         self.link_tick(now)?;
         // Bootstrap windows end (patch C1).
         self.rotation_tick(now)?;
+        self.offers_tick(now)?;
         // Invitee: an unanswered request times out (`rejected`).
         for r in self.db.invite_ins()? {
             let lane = r.local_id;
@@ -1775,6 +1786,9 @@ impl Node {
             {
                 arm(e + 1);
             }
+        }
+        if let Some(t) = self.offers_wake()? {
+            arm(t);
         }
         for t in self.rotation_wakes()? {
             arm(t);

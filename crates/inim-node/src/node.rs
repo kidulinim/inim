@@ -42,15 +42,27 @@ use crate::profile::{
 };
 use crate::{
     DONE_MEMORY_MS, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
-    MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, Result, SYNC_WINDOW_MS,
+    MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, RELAY_ATTEMPTS, Result, SYNC_WINDOW_MS,
 };
 
+mod card;
 mod dests;
 mod enroll;
 mod links;
+mod offer;
 mod recovery;
 mod revoke;
 mod rotation;
+
+pub use offer::{OFFER_RETRY_CAP_S, OFFER_RETRY_S};
+
+/// The `RemoteRef` a card names (the simulator's `card_hash`).
+#[cfg(feature = "sim")]
+pub(crate) fn card_remote_pub(
+    card: &inim_wire::contact::ContactCard,
+) -> inim_transport_api::RemoteRef {
+    dests::card_remote(card)
+}
 
 pub use enroll::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
@@ -115,6 +127,13 @@ pub enum CrashPoint {
     /// Lane owner: the peer's new client key persisted, no A3 handed out,
     /// no `Applied` sent.
     RotateAfterApplied,
+    /// A lane migration is stored (new row, cards owed), nothing emitted
+    /// (patch C2).
+    LaneAfterMigrated,
+    /// My offer to a group member is stored, not sent.
+    OfferAfterPersisted,
+    /// A member became a peer by offers (stored), nothing emitted.
+    OfferAfterCompleted,
 }
 
 /// What happened, for the application (the daemon / agent API later).
@@ -298,6 +317,28 @@ pub enum NodeEvent {
     RotationOverdue {
         npub: Npub,
     },
+    /// Lane `n` moved to a new Destination with the same LeaseSet key
+    /// (patch C2): `old` closed, `new` opened, its peers sent the new card.
+    LaneMigrated {
+        n: u8,
+        old: LocalId,
+        new: LocalId,
+    },
+    /// A contact's newer card took effect (its Destination or keys).
+    CardUpdated {
+        npub: Npub,
+    },
+    /// A group member's offer waits for the user (policy `ask`):
+    /// [`Node::accept_offer`] or [`Node::refuse_offer`].
+    OfferRequest {
+        group: Vec<u8>,
+        npub: Npub,
+    },
+    /// A group member became a peer by offers, placed in `local`.
+    OfferCompleted {
+        npub: Npub,
+        local: LocalId,
+    },
 }
 
 /// What the author of a rejoin offer says of it ([`NodeEvent::OfferChecked`]).
@@ -470,6 +511,17 @@ pub struct Node {
     open_dests: BTreeSet<LocalId>,
     /// `process_app_inbox` is running (it is not re-entered).
     in_app_inbox: bool,
+    /// Groups to look through for members to offer to (patch C2).
+    roster_due: BTreeSet<Vec<u8>>,
+    /// `(author, target)` of other members' offers just projected.
+    relay_candidates: Vec<(Npub, Npub)>,
+    /// Offers relayed already.
+    relayed: BTreeSet<([u8; 32], Npub)>,
+    /// Group `EVENT`s received lately, by transport id, for a relay of an
+    /// offer in one that the engine applies later (offer.rs).
+    recent_events: BTreeMap<[u8; 32], offer::RecentEvent>,
+    /// Unknown-Destination `EVENT`s per lane: (minute, count).
+    unknown_events: BTreeMap<LocalId, (u64, u32)>,
     /// Refused rotation actions waiting to go out again, by lane.
     rotation_retry: BTreeMap<LocalId, rotation::RotationRetry>,
     /// `(lane, contact, at)` of the rotation A5s of the last
@@ -577,6 +629,11 @@ impl Node {
             dests: BTreeMap::new(),
             open_dests: BTreeSet::new(),
             in_app_inbox: false,
+            roster_due: BTreeSet::new(),
+            relay_candidates: Vec::new(),
+            relayed: BTreeSet::new(),
+            recent_events: BTreeMap::new(),
+            unknown_events: BTreeMap::new(),
             rotation_retry: BTreeMap::new(),
             rotation_a5: Vec::new(),
             lane1: 0,
@@ -641,6 +698,8 @@ impl Node {
         node.link_resume(now)?;
         node.revoke_resume(now)?;
         node.rotation_resume(now)?;
+        node.card_resume(now)?;
+        node.offers_resume(now)?;
         node.pump(now)?;
         Ok(node)
     }
@@ -1005,6 +1064,9 @@ impl Node {
         }
         for g in std::mem::take(&mut self.offers_due) {
             self.update_offers(&g, now)?;
+        }
+        for g in std::mem::take(&mut self.roster_due) {
+            self.offer_scan(&g, now)?;
         }
         if !self.superseded_due.is_empty() || self.reinvite_due {
             self.reissue_superseded(now, false)?;
@@ -1824,6 +1886,13 @@ impl Node {
                 self.on_enroll_datagram(id, from, bytes, now, false)?;
                 return self.pump(now);
             }
+            // A contact's new Destination (patch C2): only an EVENT, until a
+            // card.update binds it, and only at a lane the router admits by
+            // its contacts' static keys (F-4); at any other lane nothing.
+            if self.lane_of.values().any(|l| *l == id) {
+                self.on_unknown_sender(id, from, bytes, now)?;
+                return self.pump(now);
+            }
             self.bump("dropped_not_peer");
             return Ok(());
         };
@@ -1954,6 +2023,9 @@ impl Node {
             source: TransportSource(inim_mls::SOURCE.into()),
             envelope,
         };
+        if let EventKind::Group { .. } = &ev.kind {
+            self.remember_event(tid, id, body, Some(peer), now);
+        }
         let received = match self.host.receive(msg) {
             Ok(r) => r,
             Err(_) => {
@@ -2088,6 +2160,7 @@ impl Node {
                 | What::Recovery { .. }
                 | What::EnrollReq { .. }
                 | What::EnrollResp { .. } => {}
+                What::Relay { .. } => self.bump("relay_acked"),
             }
         }
         Ok(())
@@ -2120,6 +2193,7 @@ impl Node {
                 GroupEvent::EpochChanged { group_id, .. } => {
                     self.bump("epoch_changed");
                     self.offers_due.insert(group_id.as_slice().to_vec());
+                    self.roster_due.insert(group_id.as_slice().to_vec());
                 }
                 // A commit this device applied lost to another branch; if it
                 // was its own, the engine decides what becomes of the
@@ -2712,6 +2786,8 @@ impl Node {
         let mut joined: Vec<(Vec<u8>, Option<Npub>)> = Vec::new();
         let mut events: Vec<NodeEvent> = Vec::new();
         let mut counts: Vec<&'static str> = Vec::new();
+        let mut relays: Vec<(Npub, Npub)> = Vec::new();
+        let me = self.npub;
         self.host.project(|ev| {
             match ev {
                 GroupEvent::MessageReceived {
@@ -2746,8 +2822,22 @@ impl Node {
                         state: MessageState::Delivered,
                     };
                     let inserted = db.insert_message(&row, now_s).map_err(|e| e.to_string())?;
+                    let d_tag = app.first_tag_value("d").unwrap_or_default();
                     if app.kind == INIM_APP_KIND
-                        && app.first_tag_value("d") == Some(inim_wire::contact::D_TAG_ROTATE)
+                        && d_tag == inim_wire::contact::D_TAG_OFFER
+                        && let Ok(o) = inim_wire::contact::Offer::from_content(&app.content)
+                        && o.to != me
+                    {
+                        // another member's offer: relayed if I reach the
+                        // target (offer.rs)
+                        relays.push((author, o.to));
+                    }
+                    if app.kind == INIM_APP_KIND
+                        && (d_tag == inim_wire::contact::D_TAG_ROTATE
+                            || d_tag == inim_wire::contact::D_TAG_CARD_UPDATE
+                            || (d_tag == inim_wire::contact::D_TAG_OFFER
+                                && inim_wire::contact::Offer::from_content(&app.content)
+                                    .map_or(true, |o| o.to == me)))
                     {
                         // Handled after the projection (rotation.rs), kept
                         // until handled. Queued even when the message row
@@ -2759,7 +2849,7 @@ impl Node {
                                 group_id: group_id.as_slice().to_vec(),
                                 app_event_id: app.id.clone(),
                                 author,
-                                d_tag: inim_wire::contact::D_TAG_ROTATE.into(),
+                                d_tag: d_tag.to_owned(),
                                 content: app.content.clone(),
                             },
                             now_s,
@@ -2817,7 +2907,10 @@ impl Node {
             self.wake(&group, now);
             self.send_profile_to(&group, now)?;
             self.enroll_joined(welcomer, now)?;
+            self.roster_due.insert(group);
         }
+        self.relay_candidates.extend(relays);
+        self.relay_offers()?;
         self.process_app_inbox(now)
     }
 
@@ -2866,6 +2959,9 @@ impl Node {
                 What::Recovery { group, request } => self.recovery_live(group, request),
                 // Enrollment frames travel in their own frame layer.
                 What::EnrollReq { .. } | What::EnrollResp { .. } => false,
+                // A relay is tried a while; the sender's own resend covers
+                // a longer silence (patch C2).
+                What::Relay { .. } => attempt < RELAY_ATTEMPTS,
             };
             if keep {
                 self.bump("retry");

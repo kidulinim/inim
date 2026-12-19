@@ -389,8 +389,13 @@ impl Node {
             })
             .collect();
         lanes.sort();
+        let offered = self.db.offers_out()?;
         for (_, id) in &lanes {
-            if self.clients_of(*id)?.len() < self.lane_keys {
+            // my offers keep a slot each until the member's key arrives
+            // (patch C2)
+            let load =
+                self.clients_of(*id)?.len() + offered.iter().filter(|o| o.local_id == *id).count();
+            if load < self.lane_keys {
                 return Ok(Placement::Existing(*id));
             }
         }
@@ -431,13 +436,24 @@ impl Node {
     /// The lanes that hold or are about to hold a peer, or whose
     /// revocation is not settled yet.
     fn busy_lanes(&self) -> Result<BTreeSet<LocalId>> {
+        let mut busy = self.lanes_in_flight()?;
+        for p in self.db.peer_lanes()? {
+            busy.insert(p.local_id);
+        }
+        Ok(busy)
+    }
+
+    /// The lanes with something not settled: an imported invitation or a
+    /// claim before it is established, a revocation not confirmed, my offer
+    /// to a group member (patch C2).
+    pub(super) fn lanes_in_flight(&self) -> Result<BTreeSet<LocalId>> {
         use super::enroll::{
             CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_DELIVERED, CLAIM_PENDING, CLAIM_WELCOMED,
             IN_ACCEPTED, IN_ACK, IN_REQUESTED,
         };
         let mut busy = BTreeSet::new();
-        for p in self.db.peer_lanes()? {
-            busy.insert(p.local_id);
+        for o in self.db.offers_out()? {
+            busy.insert(o.local_id);
         }
         for r in self.db.invite_ins()? {
             if [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str()) {

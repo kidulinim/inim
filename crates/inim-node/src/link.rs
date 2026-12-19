@@ -35,6 +35,9 @@ pub(crate) enum What {
     EnrollReq { id: [u8; 16], inviter: Npub },
     /// An `ENROLL_RESP` to `claimant`'s request for the invitation `id`.
     EnrollResp { id: [u8; 16], claimant: Npub },
+    /// Another member's offer relayed to its target as the very `EVENT`
+    /// (its transport id; patch C2).
+    Relay { id: [u8; 32] },
 }
 
 /// Outbound frames, all or one peer's.

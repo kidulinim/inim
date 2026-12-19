@@ -52,6 +52,11 @@ pub const DEFAULT_ONE_WAY_MS: u64 = 250;
 /// ADR-025): more are refused with E8 `TooManyKeys`.
 pub const MAX_REMOTE_KEYS: usize = 16;
 
+/// The Destination hash a contact card names (its lane's `RemoteRef`).
+pub fn card_hash(card: &inim_wire::contact::ContactCard) -> DestHash {
+    crate::node::card_remote_pub(card).hash()
+}
+
 /// Deterministic key material for test identities.
 pub fn key_of(label: &str) -> Key32 {
     let d = Sha256::digest(label.as_bytes());

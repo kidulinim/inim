@@ -382,7 +382,7 @@ A ContactCard alone grants nothing: without an authorized client key the Encrypt
 
 Retries, duplicates, interrupted enrollment, restarts and expired KeyPackages follow the state machine in ADR-005; every step is idempotent keyed by `invite_id`.
 
-**Destination migration (lost device / reinstall):** a peer that holds valid credentials but connects from an unknown Destination may only deliver MLS-protected `EVENT` frames; if one decrypts as a `card.update` from a known leaf, the allowlist is updated. All other frames from unknown Destinations are dropped. Details in ADR-005.
+**Destination migration (lost device / reinstall):** a peer that holds valid credentials but connects from an unknown Destination may only deliver MLS-protected `EVENT` frames; if one decrypts as a `card.update` from a known leaf, the allowlist is updated. All other frames from unknown Destinations are dropped. Details in ADR-005 (Phase 4 WP4 patch C2: only at a lane with a contact placed in it, rate-limited, nothing acknowledged before the binding, `card.update` only in the 1:1 group; the migrated Destination keeps its LeaseSet key).
 
 ### 6.6 Group transport: tiers
 
@@ -408,6 +408,8 @@ Group membership (MLS) and transport authorization (I2P) are separate (unchanged
 4. Removing a member from a group never revokes anyone's transport access, and revoking transport never changes MLS membership (see §7.9).
 
 Disclosures that the UI MUST state at join time: joining reveals your I2P Destination address to all members; they cannot connect without your approval under `ask`/`never`.
+
+*Phase 4 part (WP4 patch C2, ADR-005 "Implementation notes (patch C2)").* `transport.offer` and its policy are implemented in the core: an offer goes to every member the node cannot reach, the policy is a profile setting (default `ask`), and of step 2 only this: a member that reaches the target forwards to it the sender's recent `EVENT`s when it sees an offer to it; an unanswered offer is sent again (10 min, doubling, at most daily). The general forwarding of §6.8, the agent default and the rest of Tier A are Phase 8.
 
 Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured numbers; client-list slots used by group peers are budgeted against §7.5.
 

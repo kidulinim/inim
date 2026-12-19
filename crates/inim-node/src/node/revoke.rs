@@ -171,6 +171,11 @@ impl Node {
 
     fn apply_block(&mut self, npub: &Npub, now: u64) -> Result<()> {
         self.stop_enrollments_with(npub, now)?;
+        // no offer to it, none of its offers kept (patch C2)
+        self.db.tx(|c| {
+            Db::delete_offer_out(c, npub)?;
+            Db::delete_offer_in(c, npub)
+        })?;
         self.revoke_inner(npub, now)?;
         Ok(())
     }

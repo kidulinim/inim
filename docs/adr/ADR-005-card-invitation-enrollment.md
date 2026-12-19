@@ -18,6 +18,12 @@ link, blocklist and revocation implemented** 2026-12-19 (Phase 4 WP4 patch
 B2, on the simulated network; verified by CI run of record 50486313452,
 commit `5f7fe45`): section
 [Implementation notes (patch B2)](#implementation-notes-patch-b2).
+**Rotation implemented** 2026-12-19 (patch C1, on the simulated network;
+verified by CI run of record 50519613258, commit `71e8264`): section
+[Implementation notes (patch C1)](#implementation-notes-patch-c1).
+**Destination migration and transport offers implemented** 2026-12-20
+(patch C2, on the simulated network; verification pending): section
+[Implementation notes (patch C2)](#implementation-notes-patch-c2).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
 BIP-340 by the signer's npub over the 32-byte message
@@ -554,11 +560,113 @@ open, or what the implementation showed:
    credential and keeps sending its `NewKey`; a `NewKey` that reaches the
    owner later is still taken (`seq` > 0).
 
+## Implementation notes (patch C2)
+
+Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
+(spec §6.5 "Destination migration") and `transport.offer` with its policy
+(spec §6.6 Tier A, the Phase 4 part) in `inim-node` (`node/card.rs`,
+`node/offer.rs`, `db/offer.rs`, migration `0007`), on the simulated network
+(rows CU1 … CU5 and OF1 … OF6 of
+[p4-test-matrix.md](../plans/p4-test-matrix.md)). What the text above and
+§6.5, §6.6 left open, or what the implementation showed:
+
+1. **Migrating a lane** (the sending side). `migrate_lane(n)` moves lane
+   `n` to a new Destination: new signing and identity keys, the **same
+   LeaseSet key** (each contact's router admits the lane by that static
+   key, F-4, so the contacts' routers still let it in) and a new
+   `LocalId` (ADR-025: an id is never reused; A2 for the old one, A1 … A5
+   for the new one). Refused while anything is in flight on the lane
+   (`lane_busy`: an invitation or a request not settled, a revocation, a
+   rotation sent or waiting, an offer outstanding, cards of a previous
+   migration not sent). One transaction stores the new row (the old row's
+   references moved to it) and, per peer placed in the lane, a card owed
+   (`card_update_out`); then the new Destination comes up and the cards go
+   out: in the 1:1 group as `card.update`, or, to a peer met by an offer
+   (no 1:1 group), as an offer with my existing credential's public half
+   in a group we share. The new cards are dated past every card of the old
+   Destination (now + 1 s, and past the lane's previous migration), so two
+   migrations in one second still give strictly newer cards. Crash point
+   `LaneAfterMigrated`; after a start the owed cards go out.
+2. **An unknown Destination** (the receiving side). Only at a lane with a
+   contact placed in it, whose router admits a sender only by those
+   contacts' static keys: a sender no contact is bound to may deliver an
+   unfragmented `EVENT` of a group message whose frame id is its message's;
+   the engine takes it (MLS authenticates the sender, a duplicate is a
+   duplicate); at most `UNKNOWN_EVENTS_PER_MIN` (30) a minute per lane;
+   **nothing is acknowledged** until a `card.update` binds the sender, so
+   the migrated side's frame layer sends again and the copy after the
+   binding is acknowledged. Every other frame from it is dropped and
+   counted. At a lane with no contact (a Phase 3 lane, a lane with only an
+   offer in it) an unknown Destination is dropped before parsing, as
+   before (Phase 3 row B3).
+3. **`card.update` rules.** It takes effect only from a contact, in our 1:1
+   group (the payload has no recipient field, as `rotate`), signed for the
+   sender's npub and within time, **strictly newer** than the card held,
+   naming a Destination that is neither mine nor another contact's; a
+   newer card with the same Destination and statics changes nothing. Each
+   refusal is counted (`card_update_invalid`, `_wrong_npub`,
+   `_not_contact`, `_not_one_to_one`, `_not_newer`, `_own_dest`,
+   `_dest_in_use`, `_unchanged`). Its effect, in one transaction: the
+   contact's `peer_auth` hash and stored card, and the allowlist version of
+   its lane when the statics changed; then A4 (statics changed), A6 for the
+   old remote, A5 for the new one with the same credential, and what waited
+   for the contact goes out.
+4. **Offers** (spec §6.6 Tier A steps 1 and 3). When I see in a group a
+   member I cannot reach (no contact, no Phase 3 peer), not blocked,
+   revoked or refused, I place it in a lane (ADR-023: an outstanding offer
+   counts in a lane's load and keeps an extra lane open), make a credential
+   for its lane, store it (`group_offer_out`) and send in that group
+   `transport.offer {to, k, c}`: `k` the credential's public half (for its
+   client list), `c` my card for the lane I placed it in. The policy is the
+   profile's setting `offers.policy` (`settings`): `auto` takes offers,
+   **`ask` (the default) holds them** for the user (`OfferRequest`, once
+   per member; `pending_offers`, `accept_offer`, `refuse_offer`), `never`
+   sends none and takes none. When I hold its accepted offer and mine, one
+   transaction makes it a peer of my lane — its `k` on my client list, its
+   card's statics on my allowlist, my credential for its lane, its
+   `peer_auth` binding — then A3, A4, A5. Each side completes on its own;
+   a refusal is not sent (the refusing side lists no key, and stops
+   offering to that member). An agent sets `auto`; the default does not
+   depend on the account kind in Phase 4.
+5. **The relay** (spec §6.6 step 2, only this part of §6.8). The sender of
+   an offer cannot reach its target. A member that reaches the target, on
+   seeing an offer from Y to M, sends M the group `EVENT`s Y itself sent it
+   in the last 10 minutes (at most 128 kept), each once and as they were:
+   the engine's message id is not the frame's, so the offer's frame is
+   found by its sender. Only on an offer and only to its `to`; the general
+   forwarding of §6.8 is not part of Phase 4. A relay lives in memory (8
+   attempts); a lost one is covered by the sender: an unanswered offer goes
+   out again after 10 min, doubling, at most once a day, while we share a
+   group, and a peer that offers again has not got my offer and gets it
+   again (`offer_repeat_answered`).
+6. **Offer rules.** Dropped and counted: not a payload, a bad signature or
+   time (`offer_invalid`), another npub's card (`offer_wrong_npub`), from a
+   blocked member (`offer_blocked`), a revoked contact (`offer_revoked`),
+   under `never` (`offer_refused_policy`), from a member refused before
+   (`offer_refused_before`), a key that is my own LeaseSet key
+   (`offer_bad_key`) or on a list of mine (`offer_key_in_use`), a card
+   naming my own Destination or another contact's (`offer_own_dest`,
+   `offer_dest_in_use`), from a contact with another key or a Phase 3 peer
+   (`offer_known`). An offer to another member is not handled at all but
+   relayed (note 5). From a contact with the key I hold for it: its card
+   (a migration, note 1), or, unchanged, a repeat (note 5).
+7. **Crash safety.** An offer or `card.update` payload is queued in
+   `app_inbox` during the projection, as `rotate` (C1 note 4). Crash points
+   `OfferAfterPersisted` (my offer stored, not sent: after a start it goes
+   out with the same app event id, the card's signature randomness being
+   derived from the key and its time) and `OfferAfterCompleted` (the peer
+   stored, nothing emitted: the start's resync). Migration `0007`: tables
+   `group_offer_out`, `group_offer_in`, `card_update_out` (names keep clear
+   of the rejoin offers of ADR-021).
+
 ## Destination migration (lost device)
 
 An unknown Destination may only deliver MLS-protected `EVENT` frames; a
 `card.update` from a known leaf updates `peer_auth` and the allowlist of the
-lane the peer is placed in; everything else is dropped.
+lane the peer is placed in; everything else is dropped. Implemented in
+patch C2 ([notes 1 … 3](#implementation-notes-patch-c2)): only at a lane
+with a contact in it, at most 30 such `EVENT`s a minute, none acknowledged
+before the binding, `card.update` only in the 1:1 group.
 
 ## Profile event (spec §5.4; decided in Phase 3, 2026-12-14)
 
@@ -592,4 +700,6 @@ invitations on the simulated network: rows EN1 … EN9 (WP4 patch B1; D01,
 D02, AC-T-02, AC-T-03 on the simulated network and the simulated part of
 AC-T-04, owner decision D10). The public link, blocklist and revocation:
 rows LK1 … LK6 (patch B2). Rotation and the end of an unrotated bootstrap
-key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand).
+key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand). The
+migration path and `transport.offer`: rows CU1 … CU5 and OF1 … OF6 (patch
+C2; D06 and AC-T-10 close on the stand).

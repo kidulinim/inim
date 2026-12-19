@@ -44,9 +44,9 @@ use crate::{FIRST_RETRY_MS, NodeError, Npub, RETRY_CAP_MS, Result};
 
 pub(super) const OUT: &str = "out";
 pub(super) const IN: &str = "in";
-const SENT: &str = "sent";
+pub(super) const SENT: &str = "sent";
 const DONE: &str = "done";
-const WAITING: &str = "waiting";
+pub(super) const WAITING: &str = "waiting";
 const CONFIRMED: &str = "confirmed";
 pub(super) const EXPIRED: &str = "expired";
 
@@ -64,12 +64,12 @@ pub(super) struct RotationRetry {
 }
 
 impl Node {
-    fn peer_lane(&self, npub: &Npub) -> Result<Option<PeerLaneRow>> {
+    pub(super) fn peer_lane(&self, npub: &Npub) -> Result<Option<PeerLaneRow>> {
         Ok(self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub))
     }
 
     /// Whether `group` has exactly two members: me and `peer`.
-    fn one_to_one(&self, group: &[u8], peer: &Npub) -> bool {
+    pub(super) fn one_to_one(&self, group: &[u8], peer: &Npub) -> bool {
         self.host
             .engine
             .members(&GroupId::new(group.to_vec()))
@@ -350,6 +350,10 @@ impl Node {
             } = row;
             if d_tag == D_TAG_ROTATE {
                 self.on_rotate(&group_id, author, &content, now)?;
+            } else if d_tag == inim_wire::contact::D_TAG_CARD_UPDATE {
+                self.on_card_update(&group_id, author, &content, now)?;
+            } else if d_tag == inim_wire::contact::D_TAG_OFFER {
+                self.on_offer(&group_id, author, &content, now)?;
             }
             self.db.inbox_done(&group_id, &app_event_id)?;
         }
