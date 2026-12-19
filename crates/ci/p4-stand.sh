@@ -27,7 +27,8 @@
 #       LeaseSet the Rust builder made: public facts only), els/<mode>.txt
 #       and els/<mode>.out (e1-run.sh case log and output), els-logs.tar.gz
 #       (the modes' router logs, only when a mode failed), wp3-stand-start.log,
-#       p4-wp3-test.log, p4-wp3.txt (one line per row), wp3-routers.tar.gz
+#       p4-wp3-test.log, p4-wp3.txt (one line per row), wp3-stand-ctl.log
+#       (e1-stand.sh halt / relaunch from the WP3 test), wp3-routers.tar.gz
 #       (router logs, only when the WP3 test failed)
 # Exit: 0 only when the stand started and every test and mode passed.
 set -uo pipefail
@@ -162,6 +163,7 @@ log "wp3_stand_started attempts=$started3"
 rc_wp3=1
 if [ "$started3" != 0 ]; then
   t0=$(date +%s)
+  : > "$OUT/wp3-stand-ctl.log"
   ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
       INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
       cargo test -p inim-transport --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3-test.log"

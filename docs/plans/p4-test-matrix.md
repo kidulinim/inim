@@ -289,6 +289,15 @@ reached GitHub (`cd3272a`), the client saw "HTTP/2 stream was not closed
 cleanly", and the next five attempts were refused by the other parts'
 pushes, so the job was red with its evidence published.
 
+First CI run, 50457693488 (commit `6922db2`): not of record. Every row
+passed (TS1 … TS10 PASS, `stand_wp3` 1 passed, `wp3 rc=0`), but P7 failed
+on its own check `^test stand_wp3 \.\.\. ok$`: the test ran `e1-stand.sh
+halt` / `relaunch` with the test's own output, so the script's lines came
+between libtest's `test stand_wp3 ...` and its `ok`. The test now writes
+that output to `wp3-stand-ctl.log` (copied to `ci-evidence`, a file, not a
+pipe); P7 and every criterion above unchanged. The run of record is a run
+on the commit with that fix.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

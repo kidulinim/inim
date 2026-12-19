@@ -379,6 +379,42 @@ the node event, 3 `outbound_refused`, nothing at Carol; TS8 0
 identity-hash lookups, 41 b33 lookups; TS9 clean; TS10 every Destination
 up got E3.
 
+First CI run, [50457693488](https://github.com/kidulinim/inim/actions/runs/50457693488)
+on `6922db2` (not of record), verified from `ci-evidence`: `msrv` success
+(its log now recorded: the third build, `inim-transport --lib` on 1.90);
+`core` C1–C9 ok, 218 tests (203 + 15); `p4-stand` P1–P6 ok and every WP3
+row passed — TS1 44 s and 33 s; TS2 0.06 s and 0.05 s; TS3 3 datagrams,
+none at the node, `not_allowlisted` 0 → 3; TS4 up after 26.9 s, delivery
+2.8 s; TS5 delivery 343 s; TS6 delivery 35 s; TS7 one E6, the node event,
+3 `outbound_refused`, nothing at Carol; TS8 0 identity-hash lookups, 38
+b33 lookups; TS9 clean; TS10 every Destination up got E3; `stand_wp3` 1
+passed (648 s), `wp3 rc=0` — yet `overall: invalid`, `validation:
+P7:stand_wp3`. The test ran `e1-stand.sh halt` / `relaunch` with the
+test's own output, so the script's lines came between libtest's `test
+stand_wp3 ...` and its `ok`, and P7's check `^test stand_wp3 \.\.\. ok$`
+found no such line. Locally the same happened; only the rows were read
+there, not `p4-evidence.sh`. The step "Record evidence" of `p4-stand` is
+red by design when the result is not `success`; its evidence commit
+(`57e03b9`) is the only one for that job.
+
+Fix: the test writes the script's output to `wp3-stand-ctl.log` (a file,
+not a pipe: a router the script starts in the background cannot hold the
+test up), copied to `ci-evidence`; P7 and every criterion unchanged.
+
+TS5 in CI took 343 s (limit 420 s; locally 143–181 s): the same wait for
+the other side's ratchet session (finding 1), longer on the runner. The
+frame layer's seventh attempt (381 s) is the last inside the limit; a
+delivery that needs the eighth fails the row. Watched in the run of
+record, not changed now.
+
+Local run 4 (WP3 on a fresh stand, the fixed test, the same command as
+`p4-stand.sh`; 491 s): TS1 … TS10 PASS (TS1 55 s and 34 s, TS4 up after
+22.1 s, delivery 7.8 s, TS5 160 s, TS6 53 s, TS7 one E6, TS8 0
+identity-hash lookups, 34 b33 lookups); `p4-wp3-test.log` holds `test
+stand_wp3 ... ok` on one line, `wp3-stand-ctl.log` the four calls of the
+script; P7's checks, exactly as `p4-evidence.sh` has them, ok on this
+output (on run 50457693488's log they fail, as they did).
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

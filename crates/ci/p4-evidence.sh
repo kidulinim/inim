@@ -179,7 +179,7 @@ publish_once() {
   [ -f ../p4-toolchain.txt ] && cp ../p4-toolchain.txt "$DEST/toolchain.txt"
   for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
-           wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-routers.tar.gz; do
+           wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done
   if [ -d "../$O/els" ]; then

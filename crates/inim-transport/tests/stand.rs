@@ -402,13 +402,38 @@ async fn enroll(ps: &mut [Profile], inviter: usize, invitee: usize, secs: u64) -
     ok.then(|| t0.elapsed().as_secs_f64())
 }
 
+/// Runs `e1-stand.sh` with its output in `wp3-stand-ctl.log` (in
+/// `INIM_STAND_OUT`, else the temporary directory), never in the test's
+/// own output: libtest's "test stand_wp3 ... ok" stays one line (run
+/// 50457693488: the script's lines split it and check P7 failed). A file,
+/// not a pipe: a router the script starts in the background cannot hold
+/// the test up.
 fn stand(script: &str, args: &[&str]) {
+    use std::io::Write as _;
+    let dir = std::env::var("INIM_STAND_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let path = dir.join("wp3-stand-ctl.log");
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .expect("wp3-stand-ctl.log");
+    let _ = writeln!(log, "$ e1-stand.sh {}", args.join(" "));
+    let err = log.try_clone().expect("wp3-stand-ctl.log");
     let s = std::process::Command::new("bash")
         .arg(script)
         .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(err)
         .status()
         .expect("e1-stand.sh");
-    assert!(s.success(), "e1-stand.sh {args:?}");
+    assert!(
+        s.success(),
+        "e1-stand.sh {args:?}: {s}, output in {}",
+        path.display()
+    );
 }
 
 fn e5(ev: &Event, id: LocalId, up: bool) -> bool {
