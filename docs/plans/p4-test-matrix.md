@@ -298,6 +298,9 @@ that output to `wp3-stand-ctl.log` (copied to `ci-evidence`, a file, not a
 pipe); P7 and every criterion above unchanged. The run of record is a run
 on the commit with that fix.
 
+**Met** in CI run 50471295504 (commit `c9cea70`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

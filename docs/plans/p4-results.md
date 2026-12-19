@@ -275,8 +275,43 @@ All killed.
 
 ### Patch 1b — `inim-transport` on the stand
 
-**Status:** implemented; CI run of record pending (`build-core`: `core`
-and `p4-stand`).
+**Status:** complete 2026-12-19. CI run of record
+[50471295504](https://github.com/kidulinim/inim/actions/runs/50471295504) on `c9cea70`. Closes **AC-T-08**.
+
+CI run of record, verified from `ci-evidence`
+(`runs/c9cea70…/core/50471295504-1/`, `…/p4/50471295504-1/`); the tree of
+`c9cea70` is the one delivered:
+
+- `msrv` success; `msrv.log` recorded (three builds on Rust 1.90, the
+  third `inim-transport --lib`).
+- `core` C1–C9 ok, 218 tests (203 + 15): the fifteen unit tests of
+  `inim-transport` (TU1 … TU13) ok.
+- `p4-stand` P1–P7 ok, both stands at the first attempt; WP1, `els_live`
+  and the four `els*` modes rc 0. WP3 (`stand_wp3` 1 passed, 562 s; `wp3
+  rc=0`):
+
+| Row | Result |
+|---|---|
+| TS1 | Alice–Bob established in 40.7 s, Alice–Carol in 32.9 s |
+| TS2 | delivered once both ways: 0.09 s and 0.08 s |
+| TS3 | the stranger resolved Alice's lane and sent 3 Datagram2s: none reached her node; `not_allowlisted` 0 → 3; router allowlist 2 keys = node allowlist 2 |
+| TS4 | `srv` SIGTERM: E5 down, up after 21.7 s; delivery 2.8 s |
+| TS5 | `cli` SIGKILL: E5 down and up; delivery 184 s |
+| TS6 | Alice's core restarted: E5 up; delivery 94 s |
+| TS7 | AC-T-08: Carol's card at Alice names another key: one E6, the node's `PeerKeyMismatch`, 4 `outbound_refused`, nothing at Carol |
+| TS8 | 0 identity-hash lookups at the floodfills (4 Destinations), 37 b33 lookups |
+| TS9 | no E8, no E2, no E6 outside TS7 |
+| TS10 | every Destination up got E3 (E1 40, E3 18, E4 13, E5 16, E6 1, E7 8, E9 4) |
+
+`wp3-stand-ctl.log` holds the four calls of `e1-stand.sh` (`halt srv
+term`, `relaunch srv`, `halt cli kill`, `relaunch cli`); `p4-wp3-test.log`
+the line `test stand_wp3 ... ok`. The coder's report matches the record.
+The first run, 50457693488, is kept below (not of record).
+
+What is verified, and what is not yet: AC-T-08 at product level (the node,
+its transport, the fork with 0022 on loopback routers). AC-T-06, AC-T-10,
+AC-T-11 and D05 are shown in part (rows TS2, TS3, TS4 … TS6) and close
+with patch 1c (revocation, over WP4 patch B2), WP4 patch C and Phase 5.
 
 Patch 1b also fixes the publishing of the evidence (found in patch 1a's
 run 50369181117, job `e1/part4`) in all three evidence scripts: each
@@ -405,7 +440,7 @@ TS5 in CI took 343 s (limit 420 s; locally 143–181 s): the same wait for
 the other side's ratchet session (finding 1), longer on the runner. The
 frame layer's seventh attempt (381 s) is the last inside the limit; a
 delivery that needs the eighth fails the row. Watched in the run of
-record, not changed now.
+record, not changed now; there it took 184 s.
 
 Local run 4 (WP3 on a fresh stand, the fixed test, the same command as
 `p4-stand.sh`; 491 s): TS1 … TS10 PASS (TS1 55 s and 34 s, TS4 up after
