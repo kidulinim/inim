@@ -33,7 +33,8 @@ use k256::schnorr::SigningKey;
 use sha2::{Digest, Sha256};
 
 use crate::db::{
-    Db, Direction, IssuedKp, IssuedOffer, LocalDestRow, MessageRow, MessageState, SeenOffer,
+    Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow, MessageRow, MessageState,
+    SeenOffer,
 };
 use crate::link::{Link, Unit, What};
 use crate::profile::{
@@ -49,6 +50,7 @@ mod enroll;
 mod links;
 mod recovery;
 mod revoke;
+mod rotation;
 
 pub use enroll::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
@@ -107,6 +109,12 @@ pub enum CrashPoint {
     LinkAfterRequestPersisted,
     /// A revocation persisted (§7.9 B.5), no action handed out.
     RevokeAfterPersisted,
+    /// Inviter: a credential rotation persisted, its `NewKey` not sent
+    /// (patch C1).
+    RotateAfterPersisted,
+    /// Lane owner: the peer's new client key persisted, no A3 handed out,
+    /// no `Applied` sent.
+    RotateAfterApplied,
 }
 
 /// What happened, for the application (the daemon / agent API later).
@@ -274,6 +282,22 @@ pub enum NodeEvent {
         npub: Npub,
         status: RevocationStatus,
     },
+    /// A credential rotation with `npub` finished on this side (ADR-005
+    /// step 10): the inviter switched to its own key, or the lane's owner
+    /// confirmed the peer's new key.
+    CredentialRotated {
+        npub: Npub,
+    },
+    /// The bootstrap key of `npub` left my lane's list unrotated at the end
+    /// of its window: `npub` cannot reach me until it rotates.
+    BootstrapExpired {
+        npub: Npub,
+    },
+    /// The bootstrap window with `npub` ended before my rotation was
+    /// confirmed; the rotation keeps trying.
+    RotationOverdue {
+        npub: Npub,
+    },
 }
 
 /// What the author of a rejoin offer says of it ([`NodeEvent::OfferChecked`]).
@@ -440,6 +464,13 @@ pub struct Node {
     /// A2 since): a revoked link keeps its keys closed (patch B2). Actions
     /// for another `id` are not handed out; its full state goes with A1.
     open_dests: BTreeSet<LocalId>,
+    /// `process_app_inbox` is running (it is not re-entered).
+    in_app_inbox: bool,
+    /// Refused rotation actions waiting to go out again, by lane.
+    rotation_retry: BTreeMap<LocalId, rotation::RotationRetry>,
+    /// `(lane, contact, at)` of the rotation A5s of the last
+    /// [`rotation::A5_ANSWER_MS`].
+    rotation_a5: Vec<(LocalId, Npub, u64)>,
     /// Lane 1: Phase 3 peers authorized by hash live there.
     lane1: LocalId,
     /// The lane of each contact made by enrollment.
@@ -537,6 +568,9 @@ impl Node {
             out: Vec::new(),
             dests: BTreeMap::new(),
             open_dests: BTreeSet::new(),
+            in_app_inbox: false,
+            rotation_retry: BTreeMap::new(),
+            rotation_a5: Vec::new(),
             lane1: 0,
             lane_of: BTreeMap::new(),
             lane_keys: opts.lane_keys.clamp(1, crate::LANE_KEYS),
@@ -596,6 +630,7 @@ impl Node {
         node.enroll_resume(now)?;
         node.link_resume(now)?;
         node.revoke_resume(now)?;
+        node.rotation_resume(now)?;
         node.pump(now)?;
         Ok(node)
     }
@@ -2698,6 +2733,26 @@ impl Node {
                         state: MessageState::Delivered,
                     };
                     let inserted = db.insert_message(&row, now_s).map_err(|e| e.to_string())?;
+                    if app.kind == INIM_APP_KIND
+                        && app.first_tag_value("d") == Some(inim_wire::contact::D_TAG_ROTATE)
+                    {
+                        // Handled after the projection (rotation.rs), kept
+                        // until handled. Queued even when the message row
+                        // was already stored: a projection replayed after a
+                        // crash between the two still queues it (the handler
+                        // is idempotent by `seq`).
+                        db.inbox_put(
+                            &InboxRow {
+                                group_id: group_id.as_slice().to_vec(),
+                                app_event_id: app.id.clone(),
+                                author,
+                                d_tag: inim_wire::contact::D_TAG_ROTATE.into(),
+                                content: app.content.clone(),
+                            },
+                            now_s,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
                     if app.kind == INIM_APP_KIND && app.first_tag_value("d") == Some(PROFILE_D_TAG)
                     {
                         match profile::verify(&app.content, &author) {
@@ -2750,7 +2805,7 @@ impl Node {
             self.send_profile_to(&group, now)?;
             self.enroll_joined(welcomer, now)?;
         }
-        Ok(())
+        self.process_app_inbox(now)
     }
 
     // --------------------------------------------------------------- tick

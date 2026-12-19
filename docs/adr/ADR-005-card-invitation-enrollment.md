@@ -174,10 +174,13 @@ MLS sender's.
    from `H(id, alice_npub, bob_npub, alice_lane_dest, bob_lane_dest, kBA_pub)`.
 10. **Credential rotation** within 1 h of establishment: each side replaces
     the credential it did not generate (`transport.rotate`; Alice issues
-    `kAB'` for Bob's lane, Bob authorizes it, confirms in MLS, Alice switches,
-    Bob removes `kAB`). Unrotated bootstrap credentials are auto-revoked at
-    expiry. Afterwards no private authorization key has ever crossed the
-    network except bootstrap ones, and those are revoked.
+    `kAB'` for Bob's lane; Bob replaces `kAB` by `kAB'` on his list in one
+    client-list version and confirms in MLS after E3 for it; Alice then
+    switches — amended by ADR-025 "Capacity of a lane", patch C1: no overlap
+    of the two keys, so a full lane rotates its last contact too).
+    Unrotated bootstrap credentials are auto-revoked at expiry. Afterwards
+    no private authorization key has ever crossed the network except
+    bootstrap ones, and those are revoked.
 
 ## Protocol — public contact link (new, owner 2026-12-17)
 
@@ -415,7 +418,8 @@ open, or what the implementation showed:
    (row EN6).
 8. **Not yet:** the bootstrap key's expiry and rotation (step 10) come
    with patch C — until then the bootstrap key stays (expiring it without
-   rotation would cut the contact); the public link with patch B2.
+   rotation would cut the contact); the public link with patch B2. (Patch
+   C1 brought both: see its implementation notes.)
 
 ## Implementation notes (patch B2)
 
@@ -484,6 +488,63 @@ What the text above left open, or what the implementation showed:
    nothing. A revoked contact enrolled again is allowed again (ADR-021
    item 8).
 
+## Implementation notes (patch C1)
+
+Phase 4 WP4 patch C1, 2026-12-19: step 10 and the end of an unrotated
+bootstrap key in `inim-node` (`node/rotation.rs`, `db/rotate.rs`,
+migration `0006`), on the simulated network (rows RT1 … RT5 of
+[p4-test-matrix.md](../plans/p4-test-matrix.md)). What the text above left
+open, or what the implementation showed:
+
+1. **Who rotates.** Only `kAB` crossed the network (in the request); `kBA`'s
+   private half never leaves the invitee. So the inviter — the one-time
+   inviter or the link owner, the holder of `kAB` — rotates, right when its
+   1:1 group is established (the Welcome's delivery), not within the hour.
+   The protocol itself is symmetric (any contact may replace its own client
+   key on my lane with a growing `seq`); only the inviter starts one by
+   itself. `rotated` of the state machines above is the rotation's row
+   (table `rotation`, one per contact and direction), not a state of the
+   invitation or request row, which stays `established`.
+2. **Order (ADR-025 "Capacity of a lane").** The holder stores `kAB'` (its
+   row `sent`), then sends `NewKey` with `kAB'_pub` and `seq` 1. The owner
+   checks the key (usable, not its own LeaseSet key, not another contact's
+   key on that lane), then in one transaction replaces the contact's client
+   key and raises the lane's client-list version (its row `waiting` for
+   that version), then emits A3. After E3 for that version or a newer one
+   it sends `Applied` and stores `confirmed`. The holder, on `Applied` for
+   its `seq`, stores `kAB'` as its credential (row `done`, the private key
+   no longer in the row) and emits A5. Both bootstrap windows end there.
+   Until the A5, the holder's new lookups of the owner's lane fail; that is
+   the window rows RT1 … RT4 bound.
+3. **Only in their 1:1 group.** `rotate` has no recipient field, so a
+   payload counts only in a group whose members are exactly the two, from
+   a contact; anything else is dropped and counted (`rotate_not_one_to_one`,
+   `rotate_not_contact`, `rotate_invalid`, `rotate_bad_key`,
+   `rotate_key_in_use`, `rotate_stale`, `rotate_applied_unexpected`). A
+   repeated `NewKey` is a duplicate; once confirmed, the owner answers it
+   with `Applied` again, which the holder ignores.
+4. **Crash safety.** An incoming rotation payload is queued (table
+   `app_inbox`) during the projection and handled after it, then deleted;
+   the handler is idempotent by `seq`, so a crash at any point handles it
+   again. After a start: a rotation not begun is begun, a `NewKey` that never
+   left goes out again (its own message row is missing), the queue is
+   handled; the start's state resync (A3, A5) carries the rest.
+5. **E8.** An E8 for the owner's A3 of the new key (it carries the version)
+   brings a newer client-list version after a backoff (3 s, doubling, at
+   most 10 min). An E8 for an A5 on a lane within 30 s of a rotation's A5
+   there brings that A5 again after the same backoff: E8 names no remote,
+   and the transport answers an action at once. Both are held in memory;
+   a start's resync replaces them.
+6. **An unrotated bootstrap key** (spec §6.5 step 8): at the end of its
+   window (the invitation's expiry + 1 h; for a link the request's 14 days)
+   the owner removes it from its list (A3), stores its row `expired` with
+   `seq` 0 and emits `BootstrapExpired`. The contact stays a contact; its
+   allowlist entry stays (this is not a revocation): the owner still
+   reaches the holder, the holder no longer reaches the owner. The holder
+   emits `RotationOverdue` once, `EXPIRY_SKEW_S` later, keeps its
+   credential and keeps sending its `NewKey`; a `NewKey` that reaches the
+   owner later is still taken (`seq` > 0).
+
 ## Destination migration (lost device)
 
 An unknown Destination may only deliver MLS-protected `EVENT` frames; a
@@ -520,4 +581,6 @@ Criteria in the Phase 4 matrix before the first run. The formats above:
 rows N1 … N7 (WP4 patch A; AC-T-01 at the object level). One-time
 invitations on the simulated network: rows EN1 … EN9 (WP4 patch B1; D01,
 D02, AC-T-02, AC-T-03 on the simulated network and the simulated part of
-AC-T-04, owner decision D10).
+AC-T-04, owner decision D10). The public link, blocklist and revocation:
+rows LK1 … LK6 (patch B2). Rotation and the end of an unrotated bootstrap
+key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand).

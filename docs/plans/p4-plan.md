@@ -155,13 +155,21 @@ AC-T-01); **B1** local Destinations and the ADR-025 actions in the node,
 D02, AC-T-02, AC-T-03 on the simulated network; AC-T-04 there and in one
 stand scenario; complete 2026-12-19, rows EN1 … EN9, CI run of record
 50348896434; lane placement by ADR-023 with keys counted, which WP3 patch 2
-joins for D09; the bootstrap key's expiry waits for rotation in patch C);
+joins for D09; the bootstrap key's expiry waits for rotation in patch C,
+which C1 brings);
 **B2** the public link with its queue, limits and
 blocklist, and the revocation of a contact's access in the node (§7.9 B
 with the typed result of ADR-025, `Node::revoke_contact`; the stand rows
 of WP3 drive it) — complete 2026-12-19, rows LK1 … LK6 on the simulated
 network, migration `0005`, CI run of record 50486313452; it closes no row (D08 and AC-T-30 on the stand,
-D10); **C** rotation, `transport.offer`, `card.update`; **D** the
+D10); **C1** the rotation of the bootstrap credential right after an
+enrollment (ADR-005 step 10 as amended by ADR-025 "Capacity of a lane":
+one client-list version, the confirmation after E3) and the end of an
+unrotated bootstrap key, migration `0006`, rows RT1 … RT5 on the simulated
+network, with the owner's amendment of EN1 and EN7 (2026-12-19); it closes
+no row (D04 and AC-T-05 on the stand, D10); **C2** `card.update` with the
+Destination migration path (AC-T-10's migration part) and
+`transport.offer` with its policy; **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
 AC-T-04, AC-T-05 and AC-T-30 (owner decision D10). Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without

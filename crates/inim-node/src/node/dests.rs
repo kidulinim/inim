@@ -147,8 +147,17 @@ impl Node {
         let mut keys: BTreeSet<ClientKey> = BTreeSet::new();
         match self.role_of(id) {
             Some(Role::Lane { .. }) => {
+                // A bootstrap key that expired unrotated is off the list
+                // until its holder rotates (patch C1).
+                let expired: BTreeSet<_> = self
+                    .db
+                    .rotations()?
+                    .into_iter()
+                    .filter(|r| r.dir == super::rotation::IN && r.state == super::rotation::EXPIRED)
+                    .map(|r| r.npub)
+                    .collect();
                 for p in self.db.peer_lanes()? {
-                    if p.local_id == id {
+                    if p.local_id == id && !expired.contains(&p.npub) {
                         keys.insert(p.client_key);
                     }
                 }
@@ -469,6 +478,8 @@ impl Node {
         self.bump("leaseset_verified");
         self.revocation_answer(id, super::revoke::Answer::Republished(version), now)?;
         self.send_ready_responses(now)?;
+        self.rotation_verified(id);
+        self.send_ready_rotations(now)?;
         self.pump(now)
     }
 
@@ -562,6 +573,7 @@ impl Node {
             K::A6 => "refused_a6",
             K::A7 => "refused_a7",
         });
+        self.rotation_refused(id, action, version, now)?;
         self.revocation_answer(id, super::revoke::Answer::Refused { action, version }, now)
     }
 }

@@ -188,6 +188,8 @@ pub struct ActionRecord {
     pub size: usize,
     /// A1: the role.
     pub role: Option<Role>,
+    /// A5: the public half of the credential.
+    pub cred: Option<[u8; 32]>,
 }
 
 /// A refusal of the simulated transport (E8).
@@ -198,6 +200,29 @@ pub struct RefusalRecord {
     pub id: LocalId,
     pub action: ActionKind,
     pub reason: Refusal,
+}
+
+/// A send whose credential is not on the remote's published client list:
+/// the lookup's LeaseSet does not decrypt (counted in `not_authorized`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OffListLookup {
+    pub at: u64,
+    pub node: usize,
+    pub id: LocalId,
+    /// The remote's node and session.
+    pub to_node: usize,
+    pub to_id: LocalId,
+}
+
+/// A client list published (E3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publication {
+    pub at: u64,
+    pub node: usize,
+    pub id: LocalId,
+    pub version: Version,
+    /// The published client keys (public).
+    pub keys: Vec<ClientKey>,
 }
 
 #[derive(Debug)]
@@ -248,6 +273,7 @@ enum Timer {
 
 type DropFilter = Box<dyn FnMut(&Sent) -> bool>;
 type AnswerFilter = Box<dyn FnMut(usize, &Event) -> bool>;
+type RefuseFilter = Box<dyn FnMut(usize, &Action) -> bool>;
 
 pub struct SimNet {
     pub dir: PathBuf,
@@ -304,6 +330,17 @@ pub struct SimNet {
     pub down_dropped: u64,
     /// `(node, id, A4 or A6, sessions_closed)` of every E4 and E9.
     pub closed: Vec<(usize, LocalId, ActionKind, u64)>,
+    /// The most keys an A3 may hold (default 78, the bound of `inim-els`):
+    /// a test lowers it to make a lane "full" with a few keys.
+    pub max_clients: usize,
+    /// Returns `true` to refuse one of node `i`'s actions A1 … A6 with E8
+    /// `Control` (a router failure), nothing applied (tests of an
+    /// interrupted credential rotation).
+    pub refuse_filter: Option<RefuseFilter>,
+    /// Every send counted in `not_authorized`.
+    pub off_list: Vec<OffListLookup>,
+    /// Every E3.
+    pub publications: Vec<Publication>,
 }
 
 impl std::fmt::Debug for SimNet {
@@ -341,6 +378,10 @@ fn record(at: u64, node: usize, a: &Action) -> ActionRecord {
         Action::ClearCredential { remote_hash, .. } => (None, Some(*remote_hash), 0, None),
         Action::Send { to, bytes, .. } => (None, Some(*to), bytes.len(), None),
     };
+    let cred = match a {
+        Action::SetCredential { key, .. } => Some(x25519_public(key)),
+        _ => None,
+    };
     ActionRecord {
         at,
         node,
@@ -350,6 +391,7 @@ fn record(at: u64, node: usize, a: &Action) -> ActionRecord {
         remote,
         size,
         role,
+        cred,
     }
 }
 
@@ -423,6 +465,10 @@ impl SimNet {
             f4_dropped: 0,
             down_dropped: 0,
             closed: Vec::new(),
+            max_clients: MAX_CLIENT_KEYS,
+            refuse_filter: None,
+            off_list: Vec::new(),
+            publications: Vec::new(),
         };
         for name in names {
             net.add_node(name)?;
@@ -630,8 +676,15 @@ impl SimNet {
         if version < s.published_version {
             return None;
         }
-        s.published = keys;
+        s.published = keys.clone();
         s.published_version = version;
+        self.publications.push(Publication {
+            at: self.now,
+            node: i,
+            id,
+            version,
+            keys,
+        });
         Some(Event::LeaseSetVerified { id, version })
     }
 
@@ -639,6 +692,25 @@ impl SimNet {
     /// router's answers are pushed to `answers`.
     fn apply(&mut self, i: usize, a: Action, answers: &mut Vec<Event>) {
         let now = self.now;
+        if let Some(f) = self.refuse_filter.as_mut()
+            && f(i, &a)
+        {
+            let version = match &a {
+                Action::SetClients { version, .. } | Action::SetAllowlist { version, .. } => {
+                    Some(*version)
+                }
+                _ => None,
+            };
+            let e = self.refuse_v(
+                i,
+                a.id(),
+                a.kind(),
+                version,
+                Refusal::Control("injected".into()),
+            );
+            answers.push(e);
+            return;
+        }
         match a {
             Action::OpenDestination { id, role, keys } => {
                 if !role.supported() {
@@ -698,7 +770,7 @@ impl SimNet {
                     answers.push(e);
                     return;
                 };
-                if keys.len() > MAX_CLIENT_KEYS {
+                if keys.len() > self.max_clients {
                     let e =
                         self.refuse_v(i, id, ActionKind::A3, Some(version), Refusal::TooManyKeys);
                     answers.push(e);
@@ -964,6 +1036,13 @@ impl SimNet {
         if !t.published.contains(&cred) {
             // The LeaseSet does not decrypt with this key.
             self.not_authorized += 1;
+            self.off_list.push(OffListLookup {
+                at: self.now,
+                node: i,
+                id,
+                to_node: j,
+                to_id: l,
+            });
             return;
         }
         if t.hash != remote.hash() || !remote.x25519_statics().contains(&t.ls_public) {

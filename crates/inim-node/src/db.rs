@@ -3,7 +3,9 @@
 //! petnames; the state of rejoin offers (migration 0003, ADR-021 item 9);
 //! local Destinations, contacts' lanes and keys, one-time invitations
 //! (migration 0004, Phase 4 WP4, module `enroll`); public links, the
-//! blocklist and revocations (migration 0005, module `links`). Opened through
+//! blocklist and revocations (migration 0005, module `links`); credential
+//! rotation and the inbox of INIM app payloads (migration 0006, module
+//! `rotate`). Opened through
 //! `inim-core` (SQLCipher, key derived from the profile root key with
 //! `INIM/db/core/v1`, migrations).
 
@@ -18,9 +20,11 @@ use crate::{Dest, NodeError, Npub, Result};
 
 mod enroll;
 mod links;
+mod rotate;
 
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 pub use links::{LinkOutRow, RevocationRow};
+pub use rotate::{InboxRow, RotationRow};
 
 impl From<rusqlite::Error> for NodeError {
     fn from(e: rusqlite::Error) -> Self {

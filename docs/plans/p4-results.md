@@ -916,3 +916,85 @@ tree of `5f7fe45` is the one of the delivered patch (applied on
 
 The coder's report matches the record. (Its copy of the line `LK3` ends
 at "the link served another use"; the record holds the whole line.)
+
+### Patch C1 — credential rotation on the simulated network
+
+Implemented 2026-12-19 (L3, second expert): `crates/inim-node`
+(`node/rotation.rs`, `db/rotate.rs`; hooks in `node.rs`, `node/enroll.rs`,
+`node/dests.rs`; `sim.rs`), migration `0006`; rows RT1 … RT5 of
+[p4-test-matrix.md](p4-test-matrix.md), fixed before the first CI run, and
+the owner's amendment of EN1 and EN7 (2026-12-19). No register row closes
+(D04 and AC-T-05 on the stand, owner decision D10).
+
+Found (written into ADR-005 "Implementation notes (patch C1)" where it is
+a rule):
+
+1. **The rotation window met EN1 and EN7** (local run 1). With the
+   rotation on, EN1 counted one lookup with a key off a list (the
+   inviter's `ACK`, sent in the instant between the invitee's E3 of the
+   new key and the `Applied` reaching the inviter), and EN7's emptied
+   allowlist cut the rotation's `Applied`. The window is ADR-025's design
+   (one client-list version, no overlap). Owner decision (2026-12-19, with
+   the first expert's four conditions): EN1 checks at `established`, EN7
+   begins after the rotation; RT1 … RT5 bound the window and cover an
+   interrupted rotation ([p4-test-matrix.md](p4-test-matrix.md) B1,
+   amendment).
+2. **With a publication delay the enrollment itself looks up too early**
+   (local run 3). The invitee sends its request as soon as its lane's A3
+   holds `kAB`, before that list is published; the inviter's `ACK` to the
+   invitee's lane then fails its lookup until the invitee's E3, and so does
+   an invitee that uses an invitation before the enrollment Destination's
+   list is published. The frame layer's retries carry it (EN6 and EN7
+   pass with 6.5 s; the stand's TS1 passed), so B1's behaviour is kept; on
+   the real transport a failed lookup holds the remote off 5 s. RT2 and RT4
+   apply the delay from the rotation on. For patch D: the request could
+   wait for its lane's E3, as the response does (ADR-005 B1 note 3).
+3. **A restarted node's lane cannot be looked up until its list is
+   published again** (local run 4): in the simulation the router's
+   sessions end with the node, so a send to a restarted lane fails for the
+   publication delay whatever the key. RT4 names that gap and judges every
+   other lookup strictly.
+4. **E8 names no remote** (design): an E8 for the rotation's A3 is matched
+   by its version; one for an A5 only by its lane and time (30 s after a
+   rotation's A5 there). Enough for a router failure (`Control`); no
+   change of ADR-025 is asked for.
+5. **The key-in-use check is load-bearing**: without it a `NewKey` with
+   another contact's key makes the node's transaction fail on the unique
+   `client_key` of `peer_lane` (mutation C1-M6), an error from a peer's
+   payload; with it the payload is dropped and counted.
+6. **A due timer whose item is not resolved spins the node**, as in B2
+   (finding 6): with the expiry disabled (mutation C1-M3) the owner's wake
+   stays at a past instant and the test never ends (stopped at 900 s).
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | EN1 … EN9 with the rotation: EN1, EN7 FAIL | finding 1; the owner's amendment, then all 9 pass (250 s); LK1 … LK6 pass unchanged (164 s) |
+| 2 | RT1, RT3, RT5 PASS; RT2, RT4 FAIL | a lookup of an enrollment Destination before its list was published (finding 2): the tests wait for it |
+| 3 | RT2, RT4 FAIL | the inviter's `ACK` to the invitee's lane before the invitee's E3 (finding 2): the delay applied from the rotation on |
+| 4 | RT2 PASS; RT4 FAIL | a send to a restarted lane before its list was published again (finding 3): the gap named |
+| 5 | RT1 … RT5 PASS | windows: 250 ms without loss (RT1, Carol in RT2, the crash runs, the E8 for A3); 3.3 s (RT2, Applied held), 3.3 s (holder restarted before E3), 10.6 s (holder restarted after E3, Applied held), 3.5 s (E8 for A5); the limits fixed at 2 s and 30 s |
+| 6 | full workspace (`cargo test --workspace --locked --no-fail-fast`, as CI), on `937d3a1` + C1 | every test passed: 228 here (CI adds K8's second run: 229), 7 ignored as before; every name of C1 is `ok` (181, with `rt1` … `rt5`), every C8 line written (`RT1` … `RT5`, `EN1` … `EN9`, `LK1` … `LK6`, `N6 sizes`, `V1 20 seeds … finding 10`); V1 (20 seeds, split seeds none) and V1b (20 seeds, snapshots equal) pass unchanged; `rotation` 5 passed in 144 s, `enrollment` 9 in 244 s, `links` 6 in 172 s on this machine |
+| 7 | rebuilt on `c360c1b` (WP3 patch 1c and its close-out: `inim-transport`'s stand test, the stand scripts and documents; no change in `inim-node` or in a crate it is built from) | `cargo clippy --workspace --all-targets` clean, so the new `stand.rs` builds against this node (its `NodeEvent` matches are not exhaustive); conflicts only in `PROJECT-STATUS.md` (rows of the dashboard and the register, the journal), resolved by keeping both |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean, `cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p
+inim-core --all-targets --locked` (MSRV, the new migration) clean;
+`git am` of the patch on a fresh clone of `c360c1b` gives the same tree.
+In CI the count of `core` grows by the five RT tests (224 → 229).
+
+#### Mutations (source restored after each; each killed by its RT test)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| C1-M1 | `Applied` sent before E3 of the new key | RT2 |
+| C1-M2 | no A5 after `Applied` | RT1 |
+| C1-M3 | an unrotated bootstrap key not removed at its expiry | RT3 (finding 6) |
+| C1-M4 | no new A3 or A5 after an E8 for the rotation's | RT4 |
+| C1-M5 | a rotation payload counted in any group | RT5 |
+| C1-M6 | another contact's key taken | RT5 (finding 5) |
+| C1-M7 | a `NewKey` that never left not sent again after a start | RT4 |
+| C1-M8 | the owner keeps `kAB` (the new key not listed) | RT1 |

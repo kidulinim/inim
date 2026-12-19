@@ -77,7 +77,7 @@ pub(super) const CLAIM_ACCEPTED: &str = "accepted";
 pub(super) const CLAIM_ANSWERED: &str = "answered";
 const CLAIM_DELIVERED: &str = "delivered";
 const CLAIM_WELCOMED: &str = "welcomed";
-const CLAIM_ESTABLISHED: &str = "established";
+pub(super) const CLAIM_ESTABLISHED: &str = "established";
 pub(super) const CLAIM_CLOSED: &str = "closed";
 pub(super) const CLAIM_FAILED: &str = "failed";
 
@@ -886,6 +886,8 @@ impl Node {
                 self.bump("enroll_established");
                 self.events
                     .push(NodeEvent::EnrollmentEstablished { id, npub: *to });
+                // The bootstrap credential is replaced at once (patch C1).
+                self.start_rotation(to, group, now)?;
             }
         }
         Ok(())
@@ -1568,6 +1570,8 @@ impl Node {
         }
         // Link owner: links expire, queued requests too.
         self.link_tick(now)?;
+        // Bootstrap windows end (patch C1).
+        self.rotation_tick(now)?;
         // Invitee: an unanswered request times out (`rejected`).
         for r in self.db.invite_ins()? {
             let lane = r.local_id;
@@ -1760,6 +1764,9 @@ impl Node {
             {
                 arm(e + 1);
             }
+        }
+        for t in self.rotation_wakes()? {
+            arm(t);
         }
         for r in self.db.invite_ins()? {
             if r.state == IN_REQUESTED

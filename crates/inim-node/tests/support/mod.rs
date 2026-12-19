@@ -7,6 +7,7 @@ use inim_mls::cgka_traits::types::GroupId;
 use inim_node::db::{Direction, MessageRow};
 use inim_node::sim::SimNet;
 use inim_node::{NodeEvent, Npub};
+use inim_transport_api::{ActionKind, LocalId};
 use inim_wire::FRAME_SIZE;
 
 /// Prints a measurement and, when `INIM_P3_REPORT` names a file, appends it
@@ -167,4 +168,146 @@ pub fn acks(fs: &[(inim_node::sim::Sent, inim_wire::Frame)]) -> Vec<(u64, inim_w
 pub fn say_now(net: &mut SimNet, who: &str, group: &[u8], text: &str) -> String {
     let t = net.now / 1000;
     say(net, who, group, text, t)
+}
+
+/// A credential rotation (WP4 patch C1) seen in a run: `holder` read
+/// `owner`'s lane with a key `owner` replaced on its list.
+#[derive(Debug, Clone, Copy)]
+pub struct Window {
+    pub holder: usize,
+    pub holder_lane: LocalId,
+    pub owner: usize,
+    pub owner_lane: LocalId,
+    /// `owner`'s E3 of the first client-list version holding the new key.
+    pub e3_at: u64,
+    /// `holder`'s first A5 with the new key at or after it that the router
+    /// took (no E8 for it).
+    pub a5_at: Option<u64>,
+}
+
+/// The rotation of `holder`'s credential on `owner`'s lane: `None` when
+/// `owner` holds no rotation row for it with a client-list version.
+pub fn rotation_window(net: &mut SimNet, holder: &str, owner: &str) -> Option<Window> {
+    let (hn, on) = (net.npub(holder), net.npub(owner));
+    let (hi, oi) = (net.idx(holder), net.idx(owner));
+    let owner_lane = net.n(owner).lane_of(&hn)?;
+    let holder_lane = net.n(holder).lane_of(&on)?;
+    let v = net
+        .n(owner)
+        .db()
+        .rotation(&hn, "in")
+        .expect("rotation row")?
+        .wait_version?;
+    let new_key = net
+        .n(owner)
+        .db()
+        .peer_lanes()
+        .expect("peer lanes")
+        .into_iter()
+        .find(|p| p.npub == hn)?
+        .client_key;
+    let e3_at = net
+        .publications
+        .iter()
+        .find(|p| p.node == oi && p.id == owner_lane && p.version >= v)?
+        .at;
+    let owner_hash = net.nodes[oi].sessions.get(&owner_lane)?.hash;
+    // An A5 the router refused (E8 at the same instant) does not count.
+    let refused = |a: &inim_node::sim::ActionRecord| {
+        net.refusals
+            .iter()
+            .any(|r| r.at == a.at && r.node == a.node && r.id == a.id && r.action == a.kind)
+    };
+    let a5_at = net
+        .actions
+        .iter()
+        .find(|a| {
+            a.node == hi
+                && a.kind == ActionKind::A5
+                && a.id == holder_lane
+                && a.remote == Some(owner_hash)
+                && a.cred == Some(new_key)
+                && a.at >= e3_at
+                && !refused(a)
+        })
+        .map(|a| a.at);
+    Some(Window {
+        holder: hi,
+        holder_lane,
+        owner: oi,
+        owner_lane,
+        e3_at,
+        a5_at,
+    })
+}
+
+/// A restarted node's Destination before its first E3 after the start:
+/// `(node, id, start, that E3)`. A lookup of it then fails whatever the key
+/// (its list is not published again yet): the restart's, not a rotation's.
+pub type Gap = (usize, LocalId, u64, u64);
+
+/// The gap of `who`'s Destination `id` after a start at `at`.
+pub fn restart_gap(net: &SimNet, who: &str, id: LocalId, at: u64) -> Gap {
+    let i = net.idx(who);
+    let e3 = net
+        .publications
+        .iter()
+        .find(|p| p.node == i && p.id == id && p.at >= at)
+        .expect("published again after the start")
+        .at;
+    (i, id, at, e3)
+}
+
+/// Every lookup with a key off a list in the run was a window's holder's,
+/// from its lane for the owner's lane, between the owner's E3 and the
+/// holder's A5 of that window; every window closed (A5 seen) within
+/// `limit_ms`. Returns the longest window and the number of such lookups.
+pub fn off_list_only_in_windows(net: &SimNet, windows: &[Window], limit_ms: u64) -> (u64, usize) {
+    off_list_only_in_windows_or_gaps(net, windows, &[], limit_ms)
+}
+
+/// [`off_list_only_in_windows`], a lookup of a Destination in its restart
+/// gap excepted.
+pub fn off_list_only_in_windows_or_gaps(
+    net: &SimNet,
+    windows: &[Window],
+    gaps: &[Gap],
+    limit_ms: u64,
+) -> (u64, usize) {
+    let mut longest = 0;
+    for w in windows {
+        let a5 = w.a5_at.expect("the holder switched (A5 with the new key)");
+        let len = a5 - w.e3_at;
+        assert!(
+            len <= limit_ms,
+            "rotation window {len} ms, limit {limit_ms}"
+        );
+        longest = longest.max(len);
+    }
+    for l in &net.off_list {
+        if gaps.iter().any(|&(n, id, from, until)| {
+            l.to_node == n && l.to_id == id && from <= l.at && l.at <= until
+        }) {
+            continue;
+        }
+        assert!(
+            windows.iter().any(|w| l.node == w.holder
+                && l.id == w.holder_lane
+                && l.to_node == w.owner
+                && l.to_id == w.owner_lane
+                && w.e3_at <= l.at
+                && w.a5_at.is_some_and(|a| l.at <= a)),
+            "a lookup with a key off a list outside a rotation window: {l:?} {windows:?}"
+        );
+    }
+    (longest, net.off_list.len())
+}
+
+/// `holder`'s rotation of its credential on `owner`'s lane is complete:
+/// `holder`'s row `done`, `owner`'s `confirmed`.
+pub fn rotated(net: &mut SimNet, holder: &str, owner: &str) -> bool {
+    let (hn, on) = (net.npub(holder), net.npub(owner));
+    let out = net.n(holder).db().rotation(&on, "out").expect("row");
+    let inn = net.n(owner).db().rotation(&hn, "in").expect("row");
+    out.is_some_and(|r| r.state == "done") && inn.is_some_and(|r| r.state == "confirmed")
 }

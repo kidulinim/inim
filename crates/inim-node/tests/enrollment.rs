@@ -243,6 +243,14 @@ fn en1_one_time_invitation() {
         n, "alice", "bob", &id
     )));
     let took = net.now - t0;
+    // Amendment of 2026-12-19 (owner decision, patch C1): no lookup with a
+    // key off a list is checked at the moment both are `established`; the
+    // lists below are read at that moment too. Alice's rotation of `kAB`
+    // follows; its window is bounded by C1's rows.
+    assert_eq!(
+        net.not_authorized, 0,
+        "no lookup off a list until established"
+    );
     // The request: from Bob's lane to the enrollment Destination, as
     // Datagram2, Bob's card naming that lane.
     let (_, bl) = lane(&net, "bob", 1);
@@ -356,7 +364,10 @@ fn en1_one_time_invitation() {
             .any(|a| a.kind == ActionKind::A2 && a.id == eid),
         "A2 for the enrollment Destination"
     );
-    assert_eq!(net.not_authorized, 0);
+    // After it, only the rotation's lookups (Alice's, for Bob's lane, between
+    // Bob's E3 of the new key and Alice's A5).
+    let w = rotation_window(&mut net, "alice", "bob").expect("kAB rotated");
+    off_list_only_in_windows(&net, &[w], u64::MAX);
     contract_clean(&net, "EN1");
     report(&format!(
         "EN1 one-time invitation: URI {} chars (no lane byte in it); request {} B and response {} B as Datagram2 ({pair_units} enrollment units, all Datagram2); established in {took} ms of virtual time; cards name the lanes; lists, allowlists and key rings as ADR-005; SAS {sa} on both sides; enrollment Destination closed; E8 0, E2 0, E6 0",
@@ -1090,13 +1101,27 @@ fn en7_transport_contract() {
     let id = enroll(&mut net, "alice", "bob");
     let _ = id;
     let bob = net.npub("bob");
+    // Amendment of 2026-12-19 (owner decision, patch C1): the checks begin
+    // once Alice's rotation of `kAB` is complete (C1's rows cover an
+    // interrupted one).
+    assert!(
+        run_until(&mut net, 60_000, |n| rotated(n, "alice", "bob")),
+        "rotation complete"
+    );
     let (la, al) = lane(&net, "alice", 1);
     let (lb, bl) = lane(&net, "bob", 1);
     let bob_ref = al.keyring[&bl.hash].0.clone();
-    // Alice's credential for Bob's lane: the kAB Bob sent in his request.
-    let kab = EnrollReq::decode(&sent_frames(&net, "bob", FrameType::EnrollReq, 0)[0].1.body)
-        .expect("request")
-        .kab_priv;
+    // Alice's credential for Bob's lane: the rotated key on Bob's list.
+    let kab = *net
+        .n("alice")
+        .db()
+        .peer_lanes()
+        .expect("peer lanes")
+        .into_iter()
+        .find(|p| p.npub == bob)
+        .expect("Bob's lane row")
+        .credential;
+    assert_eq!(bl.published, vec![x25519_public(&kab)]);
     let refusals = |net: &SimNet| net.refusals.len();
     // E8.
     let r0 = refusals(&net);

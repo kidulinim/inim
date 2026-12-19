@@ -345,7 +345,7 @@ PASS. `validation: P1-P8 ok`.
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:
-[p4-plan.md](p4-plan.md) §5 WP4 (patches A, B1, B2, C, D). Where WP4's
+[p4-plan.md](p4-plan.md) §5 WP4 (patches A, B1, B2, C1, C2, D). Where WP4's
 register rows close is the owner's decision D10 (2026-12-18): AC-T-01 with
 the formats (patch A); D01, D02, AC-T-02, AC-T-03 on the simulated network
 (patch B1; the register marks them "verified on the simulated network");
@@ -430,6 +430,18 @@ counts them); C8 requires the lines `EN1 ` … `EN9 ` in `p3-report.txt`.
 **Met** in CI run 50348896434 (commit `5411041`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
 
+**Amendment 2026-12-19** (owner decision, with patch C1; the run of record
+above is unaffected): the inviter now rotates `kAB` as soon as the
+enrollment is established (ADR-025 "Capacity of a lane": one client-list
+version, no overlap of two keys), so for a short window its new lookups of
+the invitee's lane fail by design. EN1 checks the published lists and the
+absence of lookups with a key off a list at the moment both sides are
+`established`; after that only the rotation's lookups are allowed (C1's
+window). EN7 begins its interventions once that rotation is complete and
+uses the rotated key where it used `kAB`. The texts of the rows are
+unchanged; EN1's checks 120 s and 700 s later are made as before. C1's rows
+RT1 … RT5 bound the window and cover an interrupted rotation.
+
 ### Patch B2 — public link, blocklist, revocation on the simulated network (job `core`)
 
 Criteria fixed on 2026-12-19, before the first run. ADR-005 "Protocol —
@@ -466,3 +478,59 @@ counts them); C8 requires the lines `LK1 ` … `LK6 ` in `p3-report.txt`.
 
 **Met** in CI run 50486313452 (commit `5f7fe45`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
+
+### Patch C1 — credential rotation on the simulated network (job `core`)
+
+Criteria fixed on 2026-12-19, before the first run. ADR-005 step 10 and
+spec §6.5 step 8, both as amended by ADR-025 "Capacity of a lane" (the
+owner of the lane replaces the old key by the new one in one client-list
+version, confirms after E3 for it, the holder then switches with A5), with
+the implementation notes of ADR-005 (patch C1); migration `0006`. Code:
+`crates/inim-node` (`node/rotation.rs`, `db/rotate.rs`, their hooks in
+`node.rs`, `node/enroll.rs` and `node/dests.rs`; `sim.rs`: a refusal the test
+injects, the log of lookups with a key off a list and of every E3),
+`crates/inim-core/migrations/0006_rotation.sql`. Test file
+`crates/inim-node/tests/rotation.rs`; nodes of `SimNet::unpaired`, real
+KeyPackages. The **holder** is the inviter (one-time invitation or link),
+the **owner** the invitee, whose lane `kAB` opens and whose private half
+crossed the network in the request. **No register row closes here:** D04
+and AC-T-05 close on the stand (owner decision D10; AC-T-05 with a full
+lane of 78 keys and a send inside the window, ADR-025).
+
+**The window** (amendment of EN1 and EN7 above, owner decision
+2026-12-19). A lookup with a key off a list is allowed only to the holder,
+from its lane, for the owner's lane, between the owner's E3 of the first
+client-list version that holds the new key and the holder's first A5 with
+the new key that the router took (no E8 for it). After that A5, to the end
+of the test, there is none; nobody else makes one. The one exception: a
+lookup of a restarted node's Destination before its first E3 after the
+start (its list is not published again yet) is the restart's (row RT4). A
+window closes within **2 s** in a run without loss, restart or E8, and
+within **30 s** when the owner's datagrams to the holder are held until 2 s
+after that E3, either side restarts during the rotation, or its A3 or A5
+gets an E8. Measured locally before the first run: 0.25 s without; at most
+10.6 s with (the holder restarted after the owner's E3, the owner's Applied
+held).
+
+| Row | Register | Test | Pass criterion |
+|---|---|---|---|
+| RT1 | D04, AC-T-05 (groundwork) | `rt1_rotation_after_enrollment` | after a one-time invitation and after a link the holder's rotation completes (the holder's row `done`, seq 1, no key kept; the owner's `confirmed`): in their 1:1 group the holder's `NewKey` (seq 1) carries the public half of its new credential and the owner's `Applied` follows; the private half is in no datagram; the owner's lane gets exactly one A3 for it, with as many keys as before (replaced, not added), and no published list ever holds both `kAB` and the new key; the holder emits exactly one A5 with the new key, after the owner's E3, and its router's key ring holds it; both bootstrap windows cleared; `CredentialRotated` once on each side; after the enrollment's own cleanup (120 s) `kAB` is on no client list (desired or published) and in no key ring of any router; `kBA` unchanged (its private half never left the invitee), no rotation the other way and the holder's list unchanged; every lookup off a list in the window, the window ≤ 2 s; past the one-time invitation's bootstrap window (expiry + 3 600 s) nothing more happens (no further A3 on the owner's lane, no `BootstrapExpired`, no `RotationOverdue`); a message each way delivered once after the rotation and again past the window. No E8, E2, E6. Report line `RT1 ` |
+| RT2 | ADR-025 "Capacity of a lane" | `rt2_full_lane_and_window` | a lane of two keys (the node's lane size and the simulated router's bound both 2; the publication delay 6.5 s from Alice's enrollment on) full with Carol's rotated key and Alice's `kAB`: Alice's rotation is one A3 of 2 keys with no E8 (no `TooManyKeys`); no published list ever holds 3 keys or both of Alice's keys; with Bob's datagrams to Alice held from his A3 of the new key until 2 s after its E3, a message Alice sends then is looked up with `kAB` at least once, off the list, and is delivered after her A5, once; Bob's lane ends with exactly the two rotated keys; Carol's window ≤ 2 s, Alice's ≤ 30 s, every lookup off a list in one of the two windows; a message each way per pair delivered once. No E8, E2, E6. Report line `RT2 ` |
+| RT3 | spec §6.5 step 8 (unrotated) | `rt3_unrotated_bootstrap_expires` | with the holder's datagrams to the owner dropped from the owner's `established` on (the `NewKey` never arrives): at the end of the bootstrap window (the invitation's expiry + 3 600 s, the same on both sides) the owner emits exactly one A3, within 2 s, whose published list lacks `kAB`, emits `BootstrapExpired` once, its row `expired` with seq 0 and its window cleared; the holder emits `RotationOverdue` once, 60 s later (`EXPIRY_SKEW_S`), its row `sent` and marked overdue, and keeps its credential `kAB` and its window; `kAB` is on no client list of any router; both stay contacts and the owner's allowlist still holds the holder's lane (no revocation); the owner's message reaches the holder; the holder's, with the drop lifted, reaches nothing in 10 min, every lookup off a list being the holder's for the owner's lane after the E3 that removed `kAB`; after a restart of each side neither event repeats and `kAB` stays off. No E8, E2, E6. Report line `RT3 ` |
+| RT4 | AC-T-05 (groundwork) | `rt4_interrupted_rotation` | each rotation completes, with RT1's checks except the exact counts (holder `done`, owner `confirmed`, the public half sent, the private half in no datagram, never both keys published, the new key in the holder's key ring, after 120 s `kAB` on no list and in no key ring) and a message each way delivered once, after: a crash at `RotateAfterPersisted` (holder: its row stored with the new private key, which the row's `Debug` does not print; the `NewKey` goes out after the start, `rotation_resent` 1); a crash at `RotateAfterApplied` (owner: its inbox empty after the start, its first E3 after the start publishes exactly the new key); a restart of the holder and one of the owner while the owner waits for its E3 (publication delay 6.5 s); a restart of the holder after the owner's E3 with the owner's datagrams to it held; an E8 (`Control`) for the owner's A3 of the new key (exactly that E8; an A3 of the next version no earlier than 3 s later; `rotation_retry` 1, `rotation_a3_again` 1); an E8 for the holder's A5 with the new key (exactly that E8; the same A5 again no earlier than 3 s later; `rotation_retry` 1, `rotation_a5_again` 1); every window ≤ 30 s and every lookup off a list in the window or in a restart's gap. No E2, E6, and no E8 but the injected ones. Report line `RT4 ` |
+| RT5 | ADR-005 step 10 (rules) | `rt5_rotation_rules` | after three rotations (Alice → Bob, Carol → Bob, Alice → Carol), each dropped and counted with no A3 on the owner, no A5 on the holder and no stored change: a `NewKey` in a group of three (`rotate_not_one_to_one`, at Bob and at Carol); in the 1:1 group a `NewKey` with another contact's key on that lane (`rotate_key_in_use`), with the owner's own LeaseSet key (`rotate_bad_key`), with an older or equal seq and another key (`rotate_stale`), a payload that does not decode (`rotate_invalid`), an `Applied` for a seq the holder never sent (`rotate_applied_unexpected`); the same `NewKey` again is counted a duplicate and answered with `Applied` again, which the holder counts a duplicate too (`rotate_duplicate` on both); a `NewKey` from a Phase 3 peer that is not a contact, in their group of two (`rotate_not_contact`, no A3); the rows stay (`confirmed`, seq 1); a message each way per pair delivered once. No E8, E2, E6. Report line `RT5 ` |
+
+Also: every Phase 3 test, EN1 … EN9 (with the amendment above) and LK1 …
+LK6 keep passing, the inviter now rotating after each of their
+enrollments. Migration `0006` passes the storage tests and row P1's rules
+on table names. Each of eight mutations of the node code makes a row fail
+(local, before the first run; [p4-results.md](p4-results.md)).
+
+On the stand the job `p4-stand` runs WP3's `stand_wp3` with a node that
+rotates right after the enrollment: its TS rows meet the rotation window
+(TS1, TS2). The run needs `P1-P7 ok` (`P1-P8 ok` if WP3 patch 1c is in
+`main` first); a TS row that fails is analysed from `p4-wp3.txt` and
+`p4-wp3-test.log` before the close-out (window or fault).
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists the five test names (C2
+counts them); C8 requires the lines `RT1 ` … `RT5 ` in `p3-report.txt`.
