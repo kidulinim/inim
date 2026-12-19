@@ -450,6 +450,69 @@ stand_wp3 ... ok` on one line, `wp3-stand-ctl.log` the four calls of the
 script; P7's checks, exactly as `p4-evidence.sh` has them, ok on this
 output (on run 50457693488's log they fail, as they did).
 
+### Patch 1c — revocation on the stand
+
+**Status:** implemented 2026-12-19; CI run of record pending (`build-core`,
+job `p4-stand`). Closes, once met: AC-T-06, AC-T-07, AC-T-09, AC-P4-D05.
+
+`stand_wp3` continues after TS10 with TS11 … TS17 (criteria in
+[p4-test-matrix.md](p4-test-matrix.md), WP3 patch 1c): Alice's core starts
+again with Carol's real card, then Alice revokes Bob with WP4 patch B2's
+`Node::revoke_contact`. The test records every action it hands each
+transport (kind, Destination, version, remote, keys) and reads Alice's
+router through the control channel (`status`: `ecies_sessions`,
+`allowlist.keys`, `drops`). TS14 opens a Destination on `cli` that holds
+Bob's credential for Alice's lane (three lookups by b33), then replaces it
+in that Destination's key ring with Carol's (same lookups): the same
+tunnels, so a failed lookup is the credential's, not the Destination's.
+No change to the transport or the node: the patch is the test, `P8` in
+`p4-evidence.sh`, the CI comments and the documents.
+
+Local run 1 (full `stand_wp3`, TS1 … TS17, on a fresh stand with the
+command of `p4-stand.sh`, router built from the series with `0022` and
+`-DINIM_TEST_HOOKS`; 1 047 s): every row PASS.
+
+| Row | Result |
+|---|---|
+| TS11 | E5 up; Alice–Bob 9.1 s, Alice–Carol 0.1 s |
+| TS12 | the node handed `[A4, A6, A3]` for Alice's lane, A6 for Bob's lane; Bob's statics and client key gone, Carol's kept, one client key fewer; E4 29 ms, E9 30 ms (`existed`), E3 27.1 s after the call; `sessions_closed` 1 (node 1), the router's `ecies_sessions` 2 → 1, one E7 `Revoked` for Bob's static; the router's `allowlist.keys` 2 → 1 = the node's; `RevocationChanged` `Pending`, `Applied`, `RouterConfirmed`, confirmed 27.1 s after the call (after E3) |
+| TS13 | Alice's send refused (`AccessRevoked`), no A7 to Bob's lane; the injected A7 refused (E8 `UnknownRemote`); Bob's message: for 179 s no E1 from Bob's lane at Alice, not in her node; `not_allowlisted` 0 → 0 |
+| TS14 | the Destination's tunnels after 12 s; Bob's credential: three lookups, each HostReply 1; Carol's: resolved at the first lookup |
+| TS15 | Alice–Carol 0.1 s; no A6 for Carol's lane, no E7 for her static; her statics and client key in TS12's A4 and A3 |
+| TS16 | E5 up; no A5 or A6 for Bob's lane, the lane's A4 and A3 without him; the router's allowlist 1 = the node's; still `RouterConfirmed`; Alice–Carol 3.9 s |
+| TS17 | the only E8 TS13's (Alice, A7 `UnknownRemote`); no E2, no E6; every Destination up got E3 |
+
+P7 and P8, run as `p4-evidence.sh` has them on this output: ok; on run
+50486313452's output (ten rows) they fail (`P7:rows`, `P8:pass-count`), as
+they must.
+
+Observed: Bob's router kept its dead session with Alice for the whole
+180 s window (`not_allowlisted` did not grow: its messages carried tags
+Alice's router had dropped with the session, and no new session was
+tried); nothing reached her. In the same run the 1b row TS2 took 192 s for
+Alice–Bob (limit 300 s; in CI 0.05–0.09 s): the first message after
+enrollment on a loaded two-core machine; not a 1c row, noted.
+
+Mutations (each a local edit on a stand run that went from TS1 straight
+to TS11; the source restored after each, not in the patch):
+
+| Mutation | What it breaks | Caught by |
+|---|---|---|
+| MA | the A3 handed after the revocation still holds Bob's client key | TS12 (`contents=false`), **TS14** (Bob's credential resolved Alice's lane at each of three lookups), TS16 (the key still listed after the restart) |
+| MB | the transport answers A4 without `allowlist.remove` at the router | **TS12**: the router's `allowlist.keys` stayed 2, the node's 1 |
+
+MB shows two things the rows rely on. The session count alone would not
+have caught it: `keyring.remove` (E9) closed Bob's session too, because
+the key ring holds his statics (F-1), so `sessions_closed` was 2 and
+`ecies_sessions` fell; the router's key count against the node's
+allowlist (TS12 e) is the check that the statics left the router. And TS13
+passed under MB: in 180 s Bob's router never tried a new session (its old
+one had no answer to wait for), so TS13 shows that nothing of Bob's
+arrives, not that the allowlist would drop a new session; that the
+allowlist drops one from a key not on it is TS3's (an unknown Destination
+on the stand) and E-5's (CI run 49534927143), and TS12 shows Bob's key is
+off it.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

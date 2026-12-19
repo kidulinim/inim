@@ -1,8 +1,9 @@
-//! Phase 4 WP3 patch 1b on the fork stand (four loopback routers,
+//! Phase 4 WP3 patches 1b and 1c on the fork stand (four loopback routers,
 //! `e1-stand.sh`, started by `crates/ci/p4-stand.sh`): three profiles —
 //! Alice on `srv`, Bob and Carol on `cli` — each an `inim-node` with
-//! `inim-transport`, driven as `inimd` will drive them. Rows TS1 … TS10 of
-//! docs/plans/p4-test-matrix.md (WP3 patch 1b). Ignored by default; needs
+//! `inim-transport`, driven as `inimd` will drive them. Rows TS1 … TS10
+//! (patch 1b) and TS11 … TS17 (patch 1c: Alice revokes Bob) of
+//! docs/plans/p4-test-matrix.md. Ignored by default; needs
 //!
 //! - `INIM_STAND_SOCKDIR`: the stand's socket directory;
 //! - `INIM_STAND_WDIR`: the stand's directory (router.info files, logs);
@@ -25,9 +26,14 @@ use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::Direction;
-use inim_node::{InviteOptions, LANE_KEYS, Node, NodeEvent, NodeOptions, Npub};
+use inim_node::{
+    InviteOptions, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptions, Npub, RevocationState,
+};
 use inim_transport::{Config, Transport};
-use inim_transport_api::{Action, DestHash, EncKey, Event, LocalId, RemoteRef, Role};
+use inim_transport_api::{
+    Action, ActionKind, DestHash, DownReason, EncKey, Event, Kind, LocalId, Refusal, RemoteRef,
+    Role,
+};
 use inim_wire::contact::ContactCard;
 use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
@@ -59,6 +65,41 @@ fn router_hash(path: &PathBuf) -> [u8; 32] {
 
 // ------------------------------------------------------------- profiles
 
+/// An action as handed to the transport (patch 1c reads the order and the
+/// contents of a revocation's actions).
+#[derive(Debug, Clone)]
+struct Act {
+    at: u64,
+    kind: ActionKind,
+    id: LocalId,
+    version: Option<u64>,
+    /// A5: the remote's hash; A6: the remote hash; A7: the target.
+    remote: Option<DestHash>,
+    /// A3: the client keys; A4: the statics.
+    keys: Vec<[u8; 32]>,
+}
+
+impl Act {
+    fn of(at: u64, a: &Action) -> Act {
+        let (remote, keys) = match a {
+            Action::SetClients { keys, .. } => (None, keys.clone()),
+            Action::SetAllowlist { statics, .. } => (None, statics.clone()),
+            Action::SetCredential { remote, .. } => (Some(remote.hash()), vec![]),
+            Action::ClearCredential { remote_hash, .. } => (Some(*remote_hash), vec![]),
+            Action::Send { to, .. } => (Some(*to), vec![]),
+            _ => (None, vec![]),
+        };
+        Act {
+            at,
+            kind: a.kind(),
+            id: a.id(),
+            version: a.version(),
+            remote,
+            keys,
+        }
+    }
+}
+
 struct Profile {
     name: &'static str,
     opts: NodeOptions,
@@ -77,6 +118,8 @@ struct Profile {
     a3: BTreeMap<LocalId, u64>,
     /// The public LeaseSet key of each Destination this core opened.
     ls_pub: BTreeMap<LocalId, [u8; 32]>,
+    /// Every action handed to the transport.
+    acts: Vec<Act>,
 }
 
 impl Profile {
@@ -102,6 +145,7 @@ impl Profile {
             dests: BTreeSet::new(),
             a3: BTreeMap::new(),
             ls_pub: BTreeMap::new(),
+            acts: vec![],
         }
     }
 
@@ -166,6 +210,8 @@ impl Profile {
                 self.dests.insert(local.destination().ident_hash());
             }
         }
+        let at = now_ms();
+        self.acts.extend(acts.iter().map(|a| Act::of(at, a)));
         t.apply(acts);
         self.nev.extend(n.take_events());
     }
@@ -443,7 +489,8 @@ fn e5(ev: &Event, id: LocalId, up: bool) -> bool {
 // ---------------------------------------------------------------- Mallory
 
 /// A Destination that is no contact of Alice's but holds a credential for
-/// her lane (Bob's, leaked): it can read her LeaseSet and send to it.
+/// her lane (TS3: Bob's, leaked: it can read her LeaseSet and send to it;
+/// TS14: Bob's after his revocation, then Carol's).
 struct Mallory {
     keys: LocalKeys,
     ls_priv: Zeroizing<[u8; 32]>,
@@ -451,6 +498,10 @@ struct Mallory {
     session: u16,
     last_published: u32,
     reply: Option<inim_i2cp::Destination>,
+    /// HostReply results by request id.
+    answers: BTreeMap<u32, u8>,
+    /// The router asked for a LeaseSet: its tunnels are built.
+    leased: bool,
 }
 
 impl Mallory {
@@ -472,6 +523,8 @@ impl Mallory {
             session,
             last_published: 0,
             reply: None,
+            answers: BTreeMap::new(),
+            leased: false,
         }
     }
 
@@ -480,6 +533,7 @@ impl Mallory {
         while let Ok(Ok(m)) = tokio::time::timeout_at(end.into(), self.conn.recv()).await {
             match m {
                 FromRouter::RequestVariableLeaseSet { leases, .. } => {
+                    self.leased = true;
                     while now_secs() <= self.last_published {
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }
@@ -500,8 +554,16 @@ impl Mallory {
                         .await;
                 }
                 FromRouter::HostReply {
-                    result: 0, dest, ..
-                } => self.reply = dest,
+                    request_id,
+                    result,
+                    dest,
+                    ..
+                } => {
+                    self.answers.insert(request_id, result);
+                    if result == 0 {
+                        self.reply = dest;
+                    }
+                }
                 _ => {}
             }
         }
@@ -957,6 +1019,552 @@ async fn run(
         "TS10",
         missing.is_empty(),
         format!("Destinations up without E3: {missing:?}; events {kinds:?}"),
+    );
+
+    revocation(ps, rows, dir, extra, &a_ids).await
+}
+
+// ------------------------------------------------------------ patch 1c
+
+/// A contact as a node holds it (read before a revocation deletes the row).
+struct Contact {
+    /// The contact's lane, from its card.
+    remote: RemoteRef,
+    /// The client key this node put on its lane's list for the contact.
+    client_key: [u8; 32],
+    /// This node's credential for the contact's lane.
+    credential: Zeroizing<[u8; 32]>,
+}
+
+fn card_ref(card: &ContactCard) -> RemoteRef {
+    RemoteRef {
+        signing: card.dest.signing,
+        crypto: card.dest.crypto,
+        padding: card.dest.padding,
+        statics: card
+            .statics
+            .iter()
+            .map(|s| EncKey {
+                enc_type: s.enc_type,
+                key: s.key,
+            })
+            .collect(),
+    }
+}
+
+fn contact(p: &mut Profile, other: &Npub) -> Result<Contact, String> {
+    let name = p.name;
+    let rows = p.n().db().peer_lanes().map_err(|e| format!("{e:?}"))?;
+    let row = rows
+        .into_iter()
+        .find(|r| r.npub == *other)
+        .ok_or_else(|| format!("{name} has no lane row for that contact"))?;
+    let card = ContactCard::decode(&row.card).map_err(|e| format!("{e:?}"))?;
+    Ok(Contact {
+        remote: card_ref(&card),
+        client_key: row.client_key,
+        credential: row.credential.clone(),
+    })
+}
+
+async fn ctl(dir: &str, router: &str) -> Result<Control<UnixStream>, String> {
+    let s = UnixStream::connect(format!("{dir}/{router}-ctl.sock"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Control::connect(s).await.map_err(|e| e.to_string())
+}
+
+/// One HostLookup of `b33` by `m`; the router's result (0: resolved), or
+/// `None` without an answer in about 35 s. The profiles keep running.
+async fn lookup(m: &mut Mallory, ps: &mut [Profile], b33: &str, req: u32) -> Option<u8> {
+    let _ = m
+        .conn
+        .send(&ToRouter::HostLookup {
+            session: m.session,
+            request_id: req,
+            timeout_ms: 20_000,
+            query: Lookup::Name(b33.to_owned()),
+        })
+        .await;
+    for _ in 0..25 {
+        m.pump(400).await;
+        run_until(ps, 1, || {}, |_| false).await;
+        if let Some(r) = m.answers.get(&req) {
+            return Some(*r);
+        }
+    }
+    None
+}
+
+fn lanes_up(ps: &[Profile], ids: &[LocalId], since: u64) -> bool {
+    ids.iter()
+        .all(|id| ps[A].events_since(since).any(|e| e5(e, *id, true)))
+}
+
+/// Rows TS11 … TS17 (patch 1c): Alice revokes Bob (spec §7.9 B).
+async fn revocation(
+    ps: &mut [Profile],
+    rows: &mut Rows,
+    dir: &str,
+    extra: &BTreeMap<String, String>,
+    a_ids: &[LocalId],
+) -> Result<(), String> {
+    // TS11: Alice's core starts again with Carol's real card (TS7 undone)
+    let t11 = now_ms();
+    ps[A].stop();
+    ps[A].swap_remote = None;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ps[A].start();
+    let up = run_until(ps, 240, || {}, |ps| lanes_up(ps, a_ids, t11)).await;
+    let t_ab = talk(ps, A, B, "ts11", 420).await;
+    let t_ac = talk(ps, A, C, "ts11", 420).await;
+    let ok11 = up && t_ab.is_some() && t_ac.is_some();
+    rows.row(
+        "TS11",
+        ok11,
+        format!("e5_up={up}, alice-bob {t_ab:?} s, alice-carol {t_ac:?} s"),
+    );
+    if !ok11 {
+        return Err("TS11 failed: no two working contacts for the revocation".into());
+    }
+
+    // TS12: the revocation, its order, its answers, the sessions it closed
+    let a_npub = ps[A].npub();
+    let b_npub = ps[B].npub();
+    let c_npub = ps[C].npub();
+    let (a_lane, a_lane_hash) = ps[A].lane();
+    let bob = contact(&mut ps[A], &b_npub)?;
+    let carol = contact(&mut ps[A], &c_npub)?;
+    let alice_at_bob = contact(&mut ps[B], &a_npub)?;
+    let alice_at_carol = contact(&mut ps[C], &a_npub)?;
+    if alice_at_bob.remote.hash() != a_lane_hash || alice_at_carol.remote.hash() != a_lane_hash {
+        return Err("bob's or carol's card of alice is not alice's lane 1".into());
+    }
+    let b_hash = bob.remote.hash();
+    let b_statics = bob.remote.x25519_statics();
+    let c_hash = carol.remote.hash();
+    let c_statics = carol.remote.x25519_statics();
+    let g_ab = ps[A].group_with(&b_npub).ok_or("no alice-bob group")?;
+    let g_ba = ps[B].group_with(&a_npub).ok_or("no bob-alice group")?;
+    let mut sctl = ctl(dir, "srv").await?;
+
+    let talk12 = talk(ps, A, B, "ts12", 300).await;
+    let st0 = sctl.status(&a_lane_hash).await.map_err(|e| e.to_string())?;
+    let a3_before = ps[A]
+        .acts
+        .iter()
+        .rev()
+        .find(|a| a.id == a_lane && a.kind == ActionKind::A3)
+        .map(|a| a.keys.len());
+    let n_act = ps[A].acts.len();
+    let n_nev = ps[A].nev.len();
+    let t12 = now_ms();
+    ps[A]
+        .n()
+        .revoke_contact(&b_npub, now_ms())
+        .map_err(|e| format!("revoke_contact: {e:?}"))?;
+    ps[A].flush();
+    let handed: Vec<Act> = ps[A].acts[n_act..]
+        .iter()
+        .filter(|a| a.id == a_lane)
+        .cloned()
+        .collect();
+    let kinds: Vec<ActionKind> = handed.iter().map(|a| a.kind).collect();
+    let order_ok = kinds == [ActionKind::A4, ActionKind::A6, ActionKind::A3]
+        && handed[1].remote == Some(b_hash);
+    let a4 = handed.iter().find(|a| a.kind == ActionKind::A4).cloned();
+    let a3 = handed.iter().find(|a| a.kind == ActionKind::A3).cloned();
+    let carol_in = match (&a4, &a3) {
+        (Some(a4), Some(a3)) => {
+            c_statics.iter().all(|k| a4.keys.contains(k)) && a3.keys.contains(&carol.client_key)
+        }
+        _ => false,
+    };
+    let contents_ok = match (&a4, &a3, a3_before) {
+        (Some(a4), Some(a3), Some(n0)) => {
+            !b_statics.iter().any(|k| a4.keys.contains(k))
+                && !a3.keys.contains(&bob.client_key)
+                && a3.keys.len() + 1 == n0
+                && carol_in
+        }
+        _ => false,
+    };
+    let a4v = a4.as_ref().and_then(|a| a.version).unwrap_or(u64::MAX);
+    let a3v = a3.as_ref().and_then(|a| a.version).unwrap_or(u64::MAX);
+    let applied = run_until(
+        ps,
+        30,
+        || {},
+        |ps| {
+            let e4 = ps[A].events_since(t12).any(|e| {
+                matches!(e, Event::AllowlistApplied { id, version, .. } if *id == a_lane && *version >= a4v)
+            });
+            let e9 = ps[A].events_since(t12).any(|e| {
+                matches!(e, Event::CredentialCleared { id, remote_hash, .. } if *id == a_lane && *remote_hash == b_hash)
+            });
+            e4 && e9
+        },
+    )
+    .await;
+    let st1 = sctl.status(&a_lane_hash).await.map_err(|e| e.to_string())?;
+    let allow1 = ps[A]
+        .n()
+        .allowlist_of(a_lane)
+        .map_err(|e| format!("{e:?}"))?
+        .len() as u64;
+
+    // TS13 begins: the sends after the revocation (its window is 180 s)
+    let a_send = ps[A]
+        .n()
+        .send_text(&g_ab, "ts13: alice to bob", now_ms() / 1000, now_ms());
+    let a_refused = matches!(a_send, Err(NodeError::AccessRevoked));
+    ps[A].flush();
+    let t_inj = now_ms();
+    if let Some(t) = ps[A].tr.as_ref() {
+        t.apply(vec![Action::Send {
+            id: a_lane,
+            to: b_hash,
+            kind: Kind::D2,
+            bytes: b"ts13".to_vec(),
+        }]);
+    }
+    let e8 = run_until(
+        ps,
+        5,
+        || {},
+        |ps| {
+            ps[A].events_since(t_inj).any(|e| {
+                matches!(e, Event::Refused { id, action: ActionKind::A7, reason: Refusal::UnknownRemote, .. } if *id == a_lane)
+            })
+        },
+    )
+    .await;
+    let b_text = "ts13: bob to alice";
+    let b_sent = ps[B]
+        .n()
+        .send_text(&g_ba, b_text, now_ms() / 1000, now_ms())
+        .is_ok();
+    ps[B].flush();
+
+    // TS12 continued: E3 for the client list without Bob's key; the typed
+    // result is router_confirmed only from then on
+    let mut t_confirmed: Option<u64> = None;
+    let confirmed = run_until(
+        ps,
+        180,
+        || {},
+        |ps| {
+            let st = ps[A].n().revocation_status(&b_npub).ok().flatten();
+            if t_confirmed.is_none()
+                && st.is_some_and(|s| s.state == RevocationState::RouterConfirmed)
+            {
+                t_confirmed = Some(now_ms());
+            }
+            ps[A].events_since(t12).any(|e| {
+                matches!(e, Event::LeaseSetVerified { id, version } if *id == a_lane && *version >= a3v)
+            })
+        },
+    )
+    .await;
+    run_until(ps, 2, || {}, |_| false).await;
+    if t_confirmed.is_none()
+        && ps[A]
+            .n()
+            .revocation_status(&b_npub)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.state == RevocationState::RouterConfirmed)
+    {
+        t_confirmed = Some(now_ms());
+    }
+    let mut t_e4 = None;
+    let mut t_e9 = None;
+    let mut t_e3 = None;
+    let mut closed = 0u64;
+    let mut existed = false;
+    let mut e7_bob = 0usize;
+    for (at, e) in ps[A].seen.iter().filter(|(at, _)| *at >= t12) {
+        match e {
+            Event::AllowlistApplied {
+                id,
+                version,
+                sessions_closed,
+            } if *id == a_lane && *version >= a4v && t_e4.is_none() => {
+                t_e4 = Some(*at);
+                closed += sessions_closed;
+            }
+            Event::CredentialCleared {
+                id,
+                remote_hash,
+                existed: x,
+                sessions_closed,
+            } if *id == a_lane && *remote_hash == b_hash && t_e9.is_none() => {
+                t_e9 = Some(*at);
+                closed += sessions_closed;
+                existed = *x;
+            }
+            Event::LeaseSetVerified { id, version }
+                if *id == a_lane && *version >= a3v && t_e3.is_none() =>
+            {
+                t_e3 = Some(*at);
+            }
+            Event::SessionDown {
+                id,
+                static_key,
+                reason: DownReason::Revoked,
+            } if *id == a_lane && b_statics.contains(static_key) => e7_bob += 1,
+            _ => {}
+        }
+    }
+    let times_ok = matches!((t_e4, t_e9, t_e3), (Some(x), Some(y), Some(z)) if x <= y && y <= z);
+    let rs = ps[A]
+        .n()
+        .revocation_status(&b_npub)
+        .map_err(|e| format!("{e:?}"))?;
+    let rs_closed = rs.map(|r| r.sessions_closed).unwrap_or(0);
+    let final_ok = rs.is_some_and(|r| {
+        r.state == RevocationState::RouterConfirmed && r.router_confirmed && r.applied && !r.pending
+    });
+    let sessions_ok = closed >= 1 && closed == rs_closed && st1.ecies_sessions < st0.ecies_sessions;
+    let allow_ok = st1.allowlist_keys == allow1
+        && st1.allowlist_keys + b_statics.len() as u64 == st0.allowlist_keys;
+    let seq: Vec<RevocationState> = ps[A].nev[n_nev..]
+        .iter()
+        .filter_map(|e| match e {
+            NodeEvent::RevocationChanged { npub, status } if *npub == b_npub => Some(status.state),
+            _ => None,
+        })
+        .collect();
+    let seq_ok = seq
+        == [
+            RevocationState::Pending,
+            RevocationState::Applied,
+            RevocationState::RouterConfirmed,
+        ];
+    let conf_ok = matches!((t_confirmed, t_e3), (Some(c), Some(e)) if c >= e);
+    let row12 = (
+        talk12.is_some()
+            && order_ok
+            && contents_ok
+            && applied
+            && existed
+            && confirmed
+            && times_ok
+            && sessions_ok
+            && e7_bob >= 1
+            && allow_ok
+            && seq_ok
+            && conf_ok
+            && final_ok,
+        format!(
+            "talk {talk12:?} s; actions {kinds:?} a6_bob={} contents={contents_ok}; e4 {:?} ms e9 {:?} ms existed={existed} e3 {:?} ms after the call; sessions_closed {closed} (node {rs_closed}), router ecies_sessions {}→{}, e7_revoked_bob={e7_bob}; router allowlist {}→{} node {allow1}; states {seq:?}, confirmed at {:?} ms; final {:?}",
+            handed.get(1).is_some_and(|a| a.remote == Some(b_hash)),
+            t_e4.map(|t| t - t12),
+            t_e9.map(|t| t - t12),
+            t_e3.map(|t| t - t12),
+            st0.ecies_sessions,
+            st1.ecies_sessions,
+            st0.allowlist_keys,
+            st1.allowlist_keys,
+            t_confirmed.map(|t| t - t12),
+            rs.map(|r| r.state),
+        ),
+    );
+
+    // TS14: Bob's credential reads nothing of the new LeaseSet; Carol's does
+    run_until(ps, 5, || {}, |_| false).await;
+    let b33 = alice_at_bob.remote.b33();
+    let mut probe = Mallory::open(dir, extra).await;
+    let mut cctl = ctl(dir, "cli").await?;
+    let p_hash = probe.keys.destination().ident_hash();
+    let mut waited = 0;
+    while !probe.leased && waited < 60 {
+        probe.pump(1000).await;
+        run_until(ps, 1, || {}, |_| false).await;
+        waited += 2;
+    }
+    cctl.keyring_set(
+        &p_hash,
+        &alice_at_bob.remote.keyring_id(),
+        &alice_at_bob.credential,
+        &[],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut bob_r = vec![];
+    for i in 0..3u32 {
+        bob_r.push(lookup(&mut probe, ps, &b33, 101 + i).await);
+    }
+    cctl.keyring_set(
+        &p_hash,
+        &alice_at_carol.remote.keyring_id(),
+        &alice_at_carol.credential,
+        &[],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut carol_r = vec![];
+    for i in 0..3u32 {
+        let r = lookup(&mut probe, ps, &b33, 201 + i).await;
+        carol_r.push(r);
+        if r == Some(0) {
+            break;
+        }
+    }
+    let leased = probe.leased;
+    drop(probe);
+    let bob_none = bob_r.iter().all(|r| r.is_some_and(|x| x != 0));
+    let carol_ok = carol_r.last() == Some(&Some(0));
+    let row14 = (
+        leased && bob_none && carol_ok,
+        format!(
+            "tunnels={leased} after {waited} s; bob's credential: lookups {bob_r:?} (Some(0) = resolved); carol's credential: lookups {carol_r:?}"
+        ),
+    );
+
+    // TS15: Carol is not touched
+    let t_ac15 = talk(ps, A, C, "ts15", 300).await;
+    let a6_carol = ps[A]
+        .acts
+        .iter()
+        .filter(|a| a.at >= t12 && a.kind == ActionKind::A6 && a.remote == Some(c_hash))
+        .count();
+    let e7_carol = ps[A]
+        .events_since(t12)
+        .filter(|e| {
+            matches!(e, Event::SessionDown { static_key, reason: DownReason::Revoked, .. } if c_statics.contains(static_key))
+        })
+        .count();
+    let row15 = (
+        t_ac15.is_some() && a6_carol == 0 && e7_carol == 0 && carol_in && carol_ok,
+        format!(
+            "alice-carol {t_ac15:?} s; a6_carol={a6_carol} e7_revoked_carol={e7_carol} carol_in_allowlist_and_list={carol_in} carol_credential_resolves={carol_ok}"
+        ),
+    );
+
+    // TS13 ends 180 s after the call
+    let left = (t12 + 180_000).saturating_sub(now_ms()) / 1000;
+    run_until(ps, left, || {}, |_| false).await;
+    let st13 = sctl.status(&a_lane_hash).await.map_err(|e| e.to_string())?;
+    let from = t_e4.unwrap_or(t12);
+    let e1_bob = ps[A]
+        .seen
+        .iter()
+        .filter(|(at, e)| {
+            *at >= from && matches!(e, Event::Datagram { from, .. } if *from == b_hash)
+        })
+        .count();
+    let at_alice = texts_have(ps, A, &g_ab, b_text);
+    let a7_bob = ps[A]
+        .acts
+        .iter()
+        .filter(|a| a.at >= t12 && a.kind == ActionKind::A7 && a.remote == Some(b_hash))
+        .count();
+    let row13 = (
+        a_refused && a7_bob == 0 && e8 && b_sent && e1_bob == 0 && at_alice == 0,
+        format!(
+            "alice's send refused={a_refused} a7_to_bob={a7_bob} injected_a7_e8={e8}; bob sent={b_sent}, over {} s: e1_from_bob={e1_bob} at_alice={at_alice}; router not_allowlisted {}→{}",
+            (now_ms() - t12) / 1000,
+            st1.drops_not_allowlisted,
+            st13.drops_not_allowlisted
+        ),
+    );
+    for (id, (ok, detail)) in [
+        ("TS12", row12),
+        ("TS13", row13),
+        ("TS14", row14),
+        ("TS15", row15),
+    ] {
+        rows.row(id, ok, detail);
+    }
+
+    // TS16: the revocation survives a restart of Alice's core
+    let t16 = now_ms();
+    ps[A].stop();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ps[A].start();
+    let up16 = run_until(ps, 240, || {}, |ps| lanes_up(ps, a_ids, t16)).await;
+    let since: Vec<Act> = ps[A].acts.iter().filter(|a| a.at >= t16).cloned().collect();
+    let a5_bob = since
+        .iter()
+        .filter(|a| a.kind == ActionKind::A5 && a.remote == Some(b_hash))
+        .count();
+    let a6_bob = since
+        .iter()
+        .filter(|a| a.kind == ActionKind::A6 && a.remote == Some(b_hash))
+        .count();
+    let a4_16 = since
+        .iter()
+        .rev()
+        .find(|a| a.id == a_lane && a.kind == ActionKind::A4);
+    let a3_16 = since
+        .iter()
+        .rev()
+        .find(|a| a.id == a_lane && a.kind == ActionKind::A3);
+    let lists_ok = a4_16.is_some_and(|a| !b_statics.iter().any(|k| a.keys.contains(k)))
+        && a3_16.is_some_and(|a| !a.keys.contains(&bob.client_key));
+    let t_ac16 = talk(ps, A, C, "ts16", 420).await;
+    let st16 = sctl.status(&a_lane_hash).await.map_err(|e| e.to_string())?;
+    let allow16 = ps[A]
+        .n()
+        .allowlist_of(a_lane)
+        .map_err(|e| format!("{e:?}"))?
+        .len() as u64;
+    let rs16 = ps[A]
+        .n()
+        .revocation_status(&b_npub)
+        .map_err(|e| format!("{e:?}"))?
+        .map(|r| r.state);
+    rows.row(
+        "TS16",
+        up16 && a5_bob == 0
+            && lists_ok
+            && st16.allowlist_keys == allow16
+            && rs16 == Some(RevocationState::RouterConfirmed)
+            && t_ac16.is_some(),
+        format!(
+            "e5_up={up16}; a5_bob={a5_bob} a6_bob={a6_bob} lists_without_bob={lists_ok}; router allowlist {} node {allow16}; revocation {rs16:?}; alice-carol {t_ac16:?} s",
+            st16.allowlist_keys
+        ),
+    );
+
+    // TS17: the contract during TS11 … TS16
+    let mut e8s = vec![];
+    let mut e2 = 0;
+    let mut e6 = 0;
+    let mut missing = vec![];
+    for p in ps.iter() {
+        let mut up_ids = BTreeSet::new();
+        for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t11) {
+            match e {
+                Event::Refused {
+                    id, action, reason, ..
+                } => e8s.push((p.name, *id, *action, reason.clone())),
+                Event::SendRefused { .. } => e2 += 1,
+                Event::PeerKeyMismatch { .. } => e6 += 1,
+                Event::DestinationState { id, up: true } => {
+                    up_ids.insert(*id);
+                }
+                _ => {}
+            }
+        }
+        for id in up_ids {
+            if !p.seen.iter().any(|(at, e)| {
+                *at >= t11 && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
+            }) {
+                missing.push(format!("{} {id}", p.name));
+            }
+        }
+    }
+    let only_ts13 = e8s.len() == 1
+        && e8s[0].0 == "alice"
+        && e8s[0].1 == a_lane
+        && e8s[0].2 == ActionKind::A7
+        && e8s[0].3 == Refusal::UnknownRemote;
+    rows.row(
+        "TS17",
+        only_ts13 && e2 == 0 && e6 == 0 && missing.is_empty(),
+        format!("E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?}"),
     );
     Ok(())
 }

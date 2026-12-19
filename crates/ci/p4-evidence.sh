@@ -19,9 +19,11 @@
 #       elsrevoke 7), no FAIL; at least one F-12 accept line, and each one
 #       ("f12: accept <published> <store hash>") is a LeaseSet of
 #       els-builder.log (the Rust builder) of 3991 bytes and T = 82
-#   P7  WP3 patch 1b: p4-out/p4-wp3.txt exactly the rows TS1 … TS10, each
+#   P7  WP3 patch 1b: p4-out/p4-wp3.txt exactly the rows TS1 … TS17 in this
+#       order (TS11 … TS17 since patch 1c), TS1 … TS10 each
 #       PASS; p4-wp3-test.log: stand_wp3 "... ok", "1 passed", no FAILED;
 #       p4-run.txt: its stand started in 1 or 2 attempts and "wp3 rc=0"
+#   P8  WP3 patch 1c: TS11 … TS17 (Alice revokes Bob) each PASS
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -106,9 +108,13 @@ done
 # P7
 if [ -f "$O/p4-wp3.txt" ]; then
   rows=$(sed -n -E 's/^WP3 (TS[0-9]+) .*/\1/p' "$O/p4-wp3.txt" | tr '\n' ' ')
-  [ "$rows" = "TS1 TS2 TS3 TS4 TS5 TS6 TS7 TS8 TS9 TS10 " ] || fail "P7:rows=[$rows]"
-  grep -q -E '^WP3 TS[0-9]+ FAIL' "$O/p4-wp3.txt" && fail "P7:fail-row"
-  [ "$(grep -c -E '^WP3 TS[0-9]+ PASS' "$O/p4-wp3.txt")" = 10 ] || fail "P7:pass-count"
+  [ "$rows" = "TS1 TS2 TS3 TS4 TS5 TS6 TS7 TS8 TS9 TS10 TS11 TS12 TS13 TS14 TS15 TS16 TS17 " ] \
+    || fail "P7:rows=[$rows]"
+  grep -q -E '^WP3 TS([1-9]|10) FAIL' "$O/p4-wp3.txt" && fail "P7:fail-row"
+  [ "$(grep -c -E '^WP3 TS([1-9]|10) PASS' "$O/p4-wp3.txt")" = 10 ] || fail "P7:pass-count"
+  # P8 (patch 1c): the revocation rows
+  grep -q -E '^WP3 TS1[1-7] FAIL' "$O/p4-wp3.txt" && fail "P8:fail-row"
+  [ "$(grep -c -E '^WP3 TS1[1-7] PASS' "$O/p4-wp3.txt")" = 7 ] || fail "P8:pass-count"
 else
   fail "P7:no-p4-wp3.txt"
 fi
@@ -143,7 +149,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "overall: $overall"
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
-  echo "validation:${notes:- P1-P7 ok}"
+  echo "validation:${notes:- P1-P8 ok}"
 } > p4-result.txt
 cat p4-result.txt
 

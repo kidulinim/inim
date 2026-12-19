@@ -301,6 +301,44 @@ on the commit with that fix.
 **Met** in CI run 50471295504 (commit `c9cea70`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
 
+### Patch 1c — revocation on the stand (job `p4-stand`)
+
+Criteria fixed on 2026-12-19, before the first run. Spec §7.9 B (order of
+E-5, typed result), ADR-025 (E4, E9 and E3 as the answers of a
+revocation), WP4 patch B2's `Node::revoke_contact`. Rows that close with
+it: **AC-T-06** (revoked: no new access; authorized and unauthorized by
+patch 1b's TS2 and TS3), **AC-T-07** (an established two-way session),
+**AC-T-09** (the other contacts), **AC-P4-D05** (the allowlist, core side:
+given by the node, held by the router — TS3, after restarts TS4 … TS6 and
+TU9 — and now its removal on revocation; a second lane's allowlist is
+D09's, WP3 patch 2). The router's own refusal of a send to a revoked key
+(I2CP `MessageStatus` 5) is E-5's (CI run 49534927143); on the product
+path the transport refuses earlier (TS13).
+
+The same test, `stand_wp3`, continues after TS10 with rows TS11 … TS17 on
+the same stand and profiles. Bob is the contact revoked, Carol the other
+contact in Alice's lane; "Bob's statics" are the statics of Bob's card at
+Alice, "Bob's client key" the public key of Bob's credential for Alice's
+lane (the same for Carol). The test records, per profile, every action it
+hands the transport with its time (kind, Destination, version, remote).
+The router's numbers come from the control channel's `status` of Alice's
+lane (`ecies_sessions`, `allowlist.keys`, `drops.not_allowlisted`).
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| TS11 | Alice's core stopped and started holding Carol's real card (TS7 undone): E5 up for each of Alice's lanes; one message each way Alice ↔ Bob, then Alice ↔ Carol, each delivered once | up 240 s; 420 s each |
+| TS12 | AC-T-07, D05, §7.9 B: one message each way Alice ↔ Bob (a live two-way session), then Alice's node revokes Bob (`revoke_contact`). (a) In that flush the node hands Alice's lane exactly A4, A6 for Bob's lane, A3, in this order, nothing else for that lane; (b) the A4 holds no static of Bob's and every static of Carol's; the A3 not Bob's client key, Carol's, and one key fewer than the lane's A3 before; (c) E4 for that A4's version and E9 for Bob's lane with `existed: true` arrive, then E3 for a version ≥ that A3's; E4 ≤ E9 ≤ E3 in time; (d) sessions closed, counted: E4's and E9's `sessions_closed` together ≥ 1 and equal to the node's `sessions_closed`; the router's `ecies_sessions` lower after E9 than before the call; an E7 with reason `Revoked` for a static of Bob's; (e) the router's `allowlist.keys` after E4 equals the node's allowlist of the lane and is the count before less Bob's statics; (f) `RevocationChanged` for Bob exactly `Pending`, `Applied`, `RouterConfirmed` in this order; `RouterConfirmed` not before E3; the final status `router_confirmed` and `applied`, not `pending` | talk 300 s; E4 and E9 30 s; E3 180 s |
+| TS13 | AC-T-07: after the revocation Alice's node refuses a message in her group with Bob (`AccessRevoked`) and hands no A7 to Bob's lane; an A7 to Bob's lane put straight into Alice's transport is refused, E8 action A7 `UnknownRemote`; Bob sends one message in that group: in the 180 s after the call (TS14 and TS15 run meanwhile) no E1 from Bob's lane at Alice's transport from E4 on, the message not in Alice's node. The growth of Alice's router's `not_allowlisted` is reported, not a criterion | E8 5 s; 180 s |
+| TS14 | AC-T-06 revoked: at least 5 s after TS12's E3, a new Destination on `cli` holding Bob's credential for Alice's lane looks her lane up by its b33 three times: each lookup fails (HostReply not 0: the LeaseSet at the floodfills has no entry for that credential); a new Destination on `cli` holding Carol's credential resolves the same b33 | 3 × 20 s; 60 s |
+| TS15 | AC-T-09: after the revocation one message each way Alice ↔ Carol, each delivered once; no A6 for Carol's lane and no E7 `Revoked` for a static of Carol's since the call; Carol's statics in Alice's lane allowlist and her client key in its list (TS12's A4 and A3); TS14's Destination with Carol's credential resolved | 300 s |
+| TS16 | §7.9 B.5: Alice's core stopped and started: E5 up for each lane; the actions handed for Alice's lane hold no A5 for Bob's lane, its A4 no static of Bob's, its A3 not his client key; the router's `allowlist.keys` equals the node's allowlist of the lane; `revocation_status(Bob)` still `router_confirmed`; one message each way Alice ↔ Carol delivered once. A6 for Bob's lane after the start is counted (none expected: its E9 came), not a criterion | up 240 s; 420 s |
+| TS17 | the contract during TS11 … TS16: the only E8 is TS13's (Alice, A7 `UnknownRemote`); no E2; no E6; every Destination reported up since TS11 got E3 since TS11 | — |
+
+Evidence: `crates/ci/p4-evidence.sh` **P7** now reads `p4-wp3.txt` as the
+rows TS1 … TS17 in this order, TS1 … TS10 each PASS (as before), and keeps
+its checks of `p4-wp3-test.log` and `p4-run.txt`; **P8**: TS11 … TS17 each
+PASS. `validation: P1-P8 ok`.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

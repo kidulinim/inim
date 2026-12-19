@@ -175,7 +175,7 @@ jobs:
 
   p4-stand:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~16 min test
+    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b and 1c rows)
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write
