@@ -20,9 +20,10 @@ patch 1a complete 2026-12-19 (fork patch `0022`: remote keys pinned, F-5
 event `outbound_refused`; CI runs of record 50369181117 and 50369186993).
 WP3 patch 1b complete 2026-12-19 (crate `inim-transport` on the stand,
 rows TU1 … TU13 and TS1 … TS10; CI run of record 50471295504; closes
-AC-T-08). WP4 patch B2 implemented 2026-12-19, verification pending (the
-public link, the blocklist and the revocation of a contact's access in the
-node, migration `0005`; rows LK1 … LK6; no register row).
+AC-T-08). WP4 patch B2 complete 2026-12-19 (the public link, the
+blocklist and the revocation of a contact's access in the node, migration
+`0005`; rows LK1 … LK6; CI run of record 50486313452; no register row:
+D08 and AC-T-30 close on the stand, D10).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -155,8 +156,8 @@ joins for D09; the bootstrap key's expiry waits for rotation in patch C);
 **B2** the public link with its queue, limits and
 blocklist, and the revocation of a contact's access in the node (§7.9 B
 with the typed result of ADR-025, `Node::revoke_contact`; the stand rows
-of WP3 drive it) — implemented 2026-12-19, rows LK1 … LK6 on the simulated
-network, migration `0005`; it closes no row (D08 and AC-T-30 on the stand,
+of WP3 drive it) — complete 2026-12-19, rows LK1 … LK6 on the simulated
+network, migration `0005`, CI run of record 50486313452; it closes no row (D08 and AC-T-30 on the stand,
 D10); **C** rotation, `transport.offer`, `card.update`; **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
 AC-T-04, AC-T-05 and AC-T-30 (owner decision D10). Then discovery by npub (ADR-024): first the *verify* points of

@@ -15,7 +15,8 @@ Phase 3 (2026-12-14), unchanged. **One-time invitations implemented**
 run of record 50348896434, commit `5411041`): section
 [Implementation notes (patch B1)](#implementation-notes-patch-b1). **Public
 link, blocklist and revocation implemented** 2026-12-19 (Phase 4 WP4 patch
-B2, on the simulated network; verification pending): section
+B2, on the simulated network; verified by CI run of record 50486313452,
+commit `5f7fe45`): section
 [Implementation notes (patch B2)](#implementation-notes-patch-b2).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is

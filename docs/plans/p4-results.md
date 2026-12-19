@@ -730,8 +730,8 @@ Implemented 2026-12-19 (L3, second expert): `crates/inim-node`
 `0005`; rows LK1 … LK6 of [p4-test-matrix.md](p4-test-matrix.md), fixed
 before the first CI run. No register row closes (D08 and AC-T-30 on the
 stand, owner decision D10; the revocation rows on the stand over WP3, whose
-tests drive `Node::revoke_contact`). Verification pending: the CI run of
-record follows.
+tests drive `Node::revoke_contact`). Verified by the CI run of record
+50486313452 (commit `5f7fe45`), below.
 
 Found (written into ADR-005 "Implementation notes (patch B2)"):
 
@@ -812,3 +812,21 @@ gives the same tree. In CI the count of `core` grows by the six LK tests
 | B2-M26 | a contact's request at a link not dropped | LK1 |
 | B2-M27 | a fifth active link allowed | LK4 |
 | B2-M28 | simulated transport: a send opens no session on the sender's side | LK6 (after finding 5) |
+
+#### Run of record: CI run 50486313452 (commit `5f7fe45`)
+
+Evidence: `ci-evidence` → `runs/5f7fe45…/core/50486313452-1/` and
+`runs/5f7fe45…/p4/50486313452-1/`, checked by L3 from that branch. The
+tree of `5f7fe45` is the one of the delivered patch (applied on
+`6fcf2a6`).
+
+| Check | Result |
+|---|---|
+| `core` | `overall: success`, `validation: C1-C9 ok`, 224 tests passed (218 before + LK1 … LK6), none failed, 7 ignored as before; `lk1` … `lk6` ok (`links`: 6 passed, 0 ignored, 155 s), `en1` … `en9` ok (`enrollment`: 9 passed, 244 s); the lines `LK1` … `LK6` and `EN1` … `EN9` in `p3-report.txt` (C8), EN3 with its new text (the link told apart) |
+| Phase 3 | every row passes unchanged: V1 20 seeds, split seeds none (finding 10: withdrawn at the sender 59, delivered to a final member 0); V1b 20 seeds, snapshots equal every time |
+| `msrv` | success (`inim-core` with migration `0005` builds on Rust 1.90) |
+| `p4-stand` | `overall: success`, `validation: P1-P7 ok`; stand started at the first attempt; P7: `stand_wp3` (WP3 patch 1b) drives this node over the real transport, TS1 … TS10 PASS, TS9 `E8 []` |
+| toolchain | Rust 1.97.1; X6 (OpenMLS interop vectors) `ALL OK n=15` |
+
+The coder's report matches the record. (Its copy of the line `LK3` ends
+at "the link served another use"; the record holds the whole line.)
