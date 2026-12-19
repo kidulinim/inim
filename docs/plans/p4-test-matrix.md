@@ -402,6 +402,9 @@ Evidence: `p4-evidence.sh` **P7** reads the rows TS1 … TS22 in this order;
 **P9**: TS18 … TS22 each PASS (`validation: P1-P9 ok`). `core-evidence.sh`
 C1 lists the new unit tests.
 
+**Met** in CI run 50534702140 (commit `13b8ccf`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

@@ -548,8 +548,34 @@ verification failed`).
 
 ### Patch 2 — lanes
 
-**Status:** implemented 2026-12-20; CI run of record pending (`build-core`:
-`core` and `p4-stand`). Closes, once met: AC-P4-D09, AC-T-31.
+**Status:** complete 2026-12-20. CI run of record
+[50534702140](https://github.com/kidulinim/inim/actions/runs/50534702140) on `13b8ccf`. Closes **AC-P4-D09** and **AC-T-31**;
+with it **WP3 is complete**.
+
+CI run of record, verified from `ci-evidence`
+(`runs/13b8ccf…/core/50534702140-1/`, `…/p4/50534702140-1/`); the tree of
+`13b8ccf` is the one delivered: `msrv` success; `core` C1–C9 ok, 233 tests
+(229 + `remote_in_refusals` + LN1 … LN3; `coordinator_prechecks` ok; the
+LN1 … LN3 lines in `p3-report.txt`: Carol's revocation confirmed 6.5 s
+after the call, lane 2 closed 60.0 s after the confirmation; LN2 60.5 s;
+LN3 the ninth request in a new lane numbered 3); `p4-stand` P1–P9 ok, both
+stands at the first attempt; `stand_wp3` 1 passed (1 155 s), `wp3 rc=0`,
+TS1 … TS22 PASS, the four calls of `e1-stand.sh` in `wp3-stand-ctl.log`.
+The lane rows:
+
+| Row | Result |
+|---|---|
+| TS18 | E5 up for lane 1; Dave established in 85.5 s; lane 2 opened (A1 Lane 2), up with E3; Dave's card names lane 2 with its LeaseSet key alone; Dave in lane 2, Carol in lane 1; Alice's A5 for Dave's lane on lane 2; lane 2's A4 exactly Dave's statics; no A3 or A4 for lane 1; the router's allowlists lane 1 1, lane 2 1 |
+| TS19 | Alice–Carol 2.6 s, Alice–Dave 0.10 s; at Alice Carol's datagrams on lane 1 (2) and Dave's on lane 2 (2), none on a wrong lane; Alice's A7s to Carol on lane 1 (2), to Dave on lane 2 (2) |
+| TS20 | lane 2's `[A4, A6, A3]`; its E3 25.0 s after the call; no A3, A4, A5, A6 for lane 1 meanwhile; the router's allowlist lane 2 0, lane 1 1 → 1; `RouterConfirmed`; Alice–Carol 0.12 s |
+| TS21 | A2 for lane 2 60.0 s after the confirmation (idle 60 s); the router no longer knows lane 2; not in Alice's database; after Alice's restart: lane 1 up, nothing for lane 2, Alice–Carol 22.6 s |
+| TS22 | no E8, no E2, no E6; every Destination up got E3 |
+
+TS13 of patch 1c (amended 2026-12-20) saw one datagram of Bob's at 0 ms
+against E4 and none after it: the race the amendment allows for, seen in
+CI as well; Alice's router dropped Bob's new session (`not_allowlisted` 0 →
+1). The coder's report matches the record. No criterion changed after its
+first run.
 
 What it adds (criteria in [p4-test-matrix.md](p4-test-matrix.md), WP3
 patch 2; ADR-023 "Implementation"; ADR-025 amendment of 2026-12-20):

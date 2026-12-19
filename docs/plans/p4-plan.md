@@ -27,6 +27,10 @@ D08 and AC-T-30 close on the stand, D10). WP3 patch 1c complete
 2026-12-20 (revocation on the stand over B2's `revoke_contact`, rows
 TS11 … TS17; CI run of record 50507866518; closes AC-T-06, AC-T-07,
 AC-T-09, AC-P4-D05).
+WP3 patch 2 complete 2026-12-20 (lanes: lane 2 on the stand, the retirement
+of an emptied lane and the cap in the node, `remote` in E8; rows TU14,
+LN1 … LN3, TS18 … TS22; CI run of record 50534702140; closes AC-P4-D09,
+AC-T-31). **WP3 complete.**
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -141,7 +145,7 @@ re-resolution), and **1c**, the revocation rows over WP4 patch B2's
 §7.9 B; found 2026-12-19: the node had no revocation of a contact)): D05, AC-T-06 … AC-T-10, the restarts,
 re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
 WP4's placement: D09, AC-T-31 (at the first stand run with both,
-ADR-025; implemented 2026-12-20, CI run pending: lane 2 on the stand,
+ADR-025; complete, CI run 50534702140: lane 2 on the stand,
 the retirement of an emptied lane and the cap in the node, and `remote` in
 E8 by the owner's decision of 2026-12-20).
 
