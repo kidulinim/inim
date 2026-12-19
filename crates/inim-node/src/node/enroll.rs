@@ -75,8 +75,8 @@ const OUT_EXPIRED: &str = "expired";
 pub(super) const CLAIM_PENDING: &str = "pending";
 pub(super) const CLAIM_ACCEPTED: &str = "accepted";
 pub(super) const CLAIM_ANSWERED: &str = "answered";
-const CLAIM_DELIVERED: &str = "delivered";
-const CLAIM_WELCOMED: &str = "welcomed";
+pub(super) const CLAIM_DELIVERED: &str = "delivered";
+pub(super) const CLAIM_WELCOMED: &str = "welcomed";
 pub(super) const CLAIM_ESTABLISHED: &str = "established";
 pub(super) const CLAIM_CLOSED: &str = "closed";
 pub(super) const CLAIM_FAILED: &str = "failed";
@@ -686,7 +686,18 @@ impl Node {
         self.emit_credential(eid, remote, req.kab_priv);
         self.pair_ack(eid, from, frame);
         if inv.auto_accept {
-            self.accept_claim(&req.id, &claimant, now)?;
+            match self.accept_claim(&req.id, &claimant, now) {
+                // ADR-023 item 7: every lane full; the request waits and is
+                // told, never dropped, and accepting it says `lanes_full`
+                Err(NodeError::Refused("lanes_full")) => {
+                    self.bump("auto_accept_lanes_full");
+                    self.events.push(NodeEvent::EnrollRequest {
+                        id: req.id,
+                        npub: claimant,
+                    });
+                }
+                r => r?,
+            }
         } else {
             self.events.push(NodeEvent::EnrollRequest {
                 id: req.id,

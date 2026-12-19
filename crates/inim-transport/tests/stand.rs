@@ -1,8 +1,9 @@
-//! Phase 4 WP3 patches 1b and 1c on the fork stand (four loopback routers,
-//! `e1-stand.sh`, started by `crates/ci/p4-stand.sh`): three profiles —
-//! Alice on `srv`, Bob and Carol on `cli` — each an `inim-node` with
-//! `inim-transport`, driven as `inimd` will drive them. Rows TS1 … TS10
-//! (patch 1b) and TS11 … TS17 (patch 1c: Alice revokes Bob) of
+//! Phase 4 WP3 patches 1b, 1c and 2 on the fork stand (four loopback
+//! routers, `e1-stand.sh`, started by `crates/ci/p4-stand.sh`): profiles —
+//! Alice on `srv`, Bob, Carol and (from TS18) Dave on `cli` — each an
+//! `inim-node` with `inim-transport`, driven as `inimd` will drive them.
+//! Rows TS1 … TS10 (patch 1b), TS11 … TS17 (patch 1c: Alice revokes Bob)
+//! and TS18 … TS22 (patch 2: Dave in Alice's lane 2) of
 //! docs/plans/p4-test-matrix.md. Ignored by default; needs
 //!
 //! - `INIM_STAND_SOCKDIR`: the stand's socket directory;
@@ -77,6 +78,8 @@ struct Act {
     remote: Option<DestHash>,
     /// A3: the client keys; A4: the statics.
     keys: Vec<[u8; 32]>,
+    /// A1: the role.
+    role: Option<Role>,
 }
 
 impl Act {
@@ -89,6 +92,10 @@ impl Act {
             Action::Send { to, .. } => (Some(*to), vec![]),
             _ => (None, vec![]),
         };
+        let role = match a {
+            Action::OpenDestination { role, .. } => Some(*role),
+            _ => None,
+        };
         Act {
             at,
             kind: a.kind(),
@@ -96,6 +103,7 @@ impl Act {
             version: a.version(),
             remote,
             keys,
+            role,
         }
     }
 }
@@ -120,6 +128,8 @@ struct Profile {
     ls_pub: BTreeMap<LocalId, [u8; 32]>,
     /// Every action handed to the transport.
     acts: Vec<Act>,
+    /// The hash of each Destination this core opened.
+    dest_hash: BTreeMap<LocalId, DestHash>,
 }
 
 impl Profile {
@@ -132,6 +142,7 @@ impl Profile {
             clock: None,
             monotonic: None,
             lane_keys: LANE_KEYS,
+            lane_idle_s: inim_node::LANE_IDLE_S,
         };
         Profile {
             name,
@@ -146,6 +157,7 @@ impl Profile {
             a3: BTreeMap::new(),
             ls_pub: BTreeMap::new(),
             acts: vec![],
+            dest_hash: BTreeMap::new(),
         }
     }
 
@@ -208,6 +220,7 @@ impl Profile {
                 }
                 let local = keys.local_keys();
                 self.dests.insert(local.destination().ident_hash());
+                self.dest_hash.insert(*id, local.destination().ident_hash());
             }
         }
         let at = now_ms();
@@ -346,6 +359,9 @@ impl Rows {
 const A: usize = 0;
 const B: usize = 1;
 const C: usize = 2;
+const D: usize = 3;
+/// The lane idle time of TS18 … TS21 (s).
+const LANE_IDLE_TEST_S: u64 = 60;
 
 fn texts_have(ps: &mut [Profile], who: usize, group: &[u8], text: &str) -> usize {
     ps[who].texts(group).iter().filter(|t| *t == text).count()
@@ -600,8 +616,10 @@ async fn stand_wp3() {
         Profile::new("alice", &tmp, cfg("srv")),
         Profile::new("bob", &tmp, cfg("cli")),
         Profile::new("carol", &tmp, cfg("cli")),
+        // started at TS18 (patch 2)
+        Profile::new("dave", &tmp, cfg("cli")),
     ];
-    for p in ps.iter_mut() {
+    for p in ps.iter_mut().take(D) {
         p.start();
     }
     let mut rows = Rows(vec![]);
@@ -1021,13 +1039,16 @@ async fn run(
         format!("Destinations up without E3: {missing:?}; events {kinds:?}"),
     );
 
-    revocation(ps, rows, dir, extra, &a_ids).await
+    revocation(ps, rows, dir, extra, &a_ids).await?;
+    lanes(ps, rows, dir, &a_ids).await
 }
 
 // ------------------------------------------------------------ patch 1c
 
 /// A contact as a node holds it (read before a revocation deletes the row).
 struct Contact {
+    /// This node's lane the contact is placed in.
+    local_id: LocalId,
     /// The contact's lane, from its card.
     remote: RemoteRef,
     /// The client key this node put on its lane's list for the contact.
@@ -1061,6 +1082,7 @@ fn contact(p: &mut Profile, other: &Npub) -> Result<Contact, String> {
         .ok_or_else(|| format!("{name} has no lane row for that contact"))?;
     let card = ContactCard::decode(&row.card).map_err(|e| format!("{e:?}"))?;
     Ok(Contact {
+        local_id: row.local_id,
         remote: card_ref(&card),
         client_key: row.client_key,
         credential: row.credential.clone(),
@@ -1446,14 +1468,21 @@ async fn revocation(
     let left = (t12 + 180_000).saturating_sub(now_ms()) / 1000;
     run_until(ps, left, || {}, |_| false).await;
     let st13 = sctl.status(&a_lane_hash).await.map_err(|e| e.to_string())?;
-    let from = t_e4.unwrap_or(t12);
-    let e1_bob = ps[A]
+    // owner decision 2026-12-20: counted from 1 s after E4. A datagram the
+    // router decrypted just before `allowlist.remove` comes over the I2CP
+    // connection, E4 over the control connection; their order at the
+    // transport is not fixed (seen once, 2026-12-20). Every E1 from Bob
+    // after the call is reported with its time against E4.
+    let e4_at = t_e4.unwrap_or(t12);
+    let bob_e1: Vec<i64> = ps[A]
         .seen
         .iter()
         .filter(|(at, e)| {
-            *at >= from && matches!(e, Event::Datagram { from, .. } if *from == b_hash)
+            *at >= t12 && matches!(e, Event::Datagram { from, .. } if *from == b_hash)
         })
-        .count();
+        .map(|(at, _)| *at as i64 - e4_at as i64)
+        .collect();
+    let e1_bob = bob_e1.iter().filter(|d| **d >= 1000).count();
     let at_alice = texts_have(ps, A, &g_ab, b_text);
     let a7_bob = ps[A]
         .acts
@@ -1463,7 +1492,7 @@ async fn revocation(
     let row13 = (
         a_refused && a7_bob == 0 && e8 && b_sent && e1_bob == 0 && at_alice == 0,
         format!(
-            "alice's send refused={a_refused} a7_to_bob={a7_bob} injected_a7_e8={e8}; bob sent={b_sent}, over {} s: e1_from_bob={e1_bob} at_alice={at_alice}; router not_allowlisted {}→{}",
+            "alice's send refused={a_refused} a7_to_bob={a7_bob} injected_a7_e8={e8}; bob sent={b_sent}, over {} s: e1_from_bob={e1_bob} (every E1 from bob after the call, ms against E4: {bob_e1:?}) at_alice={at_alice}; router not_allowlisted {}→{}",
             (now_ms() - t12) / 1000,
             st1.drops_not_allowlisted,
             st13.drops_not_allowlisted
@@ -1564,6 +1593,348 @@ async fn revocation(
     rows.row(
         "TS17",
         only_ts13 && e2 == 0 && e6 == 0 && missing.is_empty(),
+        format!("E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?}"),
+    );
+    Ok(())
+}
+
+// ------------------------------------------------------------- patch 2
+
+/// Rows TS18 … TS22 (patch 2): Dave in Alice's lane 2 (ADR-023).
+async fn lanes(
+    ps: &mut [Profile],
+    rows: &mut Rows,
+    dir: &str,
+    a_ids: &[LocalId],
+) -> Result<(), String> {
+    let l1 = *a_ids.first().ok_or("alice has no lane")?;
+    if a_ids.len() != 1 {
+        return Err(format!("alice has lanes {a_ids:?} before TS18"));
+    }
+    let mut sctl = ctl(dir, "srv").await?;
+
+    // TS18: a lane of one key; Dave opens lane 2
+    let t18 = now_ms();
+    ps[A].stop();
+    ps[A].opts.lane_keys = 1;
+    ps[A].opts.lane_idle_s = LANE_IDLE_TEST_S;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ps[A].start();
+    let up1 = run_until(ps, 240, || {}, |ps| lanes_up(ps, &[l1], t18)).await;
+    ps[D].start();
+    let n_act = ps[A].acts.len();
+    let t_enr = now_ms();
+    let ad = enroll(ps, A, D, 420).await;
+    let l2 = ps[A].acts[n_act..]
+        .iter()
+        .find(|a| a.kind == ActionKind::A1 && a.role == Some(Role::Lane { n: 2 }))
+        .map(|a| a.id);
+    let Some(l2) = l2 else {
+        rows.row(
+            "TS18",
+            false,
+            format!("e5_up_lane1={up1}, alice-dave {ad:?} s; no A1 for lane 2"),
+        );
+        return Err("TS18 failed: no lane 2".into());
+    };
+    let up2 = run_until(
+        ps,
+        60,
+        || {},
+        |ps| {
+            ps[A].events_since(t_enr).any(|e| e5(e, l2, true))
+                && ps[A]
+                    .events_since(t_enr)
+                    .any(|e| matches!(e, Event::LeaseSetVerified { id, .. } if *id == l2))
+        },
+    )
+    .await;
+    let a_npub = ps[A].npub();
+    let d_npub = ps[D].npub();
+    let c_npub = ps[C].npub();
+    let l2_hash = *ps[A].dest_hash.get(&l2).ok_or("no hash of lane 2")?;
+    let l2_ls = *ps[A].ls_pub.get(&l2).ok_or("no LeaseSet key of lane 2")?;
+    let alice_at_dave = contact(&mut ps[D], &a_npub)?;
+    let dave = contact(&mut ps[A], &d_npub)?;
+    let carol = contact(&mut ps[A], &c_npub)?;
+    let d_hash = dave.remote.hash();
+    let d_statics = dave.remote.x25519_statics();
+    let c_hash = carol.remote.hash();
+    let c_statics = carol.remote.x25519_statics();
+    let card_ok = alice_at_dave.remote.hash() == l2_hash
+        && alice_at_dave.remote.x25519_statics() == vec![l2_ls]
+        && alice_at_dave.remote.statics.len() == 1;
+    let placed = dave.local_id == l2 && carol.local_id == l1;
+    let since: Vec<Act> = ps[A].acts[n_act..].to_vec();
+    let a5_on_l2 = since
+        .iter()
+        .any(|a| a.kind == ActionKind::A5 && a.id == l2 && a.remote == Some(d_hash));
+    let a4_l2: BTreeSet<[u8; 32]> = since
+        .iter()
+        .rev()
+        .find(|a| a.kind == ActionKind::A4 && a.id == l2)
+        .map(|a| a.keys.iter().copied().collect())
+        .unwrap_or_default();
+    let a4_ok = a4_l2 == d_statics.iter().copied().collect::<BTreeSet<_>>();
+    let l1_quiet = !since
+        .iter()
+        .any(|a| a.id == l1 && matches!(a.kind, ActionKind::A3 | ActionKind::A4));
+    let st1 = sctl
+        .status(&ps[A].lane().1)
+        .await
+        .map_err(|e| e.to_string())?;
+    let st2 = sctl.status(&l2_hash).await.map_err(|e| e.to_string())?;
+    let router_ok = st2.allowlist_keys == d_statics.len() as u64
+        && st1.allowlist_keys == c_statics.len() as u64;
+    rows.row(
+        "TS18",
+        up1 && ad.is_some()
+            && up2
+            && card_ok
+            && placed
+            && a5_on_l2
+            && a4_ok
+            && l1_quiet
+            && router_ok,
+        format!(
+            "e5_up_lane1={up1}; alice-dave {ad:?} s; lane 2 opened (A1 Lane 2), up and E3={up2}; dave's card names lane 2={card_ok}; dave in lane 2, carol in lane 1={placed}; A5 for dave's lane on lane 2={a5_on_l2}; lane 2 A4 = dave's statics={a4_ok}; lane 1 no A3/A4={l1_quiet}; router allowlist lane1 {} lane2 {}",
+            st1.allowlist_keys, st2.allowlist_keys
+        ),
+    );
+    if ad.is_none() {
+        return Err("TS18 failed: dave not established".into());
+    }
+
+    // TS19: both lanes, both ways
+    let t19 = now_ms();
+    let t_ac = talk(ps, A, C, "ts19", 420).await;
+    let t_ad = talk(ps, A, D, "ts19", 420).await;
+    let mut wrong_in = 0usize;
+    let mut right_in = (0usize, 0usize);
+    for (_, e) in ps[A].seen.iter().filter(|(at, _)| *at >= t19) {
+        if let Event::Datagram { id, from, .. } = e {
+            if *from == d_hash {
+                if *id == l2 {
+                    right_in.1 += 1;
+                } else {
+                    wrong_in += 1;
+                }
+            } else if *from == c_hash {
+                if *id == l1 {
+                    right_in.0 += 1;
+                } else {
+                    wrong_in += 1;
+                }
+            }
+        }
+    }
+    let mut wrong_out = 0usize;
+    let mut right_out = (0usize, 0usize);
+    for a in ps[A]
+        .acts
+        .iter()
+        .filter(|a| a.at >= t19 && a.kind == ActionKind::A7)
+    {
+        if a.remote == Some(d_hash) {
+            if a.id == l2 {
+                right_out.1 += 1;
+            } else {
+                wrong_out += 1;
+            }
+        } else if a.remote == Some(c_hash) {
+            if a.id == l1 {
+                right_out.0 += 1;
+            } else {
+                wrong_out += 1;
+            }
+        }
+    }
+    rows.row(
+        "TS19",
+        t_ac.is_some()
+            && t_ad.is_some()
+            && wrong_in == 0
+            && wrong_out == 0
+            && right_in.0 > 0
+            && right_in.1 > 0
+            && right_out.0 > 0
+            && right_out.1 > 0,
+        format!(
+            "alice-carol {t_ac:?} s, alice-dave {t_ad:?} s; at alice in (lane1 carol, lane2 dave) {right_in:?}, on a wrong lane {wrong_in}; out (lane1, lane2) {right_out:?}, wrong {wrong_out}"
+        ),
+    );
+
+    // TS20: Dave revoked: lane 2 only
+    let st1_before = sctl
+        .status(&ps[A].lane().1)
+        .await
+        .map_err(|e| e.to_string())?;
+    let n_act = ps[A].acts.len();
+    let t20 = now_ms();
+    ps[A]
+        .n()
+        .revoke_contact(&d_npub, now_ms())
+        .map_err(|e| format!("revoke_contact: {e:?}"))?;
+    ps[A].flush();
+    let handed: Vec<Act> = ps[A].acts[n_act..]
+        .iter()
+        .filter(|a| a.id == l2)
+        .cloned()
+        .collect();
+    let kinds: Vec<ActionKind> = handed.iter().map(|a| a.kind).collect();
+    let order_ok = kinds == [ActionKind::A4, ActionKind::A6, ActionKind::A3]
+        && handed[1].remote == Some(d_hash);
+    let a3v = handed
+        .iter()
+        .find(|a| a.kind == ActionKind::A3)
+        .and_then(|a| a.version)
+        .unwrap_or(u64::MAX);
+    let e3 = run_until(
+        ps,
+        180,
+        || {},
+        |ps| {
+            ps[A].events_since(t20).any(|e| {
+                matches!(e, Event::LeaseSetVerified { id, version } if *id == l2 && *version >= a3v)
+            })
+        },
+    )
+    .await;
+    let t_e3 = ps[A]
+        .seen
+        .iter()
+        .find(|(at, e)| {
+            *at >= t20
+                && matches!(e, Event::LeaseSetVerified { id, version } if *id == l2 && *version >= a3v)
+        })
+        .map(|(at, _)| *at);
+    let l1_touched = ps[A]
+        .acts
+        .iter()
+        .filter(|a| {
+            a.at >= t20
+                && t_e3.is_none_or(|t| a.at <= t)
+                && a.id == l1
+                && matches!(
+                    a.kind,
+                    ActionKind::A3 | ActionKind::A4 | ActionKind::A5 | ActionKind::A6
+                )
+        })
+        .count();
+    run_until(ps, 2, || {}, |_| false).await;
+    let st2_after = sctl.status(&l2_hash).await.map_err(|e| e.to_string())?;
+    let st1_after = sctl
+        .status(&ps[A].lane().1)
+        .await
+        .map_err(|e| e.to_string())?;
+    let rs = ps[A]
+        .n()
+        .revocation_status(&d_npub)
+        .map_err(|e| format!("{e:?}"))?
+        .map(|r| r.state);
+    let t_ac20 = talk(ps, A, C, "ts20", 300).await;
+    rows.row(
+        "TS20",
+        order_ok
+            && e3
+            && l1_touched == 0
+            && st2_after.allowlist_keys == 0
+            && st1_after.allowlist_keys == st1_before.allowlist_keys
+            && rs == Some(RevocationState::RouterConfirmed)
+            && t_ac20.is_some(),
+        format!(
+            "lane 2 actions {kinds:?}; e3 {:?} ms after the call; lane 1 A3/A4/A5/A6 meanwhile {l1_touched}; router allowlist lane2 {} lane1 {}→{}; revocation {rs:?}; alice-carol {t_ac20:?} s",
+            t_e3.map(|t| t - t20),
+            st2_after.allowlist_keys,
+            st1_before.allowlist_keys,
+            st1_after.allowlist_keys
+        ),
+    );
+
+    // TS21: lane 2, empty, closes after its idle time; not opened again
+    let from = t_e3.unwrap_or(t20);
+    let closed = run_until(
+        ps,
+        (from + 90_000).saturating_sub(now_ms()) / 1000 + 1,
+        || {},
+        |ps| {
+            ps[A]
+                .acts
+                .iter()
+                .any(|a| a.at >= t20 && a.id == l2 && a.kind == ActionKind::A2)
+        },
+    )
+    .await;
+    let a2_at = ps[A]
+        .acts
+        .iter()
+        .find(|a| a.at >= t20 && a.id == l2 && a.kind == ActionKind::A2)
+        .map(|a| a.at);
+    let in_window = a2_at.is_some_and(|t| {
+        t >= from + LANE_IDLE_TEST_S * 1000 && t <= from + LANE_IDLE_TEST_S * 1000 + 30_000
+    });
+    run_until(ps, 3, || {}, |_| false).await;
+    let router_gone = sctl.status(&l2_hash).await.is_err();
+    let row_gone = !ps[A]
+        .n()
+        .db()
+        .local_dests()
+        .map_err(|e| format!("{e:?}"))?
+        .iter()
+        .any(|d| d.role == Role::Lane { n: 2 });
+    let t21 = now_ms();
+    ps[A].stop();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ps[A].start();
+    let up21 = run_until(ps, 240, || {}, |ps| lanes_up(ps, &[l1], t21)).await;
+    let a1_l2 = ps[A]
+        .acts
+        .iter()
+        .filter(|a| a.at >= t21 && a.id == l2)
+        .count();
+    let t_ac21 = talk(ps, A, C, "ts21", 420).await;
+    rows.row(
+        "TS21",
+        closed && in_window && router_gone && row_gone && up21 && a1_l2 == 0 && t_ac21.is_some(),
+        format!(
+            "A2 for lane 2 {:?} ms after the confirmation (idle {LANE_IDLE_TEST_S} s); router knows lane 2={}; lane 2 in alice's database={}; after a restart: e5_up_lane1={up21}, actions for lane 2 {a1_l2}, alice-carol {t_ac21:?} s",
+            a2_at.map(|t| t.saturating_sub(from)),
+            !router_gone,
+            !row_gone
+        ),
+    );
+
+    // TS22: the contract during TS18 … TS21
+    let mut e8s = vec![];
+    let mut e2 = 0;
+    let mut e6 = 0;
+    let mut missing = vec![];
+    for p in ps.iter() {
+        let mut up_ids = BTreeSet::new();
+        for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t18) {
+            match e {
+                Event::Refused {
+                    id, action, reason, ..
+                } => e8s.push((p.name, *id, *action, reason.clone())),
+                Event::SendRefused { .. } => e2 += 1,
+                Event::PeerKeyMismatch { .. } => e6 += 1,
+                Event::DestinationState { id, up: true } => {
+                    up_ids.insert(*id);
+                }
+                _ => {}
+            }
+        }
+        for id in up_ids {
+            if !p.seen.iter().any(|(at, e)| {
+                *at >= t18 && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
+            }) {
+                missing.push(format!("{} {id}", p.name));
+            }
+        }
+    }
+    rows.row(
+        "TS22",
+        e8s.is_empty() && e2 == 0 && e6 == 0 && missing.is_empty(),
         format!("E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?}"),
     );
     Ok(())

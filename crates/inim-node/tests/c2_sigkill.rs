@@ -43,6 +43,7 @@ fn opts(dir: &Path, name: &str) -> NodeOptions {
         clock: None,
         monotonic: None,
         lane_keys: inim_node::LANE_KEYS,
+        lane_idle_s: inim_node::LANE_IDLE_S,
     }
 }
 

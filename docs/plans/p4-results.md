@@ -536,6 +536,85 @@ allowlist drops one from a key not on it is TS3's (an unknown Destination
 on the stand) and E-5's (CI run 49534927143), and TS12 shows Bob's key is
 off it.
 
+Amendment of 2026-12-20 (owner decision, recorded in
+[p4-test-matrix.md](p4-test-matrix.md) under patch 1c): TS13 counts Bob's
+datagrams from 1 s after E4. In local run 1 of patch 2 one datagram of
+Bob's reached Alice's transport after E4: Alice's router had decrypted it
+just before `allowlist.remove` (`I2CP: F-9: datagram3 from … bound`, then
+`allowlist.remove … ok`), it came over the I2CP connection while E4 came
+over the control connection, and it never reached her node; Bob's next
+message was dropped by the router (`Garlic: Flags/static section AEAD
+verification failed`).
+
+### Patch 2 — lanes
+
+**Status:** implemented 2026-12-20; CI run of record pending (`build-core`:
+`core` and `p4-stand`). Closes, once met: AC-P4-D09, AC-T-31.
+
+What it adds (criteria in [p4-test-matrix.md](p4-test-matrix.md), WP3
+patch 2; ADR-023 "Implementation"; ADR-025 amendment of 2026-12-20):
+
+- `inim-transport-api`: E8 carries `remote` (`Action::remote`: A5 the
+  remote's hash, A6 `remote_hash`, A7 the target), the owner's decision of
+  2026-12-20; the transport and the simulated network fill it (TU14). The
+  node does not use it yet (WP4 patch D).
+- `inim-node`: an emptied extra lane gets a persisted closing time
+  (`close_at`, `NodeOptions::lane_idle_s`, 24 h by default) and is closed
+  at it with its keys deleted; a busy lane loses its time; a lane is busy
+  while a contact, an open imported invitation, an unsettled claim or link
+  request, or a revocation short of `router_confirmed` holds it. A new lane
+  takes the lowest free number. A request on an auto-accept invitation that
+  finds every lane full waits and is told (`EnrollRequest`) instead of an
+  error out of the transport event (found while writing LN3: before, the
+  error left `on_transport_event` and the stand would have panicked).
+- Unit rows LN1 … LN3 (`crates/inim-node/tests/lanes.rs`, job `core`), TU14.
+- Stand rows TS18 … TS22: Dave, a fourth profile, in Alice's lane 2 (test
+  lane size one key, idle 60 s); `p4-evidence.sh` P9.
+
+Local checks: `cargo fmt` and `clippy --workspace --all-targets -D
+warnings` clean; Rust 1.90 builds `inim-transport-api` and
+`inim-transport`'s library; `inim-node` lib, `enrollment` (EN1 … EN9),
+`links` (LK1 … LK6), `rotation` (RT1 … RT5), `c2_sigkill`, `lanes`
+(LN1 … LN3) and `inim-transport` (TU1 … TU14) pass.
+
+Mutations (each a local edit, the source restored after each, not in the
+patch):
+
+| Mutation | What it breaks | Caught by |
+|---|---|---|
+| MU1 | a lane is never closed | LN1 … LN3 (the run never ends: its closing time stays past) |
+| MU2 | a new lane is numbered last + 1 again | LN3 (`lanes_full` after lane 3 was retired) |
+| MU3 | a revocation short of `router_confirmed` does not keep its lane | LN1, once it set a publication delay of 6.5 s (without it the confirmation came within the second and MU3 survived: the row was strengthened before delivery) |
+| MU4 | `lanes_full` of an auto-accepted request leaves the event as an error | LN3 |
+| MU5 | the router's refusal of an A5 carries no `remote` | TU14 |
+| MU6 | a retired lane's keys go without A2 | LN1 … LN3 |
+
+Local stand runs (full `stand_wp3` on a fresh stand with the command of
+`p4-stand.sh`, router from the series with `0022` and
+`-DINIM_TEST_HOOKS`, on `71e8264` with C1's node):
+
+- Run 1 (1 149 s): TS18 … TS22 PASS (lane 2 opened, Dave's card naming it;
+  both lanes both ways, each datagram on its own lane; Dave's revocation:
+  lane 2's A4, A6, A3 only, lane 1 untouched; lane 2 closed 60.6 s after
+  the confirmation, gone at the router and in the database, not opened
+  after a restart; no E8, E2, E6). TS13 of patch 1c FAILED once: one
+  datagram of Bob's seen after E4, decrypted by the router just before
+  `allowlist.remove` (see patch 1c above): owner decision of 2026-12-20,
+  TS13 counts from 1 s after E4.
+- Run 2 (1 124 s, with that change): TS1 … TS22 PASS. TS13: no datagram of
+  Bob's after the call, and this time Bob's router tried a new session,
+  which Alice's dropped (`not_allowlisted` 0 → 1). TS18: Dave established
+  in 48.5 s; TS19: Alice–Carol 94.7 s (after Alice's restart), Alice–Dave
+  0.07 s; TS20: lane 2's E3 6.0 s after the call; TS21: A2 60.1 s after
+  the confirmation. P7, P8 and P9 as `p4-evidence.sh` has them: ok; on run
+  50507866518's output (seventeen rows) they fail (`P7:rows`,
+  `P9:pass-count`).
+
+Observed (C1's run of record 50519613258, P1-P8 ok): TS1 took 254 s for
+Alice–Bob (limit 420 s; usually 31 – 47 s, 39 s and 44 s in the runs
+above on the same code). Not a row of this patch; noted for WP4.
+
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

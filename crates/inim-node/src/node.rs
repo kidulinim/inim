@@ -353,6 +353,10 @@ pub struct NodeOptions {
     /// Keys one lane's client list holds ([`crate::LANE_KEYS`], 78; tests
     /// set fewer to exercise further lanes, ADR-023).
     pub lane_keys: usize,
+    /// Seconds an extra lane stays open with no peer before it is closed
+    /// and its keys deleted ([`crate::LANE_IDLE_S`], 24 h; tests set less,
+    /// ADR-023 item 6).
+    pub lane_idle_s: u64,
 }
 
 impl std::fmt::Debug for NodeOptions {
@@ -476,6 +480,10 @@ pub struct Node {
     /// The lane of each contact made by enrollment.
     lane_of: BTreeMap<Npub, LocalId>,
     lane_keys: usize,
+    lane_idle_s: u64,
+    /// The next check of the extra lanes (ADR-023 item 6); 0: not yet
+    /// checked since the start.
+    lanes_check_at: u64,
     /// E5 per local Destination.
     up: BTreeMap<LocalId, bool>,
     /// E3: the highest verified client-list version per local Destination
@@ -574,6 +582,8 @@ impl Node {
             lane1: 0,
             lane_of: BTreeMap::new(),
             lane_keys: opts.lane_keys.clamp(1, crate::LANE_KEYS),
+            lane_idle_s: opts.lane_idle_s,
+            lanes_check_at: 0,
             up: BTreeMap::new(),
             verified: BTreeMap::new(),
             elink: Link::d2_only(),
@@ -725,6 +735,9 @@ impl Node {
             arm(q.deadline);
         }
         if let Some(t) = self.recovery_wake() {
+            arm(t);
+        }
+        if let Some(t) = self.lanes_wake() {
             arm(t);
         }
         if !self.link.is_idle()
@@ -2823,6 +2836,9 @@ impl Node {
     /// expiry, and once a minute the fanout and KeyPackage maintenance.
     pub fn on_tick(&mut self, now: u64) -> Result<()> {
         self.alive()?;
+        if now >= self.lanes_check_at || self.lanes_wake().is_some_and(|t| t <= now) {
+            self.sync_lanes(now)?;
+        }
         for (peer, frame) in self.link.due(now) {
             let (what, attempt) = match self.link.outbound().find(|(k, _)| **k == (peer, frame)) {
                 Some((_, o)) => (o.what.clone(), o.attempt),

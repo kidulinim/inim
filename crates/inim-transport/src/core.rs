@@ -905,9 +905,13 @@ impl Core {
                             self.lookup_failed_at.remove(&h);
                             self.creds.insert(h, Cred { remote, key });
                         }
-                        CtlAnswer::Refused(code) => {
-                            self.refuse(ActionKind::A5, None, Refusal::Control(code), out)
-                        }
+                        CtlAnswer::Refused(code) => self.refuse_for(
+                            ActionKind::A5,
+                            None,
+                            Refusal::Control(code),
+                            Some(remote.hash()),
+                            out,
+                        ),
                         _ => self.bump("ctl_unexpected"),
                     }
                 }
@@ -928,9 +932,13 @@ impl Core {
                                 sessions_closed: before.saturating_sub(after),
                             }));
                         }
-                        CtlAnswer::Refused(code) => {
-                            self.refuse(ActionKind::A6, None, Refusal::Control(code), out)
-                        }
+                        CtlAnswer::Refused(code) => self.refuse_for(
+                            ActionKind::A6,
+                            None,
+                            Refusal::Control(code),
+                            Some(remote_hash),
+                            out,
+                        ),
                         _ => self.bump("ctl_unexpected"),
                     }
                 }
@@ -1047,12 +1055,25 @@ impl Core {
         reason: Refusal,
         out: &mut Vec<Output>,
     ) {
+        self.refuse_for(action, version, reason, None, out);
+    }
+
+    /// E8 naming the remote of a refused A5, A6 or A7.
+    fn refuse_for(
+        &mut self,
+        action: ActionKind,
+        version: Option<Version>,
+        reason: Refusal,
+        remote: Option<DestHash>,
+        out: &mut Vec<Output>,
+    ) {
         self.bump("e8");
         out.push(Output::Event(Event::Refused {
             id: self.id,
             action,
             version,
             reason,
+            remote,
         }));
     }
 
@@ -1198,11 +1219,23 @@ impl Core {
             }
             Action::SetCredential { remote, key, .. } => {
                 if !remote.statics.iter().any(|s| s.enc_type == ENC_TYPE_X25519) {
-                    self.refuse(ActionKind::A5, None, Refusal::NoX25519Key, out);
+                    self.refuse_for(
+                        ActionKind::A5,
+                        None,
+                        Refusal::NoX25519Key,
+                        Some(remote.hash()),
+                        out,
+                    );
                     return;
                 }
                 if remote.statics.len() > MAX_CREDENTIAL_STATICS {
-                    self.refuse(ActionKind::A5, None, Refusal::TooManyKeys, out);
+                    self.refuse_for(
+                        ActionKind::A5,
+                        None,
+                        Refusal::TooManyKeys,
+                        Some(remote.hash()),
+                        out,
+                    );
                     return;
                 }
                 let tok = self.tok();
@@ -1247,15 +1280,15 @@ impl Core {
             return;
         };
         if self.conn == Conn::Closed {
-            self.refuse(ActionKind::A7, None, Refusal::UnknownId, out);
+            self.refuse_for(ActionKind::A7, None, Refusal::UnknownId, Some(to), out);
             return;
         }
         if bytes.len() > MAX_DATAGRAM {
-            self.refuse(ActionKind::A7, None, Refusal::TooLarge, out);
+            self.refuse_for(ActionKind::A7, None, Refusal::TooLarge, Some(to), out);
             return;
         }
         if !self.creds.contains_key(&to) {
-            self.refuse(ActionKind::A7, None, Refusal::UnknownRemote, out);
+            self.refuse_for(ActionKind::A7, None, Refusal::UnknownRemote, Some(to), out);
             return;
         }
         if self.off_allowlist(&to) {

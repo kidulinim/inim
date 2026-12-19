@@ -506,6 +506,7 @@ impl SimNet {
             clock: Some(clock),
             monotonic: None,
             lane_keys: LANE_KEYS,
+            lane_idle_s: crate::LANE_IDLE_S,
         };
         self.nodes.push(SimNode {
             name: name.to_owned(),
@@ -572,6 +573,14 @@ impl SimNet {
         self.restart(i)
     }
 
+    /// The seconds an extra lane of `name` stays open with no peer (a
+    /// restart of that node, as `set_lane_keys`).
+    pub fn set_lane_idle(&mut self, name: &str, secs: u64) -> Result<()> {
+        let i = self.idx(name);
+        self.nodes[i].opts.lane_idle_s = secs;
+        self.restart(i)
+    }
+
     /// Opens node `i` from its files (H4 resume happens inside).
     pub fn start(&mut self, i: usize) -> Result<()> {
         let node = Node::open(&self.nodes[i].opts, self.now)?;
@@ -634,6 +643,23 @@ impl SimNet {
         self.refuse_v(i, id, action, None, reason)
     }
 
+    /// E8 naming the remote of a refused A5, A6 or A7 (ADR-025, owner
+    /// decision 2026-12-20), as the transport does.
+    fn refuse_r(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        action: ActionKind,
+        remote: Dest,
+        reason: Refusal,
+    ) -> Event {
+        let mut e = self.refuse_v(i, id, action, None, reason);
+        if let Event::Refused { remote: r, .. } = &mut e {
+            *r = Some(remote);
+        }
+        e
+    }
+
     /// E8 with the version of the refused A3 or A4.
     fn refuse_v(
         &mut self,
@@ -655,6 +681,7 @@ impl SimNet {
             action,
             version,
             reason,
+            remote: None,
         }
     }
 
@@ -701,13 +728,16 @@ impl SimNet {
                 }
                 _ => None,
             };
-            let e = self.refuse_v(
+            let mut e = self.refuse_v(
                 i,
                 a.id(),
                 a.kind(),
                 version,
                 Refusal::Control("injected".into()),
             );
+            if let Event::Refused { remote, .. } = &mut e {
+                *remote = a.remote();
+            }
             answers.push(e);
             return;
         }
@@ -847,19 +877,21 @@ impl SimNet {
             }
             Action::SetCredential { id, remote, key } => {
                 if !self.nodes[i].sessions.contains_key(&id) {
-                    let e = self.refuse(i, id, ActionKind::A5, Refusal::UnknownId);
+                    let e = self.refuse_r(i, id, ActionKind::A5, remote.hash(), Refusal::UnknownId);
                     answers.push(e);
                     return;
                 }
                 // The A5 rule agreed for ADR-025: at least one type-4 key,
                 // at most 16 keys.
                 if remote.x25519_statics().is_empty() {
-                    let e = self.refuse(i, id, ActionKind::A5, Refusal::NoX25519Key);
+                    let e =
+                        self.refuse_r(i, id, ActionKind::A5, remote.hash(), Refusal::NoX25519Key);
                     answers.push(e);
                     return;
                 }
                 if remote.statics.len() > MAX_REMOTE_KEYS {
-                    let e = self.refuse(i, id, ActionKind::A5, Refusal::TooManyKeys);
+                    let e =
+                        self.refuse_r(i, id, ActionKind::A5, remote.hash(), Refusal::TooManyKeys);
                     answers.push(e);
                     return;
                 }
@@ -870,7 +902,7 @@ impl SimNet {
             }
             Action::ClearCredential { id, remote_hash } => {
                 let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
-                    let e = self.refuse(i, id, ActionKind::A6, Refusal::UnknownId);
+                    let e = self.refuse_r(i, id, ActionKind::A6, remote_hash, Refusal::UnknownId);
                     answers.push(e);
                     return;
                 };
@@ -993,17 +1025,17 @@ impl SimNet {
         answers: &mut Vec<Event>,
     ) {
         let Some(s) = self.nodes[i].sessions.get(&id) else {
-            let e = self.refuse(i, id, ActionKind::A7, Refusal::UnknownId);
+            let e = self.refuse_r(i, id, ActionKind::A7, to, Refusal::UnknownId);
             answers.push(e);
             return;
         };
         if bytes.len() > MAX_DATAGRAM {
-            let e = self.refuse(i, id, ActionKind::A7, Refusal::TooLarge);
+            let e = self.refuse_r(i, id, ActionKind::A7, to, Refusal::TooLarge);
             answers.push(e);
             return;
         }
         let Some((remote, cred)) = s.keyring.get(&to).cloned() else {
-            let e = self.refuse(i, id, ActionKind::A7, Refusal::UnknownRemote);
+            let e = self.refuse_r(i, id, ActionKind::A7, to, Refusal::UnknownRemote);
             answers.push(e);
             return;
         };

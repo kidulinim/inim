@@ -326,6 +326,17 @@ impl Action {
             _ => None,
         }
     }
+
+    /// The remote an action concerns: A5 the remote's hash, A6 its
+    /// `remote_hash`, A7 the target; `None` for the others. E8 carries it.
+    pub fn remote(&self) -> Option<DestHash> {
+        match self {
+            Action::SetCredential { remote, .. } => Some(remote.hash()),
+            Action::ClearCredential { remote_hash, .. } => Some(*remote_hash),
+            Action::Send { to, .. } => Some(*to),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Action {
@@ -479,12 +490,16 @@ pub enum Event {
         static_key: [u8; 32],
         reason: DownReason,
     },
-    /// E8: an action was refused.
+    /// E8: an action was refused. `remote` names the remote the refused
+    /// action concerned ([`Action::remote`]: A5, A6, A7), so that a refusal
+    /// is matched to its contact however late it comes (owner decision
+    /// 2026-12-20).
     Refused {
         id: LocalId,
         action: ActionKind,
         version: Option<Version>,
         reason: Refusal,
+        remote: Option<DestHash>,
     },
     /// E9: the answer to A6.
     CredentialCleared {
@@ -547,6 +562,7 @@ impl std::fmt::Debug for Event {
                 action,
                 version,
                 reason,
+                ..
             } => {
                 write!(
                     f,

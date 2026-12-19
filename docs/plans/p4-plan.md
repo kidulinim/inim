@@ -141,7 +141,9 @@ re-resolution), and **1c**, the revocation rows over WP4 patch B2's
 §7.9 B; found 2026-12-19: the node had no revocation of a contact)): D05, AC-T-06 … AC-T-10, the restarts,
 re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
 WP4's placement: D09, AC-T-31 (at the first stand run with both,
-ADR-025).
+ADR-025; implemented 2026-12-20, CI run pending: lane 2 on the stand,
+the retirement of an emptied lane and the cap in the node, and `remote` in
+E8 by the owner's decision of 2026-12-20).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

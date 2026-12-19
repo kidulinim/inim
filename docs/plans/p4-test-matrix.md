@@ -328,7 +328,7 @@ lane (`ecies_sessions`, `allowlist.keys`, `drops.not_allowlisted`).
 |---|---|---|
 | TS11 | Alice's core stopped and started holding Carol's real card (TS7 undone): E5 up for each of Alice's lanes; one message each way Alice ↔ Bob, then Alice ↔ Carol, each delivered once | up 240 s; 420 s each |
 | TS12 | AC-T-07, D05, §7.9 B: one message each way Alice ↔ Bob (a live two-way session), then Alice's node revokes Bob (`revoke_contact`). (a) In that flush the node hands Alice's lane exactly A4, A6 for Bob's lane, A3, in this order, nothing else for that lane; (b) the A4 holds no static of Bob's and every static of Carol's; the A3 not Bob's client key, Carol's, and one key fewer than the lane's A3 before; (c) E4 for that A4's version and E9 for Bob's lane with `existed: true` arrive, then E3 for a version ≥ that A3's; E4 ≤ E9 ≤ E3 in time; (d) sessions closed, counted: E4's and E9's `sessions_closed` together ≥ 1 and equal to the node's `sessions_closed`; the router's `ecies_sessions` lower after E9 than before the call; an E7 with reason `Revoked` for a static of Bob's; (e) the router's `allowlist.keys` after E4 equals the node's allowlist of the lane and is the count before less Bob's statics; (f) `RevocationChanged` for Bob exactly `Pending`, `Applied`, `RouterConfirmed` in this order; `RouterConfirmed` not before E3; the final status `router_confirmed` and `applied`, not `pending` | talk 300 s; E4 and E9 30 s; E3 180 s |
-| TS13 | AC-T-07: after the revocation Alice's node refuses a message in her group with Bob (`AccessRevoked`) and hands no A7 to Bob's lane; an A7 to Bob's lane put straight into Alice's transport is refused, E8 action A7 `UnknownRemote`; Bob sends one message in that group: in the 180 s after the call (TS14 and TS15 run meanwhile) no E1 from Bob's lane at Alice's transport from E4 on, the message not in Alice's node. The growth of Alice's router's `not_allowlisted` is reported, not a criterion | E8 5 s; 180 s |
+| TS13 | AC-T-07: after the revocation Alice's node refuses a message in her group with Bob (`AccessRevoked`) and hands no A7 to Bob's lane; an A7 to Bob's lane put straight into Alice's transport is refused, E8 action A7 `UnknownRemote`; Bob sends one message in that group: in the 180 s after the call (TS14 and TS15 run meanwhile) no E1 from Bob's lane at Alice's transport from 1 s after E4 on (amendment of 2026-12-20 below), the message not in Alice's node. The growth of Alice's router's `not_allowlisted` is reported, not a criterion | E8 5 s; 180 s |
 | TS14 | AC-T-06 revoked: at least 5 s after TS12's E3, a new Destination on `cli` holding Bob's credential for Alice's lane looks her lane up by its b33 three times: each lookup fails (HostReply not 0: the LeaseSet at the floodfills has no entry for that credential); a new Destination on `cli` holding Carol's credential resolves the same b33 | 3 × 20 s; 60 s |
 | TS15 | AC-T-09: after the revocation one message each way Alice ↔ Carol, each delivered once; no A6 for Carol's lane and no E7 `Revoked` for a static of Carol's since the call; Carol's statics in Alice's lane allowlist and her client key in its list (TS12's A4 and A3); TS14's Destination with Carol's credential resolved | 300 s |
 | TS16 | §7.9 B.5: Alice's core stopped and started: E5 up for each lane; the actions handed for Alice's lane hold no A5 for Bob's lane, its A4 no static of Bob's, its A3 not his client key; the router's `allowlist.keys` equals the node's allowlist of the lane; `revocation_status(Bob)` still `router_confirmed`; one message each way Alice ↔ Carol delivered once. A6 for Bob's lane after the start is counted (none expected: its E9 came), not a criterion | up 240 s; 420 s |
@@ -341,6 +341,66 @@ PASS. `validation: P1-P8 ok`.
 
 **Met** in CI run 50507866518 (commit `532d722`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
+
+**Amendment of 2026-12-20 (owner decision, with patch 2): TS13 counts
+Bob's datagrams from 1 s after E4.** In a local run of patch 2 (TS1 …
+TS22) one datagram of Bob's reached Alice's transport after E4 and failed
+TS13. Alice's router's log shows it decrypted and bound (`I2CP: F-9:
+datagram3 from … bound`) just before `allowlist.remove … ok`, and Bob's
+next message dropped (`Garlic: Flags/static section AEAD verification
+failed`); it did not reach Alice's node. The datagram comes over the I2CP
+connection and E4 over the control connection, so their order at the
+transport is not fixed: a datagram the router let through before the
+removal can be seen after E4. Anything the router lets through after the
+removal arrives within milliseconds on loopback, so a datagram seen 1 s or
+more after E4 still fails the row. The row now prints the time of every
+datagram from Bob after the call against E4.
+
+### Patch 2 — lanes (jobs `core` and `p4-stand`)
+
+Criteria fixed on 2026-12-20, before the first run. ADR-023 (lanes),
+ADR-025 as amended by the owner's decision of 2026-12-20 (E8 carries the
+remote it concerns). Rows that close with it: **AC-P4-D09** (placement and
+the card per lane: B1's EN8 on the simulated network and TS18; revocation
+per lane: TS20; retirement: LN1, LN2, TS21; the cap: LN3) and **AC-T-31**
+(TS18 … TS21; "the 79th peer" is the first peer past a full lane: on the
+stand the test lane size is one key, as ADR-023 and the plan allow).
+
+The node, as built for this patch: a lane other than lane 1 with no peer
+(no contact placed in it, no imported invitation on it, no claim or link
+request placed in it and not settled, no revocation on it short of
+`router_confirmed` or `failed`) gets a closing time `close_at` = then +
+`NodeOptions::lane_idle_s` (24 h; tests set less); the node checks its
+lanes every 10 s; at its time a still empty lane is closed (A2) and its row
+and keys are deleted (ADR-023 item 6, spec §9.3); a lane that gets a peer
+again loses its closing time. A new lane takes the lowest free number
+1 … 8. An auto-accepted request that finds every lane full stays pending
+and is told (`EnrollRequest`); accepting it is refused `lanes_full`.
+
+Unit rows (job `core`, C1 lists them):
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| TU14 | E8 names its remote: the transport's refusals of A5 (`NoX25519Key`, `TooManyKeys`, the router's refusal) carry the remote's hash, of A6 (the router's refusal) its `remote_hash`, of A7 (`UnknownId` on a closed Destination, `TooLarge`, `UnknownRemote`) the target, of A3 and A4 none; the coordinator's `UnknownId` the same way (A5, A6, A7 with it, A3 without) | `inim-transport` `remote_in_refusals`, `coordinator_prechecks` |
+| LN1 | Alice (lane size 1, idle 60 s) with Bob in lane 1 and Carol in lane 2; Carol revoked with a publication delay of 6.5 s (her revocation is `router_confirmed` at least 6.5 s after the call): lane 2 stays open until 60 s after its revocation is `router_confirmed`, then the node hands A2 for it within 10 s more, its row and keys are gone and nothing more is handed for it; after Alice's restart no A1 for it; Alice ↔ Bob deliver; Bob revoked too: lane 1, empty, is still open 120 s later | `inim-node` `ln1_an_emptied_lane_closes` |
+| LN2 | the closing time is kept and dropped: lane 2 emptied, Alice restarted 30 s later: lane 2 closes 60 s (+ at most 10 s) after it emptied, not 60 s after the restart; a lane that gets a peer before its time (a new contact placed in it) stays open, still open 120 s later | `inim-node` `ln2_closing_time_kept_and_dropped` |
+| LN3 | the cap: lane size 1, eight contacts in lanes 1 … 8; a ninth request on an auto-accept invitation: no error out of the event, the request pending and told (`EnrollRequest`), accepting it refused `lanes_full`; an invitee whose eight lanes are full is refused `lanes_full` using an invitation; the contact of lane 3 revoked and lane 3 closed: the pending request is accepted into a new lane numbered 3 (A1 Lane 3), messages both ways | `inim-node` `ln3_cap_and_lane_numbers` |
+
+Stand rows: `stand_wp3` continues after TS17 with TS18 … TS22. Dave, a
+fourth profile on `cli`, is created with the others and started only at
+TS18. "Lane 2" is the lane the node opens for Dave.
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| TS18 | AC-T-31, D09: Alice's core stopped and started with a lane size of one key (lane 1 holds Carol: full) and a lane idle time of 60 s: E5 up for lane 1; Dave started; Alice invites Dave: the node opens lane 2 (A1 with role Lane 2 and a new id), E5 up and E3 for it; both established; Dave's card of Alice names lane 2 (its hash, its LeaseSet key as the only static); Alice's lane row for Dave is lane 2 and her credential for Dave's lane is given on lane 2 (A5 on lane 2's id); lane 2's A4 holds exactly Dave's statics; lane 1 got no A3 and no A4 since the enrollment began; the router: lane 2's `allowlist.keys` = Dave's statics, lane 1's = Carol's | up 240 s; enrollment 420 s |
+| TS19 | both lanes, both ways: one message each way Alice ↔ Carol and Alice ↔ Dave, each delivered once; at Alice Dave's datagrams arrive on lane 2 and Carol's on lane 1; Alice's A7s to Dave's lane go on lane 2, to Carol's on lane 1 | 420 s each |
+| TS20 | revocation in lane 2: Alice revokes Dave: the node hands A4, A6 (Dave's lane), A3 for lane 2, in this order, and no A3, A4, A5 or A6 for lane 1 until lane 2's E3 for that A3; lane 2's router `allowlist.keys` 0; lane 1's unchanged; `revocation_status(Dave)` `router_confirmed`; then one message each way Alice ↔ Carol delivered once | E3 180 s; 300 s |
+| TS21 | retirement: lane 2, empty since TS20, closes: the node hands A2 for lane 2 at least 60 s and at most 90 s after Dave's revocation was confirmed; the router no longer knows lane 2 (`status` refused); Alice's node holds no lane 2; Alice's core stopped and started: no A1 for lane 2's id, E5 up for lane 1, one message each way Alice ↔ Carol | 90 s; up 240 s; 420 s |
+| TS22 | the contract during TS18 … TS21: no E8, no E2, no E6; every Destination reported up since TS18 got E3 since TS18 | — |
+
+Evidence: `p4-evidence.sh` **P7** reads the rows TS1 … TS22 in this order;
+**P9**: TS18 … TS22 each PASS (`validation: P1-P9 ok`). `core-evidence.sh`
+C1 lists the new unit tests.
 
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 

@@ -284,6 +284,17 @@ impl Db {
         Ok(c.last_insert_rowid() as LocalId)
     }
 
+    /// The imported invitations of a lane that are settled (history): they
+    /// go with the lane when it is retired (ADR-023 item 6).
+    pub(crate) fn delete_settled_invite_ins(c: &Connection, lane: LocalId) -> Result<()> {
+        c.execute(
+            "DELETE FROM invite_in WHERE local_id = ?1 \
+             AND state NOT IN ('requested', 'acknowledged', 'accepted')",
+            params![lane],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn delete_local_dest(c: &Connection, id: LocalId) -> Result<()> {
         c.execute("DELETE FROM local_dest WHERE id = ?1", params![id])?;
         Ok(())

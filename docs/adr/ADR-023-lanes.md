@@ -91,3 +91,29 @@ bucket, T = 82; App. E item 3, owner 2026-12-17) and its own tunnel pools.
   only lane 2 and leaves lane-1 contacts untouched; an emptied lane 2
   closes after its idle time (shortened in the test).
 - Placement, card per lane and the cap are unit-tested in the core.
+
+## Implementation (2026-12-20, WP3 patch 2)
+
+- **Retirement (item 6).** A lane other than lane 1 is *empty* when no
+  contact is placed in it, no imported invitation of it is open
+  (`requested`, `acknowledged`, `accepted`), no claim or link request placed
+  in it is unsettled, and no revocation on it is short of
+  `router_confirmed` or `failed` (closing a lane before its revocation is
+  confirmed would leave the typed result `pending` for ever). An empty lane
+  gets `close_at` = now (rounded up to the second) + `lane_idle_s`
+  (`NodeOptions`, default 24 h), persisted in `local_dest` so that a
+  restart keeps it; a lane that is busy again loses it. The node checks its
+  extra lanes at most every 10 s when it wakes, after each E3, E4, E8 and
+  E9, and wakes for the nearest `close_at`. At that time a lane still empty
+  is closed (A2), its row and keys are deleted (§9.3) with its settled
+  imported invitations, and it is not opened again.
+- **Numbers.** A new lane takes the lowest free number 1 … 8, so a retired
+  lane's number is used again; the cap counts lanes, not the highest
+  number.
+- **The cap (item 7) and auto-accept.** A request on an auto-accept
+  invitation that finds every lane full stays pending and is told
+  (`EnrollRequest`); accepting it is refused `lanes_full`. An invitee whose
+  lanes are full is refused `lanes_full` using an invitation.
+- Verified on the simulated network by rows LN1 … LN3 and on the stand by
+  TS18 … TS21 ([p4-test-matrix.md](../plans/p4-test-matrix.md), WP3
+  patch 2); placement and the card per lane by B1's EN8.

@@ -117,7 +117,7 @@ the `ACK`s of its own responses and drops everything else, counted
 | E5 | `DestinationState { id, up }` | the session is ready (its first LeaseSet taken) or down (session ended; the router or the control connection gone — then for every `id`, and the transport re-applies on reconnection) | `on_destination_state` |
 | E6 | `PeerKeyMismatch { id, remote_hash }` | a resolved LeaseSet of a remote whose Destination hash differs from its `RemoteRef`, or whose encryption keys are not all in its `ecies_static_pub[]` (§7.6): nothing was sent to it (see amendment item 2) | `on_peer_key_mismatch` |
 | E7 | `SessionDown { id, static_key, reason }` | F-5 `session_down` (for example `revoked` by F-4): counted, shown in diagnostics | `on_session_down` |
-| E8 | `Refused { id, action, version, reason }` | the transport or the router refused an action: A1 with other keys than the open session; A3 with more than 78 keys or refused at the router (F-12); A4 for a role without F-4; A7 longer than 6 571 bytes or for an unknown `id`; an operation the control channel answered with `ok: false` (its code is the `reason`). `action` names A1 … A7, `version` is set for A3 and A4. A lost connection is not a refusal (E5). **A refused LeaseSet:** the transport never publishes an older client list instead (that would give a revoked contact its access back); it hands the refused version over once more with a newer `published`, in case the refusal was one of time (C-3); refused again, the Destination stays down (E5 and E8) until the node sends a new A3 | `on_refused` |
+| E8 | `Refused { id, action, version, reason, remote }` | the transport or the router refused an action: A1 with other keys than the open session; A3 with more than 78 keys or refused at the router (F-12); A4 for a role without F-4; A7 longer than 6 571 bytes or for an unknown `id`; an operation the control channel answered with `ok: false` (its code is the `reason`). `action` names A1 … A7, `version` is set for A3 and A4, `remote` for A5 (the remote's hash), A6 (`remote_hash`) and A7 (the target) — amendment of 2026-12-20. A lost connection is not a refusal (E5). **A refused LeaseSet:** the transport never publishes an older client list instead (that would give a revoked contact its access back); it hands the refused version over once more with a newer `published`, in case the refusal was one of time (C-3); refused again, the Destination stays down (E5 and E8) until the node sends a new A3 | `on_refused` |
 | E9 | `CredentialCleared { id, remote_hash, existed, sessions_closed }` | the answer to A6: `existed` = `removed` of `keyring.remove`; `sessions_closed` = before − after of its `ecies_sessions`, the only count `keyring.remove` gives | `on_credential_cleared` |
 
 The typed revocation result of §7.9 B.7 is put together by the node:
@@ -304,6 +304,26 @@ their traffic passes the checks (rows EN1 … EN9).
    after a restart of the core, before its E9 arrived): E9 with `existed:
    false`, `sessions_closed: 0`, without the router (a new session's key
    ring is empty).
+
+## Amendment of 2026-12-20 (owner decision; WP3 patch 2)
+
+E8 gains `remote: Option<DestHash>`: for A5 the hash of its `RemoteRef`,
+for A6 its `remote_hash`, for A7 its target, `None` for A1 … A4
+(`Action::remote`). The transport and the simulated network fill it; the
+coordinator's `UnknownId` too.
+
+Why: the node could not tell which A5 a refusal answers (A5 has no event
+when it succeeds), and WP4 patch C1 matched a refusal of a rotation's A5
+to the rotation by time (an A5 of the rotation on that lane in the last
+30 s). An A5 handed while the router is down is run by the transport only
+after the reconnection (20 – 40 s for a router restart, plus up to 10 s of
+backoff), so a refusal could come later than 30 s: the node would take the
+holder as switched while the router's key ring kept the old key, and once
+the owner removed that key and the cached LeaseSet expired the contact
+would be cut. Matching by `remote` holds however late the refusal comes.
+The node uses it from WP4 patch D (which also matches a refused A6 of a
+revocation by it); patch 2 only adds the field. Proposed by the WP3
+author, agreed by the WP4 author, decided by the owner on 2026-12-20.
 
 ## Specification (proposed for v0.12)
 

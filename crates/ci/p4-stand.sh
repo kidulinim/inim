@@ -13,9 +13,9 @@
 #        on its own stand after the WP1 stand has stopped
 #   WP3  crates/inim-transport/tests/stand.rs on a fresh stand of its own
 #        after WP2 (rows TS1 … TS10, patch 1b; TS11 … TS17, patch 1c: a
-#        revocation): three profiles, each an inim-node with
-#        inim-transport; it restarts srv and cli itself (e1-stand.sh
-#        halt / relaunch)
+#        revocation; TS18 … TS22, patch 2: lane 2): four profiles, each an
+#        inim-node with inim-transport; it restarts srv and cli itself
+#        (e1-stand.sh halt / relaunch)
 #
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
@@ -139,7 +139,7 @@ if [ "$rc_els" != 0 ]; then
 fi
 rm -rf "$EMAT"
 
-# WP3 patches 1b and 1c: the transport with real nodes on a fresh stand of its own
+# WP3 patches 1b, 1c and 2: the transport with real nodes on a fresh stand of its own
 # (it restarts srv and cli; a stand start that fails is retried once)
 WDIR3="$WDIR-wp3"
 E1MAT3="$E1MAT-wp3"

@@ -1,5 +1,5 @@
-//! Rows TU2 … TU13 of docs/plans/p4-test-matrix.md (WP3 patch 1b): the
-//! core alone, the router played by the test.
+//! Rows TU2 … TU13 of docs/plans/p4-test-matrix.md (WP3 patch 1b) and TU14
+//! (patch 2): the core alone, the router played by the test.
 
 use super::*;
 use inim_i2cp::mapping;
@@ -964,5 +964,117 @@ fn close_and_timeouts() {
     assert_eq!(
         refusals(&h.take_events()),
         vec![(ActionKind::A7, None, Refusal::UnknownId)]
+    );
+}
+
+fn refused_remotes(ev: &[Event]) -> Vec<(ActionKind, Refusal, Option<DestHash>)> {
+    ev.iter()
+        .filter_map(|e| match e {
+            Event::Refused {
+                action,
+                reason,
+                remote,
+                ..
+            } => Some((*action, reason.clone(), *remote)),
+            _ => None,
+        })
+        .collect()
+}
+
+// TU14: E8 names the remote of a refused A5, A6 or A7, none for A3 and A4
+#[test]
+fn remote_in_refusals() {
+    let mut h = H::new(Role::Lane { n: 1 });
+    h.up();
+    // A5: refused by its content
+    let mut none = remote(20);
+    none.statics = vec![EncKey {
+        enc_type: 0,
+        key: [1; 32],
+    }];
+    let mut many = remote(21);
+    many.statics = (0..=MAX_CREDENTIAL_STATICS as u8)
+        .map(|b| EncKey {
+            enc_type: ENC_TYPE_X25519,
+            key: client(b + 1),
+        })
+        .collect();
+    for (r, want) in [
+        (none.clone(), Refusal::NoX25519Key),
+        (many.clone(), Refusal::TooManyKeys),
+    ] {
+        let hash = r.hash();
+        h.act(Action::SetCredential {
+            id: 7,
+            remote: r,
+            key: Zeroizing::new([5; 32]),
+        });
+        assert_eq!(
+            refused_remotes(&h.take_events()),
+            vec![(ActionKind::A5, want, Some(hash))]
+        );
+    }
+    // A5: refused by the router
+    let r = remote(22);
+    h.act(Action::SetCredential {
+        id: 7,
+        remote: r.clone(),
+        key: Zeroizing::new([5; 32]),
+    });
+    h.answer(CtlAnswer::Refused("unknown_destination".into()));
+    assert_eq!(
+        refused_remotes(&h.take_events()),
+        vec![(
+            ActionKind::A5,
+            Refusal::Control("unknown_destination".into()),
+            Some(r.hash())
+        )]
+    );
+    // A6: refused by the router
+    h.cred(&r);
+    h.act(Action::ClearCredential {
+        id: 7,
+        remote_hash: r.hash(),
+    });
+    h.answer(CtlAnswer::Refused("keyring".into()));
+    assert_eq!(
+        refused_remotes(&h.take_events()),
+        vec![(
+            ActionKind::A6,
+            Refusal::Control("keyring".into()),
+            Some(r.hash())
+        )]
+    );
+    // A3 and A4: no remote
+    h.act(Action::SetClients {
+        id: 7,
+        version: 1,
+        keys: (1..=MAX_CLIENT_KEYS as u8 + 1).map(client).collect(),
+    });
+    h.act(Action::SetAllowlist {
+        id: 7,
+        version: 1,
+        statics: vec![client(5)],
+    });
+    h.answer(CtlAnswer::Refused("allowlist".into()));
+    assert_eq!(
+        refused_remotes(&h.take_events()),
+        vec![
+            (ActionKind::A3, Refusal::TooManyKeys, None),
+            (ActionKind::A4, Refusal::Control("allowlist".into()), None)
+        ]
+    );
+    // A7: too large, unknown remote, then on a closed Destination
+    let stranger = remote(40);
+    h.send(r.hash(), Kind::D2, &vec![0; MAX_DATAGRAM + 1]);
+    h.send(stranger.hash(), Kind::D2, b"x");
+    h.act(Action::CloseDestination { id: 7 });
+    h.take_events();
+    h.send(r.hash(), Kind::D2, b"x");
+    let got = refused_remotes(&h.events);
+    assert_eq!(
+        got,
+        vec![(ActionKind::A7, Refusal::UnknownId, Some(r.hash()))],
+        "after A2"
     );
 }

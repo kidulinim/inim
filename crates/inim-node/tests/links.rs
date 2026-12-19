@@ -1472,6 +1472,7 @@ fn lk6_contract_additions() {
         action: ActionKind::A3,
         version: Some(row.clients_version),
         reason: Refusal::LeaseSetRefused,
+        remote: None,
     };
     net.call("alice", |n, now| n.on_transport_event(ev, now))
         .expect("E8");

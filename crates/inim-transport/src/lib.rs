@@ -101,6 +101,7 @@ pub fn precheck(open: Option<&DestKeys>, a: &Action) -> Option<Event> {
             action: a.kind(),
             version: a.version(),
             reason,
+            remote: a.remote(),
         })
     };
     match a {
@@ -172,7 +173,7 @@ async fn coordinate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inim_transport_api::{ActionKind, ENC_TYPE_X25519, Role, SecretEncKey};
+    use inim_transport_api::{ActionKind, ENC_TYPE_X25519, Kind, RemoteRef, Role, SecretEncKey};
     use zeroize::Zeroizing;
 
     fn keys(b: u8) -> DestKeys {
@@ -237,14 +238,57 @@ mod tests {
                 action,
                 version,
                 reason,
+                remote,
                 ..
             }) => {
                 assert_eq!(
-                    (action, version, reason),
-                    (ActionKind::A3, Some(4), Refusal::UnknownId)
+                    (action, version, reason, remote),
+                    (ActionKind::A3, Some(4), Refusal::UnknownId, None)
                 )
             }
             other => panic!("{other:?}"),
+        }
+        // TU14: an unknown id's A5, A6 and A7 name their remote
+        let r = RemoteRef::of(&keys(9));
+        let to = r.hash();
+        for (a, kind) in [
+            (
+                Action::SetCredential {
+                    id: 3,
+                    remote: r.clone(),
+                    key: Zeroizing::new([5; 32]),
+                },
+                ActionKind::A5,
+            ),
+            (
+                Action::ClearCredential {
+                    id: 3,
+                    remote_hash: to,
+                },
+                ActionKind::A6,
+            ),
+            (
+                Action::Send {
+                    id: 3,
+                    to,
+                    kind: Kind::D2,
+                    bytes: vec![1],
+                },
+                ActionKind::A7,
+            ),
+        ] {
+            match precheck(None, &a) {
+                Some(Event::Refused {
+                    action,
+                    reason,
+                    remote,
+                    ..
+                }) => assert_eq!(
+                    (action, reason, remote),
+                    (kind, Refusal::UnknownId, Some(to))
+                ),
+                other => panic!("{other:?}"),
+            }
         }
     }
 }

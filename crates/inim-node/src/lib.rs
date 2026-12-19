@@ -46,6 +46,9 @@ pub enum DatagramKind {
 pub const LANE_KEYS: usize = inim_transport_api::MAX_CLIENT_KEYS;
 /// Lanes of a profile by default (ADR-023 item 7: `lanes_full` beyond).
 pub const MAX_LANES: u8 = 8;
+/// Seconds a lane other than lane 1 stays open with no peer (ADR-023 item
+/// 6); tests set less with [`NodeOptions::lane_idle_s`].
+pub const LANE_IDLE_S: u64 = 86_400;
 
 /// First retry after an attempt (E-3, E-10).
 pub const FIRST_RETRY_MS: u64 = 3_000;

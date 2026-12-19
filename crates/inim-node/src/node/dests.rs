@@ -17,6 +17,10 @@ use super::{CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED, Node, NodeEvent
 use crate::db::{Db, LocalDestRow};
 use crate::{Dest, MAX_LANES, NodeError, Npub, Result};
 
+/// How often the extra lanes are checked at most, besides the answers that
+/// settle a revocation (ADR-023 item 6).
+const LANE_CHECK_MS: u64 = 10_000;
+
 /// Where a new peer goes (ADR-023 item 2).
 pub(super) enum Placement {
     Existing(LocalId),
@@ -390,10 +394,10 @@ impl Node {
                 return Ok(Placement::Existing(*id));
             }
         }
-        let next = lanes.last().map_or(1, |(n, _)| n + 1);
-        if next > MAX_LANES {
+        // the lowest free number: a retired lane's number is used again
+        let Some(next) = (1..=MAX_LANES).find(|n| !lanes.iter().any(|(m, _)| m == n)) else {
             return Err(NodeError::Refused("lanes_full"));
-        }
+        };
         let keys = new_dest_keys();
         let hash = hash_of(&keys);
         Ok(Placement::New {
@@ -401,6 +405,112 @@ impl Node {
             keys,
             hash,
         })
+    }
+
+    // -------------------------------------------------------- retirement
+
+    /// The closing time nearest in the future of an extra lane (ms), or the
+    /// first check after a start.
+    pub(super) fn lanes_wake(&self) -> Option<u64> {
+        let extra = self
+            .dests
+            .values()
+            .filter(|d| matches!(d.role, Role::Lane { n } if n >= 2));
+        let mut wake: Option<u64> = None;
+        for d in extra {
+            let t = match d.close_at {
+                Some(s) => s.saturating_mul(1000),
+                None if self.lanes_check_at == 0 => 0,
+                None => continue,
+            };
+            wake = Some(wake.map_or(t, |w| w.min(t)));
+        }
+        wake
+    }
+
+    /// The lanes that hold or are about to hold a peer, or whose
+    /// revocation is not settled yet.
+    fn busy_lanes(&self) -> Result<BTreeSet<LocalId>> {
+        use super::enroll::{
+            CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_DELIVERED, CLAIM_PENDING, CLAIM_WELCOMED,
+            IN_ACCEPTED, IN_ACK, IN_REQUESTED,
+        };
+        let mut busy = BTreeSet::new();
+        for p in self.db.peer_lanes()? {
+            busy.insert(p.local_id);
+        }
+        for r in self.db.invite_ins()? {
+            if [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str()) {
+                busy.insert(r.local_id);
+            }
+        }
+        for c in self.db.claims()? {
+            if let Some(l) = c.lane_id
+                && [
+                    CLAIM_PENDING,
+                    CLAIM_ACCEPTED,
+                    CLAIM_ANSWERED,
+                    CLAIM_DELIVERED,
+                    CLAIM_WELCOMED,
+                ]
+                .contains(&c.state.as_str())
+            {
+                busy.insert(l);
+            }
+        }
+        for r in self.db.revocations()? {
+            if r.state == super::revoke::REV_PENDING || r.state == super::revoke::REV_APPLIED {
+                busy.insert(r.local_id);
+            }
+        }
+        Ok(busy)
+    }
+
+    /// ADR-023 item 6: an extra lane with no peer gets a closing time
+    /// `lane_idle_s` ahead (persisted, so a restart keeps it); one that gets
+    /// a peer again loses it; at its time a still empty lane is closed (A2)
+    /// and its row and keys are deleted (§9.3).
+    pub(super) fn sync_lanes(&mut self, now: u64) -> Result<()> {
+        self.lanes_check_at = now + LANE_CHECK_MS;
+        let lanes: Vec<(LocalId, Option<u64>)> = self
+            .dests
+            .values()
+            .filter(|d| matches!(d.role, Role::Lane { n } if n >= 2))
+            .map(|d| (d.id, d.close_at))
+            .collect();
+        if lanes.is_empty() {
+            return Ok(());
+        }
+        let busy = self.busy_lanes()?;
+        for (id, close_at) in lanes {
+            let empty = !busy.contains(&id);
+            match close_at {
+                None if empty => {
+                    // rounded up: never closed before `lane_idle_s` passed
+                    let at = now.div_ceil(1000) + self.lane_idle_s;
+                    self.db.tx(|c| Db::set_close_at(c, id, Some(at)))?;
+                    self.reload_dests()?;
+                    self.bump("lane_idle");
+                }
+                Some(_) if !empty => {
+                    self.db.tx(|c| Db::set_close_at(c, id, None))?;
+                    self.reload_dests()?;
+                    self.bump("lane_busy_again");
+                }
+                Some(t) if now >= t.saturating_mul(1000) => {
+                    self.db.tx(|c| {
+                        Db::delete_settled_invite_ins(c, id)?;
+                        Db::delete_local_dest(c, id)
+                    })?;
+                    self.reload_dests()?;
+                    self.lane_of.retain(|_, l| *l != id);
+                    self.close_dest(id);
+                    self.bump("lane_retired");
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Inside a transaction: the lane of a placement (inserting a new one).
@@ -428,6 +538,23 @@ impl Node {
 
     /// One event of the transport (ADR-025 E1 … E9).
     pub fn on_transport_event(&mut self, ev: Event, now: u64) -> Result<()> {
+        // the answers that settle a revocation or a placement may empty or
+        // fill an extra lane (ADR-023 item 6)
+        let lanes = matches!(
+            ev,
+            Event::LeaseSetVerified { .. }
+                | Event::AllowlistApplied { .. }
+                | Event::CredentialCleared { .. }
+                | Event::Refused { .. }
+        );
+        self.transport_event(ev, now)?;
+        if lanes && !self.dead {
+            self.sync_lanes(now)?;
+        }
+        Ok(())
+    }
+
+    fn transport_event(&mut self, ev: Event, now: u64) -> Result<()> {
         match ev {
             Event::Datagram {
                 id, from, bytes, ..
@@ -456,6 +583,7 @@ impl Node {
                 action,
                 version,
                 reason,
+                ..
             } => self.on_refused(id, action, version, &reason, now),
             Event::CredentialCleared {
                 id,

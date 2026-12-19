@@ -20,8 +20,8 @@ use super::{CrashPoint, Node, NodeEvent};
 use crate::db::{ClaimRow, Db, RevocationRow};
 use crate::{Dest, NodeError, Npub, Result};
 
-const REV_PENDING: &str = "pending";
-const REV_APPLIED: &str = "applied";
+pub(super) const REV_PENDING: &str = "pending";
+pub(super) const REV_APPLIED: &str = "applied";
 const REV_CONFIRMED: &str = "router_confirmed";
 const REV_FAILED: &str = "failed";
 
