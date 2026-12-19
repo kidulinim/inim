@@ -183,7 +183,8 @@ through `on_transport_event` at once, or after a publication delay (E3) and
 a delay to the first lease (E5) a test sets; a remote is resolved by its
 b33 (signing key), decrypted only with a key on its **published** list,
 then checked against the `RemoteRef` (hash, LeaseSet key: E6, nothing
-sent); E2 before sending (amendment item 2); the receiving lane's F-4 drops
+sent); E2 before sending (amendment item 2; the order of a send in full:
+amendment of 2026-12-19, item 2); the receiving lane's F-4 drops
 silently. A node that crashes loses its sessions, as `inimd` loses its I2CP
 sessions when it dies, and opens them again from its database. The cache
 lag of E-5 is left for the revocation patch. The Phase 3 tests keep their
@@ -253,6 +254,56 @@ their traffic passes the checks (rows EN1 … EN9).
    publish (F-12 refuses a LeaseSet without a lease). A3 is then kept and
    counts as answered for decision 4; its LeaseSet goes out with the
    router's first RequestVariableLeaseSet.
+
+## Amendment of 2026-12-19 (WP3 author, patch 1b: as built)
+
+1. **One task per local Destination**, with its own I2CP connection and
+   its own control-channel connection (the router sets no limit on
+   either); the logic is a sans-IO core (`inim-transport` `core`), the task
+   only moves bytes. A lost connection is E5 down for that Destination;
+   the task reconnects with a backoff of 1 s doubling to 10 s and applies
+   the last desired state: the applied allowlist in the new session's
+   options (`inim.allowlist.key.nnn`, no gap), `subscribe`, every
+   credential (`keyring.set`) before anything else, the client list in the
+   first LeaseSet; a state action that was in flight runs again. A
+   CreateSession refused (for example a duplicate while the router still
+   ends the session of a closed connection) or unanswered for 15 s is a
+   lost connection.
+2. **The order of a send**, fixed with the WP4 author (`SimNet` follows
+   it): E8 (`UnknownId`, `TooLarge`, `UnknownRemote`) → E2 (amendment
+   item 2) → the Destination down: dropped, counted → a HostLookup of the
+   remote's b33 (F-11) → the LeaseSet decrypted with the A5 key (if not,
+   nothing is sent or reported, as `NoLeaseSet`) → E6 by hash → the send;
+   then the router's pinning (patch 0022: E6 by `outbound_refused`) and
+   the receiving lane's F-4 (dropped there). Every send looks the remote
+   up first: the router answers from its cache at once, or asks the
+   floodfills by the blinded store hash. So the router never looks a
+   contact up by its identity hash (§7.10, E-7 finding 3; stand row TS8),
+   and "after (re)creation, on `NoLeaseSet`, after 00:00 UTC" holds by
+   itself. After a failed lookup, sends to that remote are dropped for
+   5 s without a new lookup. A send while the session is being
+   (re)created waits for it; one while the router is away is dropped (the
+   frame layer retries).
+3. **E5 up** is reported when the session is up and the router has taken
+   a LeaseSet of it, read back with `subscribe` (its snapshot's
+   `leaseset.published`) 1.5 s after the hand-over. The same read-back
+   finds a refused LeaseSet (F-12 refuses with a log line only): handed
+   over once more with a newer `published`, refused again it is E8
+   `LeaseSetRefused` and the Destination is down until a newer A3.
+4. **Versions.** A3 and A4 with a version ≤ the applied one are ignored and
+   answered at once (nothing waits on them); E3 reports the highest
+   verified version, never a lower one, and comes again after a
+   reconnection.
+5. **Refusals of A5** (with the WP4 author): no type-4 key in the
+   `RemoteRef` → `NoX25519Key`; more than 16 keys (the limit of
+   `keyring.set`'s `static`) → `TooManyKeys`. A3 is also checked before the
+   transport takes it: more than 78 keys → `TooManyKeys`; a key with the top
+   bit set, of small order, repeated or equal to the Destination's own
+   LeaseSet key → `BadKey`.
+6. **A6 for a remote the transport does not know** (for example A6 again
+   after a restart of the core, before its E9 arrived): E9 with `existed:
+   false`, `sessions_closed: 0`, without the router (a new session's key
+   ring is empty).
 
 ## Specification (proposed for v0.12)
 

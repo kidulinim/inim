@@ -397,11 +397,13 @@ impl ActionKind {
 pub enum Refusal {
     /// A1: the `id` is open with other keys.
     OtherKeys,
-    /// A1: the keys have no single LeaseSet key of type 4.
+    /// A1: the keys have no single LeaseSet key of type 4. A5: the
+    /// `RemoteRef` has no static key of type 4.
     NoX25519Key,
     /// A1: a role the transport cannot open yet ([`Role::supported`]).
     RoleNotSupported,
-    /// A3: more than [`MAX_CLIENT_KEYS`] keys.
+    /// A3: more than [`MAX_CLIENT_KEYS`] keys. A5: more than 16 static
+    /// keys (the limit of `keyring.set`).
     TooManyKeys,
     /// A3: a key `inim-els` refuses (top bit set, small order, a duplicate,
     /// or the Destination's own LeaseSet key).

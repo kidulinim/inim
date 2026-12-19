@@ -19,6 +19,7 @@ members = [
     "inim-i2cp",
     "inim-els",
     "inim-transport-api",
+    "inim-transport",
 ]
 
 [workspace.package]
@@ -41,6 +42,7 @@ inim-node = { path = "inim-node" }
 inim-i2cp = { path = "inim-i2cp", default-features = false }
 inim-els = { path = "inim-els" }
 inim-transport-api = { path = "inim-transport-api" }
+inim-transport = { path = "inim-transport" }
 
 # Marmot engine (spec v0.12 §4, ADR-001): the MDK engine crates pinned by git
 # tag v0.23.0 (commit 64d29df9), built from INIM's fork of that tag (the

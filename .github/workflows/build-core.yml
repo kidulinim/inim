@@ -65,6 +65,9 @@ jobs:
           # inim-i2cp without its clients (no tokio), as inim-node and
           # inim-transport-api use it (ADR-025, Phase 4 WP3)
           cargo +1.90.0 build -p inim-i2cp --no-default-features --all-targets --locked 2>&1 | tee -a ../msrv.log
+          # inim-transport (Phase 4 WP3 patch 1b); its library only: the stand
+          # test links inim-node and the engine, which job core builds
+          cargo +1.90.0 build -p inim-transport --lib --locked 2>&1 | tee -a ../msrv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -143,6 +146,16 @@ jobs:
           done
           sha256sum target/release/inimd target/release/inim | tee -a ../release.log
 
+      # the msrv job's log goes into the evidence with the rest (it is
+      # otherwise only an artifact of the run)
+      - name: Fetch the msrv log
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: msrv-log
+          path: msrv-artifact
+
       - name: Record evidence to ci-evidence branch
         if: always()
         env:
@@ -162,7 +175,7 @@ jobs:
 
   p4-stand:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each
+    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~16 min test
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write

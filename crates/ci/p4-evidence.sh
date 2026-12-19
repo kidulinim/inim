@@ -19,6 +19,9 @@
 #       elsrevoke 7), no FAIL; at least one F-12 accept line, and each one
 #       ("f12: accept <published> <store hash>") is a LeaseSet of
 #       els-builder.log (the Rust builder) of 3991 bytes and T = 82
+#   P7  WP3 patch 1b: p4-out/p4-wp3.txt exactly the rows TS1 … TS10, each
+#       PASS; p4-wp3-test.log: stand_wp3 "... ok", "1 passed", no FAILED;
+#       p4-run.txt: its stand started in 1 or 2 attempts and "wp3 rc=0"
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -100,6 +103,24 @@ $(grep -E '^  f12: accept [0-9]+ [a-z2-7]+$' "$f")
 EOT
   [ "$n_acc" -ge 1 ] || fail "P6:$m:no-accept"
 done
+# P7
+if [ -f "$O/p4-wp3.txt" ]; then
+  rows=$(sed -n -E 's/^WP3 (TS[0-9]+) .*/\1/p' "$O/p4-wp3.txt" | tr '\n' ' ')
+  [ "$rows" = "TS1 TS2 TS3 TS4 TS5 TS6 TS7 TS8 TS9 TS10 " ] || fail "P7:rows=[$rows]"
+  grep -q -E '^WP3 TS[0-9]+ FAIL' "$O/p4-wp3.txt" && fail "P7:fail-row"
+  [ "$(grep -c -E '^WP3 TS[0-9]+ PASS' "$O/p4-wp3.txt")" = 10 ] || fail "P7:pass-count"
+else
+  fail "P7:no-p4-wp3.txt"
+fi
+if [ -f "$O/p4-wp3-test.log" ]; then
+  grep -q -E '^test stand_wp3 \.\.\. ok$' "$O/p4-wp3-test.log" || fail "P7:stand_wp3"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp3-test.log" && fail "P7:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp3-test.log" || fail "P7:count"
+else
+  fail "P7:no-p4-wp3-test.log"
+fi
+grep -q -E '^wp3_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P7:stand"
+grep -q -E '^wp3 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P7:rc"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -122,7 +143,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "overall: $overall"
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
-  echo "validation:${notes:- P1-P6 ok}"
+  echo "validation:${notes:- P1-P7 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -130,6 +151,9 @@ RUN_ID="${GITHUB_RUN_ID:-${RUN_URL##*/}}"
 RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
 DEST="runs/$SHA/p4/${RUN_ID:-local}-$RUN_ATTEMPT"
 row="| $SHA | $DATE_UTC | $overall | p4:${S_STAND:-not_run} | job=p4-stand$notes | $RUN_URL |"
+
+# the evidence commit's message: one per job run (its DATE_UTC)
+EVIDENCE_MSG="evidence: $SHA p4 $overall ($DATE_UTC)"
 
 publish_once() {
   rm -rf .evidence-workdir
@@ -139,6 +163,12 @@ publish_once() {
   git config user.email "ci@inim.local"
   git remote add origin "${CLONE_URL:-$(git -C .. remote get-url origin)}"
   if git fetch -q origin ci-evidence; then
+    # an earlier attempt whose push reached GitHub although the client saw
+    # an error (run 50369181117, e1/part4): its commit is there, done
+    if git log -n 500 --format=%s FETCH_HEAD | grep -Fxq "$EVIDENCE_MSG"; then
+      echo "evidence already on ci-evidence (an earlier push went through)" >&2
+      return 0
+    fi
     git checkout -q -b ci-evidence FETCH_HEAD
   else
     git checkout -q --orphan ci-evidence
@@ -148,7 +178,8 @@ publish_once() {
   [ -f ../p4-router.log ] && gzip -c ../p4-router.log > "$DEST/p4-router.log.gz"
   [ -f ../p4-toolchain.txt ] && cp ../p4-toolchain.txt "$DEST/toolchain.txt"
   for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
-           els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz; do
+           els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
+           wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-routers.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done
   if [ -d "../$O/els" ]; then
@@ -169,17 +200,19 @@ publish_once() {
   { sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
   mv STATUS.md.tmp STATUS.md
   git add -A
-  git commit -q -m "evidence: $SHA p4 $overall ($DATE_UTC)"
+  git commit -q -m "$EVIDENCE_MSG"
   if [ "$PUSH" = 1 ]; then
-    git push -q origin HEAD:ci-evidence
+    # HTTP/1.1: the failed pushes ended in "HTTP/2 stream was not closed cleanly"
+    git -c http.version=HTTP/1.1 push -q origin HEAD:ci-evidence
   fi
 }
 
 pushed=0
-for try in 1 2 3 4; do
+for try in 1 2 3 4 5 6 7 8; do
   if ( publish_once ); then pushed=1; break; fi
   echo "evidence push attempt $try failed -- retrying" >&2
-  sleep $((try * 3))
+  # jobs of one run push to the same branch: a random part of the wait
+  sleep $((try * 5 + $(( $(od -An -N1 -tu1 /dev/urandom | tr -d " ") % 10 ))))
 done
 rm -rf .evidence-workdir
 [ "$pushed" = 1 ] || { echo "evidence NOT recorded" >&2; exit 1; }

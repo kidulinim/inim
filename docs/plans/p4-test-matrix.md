@@ -208,6 +208,83 @@ router from the whole series, so from this commit on it carries 0022 (the
 option is off in every existing stand row). `validation: C1-C9 ok` and
 `P1-P6 ok` as before: the baseline for patch 1b.
 
+### Patch 1b — `inim-transport` on the stand (job `core` and job `p4-stand`)
+
+Criteria fixed on 2026-12-19, before the first run. Rows that close with
+it: **AC-T-08** (product level: a node, its transport, the fork with
+0022). Shown in part, closing later: AC-T-06 (authorized and unauthorized
+here; revoked with the revocation patch 1c over WP4 patch B2's
+`revoke_contact`), AC-T-10 (an unknown Destination dropped here; the
+migration path of `card.update` with WP4 patch C), D05 (the router holds
+the node's allowlist here; its removal on revocation in 1c), AC-T-11 (the
+transport's part: Destination and authorization after router and core
+restarts; MLS and outbox recovery with Phase 5).
+
+The transport (`crates/inim-transport`): one task per local Destination,
+each with its own I2CP and control-channel connection; its logic is a
+sans-IO core. Every send looks the remote up by its b33 first (the
+router's cache answers at once; otherwise a lookup by the blinded store
+hash), so the router never looks a contact up by its identity hash (§7.10,
+E-7 finding 3). Sessions get `inim.pinRemoteKeys=true` (patch 0022).
+
+Without the stand (job `core`; unit tests in `crates/inim-transport`):
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| TU1 | `options_by_role` · `coordinator_prechecks` · `small_order_points_are_refused` | every role: `inim.requireClientAuthLeaseSet`, `inim.requireDatagramSender`, `inim.pinRemoteKeys` true, never replaced by a configured option; a lane: `inim.allowlist` with the applied keys as `inim.allowlist.key.nnn`; enrollment and link: F-4 off, 2 + 2 tunnels. A1: same keys no-op, other keys `OtherKeys`, discovery `RoleNotSupported`, no type-4 key `NoX25519Key`; an unknown `id` `UnknownId` (A2 unknown: no-op). The seven small-order points give a zero DH and are refused |
+| TU2 | `connect_create_restore_up` | connect, CreateSession with the role's options, `subscribe`, state actions after the session; E5 up only after a LeaseSet was read back as taken |
+| TU3 | `order_of_decision_4` | an A7 behind an A4 or A5 waits for its answer; an A7 behind an A3 goes at once; sends to one remote share one lookup |
+| TU4 | `send_checks_in_order` | E8 `TooLarge`, E8 `UnknownRemote`, E2 before any lookup, lookup by b33, E6 when the resolved hash differs (nothing sent), a Datagram2 signed over the remote's hash, a failed lookup holds the remote off 5 s, a send while down dropped and counted |
+| TU5 | `outbound_refused_is_e6_or_e2` | `outbound_refused` with a key off the remote's statics → E6 once per credential; its own key refused by `allowlist` → E2; another remote → nothing |
+| TU6 | `versions_and_e3` | A3 ≤ the applied version ignored; E3 the highest version whose first LeaseSet's `published` ≤ the verified one, never lower; A4 ≤ applied answered without the router; E3 again after a reconnection |
+| TU7 | `a_refused_leaseset` | a LeaseSet not taken is handed over once more with a newer `published`; refused again → E8 `LeaseSetRefused` (version) and E5 down; no older list then; a newer A3 publishes and E5 is up again |
+| TU8 | `a3_keys_checked` | A3 with 79 keys → `TooManyKeys`; top bit, small order, a duplicate, the own LeaseSet key → `BadKey`; nothing published; 78 usable keys published |
+| TU9 | `reconnection_applies_the_desired_state` | after a lost connection: E5 down, reconnect after the backoff, the applied allowlist in the new session's options, every credential set again before anything else, the A4 in flight run again (E4), E5 up after the LeaseSet |
+| TU10 | `credentials_set_and_cleared` | A5 without a type-4 key → `NoX25519Key`, with more than 16 → `TooManyKeys`; A5 → `keyring.set` with the remote's key-ring id and statics; A6 → `keyring.remove`, E9 with `existed` and before − after; a send waiting for a lookup is dropped; A6 for a remote unknown here → E9 `existed: false` without the router; A4 on a role without F-4 → `NoAllowlist` |
+| TU11 | `incoming_datagrams` | a Datagram2 for this Destination → E1 from the signer's hash; a Datagram3 → E1 from its hash; one signed for another Destination and a non-gzip payload dropped |
+| TU12 | `republished_after_midnight` | a LeaseSet built before 00:00 UTC is followed by one built after it, without a request of the router |
+| TU13 | `close_and_timeouts` | CreateSession refused → reconnect after the backoff; no answer in 15 s → lost; a send before the first session waits for it; A2 → DestroySession, E5 down, the task ends; a send after it → `UnknownId` |
+
+On the stand (job `p4-stand`, a fresh stand of its own after WP2;
+`crates/inim-transport/tests/stand.rs`, ignored by default): Alice on
+`srv`, Bob and Carol on `cli`, each an `inim-node` with `inim-transport`;
+every session's tunnels on the two floodfills (`explicitPeers`, two hops,
+as E-7). Line format `WP3 TSn PASS|FAIL <facts>` in `p4-wp3.txt`. The
+delivery limits after a restart (420 s) cover the frame layer's seventh
+attempt (3 + 6 + … + 192 s = 381 s): the other side's router keeps using
+its ratchet session with the restarted Destination's unchanged static key
+until it may restart it (120 s in i2pd, E-7 finding 1).
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| TS1 | Alice invites Bob, then Carol (one-time, auto-accept): the invitee uses it once Alice's enrollment Destination reported E3 for the client list holding it; established on both sides, and each pair's 1:1 group exists | E3 180 s; 420 s each |
+| TS2 | one message each way Alice ↔ Bob and Alice ↔ Carol, each delivered once (AC-T-06 authorized) | 300 s each |
+| TS3 | a Destination on `cli` that holds Bob's credential for Alice's lane but is no contact (AC-T-06 unauthorized, AC-T-10 unknown Destination): it resolves her lane and sends 3 Datagram2s; Alice's node gets none of them (no E1 from its hash), her router's `not_allowlisted` count grows; before it, her router's allowlist is on and holds as many keys as the node's allowlist of that lane (D05) | 30 s of sending + 20 s |
+| TS4 | `srv` stopped with SIGTERM and started again: E5 down then up for each of Alice's lanes; Alice ↔ Bob delivered again (AC-T-11, the transport's part) | down 60 s, up 240 s, delivery 420 s |
+| TS5 | `cli` stopped with SIGKILL and started again: the same for Bob's lanes | as TS4 |
+| TS6 | Alice's core stopped and started (node and transport): E5 up from the node's full desired state; Alice ↔ Bob delivered again | 240 s, 420 s |
+| TS7 | AC-T-08: Alice's core starts again holding a card of Carol that names another LeaseSet key than the one Carol publishes (her A5 for Carol and her lane's A4 carry that key); Alice sends to Carol: Alice's transport reports E6 for Carol's lane exactly once, Alice's node gets `PeerKeyMismatch`, her transport counted ≥ 1 `outbound_refused`, Carol receives nothing from Alice | up 240 s; E6 in 180 s, then 20 s |
+| TS8 | over the whole run no `DatabaseLookup for <hash> received` of any of the profiles' Destinations in either floodfill's log (E-7 finding 3; §7.10), and the transports made b33 lookups | — |
+| TS9 | no E8 in the run, no E2, no E6 outside TS7 | — |
+| TS10 | every Destination reported up (E5) also got E3 | — |
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists the fifteen unit tests
+(C2 counts them); `crates/ci/p4-evidence.sh` **P7**: `p4-wp3.txt` exactly
+TS1 … TS10, each PASS; `p4-wp3-test.log` `stand_wp3 ... ok`, `1 passed`, no
+FAILED; `p4-run.txt` the WP3 stand started in 1 or 2 attempts and `wp3
+rc=0`. Job `msrv` also builds `inim-transport`'s library on Rust 1.90, and
+its log `msrv.log` now goes to `ci-evidence` with job `core`'s evidence.
+
+Publishing the evidence (`core-evidence.sh`, `p4-evidence.sh`, and
+`i2pd-fork/scripts/ci-evidence.sh` from its next run on): before each
+attempt the script looks for its own commit on `ci-evidence` (the message
+names the commit, the job, the result and the job's time) and stops if it
+is there; it pushes over HTTP/1.1, up to 8 attempts with a random part in
+the wait. Found in run 50369181117 (patch 1a): `e1/part4`'s first push
+reached GitHub (`cd3272a`), the client saw "HTTP/2 stream was not closed
+cleanly", and the next five attempts were refused by the other parts'
+pushes, so the job was red with its evidence published.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

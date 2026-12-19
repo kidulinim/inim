@@ -11,6 +11,10 @@
 #        els1 els2 elsdeny elsrevoke with the owner's Encrypted LeaseSet2
 #        built by the Rust builder (E1_ELS_BUILDER, ADR-018 C-7), each mode
 #        on its own stand after the WP1 stand has stopped
+#   WP3  crates/inim-transport/tests/stand.rs on a fresh stand of its own
+#        after WP2 (rows TS1 … TS10): three profiles, each an inim-node
+#        with inim-transport; it restarts srv and cli itself (e1-stand.sh
+#        halt / relaunch)
 #
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
@@ -22,7 +26,9 @@
 #       els-check-build.log, p4-els-live.log, els-builder.log (one line per
 #       LeaseSet the Rust builder made: public facts only), els/<mode>.txt
 #       and els/<mode>.out (e1-run.sh case log and output), els-logs.tar.gz
-#       (the modes' router logs, only when a mode failed)
+#       (the modes' router logs, only when a mode failed), wp3-stand-start.log,
+#       p4-wp3-test.log, p4-wp3.txt (one line per row), wp3-routers.tar.gz
+#       (router logs, only when the WP3 test failed)
 # Exit: 0 only when the stand started and every test and mode passed.
 set -uo pipefail
 
@@ -51,7 +57,7 @@ log "els_check_build ok"
 
 # build the tests and the stand builder before the stand starts (the stand
 # does not wait for cargo)
-( cd "$ROOT/crates" && cargo test -p inim-i2cp -p inim-els --tests --no-run --locked \
+( cd "$ROOT/crates" && cargo test -p inim-i2cp -p inim-els -p inim-transport --tests --no-run --locked \
     && cargo build -p inim-els --example stand-build-els --locked ) > "$OUT/p4-test-build.log" 2>&1 \
   || { log "test_build FAIL"; exit 1; }
 # a copy: the modes use exactly this binary, whatever cargo does later
@@ -131,5 +137,42 @@ if [ "$rc_els" != 0 ]; then
 fi
 rm -rf "$EMAT"
 
+# WP3 patch 1b: the transport with real nodes on a fresh stand of its own
+# (it restarts srv and cli; a stand start that fails is retried once)
+WDIR3="$WDIR-wp3"
+E1MAT3="$E1MAT-wp3"
+SOCK3=$(mktemp -d /tmp/inim-p4w3-XXXXXX)
+rm -rf "$WDIR3" "$E1MAT3"
+mkdir -p "$E1MAT3"
+echo "$SOCK3" > "$E1MAT3/ctl.enable"
+touch "$E1MAT3/srv-i2cp.enable"
+started3=0
+: > "$OUT/wp3-stand-start.log"
+for attempt in 1 2; do
+  log "wp3_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" start 2>&1 | tee -a "$OUT/wp3-stand-start.log"
+  if grep -q '^E1_STAND_READY' "$OUT/wp3-stand-start.log" && [ -S "$SOCK3/srv-i2cp.sock" ] && [ -S "$SOCK3/cli-ctl.sock" ]; then
+    started3=$attempt
+    break
+  fi
+  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop >> "$OUT/wp3-stand-start.log" 2>&1
+  sleep 5
+done
+log "wp3_stand_started attempts=$started3"
+rc_wp3=1
+if [ "$started3" != 0 ]; then
+  t0=$(date +%s)
+  ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
+      INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+      cargo test -p inim-transport --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3-test.log"
+  rc_wp3=${PIPESTATUS[0]}
+  log "wp3 rc=$rc_wp3 seconds=$(( $(date +%s) - t0 ))"
+  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop > "$OUT/wp3-stand-stop.log" 2>&1
+  if [ "$rc_wp3" != 0 ]; then
+    tar -czf "$OUT/wp3-routers.tar.gz" -C "$WDIR3" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+  fi
+fi
+rm -rf "$SOCK3"
+
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ]
+[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ]

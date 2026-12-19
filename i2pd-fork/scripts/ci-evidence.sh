@@ -454,6 +454,9 @@ retry_note=""
 [ -n "$E1_RETRIED" ] && retry_note=" passed_on_retry=$(echo "$E1_RETRIED" | tr ' ' ',')"
 row="| $SHA | $DATE_UTC | $overall | $tests_cell | job=$JOB_CELL$evidence_notes$retry_note | $RUN_URL |"
 
+# the evidence commit's message: one per job run (its DATE_UTC)
+EVIDENCE_MSG="evidence: $SHA $JOB_CELL $overall ($DATE_UTC)"
+
 publish_once() {
   rm -rf .evidence-workdir
   git init -q .evidence-workdir
@@ -466,6 +469,12 @@ publish_once() {
     git remote add origin "$(git -C .. remote get-url origin)"
   fi
   if git fetch -q origin ci-evidence; then
+    # an earlier attempt whose push reached GitHub although the client saw
+    # an error (run 50369181117, e1/part4): its commit is there, done
+    if git log -n 500 --format=%s FETCH_HEAD | grep -Fxq "$EVIDENCE_MSG"; then
+      echo "evidence already on ci-evidence (an earlier push went through)" >&2
+      return 0
+    fi
     git checkout -q -b ci-evidence FETCH_HEAD
   else
     git checkout -q --orphan ci-evidence
@@ -509,21 +518,24 @@ publish_once() {
   mv STATUS.md.tmp STATUS.md
 
   git add -A
-  git commit -q -m "evidence: $SHA $JOB_CELL $overall ($DATE_UTC)"
+  git commit -q -m "$EVIDENCE_MSG"
   if [ "$PUSH" = 1 ]; then
-    git push -q origin HEAD:ci-evidence
+    # HTTP/1.1: the failed pushes ended in "HTTP/2 stream was not closed cleanly"
+    git -c http.version=HTTP/1.1 push -q origin HEAD:ci-evidence
   fi
 }
 
 pushed=0
-for try in 1 2 3 4 5 6; do
+for try in 1 2 3 4 5 6 7 8; do
   if ( publish_once ); then pushed=1; break; fi
   echo "evidence push attempt $try failed (concurrent update?) -- retrying" >&2
-  sleep $((try * 7))
+  # parallel parts push to the same branch: a random part of the wait
+  # keeps them from meeting again
+  sleep $((try * 7 + $(( $(od -An -N1 -tu1 /dev/urandom | tr -d " ") % 10 ))))
 done
 rm -rf .evidence-workdir
 if [ "$pushed" != 1 ]; then
-  echo "evidence for $SHA NOT published after 6 attempts" >&2
+  echo "evidence for $SHA NOT published after 8 attempts" >&2
   exit 1
 fi
 if [ "$PUSH" = 1 ]; then

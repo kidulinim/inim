@@ -1,0 +1,37 @@
+[package]
+name = "inim-transport"
+description = "INIM transport over the fork's I2CP and control channel: applies the actions of ADR-025 and reports its events (Phase 4 WP3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The transport side of ADR-025. Each local Destination is one task with its
+# own I2CP connection and control-channel connection; its logic is the
+# sans-IO `core` (unit-tested), the task only moves bytes.
+[dependencies]
+inim-transport-api.workspace = true
+inim-i2cp = { workspace = true, features = ["client"] }
+inim-els.workspace = true
+inim-cbor.workspace = true
+zeroize.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
+
+[dev-dependencies]
+# the stand test (tests/stand.rs) drives real nodes through the transport
+inim-node.workspace = true
+inim-core.workspace = true
+inim-mls.workspace = true
+inim-wire.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros", "rt-multi-thread"] }
+x25519-dalek.workspace = true
+sha2.workspace = true
+
+[[test]]
+name = "stand"
+path = "tests/stand.rs"
+
+[lints]
+workspace = true

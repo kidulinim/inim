@@ -1483,6 +1483,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "inim-transport"
+version = "0.1.0"
+dependencies = [
+ "inim-cbor",
+ "inim-core",
+ "inim-els",
+ "inim-i2cp",
+ "inim-mls",
+ "inim-node",
+ "inim-transport-api",
+ "inim-wire",
+ "sha2 0.10.9",
+ "tokio",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "inim-transport-api"
 version = "0.1.0"
 dependencies = [

@@ -249,6 +249,119 @@ subscribable name (Q9); M8 the default subscription without the new bit
 (Q9); M9 routers pinned (Q8); M10 pin refusals counted as F-4 refusals (Q4).
 All killed.
 
+### Patch 1b — `inim-transport` on the stand
+
+**Status:** implemented; CI run of record pending (`build-core`: `core`
+and `p4-stand`).
+
+Patch 1a's runs (2026-12-18, commit `55f4e40`): `build-core` 50369186993
+success (C1–C9 ok, 203 tests; P1–P6 ok, the stand router with 0022);
+`build-i2pd-fork` 50369181117: `build` V1–V6 ok, 22/22, Q1 … Q9 and
+`test-outbound-pinned: all checks passed` in both images; all five `e1`
+parts `overall: success`, V1–V8 ok — but job `e1/part4` red: its step
+"Record evidence" reported "NOT published after 6 attempts" although its
+own commit `cd3272a` ("e1/part4 success") is on `ci-evidence`. The first
+push went through, the client lost the answer (HTTP/2), and the retries,
+each a new commit, were refused by the other parts' pushes. Patch 1b
+fixes the publishing in all three evidence scripts (each attempt first
+looks for its own commit; HTTP/1.1; 8 attempts with jitter), checked
+locally with a push that reaches the server and fails at the client: one
+evidence commit, the second attempt stops ("already on ci-evidence").
+
+`crates/inim-transport`: one task per local Destination with its own I2CP
+and control-channel connection; the logic is a sans-IO core (actions,
+router messages, control answers and events, ticks in; bytes and events
+out). ADR-025 amendment of 2026-12-19 records what was built.
+
+Unit tests (job `core`): 15 (TU1 … TU13), all pass; clippy `-D warnings`,
+fmt clean; `inim-transport`'s library builds on Rust 1.90.
+
+Mutations of the core (each alone, the unit tests rerun): TM1 E2 after the
+lookup (killed by TU4); TM2 a send not held by an A4 or A5 in flight (TU3,
+TU13); TM3 no `keyring.set` on reconnection (TU9); TM4 the applied
+allowlist not in the new session's options (TU9); TM5 E3 for a lower
+version (TU6); TM6 no second hand-over of a refused LeaseSet (TU7); TM7 E6
+not deduplicated (TU5); TM8 lookup by hash instead of b33 (TU3, TU4,
+TU10); TM9 A6 for an unknown remote reported as existing (TU10); TM10 E5
+up before a LeaseSet was taken (TU2, TU9); TM11 no republish after
+midnight (TU12); TM12 small-order keys taken (TU1); TM13 A3 of the same
+version taken again (TU6 — survived its first version, which tested only a
+lower version; the check of the same version was added, with the clock
+moved past the second so that a hand-over would not merely wait); TM14 no
+E2 when the allowlist changed during the lookup (TU4 — the first TM14,
+"no credential check after the lookup", survived: that branch could not
+be reached, because A6 already drops what waits for its remote; the
+branch was removed and the allowlist case got its test); TM15 a
+Datagram2 signed over the own hash (TU4). All killed.
+
+Stand, local run 1 (2 cores, hook build of `0001`–`0022`, its own stand;
+943 s):
+
+| Row | Result |
+|---|---|
+| TS1 | Alice–Bob established in 249 s, Alice–Carol in 48 s |
+| TS2 | delivered once both ways: Alice–Bob 96 s, Alice–Carol 50 s |
+| TS3 | the stranger resolved Alice's lane and sent 3 Datagram2s: none reached her node; `not_allowlisted` 0 → 3; router allowlist 2 keys = node allowlist 2 |
+| TS4 | `srv` SIGTERM: E5 down, up after 17.4 s; delivery 3.6 s |
+| TS5 | `cli` SIGKILL: E5 down and up; delivery 143 s |
+| TS6 | Alice's core restarted: E5 up; delivery 175 s |
+| TS7 | Carol with a LeaseSet key her card does not name: one E6 at Alice, the node event, 3 `outbound_refused`, nothing at Carol |
+| TS8 | 0 identity-hash lookups at the floodfills (4 Destinations), 62 b33 lookups |
+| TS9 | no E8, no E2, no E6 outside TS7 |
+| TS10 | every Destination up got E3 (E1 58, E3 16, E4 13, E5 16, E6 1, E7 13, E9 4) |
+
+Found in run 1, both written into the criteria before the first CI run:
+
+1. **Delivery after a restart waits for the other side's ratchet
+   session** (TS5 143 s, TS6 175 s; TS4, where the other side's router kept
+   running and only `srv` restarted, 3.6 s). The restarted Destination keeps
+   its static key (the core holds it), so the other side's router keeps
+   using its old session, whose tags nobody can read any more, until i2pd
+   lets it restart the session (120 s; E-7 finding 1). The frame layer's
+   next attempt then delivers (3, 6, 12, 24, 48, 96, 192 s: cumulative 189 s
+   for the sixth). Not a transport fault; the limits after a restart are
+   420 s (the seventh attempt, 381 s). Phase 5 may shorten it (for example a
+   new session announced by the restarted side).
+2. **The first enrollment waited for the frame layer**: Bob used Alice's
+   invitation before her new enrollment Destination's LeaseSet was
+   published; his first lookups failed, and the retries had grown (249 s;
+   the second enrollment, to a Destination already up, 48 s). TS1 now hands
+   the invitation over once the enrollment Destination reported E3 for the
+   client list that holds it.
+
+Local run 2: the whole `p4-stand.sh` as CI runs it (fresh stands for WP1,
+the four WP2 modes and WP3; 2 cores): WP1 rc 0 (58 s), `els_live` rc 0,
+`els1` `els2` `elsdeny` `elsrevoke` rc 0, WP3 stand started at the first
+attempt; TS1 (46 s, 34 s with the E3 wait), TS2 … TS6, TS8 … TS10 PASS
+(deliveries after restarts 3.3 s, 181 s, 26.8 s), **TS7 FAIL** (no E6, no
+`outbound_refused`). `p4-evidence.sh` on that output (without pushing): P1,
+P2, P3, P5, P6 ok; P4 needs the router build log of CI; P7 failed on TS7,
+as it should.
+
+3. **A cached LeaseSet hides a remote's new key until it expires** (run 2,
+   TS7 as first written: Carol restarted with a LeaseSet key her card does
+   not name). Alice's router still held Carol's older LeaseSet, with the
+   card's key: the b33 lookup is answered from that cache, the send goes to
+   the dead tunnels of Carol's old session, and nothing shows a mismatch
+   until the cached LeaseSet expires (up to its leases' 10 minutes) and the
+   new one is fetched. In run 1 the row passed by timing. So a contact that
+   starts publishing another key is noticed within one LeaseSet lifetime,
+   not at once; what AC-T-08 requires holds: the key Alice's router sends
+   to is always one of the card's. TS7 now makes the mismatch on Alice's
+   side: her core starts again holding a card of Carol that names another
+   key (her A5 and her lane's A4 carry it), so the first LeaseSet of Carol
+   her router reads does not match — deterministic, and the same condition
+   ("the contact's LeaseSet key is not in the `ecies_static_pub[]` the core
+   holds").
+
+Local run 3 (WP3 on a fresh stand, the test as fixed for the first CI
+run; 624 s): TS1 … TS10 PASS — TS1 44 s and 32 s; TS2 0.07 s and 0.10 s;
+TS3 3 datagrams, none at the node, `not_allowlisted` 0 → 3; TS4 up after
+12.3 s, delivery 3.4 s; TS5 delivery 178 s; TS6 delivery 204 s; TS7 one E6,
+the node event, 3 `outbound_refused`, nothing at Carol; TS8 0
+identity-hash lookups, 41 b33 lookups; TS9 clean; TS10 every Destination
+up got E3.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

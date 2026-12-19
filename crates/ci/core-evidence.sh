@@ -8,7 +8,7 @@
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
-#       V2, W1 … W5, N1 … N7, T1 … T5, EN1 … EN9) is listed as "... ok" (CRITERIA below is generated from those tables;
+#       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU13, EN1 … EN9) is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -180,6 +180,21 @@ keys_compare_and_need_one_x25519_key
 roles_and_order
 bounds_match_their_crates
 debug_prints_no_secret
+options_by_role
+coordinator_prechecks
+small_order_points_are_refused
+connect_create_restore_up
+order_of_decision_4
+send_checks_in_order
+outbound_refused_is_e6_or_e2
+versions_and_e3
+a_refused_leaseset
+a3_keys_checked
+reconnection_applies_the_desired_state
+credentials_set_and_cleared
+incoming_datagrams
+republished_after_midnight
+close_and_timeouts
 n1_contact_codec
 n2_contact_signatures
 n3_contact_vectors
@@ -286,6 +301,9 @@ RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}"
 DEST="runs/$SHA/core/${RUN_ID:-local}-$RUN_ATTEMPT"
 row="| $SHA | $DATE_UTC | $overall | core:${S_TESTS:-not_run} | job=core$notes | $RUN_URL |"
 
+# the evidence commit's message: one per job run (its DATE_UTC)
+EVIDENCE_MSG="evidence: $SHA core $overall ($DATE_UTC)"
+
 publish_once() {
   rm -rf .evidence-workdir
   git init -q .evidence-workdir
@@ -294,6 +312,12 @@ publish_once() {
   git config user.email "ci@inim.local"
   git remote add origin "${CLONE_URL:-$(git -C .. remote get-url origin)}"
   if git fetch -q origin ci-evidence; then
+    # an earlier attempt whose push reached GitHub although the client saw
+    # an error (run 50369181117, e1/part4): its commit is there, done
+    if git log -n 500 --format=%s FETCH_HEAD | grep -Fxq "$EVIDENCE_MSG"; then
+      echo "evidence already on ci-evidence (an earlier push went through)" >&2
+      return 0
+    fi
     git checkout -q -b ci-evidence FETCH_HEAD
   else
     git checkout -q --orphan ci-evidence
@@ -301,6 +325,10 @@ publish_once() {
   mkdir -p "$DEST"
   for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt p3-report.txt mls-vectors.log; do
     [ -f "../$f" ] && cp "../$f" "$DEST/"
+  done
+  # the msrv job's log (artifact msrv-log, fetched by the workflow)
+  for f in msrv-artifact/msrv.log; do
+    [ -f "../$f" ] && cp "../$f" "$DEST/msrv.log"
   done
   if ! grep -q '^| commit |' STATUS.md 2>/dev/null; then
     {
@@ -316,17 +344,19 @@ publish_once() {
   { sed -n '1,7p' STATUS.md; echo "$row"; sed -n '8,$p' STATUS.md | head -19; } > STATUS.md.tmp
   mv STATUS.md.tmp STATUS.md
   git add -A
-  git commit -q -m "evidence: $SHA core $overall ($DATE_UTC)"
+  git commit -q -m "$EVIDENCE_MSG"
   if [ "$PUSH" = 1 ]; then
-    git push -q origin HEAD:ci-evidence
+    # HTTP/1.1: the failed pushes ended in "HTTP/2 stream was not closed cleanly"
+    git -c http.version=HTTP/1.1 push -q origin HEAD:ci-evidence
   fi
 }
 
 pushed=0
-for try in 1 2 3 4; do
+for try in 1 2 3 4 5 6 7 8; do
   if ( publish_once ); then pushed=1; break; fi
   echo "evidence push attempt $try failed -- retrying" >&2
-  sleep $((try * 3))
+  # jobs of one run push to the same branch: a random part of the wait
+  sleep $((try * 5 + $(( $(od -An -N1 -tu1 /dev/urandom | tr -d " ") % 10 ))))
 done
 rm -rf .evidence-workdir
 [ "$pushed" = 1 ] || { echo "evidence NOT recorded" >&2; exit 1; }
