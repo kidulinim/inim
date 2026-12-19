@@ -339,6 +339,9 @@ rows TS1 … TS17 in this order, TS1 … TS10 each PASS (as before), and keeps
 its checks of `p4-wp3-test.log` and `p4-run.txt`; **P8**: TS11 … TS17 each
 PASS. `validation: P1-P8 ok`.
 
+**Met** in CI run 50507866518 (commit `532d722`; results:
+[p4-results.md](p4-results.md)). No criterion changed after its first run.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:

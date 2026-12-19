@@ -452,8 +452,31 @@ output (on run 50457693488's log they fail, as they did).
 
 ### Patch 1c — revocation on the stand
 
-**Status:** implemented 2026-12-19; CI run of record pending (`build-core`,
-job `p4-stand`). Closes, once met: AC-T-06, AC-T-07, AC-T-09, AC-P4-D05.
+**Status:** complete 2026-12-20. CI run of record
+[50507866518](https://github.com/kidulinim/inim/actions/runs/50507866518) on `532d722`. Closes **AC-T-06**, **AC-T-07**,
+**AC-T-09**, **AC-P4-D05**.
+
+CI run of record, verified from `ci-evidence`
+(`runs/532d722…/core/50507866518-1/`, `…/p4/50507866518-1/`); the tree of
+`532d722` is the one delivered: `msrv` success; `core` C1–C9 ok, 224
+tests; `p4-stand` P1–P8 ok, both stands at the first attempt, WP1,
+`els_live` and the four `els*` modes rc 0; `stand_wp3` 1 passed (1 073 s),
+`wp3 rc=0`, `test stand_wp3 ... ok` on one line, the four calls of
+`e1-stand.sh` in `wp3-stand-ctl.log`. TS1 … TS10 PASS as in patch 1b (TS5
+and TS6 delivery 172 s each, limit 420 s). The revocation rows:
+
+| Row | Result |
+|---|---|
+| TS11 | E5 up; Alice–Bob 181 s (Bob's side waited for its ratchet session, finding 1; limit 420 s), Alice–Carol 3.2 s |
+| TS12 | talk 40 s; the node handed `[A4, A6, A3]` for Alice's lane, A6 for Bob's lane; Bob's statics and client key gone, Carol's kept, one key fewer; E4 28 ms, E9 29 ms (`existed`), E3 6.0 s after the call; `sessions_closed` 1 (node 1), `ecies_sessions` 2 → 1, one E7 `Revoked` for Bob's static; the router's `allowlist.keys` 2 → 1 = the node's; `Pending`, `Applied`, `RouterConfirmed`, confirmed 6.0 s after the call (after E3) |
+| TS13 | Alice's send refused (`AccessRevoked`), no A7 to Bob's lane; the injected A7 refused (E8 `UnknownRemote`); Bob's message: for 179 s no E1 from Bob's lane at Alice, not in her node; `not_allowlisted` 0 → 0 |
+| TS14 | tunnels after 8 s; Bob's credential: three lookups, each HostReply 1; Carol's: resolved at the first |
+| TS15 | Alice–Carol 0.09 s; no A6 for Carol's lane, no E7 for her static; her statics and client key kept |
+| TS16 | E5 up; no A5 or A6 for Bob's lane, the lane's A4 and A3 without him; the router's allowlist 1 = the node's; still `RouterConfirmed`; Alice–Carol 3.3 s |
+| TS17 | the only E8 TS13's (Alice, A7 `UnknownRemote`); no E2, no E6; every Destination up got E3 |
+
+The coder's report matches the record. No criterion changed after its
+first run.
 
 `stand_wp3` continues after TS10 with TS11 … TS17 (criteria in
 [p4-test-matrix.md](p4-test-matrix.md), WP3 patch 1c): Alice's core starts

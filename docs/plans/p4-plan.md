@@ -23,7 +23,10 @@ rows TU1 … TU13 and TS1 … TS10; CI run of record 50471295504; closes
 AC-T-08). WP4 patch B2 complete 2026-12-19 (the public link, the
 blocklist and the revocation of a contact's access in the node, migration
 `0005`; rows LK1 … LK6; CI run of record 50486313452; no register row:
-D08 and AC-T-30 close on the stand, D10).
+D08 and AC-T-30 close on the stand, D10). WP3 patch 1c complete
+2026-12-20 (revocation on the stand over B2's `revoke_contact`, rows
+TS11 … TS17; CI run of record 50507866518; closes AC-T-06, AC-T-07,
+AC-T-09, AC-P4-D05).
 
 Phase 4 puts the Phase 3 node (`inim-node`, sans-IO) on the real router:
 the core speaks I2CP and the INIM control channel itself, builds its
@@ -134,7 +137,7 @@ nothing sent; ADR-025 amendment item 2; delivered as **1a**, the fork patch
 with its own `build-i2pd-fork` run (complete, CI run 50369181117), **1b**, the transport on the stand
 (complete, CI run 50471295504; AC-T-08; unauthorized and unknown Destinations, router and core restarts,
 re-resolution), and **1c**, the revocation rows over WP4 patch B2's
-`revoke_contact` (implemented 2026-12-19, CI run pending; AC-T-06 revoked, AC-T-07, AC-T-09, D05, the order of
+`revoke_contact` (complete, CI run 50507866518; AC-T-06 revoked, AC-T-07, AC-T-09, D05, the order of
 §7.9 B; found 2026-12-19: the node had no revocation of a contact)): D05, AC-T-06 … AC-T-10, the restarts,
 re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
 WP4's placement: D09, AC-T-31 (at the first stand run with both,
