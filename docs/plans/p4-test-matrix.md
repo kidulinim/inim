@@ -429,6 +429,8 @@ again without E3, one with E3 only before the window, one up without
 anything are not. The run of record for C2 is the first `p4-stand` run
 after this amendment (same C2 code).
 
+**Met** in CI run 50639384884 (TS10, TS17, TS22 PASS).
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:
@@ -661,3 +663,12 @@ router part is WP3 patch 1b's TS3).
 Evidence: `crates/ci/core-evidence.sh` C1 lists the eleven test names (C2
 counts them); C8 requires the lines `CU1 ` … `CU5 ` and `OF1 ` … `OF6 ` in
 `p3-report.txt`.
+
+**Met** in CI run [50639384884](https://github.com/kidulinim/inim/actions/runs/50639384884) (commit `3975a69`: the first expert's
+amendment of TS10, TS17, TS22 on top of C2): CU1 … CU5 and OF1 … OF6 PASS
+in job `core` (C1–C9 ok, 245 tests), the stand PASS (P1–P9 ok). The
+first run, on C2's own commit, [50551344883](https://github.com/kidulinim/inim/actions/runs/50551344883), met every C2 row as
+well (`core` success, C1–C9 ok, 244 tests); its stand was invalid on WP3
+row TS17 (a Destination the node closed by its own closing time before its
+first E3; owner decision 2026-12-20, see WP3), and it was not rerun. No
+criterion of C2 changed after its first run.

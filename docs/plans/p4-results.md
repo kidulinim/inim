@@ -1261,3 +1261,23 @@ In CI the count of `core` grows by the eleven tests (233 → 244).
 A first form of C2-M10 (no resend, its due time not moved) made the node
 spin at the due instant, as C1-M3 did (B2 finding 6); the test never ended
 and was stopped after 10 min; the form above is the one recorded.
+
+#### Run of record
+
+First run [50551344883](https://github.com/kidulinim/inim/actions/runs/50551344883) on `58fceaa` (C2): `core` success — C1–C9
+ok, 244 tests (233 + CU1 … CU5, OF1 … OF6), every CU and OF line in
+`p3-report.txt`; `p4-stand` invalid — P7, P8 failed on WP3 row TS17 alone
+(`Destinations up without E3: ["alice 2"]`). From the router log: Alice's
+enrollment Destination came up after her restart of TS11 (23:42:31) and was
+closed by the node at its own closing time (`ENROLL_CLOSE_S` after the last
+invitation settled, about 23:43) 3 s after its LeaseSet was accepted,
+before E3; in patch 2's run the same steps took about 40 s longer and the
+restart fell after that time. C2 neither opens nor closes an enrollment
+Destination: a race in the row's rule since WP3 patch 1c, confirmed by the
+first expert. Owner decision 2026-12-20: in TS10, TS17 and TS22 a
+Destination the node closed (A2) after its last E5 up and before its E3 is
+listed apart and does not fail the row (the first expert's patch, rule test
+`up_without_e3_rule`). The run was not repeated.
+
+Run of record [50639384884](https://github.com/kidulinim/inim/actions/runs/50639384884) on `3975a69` (that amendment on top of C2):
+`msrv`, `core` (C1–C9 ok, 245 tests: 244 + the first expert's `up_without_e3_rule`) and `p4-stand` (P1–P9 ok, the stand at the first attempt; WP3 TS1 … TS22 PASS, TS10, TS17 and TS22 with nothing up without E3 and nothing closed by the node before E3) all success; `crates/inim-node`, `inim-core` and `inim-wire` are C2's (the amendment changes `stand.rs`, `core-evidence.sh` and documents). In `core` `cu1` … `cu5`, `of1` … `of6` and `b3_allowlist` are `ok`, their lines in `p3-report.txt` as in local run 4 (CU1 the contacts followed in 250 ms; OF1 met in 750 ms, Alice relayed 4 frames; OF2 Dave dropped 2 offers under `never`; OF3 7 copies dropped, met after 600.5 s; OF4 Alice saw 2 offers from Carol to Bob); V1 (20 seeds, split seeds none, finding 10: withdrawn at the sender 63, delivered to a final member 0) and V1b (20 seeds, snapshots equal) pass unchanged.
