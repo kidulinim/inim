@@ -30,6 +30,14 @@
 #       order, each PASS; p4-wp5-test.log: the nine rd* tests "... ok",
 #       "9 passed", no FAILED; p4-run.txt "wp5 rc=0" and
 #       "wp5_leftover_routers 0"
+#   P11 WP4 patch D2 (the second expert's stand rows), when
+#       crates/inim-transport/tests/stand_wp4.rs is in the tree: its one line
+#       "//! rows: SD1 SD2 … SDn" lists the rows; p4-out/p4-wp4.txt exactly
+#       those rows in that order, each "WP4 SDk PASS"; p4-wp4-test.log:
+#       stand_wp4 "... ok", "1 passed", no FAILED; p4-run.txt: its stand
+#       started in 1 or 2 attempts and "wp4 rc=0". Without the file:
+#       p4-run.txt "wp4 skipped: no stand_wp4.rs" and no p4-wp4.txt (P11 n/a,
+#       shown as "wp4: no stand_wp4.rs" in result.txt)
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -157,6 +165,35 @@ else
 fi
 grep -q -E '^wp5 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P10:rc"
 grep -q -E '^wp5_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P10:leftover"
+# P11
+WP4_SRC=crates/inim-transport/tests/stand_wp4.rs
+if [ -f "$WP4_SRC" ]; then
+  wp4="rows from $WP4_SRC"
+  [ "$(grep -c -E '^//! rows: ' "$WP4_SRC")" = 1 ] || fail "P11:rows-line"
+  want=$(sed -n -E 's#^//! rows: (.*)$#\1#p' "$WP4_SRC" | head -n 1 | tr -s ' ' | sed -e 's/ *$//')
+  echo "$want" | grep -q -E '^SD[0-9]+( SD[0-9]+)*$' || fail "P11:rows-line-format"
+  if [ -f "$O/p4-wp4.txt" ]; then
+    rows=$(sed -n -E 's/^WP4 (SD[0-9]+) .*/\1/p' "$O/p4-wp4.txt" | tr '\n' ' ' | sed -e 's/ *$//')
+    [ "$rows" = "$want" ] || fail "P11:rows=[$rows]want=[$want]"
+    n_want=$(echo "$want" | wc -w | tr -d ' ')
+    [ "$(grep -c -E '^WP4 SD[0-9]+ PASS ' "$O/p4-wp4.txt")" = "$n_want" ] || fail "P11:pass-count"
+  else
+    fail "P11:no-p4-wp4.txt"
+  fi
+  if [ -f "$O/p4-wp4-test.log" ]; then
+    grep -q -E '^test stand_wp4 \.\.\. ok$' "$O/p4-wp4-test.log" || fail "P11:stand_wp4"
+    grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp4-test.log" && fail "P11:failed"
+    grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp4-test.log" || fail "P11:count"
+  else
+    fail "P11:no-p4-wp4-test.log"
+  fi
+  grep -q -E '^wp4_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P11:stand"
+  grep -q -E '^wp4 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P11:rc"
+else
+  wp4="no stand_wp4.rs"
+  grep -q -E '^wp4 skipped: no stand_wp4\.rs$' "$O/p4-run.txt" 2>/dev/null || fail "P11:not-skipped"
+  if [ -f "$O/p4-wp4.txt" ]; then fail "P11:rows-without-test"; fi
+fi
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -179,7 +216,8 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "overall: $overall"
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
-  echo "validation:${notes:- P1-P10 ok}"
+  echo "wp4: ${wp4:-unknown}"
+  echo "validation:${notes:- P1-P11 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -216,6 +254,7 @@ publish_once() {
   for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
+           wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
            p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done

@@ -482,6 +482,14 @@ impl Node {
         Ok(busy)
     }
 
+    /// When it runs: after E3, E4, E8 and E9 (`on_transport_event`), from
+    /// `on_tick` every `LANE_CHECK_MS` and at a closing time. A change that
+    /// frees a lane must end in an A3 or A4 of that lane (enrollment and
+    /// revocation take keys out of its lists, and the answer syncs; LN4) or
+    /// call this itself (an offer's slot, which has no key in the lists;
+    /// OF7): an idle node is woken only by `next_wake`, which holds no
+    /// check of its own.
+    ///
     /// ADR-023 item 6: an extra lane with no peer gets a closing time
     /// `lane_idle_s` ahead (persisted, so a restart keeps it); one that gets
     /// a peer again loses it; at its time a still empty lane is closed (A2)

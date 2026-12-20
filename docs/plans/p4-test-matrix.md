@@ -431,6 +431,39 @@ after this amendment (same C2 code).
 
 **Met** in CI run 50639384884 (TS10, TS17, TS22 PASS).
 
+### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
+
+Criteria fixed on 2026-12-21, before the first run of this patch.
+
+**LN4.** The second expert found, with C2b's OF7, that an idle node is
+woken only by `next_wake`, which holds no lane check of its own: a lane
+freed with no answer to follow would wait for an unrelated wake. Checked for
+every path that frees a lane in enrollment and revocation: each ends in an
+A3 or A4 of that lane (the bootstrap key or the peer leaves its client list
+and allowlist), and its E3 or E4 syncs the lanes; only C2b's offer slot has
+no key in the lists, and C2b calls the check itself. LN4 holds one such
+path to it; the rule is written at `sync_lanes`. No code changed.
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| LN4 | Bob (lane size one key, `lane_idle_s` 60) has Dan in lane 1; Carol uses Alice's one-time invitation first; Bob's request on it goes into a new lane 2 and is never answered; when Bob gives it up (state `rejected`, within 4 h) he hands A3 and A4 for lane 2; lane 2 is not closed before 60 s after that and is closed (A2) within 10 s after; its row and keys are deleted, lane 1 kept, `lane_retired` 1, no E8. Report line `LN4 ` | `inim-node` `ln4_a_lane_freed_by_an_ended_request_closes` |
+
+**The shared stand code.** What `stand.rs` and WP4 patch D2's
+`stand_wp4.rs` both use moves to `crates/inim-transport/tests/stand_support/mod.rs`:
+the profile (an `inim-node` with `inim-transport`) and its methods, the
+recorded actions and events, `run_until`, `talk`, `enroll`, the stand's
+control (`stand(log, …)`: `wp3-stand-ctl.log`, `wp4-stand-ctl.log`), the
+session options (`stand_options`) and configuration (`config`) of the
+stand, the rows (`Rows::new("WP3")`, `write("p4-wp3.txt")`), `Mallory`,
+`up_without_e3` and the contract over a window (`Contract::of(ps, since)`:
+E8, E2, E6, up without E3, closed by the node). TS17 and TS22 compute their
+contract with it, with the same row text; no row's criterion changes. The
+crate's dev-dependency on `inim-node` takes the feature `sim` (D2's test
+hooks; nothing of it runs unless called).
+
+Evidence: `core-evidence.sh` C1 lists `ln4_a_lane_freed_by_an_ended_request_closes`,
+C8 requires the line `LN4 `; the stand rows as before (P7 … P9).
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:
@@ -692,6 +725,29 @@ it); C8 requires the line `OF7 ` in `p3-report.txt`.
 **Met** in CI run [50656747578](https://github.com/kidulinim/inim/actions/runs/50656747578) (commit `2774432`): OF7 PASS in job `core`
 (C1–C9 ok, 246 tests), the stand PASS (P1–P9 ok, WP3 TS1 … TS22). No
 criterion changed after its first run.
+
+### Patch D2's stand: how it runs and what proves it (first expert, 2026-12-21)
+
+Patch D is two patches: D1, the node on the simulated network; D2, the
+second expert's rows on the fork stand, in `crates/inim-transport/tests/stand_wp4.rs`
+(its only file in the crate; it uses `stand_support`, above). The rows and
+their criteria are D2's, written before its first run. Fixed here:
+
+- `crates/ci/p4-stand.sh` runs `stand_wp4` after WP3, on a fresh stand of
+  its own started as WP3's (two attempts): `cargo test -p inim-transport
+  --test stand_wp4 --locked -- --ignored --test-threads=1`; files
+  `p4-wp4-test.log`, `p4-wp4.txt` (the rows, `WP4 SDk PASS|FAIL …`),
+  `wp4-stand-start.log`, `wp4-stand-ctl.log`, and `wp4-routers.tar.gz`
+  when it failed; `p4-run.txt` `wp4_stand_started attempts=N`, `wp4 rc=N`.
+  Until the file is in the tree: `wp4 skipped: no stand_wp4.rs`.
+- `p4-evidence.sh` **P11**: when `stand_wp4.rs` is in the tree, its one
+  line `//! rows: SD1 SD2 … SDn` lists the rows; `p4-wp4.txt` holds exactly
+  those rows in that order, each PASS; `p4-wp4-test.log` `test stand_wp4
+  ... ok`, `1 passed`, no FAILED; `wp4_stand_started attempts=1|2`, `wp4
+  rc=0`. Without the file: `wp4 skipped: no stand_wp4.rs` and no
+  `p4-wp4.txt`. `result.txt` shows `wp4: rows from …` or `wp4: no
+  stand_wp4.rs`; validation `P1-P11 ok`.
+- The job `p4-stand` may take 180 min (was 120).
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 

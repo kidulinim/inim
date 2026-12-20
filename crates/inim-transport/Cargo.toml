@@ -20,8 +20,10 @@ zeroize.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
 
 [dev-dependencies]
-# the stand test (tests/stand.rs) drives real nodes through the transport
-inim-node.workspace = true
+# the stand tests (tests/stand.rs, tests/stand_wp4.rs, tests/stand_support/)
+# drive real nodes through the transport; `sim` gives WP4 D2 its test hooks
+# (nothing of it runs unless called; never in a shipped binary)
+inim-node = { workspace = true, features = ["sim"] }
 inim-core.workspace = true
 inim-mls.workspace = true
 inim-wire.workspace = true

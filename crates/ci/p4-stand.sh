@@ -16,6 +16,10 @@
 #        revocation; TS18 … TS22, patch 2: lane 2): four profiles, each an
 #        inim-node with inim-transport; it restarts srv and cli itself
 #        (e1-stand.sh halt / relaunch)
+#   WP4  crates/inim-transport/tests/stand_wp4.rs (WP4 patch D2, the second
+#        expert's rows SD1 … SDn) on a fresh stand of its own after WP3's,
+#        started as WP3's; skipped while that file is not in the tree
+#        ("wp4 skipped: no stand_wp4.rs")
 #   WP5  crates/inimd/tests/router.rs after the WP3 stand stopped (rows
 #        RD1 … RD9, patch 5a): no stand; each row's inimd runs its own
 #        router as its child, on test network 77 (no peers, no reseed
@@ -35,7 +39,9 @@
 #       (the modes' router logs, only when a mode failed), wp3-stand-start.log,
 #       p4-wp3-test.log, p4-wp3.txt (one line per row), wp3-stand-ctl.log
 #       (e1-stand.sh halt / relaunch from the WP3 test), wp3-routers.tar.gz
-#       (router logs, only when the WP3 test failed), p4-wp5-test.log,
+#       (router logs, only when the WP3 test failed), wp4-stand-start.log,
+#       p4-wp4-test.log, p4-wp4.txt, wp4-stand-ctl.log, wp4-routers.tar.gz
+#       (the same for WP4, when it ran), p4-wp5-test.log,
 #       p4-wp5.txt (one line per row), wp5-logs.tar.gz (each row's inimd.log
 #       and router.log)
 # Exit: 0 only when the stand started and every test and mode passed.
@@ -184,6 +190,51 @@ if [ "$started3" != 0 ]; then
 fi
 rm -rf "$SOCK3"
 
+# WP4 patch D2: the second expert's stand rows on a fresh stand of their own,
+# started as WP3's (two attempts); the rows are listed in the test file's
+# "//! rows:" line (p4-evidence.sh P11)
+WP4_TEST="$ROOT/crates/inim-transport/tests/stand_wp4.rs"
+rc_wp4=0
+if [ -f "$WP4_TEST" ]; then
+  WDIR4="$WDIR-wp4"
+  E1MAT4="$E1MAT-wp4"
+  SOCK4=$(mktemp -d /tmp/inim-p4w4-XXXXXX)
+  rm -rf "$WDIR4" "$E1MAT4"
+  mkdir -p "$E1MAT4"
+  echo "$SOCK4" > "$E1MAT4/ctl.enable"
+  touch "$E1MAT4/srv-i2cp.enable"
+  started4=0
+  : > "$OUT/wp4-stand-start.log"
+  for attempt in 1 2; do
+    log "wp4_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" start 2>&1 | tee -a "$OUT/wp4-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/wp4-stand-start.log" && [ -S "$SOCK4/srv-i2cp.sock" ] && [ -S "$SOCK4/cli-ctl.sock" ]; then
+      started4=$attempt
+      break
+    fi
+    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop >> "$OUT/wp4-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "wp4_stand_started attempts=$started4"
+  rc_wp4=1
+  if [ "$started4" != 0 ]; then
+    t0=$(date +%s)
+    : > "$OUT/wp4-stand-ctl.log"
+    ( cd "$ROOT/crates" && WDIR="$WDIR4" E1MAT="$E1MAT4" INIM_STAND_SOCKDIR="$SOCK4" INIM_STAND_WDIR="$WDIR4" \
+        INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+        cargo test -p inim-transport --test stand_wp4 --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp4-test.log"
+    rc_wp4=${PIPESTATUS[0]}
+    log "wp4 rc=$rc_wp4 seconds=$(( $(date +%s) - t0 ))"
+    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop > "$OUT/wp4-stand-stop.log" 2>&1
+    if [ "$rc_wp4" != 0 ]; then
+      tar -czf "$OUT/wp4-routers.tar.gz" -C "$WDIR4" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+    fi
+  fi
+  rm -rf "$SOCK4"
+else
+  log "wp4 skipped: no stand_wp4.rs"
+fi
+
 # WP5 patch 5a: inimd runs the router (no stand; the WP3 stand has stopped)
 t0=$(date +%s)
 : > "$OUT/p4-wp5.txt"
@@ -201,4 +252,4 @@ pkill -f -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' 2>/dev/null || true
 [ -d "$OUT/wp5" ] && tar -czf "$OUT/wp5-logs.tar.gz" -C "$OUT" wp5 && rm -rf "$OUT/wp5"
 
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp5" = 0 ]
+[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ]

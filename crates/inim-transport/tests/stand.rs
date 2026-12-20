@@ -10,141 +10,30 @@
 //! - `INIM_STAND_WDIR`: the stand's directory (router.info files, logs);
 //! - `INIM_STAND_SCRIPT`: `e1-stand.sh` (halt / relaunch of a router);
 //! - optional `INIM_STAND_OUT`: directory for `p4-wp3.txt`, one line per row.
+//!
+//! The code it shares with WP4's `stand_wp4.rs` (profiles, stand control,
+//! rows, the contract) is in `stand_support/`.
+
+mod stand_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use inim_core::Key32;
 use inim_i2cp::base::b64_encode;
-use inim_i2cp::client::I2cp;
 use inim_i2cp::control::Control;
 use inim_i2cp::datagram::{self, PROTOCOL_DATAGRAM2};
-use inim_i2cp::keys::{LocalKeys, x25519_generate, x25519_public};
-use inim_i2cp::ls2::{create_leaseset2_body, now_secs};
-use inim_i2cp::msg::{FromRouter, Lookup, ToRouter, session_config};
-use inim_mls::cgka_traits::CgkaEngine;
-use inim_mls::cgka_traits::app_event::MarmotAppEvent;
-use inim_mls::cgka_traits::storage::GroupStorage;
-use inim_node::db::Direction;
-use inim_node::{
-    InviteOptions, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptions, Npub, RevocationState,
-};
-use inim_transport::{Config, Transport};
+use inim_i2cp::keys::x25519_public;
+use inim_i2cp::msg::{Lookup, ToRouter};
+use inim_node::{NodeError, NodeEvent, RevocationState};
+use inim_transport::Transport;
 use inim_transport_api::{
-    Action, ActionKind, DestHash, DownReason, EncKey, Event, Kind, LocalId, Refusal, RemoteRef,
-    Role,
+    Action, ActionKind, DestHash, DownReason, Event, Kind, LocalId, Refusal, RemoteRef, Role,
 };
 use inim_wire::contact::ContactCard;
-use sha2::{Digest, Sha256};
 use tokio::net::UnixStream;
-use zeroize::Zeroizing;
 
-fn env(k: &str) -> String {
-    std::env::var(k)
-        .unwrap_or_else(|_| panic!("{k} is not set (run through crates/ci/p4-stand.sh)"))
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-fn random32() -> [u8; 32] {
-    *x25519_generate().expect("random")
-}
-
-/// A router's identity hash from its `router.info` (identity = 387 bytes
-/// plus the certificate payload).
-fn router_hash(path: &PathBuf) -> [u8; 32] {
-    let d = std::fs::read(path).expect("router.info");
-    let n = 387 + usize::from(u16::from_be_bytes([d[385], d[386]]));
-    Sha256::digest(&d[..n]).into()
-}
-
-// ------------------------------------------------------------- profiles
-
-/// An action as handed to the transport (patch 1c reads the order and the
-/// contents of a revocation's actions).
-#[derive(Debug, Clone)]
-struct Act {
-    at: u64,
-    kind: ActionKind,
-    id: LocalId,
-    version: Option<u64>,
-    /// A5: the remote's hash; A6: the remote hash; A7: the target.
-    remote: Option<DestHash>,
-    /// A3: the client keys; A4: the statics.
-    keys: Vec<[u8; 32]>,
-    /// A1: the role.
-    role: Option<Role>,
-}
-
-impl Act {
-    fn of(at: u64, a: &Action) -> Act {
-        let (remote, keys) = match a {
-            Action::SetClients { keys, .. } => (None, keys.clone()),
-            Action::SetAllowlist { statics, .. } => (None, statics.clone()),
-            Action::SetCredential { remote, .. } => (Some(remote.hash()), vec![]),
-            Action::ClearCredential { remote_hash, .. } => (Some(*remote_hash), vec![]),
-            Action::Send { to, .. } => (Some(*to), vec![]),
-            _ => (None, vec![]),
-        };
-        let role = match a {
-            Action::OpenDestination { role, .. } => Some(*role),
-            _ => None,
-        };
-        Act {
-            at,
-            kind: a.kind(),
-            id: a.id(),
-            version: a.version(),
-            remote,
-            keys,
-            role,
-        }
-    }
-}
-
-/// TS10, TS17, TS22: the Destinations that went up (E5) since `since` and
-/// had no E3 since then. A Destination the node itself closed (A2) after its
-/// last E5 up is listed apart and does not count: an enrollment Destination
-/// reopened at a restart shortly before its closing time can go away before
-/// its E3 (owner decision 2026-12-20, CI run 50551344883). Returns
-/// (missing, closed by the node before E3).
-fn up_without_e3(
-    name: &str,
-    seen: &[(u64, Event)],
-    acts: &[Act],
-    since: u64,
-) -> (Vec<String>, Vec<String>) {
-    let mut last_up: BTreeMap<LocalId, u64> = BTreeMap::new();
-    for (at, e) in seen.iter().filter(|(at, _)| *at >= since) {
-        if let Event::DestinationState { id, up: true } = e {
-            last_up.insert(*id, *at);
-        }
-    }
-    let (mut missing, mut closed) = (vec![], vec![]);
-    for (id, up_at) in last_up {
-        let e3 = seen.iter().any(|(at, e)| {
-            *at >= since && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
-        });
-        if e3 {
-            continue;
-        }
-        let a2 = acts
-            .iter()
-            .any(|a| a.id == id && a.kind == ActionKind::A2 && a.at >= up_at);
-        if a2 {
-            closed.push(format!("{name} {id}"));
-        } else {
-            missing.push(format!("{name} {id}"));
-        }
-    }
-    (missing, closed)
-}
+use stand_support::*;
 
 #[test]
 fn up_without_e3_rule() {
@@ -181,483 +70,14 @@ fn up_without_e3_rule() {
     assert!(closed.is_empty());
 }
 
-struct Profile {
-    name: &'static str,
-    opts: NodeOptions,
-    cfg: Config,
-    node: Option<Node>,
-    tr: Option<Transport>,
-    /// TS7: (a remote lane's hash, its real LeaseSet key, the key this core
-    /// holds instead): the card it stored names another key (AC-T-08).
-    swap_remote: Option<(DestHash, [u8; 32], [u8; 32])>,
-    /// Every transport event, with its time (ms).
-    seen: Vec<(u64, Event)>,
-    nev: Vec<NodeEvent>,
-    /// Every local Destination hash ever opened (TS8).
-    dests: BTreeSet<DestHash>,
-    /// The last A3 version handed to the transport, per Destination.
-    a3: BTreeMap<LocalId, u64>,
-    /// The public LeaseSet key of each Destination this core opened.
-    ls_pub: BTreeMap<LocalId, [u8; 32]>,
-    /// Every action handed to the transport.
-    acts: Vec<Act>,
-    /// The hash of each Destination this core opened.
-    dest_hash: BTreeMap<LocalId, DestHash>,
-}
-
-impl Profile {
-    fn new(name: &'static str, dir: &std::path::Path, cfg: Config) -> Profile {
-        let opts = NodeOptions {
-            inim_db: dir.join(format!("{name}.inim.db")),
-            engine_db: dir.join(format!("{name}.engine.db")),
-            root: Key32::from_bytes(random32()),
-            nostr_secret: Key32::from_bytes(random32()),
-            clock: None,
-            monotonic: None,
-            lane_keys: LANE_KEYS,
-            lane_idle_s: inim_node::LANE_IDLE_S,
-        };
-        Profile {
-            name,
-            opts,
-            cfg,
-            node: None,
-            tr: None,
-            swap_remote: None,
-            seen: vec![],
-            nev: vec![],
-            dests: BTreeSet::new(),
-            a3: BTreeMap::new(),
-            ls_pub: BTreeMap::new(),
-            acts: vec![],
-            dest_hash: BTreeMap::new(),
-        }
-    }
-
-    /// Opens the node from its files and starts a transport (a core start).
-    fn start(&mut self) {
-        let n = Node::open(&self.opts, now_ms())
-            .unwrap_or_else(|e| panic!("{}: open {e:?}", self.name));
-        self.node = Some(n);
-        self.tr = Some(Transport::spawn(self.cfg.clone()));
-        self.flush();
-    }
-
-    /// Drops the node and the transport (a core stop: the transport's tasks
-    /// end their sessions).
-    fn stop(&mut self) {
-        self.node = None;
-        self.tr = None;
-    }
-
-    fn n(&mut self) -> &mut Node {
-        self.node.as_mut().expect("node running")
-    }
-
-    fn npub(&mut self) -> Npub {
-        self.n().npub()
-    }
-
-    fn flush(&mut self) {
-        let (Some(n), Some(t)) = (self.node.as_mut(), self.tr.as_ref()) else {
-            return;
-        };
-        let mut acts = n.take_actions();
-        for a in &mut acts {
-            if let Action::SetClients { id, version, .. } = a {
-                self.a3.insert(*id, *version);
-            }
-            if let Some((h, real, held)) = self.swap_remote {
-                // this core holds a card of that remote naming `held`: its
-                // credential and its lane's allowlist carry it
-                match a {
-                    Action::SetCredential { remote, .. } if remote.hash() == h => {
-                        remote.statics = vec![EncKey {
-                            enc_type: 4,
-                            key: held,
-                        }];
-                    }
-                    Action::SetAllowlist { statics, .. } => {
-                        for k in statics.iter_mut() {
-                            if *k == real {
-                                *k = held;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let Action::OpenDestination { id, keys, .. } = a {
-                if let Some(k) = keys.x25519_ls_key() {
-                    self.ls_pub.insert(*id, x25519_public(k));
-                }
-                let local = keys.local_keys();
-                self.dests.insert(local.destination().ident_hash());
-                self.dest_hash.insert(*id, local.destination().ident_hash());
-            }
-        }
-        let at = now_ms();
-        self.acts.extend(acts.iter().map(|a| Act::of(at, a)));
-        t.apply(acts);
-        self.nev.extend(n.take_events());
-    }
-
-    /// One round: transport events into the node, the node's timer.
-    fn step(&mut self) -> bool {
-        let mut progress = false;
-        loop {
-            let ev = match self.tr.as_mut() {
-                Some(t) => t.try_event(),
-                None => None,
-            };
-            let Some(ev) = ev else { break };
-            progress = true;
-            self.seen.push((now_ms(), ev.clone()));
-            if let Some(n) = self.node.as_mut() {
-                n.on_transport_event(ev, now_ms())
-                    .unwrap_or_else(|e| panic!("{}: event {e:?}", self.name));
-            }
-        }
-        if let Some(n) = self.node.as_mut()
-            && n.next_wake().is_some_and(|t| t <= now_ms())
-        {
-            n.on_tick(now_ms()).unwrap_or_else(|e| panic!("tick {e:?}"));
-            progress = true;
-        }
-        self.flush();
-        progress
-    }
-
-    fn events_since(&self, t: u64) -> impl Iterator<Item = &Event> {
-        self.seen
-            .iter()
-            .filter(move |(at, _)| *at >= t)
-            .map(|(_, e)| e)
-    }
-
-    /// The 1:1 group with `other`.
-    fn group_with(&mut self, other: &Npub) -> Option<Vec<u8>> {
-        let me = self.npub();
-        let want: BTreeSet<Vec<u8>> = [me.to_vec(), other.to_vec()].into();
-        let n = self.n();
-        for g in n.host().storage.list_groups().ok()? {
-            let ms: BTreeSet<Vec<u8>> = n
-                .host()
-                .engine
-                .members(&g)
-                .map(|ms| ms.iter().map(|m| m.id.as_slice().to_vec()).collect())
-                .unwrap_or_default();
-            if ms == want {
-                return Some(g.as_slice().to_vec());
-            }
-        }
-        None
-    }
-
-    fn texts(&mut self, group: &[u8]) -> Vec<String> {
-        self.n()
-            .db()
-            .messages(group)
-            .expect("messages")
-            .into_iter()
-            .filter(|r| r.direction == Direction::In && r.kind == 9)
-            .filter_map(|r| MarmotAppEvent::decode(&r.payload).ok().map(|a| a.content))
-            .collect()
-    }
-
-    /// The public LeaseSet key of lane 1 as this core opened it.
-    fn seen_lane_key(&mut self) -> Option<[u8; 32]> {
-        let id = self.n().lane1();
-        self.ls_pub.get(&id).copied()
-    }
-
-    fn lane(&mut self) -> (LocalId, DestHash) {
-        let n = self.n();
-        let id = n.lane1();
-        let h = n
-            .local_destinations()
-            .into_iter()
-            .find(|(i, _, _)| *i == id)
-            .map(|(_, _, h)| h)
-            .expect("lane 1");
-        (id, h)
-    }
-
-    fn ids_with_role(&mut self, f: impl Fn(&Role) -> bool) -> Vec<LocalId> {
-        self.n()
-            .local_destinations()
-            .into_iter()
-            .filter(|(_, r, _)| f(r))
-            .map(|(i, _, _)| i)
-            .collect()
-    }
-}
-
-/// Runs every profile until `pred` holds or `secs` pass.
-async fn run_until(
-    ps: &mut [Profile],
-    secs: u64,
-    mut extra: impl FnMut(),
-    mut pred: impl FnMut(&mut [Profile]) -> bool,
-) -> bool {
-    let end = Instant::now() + Duration::from_secs(secs);
-    loop {
-        if pred(ps) {
-            return true;
-        }
-        if Instant::now() >= end {
-            return false;
-        }
-        let mut progress = false;
-        for p in ps.iter_mut() {
-            progress |= p.step();
-        }
-        extra();
-        if !progress {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    }
-}
-
-struct Rows(Vec<String>);
-
-impl Rows {
-    fn row(&mut self, id: &str, ok: bool, detail: String) {
-        let line = format!("WP3 {id} {} {detail}", if ok { "PASS" } else { "FAIL" });
-        println!("{line}");
-        self.0.push(line);
-    }
-}
-
 const A: usize = 0;
 const B: usize = 1;
 const C: usize = 2;
 const D: usize = 3;
 /// The lane idle time of TS18 … TS21 (s).
 const LANE_IDLE_TEST_S: u64 = 60;
-
-fn texts_have(ps: &mut [Profile], who: usize, group: &[u8], text: &str) -> usize {
-    ps[who].texts(group).iter().filter(|t| *t == text).count()
-}
-
-/// One message each way between `x` and `y` in their 1:1 group; the
-/// seconds it took, or `None`.
-async fn talk(ps: &mut [Profile], x: usize, y: usize, tag: &str, secs: u64) -> Option<f64> {
-    let ny = ps[y].npub();
-    let nx = ps[x].npub();
-    let gx = ps[x].group_with(&ny)?;
-    let gy = ps[y].group_with(&nx)?;
-    let tx = format!("{tag}: {} to {}", ps[x].name, ps[y].name);
-    let ty = format!("{tag}: {} to {}", ps[y].name, ps[x].name);
-    let t0 = Instant::now();
-    let s = now_ms() / 1000;
-    ps[x].n().send_text(&gx, &tx, s, now_ms()).ok()?;
-    ps[y].n().send_text(&gy, &ty, s, now_ms()).ok()?;
-    ps[x].flush();
-    ps[y].flush();
-    let ok = run_until(
-        ps,
-        secs,
-        || {},
-        |ps| texts_have(ps, y, &gy, &tx) >= 1 && texts_have(ps, x, &gx, &ty) >= 1,
-    )
-    .await;
-    // delivered once
-    let once = texts_have(ps, y, &gy, &tx) == 1 && texts_have(ps, x, &gx, &ty) == 1;
-    (ok && once).then(|| t0.elapsed().as_secs_f64())
-}
-
-/// A one-time invitation of `invitee` by `inviter`, auto-accepted; the
-/// seconds until both sides are established.
-async fn enroll(ps: &mut [Profile], inviter: usize, invitee: usize, secs: u64) -> Option<f64> {
-    let t0 = Instant::now();
-    let o = InviteOptions {
-        lifetime_s: 3600,
-        auto_accept: true,
-        name: None,
-    };
-    let t_inv = now_ms();
-    let (id, uri) = ps[inviter].n().create_invitation(&o, now_ms()).ok()?;
-    ps[inviter].flush();
-    // the invitation is handed over once its client list is verified (E3):
-    // an earlier first attempt would only wait in the frame layer's retries
-    let enr = ps[inviter].ids_with_role(|r| matches!(r, Role::Enrollment));
-    let want = enr
-        .first()
-        .and_then(|e| ps[inviter].a3.get(e).copied().map(|v| (*e, v)))?;
-    let verified = run_until(
-        ps,
-        180,
-        || {},
-        |ps| {
-            ps[inviter].events_since(t_inv).any(|e| {
-                matches!(e, Event::LeaseSetVerified { id, version } if *id == want.0 && *version >= want.1)
-            })
-        },
-    )
-    .await;
-    if !verified {
-        return None;
-    }
-    ps[invitee]
-        .n()
-        .use_invitation(&uri, None, None, now_ms())
-        .ok()?;
-    ps[invitee].flush();
-    let a = ps[inviter].npub();
-    let b = ps[invitee].npub();
-    let ok = run_until(
-        ps,
-        secs,
-        || {},
-        |ps| {
-            let s1 = ps[invitee].n().enrollment_state(&id, &a).ok().flatten();
-            let s2 = ps[inviter]
-                .n()
-                .db()
-                .claim(&id, &b)
-                .ok()
-                .flatten()
-                .map(|c| c.state);
-            s1.as_deref() == Some("established") && s2.as_deref() == Some("established")
-        },
-    )
-    .await;
-    if !ok {
-        return None;
-    }
-    // and the 1:1 group (created on the acknowledgement)
-    let ok = run_until(
-        ps,
-        secs,
-        || {},
-        |ps| ps[inviter].group_with(&b).is_some() && ps[invitee].group_with(&a).is_some(),
-    )
-    .await;
-    ok.then(|| t0.elapsed().as_secs_f64())
-}
-
-/// Runs `e1-stand.sh` with its output in `wp3-stand-ctl.log` (in
-/// `INIM_STAND_OUT`, else the temporary directory), never in the test's
-/// own output: libtest's "test stand_wp3 ... ok" stays one line (run
-/// 50457693488: the script's lines split it and check P7 failed). A file,
-/// not a pipe: a router the script starts in the background cannot hold
-/// the test up.
-fn stand(script: &str, args: &[&str]) {
-    use std::io::Write as _;
-    let dir = std::env::var("INIM_STAND_OUT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let path = dir.join("wp3-stand-ctl.log");
-    let mut log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .expect("wp3-stand-ctl.log");
-    let _ = writeln!(log, "$ e1-stand.sh {}", args.join(" "));
-    let err = log.try_clone().expect("wp3-stand-ctl.log");
-    let s = std::process::Command::new("bash")
-        .arg(script)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(log)
-        .stderr(err)
-        .status()
-        .expect("e1-stand.sh");
-    assert!(
-        s.success(),
-        "e1-stand.sh {args:?}: {s}, output in {}",
-        path.display()
-    );
-}
-
-fn e5(ev: &Event, id: LocalId, up: bool) -> bool {
-    matches!(ev, Event::DestinationState { id: i, up: u } if *i == id && *u == up)
-}
-
-// ---------------------------------------------------------------- Mallory
-
-/// A Destination that is no contact of Alice's but holds a credential for
-/// her lane (TS3: Bob's, leaked: it can read her LeaseSet and send to it;
-/// TS14: Bob's after his revocation, then Carol's).
-struct Mallory {
-    keys: LocalKeys,
-    ls_priv: Zeroizing<[u8; 32]>,
-    conn: I2cp<UnixStream>,
-    session: u16,
-    last_published: u32,
-    reply: Option<inim_i2cp::Destination>,
-    /// HostReply results by request id.
-    answers: BTreeMap<u32, u8>,
-    /// The router asked for a LeaseSet: its tunnels are built.
-    leased: bool,
-}
-
-impl Mallory {
-    async fn open(dir: &str, opts: &BTreeMap<String, String>) -> Mallory {
-        let keys = LocalKeys::generate().expect("keys");
-        let s = UnixStream::connect(format!("{dir}/cli-i2cp.sock"))
-            .await
-            .expect("cli i2cp");
-        let mut conn = I2cp::connect(s).await.expect("i2cp");
-        let mut o = opts.clone();
-        o.insert("i2cp.dontPublishLeaseSet".into(), "true".into());
-        let cfg = session_config(&keys, &o, conn.router_date_ms()).expect("config");
-        let mut early = vec![];
-        let session = conn.create_session(cfg, &mut early).await.expect("session");
-        Mallory {
-            keys,
-            ls_priv: x25519_generate().expect("key"),
-            conn,
-            session,
-            last_published: 0,
-            reply: None,
-            answers: BTreeMap::new(),
-            leased: false,
-        }
-    }
-
-    async fn pump(&mut self, ms: u64) {
-        let end = Instant::now() + Duration::from_millis(ms);
-        while let Ok(Ok(m)) = tokio::time::timeout_at(end.into(), self.conn.recv()).await {
-            match m {
-                FromRouter::RequestVariableLeaseSet { leases, .. } => {
-                    self.leased = true;
-                    while now_secs() <= self.last_published {
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                    self.last_published = now_secs();
-                    let body = create_leaseset2_body(
-                        &self.keys,
-                        &self.ls_priv,
-                        &leases,
-                        self.last_published,
-                    )
-                    .expect("LeaseSet");
-                    let _ = self
-                        .conn
-                        .send(&ToRouter::CreateLeaseSet2 {
-                            session: self.session,
-                            body: body.to_vec(),
-                        })
-                        .await;
-                }
-                FromRouter::HostReply {
-                    request_id,
-                    result,
-                    dest,
-                    ..
-                } => {
-                    self.answers.insert(request_id, result);
-                    if result == 0 {
-                        self.reply = dest;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
+/// The stand control log of this test.
+const STAND_CTL_LOG: &str = "wp3-stand-ctl.log";
 
 // ------------------------------------------------------------------- test
 
@@ -670,21 +90,9 @@ async fn stand_wp3() {
     let tmp = std::env::temp_dir().join(format!("inim-p4-wp3-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).expect("tmp");
 
-    // E-7: every session's tunnels on the two floodfills, two hops; the
-    // routers restarted here are then never a hop
-    let ff: Vec<String> = ["ff1", "ff2"]
-        .iter()
-        .map(|f| b64_encode(&router_hash(&wdir.join(f).join("data/router.info"))))
-        .collect();
-    let mut extra = BTreeMap::new();
-    extra.insert("inbound.length".to_owned(), "2".to_owned());
-    extra.insert("outbound.length".to_owned(), "2".to_owned());
-    extra.insert("explicitPeers".to_owned(), ff.join(","));
-    let cfg = |r: &str| Config {
-        i2cp: PathBuf::from(format!("{dir}/{r}-i2cp.sock")),
-        control: PathBuf::from(format!("{dir}/{r}-ctl.sock")),
-        session_options: extra.clone(),
-    };
+    // E-7: every session's tunnels on the two floodfills, two hops
+    let extra = stand_options(&wdir);
+    let cfg = |r: &str| config(&dir, r, &extra);
     let mut ps = vec![
         Profile::new("alice", &tmp, cfg("srv")),
         Profile::new("bob", &tmp, cfg("cli")),
@@ -695,14 +103,9 @@ async fn stand_wp3() {
     for p in ps.iter_mut().take(D) {
         p.start();
     }
-    let mut rows = Rows(vec![]);
+    let mut rows = Rows::new("WP3");
     let r = run(&mut ps, &mut rows, &dir, &wdir, &script, &extra).await;
-    if let Ok(out) = std::env::var("INIM_STAND_OUT") {
-        let _ = std::fs::write(
-            PathBuf::from(out).join("p4-wp3.txt"),
-            rows.0.join("\n") + "\n",
-        );
-    }
+    rows.write("p4-wp3.txt");
     for p in ps.iter_mut() {
         let s = p.tr.as_ref().map(Transport::stats).unwrap_or_default();
         println!("stats {}: {s:?}", p.name);
@@ -712,7 +115,7 @@ async fn stand_wp3() {
     if let Err(e) = r {
         panic!("{e}");
     }
-    let failed: Vec<&String> = rows.0.iter().filter(|l| l.contains(" FAIL ")).collect();
+    let failed = rows.failed();
     assert!(failed.is_empty(), "failed rows: {failed:?}");
 }
 
@@ -867,7 +270,7 @@ async fn run(
     // Destinations, the desired state applied again, delivery resumes
     let a_ids = ps[A].ids_with_role(|r| matches!(r, Role::Lane { .. }));
     let t4 = now_ms();
-    stand(script, &["halt", "srv", "term"]);
+    stand(STAND_CTL_LOG, script, &["halt", "srv", "term"]);
     let down = run_until(
         ps,
         60,
@@ -880,7 +283,7 @@ async fn run(
     )
     .await;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    stand(script, &["relaunch", "srv"]);
+    stand(STAND_CTL_LOG, script, &["relaunch", "srv"]);
     let up = run_until(
         ps,
         240,
@@ -905,7 +308,7 @@ async fn run(
     // TS5: router restart (cli, SIGKILL): Bob's and Carol's side
     let b_ids = ps[B].ids_with_role(|r| matches!(r, Role::Lane { .. }));
     let t5 = now_ms();
-    stand(script, &["halt", "cli", "kill"]);
+    stand(STAND_CTL_LOG, script, &["halt", "cli", "kill"]);
     let down = run_until(
         ps,
         60,
@@ -918,7 +321,7 @@ async fn run(
     )
     .await;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    stand(script, &["relaunch", "cli"]);
+    stand(STAND_CTL_LOG, script, &["relaunch", "cli"]);
     let up = run_until(
         ps,
         240,
@@ -1103,81 +506,6 @@ async fn run(
 
     revocation(ps, rows, dir, extra, &a_ids).await?;
     lanes(ps, rows, dir, &a_ids).await
-}
-
-// ------------------------------------------------------------ patch 1c
-
-/// A contact as a node holds it (read before a revocation deletes the row).
-struct Contact {
-    /// This node's lane the contact is placed in.
-    local_id: LocalId,
-    /// The contact's lane, from its card.
-    remote: RemoteRef,
-    /// The client key this node put on its lane's list for the contact.
-    client_key: [u8; 32],
-    /// This node's credential for the contact's lane.
-    credential: Zeroizing<[u8; 32]>,
-}
-
-fn card_ref(card: &ContactCard) -> RemoteRef {
-    RemoteRef {
-        signing: card.dest.signing,
-        crypto: card.dest.crypto,
-        padding: card.dest.padding,
-        statics: card
-            .statics
-            .iter()
-            .map(|s| EncKey {
-                enc_type: s.enc_type,
-                key: s.key,
-            })
-            .collect(),
-    }
-}
-
-fn contact(p: &mut Profile, other: &Npub) -> Result<Contact, String> {
-    let name = p.name;
-    let rows = p.n().db().peer_lanes().map_err(|e| format!("{e:?}"))?;
-    let row = rows
-        .into_iter()
-        .find(|r| r.npub == *other)
-        .ok_or_else(|| format!("{name} has no lane row for that contact"))?;
-    let card = ContactCard::decode(&row.card).map_err(|e| format!("{e:?}"))?;
-    Ok(Contact {
-        local_id: row.local_id,
-        remote: card_ref(&card),
-        client_key: row.client_key,
-        credential: row.credential.clone(),
-    })
-}
-
-async fn ctl(dir: &str, router: &str) -> Result<Control<UnixStream>, String> {
-    let s = UnixStream::connect(format!("{dir}/{router}-ctl.sock"))
-        .await
-        .map_err(|e| e.to_string())?;
-    Control::connect(s).await.map_err(|e| e.to_string())
-}
-
-/// One HostLookup of `b33` by `m`; the router's result (0: resolved), or
-/// `None` without an answer in about 35 s. The profiles keep running.
-async fn lookup(m: &mut Mallory, ps: &mut [Profile], b33: &str, req: u32) -> Option<u8> {
-    let _ = m
-        .conn
-        .send(&ToRouter::HostLookup {
-            session: m.session,
-            request_id: req,
-            timeout_ms: 20_000,
-            query: Lookup::Name(b33.to_owned()),
-        })
-        .await;
-    for _ in 0..25 {
-        m.pump(400).await;
-        run_until(ps, 1, || {}, |_| false).await;
-        if let Some(r) = m.answers.get(&req) {
-            return Some(*r);
-        }
-    }
-    None
 }
 
 fn lanes_up(ps: &[Profile], ids: &[LocalId], since: u64) -> bool {
@@ -1620,37 +948,16 @@ async fn revocation(
     );
 
     // TS17: the contract during TS11 … TS16
-    let mut e8s = vec![];
-    let mut e2 = 0;
-    let mut e6 = 0;
-    let mut missing = vec![];
-    let mut closed = vec![];
-    for p in ps.iter() {
-        for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t11) {
-            match e {
-                Event::Refused {
-                    id, action, reason, ..
-                } => e8s.push((p.name, *id, *action, reason.clone())),
-                Event::SendRefused { .. } => e2 += 1,
-                Event::PeerKeyMismatch { .. } => e6 += 1,
-                _ => {}
-            }
-        }
-        let (m, c) = up_without_e3(p.name, &p.seen, &p.acts, t11);
-        missing.extend(m);
-        closed.extend(c);
-    }
-    let only_ts13 = e8s.len() == 1
-        && e8s[0].0 == "alice"
-        && e8s[0].1 == a_lane
-        && e8s[0].2 == ActionKind::A7
-        && e8s[0].3 == Refusal::UnknownRemote;
+    let c = Contract::of(ps, t11);
+    let only_ts13 = c.e8.len() == 1
+        && c.e8[0].0 == "alice"
+        && c.e8[0].1 == a_lane
+        && c.e8[0].2 == ActionKind::A7
+        && c.e8[0].3 == Refusal::UnknownRemote;
     rows.row(
         "TS17",
-        only_ts13 && e2 == 0 && e6 == 0 && missing.is_empty(),
-        format!(
-            "E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?} (closed by the node before E3: {closed:?})"
-        ),
+        only_ts13 && c.e2 == 0 && c.e6 == 0 && c.missing.is_empty(),
+        c.detail(),
     );
     Ok(())
 }
@@ -1962,47 +1269,7 @@ async fn lanes(
     );
 
     // TS22: the contract during TS18 … TS21
-    let mut e8s = vec![];
-    let mut e2 = 0;
-    let mut e6 = 0;
-    let mut missing = vec![];
-    let mut closed = vec![];
-    for p in ps.iter() {
-        for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t18) {
-            match e {
-                Event::Refused {
-                    id, action, reason, ..
-                } => e8s.push((p.name, *id, *action, reason.clone())),
-                Event::SendRefused { .. } => e2 += 1,
-                Event::PeerKeyMismatch { .. } => e6 += 1,
-                _ => {}
-            }
-        }
-        let (m, c) = up_without_e3(p.name, &p.seen, &p.acts, t18);
-        missing.extend(m);
-        closed.extend(c);
-    }
-    rows.row(
-        "TS22",
-        e8s.is_empty() && e2 == 0 && e6 == 0 && missing.is_empty(),
-        format!(
-            "E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?} (closed by the node before E3: {closed:?})"
-        ),
-    );
+    let c = Contract::of(ps, t18);
+    rows.row("TS22", c.clean(), c.detail());
     Ok(())
-}
-
-fn kind_name(e: &Event) -> String {
-    match e {
-        Event::Datagram { .. } => "E1",
-        Event::SendRefused { .. } => "E2",
-        Event::LeaseSetVerified { .. } => "E3",
-        Event::AllowlistApplied { .. } => "E4",
-        Event::DestinationState { .. } => "E5",
-        Event::PeerKeyMismatch { .. } => "E6",
-        Event::SessionDown { .. } => "E7",
-        Event::Refused { .. } => "E8",
-        Event::CredentialCleared { .. } => "E9",
-    }
-    .to_owned()
 }

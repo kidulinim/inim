@@ -669,6 +669,45 @@ is one function in `stand.rs` (`up_without_e3`) with its own test,
 builds; fmt and clippy clean. The run of record for C2 is the first
 `p4-stand` run after the amendment.
 
+### LN4 and the shared stand code (2026-12-21)
+
+**Status:** implemented 2026-12-21 (first expert), with WP4 patch D2's
+stand wiring (WP4 below); CI run pending. Criteria:
+[p4-test-matrix.md](p4-test-matrix.md), end of WP3.
+
+- **LN4.** After C2b the second expert asked whether other paths free a lane
+  without an immediate check (an idle node wakes only at `next_wake`). Read
+  path by path (`end_request`, the inviter's answer `consumed` or `expired`,
+  a claim that fails, a revocation): each takes keys out of the lane's
+  client list and allowlist (A3, A4), and the answer (E3, E4) syncs the
+  lanes. A first try on the simulated network confirmed it: Bob's request
+  on Carol's used invitation, unanswered and given up after 7199 s (the
+  invitation's hour plus `BOOTSTRAP_EXTRA_S`), lane 2 closed exactly 60 s
+  later. My earlier answer to the second expert (that such paths wait) was
+  wrong; no code change, LN4 keeps the path to it and `sync_lanes` states
+  the rule. Locally LN1 … LN4 pass (LN4 7 s).
+- **The shared stand code.** `stand.rs` (2008 lines) split into
+  `stand_support/mod.rs` (the profile, stand control, options, rows,
+  `Mallory`, `up_without_e3`, `Contract`) and `stand.rs` (TS1 … TS22 and the
+  rule's test). TS17 and TS22 use `Contract` with the same row text.
+  `inim-node` as a dev-dependency of `inim-transport` with `sim`.
+- **D2's stand wiring:** the WP4 block of `p4-stand.sh`, `p4-evidence.sh`
+  P11 (checked locally on fixtures: no file and skipped; no file, not
+  skipped; rows as listed; a row missing; a FAIL row; two `rows:` lines;
+  a first version stopped the script under `dash` with `set -e` when the
+  file was absent — a final `[ -f … ] && fail` — now an `if`), the job's
+  limit 180 min.
+
+Local stand run of the split `stand.rs` (the WP3 block of `p4-stand.sh`
+by hand, router series `0001` … `0022` with test hooks, two cores, 1455 s):
+21 of 22 rows PASS, TS17 and TS22 with `Contract` print as before
+(`closed by the node before E3: []`). TS12 failed: `sessions_closed 0`,
+router `ecies_sessions 1→1` — Bob's ratchet session at Alice's router had
+ended 20 s before the revocation (`srv`: `59 ECIESx25519 tags expired` at
+19:51:00, `allowlist.remove` at 19:51:20); on this machine TS11's and
+TS12's talks took 162 s and 153 s (CI: 51 s and under 0.1 s). TS12's code is
+not touched by the split; CI decides.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

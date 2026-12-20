@@ -1,6 +1,7 @@
 //! Phase 4 WP3 patch 2: lanes on the simulated network — an emptied extra
 //! lane closes and its keys go (ADR-023 item 6), the cap of eight lanes and
-//! the numbers of new lanes (item 7). Rows LN1 … LN3 of
+//! the numbers of new lanes (item 7); a lane freed without a revocation
+//! (LN4, 2026-12-21). Rows LN1 … LN4 of
 //! docs/plans/p4-test-matrix.md; placement and the card per lane are B1's
 //! EN8.
 mod support;
@@ -410,4 +411,90 @@ fn ln3_cap_and_lane_numbers() {
     report(
         "LN3 the cap: eight contacts in lanes 1 … 8; Alice using an invitation refused lanes_full; a ninth auto-accept request pending and told (EnrollRequest), no error out of the event, accepting it refused lanes_full; lane 3 retired after its contact's revocation, the request accepted into a new lane numbered 3, messages both ways; no E8",
     );
+}
+
+// ------------------------------------------------------------------ LN4
+
+/// LN4: a lane freed without a revocation closes too. Bob's request on an
+/// invitation already used by Carol is never answered (Alice's enrollment
+/// Destination for it is gone); when Bob gives it up (`rejected`), the end
+/// takes the bootstrap key out of his lane 2's client list and allowlist (A3,
+/// A4), and their answers (E3, E4) sync the lanes: lane 2 gets its closing
+/// time and closes `lane_idle_s` later, with no wake of its own. Every path
+/// that frees a lane in enrollment and revocation ends this way; patch C2b's
+/// offer slot, with no key in the lists, calls `sync_lanes` itself (OF7).
+#[test]
+fn ln4_a_lane_freed_by_an_ended_request_closes() {
+    let mut net = SimNet::unpaired(&["alice", "bob", "carol", "dan"], 304).expect("net");
+    net.set_lane_keys("bob", 1).expect("lane size");
+    net.set_lane_idle("bob", IDLE_S).expect("idle");
+    enroll(&mut net, "dan", "bob");
+    let l1 = lane_row(&mut net, "bob", 1).expect("bob's lane 1");
+    let (id, uri) = invite(&mut net, "alice", &opts(true));
+    use_uri(&mut net, "carol", &uri);
+    assert!(
+        run_until(&mut net, 300_000, |n| established(n, "alice", "carol", &id)),
+        "carol not established"
+    );
+    use_uri(&mut net, "bob", &uri);
+    let l2 = lane_row(&mut net, "bob", 2).expect("bob's request in his lane 2");
+    let alice = net.npub("alice");
+    let t_use = net.now;
+    let mut before = net.now;
+    let ended = loop {
+        let st = net.n("bob").enrollment_state(&id, &alice).expect("state");
+        if st.as_deref() == Some("rejected") {
+            break true;
+        }
+        assert_eq!(st.as_deref(), Some("requested"), "until it is given up");
+        if net.now > t_use + 14_400_000 {
+            break false;
+        }
+        before = net.now;
+        if net.next_event().is_none() {
+            break false;
+        }
+        net.step().expect("step");
+    };
+    assert!(ended, "bob's request not given up within 4 h");
+    let t = net.now;
+    // the end: the lists of lane 2 without the bootstrap key
+    let a3 = handed(&net, "bob", l2, ActionKind::A3, before);
+    let a4 = handed(&net, "bob", l2, ActionKind::A4, before);
+    assert!(
+        a3.is_some() && a4.is_some(),
+        "A3 {a3:?} A4 {a4:?} at the end"
+    );
+    assert!(
+        !run_until(&mut net, IDLE_S * 1000 - 1, |n| handed(
+            n,
+            "bob",
+            l2,
+            ActionKind::A2,
+            t
+        )
+        .is_some()),
+        "lane 2 closed before its time"
+    );
+    assert!(
+        run_until(&mut net, 10_000, |n| handed(
+            n,
+            "bob",
+            l2,
+            ActionKind::A2,
+            t
+        )
+        .is_some()),
+        "lane 2 not closed 10 s after its time"
+    );
+    let at = handed(&net, "bob", l2, ActionKind::A2, t).expect("A2");
+    assert_eq!(lane_row(&mut net, "bob", 2), None, "row and keys deleted");
+    assert_eq!(lane_row(&mut net, "bob", 1), Some(l1), "lane 1 kept");
+    assert_eq!(net.n("bob").stat("lane_retired"), 1);
+    assert!(net.refusals.is_empty(), "E8 {:?}", net.refusals);
+    report(&format!(
+        "LN4 a lane freed without a revocation closes: Bob's request on Carol's used invitation in his lane 2, given up (rejected) {} s after it was made, A3 and A4 of lane 2 at the end, lane 2 closed (A2) {} ms after the end (idle {IDLE_S} s), its row and keys deleted, lane 1 kept; no E8",
+        (t - t_use) / 1000,
+        at - t
+    ));
 }

@@ -24,10 +24,12 @@ name: build-core
 #           against it; inim-els against i2pd's own code (tests/live.rs) and
 #           the ADR-018 stand modes els1 els2 elsdeny elsrevoke with the Rust
 #           Encrypted LeaseSet builder (e1-run.sh, E1_ELS_BUILDER); the
-#           transport on its own stand (WP3); inimd running the router as its
-#           child (WP5a, crates/inimd/tests/router.rs, no stand)
+#           transport on its own stand (WP3); WP4 D2's stand rows on their
+#           own stand (crates/inim-transport/tests/stand_wp4.rs, once it is
+#           in the tree); inimd running the router as its child (WP5a,
+#           crates/inimd/tests/router.rs, no stand)
 #           (crates/ci/p4-stand.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P10
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P11
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # workflow_dispatch only, like build-i2pd-fork: one run per SHA.
@@ -177,7 +179,7 @@ jobs:
 
   p4-stand:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b, 1c and 2 rows); WP5a ~8 min (RD5 hang ~2.5 min, RD9 reseed give-up ~3.5 min)
+    timeout-minutes: 180  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b, 1c and 2 rows); WP4 D2 its own stand ~3 min start + its rows; WP5a ~8 min (RD5 hang ~2.5 min, RD9 reseed give-up ~3.5 min)
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write
