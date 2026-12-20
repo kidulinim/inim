@@ -747,3 +747,9 @@ Each row prints `WP5 RDn PASS …` into `p4-wp5.txt` with its measured facts.
 Evidence: `p4-evidence.sh` **P10**: rows RD1 … RD9 in this order, each PASS;
 the nine tests ok, `9 passed`; `wp5 rc=0`; `wp5_leftover_routers 0`
 (`validation: P1-P10 ok`). `core-evidence.sh` C1 lists RU1 … RU5.
+
+**Met** in CI run [50668837916](https://github.com/kidulinim/inim/actions/runs/50668837916)
+(commit `85c3941`; results: [p4-results.md](p4-results.md)): RU1 … RU5 in
+job `core` (C1–C9 ok, 251 tests), RD1 … RD9 PASS in job `p4-stand` (P1–P10
+ok; WP3's TS1 … TS22 PASS in the same run). No criterion changed after its
+first run.

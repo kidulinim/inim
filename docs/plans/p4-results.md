@@ -1365,9 +1365,33 @@ slightly above it; V1 runs `SimNet::new` pairs, where no offer is made.
 
 ### Patch 5a — the router under `inimd`
 
-**Status:** implemented 2026-12-20, rebased 2026-12-21 on `c450a98`
-(close-out of WP4 C2b; no code conflict); CI run pending. No register row closes
-with it (AC-P4-D07's groundwork; spec §7.8's reseed options).
+**Status:** **complete** — CI run of record
+[50668837916](https://github.com/kidulinim/inim/actions/runs/50668837916)
+on `85c3941` (implemented 2026-12-20, rebased 2026-12-21 on `c450a98`, the
+close-out of WP4 C2b, without a code conflict). No register row closes with
+it (AC-P4-D07's groundwork; spec §7.8's reseed options).
+
+Run of record, verified by L2 in `ci-evidence`
+(`runs/85c394157ca2bcf49957e1d7794f6c9c7d24fd66/{core,p4}/50668837916-1/`):
+job `core` success, `C1-C9 ok`, 251 tests (246 + RU1 … RU5); job
+`p4-stand` success, stand started in one attempt, `P1-P10 ok`, WP3's TS1 …
+TS22 PASS (`wp3 rc=0`, 1286 s), `wp5 rc=0` (433 s), `wp5_leftover_routers
+0`; `rd1` … `rd9` ok, `9 passed` in 371.34 s.
+
+| Row | CI result (`p4-wp5.txt`) |
+|---|---|
+| RD1 | ready 0.3 s; process group = its pid; environment empty; `i2pd.conf` 0600, `router/` 0700, sockets 0600; transit on, 50 %, applied |
+| RD2 | 5 s uninitialized without a router; ready 0.3 s after `initialize` |
+| RD3 | one TCP listener (NTCP2, port 17128), no UDP socket, Unix listeners `i2cp.sock` and `ctl.sock` |
+| RD4 | SIGKILL: new router ready 1.3 s later, restarts 1, `ended by signal 9` |
+| RD5 | SIGSTOP: killed after three failed checks, new router ready 136 s later |
+| RD6 | `shutdown`: `inimd` exit 0 in 0.8 s, router gone |
+| RD7 | the leftover router stopped, new router ready 1.0 s after the start, `leftovers_stopped` 1 |
+| RD8 | `INIM fork F-8: control channel cannot start: another process listens on …/router/ctl.sock`; restarts at 1.0, 3.0, 7.0 s (gaps 2.0 and 4.0 s); ready 8.3 s after the socket was freed |
+| RD9 | 70 reseed downloads, each refused by the proxy; `info` while starting `Reseed: Failed to reseed from servers. Waiting for 30 seconds`; ready 180 s after `initialize`; TCP 28398 (NTCP2) and UDP 28398 (SSU2, the same port); no TCP off the host |
+
+The same numbers as the local run (RD5 136 s, RD9 180 s): the timings are
+the router's own (three health checks of 30 s plus 15 s, the reseed's 180 s).
 
 What it adds (criteria in [p4-test-matrix.md](p4-test-matrix.md), WP5
 patch 5a; design [p4-router.md](p4-router.md); ADR-008 "Implemented for
