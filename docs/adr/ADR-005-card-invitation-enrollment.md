@@ -156,7 +156,9 @@ MLS sender's.
    expiry = invitation expiry + 1 h); adds the enrollment Destination's
    static key to that lane's allowlist; puts `ik_priv` in the key ring for
    the enrollment Destination's b33; creates a KeyPackage.
-3. **Bob → Alice `ENROLL_REQ`** to the enrollment Destination, from his lane.
+3. **Bob → Alice `ENROLL_REQ`** to the enrollment Destination, from his
+   lane, once its LeaseSet lists `kAB_pub` (E3 for that client-list
+   version; owner decision 2026-12-20, patch D1 note 1).
 4. **Alice validates:** invitation valid, unexpired, unused; signatures; the
    sending Destination (Datagram2, router-proven, F-9) equals the hash in
    Bob's card; KeyPackage valid (engine validation incl. the account
@@ -552,7 +554,8 @@ open, or what the implementation showed:
    owner's lane. Owner decision 2026-12-20: E8 gets `remote` (A5: the
    remote's hash; A6: `remote_hash`; A7: the target; else none), ADR-025
    amended with WP3 patch 2; the node matches a refused A5 by it, whenever
-   it comes, in WP4 patch D (with an RT4 case for it).
+   it comes, in WP4 patch D (with an RT4 case for it) — done in patch D1
+   (its note 3; the 30-second rule is gone).
 6. **An unrotated bootstrap key** (spec §6.5 step 8): at the end of its
    window (the invitation's expiry + 1 h; for a link the request's 14 days)
    the owner removes it from its list (A3), stores its row `expired` with
@@ -683,6 +686,53 @@ Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
    (expired, no group shared any more, refused) the lanes are synchronised
    at once: an idle node's next wake does not include the periodic lane
    check, so a lane that held only that offer would otherwise wait.
+
+## Implementation notes (patch D1)
+
+Phase 4 WP4 patch D1, 2026-12-21: two owner decisions of 2026-12-20 in
+`inim-node` (`node/enroll.rs`, `node/rotation.rs`, `node/dests.rs`,
+`node/revoke.rs`; no migration), on the simulated network (rows RQ1 and
+RF1, and the amendments of EN7 and RT4, of
+[p4-test-matrix.md](../plans/p4-test-matrix.md)). Patch D2 brings the
+stand scenarios.
+
+1. **A request waits for its lane's E3** (step 3 as amended). A requester
+   (one-time invitation or link) sends `ENROLL_REQ` only after E3 for the
+   client-list version of its lane that holds `kAB_pub` (step 2), as the
+   inviter's `ENROLL_RESP` already waits for the version that holds
+   `kBA_pub` (step 5). Before, a request could reach the inviter while the
+   requester's LeaseSet did not list `kAB_pub` yet, and the inviter's
+   answer and Welcome were looked up with a key off the list until the
+   publication. The version waited for is kept in memory; after a start
+   the request waits for the lane's first E3 since the start (the start's
+   A3 publishes the stored list, which holds `kAB_pub`). Once it leaves,
+   the frame layer sends it again as before.
+2. **A refused A3 that an enrollment waits for** goes out again as a newer
+   client-list version after the backoff of a rotation (C1 note 5: 3 s,
+   doubling, at most 10 min): the requester's A3 that holds `kAB_pub` and
+   the inviter's accepting A3 that holds `kBA_pub` (`enroll_retry`,
+   `enroll_a3_again`). Before, only a rotation's refused A3 came again; an
+   enrollment waited for an E3 that never came, to its bootstrap expiry.
+3. **A refused A5 is matched by its remote** (ADR-025 E8 `remote`): when
+   the Destination's desired state (the credentials a start would hand out
+   for it) holds one for the remote E8 names, the node hands that A5 out
+   again, with the credential held then, after the same backoff, whenever
+   the E8 comes — after a reconnection to the router too. That is every
+   A5, not only a rotation's: a peer's of a lane (made by enrollment or met
+   by an offer; after a start, a migration, a rotation), an invitation's I
+   used (for the inviter's enrollment or link Destination), a claim's at my
+   enrollment or link Destination (`a5_retry`, `a5_again`;
+   `rotation_retry`, `rotation_a5_again` for a rotated credential). The
+   30-second rule of C1 note 5 is gone. An E8 for an A5 that names no
+   remote the Destination holds a credential for changes nothing
+   (`refused_a5_unmatched`), and one whose credential went meanwhile is not
+   sent again. Until the A5 is taken, a send to that remote gets E8
+   `UnknownRemote` and the frame layer sends it again.
+4. **A refused A6 fails only its revocation:** with E8's remote, the
+   revocation whose credential it was (`remote_hash`) is `failed`, not every
+   revocation pending on that lane (B2 note 7: `failed` = an E8 for one of
+   its actions). An E8 for A3 or A4 fails, as before, each revocation
+   whose version it covers.
 
 ## Destination migration (lost device)
 

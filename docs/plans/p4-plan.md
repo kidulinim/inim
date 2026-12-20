@@ -184,14 +184,18 @@ of an unanswered offer (14 days; migration `0008`, row OF7; found by the
 first expert after C2 was delivered) — complete, CI run of record 50656747578
 (commit `2774432`); it closes no row (D06 on the
 stand, D10; AC-T-10 with a migration on the stand, where the router admits
-the new Destination by its LeaseSet key); **D** the
-same scenarios on the stand over WP3, which closes D03, D04, D06, D08,
+the new Destination by its LeaseSet key); **D** in two patches: **D1** the
+node on the simulated network — a refused A5 matched by E8's new `remote`
+whenever it comes (after WP3 patch 2; also a refused A6 fails only its own
+revocation) and a request sent only after E3 of its lane's list with `kAB`,
+for one-time invitations and links, an enrollment's refused A3 sent again
+(both owner decisions 2026-12-20; ADR-005 "Implementation notes (patch
+D1)"), rows RQ1 and RF1 with the amendments of EN7 and RT4, fixed before
+D1's first run; **D2** the same scenarios on the stand over WP3
+(`crates/inim-transport/tests/stand_wp4.rs` on the first expert's shared
+stand code, `p4-evidence.sh` P11), which closes D03, D04, D06, D08,
 AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10 with a lane
-migrated on the stand; D also matches a
-refused A5 by E8's new `remote` (after WP3 patch 2) and sends a request
-only after E3 of its lane's list with `kAB`, for one-time invitations and
-links (both owner decisions 2026-12-20; B1's changed behaviour and its EN
-criteria fixed before D's first run). Then discovery by npub (ADR-024): first the *verify* points of
+migrated on the stand. Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

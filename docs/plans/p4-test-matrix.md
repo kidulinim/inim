@@ -570,6 +570,17 @@ uses the rotated key where it used `kAB`. The texts of the rows are
 unchanged; EN1's checks 120 s and 700 s later are made as before. C1's rows
 RT1 … RT5 bound the window and cover an interrupted rotation.
 
+**Amendment 2026-12-20** (owner decision of 2026-12-20, made with patch D1
+before its first run; the run of record above is unaffected): a request
+(one-time invitation or link) now leaves only after E3 of its lane's
+client-list version that holds `kAB` (ADR-005 step 3 as amended, D1 note
+1), as the accepted response already waited for the version that holds
+the requester's key. EN7's last case uses the invitation once the
+enrollment Destination's list is published and adds: **the request leaves
+no earlier than 6.5 s after the requester's A3 that holds `kAB`**. The
+other EN rows hold with the new behaviour as written. D1's rows RQ1 and
+RF1 cover the rest of the two decisions.
+
 ### Patch B2 — public link, blocklist, revocation on the simulated network (job `core`)
 
 Criteria fixed on 2026-12-19, before the first run. ADR-005 "Protocol —
@@ -667,6 +678,18 @@ counts them); C8 requires the lines `RT1 ` … `RT5 ` in `p3-report.txt`.
 [p4-results.md](p4-results.md)), with the stand `P1-P8 ok`. No criterion
 changed after its first run.
 
+**Amendment 2026-12-20** (owner decision of 2026-12-20, made with patch D1
+before its first run; the run of record above is unaffected): a refused A5
+is matched by E8's `remote` whenever the E8 comes (ADR-025 as amended with
+WP3 patch 2; ADR-005 D1 note 3); C1's 30-second rule (C1 note 5) is gone.
+RT4 adds a case: **after a completed rotation, 40 s after the holder's last
+A5 with the new key, that credential gone from the holder's router's key
+ring (as after a reconnection) and an E8 for that A5 handed to the holder,
+naming the owner's lane: the same A5 (that remote, the new key) exactly
+once more, no earlier than 3 s after the E8; `rotation_retry` 1,
+`rotation_a5_again` 1; the key in the key ring again; a message each way
+delivered once; no E2, E6.**
+
 ### Patch C2 — Destination migration and transport offers on the simulated network (job `core`)
 
 Criteria fixed on 2026-12-20, before the first run. Spec §6.5 "Destination
@@ -731,6 +754,37 @@ it); C8 requires the line `OF7 ` in `p3-report.txt`.
 **Met** in CI run [50656747578](https://github.com/kidulinim/inim/actions/runs/50656747578) (commit `2774432`): OF7 PASS in job `core`
 (C1–C9 ok, 246 tests), the stand PASS (P1–P9 ok, WP3 TS1 … TS22). No
 criterion changed after its first run.
+
+### Patch D1 — a request after E3, refusals matched by their remote (job `core`)
+
+Criteria fixed on 2026-12-21, before the first run. The two owner decisions
+of 2026-12-20 for patch D: a request leaves only after E3 of its lane's list
+with `kAB`; a refused A5 is matched by E8's `remote` (ADR-025, WP3 patch 2).
+ADR-005 step 3 as amended and "Implementation notes (patch D1)". Code:
+`crates/inim-node` (`node/enroll.rs`, `node/rotation.rs`, `node/dests.rs`,
+`node/revoke.rs`, `node.rs`); no migration. Test file
+`crates/inim-node/tests/refusals.rs`, with the amendments of EN7 (B1 above)
+and RT4 (C1 above); nodes of `SimNet::unpaired`, real KeyPackages; an E8 is
+injected by the simulated transport (reason `Control("injected")`) or
+handed to the node (`on_transport_event`). "Delivered once": the text is in
+the receiver's store exactly once. **No register row closes here** (D2,
+on the stand).
+
+| Row | Register | Test | Pass criterion |
+|---|---|---|---|
+| RQ1 | AC-P4-D02, AC-T-04 (groundwork; ADR-005 step 3) | `rq1_request_after_e3` | with a publication delay of 6.5 s and the inviter's enrollment (or link) Destination's list published before the invitation is used: (a) a one-time invitation: the requester's first `ENROLL_REQ` datagram leaves no earlier than the publication (E3) of the first version of its lane that holds `kAB`, itself no earlier than 6.5 s after that A3; `enroll_request_sent` 1; no lookup with a key off a list; (b) the same through a link, accepted by its owner; (c) the requester restarted 1 s after using the invitation, before that E3 (no request sent yet): its first request after the start leaves no earlier than the first publication of its lane after the start, itself no earlier than 6.5 s after the start; `enroll_request_sent` 1; (d) the same restart with the start's A3 of that lane refused: exactly that E8, an A3 of the next version no earlier than 3 s later, the request no earlier than that version's publication, `enroll_retry` 1, `enroll_a3_again` 1; (e) an E8 for the requester's first A3 that holds `kAB` (no restart): exactly that E8, an A3 of the next version no earlier than 3 s later, the request no earlier than its publication, `enroll_retry` 1, `enroll_a3_again` 1; (f) an E8 for the inviter's accepting A3 that holds `kBA`: exactly that E8, an A3 of the next version no earlier than 3 s later, `ENROLL_RESP` no earlier than its publication, `enroll_retry` 1, `enroll_a3_again` 1. In each case both reach `established` and a message each way is delivered once; no E2, E6, and no E8 but the injected one. Report line `RQ1 ` |
+| RF1 | AC-T-05 (groundwork; ADR-025 E8 `remote`) | `rf1_refusals_matched_by_remote` | (a) Bob enrolled by Alice (rotated); Bob restarts and his first A5 for Alice's lane is refused, the E8 naming that remote: exactly one E8 for an A5; the same A5 (remote Alice's lane, the public half of Bob's current credential, which never rotated) again no earlier than 3 s later; `a5_retry` 1, `a5_again` 1; Bob's router's key ring holds Alice's lane; any other E8 is an A7 of Bob's refused `UnknownRemote` before that A5 came again; a message each way delivered once; (b) an E8 handed to Alice for an A5 on her lane naming a remote she holds no credential for there: `refused_a5_unmatched` 1, no A5 of Alice's within 60 s; (c) Alice revokes Bob and Carol, both in one lane of hers, in one call, every A6 of hers for Bob's lane refused: Carol's revocation reaches `router_confirmed`, Bob's is `failed`, every E8 is for an A6 of Alice's; (d) the requester's first A5 for the inviter's enrollment Destination refused: exactly one E8 for an A5, the same A5 (Destination, remote, key) again no earlier than 3 s later, `a5_retry` 1, `a5_again` 1 at the requester, both `established`, a message each way delivered once, any other E8 an A7 of the requester's refused `UnknownRemote` before that A5 came again; (e) the same for the inviter's first A5 at its enrollment Destination (for the requester's lane), counted at the inviter. No E2, E6, and no E8 but the injected ones and the A7s named. Report line `RF1 ` |
+
+Also: every Phase 3 test, EN1 … EN9 (EN7 with its amendment), LK1 … LK6,
+RT1 … RT5 (RT4 with its amendment), CU1 … CU5, OF1 … OF7 and LN1 … LN4 keep
+passing with the request waiting for E3 and the A5 matched by its remote.
+Each of eight mutations of the node code makes a row fail (local, before
+the first run; [p4-results.md](p4-results.md)).
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists `rq1_request_after_e3` and
+`rf1_refusals_matched_by_remote` (C2 counts them); C8 requires the lines
+`RQ1 ` and `RF1 ` in `p3-report.txt`. The stand is unchanged (P1 … P11 as
+before, `wp4 skipped: no stand_wp4.rs` until D2).
 
 ### Patch D2's stand: how it runs and what proves it (first expert, 2026-12-21)
 

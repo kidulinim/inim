@@ -1413,6 +1413,11 @@ fn en7_transport_contract() {
     let mut net = SimNet::unpaired(&["alice", "carol"], 117).expect("net");
     net.publish_delay_ms = 6_500;
     let (id, uri) = invite(&mut net, "alice", &opts(true));
+    // Used once the enrollment Destination's list is published: the
+    // request's first datagram is then late only if the requester waits.
+    assert!(run_until(&mut net, 60_000, |n| n
+        .session_of("alice", Role::Enrollment)
+        .is_some_and(|(_, s)| !s.published.is_empty())));
     let since = net.log.len();
     use_uri(&mut net, "carol", &uri);
     assert!(run_until(&mut net, 300_000, |n| established(
@@ -1434,10 +1439,29 @@ fn en7_transport_contract() {
         resp_at >= accept_a3 + 6_500,
         "response at {resp_at} before E3 ({accept_a3} + 6500)"
     );
+    // ... and the request waits for its own lane's E3 (owner decision
+    // 2026-12-20): no earlier than 6.5 s after Carol's A3 that holds kAB.
+    let ci = net.idx("carol");
+    let (lc, _) = lane(&net, "carol", 1);
+    let kab_a3 = net
+        .actions
+        .iter()
+        .filter(|a| a.node == ci && a.kind == ActionKind::A3 && a.id == lc && a.size > 0)
+        .map(|a| a.at)
+        .min()
+        .expect("the A3 with kAB");
+    let req_at = sent_frames(&net, "carol", FrameType::EnrollReq, since)[0]
+        .0
+        .at;
+    assert!(
+        req_at >= kab_a3 + 6_500,
+        "request at {req_at} before E3 ({kab_a3} + 6500)"
+    );
     let _ = bob;
     report(&format!(
-        "EN7 ADR-025 on the simulated network: E8 for an unknown remote, > 6 571 B, an unknown id, 79 keys, a key of small order, the own LeaseSet key, other keys for an open id, a discovery role; older version ignored; E6 for another Destination under the same b33 and for a LeaseSet key outside the statics; a credential off the list decrypts nothing; E2 before sending; the receiving lane's F-4 drops; after a start the complete desired state again before any send; the enrollment Destination drops PING, EVENT, a foreign ACK, KP_FETCH; the response {} ms after the accepting A3 (E3 after 6 500 ms)",
-        resp_at - accept_a3
+        "EN7 ADR-025 on the simulated network: E8 for an unknown remote, > 6 571 B, an unknown id, 79 keys, a key of small order, the own LeaseSet key, other keys for an open id, a discovery role; older version ignored; E6 for another Destination under the same b33 and for a LeaseSet key outside the statics; a credential off the list decrypts nothing; E2 before sending; the receiving lane's F-4 drops; after a start the complete desired state again before any send; the enrollment Destination drops PING, EVENT, a foreign ACK, KP_FETCH; the response {} ms after the accepting A3 and the request {} ms after the requester's A3 with kAB (E3 after 6 500 ms)",
+        resp_at - accept_a3,
+        req_at - kab_a3
     ));
 }
 

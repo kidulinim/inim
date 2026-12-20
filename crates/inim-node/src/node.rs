@@ -528,11 +528,14 @@ pub struct Node {
     recent_events: BTreeMap<[u8; 32], offer::RecentEvent>,
     /// Unknown-Destination `EVENT`s per lane: (minute, count).
     unknown_events: BTreeMap<LocalId, (u64, u32)>,
-    /// Refused rotation actions waiting to go out again, by lane.
+    /// Refused A3s and A5s waiting to go out again, by lane (a rotation's,
+    /// an enrollment's, a peer's credential).
     rotation_retry: BTreeMap<LocalId, rotation::RotationRetry>,
-    /// `(lane, contact, at)` of the rotation A5s of the last
-    /// [`rotation::A5_ANSWER_MS`].
-    rotation_a5: Vec<(LocalId, Npub, u64)>,
+    /// A request I made, by `(invitation id, inviter)`: the client-list
+    /// version of its lane that holds `kAB`; it leaves after E3 for it
+    /// (owner decision 2026-12-20, patch D1). Memory only: after a start
+    /// the lane's current version, which the start publishes.
+    request_wait: BTreeMap<([u8; 16], Npub), Version>,
     /// Lane 1: Phase 3 peers authorized by hash live there.
     lane1: LocalId,
     /// The lane of each contact made by enrollment.
@@ -641,7 +644,7 @@ impl Node {
             recent_events: BTreeMap::new(),
             unknown_events: BTreeMap::new(),
             rotation_retry: BTreeMap::new(),
-            rotation_a5: Vec::new(),
+            request_wait: BTreeMap::new(),
             lane1: 0,
             lane_of: BTreeMap::new(),
             lane_keys: opts.lane_keys.clamp(1, crate::LANE_KEYS),

@@ -40,7 +40,7 @@ use super::enroll::{CLAIM_ESTABLISHED, refused};
 use super::{CrashPoint, Node, NodeEvent, member, random32};
 use crate::db::{Db, InboxRow, PeerLaneRow, RotationRow};
 use crate::profile::INIM_APP_KIND;
-use crate::{FIRST_RETRY_MS, NodeError, Npub, RETRY_CAP_MS, Result};
+use crate::{Dest, FIRST_RETRY_MS, NodeError, Npub, RETRY_CAP_MS, Result};
 
 pub(super) const OUT: &str = "out";
 pub(super) const IN: &str = "in";
@@ -50,17 +50,16 @@ pub(super) const WAITING: &str = "waiting";
 const CONFIRMED: &str = "confirmed";
 pub(super) const EXPIRED: &str = "expired";
 
-/// How long after a rotation's A5 an E8 for an A5 on the same lane is taken
-/// as that A5's.
-pub(super) const A5_ANSWER_MS: u64 = 30_000;
-
-/// A rotation's refused A3 or A5 waiting to go out again (memory only).
+/// A refused A3 or A5 of a local Destination waiting to go out again
+/// (memory only): an A3 that a rotation or an enrollment waits for; an A5
+/// by its remote's hash, whose credential my desired state still holds
+/// (patch D1: matched by E8's `remote`, no time window).
 #[derive(Debug, Default)]
 pub(super) struct RotationRetry {
     due: Option<u64>,
     attempt: u32,
     clients: bool,
-    creds: BTreeSet<Npub>,
+    creds: BTreeSet<Dest>,
 }
 
 impl Node {
@@ -182,7 +181,6 @@ impl Node {
         })?;
         self.bump("rotation_done");
         self.emit_credential(p.local_id, card_remote(&card), *key);
-        self.rotation_a5.push((p.local_id, p.npub, now));
         self.events
             .push(NodeEvent::CredentialRotated { npub: p.npub });
         Ok(())
@@ -423,14 +421,19 @@ impl Node {
         Ok(())
     }
 
-    /// E8 for one of my actions: a rotation's A3 (by its version) or A5 (on
-    /// the lane within [`A5_ANSWER_MS`] of a rotation's A5) goes out again
-    /// after a backoff.
+    /// E8 for one of my actions: an A3 that a rotation or an enrollment
+    /// waits for (by its version), or an A5 whose credential my desired
+    /// state holds for E8's `remote` on that Destination (a peer's of a
+    /// lane, an invitation's I used, a claim's at my enrollment or link
+    /// Destination; at any time: after a router reconnection the
+    /// transport's replay can be refused long after the node's A5), goes
+    /// out again after a backoff.
     pub(super) fn rotation_refused(
         &mut self,
         id: LocalId,
         action: ActionKind,
         version: Option<Version>,
+        remote: Option<Dest>,
         now: u64,
     ) -> Result<()> {
         let mut clients = false;
@@ -441,28 +444,44 @@ impl Node {
                     return Ok(());
                 };
                 let lanes = self.db.peer_lanes()?;
-                clients = self.db.rotations()?.iter().any(|r| {
+                let rotation = self.db.rotations()?.iter().any(|r| {
                     r.dir == IN
                         && r.state == WAITING
                         && r.wait_version == Some(v)
                         && lanes.iter().any(|p| p.npub == r.npub && p.local_id == id)
                 });
+                let enrollment = self.enroll_waits(id, Some(v))?;
+                if !rotation && !enrollment {
+                    return Ok(());
+                }
+                self.bump(if rotation {
+                    "rotation_retry"
+                } else {
+                    "enroll_retry"
+                });
+                clients = true;
             }
             ActionKind::A5 => {
-                self.rotation_a5
-                    .retain(|(_, _, t)| now.saturating_sub(*t) <= A5_ANSWER_MS);
-                creds = self
-                    .rotation_a5
-                    .iter()
-                    .filter(|(l, _, _)| *l == id)
-                    .map(|(_, n, _)| *n)
-                    .collect();
-                self.rotation_a5.retain(|(l, _, _)| *l != id);
+                let held = match remote {
+                    Some(h) => self
+                        .credentials_of(id)?
+                        .iter()
+                        .any(|(r, _)| r.hash() == h)
+                        .then_some(h),
+                    None => None,
+                };
+                let Some(h) = held else {
+                    self.bump("refused_a5_unmatched");
+                    return Ok(());
+                };
+                self.bump(if self.rotated_for(&h)? {
+                    "rotation_retry"
+                } else {
+                    "a5_retry"
+                });
+                creds.insert(h);
             }
             _ => return Ok(()),
-        }
-        if !clients && creds.is_empty() {
-            return Ok(());
         }
         let r = self.rotation_retry.entry(id).or_default();
         r.clients |= clients;
@@ -472,8 +491,19 @@ impl Node {
             .min(RETRY_CAP_MS);
         r.attempt = r.attempt.saturating_add(1);
         r.due = Some(now + delay);
-        self.bump("rotation_retry");
         self.refresh_enroll_wake()
+    }
+
+    /// Whether the credential I hold for the Destination `h` is one my
+    /// rotation toward its owner replaced (counters only).
+    fn rotated_for(&self, h: &Dest) -> Result<bool> {
+        let Some(npub) = self.by_dest.get(h) else {
+            return Ok(false);
+        };
+        Ok(self
+            .db
+            .rotation(npub, OUT)?
+            .is_some_and(|r| r.state == DONE))
     }
 
     /// E3 for `lane`: a refused A3 of it no longer backs off.
@@ -501,33 +531,38 @@ impl Node {
             let clients = std::mem::take(&mut r.clients);
             let creds = std::mem::take(&mut r.creds);
             let lanes = self.db.peer_lanes()?;
-            if clients
-                && self.db.rotations()?.iter().any(|r| {
+            if clients {
+                let rotation = self.db.rotations()?.iter().any(|r| {
                     r.dir == IN
                         && r.state == WAITING
                         && lanes.iter().any(|p| p.npub == r.npub && p.local_id == lane)
-                })
-            {
-                self.db.tx(|c| Db::bump_clients(c, lane))?;
-                self.reload_dests()?;
-                self.bump("rotation_a3_again");
-                self.emit_clients(lane)?;
-            }
-            for npub in creds {
-                let Some(p) = lanes.iter().find(|p| p.npub == npub && p.local_id == lane) else {
-                    continue;
-                };
-                if !self
-                    .db
-                    .rotation(&npub, OUT)?
-                    .is_some_and(|r| r.state == DONE)
-                {
-                    continue;
+                });
+                if rotation || self.enroll_waits(lane, None)? {
+                    self.db.tx(|c| Db::bump_clients(c, lane))?;
+                    self.reload_dests()?;
+                    self.bump(if rotation {
+                        "rotation_a3_again"
+                    } else {
+                        "enroll_a3_again"
+                    });
+                    self.emit_clients(lane)?;
                 }
-                let card = ContactCard::decode(&p.card).map_err(|e| refused(&e))?;
-                self.bump("rotation_a5_again");
-                self.emit_credential(lane, card_remote(&card), *p.credential);
-                self.rotation_a5.push((lane, npub, now));
+            }
+            if !creds.is_empty() {
+                // the credential my desired state holds for it now,
+                // whatever its origin; none any more: nothing to send
+                let held = self.credentials_of(lane)?;
+                for h in creds {
+                    let Some((remote, key)) = held.iter().find(|(r, _)| r.hash() == h) else {
+                        continue;
+                    };
+                    self.bump(if self.rotated_for(&h)? {
+                        "rotation_a5_again"
+                    } else {
+                        "a5_again"
+                    });
+                    self.emit_credential(lane, remote.clone(), **key);
+                }
             }
         }
         Ok(())

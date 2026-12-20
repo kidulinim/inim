@@ -1416,6 +1416,90 @@ not criteria, were 76 at the sender and 4 delivered to a final member:
 inside Phase 3's spread of 50–73 and 0–8 for the second one, the first
 slightly above it; V1 runs `SimNet::new` pairs, where no offer is made.
 
+### Patch D1 — a request after E3, refusals matched by their remote
+
+Implemented 2026-12-21 (L3, second expert), on the first expert's patch
+"Row LN4, the shared stand code, WP4 patch D2's stand wiring" (`f280e31`,
+closed out in `ca00f94`): `crates/inim-node` (`node/enroll.rs`, `node/rotation.rs`,
+`node/dests.rs`, `node/revoke.rs`, `node.rs`), no migration; rows RQ1 and
+RF1 and the amendments of EN7 and RT4 of [p4-test-matrix.md](p4-test-matrix.md)
+(the owner decisions of 2026-12-20), fixed before D1's first run. No
+register row closes (patch D2, on the stand).
+
+Found (written into ADR-005 "Implementation notes (patch D1)"):
+
+1. **An enrollment's refused A3 never came again** (before the code). C1
+   brought a refused A3 again only for a rotation; the requester's A3 with
+   `kAB` or the inviter's accepting A3 with `kBA`, refused, left the
+   enrollment waiting for an E3 that never came, to its bootstrap expiry.
+   Now it comes again as a newer version after the same backoff (D1 note 2;
+   RQ1 (d) … (f); D1-M2, D1-M6).
+2. **Only a rotation's A5 was matched** (before the code). C1's 30-second
+   match covered a rotation's A5 alone: a refused A5 of a start, an
+   enrollment, a migration or an offer was never handed out again, and the
+   peer stayed unreachable until the next start. A first form of D1 matched
+   E8's remote to a peer of the lane; reading it again before delivery, the
+   enrollment's own A5s (the requester's credential for the enrollment or
+   link Destination, the inviter's at that Destination) were left out, so a
+   refused one still ended the enrollment at its expiry. Now any A5 whose
+   credential the Destination's desired state holds for that remote comes
+   again with the credential held then (D1 note 3; RF1 (a), (d), (e);
+   D1-M3, D1-M7, D1-M8).
+3. **A refused A6 failed every revocation pending on its lane** (B2, E8
+   without a remote). Now only the revocation whose credential it was
+   (D1 note 4; RF1 (c); D1-M5).
+4. **A send while its A5 is refused gets E8 `UnknownRemote`** (local run 1,
+   RF1 (a)): between Bob's refused A5 and the A5 again the simulated
+   transport refused his A7 to Alice's lane, as ADR-025 says; the frame
+   layer sends it again. RF1 allows these A7s before the A5 comes again,
+   nothing else. On the stand a refused A5 is an E8 anyway, so such a run
+   is never clean; nothing to change in the node.
+5. **EN7's new clause passed on main's node** (local run 3). Its case used
+   the invitation before the inviter's enrollment Destination was
+   published (delay 6.5 s), so the request's first datagram came late for
+   that reason alone. The case now uses it once that list is published (as
+   RQ1); on main's node the clause then fails (the request at the
+   millisecond of the A3), on D1 it passes.
+6. **D1-M6 survived the first form of RQ1** (mutations). After a start the
+   request waits for the lane's current version; waiting for version 0
+   instead looked the same in RQ1 (c), the lane's E3 being the first E3
+   after the start anyway. It differs when the start's A3 of that lane is
+   refused: with 0 the enrollment no longer counts as waiting, the A3 does
+   not come again and the request never leaves. Clause (d) added; D1-M6
+   killed.
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | the existing suites on D1's code | every test passed: `enrollment` 9 in 270 s, `lanes` 3, `links` 6, `migration` 5, `offers` 7, `rotation` 5 (35) |
+| 2 | RQ1 FAIL, RF1 FAIL | RQ1 (c): the test took the actions after the restart call, which already holds the start's A3 (test fixed); RF1 (a): finding 4 |
+| 3 | RQ1 PASS, RF1 PASS (80 s); RT4, EN7 PASS | the request 6 500 ms after the A3 with `kAB` (one-time and link); a refused A3 again 3 000 ms (requester) and 3 750 ms (inviter) later; a refused A5 again 3 000 ms later; RT4's late E8 (40 s): the A5 again 3 250 ms later |
+| 4 | D1's tests on main's node (`src` of `85c3941`) | RQ1, RF1 and RT4 FAIL, as they must; EN7 PASS: finding 5 |
+| 5 | EN7 with the fix | FAIL on main's node, PASS on D1 |
+| 6 | RQ1 with (d) | PASS: the start's A3 again 3 500 ms after its E8, the request after that version's E3 |
+| 7 | RQ1, RF1 with the exact A5 match and RF1 (d), (e) (finding 2) | PASS in 137 s: the requester's A5 for the enrollment Destination again 3 000 ms after its E8 (1 send refused before), the inviter's at that Destination 3 750 ms after (4 sends refused before) |
+| 8 | the workspace as job `core` runs it, on the first expert's patch + D1 | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` clean; `cargo test --workspace --locked --no-fail-fast`: 253 passed, 0 failed, 16 ignored; every name of `core-evidence.sh` CRITERIA (206) `... ok`; `faults` (V1, V1b) 9 passed in 1 837 s, `lanes` 4 (LN4 with D1), `refusals` 2 in 129 s, `rotation` 5, `enrollment` 9 |
+
+#### Mutations (source restored after each; each killed by the row named)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| D1-M1 | a request leaves at once (no wait for its lane's E3) | RQ1 (a), EN7 |
+| D1-M2 | an enrollment's refused A3 not brought again | RQ1 (e) |
+| D1-M3 | a refused A5 brought again only for a rotated credential | RF1 (a) |
+| D1-M4 | a refused A5 matched by its Destination, not its remote (the first credential held there) | RF1 (b) |
+| D1-M5 | a refused A6 fails every revocation of its lane | RF1 (c) |
+| D1-M6 | after a start a request waits for version 0 | RQ1 (d) (finding 6) |
+| D1-M7 | the A5 again only for a rotated credential (at the retry) | RF1 (a) (RT4 passes: its credential is rotated) |
+| D1-M8 | a refused A5 matched only to a peer of the lane (D1's first form, finding 2) | RF1 (d) |
+
+#### Run of record
+
+Pending.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`

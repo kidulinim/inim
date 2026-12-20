@@ -1030,9 +1030,73 @@ fn rt4_interrupted_rotation() {
     assert_eq!(net.n("alice").stat("rotation_retry"), 1);
     assert_eq!(net.n("alice").stat("rotation_a5_again"), 1);
 
+    // An E8 for Alice's A5 of the new key 40 s after it, after the
+    // transport's reconnection to the router (which lost the credential):
+    // matched by its remote, the A5 again (owner decision 2026-12-20).
+    let mut net = SimNet::unpaired(&["alice", "bob"], 218).expect("net");
+    let ai = net.idx("alice");
+    enroll(&mut net, "alice", "bob");
+    assert!(run_until(&mut net, 120_000, |n| rotated(n, "alice", "bob")
+        && ring_key(n, "alice", "bob")
+            == Some(client_key(n, "bob", "alice"))));
+    let al = lane_of(&mut net, "alice", "bob");
+    let bob_lane = lane(&net, "bob", 1).1.hash;
+    let new = client_key(&mut net, "bob", "alice");
+    let last_a5 = net
+        .actions
+        .iter()
+        .filter(|a| a.node == ai && a.kind == ActionKind::A5 && a.cred == Some(new))
+        .map(|a| a.at)
+        .max()
+        .expect("the rotation's A5");
+    net.run_for(40_000).expect("run");
+    net.nodes[ai]
+        .sessions
+        .get_mut(&al)
+        .expect("lane")
+        .keyring
+        .remove(&bob_lane);
+    let a0 = net.actions.len();
+    let t_e8 = net.now;
+    net.call("alice", |n, now| {
+        n.on_transport_event(
+            inim_transport_api::Event::Refused {
+                id: al,
+                action: ActionKind::A5,
+                version: None,
+                reason: Refusal::Control("reconnected".into()),
+                remote: Some(bob_lane),
+            },
+            now,
+        )
+    })
+    .expect("event");
+    assert!(t_e8 >= last_a5 + 40_000, "more than 30 s after the A5");
+    assert!(run_until(&mut net, 60_000, |n| n.actions[a0..]
+        .iter()
+        .any(|a| a.node == ai && a.kind == ActionKind::A5)));
+    let again: Vec<_> = net.actions[a0..]
+        .iter()
+        .filter(|a| a.node == ai && a.kind == ActionKind::A5)
+        .cloned()
+        .collect();
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(
+        (again[0].remote, again[0].cred),
+        (Some(bob_lane), Some(new)),
+        "the same A5"
+    );
+    assert!(again[0].at >= t_e8 + FIRST_RETRY_MS, "after the backoff");
+    assert_eq!(net.n("alice").stat("rotation_retry"), 1);
+    assert_eq!(net.n("alice").stat("rotation_a5_again"), 1);
+    assert!(net.nodes[ai].sessions[&al].keyring.contains_key(&bob_lane));
+    talk(&mut net, "alice", "bob", "RT4 late E8 A5");
+    contract_clean(&net, "RT4 late E8 A5");
+    let late = again[0].at - t_e8;
+
     let line: Vec<String> = lens.iter().map(|(w, l)| format!("{w} {l} ms")).collect();
     report(&format!(
-        "RT4 interrupted rotations each complete with only the new key (kAB on no list and in no key ring) and a message each way delivered once: crash at RotateAfterPersisted (Alice; NewKey sent after the start, the stored key not in Debug), at RotateAfterApplied (Bob; the start's A3 holds the new key), restart of Alice and of Bob before Bob's E3, of Alice after it with Applied held, E8 for Bob's A3 (a newer version {} ms later) and for Alice's A5 (sent again); windows: {}; limit {WINDOW_HELD_MS} ms; E2 0, E6 0",
+        "RT4 interrupted rotations each complete with only the new key (kAB on no list and in no key ring) and a message each way delivered once: crash at RotateAfterPersisted (Alice; NewKey sent after the start, the stored key not in Debug), at RotateAfterApplied (Bob; the start's A3 holds the new key), restart of Alice and of Bob before Bob's E3, of Alice after it with Applied held, E8 for Bob's A3 (a newer version {} ms later) and for Alice's A5 (sent again); windows: {}; limit {WINDOW_HELD_MS} ms; an E8 for Alice's A5 40 s after it, after a reconnection that lost the credential: matched by its remote, the A5 again {late} ms later, messages each way; E2 0, E6 0",
         FIRST_RETRY_MS,
         line.join(", ")
     ));

@@ -607,8 +607,8 @@ impl Node {
                 action,
                 version,
                 reason,
-                ..
-            } => self.on_refused(id, action, version, &reason, now),
+                remote,
+            } => self.on_refused(id, action, version, &reason, remote, now),
             Event::CredentialCleared {
                 id,
                 remote_hash,
@@ -619,8 +619,9 @@ impl Node {
     }
 
     /// E3: the highest verified client-list version of `id`. What waited
-    /// for it leaves now (an accepted `ENROLL_RESP`, ADR-005 step 5); a
-    /// revocation whose republish it confirms is `router_confirmed`.
+    /// for it leaves now (an accepted `ENROLL_RESP`, ADR-005 step 5; my
+    /// `ENROLL_REQ`, step 3 as amended on 2026-12-20); a revocation whose
+    /// republish it confirms is `router_confirmed`.
     pub fn on_leaseset_verified(&mut self, id: LocalId, version: Version, now: u64) -> Result<()> {
         self.alive()?;
         let v = self.verified.entry(id).or_default();
@@ -630,6 +631,7 @@ impl Node {
         self.bump("leaseset_verified");
         self.revocation_answer(id, super::revoke::Answer::Republished(version), now)?;
         self.send_ready_responses(now)?;
+        self.send_ready_requests()?;
         self.rotation_verified(id);
         self.send_ready_rotations(now)?;
         self.pump(now)
@@ -703,14 +705,18 @@ impl Node {
         });
     }
 
-    /// E8: counted per action; shown in diagnostics. A refused action of a
-    /// revocation makes it `failed` (ADR-025).
+    /// E8: counted per action; shown in diagnostics. A refused A3 or A5 that
+    /// something waits for goes out again after a backoff (`remote` names
+    /// the A5's peer, ADR-025 as amended on 2026-12-20); a refused action of
+    /// a revocation makes it `failed` (an A6 only the revocation of its
+    /// `remote`).
     pub fn on_refused(
         &mut self,
         id: LocalId,
         action: inim_transport_api::ActionKind,
         version: Option<Version>,
         r: &Refusal,
+        remote: Option<Dest>,
         now: u64,
     ) -> Result<()> {
         self.alive()?;
@@ -725,7 +731,15 @@ impl Node {
             K::A6 => "refused_a6",
             K::A7 => "refused_a7",
         });
-        self.rotation_refused(id, action, version, now)?;
-        self.revocation_answer(id, super::revoke::Answer::Refused { action, version }, now)
+        self.rotation_refused(id, action, version, remote, now)?;
+        self.revocation_answer(
+            id,
+            super::revoke::Answer::Refused {
+                action,
+                version,
+                remote,
+            },
+            now,
+        )
     }
 }

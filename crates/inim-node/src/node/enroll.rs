@@ -22,7 +22,7 @@ use inim_mls::cgka_engine::key_package_metadata;
 use inim_mls::cgka_traits::engine::{CgkaEngine, KeyPackage};
 use inim_mls::cgka_traits::group::ProtocolProfile;
 use inim_mls::cgka_traits::transport::TransportEnvelope;
-use inim_transport_api::{Action, Kind, LocalId, Role};
+use inim_transport_api::{Action, Kind, LocalId, Role, Version};
 use inim_wire::contact::{
     ContactCard, ContactError, EXPIRY_SKEW_S, EnrollReq, EnrollResp, EnrollResult, Invitation,
     InviteMode, MAX_ONCE_LIFETIME_S, Policy, StaticKey, request_hash, sas_code,
@@ -1125,6 +1125,9 @@ impl Node {
             Ok((lane, new))
         })?;
         self.reload_dests()?;
+        // the request leaves after E3 of the version that holds kAB_pub
+        let wait = self.dest(lane)?.clients_version;
+        self.request_wait.insert((inv.id, inv.npub), wait);
         self.bump("enroll_requested");
         self.hit(CrashPoint::EnrollAfterRequestPersisted)?;
         if new {
@@ -1134,13 +1137,58 @@ impl Node {
             self.emit_allowlist(lane)?;
             self.emit_credential(lane, enroll, inv.key);
         }
-        self.enqueue_request(&InviteInRow {
-            local_id: lane,
-            ..row
-        })?;
+        drop(row);
+        self.send_ready_requests()?;
         self.refresh_enroll_wake()?;
         self.pump(now)?;
         Ok(inv.id)
+    }
+
+    /// My requests whose lane's E3 covers the version that holds their
+    /// `kAB_pub` leave now (ADR-005 step 3, owner decision 2026-12-20: the
+    /// inviter's answer finds my lane's LeaseSet with its key; without the
+    /// wait its first lookups fail). Each leaves once per run; the frame
+    /// layer retries it until it is acknowledged or its bootstrap expires.
+    pub(super) fn send_ready_requests(&mut self) -> Result<()> {
+        for r in self.db.invite_ins()? {
+            if r.state != IN_REQUESTED {
+                continue;
+            }
+            let key = (r.id, r.inviter);
+            let Some(wait) = self.request_wait.get(&key).copied() else {
+                continue;
+            };
+            if self.verified.get(&r.local_id).copied().unwrap_or(0) < wait {
+                continue;
+            }
+            self.request_wait.remove(&key);
+            self.bump("enroll_request_sent");
+            self.enqueue_request(&r)?;
+        }
+        Ok(())
+    }
+
+    /// Whether something of an enrollment waits for an E3 of `lane` that a
+    /// refused A3 of version `refused` (any, with `None`) would have
+    /// brought: my request (its `kAB_pub`) or my accepted answer (the
+    /// claimant's `kBA_pub`).
+    pub(super) fn enroll_waits(&self, lane: LocalId, refused: Option<Version>) -> Result<bool> {
+        let verified = self.verified.get(&lane).copied().unwrap_or(0);
+        let covers = |w: Version| verified < w && refused.is_none_or(|v| w <= v);
+        let request = self.db.invite_ins()?.iter().any(|r| {
+            r.state == IN_REQUESTED
+                && r.local_id == lane
+                && self
+                    .request_wait
+                    .get(&(r.id, r.inviter))
+                    .is_some_and(|w| covers(*w))
+        });
+        let answer = self.db.claims()?.iter().any(|c| {
+            c.state == CLAIM_ACCEPTED
+                && c.lane_id == Some(lane)
+                && c.wait_version.is_some_and(covers)
+        });
+        Ok(request || answer)
     }
 
     /// The state of an invitation I used (`requested`, `acknowledged`,
@@ -1813,14 +1861,20 @@ impl Node {
     }
 
     /// After a start: requests not yet acknowledged go out again (same
-    /// bytes, same frame id); a request of an auto-accept invitation
+    /// bytes, same frame id) after the lane's first E3; a request of an auto-accept invitation
     /// persisted before a crash is accepted; answers are retried; an accepted response
     /// waits for its lane's E3 again; an acknowledged response whose group
     /// is not stored adopts it or creates it; a missed join is found.
     pub(super) fn enroll_resume(&mut self, now: u64) -> Result<()> {
         for r in self.db.invite_ins()? {
             if r.state == IN_REQUESTED {
-                self.enqueue_request(&r)?;
+                // after the start's publication of the lane (its version
+                // now holds kAB_pub)
+                let wait = self
+                    .dest(r.local_id)
+                    .map(|d| d.clients_version)
+                    .unwrap_or(0);
+                self.request_wait.insert((r.id, r.inviter), wait);
             }
             if r.state == IN_ACCEPTED {
                 let joined = self.live_groups()?.into_iter().any(|g| {

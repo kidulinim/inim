@@ -67,10 +67,12 @@ pub(super) enum Answer {
     },
     /// E3.
     Republished(Version),
-    /// E8.
+    /// E8 (`remote`: the refused A5's, A6's or A7's, ADR-025 as amended on
+    /// 2026-12-20).
     Refused {
         action: ActionKind,
         version: Option<Version>,
+        remote: Option<Dest>,
     },
 }
 
@@ -340,7 +342,11 @@ impl Node {
                         r.republished = true;
                     }
                 }
-                Answer::Refused { action, version } => {
+                Answer::Refused {
+                    action,
+                    version,
+                    remote,
+                } => {
                     let failed = match action {
                         ActionKind::A4 => {
                             !r.allowlist_applied
@@ -349,7 +355,8 @@ impl Node {
                         ActionKind::A3 => {
                             !r.republished && version.is_some_and(|v| r.clients_version <= v)
                         }
-                        ActionKind::A6 => !r.cleared,
+                        // only the revocation whose credential it was
+                        ActionKind::A6 => !r.cleared && remote.is_none_or(|h| h == r.remote_hash),
                         _ => false,
                     };
                     if failed {
