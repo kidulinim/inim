@@ -179,7 +179,10 @@ Destination migration path (AC-T-10's migration part) and
 `transport.offer` with its policy (Tier A's offer, the relay of an offer to
 its target, the resend; ADR-005 "Implementation notes (patch C2)"), migration
 `0007`, rows CU1 … CU5 and OF1 … OF6 on the simulated network —
-complete, CI run of record 50639384884 (commit `3975a69`); it closes no row (D06 on the
+complete, CI run of record 50639384884 (commit `3975a69`); **C2b** the end
+of an unanswered offer (14 days; migration `0008`, row OF7; found by the
+first expert after C2 was delivered) — implemented 2026-12-20, verification
+pending; it closes no row (D06 on the
 stand, D10; AC-T-10 with a migration on the stand, where the router admits
 the new Destination by its LeaseSet key); **D** the
 same scenarios on the stand over WP3, which closes D03, D04, D06, D08,

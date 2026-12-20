@@ -24,9 +24,9 @@ pub use node::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, CrashPoint, ENROLL_CLOSE_S, ENROLL_LINGER_S,
     EnrollRequestView, GroupStatus, InvitationView, InviteOptions, LINK_RATE_PER_HOUR,
     LINK_REQUEST_S, LinkOptions, LinkView, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE,
-    MAX_LINKS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OFFER_RETRY_CAP_S,
-    OFFER_RETRY_S, OfferCheck, OpId, RecoveryStatus, RejoinOffer, RevocationState,
-    RevocationStatus,
+    MAX_LINKS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S,
+    OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, RecoveryStatus, RejoinOffer,
+    RevocationState, RevocationStatus,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).

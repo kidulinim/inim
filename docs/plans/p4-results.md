@@ -1281,3 +1281,64 @@ listed apart and does not fail the row (the first expert's patch, rule test
 
 Run of record [50639384884](https://github.com/kidulinim/inim/actions/runs/50639384884) on `3975a69` (that amendment on top of C2):
 `msrv`, `core` (C1–C9 ok, 245 tests: 244 + the first expert's `up_without_e3_rule`) and `p4-stand` (P1–P9 ok, the stand at the first attempt; WP3 TS1 … TS22 PASS, TS10, TS17 and TS22 with nothing up without E3 and nothing closed by the node before E3) all success; `crates/inim-node`, `inim-core` and `inim-wire` are C2's (the amendment changes `stand.rs`, `core-evidence.sh` and documents). In `core` `cu1` … `cu5`, `of1` … `of6` and `b3_allowlist` are `ok`, their lines in `p3-report.txt` as in local run 4 (CU1 the contacts followed in 250 ms; OF1 met in 750 ms, Alice relayed 4 frames; OF2 Dave dropped 2 offers under `never`; OF3 7 copies dropped, met after 600.5 s; OF4 Alice saw 2 offers from Carol to Bob); V1 (20 seeds, split seeds none, finding 10: withdrawn at the sender 63, delivered to a final member 0) and V1b (20 seeds, snapshots equal) pass unchanged.
+
+### Patch C2b — the end of an unanswered offer
+
+Implemented 2026-12-20 (L3, second expert): `crates/inim-node`
+(`node/offer.rs`, `db/offer.rs`, `NodeEvent::OfferExpired`), migration
+`0008`; row OF7 of [p4-test-matrix.md](p4-test-matrix.md), fixed before
+C2b's first run. C2's rows are unchanged (its first run was under way when
+the gap was found). No register row closes (D06 on the stand, D10).
+
+Found (written into ADR-005 C2 note 8):
+
+1. **An unanswered offer had no end** (the first expert, reading C2 after
+   it was delivered). C2 sent an unanswered offer again daily for as long
+   as a group was shared, so its lane slot was held for ever and an extra
+   lane that held only offers never got its closing time. An offer now
+   expires 14 days after the first one (`OFFER_LIFETIME_S`).
+2. **A late acceptance needs the key replaced** (before the code). Offers
+   held for the user do not expire, so one can be accepted after the
+   sender's offer expired and its private key was discarded; the sender's
+   fresh offer then carries another key, which C2 dropped as
+   `offer_known`, and the two would never meet. A peer met by offers now
+   replaces its key and card with a newer offer's (C2b-M2).
+3. **An idle node does not run the periodic lane check** (local run 1,
+   OF7): `next_wake` arms the minute's maintenance only while the link is
+   busy and does not include the 10 s lane check, so a lane emptied by an
+   expired offer was not closed until some other wake. The lanes are now
+   synchronised when an offer ends (expired, no group shared, refused)
+   (C2b-M4).
+4. **Migration `0007` is in `main`**: the expired members get a table of
+   their own in a new migration `0008`; `0007` is not edited (its checksum
+   is part of the schema check, AC-P2-D06).
+
+#### Local runs (before the first CI run of C2b)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | OF7 FAIL | finding 3: lane 2 still open 5 min after the expiry |
+| 2 | OF7 PASS | 7 s for 15 days of simulated time; Bob's offer sent again 20 times before it expired |
+| 3 | every suite of `inim-node` (`--skip v1_fault_campaign --skip v1b`) on `58fceaa` + C2b | every test passed (77, OF7 among them): `offers` 7 passed in 155 s, `migration` 5 in 105 s, `lanes` 3 in 85 s, `binding` 6 in 125 s; LN1 … LN3 and B3 unchanged |
+
+Also: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+clean, `cargo fmt --all -- --check` clean, `cargo +1.90.0 build -p
+inim-core --all-targets --locked` (MSRV, migration `0008`) clean;
+`cargo test -p inim-core --locked` passes (the migrations apply, in order,
+with their checksums). In CI the count of `core` grows by one (OF7):
+245 → 246.
+
+#### Mutations (source restored after each; each killed by OF7)
+
+| # | Mutation | Killed by |
+|---|---|---|
+| C2b-M1 | an unanswered offer never expires (and its wake no longer counts the expiry) | OF7 |
+| C2b-M2 | a peer met by offers offering another key is dropped (`offer_known`) | OF7 (finding 2) |
+| C2b-M3 | an expired member offered again by the group scan | OF7 |
+| C2b-M4 | no lane synchronisation when an offer ends | OF7 (finding 3) |
+
+A first form of C2b-M1 (the expiry skipped, the wake still at it) made the
+node spin at the due instant, as C2-M10's first form; stopped after 10 min,
+the form above is the one recorded.

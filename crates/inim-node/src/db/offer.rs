@@ -55,6 +55,9 @@ pub struct OfferOutRow {
     pub attempts: u32,
     /// When it is sent again (seconds).
     pub next_at: u64,
+    /// When the first offer was made (seconds): it expires
+    /// `OFFER_LIFETIME_S` later if unanswered.
+    pub created_at: u64,
 }
 
 impl std::fmt::Debug for OfferOutRow {
@@ -113,7 +116,7 @@ impl Db {
 
     pub fn offers_out(&self) -> Result<Vec<OfferOutRow>> {
         let mut st = self.c().prepare(
-            "SELECT npub, group_id, local_id, key, sent_at, attempts, next_at
+            "SELECT npub, group_id, local_id, key, sent_at, attempts, next_at, created_at
              FROM group_offer_out ORDER BY npub",
         )?;
         let rows = st.query_map([], |r| {
@@ -125,6 +128,7 @@ impl Db {
                 sent_at: r.get::<_, i64>(4)? as u64,
                 attempts: r.get::<_, i64>(5)? as u32,
                 next_at: r.get::<_, i64>(6)? as u64,
+                created_at: r.get::<_, i64>(7)? as u64,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -134,8 +138,9 @@ impl Db {
         Ok(self.offers_out()?.into_iter().find(|o| o.npub == *npub))
     }
 
-    /// Inserts or replaces the offer to `r.npub`.
-    pub(crate) fn put_offer_out(c: &Connection, r: &OfferOutRow, now_secs: u64) -> Result<()> {
+    /// Inserts or replaces the offer to `r.npub` (`created_at` kept from
+    /// the first).
+    pub(crate) fn put_offer_out(c: &Connection, r: &OfferOutRow) -> Result<()> {
         c.execute(
             "INSERT INTO group_offer_out (npub, group_id, local_id, key, sent_at, attempts,
                  next_at, created_at)
@@ -151,7 +156,7 @@ impl Db {
                 r.sent_at as i64,
                 i64::from(r.attempts),
                 r.next_at as i64,
-                now_secs as i64
+                r.created_at as i64
             ],
         )?;
         Ok(())
@@ -161,6 +166,49 @@ impl Db {
         c.execute(
             "DELETE FROM group_offer_out WHERE npub = ?1",
             params![&npub[..]],
+        )?;
+        Ok(())
+    }
+
+    // ---- group_offer_expired ----
+
+    /// Whether my offer to `npub` expired unanswered and no fresh one was
+    /// made since.
+    pub fn offer_expired(&self, npub: &Npub) -> Result<bool> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT 1 FROM group_offer_expired WHERE npub = ?1",
+                params![&npub[..]],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    pub(crate) fn put_offer_expired(c: &Connection, npub: &Npub, now_secs: u64) -> Result<()> {
+        c.execute(
+            "INSERT INTO group_offer_expired (npub, expired_at) VALUES (?1, ?2)
+             ON CONFLICT (npub) DO UPDATE SET expired_at = excluded.expired_at",
+            params![&npub[..], now_secs as i64],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_offer_expired(c: &Connection, npub: &Npub) -> Result<()> {
+        c.execute(
+            "DELETE FROM group_offer_expired WHERE npub = ?1",
+            params![&npub[..]],
+        )?;
+        Ok(())
+    }
+
+    /// A peer's new client key on my lane (a peer met by offers that made
+    /// a fresh offer).
+    pub(crate) fn set_peer_client_key(c: &Connection, npub: &Npub, key: &[u8; 32]) -> Result<()> {
+        c.execute(
+            "UPDATE peer_lane SET client_key = ?2 WHERE npub = ?1",
+            params![&npub[..], &key[..]],
         )?;
         Ok(())
     }

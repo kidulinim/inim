@@ -409,7 +409,7 @@ Group membership (MLS) and transport authorization (I2P) are separate (unchanged
 
 Disclosures that the UI MUST state at join time: joining reveals your I2P Destination address to all members; they cannot connect without your approval under `ask`/`never`.
 
-*Phase 4 part (WP4 patch C2, ADR-005 "Implementation notes (patch C2)").* `transport.offer` and its policy are implemented in the core: an offer goes to every member the node cannot reach, the policy is a profile setting (default `ask`), and of step 2 only this: a member that reaches the target forwards to it the sender's recent `EVENT`s when it sees an offer to it; an unanswered offer is sent again (10 min, doubling, at most daily). The general forwarding of §6.8, the agent default and the rest of Tier A are Phase 8.
+*Phase 4 part (WP4 patch C2, ADR-005 "Implementation notes (patch C2)").* `transport.offer` and its policy are implemented in the core: an offer goes to every member the node cannot reach, the policy is a profile setting (default `ask`), and of step 2 only this: a member that reaches the target forwards to it the sender's recent `EVENT`s when it sees an offer to it; an unanswered offer is sent again (10 min, doubling, at most daily) and expires 14 days after the first (patch C2b). The general forwarding of §6.8, the agent default and the rest of Tier A are Phase 8.
 
 Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured numbers; client-list slots used by group peers are budgeted against §7.5.
 

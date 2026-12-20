@@ -672,3 +672,19 @@ well (`core` success, C1–C9 ok, 244 tests); its stand was invalid on WP3
 row TS17 (a Destination the node closed by its own closing time before its
 first E3; owner decision 2026-12-20, see WP3), and it was not rerun. No
 criterion of C2 changed after its first run.
+
+### Patch C2b — the end of an unanswered offer (job `core`)
+
+Criteria fixed on 2026-12-20, before the first run of C2b (C2's rows above
+are unchanged). ADR-005 "Implementation notes (patch C2)" note 8; migration
+`0008`. Code: `crates/inim-node` (`node/offer.rs`, `db/offer.rs`, the event
+in `node.rs`), `crates/inim-core/migrations/0008_offer_expiry.sql`. Test in
+`crates/inim-node/tests/offers.rs`. No register row closes (D06 on the
+stand, D10).
+
+| Row | Register | Test | Pass criterion |
+|---|---|---|---|
+| OF7 | D06 (groundwork), ADR-023 | `of7_unanswered_offer_expires` | Bob (lane size one key, `lane_idle_s` 60) and Carol, both `ask`, in a group of Alice's, each hold the other's offer (`pending_offers` exactly the other) and answer none; Bob's offer is stored with lane 2; one hour before `OFFER_LIFETIME_S` after Bob's first offer, Bob's offer is still stored, lane 2 is open, and Bob has sent it again at least 10 times; 5 min after that time, at Bob and at Carol: no offer to the other stored, the other listed as expired (`offer_expired` 1, `OfferExpired` for the other exactly once), and Bob's lane 2 is closed (A2); no new offer from either is seen by Alice in the following day, which includes a restart of Bob; both still hold the other's offer; Carol accepts Bob's held offer: her side is complete at once with the key of Bob's expired offer and she is no longer listed as expired at Carol's; within 600 s Carol replaces Bob's key (`offer_key_replaced` ≥ 1): Bob holds a fresh offer to Carol, stored with a new lane 2 (a new id), Carol's row for Bob has that offer's key as client key and a card naming the new lane 2, and Bob no longer lists Carol as expired; Bob holds exactly Carol's offer, accepts it, and they are peers within 600 s, Carol in Bob's new lane 2; a message from each of the three delivered once to the two others. No E8, E2, E6. Report line `OF7 ` |
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists the test name (C2 counts
+it); C8 requires the line `OF7 ` in `p3-report.txt`.

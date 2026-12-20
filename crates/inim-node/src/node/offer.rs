@@ -21,6 +21,14 @@
 //! memory, so an offer not answered is sent again (10 min, doubling, at
 //! most a day) while we share a group; a member that offers again after it
 //! is my peer has not got mine, and gets it again.
+//!
+//! An offer unanswered [`OFFER_LIFETIME_S`] after the first one expires
+//! (patch C2b): its row goes with the lane slot and the key, and the member
+//! gets no new offer from me (`group_offer_expired`) until a fresh one is
+//! due — its own offer reached me, or the user accepted its held offer. Its
+//! side may then hold my expired offer and accept it late: so a peer met by
+//! offers that offers another key, with a newer card, replaces the key and
+//! card I hold for it.
 
 use std::collections::BTreeSet;
 
@@ -44,6 +52,10 @@ use crate::{NodeError, Npub, Result};
 /// doubles up to [`OFFER_RETRY_CAP_S`].
 pub const OFFER_RETRY_S: u64 = 600;
 pub const OFFER_RETRY_CAP_S: u64 = 86_400;
+/// An offer unanswered this long after the first one expires (seconds; a
+/// link request's lifetime, spec §6.5): its lane slot and key are freed and
+/// the member gets no new offer until a fresh offer is due (patch C2b).
+pub const OFFER_LIFETIME_S: u64 = 14 * 86_400;
 
 /// Group `EVENT`s held for relays, and for how long.
 const RECENT_EVENTS: usize = 128;
@@ -168,6 +180,7 @@ impl Node {
             Db::delete_offer_out(c, npub)
         })?;
         self.bump("offer_refused");
+        self.sync_lanes(now)?;
         self.refresh_enroll_wake()?;
         self.pump(now)
     }
@@ -199,11 +212,12 @@ impl Node {
         Ok(())
     }
 
-    /// Whether `npub` gets no offer from me: blocked, revoked, or its offer
-    /// refused by the user.
+    /// Whether `npub` gets no offer from me: blocked, revoked, its offer
+    /// refused by the user, or my offer to it expired unanswered.
     fn no_offer_to(&self, npub: &Npub) -> Result<bool> {
         Ok(self.db.is_blocked(npub)?
             || self.db.revocations()?.iter().any(|r| r.npub == *npub)
+            || self.db.offer_expired(npub)?
             || self.db.offer_in(npub)?.is_some_and(|i| i.state == REFUSED))
     }
 
@@ -227,6 +241,7 @@ impl Node {
             sent_at: t,
             attempts: 1,
             next_at: t + OFFER_RETRY_S,
+            created_at: t,
         };
         let (lane, new) = self.db.tx(|c| {
             let (lane, new) = Node::placed_lane(c, &placement, now)?;
@@ -236,8 +251,9 @@ impl Node {
                     local_id: lane,
                     ..row.clone()
                 },
-                t,
             )?;
+            // a fresh offer: an expired one no longer holds it back
+            Db::delete_offer_expired(c, npub)?;
             Ok((lane, new))
         })?;
         self.reload_dests()?;
@@ -371,6 +387,11 @@ impl Node {
             // A peer offers again: a newer card with the key I hold for it
             // is a migration; otherwise it has not got my offer.
             if o.key != p.client_key {
+                if p.invite_id.is_none() {
+                    // met by offers: my expired offer was accepted late
+                    // here, and it made a fresh one (patch C2b)
+                    return self.replace_offer_key(&p, &o, now);
+                }
                 self.bump("offer_known");
                 return Ok(());
             }
@@ -468,6 +489,76 @@ impl Node {
         Ok(())
     }
 
+    /// A peer met by offers offers another key: its offer of mine had
+    /// expired unanswered and was accepted here late, and it made a fresh
+    /// one (the old key's private half is gone). With a newer card and the
+    /// checks of a new offer, its key and card replace the ones I hold: one
+    /// client-list version (A3), the allowlist when the statics changed (A4),
+    /// A6 for the old remote and A5 for the new one when the Destination
+    /// changed.
+    fn replace_offer_key(&mut self, p: &PeerLaneRow, o: &Offer, now: u64) -> Result<()> {
+        let Ok(old) = ContactCard::decode(&p.card) else {
+            return Ok(());
+        };
+        if o.card.created_at <= old.created_at {
+            self.bump("offer_not_newer");
+            return Ok(());
+        }
+        if self.dests.values().any(|d| {
+            d.keys
+                .x25519_ls_key()
+                .is_some_and(|k| x25519_public(k) == o.key)
+        }) {
+            self.bump("offer_bad_key");
+            return Ok(());
+        }
+        if self.db.lane_key_in_use(&o.key, &p.npub)? {
+            self.bump("offer_key_in_use");
+            return Ok(());
+        }
+        let remote = card_remote(&o.card);
+        let hash = remote.hash();
+        if self.dests.values().any(|d| d.hash == hash) {
+            self.bump("offer_own_dest");
+            return Ok(());
+        }
+        if self.db.npub_of_dest(&hash)?.is_some_and(|n| n != p.npub) {
+            self.bump("offer_dest_in_use");
+            return Ok(());
+        }
+        let old_hash = card_remote(&old).hash();
+        let statics_changed = old.statics != o.card.statics;
+        let bytes = o.card.encode().map_err(|e| refused(&e))?;
+        let lane = p.local_id;
+        self.db.tx(|c| {
+            Db::set_peer_card(c, &p.npub, &bytes, &hash)?;
+            Db::set_peer_client_key(c, &p.npub, &o.key)?;
+            Db::bump_clients(c, lane)?;
+            if statics_changed {
+                Db::bump_allowlist(c, lane)?;
+            }
+            Ok(())
+        })?;
+        self.reload_dests()?;
+        if let Some(d) = self.dest_of.insert(p.npub, hash) {
+            self.by_dest.remove(&d);
+        }
+        self.by_dest.insert(hash, p.npub);
+        self.emit_clients(lane)?;
+        if statics_changed {
+            self.emit_allowlist(lane)?;
+        }
+        if old_hash != hash {
+            self.emit_clear(lane, old_hash);
+        }
+        self.emit_credential(lane, remote, *p.credential);
+        self.bump("offer_key_replaced");
+        self.events.push(NodeEvent::CardUpdated { npub: p.npub });
+        let mut w = super::Collect::default();
+        self.host.resume(now, &mut w)?;
+        self.dispatch(w)
+    }
+
     /// Both offers there and the member's accepted: it becomes a peer of
     /// the lane I placed it in.
     fn try_complete(&mut self, npub: &Npub, now: u64) -> Result<()> {
@@ -502,6 +593,7 @@ impl Node {
             Db::bump_clients(c, lane)?;
             Db::bump_allowlist(c, lane)?;
             Db::delete_offer_in(c, npub)?;
+            Db::delete_offer_expired(c, npub)?;
             Db::delete_offer_out(c, npub)
         })?;
         self.reload_dests()?;
@@ -602,16 +694,30 @@ impl Node {
     // --------------------------------------------------- timers, restart
 
     /// Unanswered offers go out again while we share a group; one to a
-    /// member we share no group with any more is dropped.
+    /// member we share no group with any more is dropped; one unanswered
+    /// [`OFFER_LIFETIME_S`] after the first expires.
     pub(super) fn offers_tick(&mut self, now: u64) -> Result<()> {
         let now_s = now / 1000;
+        let mut ended = false;
         for o in self.db.offers_out()? {
+            if o.created_at.saturating_add(OFFER_LIFETIME_S) <= now_s {
+                self.db.tx(|c| {
+                    Db::delete_offer_out(c, &o.npub)?;
+                    Db::put_offer_expired(c, &o.npub, now_s)
+                })?;
+                self.reload_dests()?;
+                self.bump("offer_expired");
+                self.events.push(NodeEvent::OfferExpired { npub: o.npub });
+                ended = true;
+                continue;
+            }
             if o.next_at > now_s {
                 continue;
             }
             let Some(group) = self.shared_group(&o.npub, Some(&o.group_id))? else {
                 self.db.tx(|c| Db::delete_offer_out(c, &o.npub))?;
                 self.bump("offer_dropped_no_group");
+                ended = true;
                 continue;
             };
             let attempts = o.attempts.saturating_add(1);
@@ -625,16 +731,25 @@ impl Node {
                 next_at: now_s + wait,
                 ..o
             };
-            self.db.tx(|c| Db::put_offer_out(c, &next, now_s))?;
+            self.db.tx(|c| Db::put_offer_out(c, &next))?;
             self.bump("offer_resent");
             self.send_offer_message(&next, now)?;
+        }
+        if ended {
+            // a lane that held only the offer gets its closing time now
+            self.sync_lanes(now)?;
         }
         Ok(())
     }
 
-    /// The next resend of an offer (seconds).
+    /// The next resend or expiry of an offer (seconds).
     pub(super) fn offers_wake(&self) -> Result<Option<u64>> {
-        Ok(self.db.offers_out()?.iter().map(|o| o.next_at).min())
+        Ok(self
+            .db
+            .offers_out()?
+            .iter()
+            .map(|o| o.next_at.min(o.created_at.saturating_add(OFFER_LIFETIME_S)))
+            .min())
     }
 
     /// After a start: an offer stored but never sent goes out, accepted

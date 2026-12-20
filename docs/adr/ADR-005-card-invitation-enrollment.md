@@ -23,7 +23,8 @@ verified by CI run of record 50519613258, commit `71e8264`): section
 [Implementation notes (patch C1)](#implementation-notes-patch-c1).
 **Destination migration and transport offers implemented** 2026-12-20
 (patch C2, on the simulated network; verified by CI run of record
-50639384884, commit `3975a69`): section
+50639384884, commit `3975a69`), with the end of an unanswered offer
+(patch C2b, note 8; verification pending): section
 [Implementation notes (patch C2)](#implementation-notes-patch-c2).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
@@ -648,9 +649,10 @@ Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
    (`offer_bad_key`) or on a list of mine (`offer_key_in_use`), a card
    naming my own Destination or another contact's (`offer_own_dest`,
    `offer_dest_in_use`), from a contact with another key or a Phase 3 peer
-   (`offer_known`). An offer to another member is not handled at all but
-   relayed (note 5). From a contact with the key I hold for it: its card
-   (a migration, note 1), or, unchanged, a repeat (note 5).
+   (`offer_known`; from a peer met by offers, see note 8). An offer to
+   another member is not handled at all but relayed (note 5). From a
+   contact with the key I hold for it: its card (a migration, note 1), or,
+   unchanged, a repeat (note 5).
 7. **Crash safety.** An offer or `card.update` payload is queued in
    `app_inbox` during the projection, as `rotate` (C1 note 4). Crash points
    `OfferAfterPersisted` (my offer stored, not sent: after a start it goes
@@ -659,6 +661,27 @@ Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
    stored, nothing emitted: the start's resync). Migration `0007`: tables
    `group_offer_out`, `group_offer_in`, `card_update_out` (names keep clear
    of the rejoin offers of ADR-021).
+
+8. **The end of an unanswered offer** (patch C2b, found by the first
+   expert after C2 was delivered: an offer had no end, so its lane slot and
+   an extra lane were held for ever). An offer of mine unanswered
+   `OFFER_LIFETIME_S` (14 days, a link request's lifetime) after the first
+   one expires: its row goes with the lane slot and the private key, the
+   member is listed in `group_offer_expired` (migration `0008`) and gets no
+   new offer from me while listed — not on a change of a group's members,
+   not at a start — and `OfferExpired` is emitted. It leaves the list when I
+   make it a fresh offer: its own offer reached me, or the user accepted its
+   held offer. Offers held for the user do not expire: one can be accepted
+   late, even after the sender's expired. Then the sender, having discarded
+   that key, answers with a fresh offer and a new key; so a peer met by
+   offers (no invitation) that offers another key with a newer card, after
+   the checks of a new offer, replaces the key and card I hold for it (A3;
+   A4 when the statics changed; A6 for the old remote and A5 for the new one
+   when the Destination changed; `offer_key_replaced`). A contact made by
+   enrollment changes its key only by `rotate` (C1). When an offer ends
+   (expired, no group shared any more, refused) the lanes are synchronised
+   at once: an idle node's next wake does not include the periodic lane
+   check, so a lane that held only that offer would otherwise wait.
 
 ## Destination migration (lost device)
 
@@ -703,4 +726,4 @@ AC-T-04, owner decision D10). The public link, blocklist and revocation:
 rows LK1 … LK6 (patch B2). Rotation and the end of an unrotated bootstrap
 key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand). The
 migration path and `transport.offer`: rows CU1 … CU5 and OF1 … OF6 (patch
-C2; D06 and AC-T-10 close on the stand).
+C2), OF7 (patch C2b); D06 and AC-T-10 close on the stand.

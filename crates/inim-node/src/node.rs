@@ -54,7 +54,7 @@ mod recovery;
 mod revoke;
 mod rotation;
 
-pub use offer::{OFFER_RETRY_CAP_S, OFFER_RETRY_S};
+pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
 
 /// The `RemoteRef` a card names (the simulator's `card_hash`).
 #[cfg(feature = "sim")]
@@ -338,6 +338,12 @@ pub enum NodeEvent {
     OfferCompleted {
         npub: Npub,
         local: LocalId,
+    },
+    /// My offer to a group member expired unanswered
+    /// ([`OFFER_LIFETIME_S`]): no new offer to it until its own offer
+    /// arrives or the user accepts its held one (patch C2b).
+    OfferExpired {
+        npub: Npub,
     },
 }
 

@@ -2,7 +2,7 @@
 //! cannot reach each other (spec §6.6 Tier A, ADR-005
 //! `inim.transport.offer.v1`), with the offer policy and the relay of an
 //! offer to its target, on the simulated network, through the actions and
-//! events of ADR-025 only. Rows OF1 … OF6 of docs/plans/p4-test-matrix.md:
+//! events of ADR-025 only. Rows OF1 … OF7 of docs/plans/p4-test-matrix.md:
 //! groundwork of D06 (it closes on the stand, owner decision D10).
 //!
 //! Alice enrolls Bob and Carol (contacts of hers only) and founds a group
@@ -16,7 +16,9 @@ use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_node::db::{OfferPolicy, PeerLaneRow};
 use inim_node::profile::INIM_APP_KIND;
 use inim_node::sim::{Sent, SimNet, card_hash};
-use inim_node::{CrashPoint, InviteOptions, NodeError, NodeEvent, Npub, OFFER_RETRY_S};
+use inim_node::{
+    CrashPoint, InviteOptions, NodeError, NodeEvent, Npub, OFFER_LIFETIME_S, OFFER_RETRY_S,
+};
 use inim_transport_api::{ActionKind, LocalId, Role};
 use inim_wire::contact::{ContactCard, D_TAG_OFFER, DestRef, Offer};
 use support::*;
@@ -793,4 +795,133 @@ fn of6_offer_lanes() {
     report(
         "OF6 lane 1 of Bob full (lane_keys 1): his offer to Carol placed in lane 2 with lane 2's card; lane 2 open past lane_idle_s with only the offer in it; they met in lane 2; Carol migrated her lane 1: Alice took a card update, Bob (an offer peer, no 1:1 group) an offer with her new card, both followed; Bob revoked Carol: lane 2 emptied and closed (A2), no new offer to her; E8 0",
     );
+}
+
+// ------------------------------------------------------------------ OF7
+
+/// OF7 (patch C2b, the end of an unanswered offer): Bob (lane size one key,
+/// `lane_idle_s` 60) and Carol, both `ask`, hold each other's offer and
+/// answer none. Bob's offer, in lane 2, keeps the lane open until
+/// `OFFER_LIFETIME_S` after it was made; then both offers expire, lane 2
+/// closes, and neither sends a new offer (not after a day, not after Bob's
+/// restart). Carol accepts Bob's held offer late: she offers afresh, Bob
+/// offers afresh in a new lane 2, Carol replaces his stale key and card,
+/// Bob accepts, they meet.
+#[test]
+fn of7_unanswered_offer_expires() {
+    let mut net = SimNet::unpaired(&["alice", "bob", "carol"], 307).expect("net");
+    net.set_lane_keys("bob", 1).expect("lane keys");
+    net.set_lane_idle("bob", 60).expect("lane idle");
+    let g = group_with(
+        &mut net,
+        &[("bob", OfferPolicy::Ask), ("carol", OfferPolicy::Ask)],
+    );
+    let (bn, cn) = (net.npub("bob"), net.npub("carol"));
+    let (ai, bi, ci) = (net.idx("alice"), net.idx("bob"), net.idx("carol"));
+    assert!(
+        run_until(&mut net, 600_000, |n| pending(n, "bob") == vec![cn]
+            && pending(n, "carol") == vec![bn]),
+        "both offers held"
+    );
+    let row = net
+        .n("bob")
+        .db()
+        .offer_out(&cn)
+        .expect("row")
+        .expect("Bob's offer");
+    let (l2, _) = net
+        .session_of("bob", Role::Lane { n: 2 })
+        .expect("lane 2 up");
+    assert_eq!(row.local_id, l2);
+    let old_key = x25519_public(&row.key);
+    let end = (row.created_at + OFFER_LIFETIME_S) * 1000;
+    // an hour before the end: still offered, lane 2 open, sent again
+    net.run_until(end - 3_600_000).expect("run");
+    assert!(net.n("bob").db().offer_out(&cn).expect("row").is_some());
+    assert!(
+        is_session(&net, "bob", l2),
+        "lane 2 open while the offer lives"
+    );
+    let resent = net.n("bob").stat("offer_resent");
+    assert!(resent >= 10, "resent {resent}");
+    // the end: both offers expire, lane 2 closes
+    let a0 = net.actions.len();
+    net.run_until(end + 300_000).expect("run");
+    for (w, other) in [("bob", cn), ("carol", bn)] {
+        assert!(
+            net.n(w).db().offer_out(&other).expect("row").is_none(),
+            "{w}"
+        );
+        assert!(net.n(w).db().offer_expired(&other).expect("row"), "{w}");
+        assert_eq!(net.n(w).stat("offer_expired"), 1, "{w}");
+        let ev = net.events(w);
+        assert_eq!(
+            count(
+                &ev,
+                |e| matches!(e, NodeEvent::OfferExpired { npub } if *npub == other)
+            ),
+            1,
+            "{w}"
+        );
+    }
+    assert!(!is_session(&net, "bob", l2), "lane 2 closed");
+    assert!(
+        net.actions[a0..]
+            .iter()
+            .any(|a| a.node == bi && a.id == l2 && a.kind == ActionKind::A2)
+    );
+    // no new offer: a day later, and after Bob's restart (he looks through
+    // every group at a start)
+    let seen = offers(&mut net, "alice", &g).len();
+    net.restart(bi).expect("restart");
+    net.run_for(86_400_000).expect("run");
+    assert_eq!(offers(&mut net, "alice", &g).len(), seen, "no new offer");
+    assert!(net.n("bob").db().offer_out(&cn).expect("row").is_none());
+    assert!(net.n("carol").db().offer_out(&bn).expect("row").is_none());
+    // the held offers stay held
+    assert_eq!(pending(&mut net, "bob"), vec![cn]);
+    assert_eq!(pending(&mut net, "carol"), vec![bn]);
+    // Carol accepts Bob's held, expired offer
+    net.call("carol", |n, now| n.accept_offer(&bn, now))
+        .expect("accept");
+    let stale = peer(&mut net, "carol", "bob").expect("Carol's side complete");
+    assert_eq!(stale.client_key, old_key, "the stale key at first");
+    assert!(!net.n("carol").db().offer_expired(&bn).expect("row"));
+    // Bob offers afresh in a new lane 2; Carol replaces his key and card
+    assert!(
+        run_until(&mut net, 600_000, |n| n
+            .n("carol")
+            .stat("offer_key_replaced")
+            >= 1),
+        "Carol replaced Bob's key"
+    );
+    let fresh = net
+        .n("bob")
+        .db()
+        .offer_out(&cn)
+        .expect("row")
+        .expect("Bob's fresh offer");
+    let (l2b, _) = net
+        .session_of("bob", Role::Lane { n: 2 })
+        .expect("a new lane 2");
+    assert_ne!(l2b, l2, "a new lane 2");
+    assert_eq!(fresh.local_id, l2b);
+    assert!(!net.n("bob").db().offer_expired(&cn).expect("row"));
+    let row = peer(&mut net, "carol", "bob").expect("row");
+    assert_eq!(row.client_key, x25519_public(&fresh.key));
+    assert_eq!(
+        card_hash(&ContactCard::decode(&row.card).expect("card")),
+        lane_hash(&net, "bob", l2b)
+    );
+    assert_eq!(pending(&mut net, "bob"), vec![cn]);
+    net.call("bob", |n, now| n.accept_offer(&cn, now))
+        .expect("accept");
+    assert!(run_until(&mut net, 600_000, |n| met(n, "bob", "carol")));
+    assert_eq!(net.n("bob").lane_of(&cn), Some(l2b));
+    talk(&mut net, &g, &["alice", "bob", "carol"], "OF7");
+    let _ = (ai, ci);
+    quiet(&net, "OF7");
+    report(&format!(
+        "OF7 Bob's and Carol's offers held unanswered (ask); Bob's in lane 2 (lane size one key, idle 60 s): open and sent again {resent} times until {OFFER_LIFETIME_S} s after it was made; then both expired (OfferExpired once each), lane 2 closed (A2), no new offer for a day nor after Bob's restart, the held offers still held; Carol accepted Bob's expired offer: her side complete with the stale key, she offered afresh, Bob offered afresh in a new lane 2, Carol replaced his key and card (offer_key_replaced 1), Bob accepted, they met in the new lane 2; messages delivered once; E8 0"
+    ));
 }

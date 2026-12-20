@@ -9,7 +9,7 @@
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
-#       RT1 … RT5, CU1 … CU5, OF1 … OF6, LN1 … LN3; the rule of TS10,
+#       RT1 … RT5, CU1 … CU5, OF1 … OF7, LN1 … LN3; the rule of TS10,
 #       TS17, TS22: up_without_e3_rule) is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
@@ -28,7 +28,7 @@
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT5,
-#       CU1 … CU5 and OF1 … OF6 lines of p4-test-matrix.md WP4, LN1 … LN3 of
+#       CU1 … CU5 and OF1 … OF7 lines of p4-test-matrix.md WP4, LN1 … LN3 of
 #       WP3 patch 2)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
@@ -238,6 +238,7 @@ of3_lost_relay_and_resend
 of4_crash_points
 of5_offer_rules
 of6_offer_lanes
+of7_unanswered_offer_expires
 ln1_an_emptied_lane_closes
 ln2_closing_time_kept_and_dropped
 ln3_cap_and_lane_numbers
@@ -293,7 +294,7 @@ if [ -f p3-report.txt ]; then
            '^LK1 ' '^LK2 ' '^LK3 ' '^LK4 ' '^LK5 ' '^LK6 ' \
            '^RT1 ' '^RT2 ' '^RT3 ' '^RT4 ' '^RT5 ' \
            '^CU1 ' '^CU2 ' '^CU3 ' '^CU4 ' '^CU5 ' \
-           '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' \
+           '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' '^OF7 ' \
            '^LN1 ' '^LN2 ' '^LN3 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
