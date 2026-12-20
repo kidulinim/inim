@@ -108,6 +108,79 @@ impl Act {
     }
 }
 
+/// TS10, TS17, TS22: the Destinations that went up (E5) since `since` and
+/// had no E3 since then. A Destination the node itself closed (A2) after its
+/// last E5 up is listed apart and does not count: an enrollment Destination
+/// reopened at a restart shortly before its closing time can go away before
+/// its E3 (owner decision 2026-12-20, CI run 50551344883). Returns
+/// (missing, closed by the node before E3).
+fn up_without_e3(
+    name: &str,
+    seen: &[(u64, Event)],
+    acts: &[Act],
+    since: u64,
+) -> (Vec<String>, Vec<String>) {
+    let mut last_up: BTreeMap<LocalId, u64> = BTreeMap::new();
+    for (at, e) in seen.iter().filter(|(at, _)| *at >= since) {
+        if let Event::DestinationState { id, up: true } = e {
+            last_up.insert(*id, *at);
+        }
+    }
+    let (mut missing, mut closed) = (vec![], vec![]);
+    for (id, up_at) in last_up {
+        let e3 = seen.iter().any(|(at, e)| {
+            *at >= since && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
+        });
+        if e3 {
+            continue;
+        }
+        let a2 = acts
+            .iter()
+            .any(|a| a.id == id && a.kind == ActionKind::A2 && a.at >= up_at);
+        if a2 {
+            closed.push(format!("{name} {id}"));
+        } else {
+            missing.push(format!("{name} {id}"));
+        }
+    }
+    (missing, closed)
+}
+
+#[test]
+fn up_without_e3_rule() {
+    let up = |at, id| (at, Event::DestinationState { id, up: true });
+    let e3 = |at, id| (at, Event::LeaseSetVerified { id, version: 1 });
+    let a2 = |at, id| Act {
+        at,
+        kind: ActionKind::A2,
+        id,
+        version: None,
+        remote: None,
+        keys: vec![],
+        role: None,
+    };
+    // 1: up, E3 · 2: up, closed by the node · 3: up, nothing · 4: closed,
+    // then up again without E3 · 5: up before `since` only · 6: E3 before
+    // `since`, up after
+    let seen = vec![
+        up(50, 5),
+        e3(60, 6),
+        up(100, 1),
+        e3(110, 1),
+        up(100, 2),
+        up(100, 3),
+        up(120, 4),
+        up(130, 6),
+    ];
+    let acts = vec![a2(105, 2), a2(110, 4)];
+    let (missing, closed) = up_without_e3("alice", &seen, &acts, 100);
+    assert_eq!(missing, ["alice 3", "alice 4", "alice 6"]);
+    assert_eq!(closed, ["alice 2"]);
+    let (missing, closed) = up_without_e3("alice", &seen, &[], 0);
+    assert_eq!(missing, ["alice 2", "alice 3", "alice 4", "alice 5"]);
+    assert!(closed.is_empty());
+}
+
 struct Profile {
     name: &'static str,
     opts: NodeOptions,
@@ -1007,24 +1080,11 @@ async fn run(
 
     // TS10: E3 for every Destination's client list after each (re)start
     let mut missing = vec![];
+    let mut closed = vec![];
     for p in ps.iter() {
-        let ids: BTreeSet<LocalId> = p
-            .seen
-            .iter()
-            .filter_map(|(_, e)| match e {
-                Event::DestinationState { id, up: true } => Some(*id),
-                _ => None,
-            })
-            .collect();
-        for id in ids {
-            if !p
-                .seen
-                .iter()
-                .any(|(_, e)| matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id))
-            {
-                missing.push(format!("{} {id}", p.name));
-            }
-        }
+        let (m, c) = up_without_e3(p.name, &p.seen, &p.acts, 0);
+        missing.extend(m);
+        closed.extend(c);
     }
     let kinds: BTreeMap<String, usize> =
         ps.iter()
@@ -1036,7 +1096,9 @@ async fn run(
     rows.row(
         "TS10",
         missing.is_empty(),
-        format!("Destinations up without E3: {missing:?}; events {kinds:?}"),
+        format!(
+            "Destinations up without E3: {missing:?} (closed by the node before E3: {closed:?}); events {kinds:?}"
+        ),
     );
 
     revocation(ps, rows, dir, extra, &a_ids).await?;
@@ -1562,8 +1624,8 @@ async fn revocation(
     let mut e2 = 0;
     let mut e6 = 0;
     let mut missing = vec![];
+    let mut closed = vec![];
     for p in ps.iter() {
-        let mut up_ids = BTreeSet::new();
         for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t11) {
             match e {
                 Event::Refused {
@@ -1571,19 +1633,12 @@ async fn revocation(
                 } => e8s.push((p.name, *id, *action, reason.clone())),
                 Event::SendRefused { .. } => e2 += 1,
                 Event::PeerKeyMismatch { .. } => e6 += 1,
-                Event::DestinationState { id, up: true } => {
-                    up_ids.insert(*id);
-                }
                 _ => {}
             }
         }
-        for id in up_ids {
-            if !p.seen.iter().any(|(at, e)| {
-                *at >= t11 && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
-            }) {
-                missing.push(format!("{} {id}", p.name));
-            }
-        }
+        let (m, c) = up_without_e3(p.name, &p.seen, &p.acts, t11);
+        missing.extend(m);
+        closed.extend(c);
     }
     let only_ts13 = e8s.len() == 1
         && e8s[0].0 == "alice"
@@ -1593,7 +1648,9 @@ async fn revocation(
     rows.row(
         "TS17",
         only_ts13 && e2 == 0 && e6 == 0 && missing.is_empty(),
-        format!("E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?}"),
+        format!(
+            "E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?} (closed by the node before E3: {closed:?})"
+        ),
     );
     Ok(())
 }
@@ -1909,8 +1966,8 @@ async fn lanes(
     let mut e2 = 0;
     let mut e6 = 0;
     let mut missing = vec![];
+    let mut closed = vec![];
     for p in ps.iter() {
-        let mut up_ids = BTreeSet::new();
         for (_, e) in p.seen.iter().filter(|(at, _)| *at >= t18) {
             match e {
                 Event::Refused {
@@ -1918,24 +1975,19 @@ async fn lanes(
                 } => e8s.push((p.name, *id, *action, reason.clone())),
                 Event::SendRefused { .. } => e2 += 1,
                 Event::PeerKeyMismatch { .. } => e6 += 1,
-                Event::DestinationState { id, up: true } => {
-                    up_ids.insert(*id);
-                }
                 _ => {}
             }
         }
-        for id in up_ids {
-            if !p.seen.iter().any(|(at, e)| {
-                *at >= t18 && matches!(e, Event::LeaseSetVerified { id: i, .. } if *i == id)
-            }) {
-                missing.push(format!("{} {id}", p.name));
-            }
-        }
+        let (m, c) = up_without_e3(p.name, &p.seen, &p.acts, t18);
+        missing.extend(m);
+        closed.extend(c);
     }
     rows.row(
         "TS22",
         e8s.is_empty() && e2 == 0 && e6 == 0 && missing.is_empty(),
-        format!("E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?}"),
+        format!(
+            "E8 {e8s:?}; E2 {e2}; E6 {e6}; Destinations up without E3: {missing:?} (closed by the node before E3: {closed:?})"
+        ),
     );
     Ok(())
 }

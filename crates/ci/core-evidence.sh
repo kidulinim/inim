@@ -9,7 +9,8 @@
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
-#       RT1 … RT5, CU1 … CU5, OF1 … OF6, LN1 … LN3) is listed as "... ok"
+#       RT1 … RT5, CU1 … CU5, OF1 … OF6, LN1 … LN3; the rule of TS10,
+#       TS17, TS22: up_without_e3_rule) is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -240,6 +241,7 @@ of6_offer_lanes
 ln1_an_emptied_lane_closes
 ln2_closing_time_kept_and_dropped
 ln3_cap_and_lane_numbers
+up_without_e3_rule
 "
 
 overall="$OVERALL"

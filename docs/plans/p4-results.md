@@ -641,6 +641,34 @@ Alice–Bob (limit 420 s; usually 31 – 47 s, 39 s and 44 s in the runs
 above on the same code). Not a row of this patch; noted for WP4.
 
 
+### Amendment of TS10, TS17, TS22 (owner decision 2026-12-20)
+
+CI run [50551344883](https://github.com/kidulinim/inim/actions/runs/50551344883)
+of patch C2 (commit `58fceaa`): job `core` success; job `p4-stand`
+`invalid`, every row PASS except TS17: `E8 [("alice", 1, A7,
+UnknownRemote)]` (TS13's injected A7, as required); `Destinations up
+without E3: ["alice 2"]`.
+
+From `wp3-routers.tar.gz` (`srv`, Alice's router): `alice 2`, Alice's
+enrollment Destination (store hash `xprloko2xq…`), last had an invitation
+close at 23:33:02, so the node closes it at 23:43:02 (`ENROLL_CLOSE_S`,
+600 s). TS11 restarted Alice's core at 23:42:31 (sessions destroyed, new
+ones 2 s later); the node opened the enrollment Destination again (session
+16360, 23:42:33), its LeaseSet was accepted at 23:42:59, and the node
+closed it by its time at 23:43:02 (`Session 16360 destroyed`) — before the
+verification, which follows an acceptance by about 6 s (23:42:09 → 23:42:15
+for the same Destination before TS11). In patch 2's run the steps before
+TS11 took about 40 s longer, the restart fell after 23:43 of that run's
+window, and TS17 passed. Not C2: the race exists since patch 1c.
+
+The owner's decision: the three rows do not count a Destination the node
+itself closed after its last E5 up ([p4-test-matrix.md](p4-test-matrix.md),
+amendment at the end of WP3); such Destinations are printed apart. The rule
+is one function in `stand.rs` (`up_without_e3`) with its own test,
+`up_without_e3_rule` (job `core`). Locally: that test passes; `stand.rs`
+builds; fmt and clippy clean. The run of record for C2 is the first
+`p4-stand` run after the amendment.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Criteria: [p4-test-matrix.md](p4-test-matrix.md) WP4. Where the rows close:

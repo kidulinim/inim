@@ -405,6 +405,30 @@ C1 lists the new unit tests.
 **Met** in CI run 50534702140 (commit `13b8ccf`; results:
 [p4-results.md](p4-results.md)). No criterion changed after its first run.
 
+**Amendment of 2026-12-20 (owner decision, after CI run 50551344883 of
+patch C2): in TS10, TS17 and TS22 a Destination the node itself closed is
+not "up without E3".** The stand run of C2 failed TS17 with `Destinations
+up without E3: ["alice 2"]`. `alice 2` is Alice's enrollment Destination:
+its last invitation had closed at 23:33:02, so the node closes it 600 s
+later (`ENROLL_CLOSE_S`). TS11 restarted Alice's core at 23:42:31; the node
+opened that Destination again (its closing time was still ahead), the
+router accepted its LeaseSet at 23:42:59, and at 23:43:02 the node closed
+it by its time (A2; router: `Session 16360 destroyed`), before the router's
+verification, which comes about 6 s after the acceptance (log of `srv`).
+Its E3 at 23:42:15 came before TS11. Nothing of C2 is involved; the race
+exists since patch 1c and depends only on where TS11's restart falls
+against that window. The rule of the three rows: a Destination with an E5
+up in the window counts as up without E3 when no E3 for it came in the
+window, unless the node handed A2 for it after its last E5 up in the window;
+those are printed apart (`closed by the node before E3: […]`), not counted.
+A Destination the transport never published while it stayed open still
+fails the rows. The rule has its own test, `up_without_e3_rule` in
+`crates/inim-transport/tests/stand.rs` (job `core`, listed in C1): an id
+closed by the node after its last up is excused; one closed and then up
+again without E3, one with E3 only before the window, one up without
+anything are not. The run of record for C2 is the first `p4-stand` run
+after this amendment (same C2 code).
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:
