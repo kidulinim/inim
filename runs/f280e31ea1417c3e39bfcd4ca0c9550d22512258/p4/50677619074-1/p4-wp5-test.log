@@ -1,0 +1,72 @@
+   Compiling syn v2.0.119
+   Compiling digest v0.10.7
+   Compiling universal-hash v0.5.1
+   Compiling rand_core v0.6.4
+   Compiling poly1305 v0.8.0
+   Compiling password-hash v0.5.0
+   Compiling sha2 v0.10.9
+   Compiling blake2 v0.10.6
+   Compiling hmac v0.12.1
+   Compiling aead v0.5.2
+   Compiling rusqlite v0.41.1
+   Compiling hkdf v0.12.4
+   Compiling argon2 v0.5.3
+   Compiling synstructure v0.13.2
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling zerovec-derive v0.11.3
+   Compiling displaydoc v0.2.5
+   Compiling zeroize_derive v1.5.0
+   Compiling serde_derive v1.0.228
+   Compiling zeroize v1.9.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling cipher v0.4.4
+   Compiling tracing-attributes v0.1.31
+   Compiling zerofrom v0.1.7
+   Compiling yoke v0.8.2
+   Compiling zerovec v0.11.6
+   Compiling tinystr v0.8.3
+   Compiling icu_locale_core v2.2.0
+   Compiling potential_utf v0.1.5
+   Compiling zerotrie v0.2.4
+   Compiling icu_collections v2.2.0
+   Compiling icu_provider v2.2.0
+   Compiling icu_normalizer v2.2.0
+   Compiling icu_properties v2.2.0
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling curve25519-dalek v5.1.0
+   Compiling serde v1.0.228
+   Compiling url v2.5.9
+   Compiling bitcoin_hashes v1.2.0
+   Compiling chacha20 v0.9.1
+   Compiling tokio-macros v2.7.0
+   Compiling tracing v0.1.44
+   Compiling nostr v0.45.7 (https://github.com/nostrdevkit/nostr?rev=4904ffb85f60178375a1dda659a61793f36f03b8#4904ffb8)
+   Compiling chacha20poly1305 v0.10.1
+   Compiling x25519-dalek v3.0.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling clap_derive v4.6.1
+   Compiling tokio v1.52.1
+   Compiling clap v4.6.1
+   Compiling inim-i2cp v0.1.0 (/home/runner/work/inim/inim/crates/inim-i2cp)
+   Compiling inim-core v0.1.0 (/home/runner/work/inim/inim/crates/inim-core)
+   Compiling tracing-subscriber v0.3.23
+   Compiling inim-ipc v0.1.0 (/home/runner/work/inim/inim/crates/inim-ipc)
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 11s
+     Running tests/router.rs (target/debug/deps/router-f4da9f5d70bf6642)
+
+running 9 tests
+test rd1_start_files_process ... ok
+test rd2_waits_for_initialize ... ok
+test rd3_listeners ... ok
+test rd4_crash_restart ... ok
+test rd5_hang_restart ... ok
+test rd6_clean_stop ... ok
+test rd7_leftover_router ... ok
+test rd8_refused_start_backoff ... ok
+test rd9_main_network_config ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 370.84s
+
