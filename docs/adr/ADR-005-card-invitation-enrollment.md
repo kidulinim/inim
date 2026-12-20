@@ -24,7 +24,8 @@ verified by CI run of record 50519613258, commit `71e8264`): section
 **Destination migration and transport offers implemented** 2026-12-20
 (patch C2, on the simulated network; verified by CI run of record
 50639384884, commit `3975a69`), with the end of an unanswered offer
-(patch C2b, note 8; verification pending): section
+(patch C2b, note 8; verified by CI run of record 50656747578, commit
+`2774432`): section
 [Implementation notes (patch C2)](#implementation-notes-patch-c2).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is

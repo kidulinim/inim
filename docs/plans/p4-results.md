@@ -1342,3 +1342,21 @@ with their checksums). In CI the count of `core` grows by one (OF7):
 A first form of C2b-M1 (the expiry skipped, the wake still at it) made the
 node spin at the due instant, as C2-M10's first form; stopped after 10 min,
 the form above is the one recorded.
+
+#### Run of record
+
+[50656747578](https://github.com/kidulinim/inim/actions/runs/50656747578) on `2774432` (C2b, on the close-out of C2), the first run:
+`msrv`, `core` (C1–C9 ok, 246 tests: 245 + OF7) and `p4-stand` (P1–P9 ok,
+the stand at the first attempt; WP3 TS1 … TS22 PASS, TS10, TS17 and TS22
+with nothing up without E3 and nothing closed by the node before E3) all
+success; the tree is the one delivered. In `core` `of7_unanswered_offer_expires`
+is `ok` with its line in `p3-report.txt` as in local run 2 (Bob's offer sent
+again 20 times until 1 209 600 s after it was made, both offers expired
+with one `OfferExpired` each, lane 2 closed, no new offer for a day nor
+after Bob's restart, Carol's late acceptance answered by Bob's fresh offer
+and the key replaced, they met in the new lane 2); CU1 … CU5, OF1 … OF6,
+LN1 … LN3 and B3 `ok` as before; V1 (20 seeds, split seeds none) and V1b
+(20 seeds, snapshots equal) pass. V1's numbers for finding 10, which are
+not criteria, were 76 at the sender and 4 delivered to a final member:
+inside Phase 3's spread of 50–73 and 0–8 for the second one, the first
+slightly above it; V1 runs `SimNet::new` pairs, where no offer is made.

@@ -688,3 +688,7 @@ stand, D10).
 
 Evidence: `crates/ci/core-evidence.sh` C1 lists the test name (C2 counts
 it); C8 requires the line `OF7 ` in `p3-report.txt`.
+
+**Met** in CI run [50656747578](https://github.com/kidulinim/inim/actions/runs/50656747578) (commit `2774432`): OF7 PASS in job `core`
+(C1–C9 ok, 246 tests), the stand PASS (P1–P9 ok, WP3 TS1 … TS22). No
+criterion changed after its first run.
