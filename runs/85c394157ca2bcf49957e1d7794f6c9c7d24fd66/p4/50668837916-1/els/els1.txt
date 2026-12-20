@@ -1,0 +1,35 @@
+ADR-018 els1: b33=ozzh3p2zq4ied4cuvcflouorupxhfqfvrlnsw5astrose55owhp75ntx.b32.i2p
+srv_identity=oige62oihrpaupjfidk7kxk3qat5bprogjbakx7ekgkoqpwkfpea
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=61480 ls_sent=True
+owner_published=1797795366
+  [owner] -> CreateLeaseSet2 (3 leases)
+owner_f12_line=19:36:06@942/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash u44qiedk2xumrzwxfkej3msa4iqxuyt2z3ydvj5ak5g4bggjzcza, published 1797795366, expires 1797795951
+type5_on_floodfills=2/2 store_hash=u44qiedk2xumrzwxfkej3msa4iqxuyt2z3ydvj5ak5g4bggjzcza
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=41243 ls_sent=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=19:36:12 result=0
+ping_send_time_local=19:36:12
+owner_received_ping=True owner_rx_time_local=19:36:12
+pong_send_time_local=19:36:15
+client_received_pong=True client_rx_time_local=19:36:15
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1797795366 u44qiedk2xumrzwxfkej3msa4iqxuyt2z3ydvj5ak5g4bggjzcza
+  f12: accept 1797795367 u44qiedk2xumrzwxfkej3msa4iqxuyt2z3ydvj5ak5g4bggjzcza
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=u44qiedk2xumrzwxfkej3msa4iqxuyt2z3ydvj5ak5g4bggjzcza
+  OK(els1): C1: 2 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els1): C2: I2CP session allowlist enabled with 1 key
+  OK(els1): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(els1): 1: client resolved srv's b33
+  OK(els1): 2: owner received els1-ping
+  OK(els1): 3: client received the owner's els1-pong
+  drop_report[ping..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0
+  OK(els1): 4: no F-4 drop for the authorised, allowlisted client
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
