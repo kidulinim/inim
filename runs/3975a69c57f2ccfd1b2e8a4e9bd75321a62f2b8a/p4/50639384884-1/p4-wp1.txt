@@ -1,0 +1,11 @@
+WP1 S1 PASS ops srv=12 cli=12 impl=("i2pd-inim", "2.61.0")
+WP1 S2 PASS snapshot_ready=Some(false) allowed=1 leasesets=1 published_ev=1 verified_ev=1 verify_failed_ev=0 t=12s
+WP1 S3 PASS client leasesets=3 snapshot_ready=Some(false) cli_events=1
+WP1 S4 PASS before=Some(1) after_result=Some(0)
+WP1 S5 PASS sends=1 received=true session_up_in=true statuses=[(100, 1), (100, 4)]
+WP1 S6 PASS client inbox=1
+WP1 S7 PASS genuine=true forged_delivered=false
+WP1 S8 PASS Status { ready: true, ecies_sessions: 1, allowlist_enabled: true, allowlist_keys: 1, drops_not_allowlisted: 0, drops_anonymous: 0, drops_elgamal: 0, drops_auth_failed: 0 }
+WP1 S9 PASS allowed=0 revoked=1 ecies_sessions=1->0 session_down_revoked=true delivered_after=false
+WP1 S10 PASS keyring_removed=true transit_fields=true
+WP1 S11 PASS owner=[0] client=[0] connections_closed_by_router=true
