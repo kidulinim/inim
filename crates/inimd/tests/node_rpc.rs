@@ -713,42 +713,55 @@ fn nu4_events() {
 }
 
 /// NU5: owner requests to the node keep the profile unlocked; following
-/// events does not; the idle lock stops the node first.
+/// events does not; the idle lock stops the node first. The lock timeout is
+/// 15 s: longer than the node takes to open on a loaded runner (4.3 s in run
+/// 50829196489, where a 3 s timeout locked the profile while the node was
+/// still opening — amended by the owner on 2026-12-21).
 #[test]
 fn nu5_idle_lock() {
     let t = tempfile::tempdir().expect("tmp");
     let tmp = t.path();
     let d = Daemon::start(&tmp.join("i"), &attach_args(tmp));
-    d.init_keyfile(&tmp.join("i.key"), Some(3));
+    d.init_keyfile(&tmp.join("i.key"), Some(15));
     d.ok("generate_identity", json!({}));
-    d.wait_node("running", 30);
-    for _ in 0..6 {
+    // a node request: it counts as activity and answers once the node opened
+    let t_open = Instant::now();
+    d.ok("contacts.list", json!({}));
+    let opened = t_open.elapsed();
+    assert_eq!(d.node()["state"], "running");
+    for _ in 0..20 {
         std::thread::sleep(Duration::from_secs(1));
         d.ok("contacts.list", json!({}));
     }
+    let last = Instant::now();
     assert_eq!(d.ok("info", json!({}))["state"], "unlocked");
     assert_eq!(d.node()["state"], "running");
     let since = d.events(0)["next"].as_u64().expect("next");
-    let t0 = Instant::now();
     let mut stopped = None;
-    while t0.elapsed() < Duration::from_secs(8) {
+    while last.elapsed() < Duration::from_secs(20) {
         let e = d.ok("wait_events", json!({ "since": since, "timeout_ms": 500 }));
         if let Some(ev) = e["events"].as_array().and_then(|a| a.first()) {
             stopped = Some(ev.clone());
             break;
         }
     }
-    let ev = stopped.expect("idle lock within 8 s");
+    let locked_after = last.elapsed();
+    let ev = stopped.expect("idle lock within 20 s of the last node request");
     assert_eq!(ev["type"], "node.stopped");
     assert_eq!(ev["reason"], "idle_lock");
+    assert!(
+        locked_after >= Duration::from_secs(14),
+        "locked {locked_after:?} after the last node request: before the timeout"
+    );
     assert_eq!(d.ok("info", json!({}))["state"], "locked");
     assert_eq!(d.node()["state"], "stopped");
     d.ok("unlock", json!({}));
     d.wait_node("running", 30);
     assert_eq!(d.stop().code(), Some(0));
     println!(
-        "NU5 PASS locked {} ms after the last node request",
-        t0.elapsed().as_millis()
+        "NU5 PASS node opened in {} ms; locked {} ms after the last node request",
+        opened.as_millis(),
+        locked_after.as_millis()
     );
 }
 
