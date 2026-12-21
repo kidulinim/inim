@@ -17,6 +17,7 @@ mod stand_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use inim_i2cp::client::I2cp;
@@ -506,9 +507,32 @@ struct Forged {
     secret: [u8; 32],
     npub: Npub,
     remote: RemoteRef,
-    m: Mallory,
+    /// Its I2CP session, answered in the background (`pump`).
+    m: Arc<tokio::sync::Mutex<Mallory>>,
+    /// Keeps the session answering its router at every moment of the rows,
+    /// whatever they wait for: i2pd ends a session that does not hand the
+    /// LeaseSet it asked for within 10 s (`I2CP_LEASESET_CREATION_TIMEOUT`;
+    /// D3's local stand run lost a requester so, SD9 then could not use it).
+    pump: tokio::task::JoinHandle<()>,
     /// The resolved link Destinations: link hash → its Destination.
     to: BTreeMap<DestHash, inim_i2cp::Destination>,
+}
+
+impl Drop for Forged {
+    fn drop(&mut self) {
+        self.pump.abort();
+    }
+}
+
+/// How many of `forged` were asked for their LeaseSet (their tunnels up).
+async fn leased(forged: &[Forged]) -> usize {
+    let mut n = 0;
+    for f in forged {
+        if f.m.lock().await.leased {
+            n += 1;
+        }
+    }
+    n
 }
 
 impl Forged {
@@ -518,11 +542,20 @@ impl Forged {
         let npub = npub_of(&secret).map_err(err("npub"))?;
         let ls = Zeroizing::new(*dk.x25519_ls_key().ok_or("no LeaseSet key")?);
         let m = session(dir, "cli", extra, dk.local_keys(), ls).await?;
+        let m = Arc::new(tokio::sync::Mutex::new(m));
+        let bg = Arc::clone(&m);
+        let pump = tokio::spawn(async move {
+            loop {
+                bg.lock().await.pump(20).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
         Ok(Forged {
             secret,
             npub,
             remote: RemoteRef::of(&dk),
             m,
+            pump,
             to: BTreeMap::new(),
         })
     }
@@ -573,15 +606,16 @@ impl Forged {
             return Ok(());
         }
         let mut cc = ctl(&c.dir, "cli").await?;
-        let h = self.m.keys.destination().ident_hash();
+        let mut m = self.m.lock().await;
+        let h = m.keys.destination().ident_hash();
         cc.keyring_set(&h, &r.keyring_id(), &inv.key, &[])
             .await
             .map_err(err("keyring"))?;
         for _ in 0..3 {
-            self.m.reply = None;
+            m.reply = None;
             let req = c.next_req();
-            if lookup(&mut self.m, &mut c.ps, &r.b33(), req).await == Some(0)
-                && let Some(d) = self.m.reply.clone()
+            if lookup(&mut m, &mut c.ps, &r.b33(), req).await == Some(0)
+                && let Some(d) = m.reply.clone()
             {
                 self.to.insert(r.hash(), d);
                 return Ok(());
@@ -594,16 +628,17 @@ impl Forged {
     async fn send(&mut self, inv: &Invitation, frame: &[u8], nonce: u32) -> Result<(), String> {
         let r = inv_remote(inv);
         let d = self.to.get(&r.hash()).cloned().ok_or("not resolved")?;
+        let mut m = self.m.lock().await;
         let dg = datagram::gzip_wrap(
             PROTOCOL_DATAGRAM2,
             0,
             0,
-            &datagram::datagram2(&self.m.keys, &r.hash(), frame),
+            &datagram::datagram2(&m.keys, &r.hash(), frame),
         );
-        self.m
-            .conn
+        let session = m.session;
+        m.conn
             .send(&ToRouter::SendMessage {
-                session: self.m.session,
+                session,
                 to: d,
                 payload: dg,
                 nonce,
@@ -613,16 +648,10 @@ impl Forged {
     }
 }
 
-/// Keeps every forged Destination answering its router while the profiles
-/// run for `secs`.
+/// Runs the profiles for `secs` (the forged Destinations answer their
+/// router in the background).
 async fn keep(c: &mut Ctx, secs: u64) {
-    let end = now_ms() + secs * 1000;
-    while now_ms() < end {
-        for f in c.s.forged.iter_mut() {
-            f.m.pump(20).await;
-        }
-        run_until(&mut c.ps, 1, || {}, |_| false).await;
-    }
+    run_until(&mut c.ps, secs, || {}, |_| false).await;
 }
 
 /// Sends `frame` from forged requester `i` to the link `inv` and waits
@@ -642,9 +671,6 @@ async fn deliver(
             let nonce = c.next_req();
             f[i].send(inv, frame, nonce).await?;
             for _ in 0..20 {
-                for x in f.iter_mut() {
-                    x.m.pump(20).await;
-                }
                 run_until(&mut c.ps, 1, || {}, |_| false).await;
                 if arrived(&mut c.ps[A]) {
                     return Ok(true);
@@ -1643,11 +1669,11 @@ async fn sd8(c: &mut Ctx) -> Row {
         c.s.forged.push(f);
     }
     let mut waited = 0;
-    while c.s.forged.iter().any(|f| !f.m.leased) && waited < 120 {
+    while leased(&c.s.forged).await < FORGED && waited < 120 {
         keep(c, 2).await;
         waited += 2;
     }
-    let leased = c.s.forged.iter().filter(|f| f.m.leased).count();
+    let leased = leased(&c.s.forged).await;
     // X requests link 1: queued
     let xn = c.s.forged[X].npub;
     let x_hash = c.s.forged[X].hash();

@@ -1640,6 +1640,237 @@ Found in the run of record:
    last LeaseSet until it expires. It tells a holder of the link only that
    the link existed, which the holder already knew. No change proposed.
 
+### Patch D3 — `HELLO` when a lane opens, a revoked invitation, a migration offers and link requests do not hold
+
+Implemented 2026-12-21 (L3, second expert), on the first expert's patch 5b
+with its NU5 amendment (`062ad71`): `crates/inim-node` (`node/hello.rs` new, `node/dests.rs`,
+`node/enroll.rs`, `node/links.rs`, `node/card.rs`, `node/offer.rs`,
+`node.rs`, `link.rs`, `db/enroll.rs`, `sim.rs`), migration
+`crates/inim-core/migrations/0009_invite_revoked.sql`, its entries in
+`crates/ci/core-evidence.sh`, the made-up requesters of
+`crates/inim-transport/tests/stand_wp4.rs` (finding 13); rows HL1 … HL4, IR1, MG1, MG2 of
+[p4-test-matrix.md](p4-test-matrix.md), fixed before D3's first run. No
+register row closes. The owner's decision of 2026-12-21 (what `HELLO` tells
+contacts) is in ADR-005 "Implementation notes (patch D3)" note 1. A
+preliminary D3 went to the first expert only; his stand run of it with his
+patch 5c (finding 10) reworked the `HELLO` and the frame layer's pacing
+before this D3 (ADR-005 D3 notes 1, 2, 6).
+
+Found (written into ADR-005's notes):
+
+1. **The `HELLO` itself arrives even where it is needed** (i2pd source,
+   before the code). A contact's router that still holds a session younger
+   than 120 s with the lane's static key keeps it when the lane's New
+   Session comes (`GarlicDestination::AddECIESx25519Session` refuses to
+   replace it), but `ECIESX25519AEADRatchetSession::HandleNewIncomingSession`
+   hands the payload up all the same (`HandlePayload` after the add,
+   `libi2pd/ECIESX25519AEADRatchetSession.cpp`). So the `HELLO` reaches the
+   contact's node, whose reset ends that session (D3 note 2).
+2. **A reset's answers would have been a revocation's** (before the code).
+   B2's revocations match E9 and a refused A6 by `remote_hash` only: a
+   `HELLO` taken just before the user revokes that contact would have given
+   the revocation the reset's E9 (its `sessions_closed`), or failed it with
+   the reset's refused A6. The node now counts the reset A6s in flight per
+   lane and remote and takes their answers first (HL2 (d), (e); D3-M6,
+   D3-M7).
+3. **`HELLO` to Phase 3 peers** (before the first test run). The first form
+   sent `HELLO` to every peer of a lane, Phase 3 peers authorized by hash
+   included, which hold no credential to reset; it only added datagrams and
+   retries to Phase 3's tests. Now only contacts placed in a lane (made by
+   enrollment or met by offers) get it and reset; local run 1 ran the
+   existing suites on the first form and every test passed.
+4. **A one-time request must still hold its lane** (before the code). The
+   inviter keeps my request with my card in its claim, takes no other
+   request of mine for that invitation (`enroll_conflicting_request`, B1),
+   and answers to the card's lane: a rebuilt request would be dropped and
+   the answer lost. Only requests to public links, which a newer request
+   replaces (B2), are rebuilt; a one-time request holds the lane at most
+   the invitation's lifetime (≤ 7 days) + 1 h, as before (CU5 unchanged).
+5. **A link that accepted the old request** (before the code). If the link
+   owner accepts my request while I migrate, the answer goes to the closed
+   Destination and my new request is a conflict there: the enrollment would
+   hang until the end of my bootstrap window (14 days). A link now takes a
+   newer request from another Destination in place of an accepted one
+   whose answer was not taken, rolling the acceptance back
+   (`request_replaced`) and queueing the new request (D3 note 5; MG2;
+   D3-M12). The rollback comes after the link's checks, so a request the
+   hourly rate drops changes nothing.
+6. **`revoked` needs its own table** (before the code). `invite_out.state`
+   is checked against three values (migration 4) and SQLite changes a
+   check only by rebuilding the table; a migration runs inside a
+   transaction, where foreign keys cannot be turned off, and dropping
+   `invite_out` would delete its requests (`ON DELETE CASCADE`). Migration
+   `0009` adds `invite_revoked` instead; the invitation itself is settled
+   as an expiry (D3 note 3).
+7. **The enrollment Destination closes later than IR1 first required**
+   (local run 3). A request answered `expired` is settled only when its
+   answer is given up after its attempts (B1, about 200 s here), and the
+   Destination closes `ENROLL_CLOSE_S` after that: 808 s after the restart.
+   IR1's bound was `ENROLL_CLOSE_S` + 120 s from the restart; it is now
+   1 800 s (changed before the first run; what the row shows is that a
+   revoked invitation does not keep the Destination open).
+8. **D3-M4 survived the first form of HL2** (mutations). With Bob silent
+   since the text's last attempt, his `HELLO` made the text due through the
+   frame layer's rule for a silent peer (B6), with or without the reset's
+   `due_now`. HL2 (a) now has a datagram from Bob's lane 1 s before his
+   start, so only the `HELLO` makes the text due; D3-M4 killed.
+9. **A minute between two resets held back a restart's `HELLO`** (local
+   stand run 1, WP3's rows on D3). Alice's core restarts three times within
+   a few minutes (TS6, TS7, TS11). With the first form's limit of one reset
+   a minute per contact, Bob took TS7's `HELLO` and held back TS11's, whose
+   run of Alice he then could not reach on his stale session: Alice ↔ Bob
+   in TS11 took 214 s (196 s in D2's run of record, before `HELLO`), while
+   TS6 took 4.2 s (190.5 s before). The limit now is 5 s
+   (`HELLO_RESET_MIN_MS`), against a duplicated or misused `HELLO`; two runs
+   of one contact are further apart. Stand run 2, with Bob's counters
+   printed by a local copy of `stand.rs` (not part of the patch): Bob took
+   all three `HELLO`s, three resets, none held back; TS11 16.1 s. HL2 (b)
+   now checks 2 s (held back) and 6 s (reset) after the first (changed
+   before the first run).
+10. **The preliminary D3's `HELLO` was lost on real routers** (the first
+    expert's stand, 2026-12-21: the preliminary D3 with his patch 5c, rows
+    NE6 and NE7, two runs; his evidence from the routers' logs and the
+    nodes' counters). i2pd takes a New Session at a Destination only when
+    more than 200 ms passed since the last one it took there, from any
+    sender, and drops the others ("Incoming sessions come too often",
+    `INCOMING_SESSIONS_MINIMAL_INTERVAL`, Garlic.cpp). From a reopened lane
+    every datagram is a New Session at the contact's router: that router
+    keeps its younger stale session ("… already exists"), hands the payload
+    up all the same, and so never answers the new one. Four causes, his:
+    the `HELLO` left through `emit`, outside the frame layer's gap, in the
+    same pass as another datagram to the contact (a rotation's answer), and
+    was dropped (NE6 failed in both runs, Alice `hello` 0); after a reset
+    the contact was still warm in the frame layer and up to `WINDOW` = 8
+    frames left at once, of which the other router kept the first (NE7 in
+    run 1 failed although the reset was done); a lost `HELLO` was never sent
+    again; and the simulated network had no such limit. Taken from his
+    recommendations R1 … R4: one gap for every datagram to a cold peer (R1;
+    D3 note 6); the peer cold again with its frames' retries anew at a reset
+    and when a lane opens again (R2); the `HELLO` a frame first in its
+    contact's queue, acknowledged, sent again with the frame layer's delays
+    until acknowledged or the contact is heard, at most five times (R3; D3
+    notes 1, 2); `ns_limit` in the simulated network, on in HL1 … HL4, and
+    HL4 for a `HELLO` with other units to the same contact (R4). Two things
+    differ from R3 (D3 note 2): the limit between two resets stays 5 s, not
+    a minute (finding 9: a minute held back TS11's restart), and a `HELLO`
+    within it is not answered — an `ACK` would stop the contact's retries
+    without a reset, and a second restart within the limit would keep its
+    stale session; unanswered, its retry after the limit resets. A retry of
+    the `HELLO` that reset is recognized by its frame id and only
+    acknowledged.
+11. **The cold gap was exactly the limit** (i2pd source; R1's note
+    proposed to keep it). i2pd's test is `ts > m_LastIncomingSessionTimestamp
+    + INCOMING_SESSIONS_MINIMAL_INTERVAL` in milliseconds, strictly greater:
+    two New Sessions exactly 200 ms apart lose the second, and the tunnels'
+    jitter narrows a gap as often as it widens it. `COLD_GAP_MS` is 250 ms
+    (D3 note 6), and `HELLO_GAP_MS` the same: the contacts of one lane answer
+    its `HELLO`s about that far apart, each answer a New Session at the
+    lane. On the simulated network, whose one-way delay is a fixed 250 ms,
+    HL4 (a) loses no New Session with 250 ms and loses them with 200 ms
+    (D3-M24).
+12. **A `HELLO` to a contact that already reached the new lane cost three
+    minutes** (local stand run 4, WP3's TS11 on the reworked D3; the
+    routers' logs). Alice's core restarted; before her lane's E3 her node
+    sent Carol a datagram, Carol's router took it as a New Session (its old
+    session was older than 120 s) and Carol's answer reached Alice ("Reply
+    received", 5 s before the E3). At the E3 Alice still sent Carol a
+    `HELLO`. Carol's reset ended that working session at her router while
+    Alice's router kept its side, younger than 120 s: from then on every
+    datagram of Carol's reached Alice ("… already exists", the payload
+    handed up) and every one of Alice's failed at Carol ("Can't handle
+    ECIES-X25519-AEAD-Ratchet message"), until 120 s had passed and Carol's
+    next New Session replaced Alice's side. Alice ↔ Carol took 190.5 s (TS11
+    allows 420 s; 0.08 s in stand runs 1 and 2, where this did not happen);
+    Bob, whose stale session was younger, was reset as meant (Alice ↔ Bob
+    6.1 s). A contact heard on the lane since it opened now gets no `HELLO`
+    (D3 note 1; HL1 (d); D3-M26). Left open: a `HELLO` already on its way
+    when the contact's first datagram arrives still resets a session that
+    works; the window is one trip through the tunnels, and the retries stop
+    at that datagram. If the stand shows it, the lane could answer such a
+    `HELLO`'s `ACK` with its own A6; not done now, because an `ACK` overtaken
+    by the contact's next datagram would then end the session the contact
+    is using.
+13. **A made-up requester's session ended under SD8's waits** (local stand
+    run 5, WP4's rows on the reworked D3: SD9 FAIL "keyring:
+    Refused(unknown_dest)", the other ten PASS). The `cli` router ended one
+    of the 23 Destinations SD8 makes with "LeaseSet creation timeout
+    expired. Terminate": i2pd ends a session that does not hand the
+    LeaseSet it asked for within 10 s (`I2CP_LEASESET_CREATION_TIMEOUT`),
+    and `stand_wp4.rs` (D2) answered those requests only inside its own
+    loops, not while SD8 waited on the nodes (a revocation, Henry's
+    enrollment) — 2 min 48 s after the Destinations were made, a new
+    LeaseSet was asked for during such a wait. Not D3's node: D2's run of
+    record and stand run 3 passed by luck. Each made-up requester's session
+    is now answered by a task of its own at every moment (`stand_wp4.rs`,
+    `Forged::pump`); the rows and their criteria are unchanged.
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores, Rust 1.97.1.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | the existing 82 tests of `inim-node` on D3's first form (finding 3) | all passed: `enrollment` 9 (371 s), `faults` 9 incl. V1 and V1b (2 472 s), `links` 6, `migration` 5, `offers` 7, `rotation` 5 incl. RT4, `refusals` 2, `lanes` 4, the rest as before |
+| 2 | HL1, HL2 PASS; HL3 FAIL | HL3: the test looked for E3 strictly after Bob's start, which comes at the start's millisecond (test fixed). HL1: `HELLO`s 0, 200, 400 ms after the start's E3, again 1 000, 1 200, 1 400 ms after the bounce |
+| 3 | HL3, MG1, MG2 PASS; IR1 FAIL | IR1: finding 7. HL3: the text 500 ms after the E3 of Bob's lane (node away and router restarted); the control without his `HELLO`: not delivered in 300 s, 11 datagrams dropped on the stale session. MG1: Frank's held offer named the new Destination 500 ms after the migration; the request rebuilt and sent at the publication of the new list with `kAB` |
+| 4 | IR1 PASS | Bob `expired` 250 ms after the revocation; the enrollment Destination closed 808 s after the restart |
+| 5 | HL2 PASS (finding 8) | Bob's `HELLO` 250 ms after his start; A6, A5 and the text again at that instant |
+| stand 1 | WP3's TS1 … TS22 on D3 (the stand built as the job builds it, `p4-stand.sh`'s WP3 block) | all 22 PASS (1 082 s). After a restart, Alice ↔ Bob: TS4 (`srv`) 4.5 s, TS5 (`cli`) 3.6 s, TS6 (Alice's core) 4.2 s, TS11 (Alice's core again) 214 s: finding 9. D2's run of record, before `HELLO`: 3.6 s, 132 s, 190.5 s, 196 s. TS12 (A4, A6, A3 for the lane, nothing else) PASS |
+| 6 | HL1 … HL3 PASS with the 5 s limit | |
+| stand 2 | WP3's TS1 … TS22 on D3 with the 5 s limit | all 22 PASS (793 s). TS4 3.4 s, TS5 25.4 s, TS6 11.6 s, TS11 16.1 s; Bob took Alice's three `HELLO`s with three resets (finding 9) |
+| stand 3 | WP4's SD1 … SD11 on D3's first form with the 5 s limit | all 11 PASS (1 106 s) |
+| 7 | HL1 … HL4 on the reworked D3 (finding 10), `ns_limit` on | HL2 FAIL, HL4 FAIL: the checks looked at the moment of the reset, before the text's unit left one gap later; Bob's text left before his lane's E3 (a lane is open before its LeaseSet is verified), so the `HELLO` cannot be his first datagram; the `HELLO` did not head a silent peer's retries when another frame had the same send order 0 (the link now ranks it first, D3-M22). Tests and the link fixed |
+| 8 | HL1 … HL4 | all PASS. HL1: `HELLO`s 0, 250, 500 ms after the start's E3, again 1 000, 1 250, 1 500 ms after the bounce, none sent again, no New Session dropped. HL2: Bob's `HELLO` 250 ms after his start, Alice's `ACK` at the reset, her text 250 ms after it. HL3: delivered 1 000 ms after the E3 (node away) and 750 ms (router restarted); control: not delivered in 300 s, 12 datagrams dropped on the stale session. HL4: (a) both texts 1 000 ms after the E3, Bob's datagrams 250 ms apart until he heard Alice, no New Session dropped; (b) the same frame again 3.0–3.3 s later; (c) five attempts 2.6–3.4, 5.0–5.7, 9.6–13.8 and 20.4–23.5 s apart (in two runs; the frame ids, and with them the delays' jitter, differ from run to run); (d) one `HELLO`; (e) only the `HELLO` until Alice answered, no New Session dropped |
+| 9 | the whole `inim-node` suite on the reworked D3 | 89 passed, 2 ignored (46 min): `enrollment` 9 (271 s), `faults` 9 (1 093 s), `groups` 4, `hello` 4, `links` 6, `migration` 5, `migration_d3` 2, `offers` 7, `rotation` 5, `refusals` 2, `revoke_invitation` 1, the rest as before. `binding` B5's cold gaps now 250 ms; clippy (`--workspace --all-targets -D warnings`) and `cargo fmt --check` clean |
+| stand 4 | WP3's TS1 … TS22 on the reworked D3 | all 22 PASS (1 087 s). After a restart, Alice ↔ Bob: TS4 3.1 s, TS5 5.7 s, TS6 3.9 s, TS11 6.1 s; TS11 Alice ↔ Carol 190.5 s: finding 12 |
+| stand 5 | WP4's SD1 … SD11 on the reworked D3 | SD9 FAIL (finding 13), the other ten PASS (1 287 s) |
+| stand 6 | WP5b's NE1 … NE5 and the first expert's NE6, NE7 (his preliminary 5c, `git am` on the reworked D3; conflicts only in `core-evidence.sh`'s header and `PROJECT-STATUS.md`) | all 7 PASS: NE1 established in 62 s; NE3 a text 15 s after the unlock (114 s on his stand with the preliminary D3); NE4 36 s after the restart; NE6 24.8 s after the unlock and NE7 23.7 s after the start (60 s allowed; both FAILed on his stand with the preliminary D3), Alice `hello_reset` 1 and 2, `hello_limited` 0 |
+| 10 | HL1 … HL4 with the rule of finding 12 | all PASS; HL1 (d): Carol heard 1 750 ms after the router's restart, the E3 6 000 ms after it, `HELLO`s to Bob and Dave only |
+| 11 | the whole `inim-node` suite on the final D3 | 89 passed, 2 ignored (80 min on a slower machine than run 9; `faults` 9, `enrollment` 9, `hello` 4 among them); clippy and `cargo fmt --check` clean |
+| stand 7 | WP3's TS1 … TS22 on the final D3 | all 22 PASS (844 s). After a restart, Alice ↔ Bob: TS4 2.9 s, TS5 3.7 s, TS6 5.6 s, TS11 4.7 s; TS11 Alice ↔ Carol 0.07 s (finding 12) |
+| stand 8 | WP4's SD1 … SD11 on the final D3 | all 11 PASS (1 271 s); no made-up requester's session ended (finding 13) |
+| stand 9 | WP5b's NE1 … NE5 and the first expert's NE6, NE7 on the final D3 | all 7 PASS: NE3 33 s after the unlock, NE4 14.6 s after the restart; NE6 45.3 s after the unlock — Bob's lane's E3 came 45 s after it (its LeaseSet stored at 19 s and again at 40 s, verified at 45 s), Alice's reset and the text within that second; NE7 30.7 s after the start; Alice `hello_reset` 1 and 2, `hello_limited` 0 |
+
+#### Mutations
+
+Each applied alone; the row's test must fail. D3-M1 … D3-M26 and D3-M1b
+were all run again on the final D3 (`hello`, `revoke_invitation`,
+`migration_d3`): 25 of 27 killed, D3-M1 and D3-M17 survive as equivalent.
+
+| Mutation | Row | Result |
+|---|---|---|
+| D3-M1 `HELLO` after every E3, not only a lane's first since it opened | HL1 | killed on the first form (a `HELLO` before any start); survived on the final D3: equivalent, since only a lane's opening fills the set of contacts owed a `HELLO` (finding 12), so an E3 that follows no opening finds none — D3-M1b is the mutation that now means it |
+| D3-M1b every E3 counted as an opening of its lane | HL1 | killed (a `HELLO` before any start) |
+| D3-M2 no 250 ms between `HELLO`s | HL1 | killed (three at one instant) |
+| D3-M3 the reset without A6 | HL3 | killed (the text not delivered) |
+| D3-M4 the reset without making the contact's frames due | HL2 | survived the first form (finding 8); killed |
+| D3-M5 no limit between two resets of a contact | HL2 | killed |
+| D3-M6 a reset's E9 not taken by the reset | HL2 | killed |
+| D3-M7 a reset's refused A6 not taken by the reset | HL2 | killed (Dave's revocation failed) |
+| D3-M8 no `HELLO` after an E5 down | HL3 | killed (router restart: not delivered) |
+| D3-M9 `revoke_invitation` without its row in `invite_revoked` | IR1 | killed (`expired`, not `revoked`) |
+| D3-M10 an unanswered offer holds the lane | MG1 | killed (`lane_busy`) |
+| D3-M11 link requests not rebuilt | MG1 | killed |
+| D3-M12 an accepted link request never replaced | MG2 | killed |
+| D3-M13 the offer not sent again after the migration | MG1 | killed |
+| D3-M14 control datagrams (`ACK`, `KP_RESP`) handed at once, outside the frame layer (finding 10's cause) | HL2, HL4 | killed (the `ACK` and the text at one instant) |
+| D3-M15 the gap to a cold peer only while a unit is in flight (as before D3) | HL2, HL4 | killed (gaps of 0 ms) |
+| D3-M16 the contact not cold again after a reset (finding 10's burst) | HL2, HL3, HL4 | killed (HL3: the text not delivered with the New Session limit) |
+| D3-M17 the contacts of a lane not cold again when it opens | HL1 … HL4 | survived: equivalent in every row — the rule for a silent peer (B6) holds the other frames behind the `HELLO` until the contact is heard, and hearing it makes it warm; kept for what it clears (units in flight, the retries' grown delays) |
+| D3-M18 a `HELLO` never sent again | HL4 | killed |
+| D3-M19 a reset `HELLO` not acknowledged | HL2, HL4 | killed |
+| D3-M20 a `HELLO` within the 5 s acknowledged | HL2 | killed |
+| D3-M21 `HELLO`s not stopped when the contact is heard | HL4 | killed |
+| D3-M22 a `HELLO` ranked behind its contact's other frames for a silent peer's retries | HL4 | killed (attempt 3 18 s after the second) |
+| D3-M23 a retry of the `HELLO` that reset not recognized by its frame id | HL2 | killed |
+| D3-M24 `COLD_GAP_MS` 200 (as before D3) | HL4 | killed (New Sessions dropped) |
+| D3-M25 `HELLO`s put in their queues after the frame layer's pass (the preliminary order) | HL4 | killed ((e): a text before the `HELLO` after the router's restart) |
+| D3-M26 a `HELLO` also to a contact heard on the lane since it opened (finding 12) | HL1 | killed ((d): a `HELLO` to Carol) |
+
+#### Run of record
+
+Pending.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`

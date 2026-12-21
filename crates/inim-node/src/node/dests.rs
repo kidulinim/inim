@@ -629,6 +629,7 @@ impl Node {
             *v = version;
         }
         self.bump("leaseset_verified");
+        self.hello_on_verified(id, now);
         self.revocation_answer(id, super::revoke::Answer::Republished(version), now)?;
         self.send_ready_responses(now)?;
         self.send_ready_requests()?;
@@ -667,6 +668,9 @@ impl Node {
     ) -> Result<()> {
         self.alive()?;
         self.bump("credential_cleared");
+        if self.hello_answer(id, remote_hash, false) {
+            return Ok(());
+        }
         self.revocation_answer(
             id,
             super::revoke::Answer::Cleared {
@@ -680,6 +684,10 @@ impl Node {
     /// E5.
     pub fn on_destination_state(&mut self, id: LocalId, up: bool) {
         self.up.insert(id, up);
+        if !up {
+            // the lane opens again: its next E3 sends `HELLO`s (patch D3)
+            self.hello_lane_opened(id);
+        }
         self.bump(if up {
             "destination_up"
         } else {
@@ -732,6 +740,12 @@ impl Node {
             K::A7 => "refused_a7",
         });
         self.rotation_refused(id, action, version, remote, now)?;
+        if action == K::A6
+            && let Some(h) = remote
+            && self.hello_answer(id, h, true)
+        {
+            return Ok(());
+        }
         self.revocation_answer(
             id,
             super::revoke::Answer::Refused {

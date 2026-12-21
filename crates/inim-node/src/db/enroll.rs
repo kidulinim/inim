@@ -78,6 +78,9 @@ pub struct InviteOutRow {
     pub state: String,
     pub consumed_by: Option<Npub>,
     pub settled_at: Option<u64>,
+    /// When its inviter revoked it (migration 0009, patch D3); its `state`
+    /// is then `expired`.
+    pub revoked_at: Option<u64>,
 }
 
 /// A request for one of my one-time invitations (`invite_claim`) or, with
@@ -193,8 +196,8 @@ fn in_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteInRow> {
     })
 }
 
-const OUT_COLS: &str =
-    "id, local_id, ik_pub, invitation, policy, expires_at, state, consumed_by, settled_at";
+const OUT_COLS: &str = "id, local_id, ik_pub, invitation, policy, expires_at, state, consumed_by, \
+     settled_at, (SELECT revoked_at FROM invite_revoked v WHERE v.id = invite_out.id)";
 
 fn out_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteOutRow> {
     Ok(InviteOutRow {
@@ -207,6 +210,7 @@ fn out_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteOutRow> {
         state: r.get(6)?,
         consumed_by: opt32(r.get(7)?)?,
         settled_at: r.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+        revoked_at: r.get::<_, Option<i64>>(9)?.map(|v| v as u64),
     })
 }
 
@@ -454,6 +458,16 @@ impl Db {
         Ok(())
     }
 
+    /// Notes that the inviter revoked invitation `id` (patch D3); it is
+    /// settled as expired with [`Db::settle_invite`] in the same transaction.
+    pub(crate) fn revoke_invite(c: &Connection, id: &[u8; 16], now_secs: u64) -> Result<()> {
+        c.execute(
+            "INSERT OR IGNORE INTO invite_revoked (id, revoked_at) VALUES (?1, ?2)",
+            params![&id[..], now_secs as i64],
+        )?;
+        Ok(())
+    }
+
     /// Settles an invitation: its secret Invitation is deleted, its `ik`
     /// leaves the list (`expired` when `expire`).
     pub(crate) fn settle_invite(
@@ -601,6 +615,33 @@ impl Db {
                 &inviter[..],
                 state,
                 i64::from(enroll_open),
+                now_secs as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// My request for invitation `id` of `inviter` rebuilt (a lane
+    /// migration names its new Destination, patch D3): it leaves again as a
+    /// new frame.
+    pub(crate) fn set_invite_in_request(
+        c: &Connection,
+        id: &[u8; 16],
+        inviter: &Npub,
+        request: &[u8],
+        req_frame: &[u8; 16],
+        state: &str,
+        now_secs: u64,
+    ) -> Result<()> {
+        c.execute(
+            "UPDATE invite_in SET request = ?3, req_frame = ?4, state = ?5, updated_at = ?6
+             WHERE id = ?1 AND inviter = ?2",
+            params![
+                &id[..],
+                &inviter[..],
+                request,
+                &req_frame[..],
+                state,
                 now_secs as i64
             ],
         )?;

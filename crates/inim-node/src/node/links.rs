@@ -282,6 +282,9 @@ impl Node {
             return Ok(());
         }
         let mut replaces: Option<ClaimRow> = None;
+        // an acceptance to roll back first (its rollback clears the old
+        // remote)
+        let mut roll_back: Option<ClaimRow> = None;
         if let Some(c) = self.db.claim(&link_id, &claimant)? {
             if request_hash(&c.request) == request_hash(body) {
                 // A retry or a duplicate: acknowledged again while the link
@@ -305,13 +308,29 @@ impl Node {
                 }
                 // A rolled-back request leaves room for a new one.
                 CLAIM_FAILED => replaces = Some(c),
+                // An accepted request whose answer has not been taken, and
+                // a newer one of the same npub from another Destination: its
+                // lane moved and the answer went to the old one (patch D3).
+                // The acceptance is rolled back, the new request queued.
+                CLAIM_ACCEPTED => {
+                    let moved = EnrollReq::decode(&c.request).is_ok_and(|old| {
+                        req.created_at > old.created_at
+                            && card_remote(&old.card).hash() != card_remote(&req.card).hash()
+                    });
+                    if !moved {
+                        self.bump("enroll_conflicting_request");
+                        return Ok(());
+                    }
+                    roll_back = Some(c.clone());
+                    replaces = Some(c);
+                }
                 _ => {
                     self.bump("enroll_conflicting_request");
                     return Ok(());
                 }
             }
         }
-        if self.db.is_active_peer(&claimant)? {
+        if roll_back.is_none() && self.db.is_active_peer(&claimant)? {
             self.bump("enroll_already_contact");
             return Ok(());
         }
@@ -322,6 +341,9 @@ impl Node {
         {
             self.bump("link_rate");
             return Ok(());
+        }
+        if let Some(c) = &roll_back {
+            self.roll_back_claim(c, "request_replaced", now)?;
         }
         if replaces.is_none() {
             let mut pending: Vec<ClaimRow> = self
@@ -356,6 +378,7 @@ impl Node {
         };
         let old_hash = replaces
             .as_ref()
+            .filter(|_| roll_back.is_none())
             .and_then(|c| EnrollReq::decode(&c.request).ok())
             .map(|r| card_remote(&r.card).hash());
         self.db.tx(|c| {

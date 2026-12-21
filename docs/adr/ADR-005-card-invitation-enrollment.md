@@ -735,6 +735,141 @@ stand scenarios.
    its actions). An E8 for A3 or A4 fails, as before, each revocation
    whose version it covers.
 
+## Implementation notes (patch D3)
+
+Phase 4 WP4 patch D3, 2026-12-21: five changes in `inim-node`
+(`node/hello.rs`, `node/dests.rs`, `node/enroll.rs`, `node/links.rs`,
+`node/card.rs`, `link.rs`) and migration `0009`, agreed between the two
+experts after patch D2 and its finding 2 and reworked after the first
+expert ran the preliminary D3 on his stand (p4-results D3 finding 10), on
+the simulated network (rows HL1 … HL4, IR1, MG1, MG2 of
+[p4-test-matrix.md](../plans/p4-test-matrix.md); the simulated network gains
+a restart of a node's router, `bounce`, an optional model of a router that
+keeps a stale ECIES session, and an optional model of i2pd's limit on New
+Sessions).
+
+1. **`HELLO` when a lane opens** (spec §6.3's `HELLO`: versions `[1]`, no
+   features, max frame 6 571). A lane that opened — at the node's start
+   (also an unlock in `inimd`), or again after the transport reported it
+   down (E5 down: the router restarted, or the connection to it was lost) —
+   is a new Destination at the router with no ECIES session, while a
+   contact's router may still hold a session with its static key and send
+   on it, unread, until that session ends (i2pd replaces it on a New Session
+   only when it is older than 120 s, `ECIESX25519_RESTART_TIMEOUT`; i2pd
+   still hands the New Session's payload up when it keeps the old session,
+   so the `HELLO` itself arrives). After such a lane's first E3 each contact
+   placed in it (made by enrollment or met by offers; not a refused or
+   revoked one, nor a Phase 3 peer authorized by hash) that has not been
+   heard on the lane since it opened is cold again (note 6), every frame
+   waiting for it is due at once with its retries anew, and it is owed a
+   `HELLO`; a contact heard since then reaches the new lane, and its reset
+   would end a session that works while the lane's side of it lives on —
+   up to two minutes without delivery (p4-results D3 finding 12). The
+   `HELLO`s go one every 250 ms for the whole node
+   (`HELLO_GAP_MS`, the cold gap: the contacts of one lane answer about
+   that far apart, each answer a New Session at the lane; a start with eight
+   full lanes, 624 contacts, takes about 2.6 minutes). A `HELLO` is a frame
+   of the frame layer that goes first in its contact's queue and heads its
+   retries: sent again after 3, 6, 12, 24 s (± 20 %) until the contact
+   acknowledges it (`ACK` RECEIVED of its frame id), until the contact is
+   heard on the lane after it opened, or five attempts (`HELLO_ATTEMPTS`).
+   Not after other E3s, and not for a lane opened for a placement or a
+   migration (nobody holds a session with it). Memory only. An E5 down that
+   the router's refusal of a LeaseSet causes (the connection and its
+   sessions stay) also brings `HELLO`s, needless and harmless.
+   **What contacts learn** (owner decision of 2026-12-21, accepted): a
+   `HELLO` tells the contacts of a lane when it opened — a start, an
+   unlock, a restart of the router — more precisely than the lane's new
+   LeaseSet, which those same contacts read, already does; nobody else
+   learns it.
+2. **The reset a `HELLO` brings.** On a `HELLO` from a contact of the lane
+   it came to, for which it holds a credential, the node hands, for that
+   lane, A6 for the contact's lane
+   (fork patch 0001: the router ends its sessions with the contact's
+   statics and evicts its LeaseSet) and then A5 with each credential its
+   desired state holds for that remote; the contact is cold again (note 6),
+   every frame waiting for it is due at once with its retries anew, and the
+   `HELLO` is acknowledged. The transport runs a Destination's actions in
+   order, each state action after the router's answer to the one before
+   (ADR-025 decision 4), so the `ACK` and the frames leave after the A5, on
+   a new session, after one new lookup, one datagram per 250 ms until the
+   contact answers. At most one reset in 5 s per contact
+   (`HELLO_RESET_MIN_MS`): a `HELLO` with a new frame id within 5 s of a
+   reset is neither taken nor acknowledged (`hello_limited`), so its retry
+   after them resets, unless the contact heard from the node meanwhile and
+   stopped; a retry of the `HELLO` that reset (its frame id) is only
+   acknowledged (`hello_repeat`). Against a duplicated or misused `HELLO`;
+   two runs of one contact are further apart (its restart and its lane's
+   E3), so a restart's `HELLO` is never held back — a minute, as first
+   agreed, held back the second of two restarts within a minute on the
+   stand (p4-results D3 finding 9). A `HELLO` from anyone else changes
+   nothing and is not answered (from an unknown Destination only an `EVENT`
+   is taken, patch C2). The reset is not a revocation: its A6's answer —
+   E9, or E8 naming that remote — is taken by the reset
+   (`hello_reset_cleared`, `hello_reset_refused`) and never by a revocation
+   of the same contact started before it came (B2's revocations match
+   answers by `remote_hash`); a refused reset A5 goes out again by D1 note
+   3. A contact that did not restart loses its live session, and its next
+   send starts a new one: harmless.
+3. **`revoke_invitation(id)`** for a one-time invitation of mine. Only an
+   `outstanding` one (`not_outstanding` otherwise: an accepted request
+   consumed it; `unknown_invitation` for an id I never made). It ends as an
+   expiry does: settled `expired`, its secret gone, its key `ik` off the
+   enrollment Destination's list (A3), each request waiting for my decision
+   answered `expired` (`ENROLL_RESP` has no other answer for it), a later
+   request too if it still finds the Destination; no `InvitationExpired`.
+   Migration `0009` (`invite_revoked`) keeps the time of the revocation, so
+   `invitation_state` says `revoked`, also after a start; the row of
+   `invite_out` keeps `expired` and every rule of an expiry holds for it.
+   The enrollment Destination closes `ENROLL_CLOSE_S` after the last of its
+   invitations settled, as before.
+4. **A migration no longer waits for an unanswered offer or link request**
+   (patch D2 finding 2: such an offer held a lane up to 14 days). Still
+   refused (`lane_busy`): a one-time request in flight (the inviter keeps
+   my request with my card, and another request of mine for it is a
+   conflict there), an accepted request whose answer is on its way, a
+   claim, a revocation, a rotation, a previous migration's cards. In the
+   migration's transaction an unanswered offer of the lane (`group_offer_out`)
+   is stamped with the new card's time, and each unanswered request of mine
+   to a public link (`requested` or `acknowledged`) is rebuilt: my card for
+   the new Destination, `created_at` the new card's time, a new nonce, the
+   same invitation, keys, KeyPackage, name and note, signed again, state
+   `requested`. Then the offer goes out at once with the new card (a member
+   holding it takes the newer one; one that already made me its peer takes
+   it as a card update, C2 note 1), and the request leaves from the new
+   Destination after E3 of its list holding `kAB_pub` (D1 note 1); the old
+   request's frames, from the closed Destination, are dropped. The link
+   takes the newer request in place of the pending one (B2), with A6 for the
+   old remote and A5 for the new one. After a crash the stored offer and
+   request go out as a start sends them.
+5. **A link takes a newer request in place of an accepted one** whose answer
+   has not been taken, from the same npub, created later and from another
+   Destination: the requester's lane moved, and the answer went to the old
+   Destination. The acceptance is rolled back as one never answered
+   (`EnrollmentFailed`, reason `request_replaced`: the contact row, the
+   lane's keys, the credentials go) and the new request is queued, for the
+   owner to decide again. Any other request from an npub whose request was
+   accepted is a conflict, as before.
+6. **One datagram per 250 ms to a cold peer, whatever it carries**
+   (`link.rs`). i2pd takes a New Session at a Destination only when more
+   than 200 ms passed since the last one it took there, from any sender
+   (`INCOMING_SESSIONS_MINIMAL_INTERVAL`, a strict `>`, Garlic.cpp), and
+   drops the others ("Incoming sessions come too often"). Until a peer's
+   router answers, every datagram to it is a New Session there. Before D3
+   the gap held only between frame units and only while one was in flight,
+   and `ACK`s and other control frames (`KP_RESP`, an enrollment pair's
+   `ACK`s) left at once: the preliminary D3's `HELLO` left in the same
+   instant as another datagram and was dropped on the first expert's stand
+   (p4-results D3 finding 10). Now every datagram of the frame layer to a
+   cold peer — a frame unit, an `ACK`, a control frame — leaves at least
+   `COLD_GAP_MS` after the previous one; control datagrams go before the
+   frame units, to a warm peer at once. `COLD_GAP_MS` is 250 ms (was 200:
+   with i2pd's strict `>` and the tunnels' jitter, exactly 200 ms lost
+   every second unit whenever a gap narrowed). A peer is cold from the
+   node's start until a datagram of it arrives, and again when its session
+   is new: after its `HELLO` reset it (note 2) and after a lane it is placed
+   in opened (note 1).
+
 ## Destination migration (lost device)
 
 An unknown Destination may only deliver MLS-protected `EVENT` frames; a

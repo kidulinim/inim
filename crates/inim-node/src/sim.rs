@@ -176,7 +176,24 @@ pub struct SimSession {
     /// with (one sent to, or one heard from): what A4 (F-4
     /// `allowlist.remove`) and A6 (`keyring.remove`) close and count.
     pub ecies: BTreeSet<[u8; 32]>,
+    /// Which session of the router this is (a restarted node's or router's
+    /// sessions get new ones): the remote end of an ECIES session kept in
+    /// `ecies_epoch` (patch D3, [`SimNet::stale_sessions`]).
+    pub epoch: u64,
+    /// For each static key in `ecies`: the epoch of the remote session it
+    /// was made with.
+    ecies_epoch: BTreeMap<[u8; 32], u64>,
+    /// The static keys this session heard from since its start or since
+    /// A4 or A6 closed its session with them: a datagram to any other is a
+    /// New Session (patch D3, [`SimNet::ns_limit`]).
+    heard: BTreeSet<[u8; 32]>,
+    /// When this session last took a New Session.
+    last_ns_at: Option<u64>,
 }
+
+/// i2pd takes a New Session at a Destination only when more than this
+/// passed since the last one it took (`INCOMING_SESSIONS_MINIMAL_INTERVAL`).
+pub const NS_INTERVAL_MS: u64 = 200;
 
 /// One action handed to the simulated transport, without secrets (order
 /// checks of ADR-025 decision 4).
@@ -260,6 +277,10 @@ struct InFlight {
     /// Through the contract: the sender's static key (the receiver's side
     /// of the ECIES session).
     src_static: Option<[u8; 32]>,
+    /// The sender's session epoch.
+    src_epoch: u64,
+    /// A New Session: the sender had heard nothing from the receiver.
+    ns: bool,
 }
 
 /// A router timer.
@@ -346,6 +367,26 @@ pub struct SimNet {
     pub off_list: Vec<OffListLookup>,
     /// Every E3.
     pub publications: Vec<Publication>,
+    /// Patch D3: a router keeps sending on the ECIES session it holds with a
+    /// remote's static key after the remote's session restarted (a new
+    /// epoch), so nothing of it is read there, whatever the remote sends,
+    /// until A4 or A6 closes that session — i2pd replaces such a session
+    /// only when it is older than 120 s (`ECIESX25519_RESTART_TIMEOUT`):
+    /// the worse case. Off by default.
+    pub stale_sessions: bool,
+    /// Datagrams sent on such a stale session (dropped).
+    pub stale_dropped: u64,
+    /// Patch D3: a session takes a New Session (a datagram from a sender
+    /// that had heard nothing from it) only when more than
+    /// [`NS_INTERVAL_MS`] passed since the last one it took; any other is
+    /// dropped, as i2pd does. Off by default.
+    pub ns_limit: bool,
+    /// New Sessions dropped by that limit.
+    pub ns_dropped: u64,
+    /// Every datagram handed to a node on a resolved session: (time, from,
+    /// to) (patch D3: when a node first heard from another).
+    pub delivered: Vec<(u64, usize, usize)>,
+    epochs: u64,
 }
 
 impl std::fmt::Debug for SimNet {
@@ -474,6 +515,12 @@ impl SimNet {
             refuse_filter: None,
             off_list: Vec::new(),
             publications: Vec::new(),
+            stale_sessions: false,
+            stale_dropped: 0,
+            ns_limit: false,
+            ns_dropped: 0,
+            delivered: Vec::new(),
+            epochs: 0,
         };
         for name in names {
             net.add_node(name)?;
@@ -610,6 +657,38 @@ impl SimNet {
     pub fn restart(&mut self, i: usize) -> Result<()> {
         self.crash(i);
         self.start(i)
+    }
+
+    /// Node `name`'s router restarts while the node runs on (patch D3): each
+    /// of its sessions goes down (E5 down), loses its ECIES sessions and
+    /// gets a new epoch, and comes up again `up_delay_ms` (at least 1 s)
+    /// later with its desired state, which the transport restores (E5 up,
+    /// then E3 of its list after `publish_delay_ms`).
+    pub fn bounce(&mut self, name: &str) -> Result<()> {
+        let i = self.idx(name);
+        let ids: Vec<LocalId> = self.nodes[i].sessions.keys().copied().collect();
+        let back = self.now + self.up_delay_ms.max(1_000);
+        for id in ids {
+            self.epochs += 1;
+            let epoch = self.epochs;
+            if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
+                s.up = false;
+                s.ecies.clear();
+                s.ecies_epoch.clear();
+                s.heard.clear();
+                s.last_ns_at = None;
+                s.epoch = epoch;
+            }
+            self.schedule(back, Timer::Up { node: i, id });
+            if self.nodes[i].node.is_some() {
+                let now = self.now;
+                let r = self
+                    .node(i)
+                    .on_transport_event(Event::DestinationState { id, up: false }, now);
+                self.after_call(i, r)?;
+            }
+        }
+        Ok(())
     }
 
     /// Restarts node `name` with an engine whose monotonic clock advances
@@ -781,8 +860,13 @@ impl SimNet {
                     allowlist: Vec::new(),
                     keyring: BTreeMap::new(),
                     ecies: BTreeSet::new(),
+                    epoch: self.epochs + 1,
+                    ecies_epoch: BTreeMap::new(),
+                    heard: BTreeSet::new(),
+                    last_ns_at: None,
                     keys,
                 };
+                self.epochs += 1;
                 self.nodes[i].sessions.insert(id, session);
                 if role == (Role::Lane { n: 1 }) {
                     self.nodes[i].lane1 = Some(id);
@@ -870,6 +954,8 @@ impl SimNet {
                 // F-4: no session with a key off the allowlist (patch 0021).
                 let before = s.ecies.len();
                 s.ecies.retain(|k| statics.contains(k));
+                s.ecies_epoch.retain(|k, _| statics.contains(k));
+                s.heard.retain(|k| statics.contains(k));
                 let closed = (before - s.ecies.len()) as u64;
                 s.allowlist = statics;
                 s.allowlist_version = version;
@@ -919,6 +1005,8 @@ impl SimNet {
                 if let Some((remote, _)) = removed {
                     let statics = remote.x25519_statics();
                     s.ecies.retain(|k| !statics.contains(k));
+                    s.ecies_epoch.retain(|k, _| !statics.contains(k));
+                    s.heard.retain(|k| !statics.contains(k));
                 }
                 let closed = (before - s.ecies.len()) as u64;
                 self.closed.push((i, id, ActionKind::A6, closed));
@@ -1014,6 +1102,8 @@ impl SimNet {
             bytes: sent.bytes.clone(),
             legacy: true,
             src_static: None,
+            src_epoch: 0,
+            ns: false,
         };
         self.transmit(sent, flight);
     }
@@ -1094,9 +1184,26 @@ impl SimNet {
             self.f4_dropped += 1;
             return;
         }
-        let peer_static = t.ls_public;
+        let (peer_static, peer_epoch) = (t.ls_public, t.epoch);
+        let src_epoch = self.nodes[i].sessions.get(&id).map_or(0, |s| s.epoch);
+        let ns = !self.nodes[i]
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.heard.contains(&peer_static));
+        if self.stale_sessions
+            && self.nodes[i]
+                .sessions
+                .get(&id)
+                .and_then(|s| s.ecies_epoch.get(&peer_static))
+                .is_some_and(|e| *e != peer_epoch)
+        {
+            // sent on a session the remote's new router cannot read
+            self.stale_dropped += 1;
+            return;
+        }
         if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
             s.ecies.insert(peer_static);
+            s.ecies_epoch.entry(peer_static).or_insert(peer_epoch);
         }
         self.max_unit = self.max_unit.max(bytes.len());
         let sent = Sent {
@@ -1120,6 +1227,8 @@ impl SimNet {
             bytes: sent.bytes.clone(),
             legacy: false,
             src_static: Some(src_static),
+            src_epoch,
+            ns,
         };
         self.transmit(sent, flight);
     }
@@ -1376,16 +1485,40 @@ impl SimNet {
                 self.lost += 1; // the receiver is down: the datagram is gone
                 continue;
             }
-            if !f.legacy && !self.nodes[f.to].sessions.contains_key(&f.local) {
-                self.lost += 1; // its session closed meanwhile
+            if !f.legacy
+                && !self.nodes[f.to]
+                    .sessions
+                    .get(&f.local)
+                    .is_some_and(|s| s.up)
+            {
+                // its session closed, or is down (`bounce`), meanwhile
+                self.lost += 1;
                 continue;
+            }
+            if self.ns_limit && f.ns {
+                let now = self.now;
+                if let Some(s) = self.nodes[f.to].sessions.get_mut(&f.local) {
+                    if s.last_ns_at.is_some_and(|t| now <= t + NS_INTERVAL_MS) {
+                        // "Incoming sessions come too often"
+                        self.ns_dropped += 1;
+                        self.lost += 1;
+                        continue;
+                    }
+                    s.last_ns_at = Some(now);
+                }
             }
             if let (Some(k), Some(s)) = (f.src_static, self.nodes[f.to].sessions.get_mut(&f.local))
             {
                 s.ecies.insert(k);
+                s.heard.insert(k);
+                // a stale session with the sender is kept (the worse case)
+                s.ecies_epoch.entry(k).or_insert(f.src_epoch);
             }
             let now = self.now;
             let to = f.to;
+            if self.keep_log {
+                self.delivered.push((now, f.from, to));
+            }
             let ev = Event::Datagram {
                 id: f.local,
                 from: f.src,

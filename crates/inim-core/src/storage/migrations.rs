@@ -78,6 +78,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "offer_expiry",
         sql: include_str!("../../migrations/0008_offer_expiry.sql"),
     },
+    Migration {
+        version: 9,
+        name: "invite_revoked",
+        sql: include_str!("../../migrations/0009_invite_revoked.sql"),
+    },
 ];
 
 /// Highest schema version this build knows.

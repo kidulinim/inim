@@ -38,6 +38,11 @@ pub(crate) enum What {
     /// Another member's offer relayed to its target as the very `EVENT`
     /// (its transport id; patch C2).
     Relay { id: [u8; 32] },
+    /// A `HELLO` of a lane that opened at `since` (patch D3): first in its
+    /// peer's queue, done on the peer's `ACK` (RECEIVED) of it, given up
+    /// once the peer is heard after `since` or after
+    /// [`crate::HELLO_ATTEMPTS`].
+    Hello { since: u64 },
 }
 
 /// Outbound frames, all or one peer's.
@@ -63,6 +68,16 @@ pub(crate) struct Outbound {
     seq: u64,
     /// When the current attempt's last unit left.
     sent_at: Option<u64>,
+    /// Its units go first in the peer's queue (a `HELLO`, patch D3).
+    first: bool,
+}
+
+impl Outbound {
+    /// Its place among its peer's frames: a first frame ahead of all, then
+    /// send order (the head of a silent peer's retries, patch D3).
+    fn rank(&self) -> (bool, u64) {
+        (!self.first, self.seq)
+    }
 }
 
 /// A unit waiting for the peer's window.
@@ -75,9 +90,14 @@ struct Queued {
 
 #[derive(Debug, Default)]
 struct PeerLink {
-    /// A frame from this peer arrived since start (E-3: a New Session is
+    /// A frame from this peer arrived since start, or since its session was
+    /// new again ([`Link::fresh_session`]) (E-3: a New Session is
     /// established only then).
     warm: bool,
+    /// Datagrams that are not frames of this link (an `ACK`, a control
+    /// frame): sent before its frame units and, to a cold peer, under the
+    /// same gap (patch D3: a router takes one New Session per 200 ms).
+    ctl: VecDeque<(DatagramKind, Vec<u8>)>,
     /// (frame id, fragment index) → when it left.
     in_flight: BTreeMap<([u8; 16], u16), u64>,
     last_unit_ms: Option<u64>,
@@ -140,7 +160,94 @@ impl Link {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.out.is_empty() && self.peers.values().all(|p| p.queue.is_empty())
+        self.out.is_empty()
+            && self
+                .peers
+                .values()
+                .all(|p| p.queue.is_empty() && p.ctl.is_empty())
+    }
+
+    /// A datagram to `peer` that is not a frame of this link (an `ACK`, a
+    /// control frame): it leaves before the peer's frame units, and to a
+    /// cold peer no sooner than [`COLD_GAP_MS`] after the previous unit
+    /// (patch D3).
+    pub fn push_control(&mut self, peer: Npub, kind: DatagramKind, bytes: Vec<u8>) {
+        self.peers
+            .entry(peer)
+            .or_default()
+            .ctl
+            .push_back((kind, bytes));
+    }
+
+    /// The peer's session is new (its `HELLO` reset it here, or our lane
+    /// opened again, patch D3): it is cold again (one unit per
+    /// [`COLD_GAP_MS`] until it is heard), nothing is in flight, and every
+    /// frame to it but a `HELLO` starts its retries anew (what it sent
+    /// before went into the old session).
+    pub fn fresh_session(&mut self, peer: &Npub) {
+        let pl = self.peers.entry(*peer).or_default();
+        pl.warm = false;
+        pl.in_flight.clear();
+        for (_, o) in self
+            .out
+            .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+        {
+            if !matches!(o.what, What::Hello { .. }) {
+                o.attempt = 0;
+            }
+        }
+    }
+
+    /// Whether a datagram from `peer` arrived after `since`.
+    pub fn heard_after(&self, peer: &Npub, since: u64) -> bool {
+        self.peers
+            .get(peer)
+            .and_then(|p| p.heard_ms)
+            .is_some_and(|h| h > since)
+    }
+
+    /// Adds a frame that goes first in `peer`'s queue, at every attempt (a
+    /// `HELLO`, patch D3): it is the peer's oldest frame for the retries to
+    /// a silent peer. A first frame already outbound to `peer` is replaced.
+    pub fn enqueue_first(
+        &mut self,
+        peer: Npub,
+        t: FrameType,
+        frame: [u8; 16],
+        body: &[u8],
+        what: What,
+    ) -> Result<(), inim_wire::WireError> {
+        let old: Vec<[u8; 16]> = self
+            .out
+            .range((peer, [0u8; 16])..=(peer, [0xffu8; 16]))
+            .filter(|(_, o)| o.first)
+            .map(|((_, f), _)| *f)
+            .collect();
+        for f in old {
+            self.remove(&peer, &f);
+        }
+        let units = split(t, frame, body)?
+            .iter()
+            .map(|f| f.encode())
+            .collect::<Result<Vec<_>, _>>()?;
+        let fragmented = units.len() > 1;
+        self.out.insert(
+            (peer, frame),
+            Outbound {
+                what,
+                units,
+                fragmented,
+                received: BTreeSet::new(),
+                attempt: 0,
+                units_left: 0,
+                next_due: None,
+                seq: 0,
+                sent_at: None,
+                first: true,
+            },
+        );
+        self.start_attempt(&peer, &frame);
+        Ok(())
     }
 
     pub fn outbound(&self) -> impl Iterator<Item = (&(Npub, [u8; 16]), &Outbound)> {
@@ -174,12 +281,27 @@ impl Link {
         }
     }
 
+    /// Every frame to `peer` waiting for a retry is due now (patch D3: the
+    /// peer's `HELLO` reset its sessions, so what left before it is lost).
+    /// A frame whose attempt is still being paced out goes with it anyway.
+    pub fn due_now(&mut self, peer: &Npub, now: u64) {
+        for (_, o) in self
+            .out
+            .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+        {
+            if let Some(d) = o.next_due.as_mut() {
+                *d = (*d).min(now);
+            }
+        }
+    }
+
     /// For each silent peer, when its oldest frame waiting for a retry is
-    /// due. A peer is silent when it has sent nothing since that frame's
-    /// last attempt left (offline, or the network is split). Retries to a
-    /// silent peer go out only with this frame's, in send order
-    /// (p3-binding §6): fewer retries while the peer is away, and when it is
-    /// back it gets the frames in the order they were sent.
+    /// due (a `HELLO` counts as older than any, patch D3). A peer is silent
+    /// when it has sent nothing since that frame's last attempt left
+    /// (offline, or the network is split). Retries to a silent peer go out
+    /// only with this frame's, in send order (p3-binding §6): fewer retries
+    /// while the peer is away, and when it is back it gets the frames in the
+    /// order they were sent.
     fn silent_heads(&self) -> BTreeMap<Npub, u64> {
         self.silent_heads_of(None)
     }
@@ -190,14 +312,14 @@ impl Link {
             Some(p) => Box::new(self.out.range((*p, [0u8; 16])..=(*p, [0xffu8; 16]))),
             None => Box::new(self.out.iter()),
         };
-        let mut heads: BTreeMap<Npub, (u64, u64, u64)> = BTreeMap::new();
+        let mut heads: BTreeMap<Npub, ((bool, u64), u64, u64)> = BTreeMap::new();
         for ((peer, _), o) in frames {
             let (Some(due), Some(sent)) = (o.next_due, o.sent_at) else {
                 continue;
             };
-            let e = heads.entry(*peer).or_insert((o.seq, due, sent));
-            if o.seq < e.0 {
-                *e = (o.seq, due, sent);
+            let e = heads.entry(*peer).or_insert((o.rank(), due, sent));
+            if o.rank() < e.0 {
+                *e = (o.rank(), due, sent);
             }
         }
         heads
@@ -246,6 +368,7 @@ impl Link {
                 next_due: None,
                 seq,
                 sent_at: None,
+                first: false,
             },
         );
         self.start_attempt(&peer, &frame);
@@ -276,15 +399,27 @@ impl Link {
         }
         ob.units_left = send.len();
         ob.next_due = None;
+        let first = ob.first;
         let pl = self.peers.entry(*peer).or_default();
         // Forget what of this frame was in flight: it is resent now.
         pl.in_flight.retain(|(f, _), _| f != frame);
-        for index in send {
-            pl.queue.push_back(Queued {
-                frame: *frame,
-                index,
-                kind,
-            });
+        if first {
+            pl.queue.retain(|q| &q.frame != frame);
+            for index in send.into_iter().rev() {
+                pl.queue.push_front(Queued {
+                    frame: *frame,
+                    index,
+                    kind,
+                });
+            }
+        } else {
+            for index in send {
+                pl.queue.push_back(Queued {
+                    frame: *frame,
+                    index,
+                    kind,
+                });
+            }
         }
     }
 
@@ -302,16 +437,31 @@ impl Link {
                 };
                 pl.in_flight
                     .retain(|_, at| now.saturating_sub(*at) < INFLIGHT_TIMEOUT_MS);
+                // To a cold peer one unit per gap, whatever it carries
+                // (patch D3: the peer's router takes one New Session per
+                // 200 ms, `INCOMING_SESSIONS_MINIMAL_INTERVAL`).
+                let gap_ok = pl
+                    .last_unit_ms
+                    .is_none_or(|t| now.saturating_sub(t) >= COLD_GAP_MS);
+                if !pl.ctl.is_empty() {
+                    if !(pl.warm || gap_ok) {
+                        break;
+                    }
+                    let Some((kind, bytes)) = pl.ctl.pop_front() else {
+                        break;
+                    };
+                    pl.last_unit_ms = Some(now);
+                    out.push(Unit { peer, kind, bytes });
+                    handed += 1;
+                    continue;
+                }
                 let Some(q) = pl.queue.front().cloned() else {
                     break;
                 };
                 let may = if pl.warm {
                     pl.in_flight.len() < WINDOW
                 } else {
-                    pl.in_flight.is_empty()
-                        || pl
-                            .last_unit_ms
-                            .is_none_or(|t| now.saturating_sub(t) >= COLD_GAP_MS)
+                    gap_ok
                 };
                 if !may {
                     break;
@@ -356,11 +506,11 @@ impl Link {
     /// silent peer none goes before the oldest waiting frame is due; then
     /// every expired one goes with it.
     pub fn due(&self, now: u64) -> Vec<(Npub, [u8; 16])> {
-        let mut due: Vec<(Npub, u64, [u8; 16])> = self
+        let mut due: Vec<(Npub, (bool, u64), [u8; 16])> = self
             .out
             .iter()
             .filter(|(_, o)| o.next_due.is_some_and(|d| d <= now))
-            .map(|((p, f), o)| (*p, o.seq, *f))
+            .map(|((p, f), o)| (*p, o.rank(), *f))
             .collect();
         due.sort();
         let heads = self.silent_heads();
@@ -397,6 +547,14 @@ impl Link {
         match e.level {
             AckLevel::Delivered => self.remove(peer, &e.id),
             AckLevel::Received => {
+                if self
+                    .out
+                    .get(&(*peer, e.id))
+                    .is_some_and(|o| matches!(o.what, What::Hello { .. }))
+                {
+                    // a `HELLO` is done when its peer took it
+                    return self.remove(peer, &e.id);
+                }
                 let ob = self.out.get_mut(&(*peer, e.id))?;
                 match &e.frags {
                     Some(f) => {
@@ -427,21 +585,18 @@ impl Link {
         // When each peer's window next lets a unit go: the same conditions
         // as `pump`, so a wake always makes progress.
         for pl in self.peers.values() {
-            if pl.queue.is_empty() {
+            if pl.queue.is_empty() && pl.ctl.is_empty() {
                 continue;
             }
             let expiry = pl.in_flight.values().min().map(|t| t + INFLIGHT_TIMEOUT_MS);
             let t = if pl.warm {
-                if pl.in_flight.len() < WINDOW {
+                if !pl.ctl.is_empty() || pl.in_flight.len() < WINDOW {
                     0
                 } else {
                     expiry.unwrap_or(0)
                 }
-            } else if pl.in_flight.is_empty() {
-                0
             } else {
-                let gap = pl.last_unit_ms.map_or(0, |t| t + COLD_GAP_MS);
-                expiry.map_or(gap, |e| e.min(gap))
+                pl.last_unit_ms.map_or(0, |t| t + COLD_GAP_MS)
             };
             arm(t);
         }

@@ -197,7 +197,16 @@ D1's first run — complete, CI run of record 50733391188 (commit
 stand code, `p4-evidence.sh` P11; rows SD1 … SD11), which closes D03, D04,
 D06, D08, AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10
 with a lane migrated on the stand — complete, CI run of record 50760431926
-(commit `f8b1579`). Then discovery by npub (ADR-024): first the *verify* points of
+(commit `f8b1579`); **D3** (agreed by the two experts after D2, the owner's
+decision on what `HELLO` tells contacts of 2026-12-21; ADR-005
+"Implementation notes (patch D3)"): `HELLO` when a lane opens and the reset
+it brings at the contact, `revoke_invitation` (migration `0009`), a lane
+migration that an unanswered offer or link request no longer holds (D2's
+finding 2), and one datagram per 250 ms to a cold peer whatever it carries
+(after the first expert's stand run of the preliminary D3); rows HL1 … HL4,
+IR1, MG1, MG2 on the simulated network, fixed before D3's first run; its
+run of record is shared with the first expert's patch 5c on top (rows NE6,
+NE7 on the stand). Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

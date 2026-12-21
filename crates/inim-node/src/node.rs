@@ -48,6 +48,7 @@ use crate::{
 mod card;
 mod dests;
 mod enroll;
+mod hello;
 mod links;
 mod offer;
 mod recovery;
@@ -584,6 +585,8 @@ pub struct Node {
     serves: BTreeMap<(Vec<u8>, [u8; 32]), recovery::Serve>,
     /// (group, member) → until when no recovery of it is staged again.
     recovery_cooldown: BTreeMap<(Vec<u8>, Npub), u64>,
+    /// `HELLO`s owed and the resets they brought (patch D3).
+    hello: hello::Hello,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -668,6 +671,7 @@ impl Node {
             asks: BTreeMap::new(),
             serves: BTreeMap::new(),
             recovery_cooldown: BTreeMap::new(),
+            hello: hello::Hello::default(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -688,6 +692,8 @@ impl Node {
         for id in ids {
             if node.wants_open(id)? {
                 node.emit_full(id)?;
+                // a lane opened: its first E3 sends `HELLO`s (patch D3)
+                node.hello_lane_opened(id);
             }
         }
         node.check_invalidated()?;
@@ -781,6 +787,7 @@ impl Node {
             && self.out.is_empty()
             && self.offer_queries.is_empty()
             && !self.recovery_busy()
+            && self.hello.idle()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -806,6 +813,9 @@ impl Node {
             arm(t);
         }
         if let Some(t) = self.lanes_wake() {
+            arm(t);
+        }
+        if let Some(t) = self.hello.wake() {
             arm(t);
         }
         if !self.link.is_idle()
@@ -1047,11 +1057,12 @@ impl Node {
         self.emit(peer, DatagramKind::D3, bytes)
     }
 
+    /// A control frame (`ACK`, `KP_RESP`) to `peer`: through the frame
+    /// layer's control queue, before the peer's frame units and, to a cold
+    /// peer, under the same gap (patch D3).
     fn send_control(&mut self, peer: &Npub, t: FrameType, body: Vec<u8>) {
         match Frame::new(t, random16(), body).encode() {
-            Ok(bytes) => {
-                self.emit(peer, DatagramKind::D3, bytes);
-            }
+            Ok(bytes) => self.link.push_control(*peer, DatagramKind::D3, bytes),
             Err(e) => self.bump_wire(&e),
         }
     }
@@ -1080,6 +1091,8 @@ impl Node {
         if !self.superseded_due.is_empty() || self.reinvite_due {
             self.reissue_superseded(now, false)?;
         }
+        // a `HELLO` due goes first in its contact's queue (patch D3)
+        self.send_hellos(now);
         let crash_between =
             self.crash == Some(CrashPoint::BetweenFragments) && self.link.fragmented_queued();
         let limit = if crash_between { 1 } else { usize::MAX };
@@ -1910,6 +1923,8 @@ impl Node {
             return Ok(());
         }
         self.link.heard(&peer, now);
+        // its router reaches our lane: no `HELLO` needed (patch D3)
+        self.hello_peer_heard(&peer);
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
             Err(e) => {
@@ -1966,10 +1981,7 @@ impl Node {
                 self.send_ack(&peer, vec![e], None);
                 Ok(())
             }
-            FrameType::Hello => {
-                self.bump("hello");
-                Ok(())
-            }
+            FrameType::Hello => self.on_hello(peer, id, body, now),
             _ => {
                 self.bump("unsupported_type");
                 Ok(())
@@ -2170,6 +2182,7 @@ impl Node {
                 | What::EnrollReq { .. }
                 | What::EnrollResp { .. } => {}
                 What::Relay { .. } => self.bump("relay_acked"),
+                What::Hello { .. } => self.bump("hello_answered"),
             }
         }
         Ok(())
@@ -2971,6 +2984,8 @@ impl Node {
                 // A relay is tried a while; the sender's own resend covers
                 // a longer silence (patch C2).
                 What::Relay { .. } => attempt < RELAY_ATTEMPTS,
+                // A `HELLO` until its contact takes it or is heard (patch D3).
+                What::Hello { since } => self.hello_keep(&peer, *since, attempt),
             };
             if keep {
                 self.bump("retry");

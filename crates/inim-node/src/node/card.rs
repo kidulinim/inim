@@ -16,12 +16,19 @@
 //! only an offer in it) an unknown Destination is dropped before parsing,
 //! as before (Phase 3 row B3).
 //!
-//! The migrating side refuses while anything is in flight on the lane;
-//! otherwise in one transaction the lane gets a new row and id (an id is
-//! never reused, ADR-025) and every peer placed in it is owed the new card
+//! The migrating side refuses while something on the lane would be lost by
+//! the move (a one-time request in flight, an answer on its way, a
+//! revocation, a rotation, a previous migration's cards); otherwise in one
+//! transaction the lane gets a new row and id (an id is never reused,
+//! ADR-025) and every peer placed in it is owed the new card
 //! (`card_update_out`), then A2 for the old id, A1 … A5 for the new one, and
 //! the cards go out: in the 1:1 group, or in an offer to a peer met in a
-//! group (patch C2's offers).
+//! group (patch C2's offers). An unanswered offer and an unanswered request
+//! to a public link do not hold the lane (patch D3): in the same transaction
+//! the offer is stamped with the new card's time and the request rebuilt
+//! with the new card, and both go out again — the request after E3 of the
+//! new lane's list (patch D1), where the link takes it in place of the old
+//! one.
 
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
@@ -30,14 +37,17 @@ use inim_mls::cgka_traits::transport::{
 };
 use inim_mls::cgka_traits::types::MessageId;
 use inim_transport_api::{LocalId, Role};
-use inim_wire::contact::{CardUpdate, ContactCard, D_TAG_CARD_UPDATE};
+use inim_wire::contact::{
+    CardUpdate, ContactCard, D_TAG_CARD_UPDATE, EnrollReq, Invitation, InviteMode,
+};
 use inim_wire::{EventBody, EventKind, Frame, FrameType};
 
 use super::dests::{card_remote, hash_of, new_dest_keys};
-use super::enroll::refused;
+use super::enroll::{IN_ACCEPTED, IN_ACK, IN_REQUESTED, refused};
 use super::rotation::{SENT, WAITING};
 use super::{Collect, CrashPoint, Node, NodeEvent, delivered, frame_id_of, group_message_id};
-use crate::db::{Db, PeerLaneRow};
+use crate::db::{Db, InviteInRow, OfferOutRow, PeerLaneRow};
+use crate::link::What;
 use crate::profile::INIM_APP_KIND;
 use crate::{Dest, NodeError, Npub, Result, UNKNOWN_EVENTS_PER_MIN};
 
@@ -46,9 +56,11 @@ impl Node {
 
     /// Moves lane `n` to a new Destination with the same LeaseSet key (the
     /// sending side of spec §6.5's migration) and sends every peer placed in
-    /// it the lane's new card. Refused while an invitation, a claim, a
-    /// revocation, a rotation, an offer or a previous migration of the lane
-    /// is not settled (`lane_busy`). Returns the lane's new id.
+    /// it the lane's new card. Refused while a one-time request, an accepted
+    /// request or a claim, a revocation, a rotation or a previous migration
+    /// of the lane is not settled (`lane_busy`); an unanswered offer or link
+    /// request goes out again with the new card (patch D3). Returns the
+    /// lane's new id.
     pub fn migrate_lane(&mut self, n: u8, now: u64) -> Result<LocalId> {
         self.alive()?;
         let old = self
@@ -71,14 +83,52 @@ impl Node {
             .filter(|p| p.local_id == old.id)
             .map(|p| p.npub)
             .collect();
-        let new = self.db.tx(|c| {
+        let offers: Vec<OfferOutRow> = self
+            .db
+            .offers_out()?
+            .into_iter()
+            .filter(|o| o.local_id == old.id)
+            .collect();
+        let requests: Vec<InviteInRow> = self
+            .db
+            .invite_ins()?
+            .into_iter()
+            .filter(|r| r.local_id == old.id && link_request_open(r))
+            .collect();
+        let (new, rebuilt) = self.db.tx(|c| {
             // `t`: the new cards' time, past every card of the old
             // Destination
             let (new, t) = Db::migrate_lane(c, old.id, n, &keys, &hash, now / 1000)?;
             for p in &peers {
                 Db::put_card_update_out(c, p, t)?;
             }
-            Ok(new)
+            // an offer names the lane's card of its `sent_at`: the new one
+            for o in &offers {
+                Db::put_offer_out(
+                    c,
+                    &OfferOutRow {
+                        local_id: new,
+                        sent_at: t,
+                        ..o.clone()
+                    },
+                )?;
+            }
+            let mut rebuilt = Vec::new();
+            for r in &requests {
+                let body = self.rebuilt_request(&r.request, &keys, t)?;
+                let frame = super::random16();
+                Db::set_invite_in_request(
+                    c,
+                    &r.id,
+                    &r.inviter,
+                    &body,
+                    &frame,
+                    IN_REQUESTED,
+                    now / 1000,
+                )?;
+                rebuilt.push((r.id, r.inviter));
+            }
+            Ok((new, rebuilt))
         })?;
         self.reload_dests()?;
         self.bump("lane_migrated");
@@ -94,13 +144,105 @@ impl Node {
             new,
         });
         self.send_card_updates(now)?;
+        self.resend_after_migration(new, &rebuilt, now)?;
         self.pump(now)?;
         Ok(new)
     }
 
+    /// My request `body` with my card for the Destination of `keys` at time
+    /// `t` (seconds), a new nonce and `created_at` `t`, signed again; the
+    /// same invitation, keys, KeyPackage, name and note (patch D3).
+    fn rebuilt_request(
+        &self,
+        body: &[u8],
+        keys: &inim_transport_api::DestKeys,
+        t: u64,
+    ) -> Result<Vec<u8>> {
+        let mut req = EnrollReq::decode(body).map_err(|e| refused(&e))?;
+        req.card = self.card_with_aux(keys, t, &super::random32())?;
+        req.nonce = super::random16();
+        req.created_at = t;
+        req.sig = [0; 64];
+        req.sign(&self.secret(), &super::random32())
+            .map_err(|e| refused(&e))?;
+        req.encode().map_err(|e| refused(&e))
+    }
+
+    /// After a migration of lane `new`: its unanswered offers go out with
+    /// the new card, and the rebuilt link requests leave after E3 of the new
+    /// lane's list as new frames (the old ones, from the closed
+    /// Destination, are dropped).
+    fn resend_after_migration(
+        &mut self,
+        new: LocalId,
+        rebuilt: &[([u8; 16], Npub)],
+        now: u64,
+    ) -> Result<()> {
+        for o in self.db.offers_out()? {
+            if o.local_id == new {
+                self.send_offer_message(&o, now)?;
+                self.bump("migration_offer_resent");
+            }
+        }
+        if rebuilt.is_empty() {
+            return Ok(());
+        }
+        let old_frames: Vec<([u8; 32], [u8; 16])> = self
+            .elink
+            .outbound()
+            .filter(|(_, o)| {
+                matches!(&o.what, What::EnrollReq { id, inviter }
+                    if rebuilt.contains(&(*id, *inviter)))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for (pk, f) in old_frames {
+            self.elink.remove(&pk, &f);
+        }
+        let wait = self.dest(new)?.clients_version;
+        for k in rebuilt {
+            self.request_wait.insert(*k, wait);
+            self.bump("migration_request_rebuilt");
+        }
+        self.send_ready_requests()
+    }
+
     fn lane_busy_for_migration(&self, id: LocalId) -> Result<bool> {
-        if self.lanes_in_flight()?.contains(&id) {
-            return Ok(true);
+        use super::enroll::{
+            CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_DELIVERED, CLAIM_PENDING, CLAIM_WELCOMED,
+        };
+        // A one-time request names the lane in a claim the inviter keeps
+        // (another request of mine for it is a conflict there), and an
+        // accepted request's answer is on its way to the lane: both hold it.
+        // An unanswered link request does not: it is rebuilt (patch D3).
+        for r in self.db.invite_ins()? {
+            if r.local_id == id
+                && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
+                && !link_request_open(&r)
+            {
+                return Ok(true);
+            }
+        }
+        for c in self.db.claims()? {
+            if c.lane_id == Some(id)
+                && [
+                    CLAIM_PENDING,
+                    CLAIM_ACCEPTED,
+                    CLAIM_ANSWERED,
+                    CLAIM_DELIVERED,
+                    CLAIM_WELCOMED,
+                ]
+                .contains(&c.state.as_str())
+            {
+                return Ok(true);
+            }
+        }
+        for r in self.db.revocations()? {
+            if r.local_id == id
+                && (r.state == super::revoke::REV_PENDING || r.state == super::revoke::REV_APPLIED)
+            {
+                return Ok(true);
+            }
         }
         let peers: Vec<PeerLaneRow> = self
             .db
@@ -344,4 +486,11 @@ impl Node {
     pub(super) fn card_resume(&mut self, now: u64) -> Result<()> {
         self.send_card_updates(now)
     }
+}
+
+/// An unanswered request of mine to a public link (`requested` or
+/// `acknowledged`): a migration rebuilds it with the new card (patch D3).
+fn link_request_open(r: &InviteInRow) -> bool {
+    (r.state == IN_REQUESTED || r.state == IN_ACK)
+        && Invitation::decode(&r.invitation).is_ok_and(|i| i.mode == InviteMode::Link)
 }

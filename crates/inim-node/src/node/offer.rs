@@ -291,7 +291,7 @@ impl Node {
         ))
     }
 
-    fn send_offer_message(&mut self, o: &OfferOutRow, now: u64) -> Result<()> {
+    pub(super) fn send_offer_message(&mut self, o: &OfferOutRow, now: u64) -> Result<()> {
         let ev = self.offer_event(o)?;
         self.send_app_event(&o.group_id, &ev, now)?;
         self.bump("offer_sent");

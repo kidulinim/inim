@@ -22,7 +22,7 @@ use inim_mls::cgka_engine::key_package_metadata;
 use inim_mls::cgka_traits::engine::{CgkaEngine, KeyPackage};
 use inim_mls::cgka_traits::group::ProtocolProfile;
 use inim_mls::cgka_traits::transport::TransportEnvelope;
-use inim_transport_api::{Action, Kind, LocalId, Role, Version};
+use inim_transport_api::{Action, LocalId, Role, Version};
 use inim_wire::contact::{
     ContactCard, ContactError, EXPIRY_SKEW_S, EnrollReq, EnrollResp, EnrollResult, Invitation,
     InviteMode, MAX_ONCE_LIFETIME_S, Policy, StaticKey, request_hash, sas_code,
@@ -72,6 +72,9 @@ pub(super) const IN_REJECTED: &str = "rejected";
 const OUT_OUTSTANDING: &str = "outstanding";
 const OUT_CONSUMED: &str = "consumed";
 const OUT_EXPIRED: &str = "expired";
+/// Reported for an invitation its inviter revoked (stored as `expired`,
+/// migration 0009).
+const OUT_REVOKED: &str = "revoked";
 pub(super) const CLAIM_PENDING: &str = "pending";
 pub(super) const CLAIM_ACCEPTED: &str = "accepted";
 pub(super) const CLAIM_ANSWERED: &str = "answered";
@@ -254,6 +257,7 @@ impl Node {
             state: OUT_OUTSTANDING.into(),
             consumed_by: None,
             settled_at: None,
+            revoked_at: None,
         };
         let eid = self.db.tx(|c| {
             let eid = match (existing, &fresh) {
@@ -285,9 +289,81 @@ impl Node {
     }
 
     /// The state of one of my invitations (`outstanding`, `consumed`,
-    /// `expired`).
+    /// `expired`, `revoked`).
     pub fn invitation_state(&self, id: &[u8; 16]) -> Result<Option<String>> {
-        Ok(self.db.invite_out(id)?.map(|r| r.state))
+        Ok(self.db.invite_out(id)?.map(|r| {
+            if r.revoked_at.is_some() {
+                OUT_REVOKED.to_owned()
+            } else {
+                r.state
+            }
+        }))
+    }
+
+    /// Revokes one of my one-time invitations before it is used (patch D3):
+    /// it ends as an expiry does — its key leaves the enrollment
+    /// Destination's list (A3), each request waiting for my decision and
+    /// each later one is answered `expired` (the wire has no other answer) —
+    /// and [`Self::invitation_state`] reports `revoked`. Only an
+    /// `outstanding` invitation can be revoked (`not_outstanding`; an
+    /// accepted request consumed it); an unknown id is refused
+    /// (`unknown_invitation`). No [`NodeEvent::InvitationExpired`] for it.
+    pub fn revoke_invitation(&mut self, id: &[u8; 16], now: u64) -> Result<()> {
+        self.alive()?;
+        let Some(o) = self.db.invite_out(id)? else {
+            return Err(NodeError::Refused("unknown_invitation"));
+        };
+        if o.state != OUT_OUTSTANDING {
+            return Err(NodeError::Refused("not_outstanding"));
+        }
+        self.settle_outstanding(&o, true, now)?;
+        self.bump("invitation_revoked");
+        self.check_enrollment_close(now)?;
+        self.refresh_enroll_wake()?;
+        self.pump(now)
+    }
+
+    /// An outstanding invitation ends unused (its expiry, or its revocation
+    /// with `revoked`): settled as `expired`, its key off the enrollment
+    /// Destination's list, every request waiting for my decision answered
+    /// `expired`.
+    fn settle_outstanding(&mut self, o: &InviteOutRow, revoked: bool, now: u64) -> Result<()> {
+        let now_s = now / 1000;
+        let mut answers = Vec::new();
+        for c in self.db.claims()? {
+            if !c.link && c.id == o.id && c.state == CLAIM_PENDING {
+                let r = self.build_response(&o.id, &c.request, EnrollResult::Expired)?;
+                answers.push(ClaimRow {
+                    state: CLAIM_ANSWERED.into(),
+                    response: Some(r),
+                    resp_frame: Some(random16()),
+                    ..c
+                });
+            }
+        }
+        self.db.tx(|c| {
+            Db::settle_invite(c, &o.id, true, now_s)?;
+            if revoked {
+                Db::revoke_invite(c, &o.id, now_s)?;
+            }
+            if let Some(e) = o.local_id {
+                Db::bump_clients(c, e)?;
+            }
+            for a in &answers {
+                Db::update_claim(c, a, now_s)?;
+            }
+            Ok(())
+        })?;
+        self.reload_dests()?;
+        if let Some(e) = o.local_id
+            && self.dests.contains_key(&e)
+        {
+            self.emit_clients(e)?;
+        }
+        for a in &answers {
+            self.enqueue_answer(a)?;
+        }
+        Ok(())
     }
 
     /// Requests waiting for my decision (`ask`, and the queues of links).
@@ -1404,14 +1480,14 @@ impl Node {
         k
     }
 
+    /// A control frame (an `ACK`) of a pair: through the enrollment frame
+    /// layer's control queue, under its gap to a cold pair (patch D3).
     fn pair_control(&mut self, id: LocalId, to: Dest, t: FrameType, body: Vec<u8>) {
         match Frame::new(t, random16(), body).encode() {
-            Ok(bytes) => self.out.push(Action::Send {
-                id,
-                to,
-                kind: Kind::D2,
-                bytes,
-            }),
+            Ok(bytes) => {
+                let pk = self.pair(id, to);
+                self.elink.push_control(pk, crate::DatagramKind::D2, bytes);
+            }
             Err(e) => self.bump_wire(&e),
         }
     }
@@ -1589,37 +1665,7 @@ impl Node {
             if o.state != OUT_OUTSTANDING || now_s <= o.expires_at {
                 continue;
             }
-            let mut answers = Vec::new();
-            for c in self.db.claims()? {
-                if !c.link && c.id == o.id && c.state == CLAIM_PENDING {
-                    let r = self.build_response(&o.id, &c.request, EnrollResult::Expired)?;
-                    answers.push(ClaimRow {
-                        state: CLAIM_ANSWERED.into(),
-                        response: Some(r),
-                        resp_frame: Some(random16()),
-                        ..c
-                    });
-                }
-            }
-            self.db.tx(|c| {
-                Db::settle_invite(c, &o.id, true, now_s)?;
-                if let Some(e) = o.local_id {
-                    Db::bump_clients(c, e)?;
-                }
-                for a in &answers {
-                    Db::update_claim(c, a, now_s)?;
-                }
-                Ok(())
-            })?;
-            self.reload_dests()?;
-            if let Some(e) = o.local_id
-                && self.dests.contains_key(&e)
-            {
-                self.emit_clients(e)?;
-            }
-            for a in &answers {
-                self.enqueue_answer(a)?;
-            }
+            self.settle_outstanding(&o, false, now)?;
             self.bump("invitation_expired");
             self.events.push(NodeEvent::InvitationExpired { id: o.id });
         }

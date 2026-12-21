@@ -55,8 +55,28 @@ pub const LANE_IDLE_S: u64 = 86_400;
 pub const FIRST_RETRY_MS: u64 = 3_000;
 /// Backoff cap (§8.3).
 pub const RETRY_CAP_MS: u64 = 600_000;
-/// Gap between units to a cold peer (E-3 New Session limit).
-pub const COLD_GAP_MS: u64 = 200;
+/// Gap between units to a cold peer (E-3 New Session limit). i2pd takes a
+/// New Session at a Destination only when more than 200 ms passed since the
+/// last one it took (`INCOMING_SESSIONS_MINIMAL_INTERVAL`, a strict `>`), so
+/// a gap of exactly 200 ms lost every second unit whenever the tunnels'
+/// jitter narrowed it: 250 ms (patch D3, was 200).
+pub const COLD_GAP_MS: u64 = 250;
+/// Gap between two `HELLO`s of a node, whatever their lanes and peers
+/// (patch D3): the contacts of one lane answer it about this far apart, and
+/// each answer is a New Session at that lane, so the same gap as to a cold
+/// peer. A start with eight full lanes sends 624 in about 2.6 minutes.
+pub const HELLO_GAP_MS: u64 = COLD_GAP_MS;
+/// A peer's `HELLO` resets its sessions at most this often (patch D3):
+/// against a duplicated or a misused `HELLO`. Two `HELLO`s of two runs of
+/// one contact are further apart (its restart and its lane's E3), so a
+/// restart's `HELLO` is never held back (the stand's TS6, TS7, TS11 restart
+/// Alice's core three times within a few minutes).
+pub const HELLO_RESET_MIN_MS: u64 = 5_000;
+/// The protocol version a `HELLO` names (spec §6.3, p3-binding §2).
+pub const HELLO_VERSION: u64 = 1;
+/// Attempts of a `HELLO` that its contact does not acknowledge (patch D3):
+/// the frame layer's delays, 3, 6, 12, 24 s (± 20 %).
+pub const HELLO_ATTEMPTS: u32 = 5;
 /// Units in flight to a warm peer (E-3 window).
 pub const WINDOW: usize = 8;
 /// A unit not acknowledged after this long no longer counts as in flight.
