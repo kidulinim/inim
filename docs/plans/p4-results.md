@@ -1585,7 +1585,60 @@ Machine: 2 cores; the router built here as the job builds it.
 
 #### Run of record
 
-Pending.
+[50760431926](https://github.com/kidulinim/inim/actions/runs/50760431926) on `f8b1579` (D2 on the close-out of D1), the first run:
+`msrv`, `core` (C1–C9 ok, 254 tests, `stand_wp4` ignored there) and
+`p4-stand` (P1–P11 ok, every stand at the first attempt; WP1, the four ELS
+modes, WP3 TS1 … TS22 and WP5 RD1 … RD9 PASS; `wp4: rows from
+crates/inim-transport/tests/stand_wp4.rs`, `wp4 rc=0 seconds=1354`) all
+success; the tree is the one delivered. `p4-wp4.txt`: SD1 … SD11 PASS.
+The numbers, which are not criteria (times from the use of the invitation):
+
+- SD1: E3 of Bob's list with `kAB` at 25.0 s, his first A7 to the
+  enrollment Destination 1 ms after it (finding 6); `ik` resolved before
+  use and failed twice after; Alice–Bob 0.12 s.
+- SD2: the claim `pending` and listed after the first restart, `accepted`
+  with no A7 to Carol's lane at the second; one contact row and one 1:1
+  group on each side; Alice–Carol 0.09 s.
+- SD3: Dave accepted, his card naming Alice's lane 1; Frank rejected, one
+  A6 at link 1; Alice's lane 1 list 2 → 3 keys (Dave's added).
+- SD4: for Bob and for Dave one list step of the same size, `kAB` failing
+  twice, the new key resolving at once.
+- SD5: Erin's list of 78 keys without `kAB` at 12 952 ms, its E3 at
+  38 010 ms (the window 25.1 s, finding 4); Bob's message at 12 962 ms,
+  delivered once; his switch at 38 077 ms, 67 ms after the E3; Erin's lists
+  at most 78 keys, no E8.
+- SD6: migrated at the first call; at Alice 3 datagrams from the new
+  Destination, 0 from the old; router allowlist 3 → 3 keys; the first
+  message after the migration 3.6 s (a new Destination's first session),
+  the others 0.08 … 0.12 s.
+- SD7: Bob held Carol's offer, Carol Bob's, Dave refused 2; each lane
+  resolved for the other only after its owner accepted.
+- SD8: 23 made-up requesters with tunnels; X's new request to link 1
+  dropped by the router (finding 3), its request to link 2 by the node;
+  Bob's revocation `[A4, A6, A3]`, `router_confirmed`; Henry enrolled.
+- SD9: 20 queued at link 2, the 21st `link_rate`; at link 1 a replacement
+  and a duplicate.
+- SD10: link 1 revoked with A2; its LeaseSet still resolved, nothing
+  arrived (finding 7).
+- SD11: E8 none, E2 0, E6 0; every Destination up got E3.
+
+Found in the run of record:
+
+6. **A request can wait for the router's publication interval too**
+   (SD1). Locally Bob's request left 5.1 and 6.0 s after the use; in the
+   run 25.0 s, 1 ms after E3 of his list with `kAB`, as D1 requires. 25 s
+   is finding 4's shape: a LeaseSet handed less than 20 s after the
+   Destination's previous submission waits for `PUBLISH_MIN_INTERVAL`. The
+   most likely earlier submission is Bob's lane at the start or a
+   republication after a tunnel change; the job does not log the router's
+   submissions, so which one is not known. For users: an invitation used
+   right after the profile starts or its lane changes may take up to about
+   27 s before its request leaves. No change proposed.
+7. **A revoked link stays resolvable until its last LeaseSet expires**
+   (SD10, as in local run 2). A2 closes the link's Destination and its
+   tunnels, so nothing arrives (SD10 passed), but the floodfills keep the
+   last LeaseSet until it expires. It tells a holder of the link only that
+   the link existed, which the holder already knew. No change proposed.
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 

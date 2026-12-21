@@ -858,6 +858,12 @@ Evidence: P11 (above) with `//! rows: SD1 SD2 SD3 SD4 SD5 SD6 SD7 SD8 SD9
 SD10 SD11`; the rows' details in `p4-wp4.txt`. A failed row fails the run
 of record; the rows are never rerun one by one.
 
+**Met** in CI run [50760431926](https://github.com/kidulinim/inim/actions/runs/50760431926) (commit `f8b1579`): SD1 … SD11 PASS
+in job `p4-stand` (P1–P11 ok, `wp4: rows from
+crates/inim-transport/tests/stand_wp4.rs`, the stand at the first attempt),
+with `core` C1–C9 ok (254 tests; `stand_wp4` ignored there). No criterion
+changed after its first run.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;
