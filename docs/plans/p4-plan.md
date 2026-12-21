@@ -194,9 +194,9 @@ D1)"), rows RQ1 and RF1 with the amendments of EN7 and RT4, fixed before
 D1's first run — complete, CI run of record 50733391188 (commit
 `ae99a3c`); **D2** the same scenarios on the stand over WP3
 (`crates/inim-transport/tests/stand_wp4.rs` on the first expert's shared
-stand code, `p4-evidence.sh` P11), which closes D03, D04, D06, D08,
-AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10 with a lane
-migrated on the stand. Then discovery by npub (ADR-024): first the *verify* points of
+stand code, `p4-evidence.sh` P11; rows SD1 … SD11), which closes D03, D04,
+D06, D08, AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10
+with a lane migrated on the stand. Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

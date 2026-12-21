@@ -820,6 +820,44 @@ In place since CI run 50677619074 (`f280e31`): `wp4 skipped: no
 stand_wp4.rs`, `result.txt` `wp4: no stand_wp4.rs`, `P1-P11 ok`. P11's
 other branch (rows from the file) runs first with D2.
 
+### Patch D2 — WP4's rows on the fork stand (job `p4-stand`)
+
+Criteria fixed on 2026-12-21, before the first run. The stand evidence of
+the rows that close only on the stand (owner decision D10 of 2026-12-18):
+AC-P4-D03, D04, D06, D08, AC-T-04, AC-T-05, AC-T-10 and AC-T-30. Test
+`stand_wp4` in `crates/inim-transport/tests/stand_wp4.rs` on the shared stand
+code (`stand_support`), run as fixed above; no change to the node, the
+transport or the CI scripts. Profiles, each an `inim-node` with
+`inim-transport`: Alice and Erin on `srv`; Bob, Carol, Dave, Frank and Henry
+on `cli`. **A lookup "with a key"** is made by a fresh Destination of the
+test on the other router (unpublished, one tunnel each way), holding that
+key in its key ring for the lane looked up, as WP3's TS14: "not resolved"
+means two lookups, each answered (`HostReply` not 0); "resolved" means
+`HostReply` 0 within three. **Made-up requesters** (SD8 … SD10) are
+Destinations of the test on `cli`, each with a signed card naming its own
+hash and a request whose KeyPackage is never checked (only acceptance checks
+it, and none is accepted); a request is sent at most three times, 20 s
+apart, until it shows at Alice. "Delivered once": the text is in the
+receiver's store exactly once. Times in brackets are each step's limit.
+
+| Row | Register | Pass criterion |
+|---|---|---|
+| SD1 | AC-P4-D03 | a one-time invitation of Alice under `ask`, handed over after E3 of the enrollment Destination's list holding it (180 s); before use, its key `ik` resolves the enrollment Destination. Bob uses it: his first A7 to the enrollment Destination comes no earlier than E3 of his lane's list version holding `kAB` (WP4 D1); Alice lists his request (not a link's) and Bob is `acknowledged` (300 s); 60 s later Bob is still `acknowledged`; after `accept_request` both `established` with their 1:1 group on both sides (420 s); a message each way delivered once (300 s); the invitation `consumed`; Alice hands an A3 of the enrollment Destination without `ik_pub` (300 s) and gets its E3 (180 s); then `ik` no longer resolves it |
+| SD2 | AC-T-04 | a one-time invitation of Alice under `ask` to Carol; with her request pending (claim `pending`, Carol `acknowledged`; 300 s) Alice's core is stopped and started after 2 s: E5 up for her lane 1 and the enrollment Destination (240 s), the claim still `pending` and listed; Alice accepts and her core is stopped at once (the claim `accepted`, no A7 to Carol's lane handed since the acceptance) and started after 2 s: E5 up for lane 1 (240 s); both `established` with the group (420 s); exactly one contact row on each side for the other and exactly one 1:1 group on each side; a message each way delivered once (420 s) |
+| SD3 | AC-P4-D08, AC-T-30 | no profile has a link (`links()` empty, no A1 with a link's role); Alice creates a link (no expiry), E3 for its list (180 s); Dave and Frank use it: both listed as link requests and `acknowledged` (300 s), `waiting` 2; 60 s later both still `acknowledged`; until then neither has handed an A5 or A7 naming any Destination but the link's, nor holds a contact row for Alice (no lane address before acceptance). Dave accepted: `established` with the group (420 s), his stored card of Alice names her lane 1, a message each way delivered once (300 s). Frank rejected: his request gone (no claim, not listed), exactly one A6 at the link Destination for his lane; 60 s later he is still `acknowledged`; Alice's lane 1: its client list grew by Dave's key alone, its allowlist kept every key and holds no static of Frank's; the link `active` |
+| SD4 | AC-P4-D04 | for Bob (SD1, one-time) and Dave (SD3, link): Alice's rotation `done` and the owner's `confirmed` (300 s); among the owner's A3s of its lane one step goes from a list holding `kAB_pub` to one of the same size holding the new key and not `kAB_pub`, and no list holds both; Alice's stored card of the owner names its lane 1; with `kAB` (from the owner's stored request) a lookup of that lane from `srv` does not resolve, with the new key (Alice's credential) it resolves; a message each way delivered once (300 s) |
+| SD5 | AC-T-05, ADR-025 "Capacity of a lane" | Erin's node, before her transport starts, uses 77 one-time invitations of made-up inviters (valid and signed; their enrollment Destinations exist nowhere, so her requests never resolve): her lane 1 holds 77 keys; after her start E5 up for lane 1 (240 s). Bob's one-time invitation (auto-accept): Erin's first A3 of lane 1 holding `kAB_pub` has exactly 78 keys and gets E3; she hands an A3 of lane 1 with 78 keys without `kAB_pub` (600 s) and gets its E3 (180 s); both `established`; Bob's switch, an A5 for Erin's lane after that A3, within 300 s, his rotation `done`; a message Bob sent when that A3 was handed (after it, before his switch) is delivered to Erin exactly once; every A3 of Erin's lane 1 holds at most 78 keys; no E8 at Erin; then with `kAB` a lookup of her lane from `cli` does not resolve, with the new key it resolves; a message each way delivered once (300 s) |
+| SD6 | AC-T-10 | Carol's lane 1 holds Alice (Alice's stored card of Carol names it); `migrate_lane(1)` (again every 10 s while `lane_busy`, at most 60 times) returns a new id: Carol hands A2 of the old id, the new Destination has the old LeaseSet key; Alice's stored card of Carol names the new Destination (600 s); a message each way delivered once (420 s); at Alice at least one datagram from the new Destination and none from the old one from 5 s after the call; Alice's allowlist of her lane (node) and her router's `allowlist.keys` unchanged; at Alice `card_updated` +1 and `unknown_event` at least +1 (the migration path: an MLS `EVENT` from an unknown Destination) |
+| SD7 | AC-P4-D06 | Bob and Carol `ask`, Dave `never`; Alice founds a group with the three (`GroupCreated`, 300 s); Bob holds exactly Carol's offer, Carol exactly Bob's, Dave dropped at least two (`offer_refused_policy`) (900 s) and has sent none. With Bob's credential for Carol's lane (his offer) a lookup of her lane from `srv` does not resolve; Bob accepts: his side alone complete (his contact row for Carol, none at Carol), E3 for his lane's list (180 s); then Carol's credential resolves Bob's lane and Bob's still does not resolve Carol's; Carol accepts: contact rows on both sides (300 s), E3 for her lane's list (180 s), and Bob's credential resolves her lane; a message from Bob and one from Carol in the group, each delivered once to the other (420 s) and each carried straight from the sender's lane (at least one datagram from it at the receiver); Dave holds no offer and no contact row for Bob or Carol, and none of the keys they offered him is on a list of his |
+| SD8 | AC-P4-D08, AC-T-30 | a second link (E3 180 s); 23 made-up requesters with tunnels (120 s). X's request queued at link 1; Alice blocks X: its request gone, exactly one A6 at link 1 for X's Destination; X's request to link 2 dropped by the node (`enroll_blocked` +1); after a new request of X's to link 1 nothing of X is stored or listed (dropped by the node, or already by the router, whose sessions with X the A6 closed). Alice blocks Bob, a contact: her actions for his lane begin A4, A6, A3, the A6 for Bob's lane; `router_confirmed` (180 s); X and Bob on the blocklist; with Bob's credential a lookup of Alice's lane from `cli` does not resolve. Henry uses link 1: queued (300 s), accepted, `established` with the group (420 s), a message each way delivered once (300 s) |
+| SD9 | AC-P4-D08, AC-T-30 ("limits hold") | at link 2, made-up requesters 1 … 20 each queued, `waiting` 20; the 21st dropped (`link_rate` +1, no claim), `waiting` 20; at link 1, requester R queued, its newer request replaces it (`link_request_replaced` +1, the stored request is the newer), the same request again is a duplicate (`enroll_duplicate` +1); link 1's `waiting` one more than before. (The queue's cap of 100 needs five hours at 20 an hour: LK2 on the simulated network.) |
+| SD10 | AC-P4-D08, AC-T-30 | Alice revokes link 1: exactly A2 for its Destination, the link `revoked`; then the 21st requester of SD9 sends a request to it: no claim, no datagram from that requester at Alice, `link_revoked` unchanged, whether its LeaseSet still resolves or not |
+| SD11 | ADR-025 (the contract) | over the whole run no E8, no E2, no E6, and every Destination reported up got E3 (`Contract::clean`) |
+
+Evidence: P11 (above) with `//! rows: SD1 SD2 SD3 SD4 SD5 SD6 SD7 SD8 SD9
+SD10 SD11`; the rows' details in `p4-wp4.txt`. A failed row fails the run
+of record; the rows are never rerun one by one.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;

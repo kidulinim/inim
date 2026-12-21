@@ -1514,6 +1514,79 @@ E8 40 s late) `ok`; V1 (20 seeds, split seeds none) and V1b (20 seeds,
 snapshots equal) pass. V1's numbers for finding 10, which are not
 criteria: 59 withdrawn at the sender, 0 delivered to a final member.
 
+### Patch D2 — WP4's rows on the fork stand
+
+Implemented 2026-12-21 (L3, second expert), on D1: the test `stand_wp4`
+(`crates/inim-transport/tests/stand_wp4.rs`, rows SD1 … SD11 of
+[p4-test-matrix.md](p4-test-matrix.md)) on the first expert's shared stand
+code and its `p4-stand.sh` block; no change to the node, the transport or
+the CI scripts. The register rows it is the evidence for (AC-P4-D03, D04,
+D06, D08, AC-T-04, AC-T-05, AC-T-10, AC-T-30) close with its run of record.
+
+Found while building it on a local stand (the same router: upstream i2pd
+2.61.0 at the pinned commit with the fork's 22 patches, test-hook build;
+the same `e1-stand.sh`, the same `cargo test` line as the job):
+
+1. **A replaced request counts against the hour** (local run 1, SD9). The
+   link logs every request it takes (`link_arrival`), a newer request that
+   replaces a queued one too (B2, as designed); the test had counted
+   distinct requesters, so its 20th was dropped. SD9 now sends link 2
+   twenty distinct requests and the 21st, and tries the replacement and the
+   duplicate at link 1.
+2. **An unanswered offer keeps a lane from migrating for up to 14 days**
+   (local run 1, SD7 at the time). `migrate_lane` waits until every offer
+   placed in the lane is settled (ADR-005 C2 note 1), and an offer to a
+   member who never answers (`never`, or `ask` without a decision) is
+   settled only by its expiry, `OFFER_LIFETIME_S` = 14 days (C2b); an
+   outgoing link request holds its lane the same way. Here Carol's offer to
+   Dave (`never`) held her lane 1. The migration row now runs before the
+   offers (SD6). Not a change of D2: recorded for the owner, with a
+   proposal (below).
+3. **A block closes the requester's sessions at the router** (local run
+   1, SD8). Blocking X clears its credential at the link (A6), and the
+   fork's patch 0001 closes the router's sessions with X: X's next request
+   on its old session never reaches the node. Its request to the other link
+   (a new session) reaches the node and is dropped (`enroll_blocked`). SD8
+   requires that nothing of X is stored, by whichever layer drops it.
+4. **The rotation window on real routers is set by the router's
+   publication interval** (local runs 2 and 3, SD5). Erin handed the list
+   of 78 keys without `kAB` 12.4 s after using Bob's invitation, its E3
+   came at 39.4 s (run 3: 37.4 s) and Bob switched 55 ms after it: 25–27 s
+   in which only Bob's live session carries his messages (ADR-025
+   "Capacity of a lane"). Most of it is the router: a LeaseSet handed less
+   than 20 s after the Destination's previous submission waits a full 20 s
+   (i2pd 2.61.0 `PUBLISH_MIN_INTERVAL`, `libi2pd/Destination.h:45`,
+   `Destination.cpp:724`); Erin's list with `kAB` had gone out shortly
+   before. The message Bob sent at 12.4 s arrived once.
+5. **77 requests that never resolve cost Erin's lane nothing it needs**
+   (SD5): her transport made 539 … 616 failed lookups over a run
+   (`lookup_failed`, runs 1 and 2) and dropped 616 … 693 sends
+   (`send_dropped_unresolved`, the 5 s hold after a failed lookup); her
+   enrollment by Bob, the rotation and the messages were unaffected, and no
+   E8 or E2 came.
+
+**Proposal for the owner (finding 2):** a small patch D3 after D2's run,
+in the node: an unanswered offer and an outgoing link request no longer
+make a lane busy for `migrate_lane`; after the migration an offer is sent
+again with the lane's new card and a link request's card is replaced at its
+next resend, so a lane can always move (a lost device must not wait two
+weeks for a member who ignores offers). No row changes; one new row on the
+simulated network.
+
+#### Local runs (before the first CI run)
+
+Machine: 2 cores; the router built here as the job builds it.
+
+| Run | Result | Notes |
+|---|---|---|
+| 1 | SD1 … SD4, SD6 (offers then), SD10, SD11 PASS; SD5, SD7, SD8, SD9 FAIL | 32.5 min. SD5: Bob's switch looked for before it could come (the test now waits for Erin's E3 and the switch before the lookups); SD7: finding 2; SD8: finding 3; SD9: finding 1 |
+| 2 | all 11 PASS | 22.1 min (1 328 s). SD1: request 5.06 s after use, 3 ms after E3; SD5: finding 4; SD6: Alice bound Carol's new Destination, router allowlist 3 → 3, `card_updated` +1; SD9: 20 queued, the 21st `link_rate`; SD10: the revoked link still resolved, nothing arrived |
+| 3 | all 11 PASS | as the job runs it (no `--nocapture`), on the delivered file: 21.9 min (1 314 s), the stand at the first attempt; `p4-evidence.sh`'s P11 block on its output: `wp4: rows from crates/inim-transport/tests/stand_wp4.rs`, no failure. SD1: request 6.04 s after use, 1 ms after E3; SD5: the list without `kAB` at 12.4 s, its E3 at 37.4 s, Bob's message at 12.4 s, his switch at 37.5 s, delivered once; SD6: router allowlist 3 → 3; SD11: E8 [], E2 0, E6 0 |
+
+#### Run of record
+
+Pending.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`
