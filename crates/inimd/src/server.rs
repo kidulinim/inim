@@ -11,8 +11,8 @@ use inim_core::{
 };
 use inim_ipc::{
     AuditParams, ERROR_CODES, ExportIdentityParams, HelloParams, ImportIdentityParams,
-    IncomingRequest, InitializeParams, MAX_LINE, METHODS, NoParams, RpcError, UnlockParams,
-    parse_params, response_line, token_eq,
+    IncomingRequest, InitializeParams, MAX_LINE, MAX_WAIT_MS, METHODS, NoParams, RpcError,
+    UnlockParams, WaitEventsParams, parse_params, response_line, token_eq,
 };
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -21,6 +21,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Semaphore, watch};
 use zeroize::Zeroizing;
+
+use crate::node_host::{EventLog, NodeHost};
 
 /// Concurrent client connections (CLI, later agents).
 const MAX_CONNECTIONS: usize = 32;
@@ -35,11 +37,48 @@ pub struct Daemon {
     pub router: Option<Arc<crate::router::Router>>,
     /// Turned true when the profile is initialized: the router may start.
     pub router_go: watch::Sender<bool>,
+    /// The node, when inimd has a router (its own or an attached one).
+    pub node: Option<Arc<NodeHost>>,
+    /// The events of this run (`wait_events`).
+    pub events: Arc<EventLog>,
+    /// Held while the node starts or stops together with a core change, so
+    /// the node never runs while the profile is locked.
+    pub life: tokio::sync::Mutex<()>,
 }
 
 impl Daemon {
     pub fn request_shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
+    }
+
+    /// Starts the node when the profile is unlocked and has an identity (and
+    /// inimd has a router). Errors (locked, no identity) leave it stopped.
+    pub async fn reconcile_node(self: &Arc<Self>) {
+        let Some(node) = self.node.clone() else {
+            return;
+        };
+        let _life = self.life.lock().await;
+        if node.is_up() {
+            return;
+        }
+        match with_core_t(self, |c| c.node_keys()).await {
+            Ok(keys) => node.start(keys, tokio::runtime::Handle::current()),
+            Err(e) => tracing::debug!(code = ?e.app_code(), "node not started"),
+        }
+    }
+
+    /// Stops the node, then locks the core (`reason`), both under `life`.
+    pub async fn lock_with_node(self: &Arc<Self>, reason: LockReason) -> Result<Value, RpcError> {
+        let _life = self.life.lock().await;
+        if let Some(node) = &self.node {
+            node.stop(match reason {
+                LockReason::Explicit => "lock",
+                LockReason::Idle => "idle_lock",
+                LockReason::Shutdown => "shutdown",
+            })
+            .await;
+        }
+        with_core(self, move |c| c.lock(reason)).await
     }
 }
 
@@ -58,6 +97,16 @@ where
     F: FnOnce(&mut Core) -> Result<T, CoreError> + Send + 'static,
     T: Serialize + Send + 'static,
 {
+    let v = with_core_t(d, f).await?;
+    serde_json::to_value(v).map_err(|e| RpcError::app("internal", e.to_string()))
+}
+
+/// [`with_core`] returning the value itself.
+async fn with_core_t<T, F>(d: &Arc<Daemon>, f: F) -> Result<T, RpcError>
+where
+    F: FnOnce(&mut Core) -> Result<T, CoreError> + Send + 'static,
+    T: Send + 'static,
+{
     let core = d.core.clone();
     let joined = tokio::task::spawn_blocking(move || {
         let mut g = match core.lock() {
@@ -68,9 +117,7 @@ where
     })
     .await;
     match joined {
-        Ok(Ok(Ok(v))) => {
-            serde_json::to_value(v).map_err(|e| RpcError::app("internal", e.to_string()))
-        }
+        Ok(Ok(Ok(v))) => Ok(v),
         Ok(Ok(Err(e))) => Err(core_err(e)),
         Ok(Err(poisoned)) => {
             tracing::error!("core mutex poisoned; stopping");
@@ -104,6 +151,71 @@ fn transport_info(d: &Daemon, v: &mut Value) {
     }
 }
 
+/// The `node` section of `info`.
+fn node_info(d: &Daemon, v: &mut Value) {
+    v["node"] = match &d.node {
+        Some(n) => n.info_json(),
+        None => json!({
+            "state": "not_configured",
+            "detail": "no router: start inimd with --router (or --router-i2cp/--router-control)",
+            "events": { "run": d.events.run, "last": d.events.last() },
+        }),
+    };
+}
+
+/// A node method: the node must be there (it starts if the profile is
+/// unlocked with an identity); the call counts as owner activity.
+async fn node_call(d: &Arc<Daemon>, job: crate::node_host::Job) -> Result<Value, RpcError> {
+    let Some(node) = d.node.clone() else {
+        return Err(RpcError::app(
+            "no_router",
+            "inimd has no router (start it with --router): no node, no network",
+        ));
+    };
+    with_core_t(d, |c| {
+        c.touch();
+        Ok(())
+    })
+    .await?;
+    if !node.is_up() {
+        let _life = d.life.lock().await;
+        if !node.is_up() {
+            let keys = with_core_t(d, |c| c.node_keys()).await?;
+            node.start(keys, tokio::runtime::Handle::current());
+        }
+    }
+    node.call(job).await
+}
+
+/// `wait_events`: events after `since`, long-polling up to `timeout_ms`.
+/// Not owner activity: an agent that only follows events does not keep the
+/// profile unlocked.
+async fn wait_events(d: &Arc<Daemon>, p: WaitEventsParams) -> Result<Value, RpcError> {
+    let timeout = Duration::from_millis(p.timeout_ms.unwrap_or(0).min(MAX_WAIT_MS));
+    let limit = p.limit.unwrap_or(500).clamp(1, 1000) as usize;
+    let reset = p.run.as_deref().is_some_and(|r| r != d.events.run);
+    let since = if reset { 0 } else { p.since };
+    let deadline = Instant::now() + timeout;
+    loop {
+        let notified = d.events.notify.notified();
+        let (events, gap) = d.events.since(since, limit);
+        if !events.is_empty() || Instant::now() >= deadline {
+            let next = events
+                .last()
+                .and_then(|e| e["id"].as_u64())
+                .unwrap_or(since);
+            return Ok(json!({
+                "run": d.events.run,
+                "reset": reset,
+                "gap": gap,
+                "events": events,
+                "next": next,
+            }));
+        }
+        let _ = tokio::time::timeout_at(deadline.into(), notified).await;
+    }
+}
+
 fn hello_result(d: &Daemon, core: &Core) -> Value {
     let info = core.info();
     json!({
@@ -121,6 +233,9 @@ async fn dispatch(
     params: Option<Box<RawValue>>,
 ) -> Result<Value, RpcError> {
     let raw = params.as_deref();
+    if let Some(job) = crate::node_api::node_job(method, raw) {
+        return node_call(d, job?).await;
+    }
     match method {
         "describe" => {
             let _: NoParams = parse_params(raw)?;
@@ -134,6 +249,7 @@ async fn dispatch(
             let _: NoParams = parse_params(raw)?;
             let mut v = with_core(d, |c| Ok(c.info())).await?;
             transport_info(d, &mut v);
+            node_info(d, &mut v);
             Ok(v)
         }
         "initialize" => {
@@ -190,21 +306,31 @@ async fn dispatch(
                 }
             };
             drop(p);
-            with_core(d, move |c| c.unlock(secret)).await
+            let v = with_core(d, move |c| c.unlock(secret)).await?;
+            d.reconcile_node().await;
+            Ok(v)
         }
         "lock" => {
             let _: NoParams = parse_params(raw)?;
-            with_core(d, |c| c.lock(LockReason::Explicit)).await
+            d.lock_with_node(LockReason::Explicit).await
         }
         "generate_identity" => {
             let _: NoParams = parse_params(raw)?;
-            with_core(d, |c| c.generate_identity()).await
+            let v = with_core(d, |c| c.generate_identity()).await?;
+            d.reconcile_node().await;
+            Ok(v)
         }
         "import_identity" => {
             let mut p: ImportIdentityParams = parse_params(raw)?;
             let nsec = SecretString::new(std::mem::take(&mut p.nsec));
             drop(p);
-            with_core(d, move |c| c.import_identity(nsec)).await
+            let v = with_core(d, move |c| c.import_identity(nsec)).await?;
+            d.reconcile_node().await;
+            Ok(v)
+        }
+        "wait_events" => {
+            let p: WaitEventsParams = parse_params(raw)?;
+            wait_events(d, p).await
         }
         "export_identity" => {
             let p: ExportIdentityParams = parse_params(raw)?;
@@ -386,22 +512,29 @@ pub async fn serve(listener: UnixListener, d: Arc<Daemon>, mut shutdown: watch::
     }
 }
 
-/// Idle auto-lock (§9.3 lock timeout).
+/// Idle auto-lock (§9.3 lock timeout): the node stops first.
 pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
             _ = tick.tick() => {
-                let core = d.core.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(mut g) = core.lock()
-                        && let Err(e) = g.lock_if_idle(Instant::now())
-                    {
-                        tracing::error!(code = e.code(), "idle lock failed");
-                    }
-                })
-                .await;
+                let due = with_core_t(&d, |c| Ok(c.idle_lock_in(Instant::now())))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|left| left.is_zero());
+                if !due {
+                    continue;
+                }
+                let _life = d.life.lock().await;
+                if let Some(node) = &d.node {
+                    node.stop("idle_lock").await;
+                }
+                let r = with_core_t(&d, |c| c.lock_if_idle(Instant::now())).await;
+                if let Err(e) = r {
+                    tracing::error!(code = ?e.app_code(), "idle lock failed");
+                }
             }
         }
     }

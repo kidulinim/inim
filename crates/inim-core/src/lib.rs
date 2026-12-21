@@ -20,7 +20,8 @@ pub mod secret;
 pub mod storage;
 
 pub use crate::core::{
-    Core, CoreConfig, InitRequest, InitUnlock, LockReason, PlatformKind, StateName, UnlockSecret,
+    Core, CoreConfig, InitRequest, InitUnlock, LockReason, NodeKeys, PlatformKind, StateName,
+    UnlockSecret,
 };
 pub use crate::error::{CoreError, Result};
 pub use crate::profile::ProfilePaths;

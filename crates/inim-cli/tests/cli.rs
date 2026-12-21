@@ -199,3 +199,156 @@ fn e3_agent_keyfile_profile() {
     assert!(inim(&p, &["lock"], None).status.success());
     assert!(inim(&p, &["unlock"], None).status.success());
 }
+
+fn text(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// NU7 (Phase 4 WP5b): the node commands through `inim`, inimd attached to
+/// socket paths where nothing listens (no network).
+#[test]
+fn nu7_cli_node_commands() {
+    let t = tempfile::tempdir().expect("tmp");
+    let p = t.path().join("profile");
+    let kf = t.path().join("agent.kek");
+    let i2cp = t.path().join("none-i2cp.sock");
+    let ctl = t.path().join("none-ctl.sock");
+    let o = inim(
+        &p,
+        &[
+            "daemon",
+            "start",
+            "--router-i2cp",
+            i2cp.to_str().expect("utf8"),
+            "--router-control",
+            ctl.to_str().expect("utf8"),
+        ],
+        None,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let _stop = Stop(&p);
+    let o = inim(
+        &p,
+        &[
+            "init",
+            "--unlock",
+            "keyfile",
+            "--keyfile",
+            kf.to_str().expect("utf8"),
+        ],
+        None,
+    );
+    assert!(o.status.success());
+    let id = json(&inim(
+        &p,
+        &["--format", "json", "identity", "generate"],
+        None,
+    ));
+    let npub = id["identity"]["npub"].as_str().expect("npub").to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while json(&inim(&p, &["--format", "json", "info"], None))["node"]["state"] != "running" {
+        assert!(std::time::Instant::now() < deadline, "node not running");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let o = inim(&p, &["info"], None);
+    assert!(
+        text(&o).contains("node       running (router attached)"),
+        "{}",
+        text(&o)
+    );
+
+    // text: the URI first, then the id
+    let o = inim(
+        &p,
+        &["invite", "create", "--ttl", "1h", "--name", "Me"],
+        None,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = text(&o);
+    let mut lines = out.lines();
+    assert!(lines.next().expect("uri").starts_with("inim://i/"));
+    let id_line = lines.next().expect("id");
+    assert!(
+        id_line.starts_with("id ") && id_line.len() == 3 + 32,
+        "{id_line}"
+    );
+    let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
+    assert_eq!(list[0]["id"], id_line[3..]);
+    assert_eq!(list[0]["auto_accept"], false);
+    let left = list[0]["expires_at"].as_u64().expect("expires")
+        - std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_secs();
+    assert!((3590..=3600).contains(&left), "{left}");
+    // a wrong lifetime is a usage error of the CLI
+    assert_eq!(
+        inim(&p, &["invite", "create", "--ttl", "10x"], None)
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        inim(&p, &["invite", "create", "--ttl", "8d"], None)
+            .status
+            .code(),
+        Some(1),
+        "the node refuses over 7 days"
+    );
+
+    assert_eq!(
+        text(&inim(&p, &["contacts", "list"], None)).trim(),
+        "no contacts"
+    );
+    let o = inim(
+        &p,
+        &["--format", "json", "send", "--to", &npub, "--stdin"],
+        Some("hello"),
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(json(&o)["error"]["data"]["code"], "no_conversation");
+    assert_eq!(
+        inim(&p, &["send", "--to", &npub], None).status.code(),
+        Some(2)
+    );
+    let o = inim(&p, &["link", "create"], None);
+    assert!(text(&o).starts_with("inim://i/"));
+    assert!(text(&inim(&p, &["offers", "policy"], None)).contains("\"ask\""));
+
+    // events: text lines, JSON answer with run and next
+    let o = inim(&p, &["events"], None);
+    assert!(text(&o).contains("node.started"), "{}", text(&o));
+    let e = json(&inim(
+        &p,
+        &["--format", "json", "events", "--since", "0"],
+        None,
+    ));
+    assert_eq!(e["events"][0]["type"], "node.started");
+    assert!(e["run"].is_string());
+    // follow prints new events as they come, until stopped
+    let mut follow = Command::new(inim_bin())
+        .arg("--profile")
+        .arg(&p)
+        .args(["--format", "json", "events", "--follow"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("follow");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(inim(&p, &["lock"], None).status.success());
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let _ = follow.kill();
+    let out = follow.wait_with_output().expect("follow output");
+    let seen: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert!(
+        seen.iter()
+            .any(|e| e["type"] == "node.stopped" && e["reason"] == "lock"),
+        "{seen:?}"
+    );
+    // locked: node commands say so
+    let o = inim(&p, &["--format", "json", "contacts", "list"], None);
+    assert_eq!(json(&o)["error"]["data"]["code"], "locked");
+}

@@ -14,7 +14,7 @@ MDK engine, evaluated by E-0. Design:
 | `inim-cbor` | ADR-003 deterministic CBOR, strict decoder |
 | `inim-core` | profile, keystore (passphrase / keyfile / fd / platform), SQLCipher storage, migrations, identity, audit, `Core` state machine, `info` |
 | `inim-ipc` | JSON-RPC 2.0 over JSON-Lines on the Unix socket; owner token; client |
-| `inimd` | owner daemon (one per profile); with `--router` it runs the fork's router as its child ([p4-router.md](../docs/plans/p4-router.md)) |
+| `inimd` | owner daemon (one per profile); with `--router` it runs the fork's router as its child ([p4-router.md](../docs/plans/p4-router.md)); with a router it runs the profile's node and transport while unlocked ([p4-node-host.md](../docs/plans/p4-node-host.md)) |
 | `inim-cli` | `inim` command-line client |
 | `inim-mls` | Marmot layer: MDK `v0.23.0` engine (`cgka-engine`, `storage-sqlite`), built from INIM's fork `v0.23.0-inim.2` (ADR-022), over INIM's transport binding (ADR-021 stand-in), Nostr-key account proofs, the host contract H1–H5 (`host.rs`, ADR-007); tests E0-1…E0-6, V4, V8 |
 
@@ -67,6 +67,19 @@ inim daemon start --router /opt/inim/i2pd \
     [--router-certs /opt/inim/certificates] \
     [--reseed-file bundle.su3 | --reseed-proxy socks://127.0.0.1:9050]
 inim info                               # transport  ready — router ready (pid …)
+```
+
+The node runs while the profile is unlocked and has an identity (Phase 4
+WP5b); the CLI drives it:
+
+```bash
+inim invite create --ttl 24h            # prints inim://i/… and the id
+inim invite accept 'inim://i/…'         # on the other side
+inim requests list | accept ID NPUB     # an `ask` invitation or a link queue
+inim contacts list | sas NPUB | rename NPUB NAME | revoke NPUB
+inim send --to npub1… --text "hello"    # or --stdin
+inim messages npub1…                    # JSON marks others' texts untrusted
+inim events --follow                    # this run's events, one per line
 ```
 
 `--format json` on any command gives machine output; errors then carry

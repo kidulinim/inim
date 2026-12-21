@@ -65,6 +65,29 @@ fn info_from(pk: &PublicKey, origin: Origin, created_at: u64) -> Result<Identity
     })
 }
 
+/// `npub1…` (NIP-19) of a 32-byte x-only public key, as the owner daemon
+/// shows contacts.
+pub fn npub_bech32(pk: &[u8; 32]) -> Result<String> {
+    PublicKey::from_slice(pk)
+        .map_err(|_| CoreError::InvalidArgument("not a public key".into()))?
+        .to_bech32()
+        .map_err(|e| CoreError::Internal(format!("npub: {e}")))
+}
+
+/// Parses an `npub1…` string (NIP-19) into the 32-byte public key; hex and
+/// other encodings are refused, as for an nsec.
+pub fn parse_npub(s: &str) -> Result<[u8; 32]> {
+    let s = s.trim();
+    if !s.starts_with("npub1") {
+        return Err(CoreError::InvalidArgument(
+            "expected an npub1… key (NIP-19)".into(),
+        ));
+    }
+    let pk =
+        PublicKey::from_bech32(s).map_err(|_| CoreError::InvalidArgument("invalid npub".into()))?;
+    Ok(pk.to_bytes())
+}
+
 /// Parses an `nsec1…` string. Hex and other encodings are refused on purpose:
 /// the import path is for NIP-19 keys, and a strict parser avoids importing
 /// the wrong string.
@@ -146,6 +169,24 @@ pub fn export_nsec(conn: &Connection) -> Result<SecretString> {
         .to_bech32()
         .map_err(|e| CoreError::Internal(format!("nsec: {e}")))?;
     Ok(SecretString::new(s))
+}
+
+/// The stored secret key, for the owner daemon's node (it signs as this
+/// identity). `None` before an identity exists.
+pub fn secret_key(conn: &Connection) -> Result<Option<Key32>> {
+    let raw: Option<Vec<u8>> = conn
+        .query_row("SELECT secret_key FROM identity WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(raw) = raw.map(zeroize::Zeroizing::new) else {
+        return Ok(None);
+    };
+    let bytes: [u8; 32] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| CoreError::Integrity("stored secret key is invalid".into()))?;
+    Ok(Some(Key32::from_bytes(bytes)))
 }
 
 /// Checks that the stored secret key still derives the stored public key

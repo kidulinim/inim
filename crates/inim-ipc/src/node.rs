@@ -1,0 +1,153 @@
+//! Parameters of the node methods (Phase 4 WP5b; design:
+//! `docs/plans/p4-node-host.md`). Ids are lowercase hex (16 bytes:
+//! invitations, links, requests; groups as stored), keys are `npub1…`
+//! (NIP-19). Names follow spec §10.2 / §10.3; they are frozen with the Agent
+//! API in Phase 6 (idempotency keys, capabilities and durable cursors come
+//! then).
+
+use serde::{Deserialize, Serialize};
+
+/// `invite.create`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteCreateParams {
+    /// Seconds until it expires (default 600: in person; 86 400: remote;
+    /// at most 7 days).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_s: Option<u64>,
+    /// Accept the first request without asking (off by default, §10.5).
+    #[serde(default)]
+    pub auto_accept: bool,
+    /// A name hint the invitee sees, unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `invite.preview`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UriParams {
+    pub uri: String,
+}
+
+/// `invite.accept`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteAcceptParams {
+    pub uri: String,
+    /// My name as the inviter will see it, unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A short note to the inviter, unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// `invite.state`, `link.revoke`: one id.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdParams {
+    pub id: String,
+}
+
+/// `enrollment.state`: my request `id` on `inviter`'s invitation.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollmentParams {
+    pub id: String,
+    pub inviter: String,
+}
+
+/// One npub: `enrollment.sas`, `blocklist.add`, `blocklist.remove`,
+/// `contacts.revoke`, `contacts.revocation`, `offers.accept`,
+/// `offers.refuse`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NpubParams {
+    pub npub: String,
+}
+
+/// `requests.accept`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestParams {
+    pub id: String,
+    pub npub: String,
+}
+
+/// `requests.reject`: with `block`, the npub is blocked as well.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RejectParams {
+    pub id: String,
+    pub npub: String,
+    #[serde(default)]
+    pub block: bool,
+}
+
+/// `link.create`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkCreateParams {
+    /// Seconds until it expires; absent: until revoked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_s: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `contacts.rename`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameParams {
+    pub npub: String,
+    pub petname: String,
+}
+
+/// `send_message`: `to` is a contact's npub (its 1:1 conversation) or a
+/// group id (hex).
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendParams {
+    pub to: String,
+    pub text: String,
+}
+
+/// `messages.list`: `conv` as `send_message`'s `to`; the last `limit`
+/// messages (default 50, at most 1000), oldest first.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessagesParams {
+    pub conv: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// `wait_events`: events with an id above `since`, waiting up to
+/// `timeout_ms` (at most 60 000) for the first one. `run` is the `run` of an
+/// earlier answer: when inimd restarted since, the answer starts over
+/// (`reset: true`).
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitEventsParams {
+    #[serde(default)]
+    pub since: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
+/// `offers.policy`: without `policy` it only reads.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferPolicyParams {
+    /// `auto`, `ask` or `never`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+}
+
+/// The longest wait `wait_events` allows.
+pub const MAX_WAIT_MS: u64 = 60_000;

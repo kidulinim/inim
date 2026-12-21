@@ -52,6 +52,10 @@ pub struct ErrorData {
     pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
+    /// With `refused`: the node's own reason (`lanes_full`, `own_invitation`,
+    /// `no_such_offer`, …), stable per reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, thiserror::Error)]
@@ -72,8 +76,18 @@ impl RpcError {
             data: Some(ErrorData {
                 code: code.to_owned(),
                 retry_after_s: None,
+                reason: None,
             }),
         }
+    }
+
+    /// `refused` with the node's reason.
+    pub fn refused(reason: &str) -> Self {
+        let mut e = RpcError::app("refused", format!("refused: {reason}"));
+        if let Some(d) = e.data.as_mut() {
+            d.reason = Some(reason.to_owned());
+        }
+        e
     }
 
     pub fn parse_error() -> Self {
@@ -120,6 +134,14 @@ pub fn rpc_code(app: &str) -> i64 {
         "keyfile_insecure" => -32011,
         "storage_integrity" | "schema_too_new" | "sqlcipher_unavailable" => -32012,
         "unsupported" => -32013,
+        "no_router" => -32014,
+        "refused" => -32015,
+        "not_found" => -32016,
+        "no_conversation" => -32017,
+        "ambiguous_conversation" => -32018,
+        "node_failed" => -32019,
+        "access_revoked" => -32020,
+        "engine" => -32021,
         _ => -32000,
     }
 }
@@ -150,6 +172,14 @@ pub const ERROR_CODES: &[&str] = &[
     "unsupported",
     "storage",
     "io",
+    "no_router",
+    "refused",
+    "not_found",
+    "no_conversation",
+    "ambiguous_conversation",
+    "node_failed",
+    "access_revoked",
+    "engine",
 ];
 
 #[derive(Debug, Serialize)]
@@ -273,7 +303,121 @@ pub const METHODS: &[MethodSpec] = &[
         secret_params: false,
         summary: "lock the profile and stop the daemon",
     },
+    // Phase 4 WP5b: the node inside inimd (docs/plans/p4-node-host.md);
+    // names after spec §10.2 / §10.3, frozen in Phase 6.
+    m(
+        "invite.create",
+        true,
+        "a one-time invitation: its id and inim://i/… URI",
+    ),
+    m(
+        "invite.list",
+        false,
+        "my one-time invitations and their states",
+    ),
+    m(
+        "invite.preview",
+        false,
+        "what an inim://i/… URI says (name unverified), before using it",
+    ),
+    m(
+        "invite.accept",
+        true,
+        "use an invitation: the enrollment request goes to its inviter",
+    ),
+    m("invite.state", false, "the state of one of my invitations"),
+    m(
+        "enrollment.state",
+        false,
+        "the state of my request on someone's invitation",
+    ),
+    m(
+        "enrollment.sas",
+        false,
+        "the six digits to compare by voice with a new contact",
+    ),
+    m(
+        "requests.list",
+        false,
+        "requests waiting for my decision (ask invitations, link queues)",
+    ),
+    m("requests.accept", true, "accept a waiting request"),
+    m(
+        "requests.reject",
+        true,
+        "reject a waiting request (nothing is sent)",
+    ),
+    m(
+        "link.create",
+        true,
+        "a public contact link (multi-use, revocable)",
+    ),
+    m("link.list", false, "my public links and their queues"),
+    m("link.revoke", true, "revoke a public link"),
+    m(
+        "blocklist.add",
+        true,
+        "block an npub (revokes it if it is a contact)",
+    ),
+    m("blocklist.remove", true, "unblock an npub"),
+    m("blocklist.list", false, "blocked npubs"),
+    m(
+        "contacts.list",
+        false,
+        "contacts: npub, lane, petname, profile name (unverified)",
+    ),
+    m(
+        "contacts.rename",
+        true,
+        "set a contact's petname (local only)",
+    ),
+    m(
+        "contacts.revoke",
+        true,
+        "revoke a contact's access; typed result follows in events",
+    ),
+    m(
+        "contacts.revocation",
+        false,
+        "the typed result of a contact's revocation",
+    ),
+    m(
+        "send_message",
+        true,
+        "send a text to a contact or a group; returns what happened",
+    ),
+    m(
+        "messages.list",
+        false,
+        "messages of a conversation (never consumed)",
+    ),
+    m(
+        "wait_events",
+        false,
+        "events after a cursor; long-polls up to timeout_ms",
+    ),
+    m(
+        "offers.policy",
+        true,
+        "read or set the transport.offer policy (auto, ask, never)",
+    ),
+    m(
+        "offers.list",
+        false,
+        "transport offers waiting for my decision (ask)",
+    ),
+    m("offers.accept", true, "accept a waiting transport offer"),
+    m("offers.refuse", true, "refuse a waiting transport offer"),
 ];
+
+const fn m(name: &'static str, mutating: bool, summary: &'static str) -> MethodSpec {
+    MethodSpec {
+        name,
+        mutating,
+        secret_params: false,
+        summary,
+    }
+}
 
 pub fn method_spec(name: &str) -> Option<&'static MethodSpec> {
     METHODS.iter().find(|m| m.name == name)
@@ -337,6 +481,9 @@ pub struct AuditParams {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NoParams {}
+
+mod node;
+pub use node::*;
 
 /// Parses `params` (absent = `{}`) into `T`.
 pub fn parse_params<T: for<'de> Deserialize<'de>>(raw: Option<&RawValue>) -> Result<T, RpcError> {

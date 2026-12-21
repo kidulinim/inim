@@ -65,7 +65,9 @@ jobs:
         working-directory: crates
         run: |
           set -o pipefail
-          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inim-els -p inim-transport-api -p inimd -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
+          # inimd links the engine since Phase 4 WP5b (it hosts inim-node):
+          # built by job core on the MDK tag's toolchain, like inim-node
+          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inim-els -p inim-transport-api -p inim-cli --all-targets --locked 2>&1 | tee ../msrv.log
           # inim-i2cp without its clients (no tokio), as inim-node and
           # inim-transport-api use it (ADR-025, Phase 4 WP3)
           cargo +1.90.0 build -p inim-i2cp --no-default-features --all-targets --locked 2>&1 | tee -a ../msrv.log
@@ -179,7 +181,7 @@ jobs:
 
   p4-stand:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b, 1c and 2 rows); WP4 D2 its own stand ~3 min start + its rows; WP5a ~8 min (RD5 hang ~2.5 min, RD9 reseed give-up ~3.5 min)
+    timeout-minutes: 240  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b, 1c and 2 rows); WP4 D2 its own stand ~3 min start + ~22 min rows; WP5a ~8 min (RD5 hang ~2.5 min, RD9 reseed give-up ~3.5 min); WP5b its own stand ~3 min start + its rows (up to ~35 min)
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write

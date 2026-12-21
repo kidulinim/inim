@@ -38,6 +38,10 @@
 #       started in 1 or 2 attempts and "wp4 rc=0". Without the file:
 #       p4-run.txt "wp4 skipped: no stand_wp4.rs" and no p4-wp4.txt (P11 n/a,
 #       shown as "wp4: no stand_wp4.rs" in result.txt)
+#   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
+#       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
+#       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
+#       "wp5b rc=0"
 #
 # Env: SHA RUN_URL OVERALL S_DEPS S_FETCH S_ROUTER S_STAND [CLONE_URL] [PUSH=0]
 #      [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
@@ -194,6 +198,23 @@ else
   grep -q -E '^wp4 skipped: no stand_wp4\.rs$' "$O/p4-run.txt" 2>/dev/null || fail "P11:not-skipped"
   if [ -f "$O/p4-wp4.txt" ]; then fail "P11:rows-without-test"; fi
 fi
+# P12
+if [ -f "$O/p4-wp5b.txt" ]; then
+  rows=$(sed -n -E 's/^WP5b (NE[0-9]+) .*/\1/p' "$O/p4-wp5b.txt" | tr '\n' ' ')
+  [ "$rows" = "NE1 NE2 NE3 NE4 NE5 " ] || fail "P12:rows=[$rows]"
+  [ "$(grep -c -E '^WP5b NE[1-5] PASS ' "$O/p4-wp5b.txt")" = 5 ] || fail "P12:pass-count"
+else
+  fail "P12:no-p4-wp5b.txt"
+fi
+if [ -f "$O/p4-wp5b-test.log" ]; then
+  grep -q -E '^test stand_wp5b \.\.\. ok$' "$O/p4-wp5b-test.log" || fail "P12:stand_wp5b"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp5b-test.log" && fail "P12:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp5b-test.log" || fail "P12:count"
+else
+  fail "P12:no-p4-wp5b-test.log"
+fi
+grep -q -E '^wp5b_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P12:stand"
+grep -q -E '^wp5b rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P12:rc"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -217,7 +238,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P11 ok}"
+  echo "validation:${notes:- P1-P12 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -255,7 +276,8 @@ publish_once() {
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
-           p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz; do
+           p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz \
+           wp5b-stand-start.log p4-wp5b-test.log p4-wp5b.txt wp5b-logs.tar.gz wp5b-routers.tar.gz; do
     [ -f "../$O/$f" ] && cp "../$O/$f" "$DEST/"
   done
   if [ -d "../$O/els" ]; then

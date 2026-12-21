@@ -172,7 +172,8 @@ impl Storage {
             "PRAGMA foreign_keys = ON;
              PRAGMA secure_delete = ON;
              PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = FULL;",
+             PRAGMA synchronous = FULL;
+             PRAGMA busy_timeout = 5000;",
         )?;
         if exists {
             integrity(&conn)?;

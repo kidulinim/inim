@@ -13,7 +13,7 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 |---|---|---|
 | Rust edition | 2024 | PINNED (specification §4) |
 | Rust toolchain | **1.97.1** — the MDK tag's (`rust-toolchain.toml` at `v0.23.0`); `crates/rust-toolchain.toml` | PINNED with the MDK tag (ADR-001) |
-| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inimd`, `inim-cli`); `inim-mls`, `inim-node` 1.97 | CI job `msrv` |
+| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inim-i2cp`, `inim-els`, `inim-transport-api`, `inim-transport`, `inim-cli`); `inim-mls`, `inim-node`, `inimd` (hosts the node since Phase 4 WP5b) 1.97 | CI job `msrv` |
 
 ## Marmot / MLS engine (ADR-001, accepted)
 

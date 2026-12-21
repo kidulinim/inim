@@ -1,9 +1,11 @@
 [package]
 name = "inimd"
-description = "INIM owner daemon: the single process that owns a profile and runs its router (spec §3, §7.8, §9.4)"
+description = "INIM owner daemon: the single process that owns a profile and runs its router and node (spec §3, §7.8, §9.4)"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# hosts inim-node and the MDK engine since Phase 4 WP5b: the MDK tag's
+# toolchain (spec §4), like inim-node
+rust-version = "1.97"
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
@@ -17,6 +19,12 @@ inim-cbor.workspace = true
 inim-core.workspace = true
 inim-i2cp = { workspace = true, features = ["client"] }
 inim-ipc.workspace = true
+inim-mls.workspace = true
+inim-node.workspace = true
+inim-transport.workspace = true
+inim-transport-api.workspace = true
+hex.workspace = true
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -30,6 +38,8 @@ thiserror.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 serde_json.workspace = true
+# the stand rows (tests/e2e_stand.rs): the floodfills' identity hashes
+sha2.workspace = true
 
 [lints]
 workspace = true

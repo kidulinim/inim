@@ -6,6 +6,8 @@
 //! <profile>/            mode 0700, owned by the user
 //!   profile.cbor        header: id, unlock mode, wrapped DB key (no secrets in clear)
 //!   inim.db             SQLCipher database (+ -wal / -shm while open)
+//!   engine.db           the engine's SQLCipher database (inimd's node)
+//!   router/             the router inimd runs (Phase 4 WP5a)
 //!   inimd.lock          owner lock (flock) + pid, for diagnostics
 //!   inimd.sock          local IPC socket of the owner daemon (mode 0600)
 //!   ipc.token           owner token for the IPC handshake (mode 0600)
@@ -41,6 +43,12 @@ impl ProfilePaths {
     }
     pub fn db(&self) -> PathBuf {
         self.dir.join("inim.db")
+    }
+
+    /// The engine database (MLS state; §9.3, ADR-007), opened by the owner
+    /// daemon's node with a key derived from the same profile root.
+    pub fn engine_db(&self) -> PathBuf {
+        self.dir.join("engine.db")
     }
     pub fn lock(&self) -> PathBuf {
         self.dir.join("inimd.lock")

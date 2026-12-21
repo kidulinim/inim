@@ -1,0 +1,207 @@
+# Phase 4 WP5b — the node and the transport inside `inimd`
+
+Spec §3 (one owner core per profile; clients never open the database),
+§9.3 (unlock modes, idle lock), §9.4 (the owner daemon), §10.2 (CLI),
+§10.3 (Agent API: names, typed outcomes, events, untrusted texts), §10.5
+(agent safety rules); ADR-025 (the sans-IO contract between node and
+transport). Code: `crates/inimd/src/node_host.rs`, `crates/inimd/src/node_api.rs`,
+`crates/inim-ipc/src/node.rs`, `crates/inim-cli/src/main.rs`; small additions
+to `crates/inim-core`. Criteria: [p4-test-matrix.md](p4-test-matrix.md),
+WP5 patch 5b. Builds on 5a ([p4-router.md](p4-router.md)); WP6 runs the
+whole path end to end.
+
+## 1. What 5b adds and what it leaves
+
+`inimd` runs the profile's `inim-node` and `inim-transport` and serves their
+methods to the CLI (and later the Agent API and MCP, which are clients of
+the same socket). The node and the transport are WP3/WP4's, unchanged:
+5b is their host.
+
+| In 5b | Later |
+|---|---|
+| the node and the transport in `inimd`, started and stopped with the profile's state | — |
+| a router `inimd` runs (`--router`, 5a) or one it is attached to (`--router-i2cp`, `--router-control`) | Android's service host (Phase 5/7) |
+| the methods of plan §4 and spec §10.2: invitations, requests, links, block, contacts, revoke, send, messages, events, SAS, transport offers | idempotency keys, capabilities per agent token, approvals, durable event cursors, JSON Schema in `describe`, the frozen API reference (Phase 6, AC-P6-D01 … D09) |
+| `inim` commands for each method | group commands, profile commands (later phases) |
+| an in-memory event log with long-poll (`wait_events`) | events kept across restarts (Phase 6) |
+| — | revoking a one-time invitation: the node has no such operation yet (asked from WP4) |
+| — | discovery by npub (WP4, the second expert's next patch; its methods are added when it lands) |
+
+## 2. Where the node runs
+
+One thread (`inim-node`) owns the `Node`. SQLCipher and the engine are
+synchronous, so their work never runs on the async workers (the same rule as
+the core's, `server.rs`). The thread's loop is ADR-025's driver, the same as
+the stand tests' (`stand_support::Profile`):
+
+1. hand the node's actions to the transport (`take_actions` → `apply`) and
+   its events to the event log (`take_events`);
+2. wait for the first of: an owner request, a transport event, the node's
+   next wake time (`next_wake`);
+3. run it (`call`, `on_transport_event`, `on_tick` when due), then every
+   transport event already waiting, then the timer if it is due; back to 1.
+
+A request runs between two steps, never in the middle of one. A failed step
+is logged (`step_errors` in `info.node`) and the node goes on; a crash
+(`NodeError::Crashed`) or a panic stops it (`failed`), and the next node
+request starts it again. The transport is the WP3 one: one task per
+Destination, each with its own I2CP and control connection, reconnecting by
+itself — so the node can start before the router is ready.
+
+`info.node`: `state` (`stopped`, `starting`, `running`, `failed`;
+`not_configured` without a router), `detail`, `npub`, `started_at`,
+`starts`, `step_errors`, `router` (`supervised` or `attached`), the socket
+paths, the names of the session options, the event log's `run` and last id,
+and the transport's counters (counts only).
+
+## 3. When it runs
+
+The node runs while the profile is **unlocked and has an identity**, and
+only when `inimd` has a router.
+
+| Event | Node |
+|---|---|
+| `inimd` starts unlocked (key-file mode, `--unlock-fd`) with an identity | starts |
+| `unlock`, `generate_identity`, `import_identity` succeed | starts |
+| a node method while it is stopped or failed (profile unlocked, identity there) | starts, then the method runs |
+| `lock`, idle lock | **stops first**, then the core locks |
+| `shutdown`, SIGTERM, SIGINT | stops first, then the router (5a), then the core locks |
+
+Stopping drops the transport (each Destination's task closes its session)
+and the node (its databases close, its keys are zeroized). Starting and
+stopping happen under one lock (`life`) together with the core change, so a
+node can never start after the profile locked: a start reads the keys from
+the core under that lock, and a lock stops the node under it.
+
+The idle lock counts owner requests as activity: every node method touches
+the core's activity clock (`Core::touch`). `wait_events` does not — an agent
+that only follows events does not keep the profile unlocked.
+
+## 4. Keys and files
+
+The node opens with the profile root key and the account's Nostr secret
+key (`Core::node_keys`). The core now keeps the root key with the open
+database while unlocked (it dropped it after unlock before) and zeroizes it
+at lock: the node may need it again (a restart after a failure) without a new
+unlock, and "unlocked" already means the database key is in memory. The keys
+reach the node thread once per start, inside `NodeOptions`, and are zeroized
+there after `Node::open`.
+
+`inimd` now links the MDK engine (through `inim-node`): by spec §4 its Rust
+version is the MDK tag's (1.97, as `inim-node`); job `msrv` keeps building
+the engine-free crates — `inim-core`, `inim-ipc` and `inim-cli` among them —
+on 1.90, and job `core` builds `inimd`.
+
+Files: `inim.db` (the core's and the node's tables, the same database and key
+as Phase 3), `engine.db` (new: the engine's SQLCipher database, key derived
+from the root with the engine label, §9.3). Two connections of one process
+share `inim.db`; `busy_timeout` (5 s) is now set on every connection so a
+write never fails with `SQLITE_BUSY` while the other writes.
+
+## 5. The router
+
+| Flags | Transport sockets | Session options |
+|---|---|---|
+| `--router PATH` (5a) | `<profile>/router/i2cp.sock`, `router/ctl.sock` | only with `--test-net` |
+| `--router-i2cp PATH --router-control PATH` | the given paths (absolute; the INIM fork's router run by someone else: stands, development) | only with `--test-net N` |
+| neither | no node: node methods answer `no_router` | — |
+
+`--session-option KEY=VALUE` (repeatable) adds I2CP options to every session
+— the stands' tunnel lengths and explicit peers. It is refused without
+`--test-net` (no such options on the I2P network), for keys outside
+`[A-Za-z0-9._-]`, for `inim.*` and `i2cp.*` (INIM's own), for empty values or
+values with spaces or control characters, and twice the same key. With an
+attached router, `--test-net` only says the router is on a test network.
+
+## 6. The methods
+
+Names after spec §10.2/§10.3; parameters in `crates/inim-ipc/src/node.rs`;
+every one listed by `describe`. Ids are hex (invitations, links and requests
+16 bytes, groups as stored), keys are `npub1…`; hex npubs are refused.
+
+| Method | Does | Answer |
+|---|---|---|
+| `invite.create` {ttl_s=600, auto_accept=false, name} | a one-time invitation | id, `inim://i/…` URI, expires_at, auto_accept, state |
+| `invite.list` | my invitations | id, state, auto_accept, expires_at, consumed_by, settled_at |
+| `invite.preview` {uri} | reads an invitation | inviter, id, link, expires_at, auto_accept, name (untrusted) |
+| `invite.accept` {uri, name, note} | sends the enrollment request | id, inviter, link, state |
+| `invite.state` {id} / `enrollment.state` {id, inviter} | states | state |
+| `enrollment.sas` {npub} | six digits to compare by voice | sas |
+| `requests.list` | waiting requests (ask invitations, link queues) | id, link, npub, name and note (untrusted), received_at |
+| `requests.accept` {id, npub} / `requests.reject` {id, npub, block} | decide | state (`accepted`, `rejected`), blocked |
+| `link.create` {ttl_s, name} / `link.list` / `link.revoke` {id} | public links | id, URI, state, expires_at, waiting |
+| `blocklist.add` / `.remove` {npub}, `blocklist.list` | block (a contact is revoked too) | blocked, revoked, revocation |
+| `contacts.list` | contacts | npub, lane, petname, name (untrusted), automated, bootstrap, conversations |
+| `contacts.rename` {npub, petname} | local petname (1 … 64 characters, no control characters) | petname |
+| `contacts.revoke` {npub} / `contacts.revocation` {npub} | revoke; its typed result (§7.9 B.7) | revocation: state, applied, sessions_closed, router_confirmed, pending |
+| `send_message` {to, text} | to an npub (its one 1:1 conversation) or a group id | app_event_id, group, state `queued` |
+| `messages.list` {conv, limit=50} | the last messages, oldest first; never consumed | app_event_id, author, direction, kind, created_at, state, text, untrusted (incoming) |
+| `wait_events` {since, timeout_ms ≤ 60 000, limit, run} | events after `since`; long-poll | run, reset, gap, events, next |
+| `offers.policy` {policy} / `offers.list` / `offers.accept` / `offers.refuse` {npub} | transport offers (C2) | policy, npub, state |
+
+Errors keep the core's codes (`locked`, `not_initialized`, `no_identity`,
+`invalid_params` …) and add `no_router`, `refused` (with the node's reason in
+`data.reason`, e.g. `invitation_lifetime`, `own_npub`, `no_such_offer`),
+`not_found`, `no_conversation`, `ambiguous_conversation`, `node_failed`,
+`access_revoked`, `engine`.
+
+What leaves `inimd`: npubs, ids, states, lane numbers, times and the texts
+people wrote — others' marked `untrusted: true` (§10.3, §10.5). Never a
+database row (rows hold keys and credentials). The CLI prints others' texts
+with control and bidirectional-override characters escaped.
+
+`auto_accept` is per invitation and off by default (§10.5). The owner token
+is the only token in Phase 4; per-profile policy for agents comes with the
+capabilities of Phase 6. The transport-offer policy stays at the node's
+default `ask` (agents' default `auto` is Phase 8, spec line 412).
+
+### Events
+
+`wait_events` reads an in-memory log of this `inimd` run: ids 1, 2, 3 … with
+`at` (unix ms) and `type` — the node's events (`enrollment.established`,
+`message`, `revocation.changed`, … one name per `NodeEvent` variant; a new
+variant does not compile until it is named) and the host's (`node.started`,
+`node.stopped` with its reason, `node.failed`). The last 10 000 are kept;
+`gap` says older ones were dropped. `run` names the run: a client that passes
+the `run` of an earlier answer gets `reset: true` and the events from the
+start when `inimd` restarted. Durable cursors are Phase 6.
+
+## 7. CLI
+
+`inim invite create [--ttl 10m] [--auto-accept] [--name N] | list | preview URI |
+accept URI [--name N] [--note T] | status ID [--inviter NPUB]`,
+`inim requests list | accept ID NPUB | reject ID NPUB | block ID NPUB`,
+`inim link create [--ttl …] [--name N] | list | revoke ID`,
+`inim contacts list | rename NPUB PETNAME | revoke NPUB | revocation NPUB |
+sas NPUB | block NPUB | unblock NPUB | blocked`,
+`inim send --to NPUB|GROUP (--text T | --stdin)`, `inim messages CONV [--limit N]`,
+`inim events [--since N] [--follow]`, `inim offers policy [auto|ask|never] |
+list | accept NPUB | refuse NPUB`; `--format json` for all. `inim daemon
+start` passes `--router-i2cp` and `--router-control` on.
+
+## 8. Finding: a text to a node that has just started again waits for the other router
+
+A node that stops and starts again (lock and unlock, an `inimd` restart)
+opens its lane Destination again with no ECIES state. The other router keeps
+its session with that Destination and replaces it only when a New Session
+comes after the old session is 120 s old (i2pd
+`ECIESX25519_RESTART_TIMEOUT`, `GarlicDestination::AddECIESx25519Session`:
+"session … already exists"), or restarts it itself when it sends after 90 s
+without receiving on it (`ECIESX25519_INACTIVITY_TIMEOUT`). Until then the
+reopened side cannot decrypt what it is sent ("Flags/static section AEAD
+verification failed"), while its own texts get through (each comes as a New
+Session). The node's retries are 3 s × 2ⁿ⁻¹ ± 20 % apart, so a text sent
+around the restart arrives at the first retry after the session was replaced:
+measured on the local stand 288 s and 138 s after an unlock, 200 s and 293 s
+after a restart, and once more than 300 s after a restart. Rows NE3 and NE4 allow 600 s. Nothing in
+5b changes this; whether the node or the fork should shorten it (a retry when
+the peer is heard again after a restart, or the fork taking a New Session
+from a key whose session it cannot use) is for WP4 and the fork (L1) to weigh,
+with WP6 (b)'s measurements on the real network.
+
+## 9. Verification
+
+Rows NU1 … NU7 in job `core` (no router: `inimd` is attached to socket paths
+where nothing listens, so everything up to the network runs), rows NE1 … NE5
+on a stand of their own in job `p4-stand` (two `inimd` attached to the
+stand's routers `srv` and `cli`). See the matrix.

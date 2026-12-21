@@ -154,7 +154,48 @@ pub struct IdentityOutcome {
 enum State {
     Uninitialized,
     Locked,
-    Unlocked(Box<Storage>),
+    Unlocked(Box<Unlocked>),
+}
+
+/// An unlocked profile: its database and the profile root key, which the
+/// owner daemon's node needs to open its databases (§9.3: both database keys
+/// derive from it). Dropped, and zeroized, at lock.
+struct Unlocked {
+    storage: Storage,
+    root: Key32,
+}
+
+impl std::ops::Deref for Unlocked {
+    type Target = Storage;
+    fn deref(&self) -> &Storage {
+        &self.storage
+    }
+}
+
+impl std::ops::DerefMut for Unlocked {
+    fn deref_mut(&mut self) -> &mut Storage {
+        &mut self.storage
+    }
+}
+
+impl std::fmt::Debug for Unlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unlocked").finish_non_exhaustive()
+    }
+}
+
+/// What the owner daemon opens the node with (inim-node `NodeOptions`):
+/// the profile root key and the account's Nostr secret key. Both zeroize on
+/// drop; `Debug` shows neither.
+pub struct NodeKeys {
+    pub root: Key32,
+    pub nostr_secret: Key32,
+}
+
+impl std::fmt::Debug for NodeKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeKeys").finish_non_exhaustive()
+    }
 }
 
 /// Failed-unlock throttle: free attempts, then exponential delay (cap 60 s).
@@ -338,7 +379,6 @@ impl Core {
         // nobody can open (its key was never stored); the next initialize
         // quarantines it.
         let db_key = keystore::derive_db_key(&dek, keystore::DB_LABEL_CORE);
-        drop(dek);
         let (storage, report) = Storage::open(&self.paths.db(), &db_key, true, now_unix())?;
         drop(db_key);
         if let Err(e) = header.store(&self.paths.header()) {
@@ -363,7 +403,7 @@ impl Core {
             keyfile: created_keyfile,
         };
         self.header = Some(header);
-        self.state = State::Unlocked(Box::new(storage));
+        self.state = State::Unlocked(Box::new(Unlocked { storage, root: dek }));
         self.last_activity = Instant::now();
         Ok(out)
     }
@@ -451,7 +491,6 @@ impl Core {
             Err(e) => return Err(e),
         };
         let db_key = keystore::derive_db_key(&dek, keystore::DB_LABEL_CORE);
-        drop(dek);
         let (storage, report) = match Storage::open(&self.paths.db(), &db_key, false, now_unix()) {
             Ok(x) => x,
             // The header opened, so the key is right for this profile: a
@@ -485,14 +524,34 @@ impl Core {
             migrations_applied: report.migration.applied.clone(),
             failed_attempts_before: failed_before,
         };
-        self.state = State::Unlocked(Box::new(storage));
+        self.state = State::Unlocked(Box::new(Unlocked { storage, root: dek }));
         self.last_activity = Instant::now();
         Ok(out)
     }
 
+    /// The keys the owner daemon opens the node with: `locked` while locked,
+    /// `no_identity` before an identity exists. Not audited (no secret
+    /// leaves the process; the node holds the same keys while it runs).
+    pub fn node_keys(&mut self) -> Result<NodeKeys> {
+        match &mut self.state {
+            State::Unlocked(u) => {
+                let nostr_secret =
+                    identity::secret_key(u.storage.conn())?.ok_or(CoreError::NoIdentity)?;
+                Ok(NodeKeys {
+                    root: u.root.clone(),
+                    nostr_secret,
+                })
+            }
+            State::Locked => Err(CoreError::Locked),
+            State::Uninitialized => Err(CoreError::NotInitialized),
+        }
+    }
+
     pub fn lock(&mut self, reason: LockReason) -> Result<LockOutcome> {
         match std::mem::replace(&mut self.state, State::Locked) {
-            State::Unlocked(storage) => {
+            State::Unlocked(u) => {
+                let Unlocked { storage, root } = *u;
+                drop(root);
                 let _ = audit::record(
                     storage.conn(),
                     now_unix(),
@@ -517,6 +576,14 @@ impl Core {
                 self.state = State::Uninitialized;
                 Err(CoreError::NotInitialized)
             }
+        }
+    }
+
+    /// Counts an owner request served outside the core (the daemon's node
+    /// methods) as activity for the idle lock. No effect while locked.
+    pub fn touch(&mut self) {
+        if matches!(self.state, State::Unlocked(_)) {
+            self.last_activity = Instant::now();
         }
     }
 

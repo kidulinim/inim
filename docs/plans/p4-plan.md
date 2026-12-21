@@ -212,7 +212,8 @@ end-to-end runs of WP6. Two patches (2026-12-20): **5a** the router under
 `inimd` — generated configuration, reseed options, supervision, restart and
 stop ([p4-router.md](p4-router.md); rows RU1 … RU5, RD1 … RD9 with the
 fork's router); **5b** the node and the transport inside `inimd` after
-unlock, the RPC methods and the CLI commands.
+unlock, the RPC methods and the CLI commands ([p4-node-host.md](p4-node-host.md);
+rows NU1 … NU7, NE1 … NE5 on a stand of their own).
 
 **WP6 — Two real routers end to end.**
 (a) Stand: two `inimd` with fork routers on loopback, the whole path —

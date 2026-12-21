@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use inim_ipc::{
-    AuditParams, Client, ClientError, ExportIdentityParams, ImportIdentityParams, InitializeParams,
-    NoParams, UnlockParams,
+    AuditParams, Client, ClientError, EnrollmentParams, ExportIdentityParams, IdParams,
+    ImportIdentityParams, InitializeParams, InviteAcceptParams, InviteCreateParams,
+    LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams, RejectParams,
+    RenameParams, RequestParams, SendParams, UnlockParams, UriParams, WaitEventsParams,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -107,7 +109,176 @@ enum Cmd {
     },
     /// Methods and error codes of the daemon's API.
     Describe,
+    /// One-time invitations: create, list, preview, accept, status.
+    Invite {
+        #[command(subcommand)]
+        action: InviteCmd,
+    },
+    /// Requests waiting for my decision (ask invitations, link queues).
+    Requests {
+        #[command(subcommand)]
+        action: RequestsCmd,
+    },
+    /// Public contact links (multi-use, revocable).
+    Link {
+        #[command(subcommand)]
+        action: LinkCmd,
+    },
+    /// Contacts: list, rename, revoke, SAS, block.
+    Contacts {
+        #[command(subcommand)]
+        action: ContactsCmd,
+    },
+    /// Send a text to a contact (npub) or a group (id).
+    Send {
+        /// A contact's npub1… (its 1:1 conversation) or a group id (hex).
+        #[arg(long)]
+        to: String,
+        /// The text (or --stdin).
+        #[arg(long, conflicts_with = "stdin")]
+        text: Option<String>,
+        /// Read the text from stdin (up to 256 KiB).
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Messages of a conversation (npub or group id), oldest first.
+    Messages {
+        conv: String,
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
+    /// Events of this inimd run; --follow keeps printing them.
+    Events {
+        /// Only events after this id.
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+        /// Keep waiting for new events (one per line) until interrupted.
+        #[arg(long)]
+        follow: bool,
+    },
+    /// Transport offers (Destination migration): policy, list, accept, refuse.
+    Offers {
+        #[command(subcommand)]
+        action: OffersCmd,
+    },
 }
+
+#[derive(Debug, Subcommand)]
+enum InviteCmd {
+    /// A one-time invitation; prints its inim://i/… URI.
+    Create {
+        /// Lifetime: 600, 10m, 24h, 7d (default 10m; at most 7d).
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+        /// Accept the first request without asking (off by default).
+        #[arg(long)]
+        auto_accept: bool,
+        /// A name hint the invitee sees (unverified).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// My one-time invitations.
+    List,
+    /// What an invitation URI says, before using it.
+    Preview { uri: String },
+    /// Use an invitation: the request goes to its inviter.
+    Accept {
+        uri: String,
+        /// My name as the inviter will see it (unverified).
+        #[arg(long)]
+        name: Option<String>,
+        /// A short note to the inviter (unverified).
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// The state of my invitation <id>, or with --inviter of my request on theirs.
+    Status {
+        id: String,
+        #[arg(long)]
+        inviter: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RequestsCmd {
+    /// Requests waiting for my decision.
+    List,
+    /// Accept a request.
+    Accept { id: String, npub: String },
+    /// Reject a request (nothing is sent to its sender).
+    Reject { id: String, npub: String },
+    /// Reject a request and block its sender.
+    Block { id: String, npub: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum LinkCmd {
+    /// A public link; prints its inim://i/… URI.
+    Create {
+        /// Lifetime (600, 10m, 24h, 7d); default: until revoked.
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// My public links and their queues.
+    List,
+    /// Revoke a link.
+    Revoke { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum ContactsCmd {
+    /// My contacts.
+    List,
+    /// Set a contact's petname (local only).
+    Rename { npub: String, petname: String },
+    /// Revoke a contact's access; the typed result follows (`revocation`).
+    Revoke { npub: String },
+    /// The typed result of a revocation.
+    Revocation { npub: String },
+    /// The six digits to compare by voice with a new contact.
+    Sas { npub: String },
+    /// Block an npub (a contact is revoked too).
+    Block { npub: String },
+    /// Unblock an npub.
+    Unblock { npub: String },
+    /// Blocked npubs.
+    Blocked,
+}
+
+#[derive(Debug, Subcommand)]
+enum OffersCmd {
+    /// Show or set the policy (auto, ask, never).
+    Policy { policy: Option<String> },
+    /// Offers waiting for my decision.
+    List,
+    /// Accept an offer.
+    Accept { npub: String },
+    /// Refuse an offer.
+    Refuse { npub: String },
+}
+
+/// `600`, `10m`, `24h`, `7d` → seconds.
+fn parse_ttl(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    let (num, mul) = match s.char_indices().last() {
+        Some((i, 's')) => (&s[..i], 1),
+        Some((i, 'm')) => (&s[..i], 60),
+        Some((i, 'h')) => (&s[..i], 3600),
+        Some((i, 'd')) => (&s[..i], 86_400),
+        _ => (s, 1),
+    };
+    let n: u64 = num
+        .parse()
+        .map_err(|_| format!("{s:?}: a number with s, m, h or d"))?;
+    n.checked_mul(mul)
+        .filter(|v| *v > 0)
+        .ok_or_else(|| format!("{s:?}: out of range"))
+}
+
+/// Largest text `inim send --stdin` reads (the node's payload limit).
+const MAX_TEXT: u64 = 256 * 1024;
 
 #[derive(Debug, Subcommand)]
 enum DaemonCmd {
@@ -139,6 +310,12 @@ struct RouterFlags {
     /// Reach the reseed servers through http://host:port or socks://host:port.
     #[arg(long, value_name = "URL")]
     reseed_proxy: Option<String>,
+    /// Use a router inimd does not run: its I2CP socket (with --router-control).
+    #[arg(long, value_name = "PATH")]
+    router_i2cp: Option<PathBuf>,
+    /// That router's control socket (with --router-i2cp).
+    #[arg(long, value_name = "PATH")]
+    router_control: Option<PathBuf>,
 }
 
 impl RouterFlags {
@@ -154,6 +331,11 @@ impl RouterFlags {
         push("--router-certs", self.router_certs.clone().map(Into::into));
         push("--reseed-file", self.reseed_file.clone().map(Into::into));
         push("--reseed-proxy", self.reseed_proxy.clone().map(Into::into));
+        push("--router-i2cp", self.router_i2cp.clone().map(Into::into));
+        push(
+            "--router-control",
+            self.router_control.clone().map(Into::into),
+        );
         v
     }
 }
@@ -463,6 +645,167 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 limit: Some(*limit),
             },
         )?),
+        Cmd::Invite { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                InviteCmd::Create {
+                    ttl,
+                    auto_accept,
+                    name,
+                } => c.call(
+                    "invite.create",
+                    &InviteCreateParams {
+                        ttl_s: *ttl,
+                        auto_accept: *auto_accept,
+                        name: name.clone(),
+                    },
+                )?,
+                InviteCmd::List => c.call("invite.list", &NoParams {})?,
+                InviteCmd::Preview { uri } => {
+                    c.call("invite.preview", &UriParams { uri: uri.clone() })?
+                }
+                InviteCmd::Accept { uri, name, note } => c.call(
+                    "invite.accept",
+                    &InviteAcceptParams {
+                        uri: uri.clone(),
+                        name: name.clone(),
+                        note: note.clone(),
+                    },
+                )?,
+                InviteCmd::Status { id, inviter: None } => {
+                    c.call("invite.state", &IdParams { id: id.clone() })?
+                }
+                InviteCmd::Status {
+                    id,
+                    inviter: Some(inv),
+                } => c.call(
+                    "enrollment.state",
+                    &EnrollmentParams {
+                        id: id.clone(),
+                        inviter: inv.clone(),
+                    },
+                )?,
+            })
+        }
+        Cmd::Requests { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                RequestsCmd::List => c.call("requests.list", &NoParams {})?,
+                RequestsCmd::Accept { id, npub } => c.call(
+                    "requests.accept",
+                    &RequestParams {
+                        id: id.clone(),
+                        npub: npub.clone(),
+                    },
+                )?,
+                RequestsCmd::Reject { id, npub } | RequestsCmd::Block { id, npub } => c.call(
+                    "requests.reject",
+                    &RejectParams {
+                        id: id.clone(),
+                        npub: npub.clone(),
+                        block: matches!(action, RequestsCmd::Block { .. }),
+                    },
+                )?,
+            })
+        }
+        Cmd::Link { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                LinkCmd::Create { ttl, name } => c.call(
+                    "link.create",
+                    &LinkCreateParams {
+                        ttl_s: *ttl,
+                        name: name.clone(),
+                    },
+                )?,
+                LinkCmd::List => c.call("link.list", &NoParams {})?,
+                LinkCmd::Revoke { id } => c.call("link.revoke", &IdParams { id: id.clone() })?,
+            })
+        }
+        Cmd::Contacts { action } => {
+            let mut c = connect(&dir)?;
+            let np = |n: &String| NpubParams { npub: n.clone() };
+            Ok(match action {
+                ContactsCmd::List => c.call("contacts.list", &NoParams {})?,
+                ContactsCmd::Rename { npub, petname } => c.call(
+                    "contacts.rename",
+                    &RenameParams {
+                        npub: npub.clone(),
+                        petname: petname.clone(),
+                    },
+                )?,
+                ContactsCmd::Revoke { npub } => c.call("contacts.revoke", &np(npub))?,
+                ContactsCmd::Revocation { npub } => c.call("contacts.revocation", &np(npub))?,
+                ContactsCmd::Sas { npub } => c.call("enrollment.sas", &np(npub))?,
+                ContactsCmd::Block { npub } => c.call("blocklist.add", &np(npub))?,
+                ContactsCmd::Unblock { npub } => c.call("blocklist.remove", &np(npub))?,
+                ContactsCmd::Blocked => c.call("blocklist.list", &NoParams {})?,
+            })
+        }
+        Cmd::Send { to, text, stdin } => {
+            let text = match (text, stdin) {
+                (Some(t), false) => t.clone(),
+                (None, true) => {
+                    let mut t = String::new();
+                    std::io::stdin()
+                        .lock()
+                        .take(MAX_TEXT + 1)
+                        .read_to_string(&mut t)
+                        .map_err(|e| Fail::Other(format!("stdin: {e}")))?;
+                    if t.len() as u64 > MAX_TEXT {
+                        return Err(Fail::Usage(format!("text over {MAX_TEXT} bytes")));
+                    }
+                    t
+                }
+                _ => return Err(Fail::Usage("give --text \"…\" or --stdin".into())),
+            };
+            Ok(connect(&dir)?.call(
+                "send_message",
+                &SendParams {
+                    to: to.clone(),
+                    text,
+                },
+            )?)
+        }
+        Cmd::Messages { conv, limit } => Ok(connect(&dir)?.call(
+            "messages.list",
+            &MessagesParams {
+                conv: conv.clone(),
+                limit: Some(*limit),
+            },
+        )?),
+        Cmd::Events { since, follow } => {
+            let mut c = connect(&dir)?;
+            if *follow {
+                follow_events(&mut c, *since, cli.format)?;
+                return Ok(Value::Null);
+            }
+            Ok(c.call(
+                "wait_events",
+                &WaitEventsParams {
+                    since: *since,
+                    ..Default::default()
+                },
+            )?)
+        }
+        Cmd::Offers { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                OffersCmd::Policy { policy } => c.call(
+                    "offers.policy",
+                    &OfferPolicyParams {
+                        policy: policy.clone(),
+                    },
+                )?,
+                OffersCmd::List => c.call("offers.list", &NoParams {})?,
+                OffersCmd::Accept { npub } => {
+                    c.call("offers.accept", &NpubParams { npub: npub.clone() })?
+                }
+                OffersCmd::Refuse { npub } => {
+                    c.call("offers.refuse", &NpubParams { npub: npub.clone() })?
+                }
+            })
+        }
         Cmd::Identity { action } => {
             let mut c = connect(&dir)?;
             match action {
@@ -510,7 +853,124 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
     }
 }
 
+/// `inim events --follow`: long-polls and prints each event as it comes,
+/// until interrupted. A restarted inimd starts its numbering over: the
+/// client follows (`reset`).
+fn follow_events(c: &mut Client, since: u64, format: Format) -> Result<(), Fail> {
+    let mut since = since;
+    let mut run: Option<String> = None;
+    loop {
+        let v = c.call(
+            "wait_events",
+            &WaitEventsParams {
+                since,
+                timeout_ms: Some(inim_ipc::MAX_WAIT_MS),
+                limit: None,
+                run: run.clone(),
+            },
+        )?;
+        if v["reset"].as_bool() == Some(true) {
+            eprintln!("inim: inimd restarted; events start over");
+        }
+        if v["gap"].as_bool() == Some(true) {
+            eprintln!("inim: some events were dropped from memory");
+        }
+        run = v["run"].as_str().map(str::to_owned);
+        for e in v["events"].as_array().into_iter().flatten() {
+            match format {
+                Format::Json => println!("{e}"),
+                Format::Text => println!("{}", event_line(e)),
+            }
+        }
+        let _ = std::io::stdout().flush();
+        since = v["next"].as_u64().unwrap_or(since);
+    }
+}
+
 // ---- text output -----------------------------------------------------------------
+
+/// Text from others (and anything shown in a terminal) without control or
+/// bidirectional-override characters: they could rewrite the screen.
+fn clean(t: &str) -> String {
+    t.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// An untrusted text field (`{text, untrusted}`) as shown.
+fn shown(v: &Value) -> String {
+    match v["text"].as_str() {
+        Some(t) => format!("\"{}\" (unverified)", clean(t)),
+        None => "-".into(),
+    }
+}
+
+fn event_line(e: &Value) -> String {
+    let mut rest: Vec<String> = Vec::new();
+    if let Some(o) = e.as_object() {
+        for (k, v) in o {
+            if matches!(k.as_str(), "id" | "at" | "type") {
+                continue;
+            }
+            rest.push(format!("{k}={}", clean(&s(v))));
+        }
+    }
+    format!(
+        "{:>6} {:<24} {}",
+        s(&e["id"]),
+        s(&e["type"]),
+        rest.join(" ")
+    )
+}
+
+fn render_messages(v: &Value) -> String {
+    let mut out = vec![format!("conversation {}", s(&v["group"]))];
+    for m in v["messages"].as_array().into_iter().flatten() {
+        let who = if m["direction"] == "out" {
+            "me".to_owned()
+        } else {
+            s(&m["author"])
+        };
+        let text = match m["text"].as_str() {
+            Some(t) => clean(t),
+            None => format!("(kind {})", s(&m["kind"])),
+        };
+        out.push(format!(
+            "{} {:<9} {}: {}",
+            s(&m["created_at"]),
+            s(&m["state"]),
+            who,
+            text
+        ));
+    }
+    out.join("\n")
+}
+
+fn render_contacts(v: &Value) -> String {
+    let rows: Vec<String> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let label = match c["petname"].as_str() {
+                Some(p) => clean(p),
+                None => shown(&c["name"]),
+            };
+            format!("{}  lane {}  {}", s(&c["npub"]), s(&c["lane"]), label)
+        })
+        .collect();
+    if rows.is_empty() {
+        "no contacts".into()
+    } else {
+        rows.join("\n")
+    }
+}
 
 fn s(v: &Value) -> String {
     match v {
@@ -599,12 +1059,62 @@ fn render_info(v: &Value) -> String {
         s(&v["groups"]["count"]),
         s(&v["groups"]["detail"])
     ));
+    let n = &v["node"];
+    if n.is_object() {
+        let mut line = format!("node       {}", s(&n["state"]));
+        if let Some(r) = n["router"].as_str() {
+            line += &format!(" (router {r})");
+        }
+        if let Some(d) = n["detail"].as_str() {
+            line += &format!(" — {}", clean(d));
+        }
+        out.push(line);
+    }
     out.join("\n")
 }
 
 fn render_text(cmd: &Cmd, v: &Value) -> String {
     match cmd {
         Cmd::Info => render_info(v),
+        Cmd::Invite {
+            action: InviteCmd::Create { .. },
+        }
+        | Cmd::Link {
+            action: LinkCmd::Create { .. },
+        } => format!("{}\nid {}", s(&v["uri"]), s(&v["id"])),
+        Cmd::Invite {
+            action: InviteCmd::Preview { .. },
+        } => format!(
+            "inviter {}\nname    {}\nexpires {}\n{}",
+            s(&v["inviter"]),
+            shown(&v["name"]),
+            s(&v["expires_at"]),
+            if v["link"] == true {
+                "a public link"
+            } else {
+                "a one-time invitation"
+            }
+        ),
+        Cmd::Invite {
+            action: InviteCmd::Accept { .. },
+        } => format!(
+            "request {} sent to {} ({})",
+            s(&v["id"]),
+            s(&v["inviter"]),
+            s(&v["state"])
+        ),
+        Cmd::Send { .. } => format!("{} ({})", s(&v["app_event_id"]), s(&v["state"])),
+        Cmd::Messages { .. } => render_messages(v),
+        Cmd::Contacts {
+            action: ContactsCmd::List,
+        } => render_contacts(v),
+        Cmd::Contacts {
+            action: ContactsCmd::Sas { .. },
+        } => s(&v["sas"]),
+        Cmd::Events { .. } => v["events"]
+            .as_array()
+            .map(|a| a.iter().map(event_line).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default(),
         Cmd::Identity {
             action: IdentityCmd::Export { .. },
         } => s(&v["nsec"]),
@@ -650,6 +1160,7 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(&cli) {
+        Ok(Value::Null) if matches!(cli.cmd, Cmd::Events { follow: true, .. }) => ExitCode::SUCCESS,
         Ok(v) => {
             let text = match cli.format {
                 Format::Json => serde_json::to_string_pretty(&v).unwrap_or_default(),
@@ -686,5 +1197,42 @@ fn main() -> ExitCode {
             eprintln!("inim: {msg}");
             ExitCode::from(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NU7: lifetimes and what a terminal is shown of others' texts.
+    #[test]
+    fn cli_ttl_and_clean() {
+        assert_eq!(parse_ttl("600"), Ok(600));
+        assert_eq!(parse_ttl("10m"), Ok(600));
+        assert_eq!(parse_ttl("24h"), Ok(86_400));
+        assert_eq!(parse_ttl("7d"), Ok(604_800));
+        assert_eq!(parse_ttl("30s"), Ok(30));
+        for bad in [
+            "",
+            "0",
+            "0m",
+            "m",
+            "10x",
+            "-5",
+            "1.5h",
+            "99999999999999999999d",
+        ] {
+            assert!(parse_ttl(bad).is_err(), "{bad}");
+        }
+        assert_eq!(clean("plain текст"), "plain текст");
+        assert_eq!(clean("a\u{1b}[2Jb"), "a\\u{1b}[2Jb");
+        assert_eq!(clean("x\ny\r"), "x\\u{a}y\\u{d}");
+        assert_eq!(clean("\u{202e}evil"), "\\u{202e}evil");
+        assert_eq!(clean("\u{2066}i\u{2069}"), "\\u{2066}i\\u{2069}");
+        let e = serde_json::json!({ "id": 3, "at": 1, "type": "message", "group": "ab",
+                                    "note": "x\u{1b}y" });
+        let line = event_line(&e);
+        assert!(line.contains("message") && line.contains("group=ab"));
+        assert!(!line.contains('\u{1b}'), "{line}");
     }
 }

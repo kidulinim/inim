@@ -10,16 +10,22 @@
 //! 4. writes a fresh owner token, binds `<profile>/inimd.sock` (0600);
 //! 5. with `--router`, runs the I2P router as its child once the profile is
 //!    initialized (Phase 4 WP5a, [`router`]);
-//! 6. serves until `shutdown`, SIGTERM or SIGINT, then stops the router,
-//!    locks the profile, removes socket and token and exits 0.
+//! 6. with a router (its own, or one given by `--router-i2cp` and
+//!    `--router-control`), runs the node and the transport while the profile
+//!    is unlocked and has an identity (Phase 4 WP5b, [`node_host`]);
+//! 7. serves until `shutdown`, SIGTERM or SIGINT, then stops the node and
+//!    the router, locks the profile, removes socket and token and exits 0.
 //!
 //! Exit status: 0 normal stop · 1 start error · 2 usage · 3 profile owned
 //! by another process.
 
+mod node_api;
+mod node_host;
 mod ownership;
 mod router;
 mod server;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -90,6 +96,140 @@ struct Args {
     /// Append the router's output to this file (mode 0600).
     #[arg(long, value_name = "FILE")]
     router_log: Option<PathBuf>,
+
+    /// Use a router inimd does not run: the INIM fork's router listening on
+    /// this I2CP socket (with --router-control; not with --router).
+    #[arg(long, env = "INIM_ROUTER_I2CP", value_name = "PATH")]
+    router_i2cp: Option<PathBuf>,
+
+    /// The control socket of that router (with --router-i2cp).
+    #[arg(long, env = "INIM_ROUTER_CONTROL", value_name = "PATH")]
+    router_control: Option<PathBuf>,
+
+    /// An I2CP option for every session (tunnel lengths, explicit peers),
+    /// KEY=VALUE, repeatable; test networks only (with --test-net).
+    #[arg(long, value_name = "KEY=VALUE")]
+    session_option: Vec<String>,
+}
+
+/// Checks `--session-option` values (KEY=VALUE; never an `inim.` option,
+/// those are INIM's own and set by the transport).
+fn session_options(raw: &[String]) -> Result<BTreeMap<String, String>, (u8, String)> {
+    let mut out = BTreeMap::new();
+    for r in raw {
+        let (k, v) = r
+            .split_once('=')
+            .ok_or((2, format!("--session-option {r}: KEY=VALUE")))?;
+        let key_ok = !k.is_empty()
+            && k.len() <= 64
+            && k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !key_ok {
+            return Err((
+                2,
+                format!("--session-option {r}: a key is letters, digits, . _ -"),
+            ));
+        }
+        if k.starts_with("inim.") || k.starts_with("i2cp.") {
+            return Err((
+                2,
+                format!("--session-option {r}: {k} is set by INIM itself"),
+            ));
+        }
+        if v.is_empty() || v.len() > 4096 || v.chars().any(|c| c.is_control() || c == ' ') {
+            return Err((
+                2,
+                format!("--session-option {r}: an empty or unusable value"),
+            ));
+        }
+        if out.insert(k.to_owned(), v.to_owned()).is_some() {
+            return Err((2, format!("--session-option {k} given twice")));
+        }
+    }
+    Ok(out)
+}
+
+/// The node's router as the flags say (checked before anything else).
+enum NetArgs {
+    None,
+    Supervised(BTreeMap<String, String>),
+    Attached(PathBuf, PathBuf, BTreeMap<String, String>),
+}
+
+fn net_args(args: &Args) -> Result<NetArgs, (u8, String)> {
+    let opts = session_options(&args.session_option)?;
+    let attached = match (&args.router, &args.router_i2cp, &args.router_control) {
+        (Some(_), None, None) => false,
+        (None, Some(_), Some(_)) => true,
+        (None, None, None) => {
+            if !opts.is_empty() {
+                return Err((2, "--session-option needs a router".into()));
+            }
+            return Ok(NetArgs::None);
+        }
+        (Some(_), _, _) => {
+            return Err((
+                2,
+                "give --router or --router-i2cp/--router-control, not both".into(),
+            ));
+        }
+        (None, _, _) => {
+            return Err((2, "--router-i2cp and --router-control go together".into()));
+        }
+    };
+    if let Some(n) = args.test_net
+        && attached
+        && (n == 0 || n == 2)
+    {
+        return Err((
+            2,
+            format!("--test-net {n}: a test network's id is 1 or 3 … 255 (2 is the I2P network)"),
+        ));
+    }
+    if !opts.is_empty() && args.test_net.is_none() {
+        return Err((
+            2,
+            "--session-option needs --test-net (test networks only)".into(),
+        ));
+    }
+    if !attached {
+        return Ok(NetArgs::Supervised(opts));
+    }
+    let (Some(i), Some(c)) = (&args.router_i2cp, &args.router_control) else {
+        return Err((2, "--router-i2cp and --router-control go together".into()));
+    };
+    for (p, flag) in [(i, "--router-i2cp"), (c, "--router-control")] {
+        if !p.is_absolute() {
+            return Err((2, format!("{flag} {}: an absolute path", p.display())));
+        }
+        if p.as_os_str().len() > SUN_PATH_MAX {
+            return Err((
+                1,
+                format!("{flag} {}: longer than {SUN_PATH_MAX} bytes", p.display()),
+            ));
+        }
+    }
+    Ok(NetArgs::Attached(i.clone(), c.clone(), opts))
+}
+
+/// Where the node's transport finds the router: inimd's own (`--router`) or
+/// an attached one; `None` without a router (then no node).
+fn net_config(net: NetArgs, router_paths: &router::RouterPaths) -> Option<node_host::NetConfig> {
+    match net {
+        NetArgs::None => None,
+        NetArgs::Supervised(opts) => Some(node_host::NetConfig {
+            i2cp: router_paths.i2cp.clone(),
+            control: router_paths.control.clone(),
+            session_options: opts,
+            mode: "supervised",
+        }),
+        NetArgs::Attached(i2cp, control, opts) => Some(node_host::NetConfig {
+            i2cp,
+            control,
+            session_options: opts,
+            mode: "attached",
+        }),
+    }
 }
 
 use router::SUN_PATH_MAX;
@@ -183,18 +323,23 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         Platform::Headless => PlatformKind::Headless,
         Platform::Desktop => PlatformKind::Desktop,
     };
+    let net = net_args(&args)?;
+    // With an attached router, --test-net only says the router is on a test
+    // network (it allows --session-option); it configures no router.
+    let attached = matches!(net, NetArgs::Attached(..));
     let router_opts = router::RouterOptions::from_args(
         &router::RouterArgs {
             router: args.router.clone(),
             certs: args.router_certs.clone(),
             reseed_file: args.reseed_file.clone(),
             reseed_proxy: args.reseed_proxy.clone(),
-            test_net: args.test_net,
+            test_net: if attached { None } else { args.test_net },
             loglevel: args.router_loglevel.clone(),
             log_file: args.router_log.clone(),
         },
         platform,
     )?;
+
     let dir = args
         .profile
         .clone()
@@ -206,6 +351,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
     if let Some(o) = &router_opts {
         o.check_paths(&router_paths)?;
     }
+    let net = net_config(net, &router_paths);
 
     let _owner = ownership::acquire(&paths.lock()).map_err(|e| match e {
         ownership::OwnershipError::Owned(_) => (3, e.to_string()),
@@ -233,6 +379,9 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let listener = bind_private(&paths.socket()).map_err(|e| (1, format!("socket: {e}")))?;
         let (tx, rx) = watch::channel(false);
         let router = router_opts.map(|o| router::Router::new(o, router_paths));
+        let events = Arc::new(node_host::EventLog::new());
+        let node =
+            net.map(|n| Arc::new(node_host::NodeHost::new(n, paths.clone(), events.clone())));
         let daemon = Arc::new(server::Daemon {
             core: Arc::new(Mutex::new(core)),
             token,
@@ -240,7 +389,12 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             shutdown_tx: tx,
             router: router.clone(),
             router_go,
+            node,
+            events,
+            life: tokio::sync::Mutex::new(()),
         });
+        // unlocked at start with an identity: the node starts now
+        daemon.reconcile_node().await;
         let mut sigterm = signal(SignalKind::terminate()).map_err(|e| (1, e.to_string()))?;
         let mut sigint = signal(SignalKind::interrupt()).map_err(|e| (1, e.to_string()))?;
         tracing::info!(profile = %dir.display(), pid = std::process::id(), "inimd ready");
@@ -257,6 +411,11 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         daemon.request_shutdown();
         let _ = srv.await;
         let _ = idle.await;
+        // the node first: its Destinations close while the router still runs
+        let life = daemon.life.lock().await;
+        if let Some(node) = &daemon.node {
+            node.stop("shutdown").await;
+        }
         if let Some(sup) = sup {
             // SIGTERM, SIGKILL after 10 s (router::STOP_GRACE)
             if tokio::time::timeout(std::time::Duration::from_secs(30), sup)
@@ -280,10 +439,44 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         })
         .await
         .map_err(|e| (1, e.to_string()))?;
+        drop(life);
         let _ = std::fs::remove_file(paths.socket());
         let _ = std::fs::remove_file(paths.token());
         locked.map_err(|e| (1, format!("lock at shutdown: {e}")))?;
         tracing::info!("inimd stopped");
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NU1: `--session-option` values.
+    #[test]
+    fn session_option_rules() {
+        let ok = session_options(&["inbound.length=2".into(), "explicitPeers=a~b=,c-d".into()])
+            .expect("ok");
+        assert_eq!(ok.len(), 2);
+        assert_eq!(ok["explicitPeers"], "a~b=,c-d");
+        for bad in [
+            "x",
+            "=v",
+            "a=",
+            "a=b c",
+            "a=b\tc",
+            "inim.allowlist=false",
+            "i2cp.leaseSetType=3",
+            "a b=1",
+            "k/=1",
+        ] {
+            assert_eq!(
+                session_options(&[bad.to_owned()]).map_err(|e| e.0),
+                Err(2),
+                "{bad}"
+            );
+        }
+        assert!(session_options(&["a=1".into(), "a=2".into()]).is_err());
+        assert!(session_options(&[format!("a={}", "v".repeat(4097))]).is_err());
+    }
 }

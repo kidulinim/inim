@@ -924,3 +924,64 @@ the nine tests ok, `9 passed`; `wp5 rc=0`; `wp5_leftover_routers 0`
 job `core` (C1–C9 ok, 251 tests), RD1 … RD9 PASS in job `p4-stand` (P1–P10
 ok; WP3's TS1 … TS22 PASS in the same run). No criterion changed after its
 first run.
+
+### Patch 5b — the node and the transport inside `inimd` (jobs `core` and `p4-stand`)
+
+Criteria fixed on 2026-12-21, before the first run. Design:
+[p4-node-host.md](p4-node-host.md). No register row closes with 5b alone:
+WP6 (a) runs the whole path on the stand (rotation, revocation, links, lanes
+with the E-9 audit) and WP6 (b) on the real network (AC-P4-D07); 5b is the
+host they run in.
+
+`inimd` as built for this patch: with a router (its own, `--router`, or an
+attached one, `--router-i2cp` and `--router-control`) it runs the profile's
+node and transport on one thread while the profile is unlocked and has an
+identity; it stops them before the profile locks (explicit, idle, shutdown);
+it serves the node methods of the design's §6 and keeps this run's events in
+memory for `wait_events`. Rows without a network (job `core`; C1 lists the
+tests; each `inimd` is attached to socket paths where nothing listens):
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| NU1 | refused with status 2 before a daemon starts: `--router-i2cp` or `--router-control` alone; both with `--router`; a relative path; `--session-option` without `--test-net`; `--test-net 2` or `0` with an attached router; `--session-option` `inim.allowlist=false`, `a=b c`, `x`, the same key twice; `--router-loglevel` without `--router`; `--session-option` without a router (13 sets). The option rules alone: keys of letters, digits and `. _ -`, never `inim.*` or `i2cp.*`, values non-empty without spaces or control characters and at most 4096 bytes, `explicitPeers` values with `~ = , -` kept. Attached with `--test-net 77` and two options: `info.node` `stopped` (no profile yet), `router` `attached`, the socket path given, `session_options` the two key names. Without a router: `info.node.state` `not_configured`; `invite.list`, `contacts.list`, `requests.list`, `link.list` answer `no_router`; `wait_events` answers no events, `next` 0 | `nu1_options`, `session_option_rules` |
+| NU2 | `invite.list` answers `not_initialized` before `initialize` and `no_identity` after it (node `stopped`); after `generate_identity` the node is `running` within 30 s with the identity's npub, `starts` 1, and event 1 is `node.started` with that npub; `inim.db` and `engine.db` do not start with the SQLite plaintext header; `lock`: node `stopped`, event `node.stopped` reason `lock`, `invite.list` answers `locked`; `unlock` (key file): `running` within 30 s, `starts` 2, the invitation made before the lock listed; `shutdown`: exit 0, and the log says the node stopped before the profile locked; a new `inimd` of the profile (key file: unlocked at start) has its node `running` within 30 s without any node request, same npub, the invitation listed | `nu2_lifecycle` |
+| NU3 | two profiles A and B: `invite.create` (default) — URI `inim://i/…`, `expires_at` 598 … 602 s ahead, `auto_accept` false, state `outstanding`; lifetime 0 and 8 days refused (`refused`, reason `invitation_lifetime`); `auto_accept` true kept; `invite.list` two; `invite.state`; an unknown id `not_found`, a malformed id or an unknown field `invalid_params`; B's `invite.preview`: inviter A's npub, the id, `link` false, name `{text: "Alice", untrusted: true}`; A using its own invitation refused; B's `invite.accept`: id, inviter A, and the state `enrollment.state` gives; `enrollment.state` with another inviter `not_found`; a broken URI `refused`; `link.create` (no expiry), `link.list` (state `active`, waiting 0), B's preview says `link` true, `link.revoke` → `revoked`, an unknown link refused; `blocklist.add` B (not a contact: `revoked` false), listed, removed; blocking one's own npub refused (`own_npub`); a hex npub `invalid_params`; `contacts.list` and `requests.list` empty; `contacts.rename` of a non-contact `not_found`, a petname with an escape character `invalid_params`; `contacts.revocation` and `enrollment.sas` of a stranger `not_found`; `send_message` to B's npub `no_conversation`, to an unknown group `not_found`, to a non-id `invalid_params`, an empty text `invalid_params`; `messages.list` with B `no_conversation`; `offers.policy` `ask`, set to `never` and read back, `maybe` `invalid_params`; `offers.list` empty; `offers.accept` of a stranger refused (`no_such_offer`); `describe` lists the 27 node methods and the 8 new error codes; `step_errors` 0. Unit: ids are 32 hex digits, npubs `npub1…` only, a key that is not a point is shown as `hex:…`, never a panic; petnames trimmed, 1 … 64 characters, no control characters | `nu3_methods_offline`, `ids_and_npubs_parse_strictly`, `petnames` |
+| NU4 | `wait_events`: `run` 16 hex digits, `reset` and `gap` false, ids from 1, `next` the last id; nothing new: the call waits its whole `timeout_ms` (1500 → at least 1400 ms) and answers no events, `next` unchanged; a waiting call (30 s) wakes within 10 s when the profile locks, with `node.stopped`, the next id; another run's `run` → `reset` true and the events from id 1; `limit` 1 → one event; a negative `since` `invalid_params`. Unit: the log numbers from 1, keeps `EVENT_LOG_CAP` (10 000) events, says `gap` once older ones were dropped and not otherwise, and a new log has another `run` | `nu4_events`, `event_log_window` |
+| NU5 | key-file profile with `lock_timeout_s` 3: a node request every second for 6 s keeps it unlocked with the node `running`; with only `wait_events` calls it locks within 8 s: event `node.stopped` reason `idle_lock`, profile `locked`, node `stopped`; `unlock`: `running` within 30 s | `nu5_idle_lock` |
+| NU6 | six clients at once, 40 requests each: core reads (`info`, `list_audit_log`), a core write (`export_identity` unconfirmed — audited, answered `confirmation_required`), node reads (`contacts.list`, `invite.list`), a node write (`offers.policy` alternating): all 240 answered as expected, none with another error; `step_errors` 0 | `nu6_concurrent_calls` |
+| NU7 | through `inim` (`daemon start --router-i2cp … --router-control …`, key file): after `identity generate` the node is `running` within 30 s and `inim info` shows `node       running (router attached)`; `invite create --ttl 1h --name Me` prints the URI, then `id <32 hex>`; `invite list` (JSON) has it, `auto_accept` false, 3590 … 3600 s left; `--ttl 10x` exit 2; `--ttl 8d` exit 1 (refused by the node); `contacts list` prints `no contacts`; `send --to <own npub> --stdin` exit 1 with `no_conversation`, `send` without a text exit 2; `link create` prints a URI; `offers policy` shows `ask`; `events` prints a `node.started` line; `events --follow` (JSON lines) prints `node.stopped` reason `lock` when the profile is locked; then `contacts list` answers `locked`. Unit: lifetimes `600`, `10m`, `24h`, `7d`, `30s`; `0`, `10x`, `1.5h`, overflow refused; text shown in a terminal has control characters and the bidirectional overrides U+202A … U+202E, U+2066 … U+2069 escaped (`\u{1b}`), other characters kept | `nu7_cli_node_commands`, `cli_ttl_and_clean` |
+
+Rows on the stand (job `p4-stand`, `crates/inimd/tests/e2e_stand.rs`, on a
+fresh stand of their own after WP5a's rows, started as WP3's in at most two
+attempts; one test, the rows in order). Alice's `inimd` is attached to the
+stand's router `srv`, Bob's to `cli`, both with `--test-net 77` and the
+stand's session options (tunnel lengths 2, the two floodfills as explicit
+peers); key-file profiles, identities generated:
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| NE1 | both nodes `running`; Alice `invite.create` (1 h, `auto_accept`, name), Bob `invite.accept` (answer: inviter Alice); both get `enrollment.established` naming the other; each lists the other in `contacts.list` on lane 1; `enrollment.sas` on both sides six digits and equal; Alice's invitation no longer `outstanding` | established 600 s |
+| NE2 | each has exactly one 1:1 conversation with the other (`contacts.list` `conversations`); a text each way (`send_message` by npub, answer `queued`) arrives exactly once (`messages.list`: direction `in`, author the sender, `untrusted` true); a `message` event naming the other on both sides | conversation 300 s; texts 300 s |
+| NE3 | Bob `lock`s (node `stopped`); Alice sends a text to Bob (accepted); 15 s later Bob `unlock`s (node `running`); the text arrives exactly once | running 60 s; text 600 s after the unlock (*) |
+| NE4 | Bob's `inimd` stops (`shutdown`, exit 0) and starts again: its node is `running` without any request (key file); the old run's cursor gets `reset` true; a text each way arrives exactly once | running 60 s; texts 600 s (*) |
+| NE5 | both `inimd` stop (`shutdown`): exit 0; the stand's routers `srv` and `cli` still accept on their control sockets (an attached router is not touched); neither log has a panic | 40 s each |
+
+(*) A Destination opened again (lock and unlock, a restart) has no ECIES
+state; the other router keeps its session with it and takes a new one only
+when that session is 120 s old (i2pd `ECIESX25519_RESTART_TIMEOUT`), or
+restarts it itself when it sends after 90 s without receiving on it
+(`ECIESX25519_INACTIVITY_TIMEOUT`); until then the reopened side cannot
+decrypt what it is sent (its router logs "Flags/static section AEAD
+verification failed", the other "session … already exists"). The node's
+retries come 3 s × 2ⁿ⁻¹ ± 20 % apart, the 8th attempt 305 … 457 s after the
+first. Local runs before the criteria were fixed: 288 s and 138 s after an
+unlock, 200 s and 293 s after a restart, and once more than 300 s after a
+restart (the attempt after the session was replaced came later); hence 600 s,
+as WP3 allows 420 s after a router or core restart (TS4 … TS6).
+
+The test writes `WP5b NEn PASS …` (or `FAIL`) with its measured facts into
+`p4-wp5b.txt` and the two `inimd` logs into `wp5b/`; the routers' logs are
+kept when the test fails (`wp5b-routers.tar.gz`). Evidence: `p4-evidence.sh`
+**P12**: rows NE1 … NE5 in this order, each PASS; `stand_wp5b ... ok`,
+`1 passed`, no FAILED; the stand started in 1 or 2 attempts; `wp5b rc=0`
+(`validation: P1-P12 ok`). `core-evidence.sh` C1 lists the NU tests.
