@@ -580,6 +580,7 @@ enrollment Destination's list is published and adds: **the request leaves
 no earlier than 6.5 s after the requester's A3 that holds `kAB`**. The
 other EN rows hold with the new behaviour as written. D1's rows RQ1 and
 RF1 cover the rest of the two decisions.
+Met in CI run 50733391188 (commit `ae99a3c`; EN7 PASS with its new clause).
 
 ### Patch B2 — public link, blocklist, revocation on the simulated network (job `core`)
 
@@ -689,6 +690,7 @@ naming the owner's lane: the same A5 (that remote, the new key) exactly
 once more, no earlier than 3 s after the E8; `rotation_retry` 1,
 `rotation_a5_again` 1; the key in the key ring again; a message each way
 delivered once; no E2, E6.**
+Met in CI run 50733391188 (commit `ae99a3c`; RT4 PASS with the new case).
 
 ### Patch C2 — Destination migration and transport offers on the simulated network (job `core`)
 
@@ -785,6 +787,11 @@ Evidence: `crates/ci/core-evidence.sh` C1 lists `rq1_request_after_e3` and
 `rf1_refusals_matched_by_remote` (C2 counts them); C8 requires the lines
 `RQ1 ` and `RF1 ` in `p3-report.txt`. The stand is unchanged (P1 … P11 as
 before, `wp4 skipped: no stand_wp4.rs` until D2).
+
+**Met** in CI run [50733391188](https://github.com/kidulinim/inim/actions/runs/50733391188) (commit `ae99a3c`): RQ1 and RF1 PASS in job
+`core` (C1–C9 ok, 254 tests), with EN7 and RT4 as amended, and the stand
+PASS (P1–P11 ok, WP3 TS1 … TS22, `wp4: no stand_wp4.rs`). No criterion
+changed after its first run.
 
 ### Patch D2's stand: how it runs and what proves it (first expert, 2026-12-21)
 

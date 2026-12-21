@@ -191,7 +191,8 @@ revocation) and a request sent only after E3 of its lane's list with `kAB`,
 for one-time invitations and links, an enrollment's refused A3 sent again
 (both owner decisions 2026-12-20; ADR-005 "Implementation notes (patch
 D1)"), rows RQ1 and RF1 with the amendments of EN7 and RT4, fixed before
-D1's first run; **D2** the same scenarios on the stand over WP3
+D1's first run — complete, CI run of record 50733391188 (commit
+`ae99a3c`); **D2** the same scenarios on the stand over WP3
 (`crates/inim-transport/tests/stand_wp4.rs` on the first expert's shared
 stand code, `p4-evidence.sh` P11), which closes D03, D04, D06, D08,
 AC-T-04, AC-T-05 and AC-T-30 (owner decision D10), and AC-T-10 with a lane

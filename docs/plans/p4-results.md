@@ -1498,7 +1498,21 @@ Machine: 2 cores, Rust 1.97.1.
 
 #### Run of record
 
-Pending.
+[50733391188](https://github.com/kidulinim/inim/actions/runs/50733391188) on `ae99a3c` (D1 on the close-out of LN4), the first run:
+`msrv`, `core` (C1–C9 ok, 254 tests: 252 + RQ1 + RF1) and `p4-stand`
+(P1–P11 ok, the stand at the first attempt; WP1, the four ELS modes, WP3
+TS1 … TS22 and WP5 RD1 … RD9 PASS; `wp4 skipped: no stand_wp4.rs`) all
+success; the tree is the one delivered. In `core` `rq1_request_after_e3`
+and `rf1_refusals_matched_by_remote` are `ok` with their lines in
+`p3-report.txt` as in local run 7: the request 6 500 ms after the A3 with
+`kAB` (one-time and link), the start's refused A3 again 3 500 ms later, the
+requester's 3 000 ms, the inviter's 3 750 ms; the refused A5s again 3 000 ms
+(start, requester) and 3 750 ms (inviter) later; `en7_transport_contract`
+with its new clause (the request 6 500 ms after the A3 with `kAB`) and
+`rt4_interrupted_rotation` with its new case (the A5 again 3 250 ms after an
+E8 40 s late) `ok`; V1 (20 seeds, split seeds none) and V1b (20 seeds,
+snapshots equal) pass. V1's numbers for finding 10, which are not
+criteria: 59 withdrawn at the sender, 0 delivered to a final member.
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 

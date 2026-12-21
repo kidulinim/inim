@@ -689,7 +689,8 @@ Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
 
 ## Implementation notes (patch D1)
 
-Phase 4 WP4 patch D1, 2026-12-21: two owner decisions of 2026-12-20 in
+Phase 4 WP4 patch D1, 2026-12-21, verified by CI run of record 50733391188
+(commit `ae99a3c`): two owner decisions of 2026-12-20 in
 `inim-node` (`node/enroll.rs`, `node/rotation.rs`, `node/dests.rs`,
 `node/revoke.rs`; no migration), on the simulated network (rows RQ1 and
 RF1, and the amendments of EN7 and RT4, of
