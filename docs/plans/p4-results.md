@@ -671,9 +671,25 @@ builds; fmt and clippy clean. The run of record for C2 is the first
 
 ### LN4 and the shared stand code (2026-12-21)
 
-**Status:** implemented 2026-12-21 (first expert), with WP4 patch D2's
-stand wiring (WP4 below); CI run pending. Criteria:
+**Status:** **complete** — CI run of record
+[50677619074](https://github.com/kidulinim/inim/actions/runs/50677619074)
+on `f280e31` (implemented 2026-12-21 by the first expert, with WP4 patch
+D2's stand wiring, WP4 below). Criteria:
 [p4-test-matrix.md](p4-test-matrix.md), end of WP3.
+
+Run of record, verified by L2 in `ci-evidence`
+(`runs/f280e31ea1417c3e39bfcd4ca0c9550d22512258/{core,p4}/50677619074-1/`):
+job `core` success, `C1-C9 ok`, 252 tests (251 + LN4); `p3-report.txt`
+`LN4 a lane freed without a revocation closes: … given up (rejected) 7199 s
+after it was made, A3 and A4 of lane 2 at the end, lane 2 closed (A2) 60000
+ms after the end …`. Job `p4-stand` success, stand in one attempt, `P1-P11
+ok`: TS1 … TS22 PASS on the split `stand.rs` (`wp3 rc=0`, 1377 s), TS17
+`E8 [("alice", 1, A7, UnknownRemote)]; E2 0; E6 0; Destinations up without
+E3: [] (closed by the node before E3: [])` and TS22 printed through
+`Contract`; TS12 PASS (`sessions_closed 1`, router `ecies_sessions 2→1`) —
+the local failure below was that machine's; `wp4 skipped: no
+stand_wp4.rs`, `wp4: no stand_wp4.rs`; RD1 … RD9 PASS, `wp5_leftover_routers
+0`.
 
 - **LN4.** After C2b the second expert asked whether other paths free a lane
   without an immediate check (an idle node wakes only at `next_wake`). Read

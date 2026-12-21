@@ -464,6 +464,12 @@ hooks; nothing of it runs unless called).
 Evidence: `core-evidence.sh` C1 lists `ln4_a_lane_freed_by_an_ended_request_closes`,
 C8 requires the line `LN4 `; the stand rows as before (P7 … P9).
 
+**Met** in CI run [50677619074](https://github.com/kidulinim/inim/actions/runs/50677619074)
+(commit `f280e31`; results: [p4-results.md](p4-results.md)): LN4 ok and its
+report line (C1–C9 ok, 252 tests); TS1 … TS22 PASS on the split `stand.rs`,
+TS17 and TS22 through `Contract` with the same text (P1–P11 ok). No
+criterion changed after its first run.
+
 ## WP4 — Contact establishment (`crates/inim-node`, `crates/inim-wire`)
 
 Fixed before the first CI run of each WP4 patch. Plan:
@@ -748,6 +754,10 @@ their criteria are D2's, written before its first run. Fixed here:
   `p4-wp4.txt`. `result.txt` shows `wp4: rows from …` or `wp4: no
   stand_wp4.rs`; validation `P1-P11 ok`.
 - The job `p4-stand` may take 180 min (was 120).
+
+In place since CI run 50677619074 (`f280e31`): `wp4 skipped: no
+stand_wp4.rs`, `result.txt` `wp4: no stand_wp4.rs`, `P1-P11 ok`. P11's
+other branch (rows from the file) runs first with D2.
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
