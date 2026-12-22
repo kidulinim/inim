@@ -1980,6 +1980,9 @@ patch):
 
 ### Patch 5c — `invite.revoke`; a text after an unlock or a restart with `HELLO`
 
+**Status:** **complete**, as is patch 5b — CI run of record 51124962007 on
+`7c5512d` (end of this section). No register row closes with them.
+
 Implemented 2026-12-21/22 (L2, first expert) on WP4 patch D3; criteria in
 [p4-test-matrix.md](p4-test-matrix.md) "Patch 5c". `inimd`: `invite.revoke`,
 `invite.list`'s `revoked` and `revoked_at`, `info.node`'s `counters`; `inim
@@ -2075,4 +2078,21 @@ there (10 s at most). With the write made 10, 20 and 40 ms slower the old
 script fails each time, the new one starts the stand each time. With the new
 script WP4's block ran locally on this code: SD1 … SD11 PASS, 1 333 s.
 
-Run of record: pending (one run for 5b, D3 and 5c, on this correction).
+**Run of record** for 5b, D3 and 5c: [51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+on `7c5512d`, verified by L2 in `ci-evidence`
+(`runs/7c5512d61f1062e4e4648efec6be595158ce9018/{core,p4}/51124962007-1/`):
+`msrv`, `core` (`C1-C9 ok`, 277 tests) and `p4-stand` (`P1-P13 ok`) success at
+the first attempt, every stand started at its first attempt.
+
+| Row | CI result (`p4-wp5b.txt`, `p4-wp5c.txt`) |
+|---|---|
+| NE1 | established in 41 s, one lane each, the safety number equal |
+| NE2 | one conversation, a text each way within 0.6 s |
+| NE3 | the text sent while Bob was locked arrives once, 25 s after the unlock |
+| NE4 | restart: running without a request, the old cursor `reset`, a text each way within 25.2 s |
+| NE5 | both exit 0, the stand's routers up, no panic |
+| NE6 | first E3 24.6 s after the unlock, the text 0.5 s after it, once; one `HELLO`, no retry |
+| NE7 | first E3 38.6 s after the start, both texts 0.0 s after it, once |
+
+RD1 … RD9 (383 s), TS1 … TS22 (717 s; TS13 `a7_to_bob=0`) and SD1 … SD11
+(1 176 s) PASS in the same run.

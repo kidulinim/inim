@@ -1074,6 +1074,11 @@ kept when the test fails (`wp5b-routers.tar.gz`). Evidence: `p4-evidence.sh`
 `1 passed`, no FAILED; the stand started in 1 or 2 attempts; `wp5b rc=0`
 (`validation: P1-P12 ok`). `core-evidence.sh` C1 lists the NU tests.
 
+**Met** in CI run [51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+(commit `7c5512d`; results: [p4-results.md](p4-results.md)): NU1 … NU9 in job
+`core` (C1–C9 ok, 277 tests), NE1 … NE5 PASS in job `p4-stand` (P1–P13 ok).
+NU5 as amended by the owner on 2026-12-21; NU9 was added on 2026-12-22.
+
 ### Patch 5c — `invite.revoke`; a text after an unlock or a restart with `HELLO` (jobs `core` and `p4-stand`)
 
 Criteria fixed on 2026-12-22, before the first run. On WP4 patch D3
@@ -1130,3 +1135,8 @@ it fails (`wp5b-routers.tar.gz`). Evidence: `p4-evidence.sh` **P13**: rows
 NE6, NE7 in this order, each PASS; `stand_wp5c ... ok`, `1 passed`, no FAILED;
 `wp5c rc=0` (`validation: P1-P13 ok`). `core-evidence.sh` C1 lists the two
 NU8 tests.
+
+**Met** in CI run [51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+(commit `7c5512d`; results: [p4-results.md](p4-results.md)): the NU8 tests in
+job `core`, NE6 and NE7 PASS in job `p4-stand`. No criterion changed after its
+first run.
