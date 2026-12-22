@@ -209,7 +209,8 @@ finding 2), and one datagram per 250 ms to a cold peer whatever it carries
 (after the first expert's stand run of the preliminary D3); rows HL1 … HL4,
 IR1, MG1, MG2 on the simulated network, fixed before D3's first run; its
 run of record is shared with the first expert's patch 5c on top (rows NE6,
-NE7 on the stand). Then discovery by npub (ADR-024): first the *verify* points of
+NE7 on the stand) — complete, CI run of record 51124962007 (commit
+`7c5512d`). Then discovery by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

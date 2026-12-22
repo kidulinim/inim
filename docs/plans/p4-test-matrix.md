@@ -991,6 +991,12 @@ lines `HL1 `, `HL2 `, `HL3 `, `HL4 `, `IR1 `, `MG1 `, `MG2 ` in
 stand is unchanged (P1 … P12; WP4's SD1 … SD11 and WP3's TS1 … TS22 run
 with D3's node and must still pass).
 
+**Met** in CI run [51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+(commit `7c5512d`, one run of record with 5b and 5c): HL1 … HL4, IR1, MG1
+and MG2 PASS in job `core` (C1–C9 ok, 277 tests); in job `p4-stand` (P1–P13
+ok, every stand at its first attempt) SD1 … SD11 and TS1 … TS22 PASS with
+D3's node. No criterion of D3 changed after its first CI run.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;

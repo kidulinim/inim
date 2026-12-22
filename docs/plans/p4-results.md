@@ -1726,6 +1726,10 @@ Found in the run of record:
 
 ### Patch D3 — `HELLO` when a lane opens, a revoked invitation, a migration offers and link requests do not hold
 
+**Status:** **complete** — CI run of record
+[51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+on `7c5512d` (end of this section). No register row closes with it.
+
 Implemented 2026-12-21 (L3, second expert), on the first expert's patch 5b
 with its NU5 amendment (`062ad71`): `crates/inim-node` (`node/hello.rs` new, `node/dests.rs`,
 `node/enroll.rs`, `node/links.rs`, `node/card.rs`, `node/offer.rs`,
@@ -1874,6 +1878,33 @@ Found (written into ADR-005's notes):
     `HELLO`'s `ACK` with its own A6; not done now, because an `ACK` overtaken
     by the contact's next datagram would then end the session the contact
     is using.
+    **Closed after the CI runs (2026-12-22).** The stand did show it: TS11,
+    Alice ↔ Carol, 178 s in CI run 50999359834 (162.5 s in one local run),
+    within the row's 420 s; 0.08 s, 0.15 s and 0.13 s in runs 51050435965,
+    51090900172 and 51124962007. The `HELLO` is not the root of it (the
+    first expert, from i2pd's source and in one process; repeated by the
+    second): the opener of an ECIES session never confirms the New Session
+    Reply, so a replier that hears nothing more over the session forgets it
+    after 15 s (`ECIESX25519_SESSION_ESTABLISH_TIMEOUT`), while the opener
+    goes on sending over it and lets no New Session take its place for 120 s
+    (`ECIESX25519_RESTART_TIMEOUT`). **The long pauses come from that
+    unconfirmed session**, in ordinary talk too: after one exchange and a
+    pause of 20 s or 60 s, 10 of 10 messages of the opener were lost (the
+    first expert, in one process). Fork patch 0024 corrects it (WP3 patch 3):
+    the reply confirmed, 150 s in place of 15 s. **A session one side has
+    lost is another case; D3's reset by `HELLO` (A6, then A5) covers it and
+    stays**, with 0024 too, which keeps i2pd's 120 s. On `0022` the reset had
+    a fault of its own (the first expert, in both routers' logs): when the
+    `HELLO` came after the contact's new session was established, A6 ended
+    that very session and what the contact sent over it for up to 120 s was
+    lost: TS15 90 s in run 51050435965, within its 300 s. With 0024 the
+    router then sends nothing more over that session but still receives over
+    it for 180 s; the node is unchanged. Neither the lane's age
+    in the `HELLO` nor the router's `session_up` is needed. Left for
+    Phase 5: a limit between two resets of one contact that grows while
+    resets follow each other (from 5 s, doubled up to about 5 minutes, 5 s
+    again after an hour without a `HELLO`), so that a contact whose node
+    restarts without end does not make its peers reset without end.
 13. **A made-up requester's session ended under SD8's waits** (local stand
     run 5, WP4's rows on the reworked D3: SD9 FAIL "keyring:
     Refused(unknown_dest)", the other ten PASS). The `cli` router ended one
@@ -1953,7 +1984,42 @@ were all run again on the final D3 (`hello`, `revoke_invitation`,
 
 #### Run of record
 
-Pending.
+[51124962007](https://github.com/kidulinim/inim/actions/runs/51124962007)
+on `7c5512d`, one run for 5b, D3 and 5c, read by the second expert from
+`ci-evidence` (`runs/7c5512d61f1062e4e4648efec6be595158ce9018/`): `msrv`,
+`core` (C1–C9 ok, 277 tests) and `p4-stand` (P1–P13 ok, every stand at its
+first attempt) success at the first attempt. Three runs came before it, none
+of them red on a row of D3:
+
+| Run | Commit | Result | Rows of D3 |
+|---|---|---|---|
+| 50999359834 | `4586a20` | `p4-stand` invalid on TS13 (its own count, corrected) | all PASS |
+| 51050435965 | `c4fa1e2` | `core` invalid on Phase 2's E1 (`inim daemon stop`, corrected) | all PASS |
+| 51090900172 | `58daecf` | `p4-stand` invalid: WP4's stand did not start (`e1-stand.sh`, corrected) | all PASS in `core`; SD1 … SD11 not run |
+
+TS13, TS15, SD8 and SD10 count from the position of the call since
+`c4fa1e2` (the first expert; no criterion changed).
+
+The rows (`p3-report.txt`) and, not criteria, their numbers:
+
+- HL1: `HELLO`s 0, 250 and 500 ms after the start's E3, 1 000, 1 250 and
+  1 500 ms after the router's restart, none sent again; Carol, heard before
+  the E3, got none.
+- HL2: Bob's `HELLO` 250 ms after his start, the text again 250 ms after its
+  `ACK`; Carol's and Dave's revocations took nothing of the resets.
+- HL3: the text 1 000 ms after the E3 (node away) and 750 ms (router
+  restarted); the control without a `HELLO` not delivered in 300 s.
+- HL4: a lost `HELLO` again after 3 477 ms; five attempts 3.4, 6.8, 9.9 and
+  25.3 s apart; no New Session dropped.
+- IR1: Bob `expired` 250 ms after the revocation; the enrollment Destination
+  closed 773 s after the start.
+- MG1, MG2: the offer from the new Destination 500 ms after the migration,
+  the request at the publication of its list; the accepted request replaced.
+- On the stand, after a restart, Alice ↔ Bob: TS4 2.8 s, TS5 3.6 s, TS6
+  3.9 s, TS11 5.6 s; Alice ↔ Carol in TS11 0.13 s (D2's run of record,
+  before `HELLO`: 3.6 s, 132 s, 190.5 s, 196 s). NE6 and NE7: WP5 patch 5c.
+- WP4's rows in 1 176 s; SD8's 23 made-up requesters all with tunnels
+  (finding 13).
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
