@@ -356,6 +356,22 @@ removal arrives within milliseconds on loopback, so a datagram seen 1 s or
 more after E4 still fails the row. The row now prints the time of every
 datagram from Bob after the call against E4.
 
+**Correction of 2026-12-22 (L2, after CI run 50999359834; no criterion
+changed): what the node hands "after the call" is counted by position, not
+by time.** That run failed TS13 alone, with `a7_to_bob=1`. The tests counted
+every action whose time, in whole milliseconds, was not before the call's.
+The last datagram for Bob, the ACK of his message of TS12's talk, was
+handed just before the call and carried the same millisecond. It was not
+sent after the revocation: TS12 of the same run shows the flush after the
+call as exactly `[A4, A6, A3]`; an A7 handed after that A6 would have been
+refused, and TS17 counts one refusal in the whole run, the injected one;
+Alice's router's log has the datagram leaving before `allowlist.remove …
+ok`. The tests now take the number of actions handed so far just before the
+call and look only at those after it (`acts_from`): TS13 (A7 to Bob's lane)
+and TS15 (A6 for Carol's lane), and, for the same reason, WP4's SD8 (the
+order at the blocked contact's lane) and SD10 (the actions of the revoked
+link).
+
 ### Patch 2 — lanes (jobs `core` and `p4-stand`)
 
 Criteria fixed on 2026-12-20, before the first run. ADR-023 (lanes),

@@ -2024,4 +2024,18 @@ Found:
    the start (run 7's NE7 would have had 11 s left of the first form's 60 s).
    For WP6 to measure on the real network.
 
-Run of record: pending (one run for 5b, D3 and 5c).
+First run [50999359834](https://github.com/kidulinim/inim/actions/runs/50999359834)
+on `4586a20` (D3 and 5c; the trees are the ones delivered): `msrv` and
+`core` success (C1–C9 ok, 275 tests, NU5 as amended `ok`); `p4-stand`
+invalid on one row of WP3, **TS13** (`a7_to_bob=1`). Every row of D3 and of
+5b and 5c passed there: SD1 … SD11, NE1 … NE5, NE6 (the text 0.0 s after the
+E3, 23.6 s after the unlock), NE7 (both texts 0.0 s after the E3, 14.5 s
+after the start). The cause is the row's own counting: an ACK handed to Bob
+just before the revocation carried the millisecond of the call and was
+counted as sent after it
+([p4-test-matrix.md](p4-test-matrix.md), correction of 2026-12-22). Tests
+only: `crates/inim-transport/tests/`. Local stand runs with the correction
+(2 cores, fork router `0001` … `0022`): WP3 TS1 … TS22 PASS in 730 s, WP4
+SD1 … SD11 PASS in 1 125 s.
+
+Run of record: pending (one run for 5b, D3 and 5c, on this correction).

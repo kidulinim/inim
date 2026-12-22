@@ -1726,20 +1726,22 @@ async fn sd8(c: &mut Ctx) -> Row {
     let a = c.ps[A].npub();
     let b_at_a = contact(&mut c.ps[A], &bn)?;
     let a_at_b = contact(&mut c.ps[B], &a)?;
-    let t_b = now_ms();
+    // the order from the call on by position, not by time: an ACK handed
+    // just before it can carry the same millisecond (as in stand.rs, TS13)
+    let n_b = c.ps[A].acts.len();
     let bb = c.ps[A].n().block(&bn, now_ms()).is_ok();
     c.ps[A].flush();
     let order: Vec<ActionKind> = c.ps[A]
-        .acts
+        .acts_from(n_b)
         .iter()
-        .filter(|y| y.at >= t_b && y.id == b_at_a.local_id)
+        .filter(|y| y.id == b_at_a.local_id)
         .map(|y| y.kind)
         .take(3)
         .collect();
     let a6_bob = c.ps[A]
-        .acts
+        .acts_from(n_b)
         .iter()
-        .any(|y| y.at >= t_b && y.kind == ActionKind::A6 && y.remote == Some(b_at_a.remote.hash()));
+        .any(|y| y.kind == ActionKind::A6 && y.remote == Some(b_at_a.remote.hash()));
     let confirmed = run_until(
         &mut c.ps,
         180,
@@ -1919,13 +1921,14 @@ async fn sd10(c: &mut Ctx) -> Row {
         |r| matches!(r, Role::Link { link_id } if *link_id == lid1),
     )
     .ok_or("no link 1 Destination")?;
-    let t = now_ms();
+    let n_rv = c.ps[A].acts.len();
     let rv = c.ps[A].n().revoke_link(&lid1, now_ms()).is_ok();
     c.ps[A].flush();
+    // by position, not by time (as in SD8)
     let acts: Vec<ActionKind> = c.ps[A]
-        .acts
+        .acts_from(n_rv)
         .iter()
-        .filter(|x| x.at >= t && x.id == lk1)
+        .filter(|x| x.id == lk1)
         .map(|x| x.kind)
         .collect();
     let state = c.ps[A]

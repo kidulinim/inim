@@ -284,6 +284,13 @@ impl Profile {
         progress
     }
 
+    /// The actions handed from position `n` on, `n` being `acts.len()` just
+    /// before the call in question. By position, not by time: an action
+    /// handed before the call can carry the call's own millisecond.
+    pub fn acts_from(&self, n: usize) -> &[Act] {
+        self.acts.get(n..).unwrap_or(&[])
+    }
+
     pub fn events_since(&self, t: u64) -> impl Iterator<Item = &Event> {
         self.seen
             .iter()

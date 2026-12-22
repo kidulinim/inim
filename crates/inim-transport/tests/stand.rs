@@ -837,9 +837,9 @@ async fn revocation(
     // TS15: Carol is not touched
     let t_ac15 = talk(ps, A, C, "ts15", 300).await;
     let a6_carol = ps[A]
-        .acts
+        .acts_from(n_act)
         .iter()
-        .filter(|a| a.at >= t12 && a.kind == ActionKind::A6 && a.remote == Some(c_hash))
+        .filter(|a| a.kind == ActionKind::A6 && a.remote == Some(c_hash))
         .count();
     let e7_carol = ps[A]
         .events_since(t12)
@@ -874,10 +874,13 @@ async fn revocation(
         .collect();
     let e1_bob = bob_e1.iter().filter(|d| **d >= 1000).count();
     let at_alice = texts_have(ps, A, &g_ab, b_text);
+    // from the call on by position, not by time: the ACK of TS12's last
+    // message can be handed in the call's own millisecond (CI run
+    // 50999359834, 2026-12-22)
     let a7_bob = ps[A]
-        .acts
+        .acts_from(n_act)
         .iter()
-        .filter(|a| a.at >= t12 && a.kind == ActionKind::A7 && a.remote == Some(b_hash))
+        .filter(|a| a.kind == ActionKind::A7 && a.remote == Some(b_hash))
         .count();
     let row13 = (
         a_refused && a7_bob == 0 && e8 && b_sent && e1_bob == 0 && at_alice == 0,
