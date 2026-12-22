@@ -103,7 +103,9 @@ profile id, mode, KDF parameters, so an edited header fails closed):
   (`state`, `changed`, `migrations_applied`, …), stable error codes in
   `error.data.code` (`locked`, `bad_secret`, `rate_limited`, …).
 - Stop: `shutdown`, SIGTERM or SIGINT → lock the profile, remove socket and
-  token, exit 0.
+  token, exit 0. The owner lock goes last: `inim daemon stop` waits for it
+  (`ProfilePaths::is_owned`), so a `daemon start` right after it finds the
+  profile free (row E4).
 
 `inim info` sections: app, profile, state, unlock (mode, unattended, timeout,
 KDF), identity (`locked` while locked — the npub is inside the DB), storage

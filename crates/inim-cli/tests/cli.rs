@@ -1,12 +1,18 @@
-//! `inim` end to end against a real `inimd` (Phase 2 user path; rows E1–E3 of
+//! `inim` end to end against a real `inimd` (Phase 2 user path; rows E1–E4 of
 //! docs/plans/p2-test-matrix.md). Needs inimd built next to inim
 //! (`cargo test --workspace` builds both).
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use inim_core::ProfilePaths;
+use serde_json::{Value, json};
 
 fn inim_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_inim"))
@@ -57,6 +63,20 @@ fn json(o: &Output) -> Value {
     })
 }
 
+/// The command succeeded; if not, the failure shows what it said (a bare
+/// `status.success()` left the red run 51050435965 without the reason).
+#[track_caller]
+fn ok(o: Output) -> Output {
+    assert!(
+        o.status.success(),
+        "{}\nstdout: {}\nstderr: {}",
+        o.status,
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    o
+}
+
 struct Stop<'a>(&'a Path);
 impl Drop for Stop<'_> {
     fn drop(&mut self) {
@@ -69,17 +89,15 @@ impl Drop for Stop<'_> {
 fn e1_user_path() {
     let t = tempfile::tempdir().expect("tmp");
     let p = t.path().join("profile");
-    let o = inim(&p, &["--format", "json", "daemon", "start"], None);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = ok(inim(&p, &["--format", "json", "daemon", "start"], None));
     let _stop = Stop(&p);
     assert_eq!(json(&o)["state"], "uninitialized");
 
-    let o = inim(
+    let o = ok(inim(
         &p,
         &["--format", "json", "init", "--passphrase-stdin"],
         Some("pass phrase\n"),
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    ));
     assert_eq!(json(&o)["unlock_mode"], "passphrase");
 
     let o = inim(&p, &["--format", "json", "identity", "generate"], None);
@@ -106,15 +124,15 @@ fn e1_user_path() {
         "{text}"
     );
 
-    assert!(inim(&p, &["lock"], None).status.success());
+    ok(inim(&p, &["lock"], None));
     let o = inim(&p, &["unlock", "--passphrase-stdin"], Some("wrong\n"));
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("bad_secret"));
-    assert!(
-        inim(&p, &["unlock", "--passphrase-stdin"], Some("pass phrase\n"))
-            .status
-            .success()
-    );
+    ok(inim(
+        &p,
+        &["unlock", "--passphrase-stdin"],
+        Some("pass phrase\n"),
+    ));
 
     // Export: refused without confirmation (exit 4), printed with it.
     assert_eq!(
@@ -124,21 +142,21 @@ fn e1_user_path() {
     let o = inim(&p, &["identity", "export", "--confirm"], None);
     assert!(String::from_utf8_lossy(&o.stdout).starts_with("nsec1"));
 
-    assert!(inim(&p, &["daemon", "stop"], None).status.success());
+    ok(inim(&p, &["daemon", "stop"], None));
     let o = inim(&p, &["info"], None);
     assert_eq!(o.status.code(), Some(3), "daemon stopped → exit 3");
 
     // Restart: locked, same npub after unlock.
-    assert!(inim(&p, &["daemon", "start"], None).status.success());
+    ok(inim(&p, &["daemon", "start"], None));
     assert_eq!(
         json(&inim(&p, &["--format", "json", "info"], None))["state"],
         "locked"
     );
-    assert!(
-        inim(&p, &["unlock", "--passphrase-stdin"], Some("pass phrase\n"))
-            .status
-            .success()
-    );
+    ok(inim(
+        &p,
+        &["unlock", "--passphrase-stdin"],
+        Some("pass phrase\n"),
+    ));
     let o = inim(&p, &["--format", "json", "identity", "show"], None);
     assert_eq!(json(&o)["identity"]["npub"], npub.as_str());
 
@@ -154,16 +172,11 @@ fn e1_user_path() {
 fn e2_import() {
     let t = tempfile::tempdir().expect("tmp");
     let p = t.path().join("profile");
-    assert!(inim(&p, &["daemon", "start"], None).status.success());
+    ok(inim(&p, &["daemon", "start"], None));
     let _stop = Stop(&p);
-    assert!(
-        inim(&p, &["init", "--passphrase-stdin"], Some("pw\n"))
-            .status
-            .success()
-    );
+    ok(inim(&p, &["init", "--passphrase-stdin"], Some("pw\n")));
     let nsec = "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5\n";
-    let o = inim(&p, &["identity", "import", "--stdin"], Some(nsec));
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = ok(inim(&p, &["identity", "import", "--stdin"], Some(nsec)));
     assert!(String::from_utf8_lossy(&o.stdout).contains("warning:"));
     let o = inim(&p, &["--format", "json", "identity", "generate"], None);
     assert_eq!(o.status.code(), Some(1));
@@ -176,9 +189,9 @@ fn e3_agent_keyfile_profile() {
     let t = tempfile::tempdir().expect("tmp");
     let p = t.path().join("profile");
     let kf = t.path().join("agent.kek");
-    assert!(inim(&p, &["daemon", "start"], None).status.success());
+    ok(inim(&p, &["daemon", "start"], None));
     let _stop = Stop(&p);
-    let o = inim(
+    ok(inim(
         &p,
         &[
             "init",
@@ -188,20 +201,67 @@ fn e3_agent_keyfile_profile() {
             kf.to_str().expect("utf8"),
         ],
         None,
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(inim(&p, &["daemon", "stop"], None).status.success());
-    assert!(inim(&p, &["daemon", "start"], None).status.success());
+    ));
+    ok(inim(&p, &["daemon", "stop"], None));
+    ok(inim(&p, &["daemon", "start"], None));
     let info = json(&inim(&p, &["--format", "json", "info"], None));
     assert_eq!(info["state"], "unlocked");
     assert_eq!(info["unlock"]["lock_timeout_s"], 0);
     // After an explicit lock, `inim unlock` (no secret) re-reads the key file.
-    assert!(inim(&p, &["lock"], None).status.success());
-    assert!(inim(&p, &["unlock"], None).status.success());
+    ok(inim(&p, &["lock"], None));
+    ok(inim(&p, &["unlock"], None));
+}
+
+/// E4: `daemon stop` returns once the profile is free, so a `daemon start`
+/// right after it can have it. The owner here answers like inimd, removes its
+/// socket and lets go of the profile a second later (inimd on a busy disk:
+/// the restart in E1, run 51050435965).
+#[test]
+fn e4_stop_frees_the_profile() {
+    let t = tempfile::tempdir().expect("tmp");
+    let paths = ProfilePaths::new(t.path().join("profile"));
+    inim_core::profile::ensure_private_dir(&paths.dir).expect("profile dir");
+    let lock = File::create(paths.lock()).expect("lock file");
+    lock.try_lock().expect("own the profile");
+    inim_ipc::write_token(&paths.token()).expect("token");
+    let listener = UnixListener::bind(paths.socket()).expect("socket");
+    let freed = Arc::new(AtomicBool::new(false));
+    let owner = {
+        let (freed, socket) = (freed.clone(), paths.socket());
+        std::thread::spawn(move || {
+            let (mut w, _) = listener.accept().expect("client");
+            let mut r = BufReader::new(w.try_clone().expect("clone"));
+            for method in ["hello", "shutdown"] {
+                let mut line = String::new();
+                r.read_line(&mut line).expect("request");
+                let req: Value = serde_json::from_str(&line).expect("json");
+                assert_eq!(req["method"], method);
+                w.write_all(&inim_ipc::response_line(&req["id"], Ok(json!({}))))
+                    .expect("answer");
+            }
+            std::fs::remove_file(&socket).expect("remove the socket");
+            std::thread::sleep(Duration::from_secs(1));
+            freed.store(true, Ordering::SeqCst);
+            drop(lock);
+        })
+    };
+    let o = inim(&paths.dir, &["daemon", "stop"], None);
+    let free = freed.load(Ordering::SeqCst);
+    owner.join().expect("owner");
+    ok(o);
+    assert!(free, "`daemon stop` returned while the profile was owned");
+    assert!(!paths.is_owned().expect("lock file"));
 }
 
 fn text(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
 }
 
 /// NU7 (Phase 4 WP5b): the node commands through `inim`, inimd attached to
@@ -213,7 +273,7 @@ fn nu7_cli_node_commands() {
     let kf = t.path().join("agent.kek");
     let i2cp = t.path().join("none-i2cp.sock");
     let ctl = t.path().join("none-ctl.sock");
-    let o = inim(
+    ok(inim(
         &p,
         &[
             "daemon",
@@ -224,10 +284,9 @@ fn nu7_cli_node_commands() {
             ctl.to_str().expect("utf8"),
         ],
         None,
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    ));
     let _stop = Stop(&p);
-    let o = inim(
+    ok(inim(
         &p,
         &[
             "init",
@@ -237,18 +296,17 @@ fn nu7_cli_node_commands() {
             kf.to_str().expect("utf8"),
         ],
         None,
-    );
-    assert!(o.status.success());
+    ));
     let id = json(&inim(
         &p,
         &["--format", "json", "identity", "generate"],
         None,
     ));
     let npub = id["identity"]["npub"].as_str().expect("npub").to_owned();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while json(&inim(&p, &["--format", "json", "info"], None))["node"]["state"] != "running" {
-        assert!(std::time::Instant::now() < deadline, "node not running");
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(Instant::now() < deadline, "node not running");
+        std::thread::sleep(Duration::from_millis(200));
     }
     let o = inim(&p, &["info"], None);
     assert!(
@@ -258,12 +316,13 @@ fn nu7_cli_node_commands() {
     );
 
     // text: the URI first, then the id
-    let o = inim(
+    let before = unix_now();
+    let o = ok(inim(
         &p,
         &["invite", "create", "--ttl", "1h", "--name", "Me"],
         None,
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    ));
+    let after = unix_now();
     let out = text(&o);
     let mut lines = out.lines();
     assert!(lines.next().expect("uri").starts_with("inim://i/"));
@@ -275,12 +334,12 @@ fn nu7_cli_node_commands() {
     let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
     assert_eq!(list[0]["id"], id_line[3..]);
     assert_eq!(list[0]["auto_accept"], false);
-    let left = list[0]["expires_at"].as_u64().expect("expires")
-        - std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("time")
-            .as_secs();
-    assert!((3590..=3600).contains(&left), "{left}");
+    // one hour from a moment inside `invite create`, however long that took
+    let expires = list[0]["expires_at"].as_u64().expect("expires");
+    assert!(
+        (before + 3600..=after + 3600).contains(&expires),
+        "{expires}: called {before}, answered {after}"
+    );
     // a wrong lifetime is a usage error of the CLI
     assert_eq!(
         inim(&p, &["invite", "create", "--ttl", "10x"], None)
@@ -334,20 +393,33 @@ fn nu7_cli_node_commands() {
         .stderr(Stdio::null())
         .spawn()
         .expect("follow");
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert!(inim(&p, &["lock"], None).status.success());
-    std::thread::sleep(std::time::Duration::from_secs(1));
+    let events = follow.stdout.take().expect("follow output");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(events).lines().map_while(Result::ok) {
+            let _ = tx.send(l);
+        }
+    });
+    // the next event of a type, waited for: a loaded machine is slow
+    let next = |kind: &str| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let l = rx
+                .recv_timeout(left)
+                .unwrap_or_else(|e| panic!("no {kind} from `events --follow`: {e}"));
+            let e: Value = serde_json::from_str(&l).expect("a JSON line");
+            if e["type"] == kind {
+                return e;
+            }
+        }
+    };
+    next("node.started");
+    ok(inim(&p, &["lock"], None));
+    let stopped = next("node.stopped");
+    assert_eq!(stopped["reason"], "lock");
     let _ = follow.kill();
-    let out = follow.wait_with_output().expect("follow output");
-    let seen: Vec<Value> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
-    assert!(
-        seen.iter()
-            .any(|e| e["type"] == "node.stopped" && e["reason"] == "lock"),
-        "{seen:?}"
-    );
+    let _ = follow.wait();
     // locked: node commands say so
     let o = inim(&p, &["--format", "json", "contacts", "list"], None);
     assert_eq!(json(&o)["error"]["data"]["code"], "locked");
@@ -361,7 +433,7 @@ fn nu8_cli_invite_revoke() {
     let kf = t.path().join("agent.kek");
     let i2cp = t.path().join("none-i2cp.sock");
     let ctl = t.path().join("none-ctl.sock");
-    let o = inim(
+    ok(inim(
         &p,
         &[
             "daemon",
@@ -372,10 +444,9 @@ fn nu8_cli_invite_revoke() {
             ctl.to_str().expect("utf8"),
         ],
         None,
-    );
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    ));
     let _stop = Stop(&p);
-    let o = inim(
+    ok(inim(
         &p,
         &[
             "init",
@@ -385,13 +456,11 @@ fn nu8_cli_invite_revoke() {
             kf.to_str().expect("utf8"),
         ],
         None,
-    );
-    assert!(o.status.success());
-    assert!(inim(&p, &["identity", "generate"], None).status.success());
+    ));
+    ok(inim(&p, &["identity", "generate"], None));
     let inv = json(&inim(&p, &["--format", "json", "invite", "create"], None));
     let id = inv["id"].as_str().expect("id").to_owned();
-    let o = inim(&p, &["invite", "revoke", &id], None);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = ok(inim(&p, &["invite", "revoke", &id], None));
     assert_eq!(text(&o).trim(), format!("{id} revoked"));
     let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
     assert_eq!(list[0]["state"], "revoked");

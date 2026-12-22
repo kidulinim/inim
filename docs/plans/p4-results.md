@@ -2038,4 +2038,27 @@ only: `crates/inim-transport/tests/`. Local stand runs with the correction
 (2 cores, fork router `0001` … `0022`): WP3 TS1 … TS22 PASS in 730 s, WP4
 SD1 … SD11 PASS in 1 125 s.
 
-Run of record: pending (one run for 5b, D3 and 5c, on this correction).
+Second run [51050435965](https://github.com/kidulinim/inim/actions/runs/51050435965)
+on `c4fa1e2` (that correction): `msrv` and `p4-stand` success (P1-P13 ok; TS13
+`a7_to_bob=0`, every row of WP3, WP4, 5a, 5b and 5c PASS); `core` invalid on
+one test of Phase 2, **E1**: `inim daemon start` right after `inim daemon
+stop`. A fault of the product since Phase 2 that the runner's speed brought
+out (its tests took 2.2 times as long as the run's before): `daemon stop`
+returned before `inimd` had let go of the profile
+([p2-test-matrix.md](p2-test-matrix.md), row E4). `daemon stop` now waits for
+the owner lock.
+
+Before the next run the tests that depend on real time (`cli.rs`,
+`daemon.rs`, `node_rpc.rs`, `lifecycle.rs`, the unit tests of `inim-core` and
+`inimd`) ran under a slow disk and a full processor made on purpose: one more
+weak test, NU5 (7 of 8 rounds red), and its cause in `inimd`: the profile
+locked by idle while a request was being served
+([p4-test-matrix.md](p4-test-matrix.md), row NU9). With both corrections,
+under the same load: `cli.rs` 10 of 10 rounds, `node_rpc.rs` 8 of 8,
+`daemon.rs` 8 of 8, `inimd`'s unit tests 12 of 12; before them `lifecycle.rs`
+20 of 20 and `inim-core`'s unit tests 5 of 5.
+With the fork's router (local, 2 cores): RD1 … RD9 PASS, NE1 … NE7 PASS (the
+text 3.0 s after the E3 in NE6, both 0.0 s after it in NE7). The rest of job
+`core` was not run again: it does not use the changed code.
+
+Run of record: pending (one run for 5b, D3 and 5c, on these corrections).

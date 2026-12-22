@@ -404,15 +404,23 @@ fn nu3_methods_offline() {
     let nb = b.node()["npub"].as_str().expect("npub").to_owned();
 
     // invitations
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("time")
-        .as_secs();
+    let unix_now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_secs()
+    };
+    let before = unix_now();
     let inv = a.ok("invite.create", json!({ "name": "Alice" }));
+    let after = unix_now();
     let uri = inv["uri"].as_str().expect("uri").to_owned();
     assert!(uri.starts_with("inim://i/"));
-    let left = inv["expires_at"].as_u64().expect("expires") - before;
-    assert!((598..=602).contains(&left), "{left}");
+    // 600 s from a moment inside the call, however long the call took
+    let expires = inv["expires_at"].as_u64().expect("expires");
+    assert!(
+        (before + 598..=after + 602).contains(&expires),
+        "{expires}: called {before}, answered {after}"
+    );
     assert_eq!(inv["auto_accept"], false);
     assert_eq!(inv["state"], "outstanding");
     assert_eq!(

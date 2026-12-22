@@ -16,8 +16,8 @@
 //! The header is the only file readable while the profile is locked. It is
 //! deterministic CBOR (ADR-003 profile) and written atomically.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -61,6 +61,24 @@ impl ProfilePaths {
     }
     pub fn log(&self) -> PathBuf {
         self.dir.join("inimd.log")
+    }
+
+    /// True while a daemon owns the profile: it holds a `flock` on
+    /// [`lock`](Self::lock), which the kernel drops with the process. The
+    /// socket does not tell: a stopping daemon removes it first and lets go
+    /// of the profile last.
+    pub fn is_owned(&self) -> std::io::Result<bool> {
+        let f = match File::open(self.lock()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        // shared, and gone again with `f`: two askers do not see each other
+        match f.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
     }
 }
 

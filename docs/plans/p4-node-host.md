@@ -74,8 +74,12 @@ stopping happen under one lock (`life`) together with the core change, so a
 node can never start after the profile locked: a start reads the keys from
 the core under that lock, and a lock stops the node under it.
 
-The idle lock counts owner requests as activity: every node method touches
-the core's activity clock (`Core::touch`). `wait_events` does not — an agent
+The idle lock counts owner requests as activity, a node method from its
+start to its answer: while one is being served the profile does not lock, and
+the lock timeout runs from the answer (`Core::touch`; row NU9). The first
+request after an unlock waits while the node opens, and on a slow machine
+that takes longer than a short lock timeout. A request that hangs holds the
+lock off for 10 minutes at most. `wait_events` is not activity — an agent
 that only follows events does not keep the profile unlocked.
 
 ## 4. Keys and files

@@ -537,13 +537,19 @@ fn daemon_start(dir: &Path, platform: Platform, router: &RouterFlags) -> Result<
     }
 }
 
+/// Stops inimd and returns once it has let go of the profile. Not when its
+/// socket is gone: inimd removes that a moment earlier, and a
+/// `daemon start` in between would find the profile still owned.
 fn daemon_stop(dir: &Path) -> Result<Value, Fail> {
     let mut c = connect(dir)?;
     c.call("shutdown", &NoParams {})?;
-    let sock = inim_core::ProfilePaths::new(dir).socket();
+    let paths = inim_core::ProfilePaths::new(dir);
     // inimd stops its router first (SIGTERM, SIGKILL after 10 s)
     let deadline = Instant::now() + Duration::from_secs(40);
-    while sock.exists() {
+    while paths
+        .is_owned()
+        .map_err(|e| Fail::Other(format!("{}: {e}", paths.lock().display())))?
+    {
         if Instant::now() > deadline {
             return Err(Fail::Other("inimd did not stop within 40 s".into()));
         }

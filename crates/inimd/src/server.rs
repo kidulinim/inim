@@ -3,6 +3,7 @@
 //! database work never runs on the async workers).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,9 @@ use crate::node_host::{EventLog, NodeHost};
 
 /// Concurrent client connections (CLI, later agents).
 const MAX_CONNECTIONS: usize = 32;
+/// The longest a single request holds the idle lock off: one that hangs must
+/// not keep the profile unlocked for good.
+const SERVING_MAX: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
 pub struct Daemon {
@@ -44,6 +48,24 @@ pub struct Daemon {
     /// Held while the node starts or stops together with a core change, so
     /// the node never runs while the profile is locked.
     pub life: tokio::sync::Mutex<()>,
+    /// Node requests being served ([`Serving`]): the idle lock waits.
+    pub serving: AtomicUsize,
+}
+
+/// A node request being served: until it is answered the profile is in use.
+struct Serving(Arc<Daemon>);
+
+impl Serving {
+    fn new(d: &Arc<Daemon>) -> Serving {
+        d.serving.fetch_add(1, Ordering::SeqCst);
+        Serving(d.clone())
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.serving.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Daemon {
@@ -164,7 +186,9 @@ fn node_info(d: &Daemon, v: &mut Value) {
 }
 
 /// A node method: the node must be there (it starts if the profile is
-/// unlocked with an identity); the call counts as owner activity.
+/// unlocked with an identity). The call is owner activity from its start to
+/// its answer: the first one waits while the node opens, and a lock timeout
+/// shorter than that must not cut it off.
 async fn node_call(d: &Arc<Daemon>, job: crate::node_host::Job) -> Result<Value, RpcError> {
     let Some(node) = d.node.clone() else {
         return Err(RpcError::app(
@@ -172,19 +196,36 @@ async fn node_call(d: &Arc<Daemon>, job: crate::node_host::Job) -> Result<Value,
             "inimd has no router (start it with --router): no node, no network",
         ));
     };
+    let serving = Serving::new(d);
+    touch(d).await?;
+    let answer = async {
+        if !node.is_up() {
+            let _life = d.life.lock().await;
+            if !node.is_up() {
+                let keys = with_core_t(d, |c| c.node_keys()).await?;
+                node.start(keys, tokio::runtime::Handle::current());
+            }
+        }
+        node.call(job).await
+    };
+    tokio::pin!(answer);
+    let Ok(r) = tokio::time::timeout(SERVING_MAX, &mut answer).await else {
+        drop(serving);
+        return answer.await;
+    };
+    // the idle time runs from the answer
+    touch(d).await?;
+    drop(serving);
+    r
+}
+
+/// Owner activity for the idle lock.
+async fn touch(d: &Arc<Daemon>) -> Result<(), RpcError> {
     with_core_t(d, |c| {
         c.touch();
         Ok(())
     })
-    .await?;
-    if !node.is_up() {
-        let _life = d.life.lock().await;
-        if !node.is_up() {
-            let keys = with_core_t(d, |c| c.node_keys()).await?;
-            node.start(keys, tokio::runtime::Handle::current());
-        }
-    }
-    node.call(job).await
+    .await
 }
 
 /// `wait_events`: events after `since`, long-polling up to `timeout_ms`.
@@ -512,13 +553,17 @@ pub async fn serve(listener: UnixListener, d: Arc<Daemon>, mut shutdown: watch::
     }
 }
 
-/// Idle auto-lock (§9.3 lock timeout): the node stops first.
+/// Idle auto-lock (§9.3 lock timeout): the node stops first. Not while a node
+/// request is being served.
 pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
             _ = tick.tick() => {
+                if d.serving.load(Ordering::SeqCst) > 0 {
+                    continue;
+                }
                 let due = with_core_t(&d, |c| Ok(c.idle_lock_in(Instant::now())))
                     .await
                     .ok()
@@ -527,15 +572,76 @@ pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>)
                 if !due {
                     continue;
                 }
-                let _life = d.life.lock().await;
+                let life = d.life.lock().await;
                 if let Some(node) = &d.node {
                     node.stop("idle_lock").await;
                 }
                 let r = with_core_t(&d, |c| c.lock_if_idle(Instant::now())).await;
-                if let Err(e) = r {
-                    tracing::error!(code = ?e.app_code(), "idle lock failed");
+                drop(life);
+                match r {
+                    Ok(Some(_)) => {}
+                    // used again while the node stopped: unlocked, so the
+                    // node runs
+                    Ok(None) => d.reconcile_node().await,
+                    Err(e) => tracing::error!(code = ?e.app_code(), "idle lock failed"),
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inim_core::{CoreConfig, ProfilePaths, StateName};
+
+    fn state(d: &Daemon) -> StateName {
+        d.core.lock().expect("core").state()
+    }
+
+    /// NU9: a node request being served holds the idle lock off however long
+    /// it takes; the lock timeout runs from its answer.
+    #[tokio::test]
+    async fn nu9_idle_lock_waits_for_a_request() {
+        let t = tempfile::tempdir().expect("tmp");
+        let dir = t.path().join("p");
+        inim_core::profile::ensure_private_dir(&dir).expect("dir");
+        let mut core = Core::open(ProfilePaths::new(&dir), CoreConfig::default()).expect("open");
+        core.initialize(InitRequest {
+            unlock: InitUnlock::KeyFile(t.path().join("p.kek")),
+            lock_timeout_s: Some(1),
+        })
+        .expect("initialize");
+        let d = Arc::new(Daemon {
+            core: Arc::new(Mutex::new(core)),
+            token: Zeroizing::new(String::new()),
+            profile_dir: dir,
+            shutdown_tx: watch::channel(false).0,
+            router: None,
+            router_go: watch::channel(false).0,
+            node: None,
+            events: Arc::new(EventLog::new()),
+            life: tokio::sync::Mutex::new(()),
+            serving: AtomicUsize::new(0),
+        });
+        let request = Serving::new(&d);
+        let idle = tokio::spawn(idle_lock_loop(d.clone(), d.shutdown_tx.subscribe()));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(state(&d), StateName::Unlocked, "locked under a request");
+
+        // answered: activity, then idle
+        let answer = Instant::now();
+        touch(&d).await.expect("touch");
+        drop(request);
+        while state(&d) != StateName::Locked {
+            assert!(
+                answer.elapsed() < Duration::from_secs(60),
+                "not locked after the answer"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(answer.elapsed() >= Duration::from_secs(1), "locked early");
+        d.request_shutdown();
+        idle.await.expect("idle loop");
     }
 }

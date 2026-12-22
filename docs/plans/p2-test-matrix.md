@@ -9,7 +9,7 @@ appear as `... ok` in `test.log`.
 
 | Register | Rows |
 |---|---|
-| AC-P2-D01 `inimd` | D1, D2, D3, D6, D7 |
+| AC-P2-D01 `inimd` | D1, D2, D3, D6, D7, E4 |
 | AC-P2-D02 `inim info` | C14, E1 (text and JSON), D4 (`unlock.mode` shown) |
 | AC-P2-D03 identity import/export | C1–C3, C9, E1, E2, I1–I5 |
 | AC-P2-D04 SQLCipher | S1–S4, C12, P5 |
@@ -53,6 +53,27 @@ appear as `... ok` in `test.log`.
 | E1 | `e1_user_path` | `daemon start` → uninitialized; `init --passphrase-stdin`; `identity generate`; `info` JSON has the npub, mode, SQLCipher 4.x; text `info` shows npub and `unlock     passphrase`; wrong unlock exit 1 `bad_secret`; export without confirm exit 4, with `--confirm` prints `nsec1…`; `daemon stop`; `info` exit 3; restart → locked → unlock → same npub; daemon log holds neither passphrase nor nsec |
 | E2 | `e2_import` | `identity import --stdin` succeeds and prints the warning; `identity generate` then → exit 1, `identity_exists` in JSON |
 | E3 | `e3_agent_keyfile_profile` | `init --unlock keyfile` with no prompt; restart → unlocked, timeout 0; `lock` then `unlock` (no secret) re-reads the key file |
+| E4 | `e4_stop_frees_the_profile` | added 2026-12-22: `daemon stop` returns only once the profile is free: an owner that answers `shutdown`, removes its socket and holds the owner lock for a second more keeps the command waiting that second |
+
+**Row E4 (2026-12-22, after CI run 51050435965).** That run was red on E1,
+for the first time in 28 runs: `daemon start` failed right after `daemon
+stop`. The row is right; the command was not. `inim daemon stop` returned
+when `inimd`'s socket was gone, and `inimd` lets go of the profile (the
+`flock` on `inimd.lock`) a moment later; an `inimd` started in between exits
+with status 3, "profile is owned by another inimd". Measured locally, the
+moment is 0.4 ms (median of 40 stops, 4.6 ms at most), up to 36 ms with the
+disk and both cores busy. With the removal of the token file made 100 ms
+slower 2 of 20 restarts failed, with 300 ms 20 of 20, always with that
+message, and E1 failed at the same line as in CI (E3's restart too). The
+runner of that run was 2.2 times slower than the one before it (all tests
+4 631 s against 2 067 s) and 4.9 times where the tests mostly write to disk.
+`daemon stop` now waits until the owner lock is free. With the same delays,
+and with 1 s, E1 … E4 pass; with the old condition E4 fails every time.
+
+Also, tests only: a command in `cli.rs` that must succeed and does not now
+shows its status and output (that run's log had only the line number), and
+`daemon.rs` waits until `inimd` can be connected to, not until its socket
+file is there.
 
 ## Unit rows (named in the validator)
 

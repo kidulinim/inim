@@ -60,13 +60,18 @@ mod tests {
     #[test]
     fn second_owner_refused_until_release() {
         let d = tempfile::tempdir().expect("tmp");
-        let p = d.path().join("inimd.lock");
+        let paths = inim_core::ProfilePaths::new(d.path());
+        let owned = || paths.is_owned().expect("lock file");
+        assert!(!owned(), "no lock file yet");
+        let p = paths.lock();
         let a = acquire(&p).expect("first");
+        assert!(owned());
         match acquire(&p) {
             Err(OwnershipError::Owned(pid)) => assert_eq!(pid, std::process::id().to_string()),
             other => panic!("expected Owned, got {other:?}"),
         }
         drop(a);
+        assert!(!owned());
         acquire(&p).expect("after release");
     }
 }

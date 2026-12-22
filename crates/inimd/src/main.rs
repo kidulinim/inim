@@ -392,6 +392,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             node,
             events,
             life: tokio::sync::Mutex::new(()),
+            serving: std::sync::atomic::AtomicUsize::new(0),
         });
         // unlocked at start with an identity: the node starts now
         daemon.reconcile_node().await;
