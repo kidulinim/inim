@@ -240,9 +240,22 @@ end_strace() {
 # the other floodfill, i.e. it is known, eligible and NOT marked unreachable --
 # exactly the condition the LeaseSet flood needs. Fail fast (60 s) instead of
 # discovering it as "type-5 1/2" later.
+# e1-parse-ri.py's output for router <name>. i2pd rewrites router.info in place
+# (it empties the file, then writes it), six times in its first 20 ms, so one
+# read can find it empty: every failed stand start in ci-evidence up to run
+# 51090900172 was that. The identity never changes: read until it is there,
+# 10 s at most.
+ri_info() {
+  local out w=0
+  while [ $w -lt 50 ]; do
+    out=$(python3 "$HERE/e1-parse-ri.py" "$WDIR/$1/data/router.info" 2>/dev/null)
+    case "$out" in *ident_b64_full=*) printf '%s\n' "$out"; return 0 ;; esac
+    sleep 0.2; w=$((w + 1))
+  done
+  return 1
+}
 ff_abbr() {
-  python3 "$HERE/e1-parse-ri.py" "$WDIR/$1/data/router.info" 2>/dev/null \
-    | sed -n 's/^ident_b64_full=//p' | cut -c1-4
+  ri_info "$1" | sed -n 's/^ident_b64_full=//p' | cut -c1-4
 }
 ff_pair_gate() {
   local a1 a2 w=0 v12=0 v21=0
@@ -412,7 +425,7 @@ PY
   for name in $ALL_NAMES; do
     mf="$WDIR/$name/data/router.info"
     if [ -f "$mf" ] && [ -f "$HERE/e1-parse-ri.py" ]; then
-      meta=$(python3 "$HERE/e1-parse-ri.py" "$mf" 2>/dev/null | grep -aE 'b32|first4|ident' | tr '\n' ' ')
+      meta=$(ri_info "$name" | grep -aE 'b32|first4|ident' | tr '\n' ' ')
       echo "  $name: $meta" | tee -a "$WDIR/mapping.txt"
     fi
   done
@@ -430,7 +443,7 @@ PY
   for name in $FFS; do
     mf="$WDIR/$name/data/router.info"
     if [ -f "$mf" ] && [ -f "$HERE/e1-parse-ri.py" ]; then
-      b64=$(python3 "$HERE/e1-parse-ri.py" "$mf" 2>/dev/null | sed -n 's/^ident_b64_full=//p')
+      b64=$(ri_info "$name" | sed -n 's/^ident_b64_full=//p')
       [ -n "$b64" ] && ff_b64_map="$ff_b64_map $name=$b64"
     fi
   done

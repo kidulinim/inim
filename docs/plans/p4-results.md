@@ -2061,4 +2061,18 @@ With the fork's router (local, 2 cores): RD1 … RD9 PASS, NE1 … NE7 PASS (the
 text 3.0 s after the E3 in NE6, both 0.0 s after it in NE7). The rest of job
 `core` was not run again: it does not use the changed code.
 
-Run of record: pending (one run for 5b, D3 and 5c, on these corrections).
+Third run [51090900172](https://github.com/kidulinim/inim/actions/runs/51090900172)
+on `58daecf` (those corrections): `msrv` and `core` success (C1-C9 ok, 277
+tests, E4 and NU9 among them); `p4-stand` invalid: every row of WP3, 5a, 5b
+and 5c PASS, WP4's rows (SD1 … SD11) did not run, as neither of the two
+starts of their stand succeeded: "ff pair gate: cannot read floodfill
+identities". A fault of `i2pd-fork/scripts/e1-stand.sh`: it reads the second
+floodfill's `router.info` right after launching it, and `i2pd` empties and
+rewrites that file six times in its first 20 ms. All seven failed stand
+starts in `ci-evidence` are this one; the second attempt had hidden the
+others. The script now reads until the identity, which never changes, is
+there (10 s at most). With the write made 10, 20 and 40 ms slower the old
+script fails each time, the new one starts the stand each time. With the new
+script WP4's block ran locally on this code: SD1 … SD11 PASS, 1 333 s.
+
+Run of record: pending (one run for 5b, D3 and 5c, on this correction).
