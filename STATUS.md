@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| c4fa1e23558b45d71718a6511bce2f0cf56653fd | 2026-12-22T13:16:30Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51050435965 |
 | 4586a20ddd4d07e79425c2170a4d4e397496f3b8 | 2026-12-22T08:42:08Z | invalid | p4:failure | job=p4-stand P8:fail-row P8:pass-count P7:stand_wp3 P7:failed P7:count P7:rc | https://github.com/kidulinim/inim/actions/runs/50999359834 |
 | 4586a20ddd4d07e79425c2170a4d4e397496f3b8 | 2026-12-22T08:17:19Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/50999359834 |
 | 7fb942805a991c48dbeb9df35c596f1d79dc593c | 2026-12-21T16:29:47Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50829196489 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 58fceaaa582693c7c837a5a9e56576ab8928a231 | 2026-12-19T23:58:30Z | invalid | p4:failure | job=p4-stand P8:fail-row P8:pass-count P7:stand_wp3 P7:failed P7:count P7:rc | https://github.com/kidulinim/inim/actions/runs/50551344883 |
 | 58fceaaa582693c7c837a5a9e56576ab8928a231 | 2026-12-19T23:52:59Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/50551344883 |
 | 13b8ccf53a4b1e85cf474da22bb4be37d5a4ddab | 2026-12-19T21:43:16Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/50534702140 |
-| 13b8ccf53a4b1e85cf474da22bb4be37d5a4ddab | 2026-12-19T21:02:38Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50534702140 |
