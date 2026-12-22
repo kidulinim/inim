@@ -352,3 +352,52 @@ fn nu7_cli_node_commands() {
     let o = inim(&p, &["--format", "json", "contacts", "list"], None);
     assert_eq!(json(&o)["error"]["data"]["code"], "locked");
 }
+
+/// NU8 (patch 5c): `inim invite revoke`.
+#[test]
+fn nu8_cli_invite_revoke() {
+    let t = tempfile::tempdir().expect("tmp");
+    let p = t.path().join("profile");
+    let kf = t.path().join("agent.kek");
+    let i2cp = t.path().join("none-i2cp.sock");
+    let ctl = t.path().join("none-ctl.sock");
+    let o = inim(
+        &p,
+        &[
+            "daemon",
+            "start",
+            "--router-i2cp",
+            i2cp.to_str().expect("utf8"),
+            "--router-control",
+            ctl.to_str().expect("utf8"),
+        ],
+        None,
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let _stop = Stop(&p);
+    let o = inim(
+        &p,
+        &[
+            "init",
+            "--unlock",
+            "keyfile",
+            "--keyfile",
+            kf.to_str().expect("utf8"),
+        ],
+        None,
+    );
+    assert!(o.status.success());
+    assert!(inim(&p, &["identity", "generate"], None).status.success());
+    let inv = json(&inim(&p, &["--format", "json", "invite", "create"], None));
+    let id = inv["id"].as_str().expect("id").to_owned();
+    let o = inim(&p, &["invite", "revoke", &id], None);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(text(&o).trim(), format!("{id} revoked"));
+    let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
+    assert_eq!(list[0]["state"], "revoked");
+    let o = inim(&p, &["--format", "json", "invite", "revoke", &id], None);
+    assert_eq!(o.status.code(), Some(1));
+    let e = json(&o);
+    assert_eq!(e["error"]["data"]["code"], "refused");
+    assert_eq!(e["error"]["data"]["reason"], "not_outstanding");
+}

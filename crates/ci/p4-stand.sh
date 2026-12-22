@@ -27,7 +27,9 @@
 #        proxy that refuses; never two at once (--test-threads=1)
 #   WP5b crates/inimd/tests/e2e_stand.rs (rows NE1 … NE5, patch 5b) on a
 #        fresh stand of its own after WP5a, started as WP3's: two inimd,
-#        each running its node attached to the stand's srv and cli routers
+#        each running its node attached to the stand's srv and cli routers;
+#        then crates/inimd/tests/e2e_hello.rs (rows NE6, NE7, patch 5c) on
+#        the same stand with fresh profiles
 #
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
@@ -48,7 +50,8 @@
 #       p4-wp5.txt (one line per row), wp5-logs.tar.gz (each row's inimd.log
 #       and router.log), wp5b-stand-start.log, p4-wp5b-test.log, p4-wp5b.txt
 #       (one line per row), wp5b-logs.tar.gz (the two inimd logs),
-#       wp5b-routers.tar.gz (router logs, only when the WP5b test failed)
+#       p4-wp5c-test.log, p4-wp5c.txt, wp5c-logs.tar.gz (patch 5c),
+#       wp5b-routers.tar.gz (router logs, only when a WP5b or 5c test failed)
 # Exit: 0 only when the stand started and every test and mode passed.
 set -uo pipefail
 
@@ -261,11 +264,12 @@ pkill -f -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' 2>/dev/null || true
 WDIR5="$WDIR-wp5b"
 E1MAT5="$E1MAT-wp5b"
 SOCK5=$(mktemp -d /tmp/inim-p4w5-XXXXXX)
-rm -rf "$WDIR5" "$E1MAT5" "$OUT/wp5b"
+rm -rf "$WDIR5" "$E1MAT5" "$OUT/wp5b" "$OUT/wp5c"
 mkdir -p "$E1MAT5"
 echo "$SOCK5" > "$E1MAT5/ctl.enable"
 touch "$E1MAT5/srv-i2cp.enable"
 : > "$OUT/p4-wp5b.txt"
+: > "$OUT/p4-wp5c.txt"
 started5=0
 : > "$OUT/wp5b-stand-start.log"
 for attempt in 1 2; do
@@ -280,19 +284,28 @@ for attempt in 1 2; do
 done
 log "wp5b_stand_started attempts=$started5"
 rc_wp5b=1
+rc_wp5c=1
 if [ "$started5" != 0 ]; then
   t0=$(date +%s)
   ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
       cargo test -p inimd --test e2e_stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5b-test.log"
   rc_wp5b=${PIPESTATUS[0]}
   log "wp5b rc=$rc_wp5b seconds=$(( $(date +%s) - t0 ))"
+  # patch 5c: a text after an unlock or a restart, with WP4 D3's HELLO (rows
+  # NE6, NE7), on the same stand with fresh profiles
+  t0=$(date +%s)
+  ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
+      cargo test -p inimd --test e2e_hello --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5c-test.log"
+  rc_wp5c=${PIPESTATUS[0]}
+  log "wp5c rc=$rc_wp5c seconds=$(( $(date +%s) - t0 ))"
   WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" stop > "$OUT/wp5b-stand-stop.log" 2>&1
-  if [ "$rc_wp5b" != 0 ]; then
+  if [ "$rc_wp5b" != 0 ] || [ "$rc_wp5c" != 0 ]; then
     tar -czf "$OUT/wp5b-routers.tar.gz" -C "$WDIR5" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
   fi
 fi
 rm -rf "$SOCK5"
 [ -d "$OUT/wp5b" ] && tar -czf "$OUT/wp5b-logs.tar.gz" -C "$OUT" wp5b && rm -rf "$OUT/wp5b"
+[ -d "$OUT/wp5c" ] && tar -czf "$OUT/wp5c-logs.tar.gz" -C "$OUT" wp5c && rm -rf "$OUT/wp5c"
 
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] && [ "$rc_wp5b" = 0 ]
+[ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ]

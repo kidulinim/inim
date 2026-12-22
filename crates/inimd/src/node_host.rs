@@ -170,6 +170,8 @@ struct Status {
     starts: u64,
     step_errors: u64,
     stats: BTreeMap<&'static str, u64>,
+    /// The node's own counters (counts only, as the transport's).
+    counters: BTreeMap<&'static str, u64>,
 }
 
 #[derive(Debug)]
@@ -222,6 +224,7 @@ impl NodeHost {
                     starts: 0,
                     step_errors: 0,
                     stats: BTreeMap::new(),
+                    counters: BTreeMap::new(),
                 }),
                 events,
             }),
@@ -264,6 +267,7 @@ impl NodeHost {
             "session_options": self.net.session_options.keys().collect::<Vec<_>>(),
             "events": { "run": self.shared.events.run, "last": self.shared.events.last() },
             "transport": s.stats,
+            "counters": s.counters,
         })
     }
 
@@ -283,6 +287,9 @@ impl NodeHost {
             s.state = NodeState::Starting;
             s.detail = None;
             s.starts += 1;
+            // the counts of this run of the node, not of the one before
+            s.stats.clear();
+            s.counters.clear();
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let opts = NodeOptions {
@@ -456,6 +463,13 @@ fn node_thread(
             if let Ok(mut s) = shared.status.lock() {
                 s.stats = st;
             }
+        }
+        // the node's counters as of this pass (a small map; `info.node`
+        // reads them without waking the node)
+        if let Ok(mut s) = shared.status.lock()
+            && s.counters != *node.stats()
+        {
+            s.counters = node.stats().clone();
         }
         let wait = node
             .next_wake()

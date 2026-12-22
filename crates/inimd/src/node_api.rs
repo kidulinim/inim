@@ -377,7 +377,9 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                         .map(|r| {
                             json!({
                                 "id": hex::encode(r.id),
-                                "state": r.state,
+                                // stored as `expired` when revoked (D3)
+                                "state": if r.revoked_at.is_some() { "revoked" } else { r.state.as_str() },
+                                "revoked_at": r.revoked_at,
                                 "auto_accept": r.auto_accept,
                                 "expires_at": r.expires_at,
                                 "consumed_by": npub_opt(&r.consumed_by),
@@ -426,6 +428,17 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     .map_err(node_err)?
                     .ok_or_else(|| not_found("invitation"))?;
                 Ok(json!({ "id": hex::encode(id), "state": st }))
+            })
+        })(),
+        "invite.revoke" => (|| {
+            let p: IdParams = parse_params(raw)?;
+            let id = parse_id16(&p.id)?;
+            job(move |n, now| {
+                n.revoke_invitation(&id, now).map_err(node_err)?;
+                Ok(json!({
+                    "id": hex::encode(id),
+                    "state": n.invitation_state(&id).map_err(node_err)?,
+                }))
             })
         })(),
         "enrollment.state" => (|| {

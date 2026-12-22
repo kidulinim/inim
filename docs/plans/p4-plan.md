@@ -222,7 +222,10 @@ end-to-end runs of WP6. Two patches (2026-12-20): **5a** the router under
 stop ([p4-router.md](p4-router.md); rows RU1 … RU5, RD1 … RD9 with the
 fork's router); **5b** the node and the transport inside `inimd` after
 unlock, the RPC methods and the CLI commands ([p4-node-host.md](p4-node-host.md);
-rows NU1 … NU7, NE1 … NE5 on a stand of their own).
+rows NU1 … NU7, NE1 … NE5 on a stand of their own); **5c** on WP4 D3:
+`invite.revoke`, and the rows NE6, NE7 (after an unlock and after a restart,
+the texts within 60 s of the lane's first E3, with D3's `HELLO`), one run of
+record with D3.
 
 **WP6 — Two real routers end to end.**
 (a) Stand: two `inimd` with fork routers on loopback, the whole path —

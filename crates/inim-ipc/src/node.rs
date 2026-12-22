@@ -43,7 +43,7 @@ pub struct InviteAcceptParams {
     pub note: Option<String>,
 }
 
-/// `invite.state`, `link.revoke`: one id.
+/// `invite.state`, `invite.revoke`, `link.revoke`: one id.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdParams {

@@ -191,6 +191,8 @@ enum InviteCmd {
         #[arg(long)]
         note: Option<String>,
     },
+    /// Revoke one of my one-time invitations before it is used.
+    Revoke { id: String },
     /// The state of my invitation <id>, or with --inviter of my request on theirs.
     Status {
         id: String,
@@ -672,6 +674,9 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         note: note.clone(),
                     },
                 )?,
+                InviteCmd::Revoke { id } => {
+                    c.call("invite.revoke", &IdParams { id: id.clone() })?
+                }
                 InviteCmd::Status { id, inviter: None } => {
                     c.call("invite.state", &IdParams { id: id.clone() })?
                 }
@@ -1103,6 +1108,9 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
             s(&v["inviter"]),
             s(&v["state"])
         ),
+        Cmd::Invite {
+            action: InviteCmd::Revoke { .. },
+        } => format!("{} {}", s(&v["id"]), s(&v["state"])),
         Cmd::Send { .. } => format!("{} ({})", s(&v["app_event_id"]), s(&v["state"])),
         Cmd::Messages { .. } => render_messages(v),
         Cmd::Contacts {

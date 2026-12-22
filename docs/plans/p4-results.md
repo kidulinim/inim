@@ -1977,3 +1977,51 @@ patch):
 | MW8 | `info.transit.applied` inverted | RD1 |
 | MW9 | the reason of a failed start is not the `INIM fork` line | RU5 |
 | MW10 | `.su3` reseeding on the I2P network without certificates allowed | RU3 |
+
+### Patch 5c — `invite.revoke`; a text after an unlock or a restart with `HELLO`
+
+Implemented 2026-12-21/22 (L2, first expert) on WP4 patch D3; criteria in
+[p4-test-matrix.md](p4-test-matrix.md) "Patch 5c". `inimd`: `invite.revoke`,
+`invite.list`'s `revoked` and `revoked_at`, `info.node`'s `counters`; `inim
+invite revoke`; the test `stand_wp5c` on WP5b's stand; `p4-evidence.sh` P13.
+
+Local stand runs (2 cores; fork router `0001` … `0022`; the WP5b/5c block of
+`p4-stand.sh` as the job runs it). Times in seconds: the first E3 of Bob's
+lane after the unlock or the start, and the text (NE7: both texts) after the
+unlock or the start.
+
+| Run | Node | NE3, NE4 | NE6 | NE7 |
+|---|---|---|---|---|
+| 1 | preliminary D3 | 114, 31 | FAIL: E3 16, no text at 60 | FAIL: E3 17, not both at 60 |
+| 2 (5c rows only) | preliminary D3 | — | FAIL: E3 14, no text at 60 | PASS 21, before any `HELLO` |
+| 3 | final D3 | 23, 12 | PASS: text 11.6 | PASS: E3 25.6, texts 25.6 |
+| 4 (5c rows only) | final D3 | — | PASS: E3 31.1, text 31.6 | PASS: E3 25.6, texts 25.6 |
+| 5 (5c rows only), control | final D3, no `HELLO` sent at all | — | FAIL: E3 38.1, no text at 98.4 | PASS 15.6 (see 3 below) |
+| 6 (5c rows only), control | final D3, no `HELLO` after the restart | — | PASS: E3 22.1, text 22.6 | FAIL: E3 17.1, not both at 77.3 |
+| 7 | final D3, the code of this patch | 23, 17 | PASS: E3 17.6, text 20.6 | PASS: E3 47.2, texts 48.7 |
+
+The whole workspace suite with D3 and 5c as job `core` runs it (2 cores,
+78 min): 275 passed, 0 failed, 19 ignored; every test of C1's list and every
+report line of C8's but X6 (its own step) there; `cargo fmt --check` and
+clippy clean.
+
+Found:
+
+1. **The preliminary D3's `HELLO` was lost to i2pd's New Session limit**
+   (runs 1 and 2; one New Session per 200 ms at a Destination, "Incoming
+   sessions come too often"): D3 finding 10 above.
+2. **`info.node` showed the counters of the node's run before** until the new
+   run's first pass (run 3: NE6 took the old `leaseset_verified` for the new
+   lane's E3, 0.0 s after the unlock, and so counted its 60 s from the
+   unlock). A start of the node now clears both sets of counters; run 4 is
+   with that.
+3. **NE7 stands on NE6.** In run 5 the session that Alice's router held with
+   Bob's lane was older than 120 s when NE7 came, because NE6 had failed
+   before it, and i2pd replaced it by itself. After a passed NE6 it is about
+   half a minute old, and NE7 needs the restart's `HELLO` (run 6).
+4. **What is left of the wait is the publication**: with `HELLO` the text is
+   there 0 … 3 s after the E3, and the E3 comes 15 … 47 s after the unlock or
+   the start (run 7's NE7 would have had 11 s left of the first form's 60 s).
+   For WP6 to measure on the real network.
+
+Run of record: pending (one run for 5b, D3 and 5c).

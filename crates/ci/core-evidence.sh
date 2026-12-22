@@ -10,7 +10,7 @@
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
-#       LN1 … LN4, RU1 … RU5, NU1 … NU7;
+#       LN1 … LN4, RU1 … RU5, NU1 … NU8;
 #       the rule of TS10, TS17, TS22: up_without_e3_rule) is listed as
 #       "... ok"
 #       (CRITERIA below is generated from those tables;
@@ -273,6 +273,8 @@ nu5_idle_lock
 nu6_concurrent_calls
 nu7_cli_node_commands
 cli_ttl_and_clean
+nu8_invite_revoke
+nu8_cli_invite_revoke
 "
 
 overall="$OVERALL"

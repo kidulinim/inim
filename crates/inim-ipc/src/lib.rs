@@ -327,6 +327,11 @@ pub const METHODS: &[MethodSpec] = &[
     ),
     m("invite.state", false, "the state of one of my invitations"),
     m(
+        "invite.revoke",
+        true,
+        "revoke one of my one-time invitations before it is used",
+    ),
+    m(
         "enrollment.state",
         false,
         "the state of my request on someone's invitation",

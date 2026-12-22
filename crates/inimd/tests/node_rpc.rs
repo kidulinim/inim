@@ -1,5 +1,6 @@
 //! The node inside inimd without a network (Phase 4 WP5b): rows NU1 … NU6
-//! of docs/plans/p4-test-matrix.md (NU7: crates/inim-cli/tests/cli.rs).
+//! of docs/plans/p4-test-matrix.md (NU7: crates/inim-cli/tests/cli.rs);
+//! patch 5c: NU8 (`invite.revoke`).
 //! Each inimd is attached to socket paths where nothing listens: the node
 //! and the transport run, the transport keeps reconnecting, and everything up
 //! to the network can be checked.
@@ -815,4 +816,75 @@ fn nu6_concurrent_calls() {
     assert_eq!(d.node()["step_errors"], 0);
     assert_eq!(d.stop().code(), Some(0));
     println!("NU6 PASS {total} calls");
+}
+
+/// NU8 (patch 5c): `invite.revoke` over the node's `revoke_invitation`
+/// (WP4 patch D3).
+#[test]
+fn nu8_invite_revoke() {
+    let t = tempfile::tempdir().expect("tmp");
+    let tmp = t.path();
+    let dir = tmp.join("r");
+    let d = ready(tmp, "r");
+    let i1 = d.ok("invite.create", json!({}));
+    let i2 = d.ok("invite.create", json!({ "auto_accept": true }));
+    let r = d.ok("invite.revoke", json!({ "id": i1["id"] }));
+    assert_eq!(r["id"], i1["id"]);
+    assert_eq!(r["state"], "revoked");
+    assert_eq!(
+        d.ok("invite.state", json!({ "id": i1["id"] }))["state"],
+        "revoked"
+    );
+    let list = d.ok("invite.list", json!({}));
+    let row = |l: &Value, id: &Value| {
+        l.as_array()
+            .expect("list")
+            .iter()
+            .find(|x| x["id"] == *id)
+            .cloned()
+            .expect("listed")
+    };
+    let r1 = row(&list, &i1["id"]);
+    assert_eq!(r1["state"], "revoked");
+    assert!(r1["revoked_at"].as_u64().is_some());
+    let r2 = row(&list, &i2["id"]);
+    assert_eq!(r2["state"], "outstanding", "the other invitation untouched");
+    assert_eq!(r2["revoked_at"], Value::Null);
+    assert_eq!(
+        d.refused("invite.revoke", json!({ "id": i1["id"] })),
+        "not_outstanding"
+    );
+    assert_eq!(
+        d.refused("invite.revoke", json!({ "id": "00".repeat(16) })),
+        "unknown_invitation"
+    );
+    assert_eq!(
+        d.code("invite.revoke", json!({ "id": "xyz" })),
+        "invalid_params"
+    );
+    assert_eq!(d.code("invite.revoke", json!({})), "invalid_params");
+    let names: Vec<String> = d.ok("describe", json!({}))["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(names.iter().any(|n| n == "invite.revoke"));
+    assert_eq!(d.node()["step_errors"], 0);
+    assert_eq!(d.stop().code(), Some(0));
+    // after a restart (key file: unlocked at start) still revoked
+    let d = Daemon::start(&dir, &attach_args(tmp));
+    d.wait_node("running", 30);
+    assert_eq!(
+        d.ok("invite.state", json!({ "id": i1["id"] }))["state"],
+        "revoked"
+    );
+    assert_eq!(
+        row(&d.ok("invite.list", json!({})), &i1["id"])["state"],
+        "revoked"
+    );
+    assert_eq!(d.stop().code(), Some(0));
+    println!(
+        "NU8 PASS revoked, listed revoked, refusals not_outstanding and unknown_invitation, revoked after a restart"
+    );
 }

@@ -24,7 +24,7 @@ the same socket). The node and the transport are WP3/WP4's, unchanged:
 | the methods of plan §4 and spec §10.2: invitations, requests, links, block, contacts, revoke, send, messages, events, SAS, transport offers | idempotency keys, capabilities per agent token, approvals, durable event cursors, JSON Schema in `describe`, the frozen API reference (Phase 6, AC-P6-D01 … D09) |
 | `inim` commands for each method | group commands, profile commands (later phases) |
 | an in-memory event log with long-poll (`wait_events`) | events kept across restarts (Phase 6) |
-| — | revoking a one-time invitation: the node has no such operation yet (asked from WP4) |
+| revoking a one-time invitation: `invite.revoke`, `inim invite revoke` (patch 5c, over WP4 D3's `revoke_invitation`) | — |
 | — | discovery by npub (WP4, the second expert's next patch; its methods are added when it lands) |
 
 ## 2. Where the node runs
@@ -50,9 +50,10 @@ itself — so the node can start before the router is ready.
 
 `info.node`: `state` (`stopped`, `starting`, `running`, `failed`;
 `not_configured` without a router), `detail`, `npub`, `started_at`,
-`starts`, `step_errors`, `router` (`supervised` or `attached`), the socket
+`starts`, `step_errors`, the node's counters (5c; counts only), `router` (`supervised` or `attached`), the socket
 paths, the names of the session options, the event log's `run` and last id,
-and the transport's counters (counts only).
+and the transport's counters (counts only). Both sets of counters are the
+current run of the node's: a start clears them.
 
 ## 3. When it runs
 
@@ -126,6 +127,7 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `invite.preview` {uri} | reads an invitation | inviter, id, link, expires_at, auto_accept, name (untrusted) |
 | `invite.accept` {uri, name, note} | sends the enrollment request | id, inviter, link, state |
 | `invite.state` {id} / `enrollment.state` {id, inviter} | states | state |
+| `invite.revoke` {id} (5c) | revokes an outstanding one of mine (WP4 D3) | id, state `revoked`; `refused` `not_outstanding` / `unknown_invitation` |
 | `enrollment.sas` {npub} | six digits to compare by voice | sas |
 | `requests.list` | waiting requests (ask invitations, link queues) | id, link, npub, name and note (untrusted), received_at |
 | `requests.accept` {id, npub} / `requests.reject` {id, npub, block} | decide | state (`accepted`, `rejected`), blocked |
@@ -169,7 +171,7 @@ start when `inimd` restarted. Durable cursors are Phase 6.
 ## 7. CLI
 
 `inim invite create [--ttl 10m] [--auto-accept] [--name N] | list | preview URI |
-accept URI [--name N] [--note T] | status ID [--inviter NPUB]`,
+accept URI [--name N] [--note T] | revoke ID (5c) | status ID [--inviter NPUB]`,
 `inim requests list | accept ID NPUB | reject ID NPUB | block ID NPUB`,
 `inim link create [--ttl …] [--name N] | list | revoke ID`,
 `inim contacts list | rename NPUB PETNAME | revoke NPUB | revocation NPUB |
@@ -198,6 +200,19 @@ after a restart, and once more than 300 s after a restart. Rows NE3 and NE4 allo
 the peer is heard again after a restart, or the fork taking a New Session
 from a key whose session it cannot use) is for WP4 and the fork (L1) to weigh,
 with WP6 (b)'s measurements on the real network.
+
+**Shortened by WP4 patch D3 (`HELLO`), checked by patch 5c.** The two experts
+chose the node: a lane that opened (a start, an unlock, an E5 down) sends
+each contact placed in it a `HELLO` after its first E3; the contact's node
+hands A6 and A5 for that lane (fork patch 0001 ends its router's stale
+session) and sends every waiting frame at once (ADR-005 "Implementation
+notes (patch D3)"; owner decision 2026-12-21 on what it tells contacts).
+Rows NE6 and NE7 (patch 5c) require the text within 60 s of the first E3 of
+the lane after an unlock and after a restart, and that E3 within 180 s; NE3
+and NE4 keep 600 s. What is left of the wait is the router's publication
+(10 … 47 s from the unlock to the E3 on the two experts' stands, most of it
+tunnels, i2pd's 20 s between two publications and its read-back); WP6
+measures it on the real network.
 
 ## 9. Verification
 

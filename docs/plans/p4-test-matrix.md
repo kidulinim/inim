@@ -1043,3 +1043,60 @@ kept when the test fails (`wp5b-routers.tar.gz`). Evidence: `p4-evidence.sh`
 **P12**: rows NE1 … NE5 in this order, each PASS; `stand_wp5b ... ok`,
 `1 passed`, no FAILED; the stand started in 1 or 2 attempts; `wp5b rc=0`
 (`validation: P1-P12 ok`). `core-evidence.sh` C1 lists the NU tests.
+
+### Patch 5c — `invite.revoke`; a text after an unlock or a restart with `HELLO` (jobs `core` and `p4-stand`)
+
+Criteria fixed on 2026-12-22, before the first run. On WP4 patch D3
+(`revoke_invitation`; `HELLO` when a lane opens and the reset it brings,
+ADR-005 "Implementation notes (patch D3)"); one run of record with D3 on the
+commit on top. `inimd` adds `invite.revoke {id}` and `inim invite revoke
+<id>`; `invite.list` shows a revoked invitation as `revoked` with its
+`revoked_at` (the node stores it as `expired`, migration `0009`); `info.node`
+shows the node's counters (counts only). NE3 and NE4 keep their criteria
+(600 s); NE6 and NE7 are the rows `HELLO` was made for (the 5b design's §8).
+
+**NE6 and NE7 count from the first E3 of Bob's lane** (changed on 2026-12-22,
+before the first CI run; the first form allowed 60 s from the unlock and from
+the start). A `HELLO` leaves at that E3 (ADR-005 D3 note 1), as row HL3
+measures it on the simulated network. The time to it is the router's own
+publication — tunnels, the store, a wait of at least 20 s when the LeaseSet
+changed meanwhile (`PUBLISH_MIN_INTERVAL`), the read-back 5 … 7 s later —
+which neither D3 nor 5c changes: 10 … 47 s on the first expert's stand,
+45 s once on the second expert's, where NE6 then took 45.3 s of its 60 s with the `HELLO`, the reset and the text inside one second. That
+E3 has a limit of its own (180 s), and both times are reported. Each row
+still fails without its `HELLO` (two control runs on the first expert's
+stand with the sending switched off, 2026-12-22): NE6 no text 60 s after the
+E3 (98 s after the unlock); NE7, with NE6's `HELLO` sent and only the
+restart's not, the two texts not there 60 s after the E3 (77 s after the
+start). NE7 follows NE6 by 10 s instead of 75 s from the
+unlock: D3's final limit is one reset per contact in 5 s, not in a minute,
+and the short time keeps the session that Alice's router holds with Bob's
+lane younger than the 120 s after which i2pd replaces it without a `HELLO`.
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| NU8 | a profile with its node `running` (attached, no network): `invite.revoke` of an outstanding invitation answers its id and state `revoked`; `invite.state` `revoked`; in `invite.list` it is `revoked` with a `revoked_at`, another invitation still `outstanding` with none; the same id again: `refused`, reason `not_outstanding`; an unknown id: `refused`, reason `unknown_invitation`; a malformed or missing id: `invalid_params`; `describe` lists `invite.revoke`; `step_errors` 0; after `inimd` restarts (key file), still `revoked` in `invite.state` and `invite.list`. Through `inim`: `invite revoke <id>` prints `<id> revoked`, `invite list` shows it `revoked`, a second `invite revoke` exits 1 with `refused`, reason `not_outstanding` | `nu8_invite_revoke`, `nu8_cli_invite_revoke` |
+
+Rows on the stand (job `p4-stand`, `crates/inimd/tests/e2e_hello.rs`, test
+`stand_wp5c`, on WP5b's stand after `stand_wp5b`, fresh profiles; Alice's
+`inimd` attached to `srv`, Bob's to `cli`, the same options as NE1 … NE5).
+Setup, not a row: both nodes `running`; Alice's invitation (`auto_accept`)
+used by Bob, `enrollment.established` on both sides within 600 s, one 1:1
+conversation each within 300 s, a text each way delivered once within 300 s
+(a failed setup fails both rows).
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| NE6 | Bob `lock`s (node `stopped`); Alice sends Bob a text (accepted); 15 s later Bob `unlock`s: his lane gets its first E3, and the text arrives exactly once | the E3 180 s from the unlock's answer; the text 60 s from the E3 (before it counts too) |
+| NE7 | 10 s after NE6, Bob's `inimd` stops (`shutdown`, exit 0); Alice sends Bob a text; 10 s later Bob's `inimd` starts again (key file): its node `running` within 60 s, Bob sends Alice a text; his lane gets its first E3, and both texts arrive exactly once; then both `inimd` stop (exit 0) and the stand's `srv` and `cli` still accept on their control sockets | the E3 180 s from the start's answer; both texts 60 s from the E3 (before it counts too) |
+
+The E3 is read from `info.node`'s counter `leaseset_verified` (Bob's lane is
+his only Destination, and the counters start with the node), polled every
+0.5 s.
+The test writes `WP5c NE6 …`, `WP5c NE7 …` (PASS or FAIL) with the measured
+times and both nodes' `hello` counters (not criteria) into `p4-wp5c.txt`, the two
+`inimd` logs into `wp5c/` (`wp5c-logs.tar.gz`); the routers' logs are kept when
+it fails (`wp5b-routers.tar.gz`). Evidence: `p4-evidence.sh` **P13**: rows
+NE6, NE7 in this order, each PASS; `stand_wp5c ... ok`, `1 passed`, no FAILED;
+`wp5c rc=0` (`validation: P1-P13 ok`). `core-evidence.sh` C1 lists the two
+NU8 tests.
