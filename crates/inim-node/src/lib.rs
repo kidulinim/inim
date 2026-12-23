@@ -13,20 +13,25 @@
 //! implements the same contract.
 
 pub mod db;
+pub mod keeper;
 mod link;
 mod node;
 pub mod profile;
 #[cfg(feature = "sim")]
 pub mod sim;
+#[cfg(feature = "sim")]
+pub mod sim_netdb;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
-    ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, CrashPoint, ENROLL_CLOSE_S, ENROLL_LINGER_S,
-    EnrollRequestView, GroupStatus, InvitationView, InviteOptions, LINK_RATE_PER_HOUR,
-    LINK_REQUEST_S, LinkOptions, LinkView, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE,
-    MAX_LINKS, MAX_OUTSTANDING_INVITES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S,
-    OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, RecoveryStatus, RejoinOffer,
-    RevocationState, RevocationStatus,
+    ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, CrashPoint, ENROLL_CLOSE_S,
+    ENROLL_LINGER_S, EnrollRequestView, GroupStatus, InvitationView, InviteOptions, KP_RENEW_S,
+    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE,
+    MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE, MAX_LINKS, MAX_OUTSTANDING_INVITES,
+    MAX_SEARCHES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S,
+    OfferCheck, OpId, READ_FLOODFILLS, READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer,
+    RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState, SearchView,
+    WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).

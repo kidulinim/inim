@@ -26,7 +26,8 @@ verified by CI run of record 50519613258, commit `71e8264`): section
 50639384884, commit `3975a69`), with the end of an unanswered offer
 (patch C2b, note 8; verified by CI run of record 50656747578, commit
 `2774432`): section
-[Implementation notes (patch C2)](#implementation-notes-patch-c2).
+[Implementation notes (patch C2)](#implementation-notes-patch-c2). Later
+notes: patches D1, D3, D4 and **D10** (a person found by npub, 2026-12-23).
 
 All INIM-own structures use the ADR-003 CBOR profile. Every signature is
 BIP-340 by the signer's npub over the 32-byte message
@@ -206,10 +207,10 @@ revoking it stops new requests at once.
 
 - **Creating a link** starts a link Destination with fresh keys and `lk`;
   the Invitation (`mode = link`) carries `lk_priv` openly. A profile may
-  hold several links (default cap 4), each revocable on its own. The
-  discovery link that makes a person findable by npub alone is one more
-  link of this kind, published under npub-derived slots
-  ([ADR-024](ADR-024-discovery-by-npub.md), owner 2026-12-17).
+  hold several links (default cap 4), each revocable on its own. (Being
+  found by npub alone needs no link: whoever looks for a person leaves a
+  one-time invitation in that person's request box,
+  [ADR-024](ADR-024-discovery-by-npub.md), owner 2026-12-22.)
 - **Requests.** A requester does steps 2–3 as above (bootstrap expiry =
   the request lifetime, 14 days). At the link Destination Alice's core does
   only cheap checks on arrival — size (≤ 4 fragments), CBOR, signature, link
@@ -306,6 +307,7 @@ key. Keys of other types (not all zero) are carried and ignored.
 |---|---|---|
 | **ContactCard** (`INIM/card/v1`) | `v`, `n` npub (32), `d`, `x`, `f`?, `t` created_at, `sig` | signer `n`; `f`: 1 … 16 feature names of 1 … 32 bytes `[a-z0-9._-]`, strictly ascending, absent when none (none are defined in v1; unknown ones are ignored); refused when `t` > now + 600 s (`future`) |
 | **Invitation** (`INIM/invite/v1`) | `v`, `m` mode (0 once, 1 link), `n` npub (32), `i` id (16), `d`, `x`, `k` client-auth key `ik`/`lk` (32), `e` expires_at?, `h` policy (0 ask, 1 auto-accept), `nm` name?, `sig` | signer `n`; once: `e` required, refused (`future`) when `e` > now + 7 days + 60 s; link: `h` = 0; expired when now > `e` + 60 s; at most 1 024 bytes (`too_large`, checked before decoding) |
+| **Box request** (`INIM/box-request/v1`, ADR-024 "The format (frozen)", 2026-12-23) | the fields of a one-time Invitation without `m`, `h` and a signature of their own, with `t`, name, note and extensions | signer `n`, over the npub of the box's owner as well; `e` at most 365 days after `t`, instead of the 7 days of an Invitation that is handed out; vectors `box.v1.json` |
 | **`ENROLL_REQ` body** (`INIM/enroll-req/v1`) | `v`, `i` id (16), `n` inviter npub (32), `dh` hash of the enrollment/link Destination (32), `c` the invitee's card, `kb` kBA_pub (32, a usable X25519 key), `ka` kAB_priv (32), `kp` KeyPackage (1 … 4 096 bytes), `r` nonce (16), `t` created_at, `nm` name?, `nt` note?, `sig` | signer: `c`'s npub (the card is verified first); refused when `t` > now + 600 s |
 | **`ENROLL_RESP` body** (`INIM/enroll-resp/v1`) | `v`, `i` id (16), `n` inviter npub (32), `q` SHA-256 of the request body bytes (32), `s` result (0 accepted, 1 consumed, 2 expired), `c` card (only with `s` = 0), `o`? the `kb` of the inviter's own open request to the invitee (only with `s` = 0; a usable X25519 key; added 2026-12-22, patch D4 note 1), `sig` | signer `n`; `c`'s npub = `n` |
 | `inim.transport.rotate.v1` | `v`, `s` (0 new key, 1 applied), `q` seq (≥ 1), `k` new client key (32, only with `s` = 0) | inside MLS, no signature of its own; `k` a usable X25519 key |
@@ -998,7 +1000,111 @@ also found the order in which the first form of note 1 hung.
 Left open, for discovery by npub (patch D10), where it becomes common: a
 contact that only one side removed. The other still has it as a contact and
 drops its new request (`enroll_already_contact`); both must remove the
-contact before they can meet again.
+contact before they can meet again. (Closed by note 5 of patch D10.)
+
+## Implementation notes (patch D10)
+
+Phase 4 WP4 patch D10.1, 2026-12-23: a person found by npub
+([ADR-024](ADR-024-discovery-by-npub.md), second edition) in `inim-node`
+(`node/search.rs`, `node/request_box.rs`, `keeper.rs`, migration `0010`) and
+`inim-wire` (`request_box`), on the simulated network (rows BF1, BF2, BK1 …
+BK4, BX1 … BX16, CR10 of [p4-test-matrix.md](../plans/p4-test-matrix.md)).
+What it changes for enrollment:
+
+1. **An invitation for one person.** The invitation in a box request is an
+   ordinary one-time invitation, `auto_accept`, stored with the npub it is
+   for (`box_search`). A request of any other npub is dropped and counted
+   (`enroll_not_for_requester`), not acknowledged. It lives as long as the
+   request, up to 365 days, has a limit of its own (32) and is not among the
+   invitations to hand out. The enrollment Destination stays open as long.
+2. **Looking for somebody is consent**, as an open request is (note 2 of
+   patch D4): a request of that person, at an invitation, a link or in my
+   box, is accepted without a decision; a search for a person whose request
+   waits already accepts it. The contact, made whichever way, ends the
+   search.
+3. **The person looked for may ask again**, as at a link: a newer request for
+   the same invitation takes the place of an earlier one whose answer it
+   never got, and the invitation is open to it again. That is needed because
+   a KeyPackage lives 30 days and a request up to a year: an owner that
+   accepted while the seeker was away **makes its request anew with a fresh
+   KeyPackage** once the old one has less than 5 days left
+   (`enroll_request_renewed`; the same invitation, card and keys). Without it
+   a seeker back after a month refused every retry (`enroll_kp_expired`) and
+   the two never met. For the same reason such a request does not hold up a
+   lane migration: it is rebuilt with the new card.
+4. **A request later than the card I hold: its sender has me no more** (the
+   first expert, 2026-12-23, who found the hole this closes). A node asks
+   nothing of a person it holds as a contact or has accepted, and the card in
+   a request or an answer is signed by the same clock as a request. So the
+   request of a contact, at an invitation, a link or in the box, says what
+   became of that contact, without a new field:
+
+   | The request of a contact | What is done |
+   |---|---|
+   | not later than the last thing that contact signed for me (its card, or the request I accepted) | dropped, as before: an old copy, a cell somebody brought back |
+   | later, the enrollment not finished | what was begun goes, on either side, with a group nobody wrote to; the request is taken **without a question**: both had agreed |
+   | later, the contact established | listed with `again`: "asks to be added again"; the user decides (note 5) |
+
+   Before, the second case hung for good: Alice asks Bob by his link, he
+   accepts, she takes the answer; he thinks better of it before the group is
+   made (blocks and unblocks her) and asks her by her link: she holds him as
+   a contact and dropped his request without a word. The same held with the
+   group made and its Welcome not arrived, and for an answer that was under
+   way. An acceptance whose answer is not acknowledged is D4's case (its
+   note 4), unchanged: rolled back, the new request shown.
+
+   The mirror of it on the side that receives an answer: one whose card is
+   older than the request of the same inviter that I accepted is dropped,
+   not acknowledged (`enroll_resp_given_up`): it gave that answer up.
+
+   What keeps the rule from misfiring:
+   - everything I sign for a person is later than what I signed for it
+     before, also within one second, and my card in an answer is not older
+     than my own request to it (else a request a second ahead reads as
+     written after I accepted);
+   - a request is neither made anew (note 3) nor rebuilt for a lane migration
+     while the person asked is a contact: the migration waits (`lane_busy`);
+   - one can look for a person beside an open request to it, so a request in
+     the box proves less when its sender asked me otherwise too: an
+     enrollment begun less than 2 minutes ago goes on, and an established
+     contact is asked about only if the request was written after I placed
+     it in its lane.
+5. **A contact that asks to be added again** (a new device with the same
+   nsec, or it removed me). Until I accept, nothing changes: it stays a
+   contact, texts to it are taken. Accepting revokes the old access in the
+   order of §7.9 B (A4, A6, A3) and then takes the request as any other, also
+   from the very Destination that was just revoked. After a crash in between
+   the request still waits. Rejecting is remembered by the request's time:
+   that one and older ones do not come up again, a newer one asks again. One
+   request per person is listed, the newest, whatever ways it came
+   (`asked_again`, `box_request`). What the application must say:
+   - **"This is a new acquaintance: compare the safety number again."** The
+     same request comes from whoever stole that person's nsec. The number is
+     another (the ids, the keys and maybe the addresses are), and a mark
+     "compared" belongs to the enrollment, never to the npub;
+   - the price of a yes: the device that person had loses access, and the
+     conversation so far is only read from then on;
+   - before the decision: what I write to the old conversation probably does
+     not arrive.
+
+   The old device's place in groups is not taken away by this: Phase 8.
+6. **Removing a contact ends its enrollment too.** `revoke_contact` while an
+   enrollment was not finished left it running: an answer still went out, a
+   group was made with a person that is no contact, and its Welcome went out
+   again with the next enrollment, to a KeyPackage that was gone. Now it ends
+   with the contact, on either side.
+7. **Which group is the enrollment's.** After a crash the group of an
+   enrollment was looked for among the groups shared with that person; with a
+   person met before, that found the old one. The groups shared when an
+   enrollment begins are remembered (`group_before`) and left out.
+8. **What a crash leaves.** A cell's place is stored before the record leaves
+   and forgotten after it was read back as gone, so an ended search is wiped
+   at the next start whatever interrupted it.
+
+Left open: two contacts that both move their lane (`migrate_lane`) while they
+do not hear each other (patch C2's `card.update` goes to the address the other
+no longer has). Neither finds the other, and each still reads as a contact;
+they remove each other and look for each other by npub.
 
 ## Destination migration (lost device)
 
@@ -1045,4 +1151,6 @@ key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand). The
 migration path and `transport.offer`: rows CU1 … CU5 and OF1 … OF6 (patch
 C2), OF7 (patch C2b); D06 and AC-T-10 close on the stand. Two people who ask
 each other at once, a request given up, a link asked again and a revoked
-contact the router lets through: rows CR1 … CR9, RV1 (patch D4).
+contact the router lets through: rows CR1 … CR9, RV1 (patch D4). A person
+found by npub, an enrollment given up under way and a contact that asks to be
+added again: rows BX1 … BX16, CR10 (patch D10).

@@ -1,16 +1,17 @@
 //! Phase 4 WP4 patch D4 on the simulated network: two people use each
-//! other's invitations or links (rows CR1 … CR7) and a contact whose access
-//! was revoked but whom the router still lets through (row RV1). Rows of
-//! docs/plans/p4-test-matrix.md, "Patch D4".
+//! other's invitations or links (rows CR1 … CR9) and a contact whose access
+//! was revoked but whom the router still lets through (row RV1); and an
+//! enrollment given up under way (row CR10, patch D10). Rows of
+//! docs/plans/p4-test-matrix.md, "Patch D4" and "Patch D10".
 mod support;
 
-use std::collections::BTreeSet;
-
-use inim_mls::cgka_traits::CgkaEngine;
-use inim_mls::cgka_traits::storage::GroupStorage;
+use inim_node::db::BoxReading;
 use inim_node::sim::{Partition, Rng, SimNet};
-use inim_node::{CrashPoint, InviteOptions, LinkOptions, NodeError, NodeEvent};
+use inim_node::{
+    CrashPoint, InviteOptions, LinkOptions, NodeError, NodeEvent, SearchOptions, SearchStart,
+};
 use inim_transport_api::Role;
+use inim_wire::contact::{ContactCard, EnrollReq};
 use inim_wire::{Frame, FrameType};
 use support::*;
 
@@ -41,121 +42,6 @@ fn invite(net: &mut SimNet, who: &str, auto: bool) -> ([u8; 16], String) {
 fn use_uri(net: &mut SimNet, who: &str, uri: &str) {
     net.call(who, |n, now| n.use_invitation(uri, None, None, now))
         .expect("use_invitation");
-}
-
-/// Steps until `pred` holds or `max_ms` of virtual time passed.
-fn run_until(net: &mut SimNet, max_ms: u64, mut pred: impl FnMut(&mut SimNet) -> bool) -> bool {
-    let until = net.now + max_ms;
-    loop {
-        if pred(net) {
-            return true;
-        }
-        match net.next_event() {
-            Some(t) if t <= until => {
-                net.step().expect("step");
-            }
-            _ => {
-                net.run_until(until).expect("run");
-                return pred(net);
-            }
-        }
-    }
-}
-
-fn groups_with(net: &mut SimNet, a: &str, b: &str) -> Vec<Vec<u8>> {
-    let want: BTreeSet<Vec<u8>> = [net.npub(a).to_vec(), net.npub(b).to_vec()].into();
-    let n = net.n(a);
-    let mut out = Vec::new();
-    for g in n.host().storage.list_groups().expect("groups") {
-        let ms: BTreeSet<Vec<u8>> = n
-            .host()
-            .engine
-            .members(&g)
-            .map(|ms| ms.iter().map(|m| m.id.as_slice().to_vec()).collect())
-            .unwrap_or_default();
-        if ms == want {
-            out.push(g.as_slice().to_vec());
-        }
-    }
-    out
-}
-
-/// `who`'s open requests, claims waiting or accepted, and live contact with
-/// `peer`: what is left of an enrollment not finished.
-fn loose_ends(net: &mut SimNet, who: &str, peer: &str) -> Vec<String> {
-    let p = net.npub(peer);
-    let db = net.n(who).db();
-    let mut out: Vec<String> = db
-        .invite_ins()
-        .expect("invite_ins")
-        .into_iter()
-        .filter(|r| r.inviter == p && r.state != "established")
-        .map(|r| format!("{who}: my request {}", r.state))
-        .collect();
-    out.extend(
-        db.claims()
-            .expect("claims")
-            .into_iter()
-            .filter(|c| c.claimant == p && !["established", "failed"].contains(&c.state.as_str()))
-            .map(|c| format!("{who}: request of {peer} {}", c.state)),
-    );
-    if !db.is_active_peer(&p).expect("peer") {
-        out.push(format!("{who}: {peer} is no contact"));
-    }
-    out
-}
-
-/// One contact each way, one 1:1 group, the same at both, the same SAS,
-/// nothing left open.
-fn one_contact(net: &mut SimNet, a: &str, b: &str) -> bool {
-    if !net.is_up(net.idx(a)) || !net.is_up(net.idx(b)) {
-        return false;
-    }
-    let (na, nb) = (net.npub(a), net.npub(b));
-    loose_ends(net, a, b).is_empty() && loose_ends(net, b, a).is_empty() && {
-        let (ga, gb) = (groups_with(net, a, b), groups_with(net, b, a));
-        ga.len() == 1
-            && ga == gb
-            && net.n(a).enrollment_sas(&nb).expect("sas").is_some()
-            && net.n(a).enrollment_sas(&nb).expect("sas")
-                == net.n(b).enrollment_sas(&na).expect("sas")
-    }
-}
-
-/// [`one_contact`] within `max_ms` of virtual time, looked at every second.
-fn meet(net: &mut SimNet, max_ms: u64, a: &str, b: &str) -> bool {
-    let until = net.now + max_ms;
-    while net.now < until {
-        net.run_for(1_000).expect("run");
-        if one_contact(net, a, b) {
-            return true;
-        }
-    }
-    false
-}
-
-fn say_why(net: &mut SimNet, what: &str, a: &str, b: &str) -> String {
-    let mut v = loose_ends(net, a, b);
-    v.extend(loose_ends(net, b, a));
-    format!(
-        "{what}: {v:?}, groups {} / {}",
-        groups_with(net, a, b).len(),
-        groups_with(net, b, a).len()
-    )
-}
-
-fn talk(net: &mut SimNet, a: &str, b: &str, tag: &str) {
-    let g = groups_with(net, a, b)[0].clone();
-    let (ta, tb) = (format!("{tag}: {a}"), format!("{tag}: {b}"));
-    say_now(net, a, &g, &ta);
-    say_now(net, b, &g, &tb);
-    assert!(
-        run_until(net, 300_000, |n| {
-            texts(n, b, &g).iter().any(|(_, t)| *t == ta)
-                && texts(n, a, &g).iter().any(|(_, t)| *t == tb)
-        }),
-        "{tag}: messages not delivered"
-    );
 }
 
 /// A group of `founder` and `members`, joined by all of them.
@@ -1169,6 +1055,422 @@ fn cr7_random() {
     assert!(given_up > 0 && late > 0, "nobody gave up a request in time");
     report(&format!(
         "CR7 random gaps, policies, losses to 40 %, duplicates, cuts, {restarts} restarts: {runs} runs, one contact each way, one 1:1 group, nothing left open; both had accepted in {met} runs; in {given_up} one of them had asked before and given that up, the other holding it accepted in {late}"
+    ));
+}
+
+// ----------------------------------------------------------------- CR10
+
+/// The ways one asks another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    Link,
+    /// A one-time invitation whose policy is `ask`.
+    Once,
+    /// By npub: a request in its box (patch D10).
+    Box,
+}
+
+/// What `of` gives out for `way`.
+fn door(net: &mut SimNet, of: &str, way: Way) -> String {
+    match way {
+        Way::Link => {
+            net.call(of, |n, now| n.create_link(&LinkOptions::default(), now))
+                .expect("create_link")
+                .1
+        }
+        Way::Once => invite(net, of, false).1,
+        Way::Box => {
+            net.call(of, |n, now| n.set_box_reading(BoxReading::Daily, now))
+                .expect("box_reading");
+            String::new()
+        }
+    }
+}
+
+fn ask(net: &mut SimNet, who: &str, whom: &str, way: Way, uri: &str) {
+    if way == Way::Box {
+        let p = net.npub(whom);
+        let r = net
+            .call(who, |n, now| n.search(&p, &SearchOptions::default(), now))
+            .expect("search");
+        assert!(matches!(r, SearchStart::Placed(_)));
+    } else {
+        use_uri(net, who, uri);
+    }
+}
+
+/// Bob asks Alice, she accepts; one of the two gives that up when the other
+/// holds it as a contact already, and asks anew.
+fn left_under_way(first: Way, second: Way, group_made: bool, seed: u64) -> (u64, bool) {
+    let what = format!("{first:?}, then {second:?}, group made {group_made}, seed {seed}");
+    let mut net = SimNet::unpaired(&["alice", "bob"], seed).expect("net");
+    let (x, y) = if seed.is_multiple_of(2) {
+        ("alice", "bob")
+    } else {
+        ("bob", "alice")
+    };
+    let (nx, ny) = (net.npub(x), net.npub(y));
+    // y asks x; x accepts
+    let dx = door(&mut net, x, first);
+    net.run_for(60_000).expect("run");
+    use_uri(&mut net, y, &dx);
+    assert!(
+        run_until(&mut net, 60_000, |n| {
+            n.n(x).enrollment_requests().expect("requests").len() == 1
+        }),
+        "{what}: asked"
+    );
+    let id = net.n(x).enrollment_requests().expect("requests")[0].id;
+    // who leaves: x, once y has taken its answer; or y, once x has made the
+    // group, whose Welcome y does not get
+    let (leaver, holder) = if group_made { (y, x) } else { (x, y) };
+    if group_made {
+        let lane = net.n(y).db().peer_lanes().expect("peers").len();
+        assert_eq!(lane, 0);
+        let from = net.idx(x);
+        // x's enrollment frames go through, what leaves its lane does not
+        net.drop_filter = Some(Box::new(move |s| {
+            s.from == from && s.kind != inim_node::DatagramKind::D2
+        }));
+    }
+    net.call(x, |n, now| n.accept_request(&id, &ny, now))
+        .expect("accept_request");
+    let state = |n: &mut SimNet| -> String {
+        if group_made {
+            let c = n.n(x).db().claim(&id, &ny).expect("claim").expect("claim");
+            c.state
+        } else {
+            let s = n.n(y).enrollment_state(&id, &nx).expect("state");
+            s.unwrap_or_default()
+        }
+    };
+    let want = if group_made { "welcomed" } else { "accepted" };
+    assert!(
+        run_until(&mut net, 120_000, |n| state(n) == want),
+        "{what}: {} instead of {want}",
+        state(&mut net)
+    );
+    // blocked and unblocked, or removed
+    if (seed / 2).is_multiple_of(2) {
+        give_up(&mut net, leaver, holder);
+    } else {
+        let p = net.npub(holder);
+        net.call(leaver, |n, now| n.revoke_contact(&p, now))
+            .expect("revoke_contact");
+    }
+    net.drop_filter = None;
+    let gap = [0, 700, 10_000][seed as usize % 3];
+    net.run_for(gap).expect("run");
+    let dh = door(&mut net, holder, second);
+    ask(&mut net, leaver, holder, second, &dh);
+    let asked = net.now;
+    let mut shown = false;
+    let met = run_until(&mut net, 300_000, |n| {
+        if second == Way::Box && (n.now - asked) % 30_000 < 1_000 {
+            let _ = n.call(holder, |m, now| m.box_screen(true, now));
+        }
+        shown |= !n.n(holder).enrollment_requests().expect("r").is_empty();
+        open_ends(n, x, y).is_empty()
+            && open_ends(n, y, x).is_empty()
+            && groups_with(n, x, y).len() == 1
+            && groups_with(n, x, y) == groups_with(n, y, x)
+    });
+    assert!(met, "{}", say_why(&mut net, &what, x, y));
+    assert!(!shown, "{what}: asked again what both had agreed to");
+    let left = net.n(holder).stat("enroll_given_up");
+    assert!(left > 0, "{what}: not by the rule");
+    let took = net.now - asked;
+    talk(&mut net, x, y, &what);
+    clean(&net, &what);
+    (took, x == "alice")
+}
+
+/// CR10: an enrollment given up when the other side holds its sender as a
+/// contact already (found by the first expert, 2026-12-23): the new request
+/// is later than the card the other holds, so it replaces what was begun,
+/// without a question. On `main` the other side dropped it for good.
+#[test]
+fn cr10_given_up_under_way() {
+    let (mut runs, mut worst) = (0, 0);
+    for first in [Way::Link, Way::Once] {
+        for second in [Way::Link, Way::Once, Way::Box] {
+            for group_made in [false, true] {
+                for s in 0..seeds(1) {
+                    let seed = 9_900 + runs + 100 * s;
+                    let (t, _) = left_under_way(first, second, group_made, seed);
+                    worst = worst.max(t);
+                    runs += 1;
+                }
+            }
+        }
+    }
+
+    // Asked and accepted within one second: my own request, a second ahead
+    // because it is my second to him, is no proof that I gave him up. (The
+    // card in my answer is not older than it.)
+    let mut ahead = 0;
+    for i in 0..12u64 {
+        let mut net = SimNet::unpaired(&["alice", "bob"], 9_960 + i).expect("net");
+        let (la, lb) = (
+            door(&mut net, "alice", Way::Link),
+            door(&mut net, "bob", Way::Link),
+        );
+        net.run_for(60_000).expect("run");
+        let whole = 1_000 - net.now % 1_000;
+        net.run_for(whole).expect("run");
+        // Bob's request leaves so that it arrives within Alice's second
+        use_uri(&mut net, "bob", &la);
+        net.run_for(i * 90).expect("run");
+        use_uri(&mut net, "alice", &lb);
+        give_up(&mut net, "alice", "bob");
+        use_uri(&mut net, "alice", &lb);
+        let nb = net.npub("bob");
+        let open = |net: &mut SimNet| {
+            let rs = net.n("alice").db().invite_ins().expect("in");
+            let r = rs.iter().find(|r| r.state == "requested");
+            r.map(|r| EnrollReq::decode(&r.request).expect("request").created_at)
+        };
+        let mine = open(&mut net).expect("open request");
+        let accepted = run_until(&mut net, 5_000, |n| {
+            n.n("alice").db().is_active_peer(&nb).expect("peer")
+        });
+        if accepted && mine > net.now / 1_000 {
+            ahead += 1;
+        }
+        assert!(
+            meet_accepting(&mut net, 300_000, "alice", "bob", 1),
+            "{}",
+            say_why(&mut net, &format!("one second, {i}"), "alice", "bob")
+        );
+        for w in ["alice", "bob"] {
+            assert_eq!(net.n(w).stat("enroll_given_up"), 0, "{w}, {i}");
+        }
+        // what each holds of the other is not older than what it was asked
+        let p = net.n("bob").db().peer_lanes().expect("peers");
+        let card = ContactCard::decode(&p[0].card).expect("card");
+        assert!(card.created_at >= mine || p[0].inviter == Some(nb), "{i}");
+        clean(&net, "one second");
+    }
+    assert!(ahead > 0, "no request ahead of its acceptance");
+
+    // The answer she gave up on arrives after her own request was accepted:
+    // it takes nothing back.
+    let mut net = SimNet::unpaired(&["alice", "bob"], 9_975).expect("net");
+    let (la, lb) = (
+        door(&mut net, "alice", Way::Link),
+        door(&mut net, "bob", Way::Link),
+    );
+    let (na, nb) = (net.npub("alice"), net.npub("bob"));
+    net.run_for(60_000).expect("run");
+    let answer = |s: &inim_node::sim::Sent| {
+        Frame::decode(&s.bytes).is_ok_and(|f| f.t == FrameType::EnrollResp)
+    };
+    net.drop_filter = Some(Box::new(answer));
+    use_uri(&mut net, "bob", &la);
+    net.run_for(20_000).expect("run");
+    let id = net.n("alice").enrollment_requests().expect("requests")[0].id;
+    net.call("alice", |n, now| n.accept_request(&id, &nb, now))
+        .expect("accept_request");
+    net.run_for(5_000).expect("run");
+    let late = net.log.iter().rfind(|s| answer(s)).cloned();
+    let late = late.expect("her answer");
+    let from = net
+        .session_of("alice", Role::Link { link_id: id })
+        .expect("her link")
+        .1
+        .hash;
+    give_up(&mut net, "alice", "bob");
+    use_uri(&mut net, "alice", &lb);
+    assert!(run_until(&mut net, 60_000, |n| {
+        n.n("bob").db().is_active_peer(&na).expect("peer")
+    }));
+    let (to, local) = (net.idx("bob"), late.local_to.expect("resolved"));
+    net.inject_at(to, local, from, &late.bytes).expect("inject");
+    assert_eq!(net.n("bob").stat("enroll_resp_given_up"), 1);
+    let claims = net.n("bob").db().claims().expect("claims");
+    assert!(
+        claims
+            .iter()
+            .any(|c| c.claimant == na && c.state == "accepted")
+    );
+    net.drop_filter = None;
+    assert!(
+        meet_accepting(&mut net, 300_000, "alice", "bob", 1),
+        "{}",
+        say_why(&mut net, "a late answer", "alice", "bob")
+    );
+    clean(&net, "a late answer");
+
+    // My lane does not move while my own request to somebody I accepted is
+    // open: made anew, it would read as given up.
+    let mut net = SimNet::unpaired(&["alice", "bob"], 9_980).expect("net");
+    let (x, y) = if net.npub("alice") < net.npub("bob") {
+        ("alice", "bob")
+    } else {
+        ("bob", "alice")
+    };
+    let (lx, ly) = (door(&mut net, x, Way::Link), door(&mut net, y, Way::Link));
+    net.run_for(60_000).expect("run");
+    use_uri(&mut net, x, &ly);
+    net.run_for(20_000).expect("run");
+    use_uri(&mut net, y, &lx);
+    let mut busy = 0;
+    for _ in 0..300 {
+        let ny = net.npub(y);
+        let open = net.n(x).db().is_active_peer(&ny).expect("p") && !one_contact(&mut net, x, y);
+        if open {
+            match net.call(x, |n, now| n.migrate_lane(1, now)) {
+                Err(NodeError::Refused("lane_busy")) => busy += 1,
+                other => panic!("moved under way: {other:?}"),
+            }
+        }
+        net.run_for(1_000).expect("run");
+    }
+    assert!(busy > 0 && one_contact(&mut net, x, y));
+    net.call(x, |n, now| n.migrate_lane(1, now)).expect("moves");
+    net.run_for(60_000).expect("run");
+    talk(&mut net, x, y, "moved");
+    for w in ["alice", "bob"] {
+        assert_eq!(net.n(w).stat("enroll_given_up"), 0, "{w}");
+    }
+
+    report(&format!(
+        "CR10 given up when the other holds it as a contact already, before the group and after it, asked again by a link, an invitation and npub: {runs} runs, one contact each way, one 1:1 group within {} s, no question; my own request a second ahead of my acceptance ({ahead} of 12 runs) is no such proof; a late answer to a request given up takes nothing back; the lane of an open crossing does not move",
+        worst / 1_000
+    ));
+}
+
+/// CR10, at random: either gives up at any moment before the enrollment is
+/// established, up to three times, and asks again (the first expert's
+/// campaign).
+#[test]
+fn cr10_random() {
+    let (mut gave, mut held, mut late) = (0, 0, 0);
+    // one seed alone with CROSSED_SEED set
+    let one: Option<u64> = std::env::var("CROSSED_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let runs = one.map_or(seeds(60), |_| 1);
+    let from = one.unwrap_or(0);
+    for seed in from..from + runs {
+        let mut r = Rng::new(0x0E1_0000 + seed);
+        let mut net = SimNet::unpaired(&["alice", "bob"], 10_200 + seed).expect("net");
+        let la = door(&mut net, "alice", Way::Link);
+        let lb = door(&mut net, "bob", Way::Link);
+        net.run_for(60_000).expect("run");
+        net.faults.loss = r.unit() * 0.4;
+        net.faults.dup = r.unit() * 0.2;
+        net.faults.jitter_ms = r.below(3_000);
+        let mut how = String::new();
+        for _ in 0..1 + r.below(3) {
+            for (w, u) in [("alice", &lb), ("bob", &la)] {
+                if r.below(4) != 0 {
+                    match net.call(w, |n, now| n.use_invitation(u, None, None, now)) {
+                        Ok(_) | Err(NodeError::Refused("already_contact")) => {
+                            how += &format!(" {w} asks")
+                        }
+                        Err(e) => panic!("seed {seed}{how}: {w}: {e:?}"),
+                    }
+                }
+                let t = r.below(8_000);
+                net.run_for(t).expect("run");
+            }
+            let t = r.below(4) * r.below(10_000);
+            net.run_for(t).expect("run");
+            let (g, o) = if r.below(2) == 0 {
+                ("alice", "bob")
+            } else {
+                ("bob", "alice")
+            };
+            let (pg, po) = (net.npub(g), net.npub(o));
+            let begun = !open_ends(&mut net, g, o).is_empty();
+            let established = [(g, po), (o, pg)].iter().any(|(w, p)| {
+                let db = net.n(w).db();
+                let claims = db.claims().expect("claims");
+                let ins = db.invite_ins().expect("in");
+                claims
+                    .iter()
+                    .any(|c| c.claimant == *p && c.state == "established")
+                    || ins
+                        .iter()
+                        .any(|i| i.inviter == *p && i.state == "established")
+            });
+            if begun && !established {
+                let there = net.n(o).db().is_active_peer(&pg).expect("p");
+                gave += 1;
+                held += u64::from(there);
+                late += u64::from(!groups_with(&mut net, o, g).is_empty());
+                give_up(&mut net, g, o);
+                how += &format!(" {g} gives up (held {there})");
+                let t = r.below(4) * r.below(10_000);
+                net.run_for(t).expect("run");
+                let u = if g == "alice" { &lb } else { &la };
+                match net.call(g, |n, now| n.use_invitation(u, None, None, now)) {
+                    Ok(_) | Err(NodeError::Refused("already_contact")) => how += " again",
+                    Err(e) => panic!("seed {seed}{how}: {g}: {e:?}"),
+                }
+            }
+            if r.below(3) == 0 {
+                net.restart(r.below(2) as usize).expect("restart");
+                how += " restart";
+            }
+        }
+        if !how.contains("asks") {
+            continue;
+        }
+        // the groups both have, the newest last; an earlier one stays when
+        // it was finished on one side before the other gave it up
+        let mut common: Vec<Vec<u8>> = Vec::new();
+        let until = net.now + 7_200_000;
+        let mut met = false;
+        while !met && net.now < until {
+            net.run_for(1_000).expect("run");
+            for (w, o) in [("alice", "bob"), ("bob", "alice")] {
+                let p = net.npub(o);
+                for q in net.n(w).enrollment_requests().expect("requests") {
+                    let _ = net.call(w, |n, now| n.accept_request(&q.id, &p, now));
+                }
+            }
+            if !open_ends(&mut net, "alice", "bob").is_empty()
+                || !open_ends(&mut net, "bob", "alice").is_empty()
+            {
+                continue;
+            }
+            let gb = groups_with(&mut net, "bob", "alice");
+            for g in groups_with(&mut net, "alice", "bob") {
+                if gb.contains(&g) && !common.contains(&g) {
+                    common.push(g);
+                }
+            }
+            met = !common.is_empty();
+        }
+        let what = format!("seed {seed}, loss {:.2}:{how}", net.faults.loss);
+        assert!(met, "{}", say_why(&mut net, &what, "alice", "bob"));
+        net.faults = Default::default();
+        // one of them carries texts both ways
+        for (i, g) in common.iter().enumerate() {
+            say_now(&mut net, "alice", g, &format!("a{i}"));
+            say_now(&mut net, "bob", g, &format!("b{i}"));
+        }
+        assert!(
+            run_until(&mut net, 600_000, |n| common.iter().enumerate().any(
+                |(i, g)| {
+                    let has = |n: &mut SimNet, w: &str, t: String| {
+                        texts(n, w, g).iter().any(|(_, x)| *x == t)
+                    };
+                    has(n, "alice", format!("b{i}")) && has(n, "bob", format!("a{i}"))
+                }
+            )),
+            "{what}: no text each way"
+        );
+        clean(&net, &what);
+    }
+    assert!(
+        held > 0 || one.is_some(),
+        "the other held it as a contact in no run"
+    );
+    report(&format!(
+        "CR10 random: {runs} runs with losses to 40 % and restarts, {gave} times given up under way and asked again, {held} of them with the other holding a contact, {late} with its group made: one group both have, nothing left open"
     ));
 }
 

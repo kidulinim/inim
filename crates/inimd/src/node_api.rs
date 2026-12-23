@@ -19,7 +19,7 @@ use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::{Direction, MessageState, OfferPolicy};
 use inim_node::{
     InviteOptions, LinkOptions, Node, NodeError, NodeEvent, OfferCheck, RevocationState,
-    RevocationStatus,
+    RevocationStatus, SearchState,
 };
 use inim_transport_api::{LocalId, Role};
 use serde_json::value::RawValue;
@@ -98,6 +98,18 @@ fn policy_str(p: OfferPolicy) -> &'static str {
         OfferPolicy::Auto => "auto",
         OfferPolicy::Ask => "ask",
         OfferPolicy::Never => "never",
+    }
+}
+
+fn search_str(s: SearchState) -> &'static str {
+    match s {
+        SearchState::Placing => "placing",
+        SearchState::Kept => "kept",
+        SearchState::TodayOnly => "today_only",
+        SearchState::Blocked => "blocked",
+        SearchState::Found => "found",
+        SearchState::Expired => "expired",
+        SearchState::Withdrawn => "withdrawn",
     }
 }
 
@@ -228,6 +240,12 @@ pub fn event_json(e: &NodeEvent) -> Value {
         NodeEvent::LinkExpired { link_id } => {
             json!({ "type": "link.expired", "link_id": h(link_id) })
         }
+        NodeEvent::BoxRequests { waiting } => {
+            json!({ "type": "box.requests", "waiting": waiting })
+        }
+        NodeEvent::SearchChanged { id, npub, state } => json!({
+            "type": "search.changed", "id": h(id), "npub": n(npub), "state": search_str(*state),
+        }),
         NodeEvent::RevocationChanged { npub, status } => json!({
             "type": "revocation.changed", "npub": n(npub), "status": revocation_json(status),
         }),
@@ -478,6 +496,9 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                                 "name": untrusted(&r.name),
                                 "note": untrusted(&r.note),
                                 "received_at": r.received_at,
+                                "by_npub": r.by_npub,
+                                "again": r.again,
+                                "expires_at": r.expires_at,
                             })
                         })
                         .collect(),

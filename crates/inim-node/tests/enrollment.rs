@@ -1194,7 +1194,7 @@ fn en7_transport_contract() {
         "alice",
         Action::OpenDestination {
             id: 500,
-            role: Role::Discovery { slot: 0 },
+            role: Role::Lane { n: 9 },
             keys: keys(41),
         },
     );

@@ -16,6 +16,21 @@ pub const T0: u64 = 1_797_595_200;
 /// BIP-340 auxiliary randomness of the vectors (the product draws it fresh).
 pub const AUX: [u8; 32] = [0u8; 32];
 
+/// Prints a measurement and, when `INIM_P3_REPORT` names a file, appends it
+/// there (the evidence of the CI run).
+pub fn report(line: &str) {
+    println!("{line}");
+    if let Some(path) = std::env::var_os("INIM_P3_REPORT") {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("report file");
+        writeln!(f, "{line}").expect("write report");
+    }
+}
+
 pub fn h32(label: &str) -> [u8; 32] {
     Sha256::digest(label.as_bytes()).into()
 }

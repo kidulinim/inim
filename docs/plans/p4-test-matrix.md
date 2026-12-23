@@ -160,7 +160,7 @@ with it.
 | T1 | `destination_from_public_parts` (`inim-i2cp`) | 256 random Destinations: `Destination::from_parts` of the compact form (signing key, identity X25519 key, padding block) rebuilds the 391 bytes and the hash `LocalKeys` builds; `compact()` gives the parts back; a Destination with one padding byte changed (four places) has no compact form |
 | T2 | `remote_ref_is_the_local_destination` | the `RemoteRef` of a `DestKeys` has the Destination, hash, b33 (client auth), key-ring id of `LocalKeys`, and the public half of the LeaseSet key as its type-4 static |
 | T3 | `keys_compare_and_need_one_x25519_key` | the same keys compare equal (A1 no-op), another LeaseSet key is other keys (A1 refused); no type-4 LeaseSet key or two give none (A1 refused) |
-| T4 | `roles_and_order` | F-4 on for lanes only; light tunnels for enrollment and link; lanes 1 … 8 supported, 0, 9 and discovery not; A1 … A6 are state actions; A1, A2, A4, A5, A6 delay sends, A3 and A7 do not (decision 4); F-5 reasons mapped |
+| T4 | `roles_and_order` | F-4 on for lanes only; light tunnels for enrollment and link; lanes 1 … 8 supported, 0 and 9 not (a discovery role, refused too, is gone since patch D10); A1 … A6 are state actions; A1, A2, A4, A5, A6 delay sends, A3 and A7 do not (decision 4); F-5 reasons mapped |
 | T5 | `bounds_match_their_crates` · `debug_prints_no_secret` | `MAX_CLIENT_KEYS` = `inim_els::MAX_CLIENTS` (78), `MAX_DATAGRAM` = `inim_wire::FRAME_SIZE` (6 571); `Debug` of `DestKeys`, A1 and A5 shows no byte of a secret; `DestKeys` and A1 show the own Destination's address, A5 and `RemoteRef` no remote address or hash (spec §4 "Logging": no contact lists; ADR-025 decision 5) |
 
 Also in job `msrv`: `inim-transport-api` builds on Rust 1.90, and
@@ -1044,6 +1044,94 @@ lines `CR1 ` … `CR9 `, `RV1 ` in `p3-report.txt`. The stand is unchanged
 tests); in job `p4-stand` (P1–P13 ok, every stand at its first attempt)
 SD1 … SD11, TS1 … TS23 and NE1 … NE7 PASS with D4's node and fork `0001` …
 `0024`. No criterion of D4 changed after its first CI run.
+
+### Patch D10.1 — a person found by npub; what a later request of a contact means (job `core`)
+
+Criteria fixed on 2026-12-23, before the first run. The request box of
+[ADR-024](../adr/ADR-024-discovery-by-npub.md) on the simulated network
+(ADR-005 "Implementation notes (patch D10)"). The floodfills are a model
+(`inim_node::sim_netdb`) of the rules measured on the code of i2pd and Java
+I2P (ADR-024 "Facts"): i2pd keeps the largest `published` until its own
+term, whatever the clock says; Java refuses what ends more than 16 minutes
+ahead and says nothing; both can be lost. No register row closes: AC-P4-D10
+and AC-T-32 wait for the stand (patch D10.2).
+
+"Found", "seen": the request stands in `enrollment_requests` of the person
+looked for. "One contact": each an active contact of the other, the same 1:1
+group and only that, the same SAS, no request, claim or search between them
+open. "Emptied": no cell of the request in the newest records of any slot of
+any day on the four nearest floodfills of either kind. No E8 where a row does
+not say otherwise.
+
+**The format** (`inim-wire`; frozen with this patch):
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| BF1 | `bf1_request_box_format` | a cell is 1 283 bytes, a record 3 851, a sealed request 1 123, a plaintext 1 024 whatever is in it; the largest texts (488 bytes) with the 168-byte reserve fit 1 022 bytes; five kinds of request round-trip and open with the owner's key only; another version, unknown key, term 0 or over 365 days, empty `z`, non-zero padding, a changed byte, a key that is no point: refused; every field and the owner's npub are under the signature; unknown keys in `z` are kept and signed; an unknown cell type survives a rewrite; eight different seeds per npub |
+| BF2 | `bf2_request_box_vectors` | `vectors/box.v1.json` is what the code builds; its refusals give their categories; the independent checker (`crates/ci/box-vectors.py`: its own CBOR, BIP-340, ChaCha20 and NIP-44 v2, checked against the NIP's vectors) says `ALL OK` |
+
+**Keeping a request in a box** (`inim_node::keeper`, without a node):
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| BK1 | `bk1_capacity` | n people look for one, each online three times a day for 15 minutes, a tenth of the floodfills lost every day; the owner reads once a day: of 10, at least 99 % seen by the 2nd reading and 99.9 % by the 7th; of 20, at least 95 % by the 3rd; of 50, at least 85 % by the 7th |
+| BK2 | `bk2_a_week_ahead` | one session of five minutes: the request is there on each of the seven days after it at 0, 6, 17 and 23 h, not on the eighth; four days left ahead: nothing new is put; three left: up to a week again; the same day twice: nothing; no day after the term |
+| BK3 | `bk3_refused_and_attacked` | (a) records of tomorrow refused: `TodayOnly`, there today; a week ahead at the next run after they are taken again; (b) long records refused: `Blocked` within 10 minutes, the short record on Java within a minute, kept for 30 minutes and gone 20 minutes later; (c) 3 of 8 slots locked by an attacker: kept, 8 of 8: `Blocked`; (d) wiped at noon: back at the next session; (e) one of four floodfills locked: kept; (f) none answers: not called blocked, kept within 10 minutes once they do. Never two copies of a day in one slot |
+| BK4 | `bk4_wiped_and_neighbours` | two put at the same moment (40 runs): both seen on all eight days; one wiped, also when closed in the middle: gone from every day, the neighbour's there; wiped at any moment of the first minute of putting (every 1.7 s): nothing left on any day; wiped while a neighbour puts (every 0.8 s of 24 s): only the neighbour's there; without a network the wipe waits, at most 80 actions in 20 minutes |
+
+**Two nodes:**
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| BX1 | `bx1_found_by_npub` | Bob's node reads nothing until told to (3 h); switched on: Alice's request, with her name and note, within 10 minutes; not a datagram and no event to her before he accepts; accepted: one contact within 5 minutes, a text each way, the box emptied within 10 minutes, her enrollment Destination closed. Carol, rejected: not told, not listed again, her texts deleted; blocked: a new request of hers not listed |
+| BX2 | `bx2_live` | both online, Bob's screen shown or his npub just copied, 16 runs with random times: seen within **5 minutes**, contact within 5 more; the readings stop after 15 minutes at the screen, 30 after copying, at once when it is closed |
+| BX3 | `bx3_never_online_together` | Alice puts it and goes; Bob comes **on the sixth day**: seen within 10 minutes; he accepts and goes; two days later both are online: one contact within 15 minutes, a text each way |
+| BX4 | `bx4_long_records_refused` | records of tomorrow refused: `TodayOnly`, seen the same day; long ones refused: `Blocked` and its event within 15 minutes, `search_now` and Bob's screen: seen within 5 minutes through Java; the same at once after `search`; no network at all: not called blocked |
+| BX5 | `bx5_refused` | a foreign signature, a request for another npub, changed words, one sealed to another, noise, one from the future, one that is over, Bob's own npub: none listed, each counted. The invitation of a request used by Mallory first: no claim, no contact, and Bob still uses it |
+| BX6 | `bx6_ten_at_once` | ten people look for one and go; a tenth of the floodfills lost a day: all ten seen **within two days** |
+| BX7 | `bx7_attacker` | an attacker with the slot keys finds neither the seeker's npub nor its words nor its address in any cell, no one-time key twice; the box wiped on all days: Bob sees nothing, and sees the request the next day; 24 valid requests of fresh npubs at a time: 20 an hour, at most 100 waiting |
+| BX8 | `bx8_looking_for_each_other` | both look for each other 0 … 60 s apart, either first (12 runs): one contact within 10 minutes without a decision, both boxes emptied; by turns, sessions of 12 to 22 minutes at random times of day (6 runs): one contact, a text each way; one withdraws its own and accepts the other's (2 runs): one contact; looking for somebody whose request waits accepts it. Alice asks by a link and looks for him beside it, he accepts the link's: that enrollment goes on, her cell put back afterwards is not listed. Her withdrawn request found while his own, later one is with her: not listed, accepting it refused |
+| BX9 | `bx9_readings` | two weeks of 90 sessions day and night: **at most one reading of the own box a UTC day** without the user, today's slots only, at least 10 days read, never in one action with others' boxes and at least 4 minutes (less the answer's 10 s) from them, also after a `search_now` in the first minute; running through: once a day, spread over two hours after midnight; **off: none**, whatever is shown, after a restart too; hourly: 22 to 30 a day |
+| BX10 | `bx10_term_and_renewal` | a term of two days: cells for three days only, `Expired` and its event, gone at Bob; a renewal takes the old one's place, waiting (one request, the newer) or accepted (no second question, one contact); an older one brought back: stale |
+| BX11 | `bx11_later_versions` | a request with an unknown extension is listed; a cell of an unknown type is skipped by the reader and kept by the writer in all eight slots, today |
+| BX12 | `bx12_crashes` | a crash at each of eight points of either side, started again 20 s later: one contact within 40 minutes, the box emptied; withdrawn and closed 0, 2 and 6 s later (3 runs): emptied within 20 minutes of the next start, the invitation `revoked` |
+| BX13 | `bx13_away_for_weeks` | accepted while Alice is away for 26 days: Bob's request made anew with a fresh KeyPackage (not before day 24), after a move of his lane rebuilt too; one contact within 20 minutes of her return, a text each way; the same when her answers were lost for 26 days |
+| BX14 | `bx14_asks_again` | Alice, a contact, has a new device or has removed Bob; she asks by npub, by the link they met by, by a one-time invitation (6 runs): listed once with `again`; refused: not listed again after Bob's restart and further readings, a newer one is; asked by a link and by npub: one row, the newer; before the yes she is a contact without a revocation, a text to the old group is taken; a crash after the old access is revoked: listed still; accepted, with a crash of whoever makes the group before it and of whoever waits for it: a new 1:1 group within 10 minutes, a text each way in it (in the runs `removed` from the very Destination that was revoked), another SAS. Its invitation revoked meanwhile, or 14 days after it came to a link: not listed, not accepted. A request from before the two met another way, put back into the box: not listed |
+| BX15 | `bx15_limits_and_other_ways` | refused: own npub, a key that is no point, a term of 0 or over 365 days, 489 bytes of text, a blocked npub, a contact; 32 searches beside 8 invitations, no 33rd, a renewal needs no room; blocking, a contact made by a link and `revoke_invitation` end a search; a waiting request of a blocked npub is deleted |
+| BX16 | `bx16_random` | 20 seeds of 10 to 23 random steps (search, withdraw, accept, reject, link, give up, remove, move, close, restart, cuts, losses to 15 %, floodfills lost); then both stay online and do what people would: within 5 h nothing between them open, a group both have that carries a text each way, both boxes emptied |
+
+**An enrollment given up under way** (the first expert's finding of
+2026-12-23; `tests/crossed.rs`):
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| CR10 | `cr10_given_up_under_way` · `cr10_random` | Bob asks Alice by a link or an invitation, she accepts; she gives that up once he has taken her answer, or he does once she has made the group, whose Welcome does not arrive; whoever gave up (blocked and unblocked, or removed the other) asks the other by a link, an invitation or npub (12 runs): within 300 s one contact each way and one 1:1 group at both, nothing open, **nothing listed for a decision**, a text each way. A request a second ahead of its sender's own acceptance (12 runs, at least one such): not taken for a sign of that. Her answer to the request she gave up on, arriving after her own was accepted: dropped, his acceptance stays. `migrate_lane` while a crossing is open: `lane_busy`; afterwards it moves. At random (60 seeds): either gives up at any moment before the enrollment is established, up to three times, and asks again, losses to 40 %, restarts: within 2 h nothing open and a group both have that carries a text each way |
+
+`netdb_types` (`inim-transport-api`): the payload is a record's length, the
+outer layer around it gives INIM's one LeaseSet length; `Debug` of A8, A9
+and E11 shows no seed and no payload.
+
+Rows of earlier patches run unchanged, but for two places. A discovery role
+is gone from ADR-025, so T4, TU1 and EN7 refuse lane 9 in its place. And
+LK1's request of an existing contact at another link, made up by the test,
+now carries the time of that contact's own request instead of the present
+one: it is dropped as before, while one later than the contact asks to be
+added again since this patch (BX14); that is the rule both experts agreed on
+for what D4 had left open.
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists the 25 tests and C8 the lines
+`BF1 `, `BF2 python: ALL OK`, `BK1 ` … `BK4 `, `BX1 ` … `BX16 `, `CR10 ` in
+`p3-report.txt`. The stand is unchanged (P1 … P13) and must still pass with
+D10's node.
+
+Time of job `core`: its tests alone took 97 minutes in CI run 51305656262,
+against 34 on a faster runner the day before (run 51090900172), with a limit
+of 150 for the job. The limit is 240 now (the first expert). And the
+simulated network makes a node's two empty databases once per name and test
+process and copies them: the engine's migrations over SQLCipher were most of
+the time of rows with many networks (`request_box.rs` 1 490 s before, 193 s
+after, the same machine). Nothing else about the rows changes: a new node
+starts with the same schemas and nothing in them.
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 

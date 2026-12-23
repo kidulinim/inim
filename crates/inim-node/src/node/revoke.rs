@@ -173,6 +173,7 @@ impl Node {
 
     fn apply_block(&mut self, npub: &Npub, now: u64) -> Result<()> {
         self.stop_enrollments_with(npub, now)?;
+        self.box_block(npub, now)?;
         // no offer to it, none of its offers kept (patch C2)
         self.db.tx(|c| {
             Db::delete_offer_out(c, npub)?;
@@ -197,6 +198,8 @@ impl Node {
                 _ => {}
             }
         }
+        self.end_asked_again(npub, now)?;
+        self.db.tx(|c| Db::delete_asked_again(c, npub))?;
         for r in self.db.invite_ins()? {
             let live = [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str());
             if r.inviter == *npub && live {
@@ -235,7 +238,7 @@ impl Node {
 
     /// §7.9 B for a contact placed in one of my lanes; `false` if `npub`
     /// is none.
-    fn revoke_inner(&mut self, npub: &Npub, now: u64) -> Result<bool> {
+    pub(super) fn revoke_inner(&mut self, npub: &Npub, now: u64) -> Result<bool> {
         let now_s = now / 1000;
         let Some(p) = self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub) else {
             return Ok(false);
@@ -280,6 +283,7 @@ impl Node {
             self.by_dest.remove(&d);
         }
         self.lane_of.remove(npub);
+        self.end_unfinished(npub, now)?;
         self.events.push(NodeEvent::RevocationChanged {
             npub: *npub,
             status: status_of(&row),
@@ -395,7 +399,9 @@ impl Node {
                     && [CLAIM_PENDING, CLAIM_ACCEPTED, CLAIM_ANSWERED].contains(&c.state.as_str())
             }) || self.db.invite_ins()?.iter().any(|r| {
                 r.inviter == npub && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
-            }) || self.db.peer_lanes()?.iter().any(|p| p.npub == npub);
+            }) || self.db.peer_lanes()?.iter().any(|p| p.npub == npub)
+                || self.waits_for_me(&npub)?
+                || self.looks_for(&npub)?;
             if busy {
                 self.apply_block(&npub, now)?;
             }

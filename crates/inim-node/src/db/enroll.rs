@@ -81,6 +81,10 @@ pub struct InviteOutRow {
     /// When its inviter revoked it (migration 0009, patch D3); its `state`
     /// is then `expired`.
     pub revoked_at: Option<u64>,
+    /// The person I look for with it (migration 0010, patch D10): it lies in
+    /// that person's box, is no invitation to hand out, and nobody else may
+    /// use it.
+    pub sought: Option<Npub>,
 }
 
 /// A request for one of my one-time invitations (`invite_claim`) or, with
@@ -197,7 +201,8 @@ fn in_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteInRow> {
 }
 
 const OUT_COLS: &str = "id, local_id, ik_pub, invitation, policy, expires_at, state, consumed_by, \
-     settled_at, (SELECT revoked_at FROM invite_revoked v WHERE v.id = invite_out.id)";
+     settled_at, (SELECT revoked_at FROM invite_revoked v WHERE v.id = invite_out.id), \
+     (SELECT npub FROM box_search b WHERE b.id = invite_out.id)";
 
 fn out_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteOutRow> {
     Ok(InviteOutRow {
@@ -211,6 +216,7 @@ fn out_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteOutRow> {
         consumed_by: opt32(r.get(7)?)?,
         settled_at: r.get::<_, Option<i64>>(8)?.map(|v| v as u64),
         revoked_at: r.get::<_, Option<i64>>(9)?.map(|v| v as u64),
+        sought: opt32(r.get(10)?)?,
     })
 }
 
@@ -266,7 +272,6 @@ impl Db {
             Role::Lane { n } => ("lane", Some(i64::from(n)), None),
             Role::Enrollment => ("enrollment", None, None),
             Role::Link { link_id } => ("link", None, Some(link_id.to_vec())),
-            Role::Discovery { .. } => return Err(NodeError::Refused("role")),
         };
         let ls = keys.x25519_ls_key().ok_or(NodeError::Refused("ls_key"))?;
         c.execute(
@@ -468,6 +473,18 @@ impl Db {
         Ok(())
     }
 
+    /// An invitation in somebody's box is open again to the same person: its
+    /// answer reached nobody, and a newer request of the person is here
+    /// (patch D10).
+    pub(crate) fn reopen_invite(c: &Connection, id: &[u8; 16]) -> Result<()> {
+        c.execute(
+            "UPDATE invite_out SET state = 'outstanding', consumed_by = NULL, settled_at = NULL
+             WHERE id = ?1",
+            params![&id[..]],
+        )?;
+        Ok(())
+    }
+
     /// Settles an invitation: its secret Invitation is deleted, its `ik`
     /// leaves the list (`expired` when `expire`).
     pub(crate) fn settle_invite(
@@ -655,6 +672,24 @@ impl Db {
             ],
         )?;
         Ok(())
+    }
+
+    /// My request with a fresh KeyPackage in place of one about to expire
+    /// (patch D10): it leaves again as a new frame.
+    pub(crate) fn renew_invite_in(c: &Connection, row: &InviteInRow, now_secs: u64) -> Result<()> {
+        c.execute(
+            "UPDATE invite_in SET kp_ref = ?3, kp = ?4 WHERE id = ?1 AND inviter = ?2",
+            params![&row.id[..], &row.inviter[..], &row.kp_ref[..], &row.kp],
+        )?;
+        Self::set_invite_in_request(
+            c,
+            &row.id,
+            &row.inviter,
+            &row.request,
+            &row.req_frame,
+            &row.state,
+            now_secs,
+        )
     }
 
     pub fn invite_ins(&self) -> Result<Vec<InviteInRow>> {

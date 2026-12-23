@@ -103,23 +103,23 @@ impl ContactError {
     }
 }
 
-type Result<T> = std::result::Result<T, ContactError>;
+pub(crate) type Result<T> = std::result::Result<T, ContactError>;
 
 // ------------------------------------------------------------- helpers
 
-fn text_err(field: &'static str, _: TextError) -> ContactError {
+pub(crate) fn text_err(field: &'static str, _: TextError) -> ContactError {
     ContactError::Text(field)
 }
 
 /// The fields of one decoded map: the version first, then only allowed keys.
-struct Fields<'a> {
+pub(crate) struct Fields<'a> {
     m: &'a Map,
 }
 
 impl<'a> Fields<'a> {
     /// `versioned`: the map carries `v`, checked before the keys so that a
     /// later version is `protocol_mismatch`, not an unknown key.
-    fn new(v: &'a Value, allowed: &[&str], versioned: bool) -> Result<Self> {
+    pub(crate) fn new(v: &'a Value, allowed: &[&str], versioned: bool) -> Result<Self> {
         let Value::Map(m) = v else {
             return Err(ContactError::Shape("not a map"));
         };
@@ -140,7 +140,7 @@ impl<'a> Fields<'a> {
         Ok(Fields { m })
     }
 
-    fn get(&self, k: &str) -> Option<&'a Value> {
+    pub(crate) fn get(&self, k: &str) -> Option<&'a Value> {
         self.m.get(&Key::from(k))
     }
 
@@ -148,7 +148,7 @@ impl<'a> Fields<'a> {
         self.m.contains_key(&Key::from(k))
     }
 
-    fn fixed<const N: usize>(&self, k: &'static str) -> Result<[u8; N]> {
+    pub(crate) fn fixed<const N: usize>(&self, k: &'static str) -> Result<[u8; N]> {
         self.get(k)
             .and_then(Value::as_bytes)
             .ok_or(ContactError::Shape(k))?
@@ -174,7 +174,7 @@ impl<'a> Fields<'a> {
         Ok(b)
     }
 
-    fn uint(&self, k: &'static str) -> Result<u64> {
+    pub(crate) fn uint(&self, k: &'static str) -> Result<u64> {
         self.get(k)
             .and_then(Value::as_uint)
             .ok_or(ContactError::Shape(k))
@@ -187,7 +187,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn opt_text(&self, k: &'static str, kind: TextKind) -> Result<Option<String>> {
+    pub(crate) fn opt_text(&self, k: &'static str, kind: TextKind) -> Result<Option<String>> {
         match self.get(k) {
             None => Ok(None),
             Some(v) => {
@@ -198,16 +198,16 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn sig(&self) -> Result<[u8; 64]> {
+    pub(crate) fn sig(&self) -> Result<[u8; 64]> {
         self.fixed("sig")
     }
 }
 
-fn put(m: &mut Map, k: &str, v: Value) {
+pub(crate) fn put(m: &mut Map, k: &str, v: Value) {
     m.insert(Key::from(k), v);
 }
 
-fn signing_digest(domain: &str, unsigned: &Value) -> Result<[u8; 32]> {
+pub(crate) fn signing_digest(domain: &str, unsigned: &Value) -> Result<[u8; 32]> {
     let body = inim_cbor::encode(unsigned)?;
     let mut h = Sha256::new();
     h.update(domain.as_bytes());
@@ -215,7 +215,7 @@ fn signing_digest(domain: &str, unsigned: &Value) -> Result<[u8; 32]> {
     Ok(h.finalize().into())
 }
 
-fn sign_digest(
+pub(crate) fn sign_digest(
     secret: &[u8; 32],
     npub: &Npub,
     digest: &[u8; 32],
@@ -232,7 +232,7 @@ fn sign_digest(
     Ok(sig.to_bytes())
 }
 
-fn verify_digest(npub: &Npub, digest: &[u8; 32], sig: &[u8; 64]) -> Result<()> {
+pub(crate) fn verify_digest(npub: &Npub, digest: &[u8; 32], sig: &[u8; 64]) -> Result<()> {
     let vk = VerifyingKey::from_slice(npub).map_err(|_| ContactError::Signature)?;
     let sig = Signature::from_slice(sig).map_err(|_| ContactError::Signature)?;
     vk.verify_raw(digest, &sig)
@@ -285,7 +285,7 @@ pub struct DestRef {
 }
 
 impl DestRef {
-    fn to_value(self) -> Value {
+    pub(crate) fn to_value(self) -> Value {
         let mut m = Map::new();
         put(&mut m, "s", Value::Bytes(self.signing.to_vec()));
         put(&mut m, "c", Value::Bytes(self.crypto.to_vec()));
@@ -293,7 +293,7 @@ impl DestRef {
         Value::Map(m)
     }
 
-    fn from_value(v: &Value) -> Result<Self> {
+    pub(crate) fn from_value(v: &Value) -> Result<Self> {
         let f = Fields::new(v, &["s", "c", "p"], false).map_err(|_| ContactError::Shape("d"))?;
         Ok(DestRef {
             signing: f.key32("s")?,
@@ -312,7 +312,7 @@ pub struct StaticKey {
     pub key: [u8; 32],
 }
 
-fn statics_value(s: &[StaticKey]) -> Value {
+pub(crate) fn statics_value(s: &[StaticKey]) -> Value {
     Value::Array(
         s.iter()
             .map(|k| {
@@ -328,7 +328,7 @@ fn statics_value(s: &[StaticKey]) -> Value {
 /// 1 … 4 keys, types strictly ascending, type 4 (X25519) present and a
 /// usable X25519 public key, keys of other types 32 bytes and not all zero
 /// (carried and ignored).
-fn check_statics(s: &[StaticKey]) -> Result<()> {
+pub(crate) fn check_statics(s: &[StaticKey]) -> Result<()> {
     if s.is_empty() || s.len() > MAX_STATICS {
         return Err(ContactError::Shape("x count"));
     }
@@ -349,7 +349,7 @@ fn check_statics(s: &[StaticKey]) -> Result<()> {
     Ok(())
 }
 
-fn statics_from(v: Option<&Value>) -> Result<Vec<StaticKey>> {
+pub(crate) fn statics_from(v: Option<&Value>) -> Result<Vec<StaticKey>> {
     let a = v
         .and_then(Value::as_array)
         .ok_or(ContactError::Shape("x"))?;
@@ -570,7 +570,7 @@ impl std::fmt::Debug for Invitation {
     }
 }
 
-fn hex16(b: &[u8; 16]) -> String {
+pub(crate) fn hex16(b: &[u8; 16]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

@@ -14,7 +14,8 @@
 //! The contact objects of Phase 4 (ADR-005 "Wire formats (frozen)": cards,
 //! invitations, the `ENROLL_REQ` / `ENROLL_RESP` bodies, the transport app
 //! payloads) are in [`contact`], with the text rule of names and notes in
-//! [`text`].
+//! [`text`]; the request box of a person found by npub (ADR-024) is in
+//! [`request_box`].
 //!
 //! The crate does no I/O and has no engine dependency.
 
@@ -23,6 +24,7 @@ pub mod contact;
 pub mod frag;
 pub mod frame;
 pub mod ids;
+pub mod request_box;
 pub mod text;
 
 pub use body::{

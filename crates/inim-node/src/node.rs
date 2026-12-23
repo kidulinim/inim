@@ -52,8 +52,11 @@ mod hello;
 mod links;
 mod offer;
 mod recovery;
+mod request_box;
 mod revoke;
 mod rotation;
+mod search;
+mod standing;
 
 pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
 
@@ -67,14 +70,22 @@ pub(crate) fn card_remote_pub(
 
 pub use enroll::{
     ANSWER_ATTEMPTS, BOOTSTRAP_EXTRA_S, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
-    InvitationView, InviteOptions, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_OUTSTANDING_INVITES,
+    InvitationView, InviteOptions, KP_RENEW_S, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS,
+    MAX_OUTSTANDING_INVITES,
 };
 use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED};
 pub use links::{
     LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, LinkView, MAX_LINK_QUEUE, MAX_LINKS,
 };
 pub use recovery::RecoveryStatus;
+pub use request_box::{
+    APART_MS, BOX_RATE_PER_HOUR, MAX_BOX_QUEUE, READ_FLOODFILLS, READ_FLOODFILLS_JAVA,
+    WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
+};
 pub use revoke::{RevocationState, RevocationStatus};
+pub use search::{
+    LIVE_SEARCH_MS, MAX_SEARCHES, SearchOptions, SearchStart, SearchState, SearchView,
+};
 
 /// The transport kind of a unit (ADR-025 `Kind`).
 fn wire_kind(k: DatagramKind) -> Kind {
@@ -126,6 +137,14 @@ pub enum CrashPoint {
     /// Link owner: a request queued (`pending`), no credential handed out,
     /// no `ACK` sent (patch B2).
     LinkAfterRequestPersisted,
+    /// Seeker: my request and its invitation stored, nothing put into the
+    /// box yet (patch D10).
+    SearchAfterPersisted,
+    /// Owner: a request found in my box stored, nobody told (patch D10).
+    BoxAfterRequestPersisted,
+    /// A contact that lost me is to be added again: its old access is
+    /// revoked, its request not taken yet (patch D10).
+    AgainAfterOldRevoked,
     /// A revocation persisted (§7.9 B.5), no action handed out.
     RevokeAfterPersisted,
     /// Inviter: a credential rotation persisted, its `NewKey` not sent
@@ -302,6 +321,18 @@ pub enum NodeEvent {
     /// One of my public links expired.
     LinkExpired {
         link_id: [u8; 16],
+    },
+    /// The requests in my box changed (patch D10): `waiting` for my decision
+    /// (listed by [`Node::enrollment_requests`], as those of a link).
+    BoxRequests {
+        waiting: usize,
+    },
+    /// A search of mine for `npub` stands elsewhere (patch D10,
+    /// [`Node::searches`]).
+    SearchChanged {
+        id: [u8; 16],
+        npub: Npub,
+        state: SearchState,
     },
     /// The typed result of a revocation changed (§7.9 B.7).
     RevocationChanged {
@@ -566,6 +597,8 @@ pub struct Node {
     enroll_create: Option<([u8; 16], Npub)>,
     /// When the next enrollment timer is due.
     enroll_wake: Option<u64>,
+    /// My request box and my searches (patch D10).
+    boxes: request_box::Boxes,
     events: Vec<NodeEvent>,
     /// Commits this device applied that lost to another branch, for the
     /// engine's decision on their intents (handled in `pump`).
@@ -666,6 +699,7 @@ impl Node {
             pairs: BTreeMap::new(),
             enroll_create: None,
             enroll_wake: None,
+            boxes: request_box::Boxes::new(),
             events: Vec::new(),
             superseded_due: Vec::new(),
             reinvite_due: false,
@@ -717,6 +751,7 @@ impl Node {
         node.pump(now)?;
         node.enroll_resume(now)?;
         node.link_resume(now)?;
+        node.box_resume(now)?;
         node.revoke_resume(now)?;
         node.rotation_resume(now)?;
         node.card_resume(now)?;
@@ -794,6 +829,7 @@ impl Node {
             && self.offer_queries.is_empty()
             && !self.recovery_busy()
             && self.hello.idle()
+            && self.boxes.idle()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -822,6 +858,9 @@ impl Node {
             arm(t);
         }
         if let Some(t) = self.hello.wake() {
+            arm(t);
+        }
+        if let Some(t) = self.boxes.wake() {
             arm(t);
         }
         if !self.link.is_idle()
@@ -957,26 +996,31 @@ impl Node {
         self.pump(now)
     }
 
-    /// Stops every send to `peer` (ADR-021 item 8).
-    fn refuse_peer(&mut self, peer: Npub) -> Result<()> {
-        if !self.refused.insert(peer) {
-            return Ok(());
-        }
-        self.bump("access_refused");
+    /// The frames on their way to `peer` go no further.
+    fn drop_frames_to(&mut self, peer: &Npub) {
         let frames: Vec<([u8; 16], What)> = self
             .link
             .outbound()
-            .filter(|((p, _), _)| *p == peer)
+            .filter(|((p, _), _)| p == peer)
             .map(|((_, f), o)| (*f, o.what.clone()))
             .collect();
         for (frame, what) in frames {
-            self.link.remove(&peer, &frame);
+            self.link.remove(peer, &frame);
             if let What::KpFetch = what
                 && let Some(f) = self.fetches.remove(&frame)
             {
                 self.fail_op(f.op, "access_revoked");
             }
         }
+    }
+
+    /// Stops every send to `peer` (ADR-021 item 8).
+    fn refuse_peer(&mut self, peer: Npub) -> Result<()> {
+        if !self.refused.insert(peer) {
+            return Ok(());
+        }
+        self.bump("access_refused");
+        self.drop_frames_to(&peer);
         // Every frozen fanout, not only frames in flight: a target that is
         // not in the link (no Destination yet) must not go out later.
         let to = endpoint_for(&member(&peer));
@@ -3013,6 +3057,7 @@ impl Node {
             }
         }
         self.enroll_tick(now)?;
+        self.box_tick(now)?;
         self.ereasm.expire(now);
         let due: Vec<Vec<u8>> = self
             .wakes

@@ -607,7 +607,9 @@ impl Node {
             npub: *npub,
             local: lane,
         });
-        Ok(())
+        // I looked for a person I share a group with (patch D10)
+        self.box_requests_met(npub)?;
+        self.search_met(npub, now)
     }
 
     // ------------------------------------------------------------- relays

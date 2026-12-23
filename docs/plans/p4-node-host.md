@@ -25,7 +25,7 @@ the same socket). The node and the transport are WP3/WP4's, unchanged:
 | `inim` commands for each method | group commands, profile commands (later phases) |
 | an in-memory event log with long-poll (`wait_events`) | events kept across restarts (Phase 6) |
 | revoking a one-time invitation: `invite.revoke`, `inim invite revoke` (patch 5c, over WP4 D3's `revoke_invitation`) | — |
-| — | discovery by npub (WP4, the second expert's next patch; its methods are added when it lands) |
+| — | discovery by npub: the node has it since WP4 patch D10.1 (`search`, `searches`, `withdraw_search`, `box_reading`, `box_screen`); its methods and commands are added with the transport's side (A8, A9). `requests.list` shows `by_npub`, `again` and `expires_at` |
 
 ## 2. Where the node runs
 
@@ -133,7 +133,7 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `invite.state` {id} / `enrollment.state` {id, inviter} | states | state |
 | `invite.revoke` {id} (5c) | revokes an outstanding one of mine (WP4 D3) | id, state `revoked`; `refused` `not_outstanding` / `unknown_invitation` |
 | `enrollment.sas` {npub} | six digits to compare by voice | sas |
-| `requests.list` | waiting requests (ask invitations, link queues) | id, link, npub, name and note (untrusted), received_at |
+| `requests.list` | waiting requests (ask invitations, link queues, my box), one per person | id, link, npub, name and note (untrusted), received_at, by_npub, again (a contact asks to be added again: a yes ends its old access), expires_at |
 | `requests.accept` {id, npub} / `requests.reject` {id, npub, block} | decide | state (`accepted`, `rejected`), blocked |
 | `link.create` {ttl_s, name} / `link.list` / `link.revoke` {id} | public links | id, URI, state, expires_at, waiting |
 | `blocklist.add` / `.remove` {npub}, `blocklist.list` | block (a contact is revoked too) | blocked, revoked, revocation |

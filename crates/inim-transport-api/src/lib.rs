@@ -16,6 +16,12 @@
 use inim_i2cp::keys::{Destination, LocalKeys, x25519_public};
 use zeroize::Zeroizing;
 
+mod netdb;
+
+pub use netdb::{
+    FloodfillKind, MAX_FETCH_SEEDS, NETDB_PAYLOAD, NetdbAction, NetdbCopy, NetdbEvent,
+};
+
 /// A local Destination of the profile: assigned and persisted by the node,
 /// never reused within a profile.
 pub type LocalId = u32;
@@ -51,9 +57,6 @@ pub enum Role {
     Enrollment,
     /// A public contact link (ADR-005).
     Link { link_id: [u8; 16] },
-    /// A discovery slot (ADR-024). Reserved: its options are fixed after
-    /// the *verify* points of ADR-024; the transport refuses to open one.
-    Discovery { slot: u8 },
 }
 
 impl Role {
@@ -75,7 +78,6 @@ impl Role {
         match self {
             Role::Lane { n } => (1..=8).contains(n),
             Role::Enrollment | Role::Link { .. } => true,
-            Role::Discovery { .. } => false,
         }
     }
 }
@@ -648,7 +650,6 @@ mod tests {
                 && !Role::Lane { n: 9 }.supported()
                 && !Role::Lane { n: 0 }.supported()
         );
-        assert!(!Role::Discovery { slot: 0 }.supported());
         use ActionKind::*;
         assert_eq!(
             [A1, A2, A3, A4, A5, A6, A7].map(|k| k.is_state()),

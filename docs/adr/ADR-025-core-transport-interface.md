@@ -7,7 +7,8 @@ text once more in that patch.
 - **Spec:** v0.12 §7.6, §7.9 B, §7.10, §9.1, §9.3.
 - **Builds on:** ADR-005 (enrollment and link Destinations), ADR-018 (the
   core builds the Encrypted LeaseSet; C-2, C-3, C-6), ADR-021 (frames,
-  `MessageStatus` 5), ADR-023 (lanes), ADR-024 (discovery slots, later).
+  `MessageStatus` 5), ADR-023 (lanes), ADR-024 (the request box: A8, A9,
+  amendment of 2026-12-23).
 - **Used by:** `inim-node` (WP4: enrollment, links, rotation, offers,
   revocation), `inim-transport` (WP3), the simulated network of `inim-node`
   (feature `sim`).
@@ -74,7 +75,7 @@ transport what to apply?
 | Type | Content |
 |---|---|
 | `LocalId` | `u32`, assigned and persisted by the node, never reused within a profile |
-| `Role` | `Lane { n }` (n = 1 … 8, ADR-023) · `Enrollment` · `Link { link_id: [u8; 16] }` · `Discovery { slot }` (reserved, ADR-024; options fixed after its *verify* points) |
+| `Role` | `Lane { n }` (n = 1 … 8, ADR-023) · `Enrollment` · `Link { link_id: [u8; 16] }`. (`Discovery { slot }`, reserved until 2026-12-23, is gone: the request box of ADR-024 needs no session) |
 | `DestKeys` (secret) | Ed25519 seed (32), identity X25519 private key (32), padding block (32) — the Destination is `inim_i2cp::keys::LocalKeys::from_parts` of these — and the LeaseSet encryption keys `[(enc_type, private)]` (§9.3; type 4 = X25519 today), whose public halves are the card's `ecies_static_pub[]` |
 | `RemoteRef` | the remote Destination in the compact form of ADR-005 — Ed25519 public key, identity X25519 public key, padding block (96 bytes) — and the expected `ecies_static_pub[]` `[(enc_type, public)]` from its card or invitation. The compact form describes only Destinations of the INIM shape (the padding block repeated 7 + 3 times, as `LocalKeys` builds it); every INIM Destination has it, and any other one is caught by the hash check after resolution (E6). The constructor from public parts comes with WP3's first patch and is tested to rebuild, byte for byte, the 391 bytes `LocalKeys` builds |
 | `ClientKey` | an X25519 public key (32) |
@@ -100,7 +101,6 @@ transport what to apply?
 | Lane | on | normal (Android: E-8) |
 | Enrollment | off | 1–2 |
 | Link | off | 1–2 |
-| Discovery | — | reserved (ADR-024: none if the fork publishes, F-13) |
 
 On enrollment and link Destinations the node accepts only `ENROLL_REQ` and
 the `ACK`s of its own responses and drops everything else, counted
@@ -324,6 +324,45 @@ would be cut. Matching by `remote` holds however late the refusal comes.
 The node uses it from WP4 patch D (which also matches a refused A6 of a
 revocation by it); patch 2 only adds the field. Proposed by the WP3
 author, agreed by the WP4 author, decided by the owner on 2026-12-20.
+
+## Amendment of 2026-12-23 (WP4 patch D10; the experts' decision of 2026-12-22)
+
+The request box of ADR-024 needs the router's network database, not a
+Destination. Two actions and two events, in types of their own
+(`NetdbAction`, `NetdbEvent`, `inim-transport-api` module `netdb`):
+
+| # | Action | Meaning | Answer |
+|---|---|---|---|
+| A8 | `Publish { token, seed, published, expires, payload, kind, floodfills }` | puts `payload` (3 851 bytes) under the standard outer layer of a type-5 LeaseSet — salt, `ELS2_L1K` from the subcredential and `published` —, signs it with the key of `seed` blinded for the UTC day of `published`, and sends it to the `floodfills` nearest of `kind` (`i2pd` or `java`) for that day | E10 |
+| A9 | `Fetch { token, seeds, day, kind, floodfills }` | asks the `floodfills` nearest of `kind` for the records of each seed (at most 8) on the UTC day `day` (days since 1970-01-01), all of them, without stopping at the first answer | one E11 per seed |
+
+| # | Event | Meaning | Node call |
+|---|---|---|---|
+| E10 | `Published { token, sent }` | sent to `sent` floodfills — **sent, not stored**: a Java floodfill confirms a record it refuses. Whether it is kept the node finds out by A9 | `on_netdb_event` |
+| E11 | `Fetched { token, slot, day, copies, asked, answered_none }` | `slot` is the seed's index in A9; `copies` every different record as `(published, payload)`, the outer layer taken off, whatever `published` says; one that does not open with the seed's keys is left out. `asked` floodfills were asked, `answered_none` of them answered that they hold none | `on_netdb_event` |
+
+1. **They belong to the profile.** No `LocalId`; they wait for none of
+   A1 … A7 and none waits for them. The node hands them out with
+   `Node::take_netdb_actions`.
+2. **`seed` and `payload` are opaque** to the transport and appear in no log
+   and no `Debug`: whoever has a table of seeds knows from one which npub is
+   meant. No npub crosses the boundary (decision 5).
+3. **Tunnels.** Exploratory ones, never a lane's (a lane's inbound gateway
+   stands in its LeaseSet, and a contact with a floodfill could tie the lane
+   to somebody else's npub); a pair picked anew for every A8 and A9, so that
+   two of them do not show that one node sent both.
+4. **Zeros, not silence.** An action that cannot be carried out — no router,
+   no floodfill of that kind known — is answered with `sent` or `asked` 0.
+   One under way when the router's connection is lost may stay unanswered:
+   the node gives an answer 90 s.
+5. **Neither the router's cache nor its LeaseSet lookups** take part: a
+   record is not parsed beyond its outer layer, and is not kept.
+
+The transport and the fork's operations behind it (`netdb.put`,
+`netdb.get`, F-13) are the WP3 author's; until they are there `inimd` hands
+the node's netdb actions to nobody, and the box is off by default. The
+simulated network answers them by the rules measured on the floodfills' code
+(`inim_node::sim_netdb`).
 
 ## Specification (proposed for v0.12)
 

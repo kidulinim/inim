@@ -258,6 +258,7 @@ impl Node {
                         out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
                     }
                 }
+                self.credentials_asked_again(false, &mine, &mut out)?;
             }
             Some(Role::Link { link_id }) => {
                 for c in self.db.claims()? {
@@ -270,10 +271,30 @@ impl Node {
                         out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
                     }
                 }
+                self.credentials_asked_again(true, &BTreeSet::from([link_id]), &mut out)?;
             }
             _ => {}
         }
         Ok(out)
+    }
+
+    /// Those of contacts that lost me and wait for my decision (patch D10).
+    fn credentials_asked_again(
+        &self,
+        link: bool,
+        ids: &BTreeSet<[u8; 16]>,
+        out: &mut Vec<(RemoteRef, Zeroizing<[u8; 32]>)>,
+    ) -> Result<()> {
+        for r in self.db.asked_again_all()? {
+            if let Some(w) = r.waiting
+                && w.link == link
+                && ids.contains(&w.id)
+                && let Ok(req) = EnrollReq::decode(&w.request)
+            {
+                out.push((card_remote(&req.card), Zeroizing::new(req.kab_priv)));
+            }
+        }
+        Ok(())
     }
 
     /// Whether `id` is to be open at the transport: lanes and the
@@ -611,6 +632,9 @@ impl Node {
             } => self.on_allowlist_applied(id, version, sessions_closed, now),
             Event::DestinationState { id, up } => {
                 self.on_destination_state(id, up);
+                if up {
+                    self.boxes_ready(now)?;
+                }
                 Ok(())
             }
             Event::PeerKeyMismatch { id, remote_hash } => {

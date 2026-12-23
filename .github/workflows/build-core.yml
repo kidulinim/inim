@@ -83,7 +83,7 @@ jobs:
 
   core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240  # the tests alone took 34 min (277 tests) to 97 min (288), depending on the runner
     needs: msrv
     if: always()
     # contents: write only for the final evidence step (ci-evidence branch, never main).

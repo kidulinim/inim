@@ -17,7 +17,8 @@ use inim_wire::contact::{
 use inim_wire::text::TextKind;
 
 use super::dests::{card_remote, hash_of, new_dest_keys};
-use super::enroll::{CLAIM_ACCEPTED, CLAIM_FAILED, CLAIM_PENDING, clean_text, refused};
+use super::enroll::{CLAIM_ACCEPTED, CLAIM_FAILED, CLAIM_PENDING, REPLACED, clean_text, refused};
+use super::standing::Standing;
 use super::{CrashPoint, Node, NodeEvent, random16, random32};
 use crate::db::{ClaimRow, Db, LinkOutRow};
 use crate::{Dest, NodeError, Result};
@@ -151,7 +152,8 @@ impl Node {
             let waiting = claims
                 .iter()
                 .filter(|c| c.link && c.id == l.link_id && c.state == CLAIM_PENDING)
-                .count();
+                .count()
+                + self.link_asked_again(&l.link_id)?;
             out.push(LinkView {
                 id: l.link_id,
                 uri,
@@ -194,6 +196,7 @@ impl Node {
                 pending |= c.state == CLAIM_PENDING;
             }
         }
+        pending |= self.link_asked_again(&l.link_id)? > 0;
         let open = l.state == LINK_ACTIVE || accepted;
         Ok((open, open || pending))
     }
@@ -227,6 +230,17 @@ impl Node {
         Ok(())
     }
 
+    /// Contacts that lost me and ask again through this link (patch D10).
+    fn link_asked_again(&self, link_id: &[u8; 16]) -> Result<usize> {
+        Ok(self
+            .db
+            .asked_again_all()?
+            .iter()
+            .filter_map(|r| r.waiting.as_ref())
+            .filter(|w| w.link && w.id == *link_id)
+            .count())
+    }
+
     /// The queue of `link_id` changed: its Destination follows, and the
     /// application learns how many requests wait.
     pub(super) fn link_queue_changed(&mut self, link_id: &[u8; 16], _now: u64) -> Result<()> {
@@ -236,7 +250,8 @@ impl Node {
             .claims()?
             .iter()
             .filter(|c| c.link && c.id == *link_id && c.state == CLAIM_PENDING)
-            .count();
+            .count()
+            + self.link_asked_again(link_id)?;
         self.events.push(NodeEvent::LinkRequests {
             link_id: *link_id,
             waiting,
@@ -281,6 +296,8 @@ impl Node {
             self.bump("link_stale");
             return Ok(());
         }
+        // later than the contact I hold: that contact has me no more (D10)
+        let standing = self.standing(&claimant, req.created_at)?;
         let mut replaces: Option<ClaimRow> = None;
         // an acceptance to roll back first (its rollback clears the old
         // remote)
@@ -313,8 +330,14 @@ impl Node {
                     roll_back = Some(c.clone());
                     replaces = Some(c);
                 }
-                // It was a contact by this link and is none any more.
-                _ if !self.db.is_active_peer(&claimant)? => replaces = Some(c),
+                // It was a contact by this link and is none any more, or
+                // has given the enrollment by this link up.
+                _ if standing == Standing::New || standing == Standing::GivenUp => {
+                    replaces = Some(c);
+                }
+                // The contact made by this link asks to be added again: that
+                // row stays until I agree.
+                _ if standing == Standing::LostMe => {}
                 _ => {
                     self.bump("enroll_conflicting_request");
                     return Ok(());
@@ -327,7 +350,7 @@ impl Node {
             return Ok(());
         };
         let accepted = roll_back.is_some() || earlier.iter().any(|c| c.state == CLAIM_ACCEPTED);
-        if !accepted && self.db.is_active_peer(&claimant)? {
+        if !accepted && standing == Standing::Met {
             self.bump("enroll_already_contact");
             return Ok(());
         }
@@ -339,9 +362,22 @@ impl Node {
             self.bump("link_rate");
             return Ok(());
         }
+        if !accepted && standing == Standing::LostMe {
+            self.db.tx(|c| {
+                Db::add_arrival(c, &link_id, now_s)?;
+                Db::prune_arrivals(c, now_s.saturating_sub(HOUR_S - 1))
+            })?;
+            self.ask_again(lid, true, req, body, now)?;
+            self.pair_ack(lid, from, frame);
+            return Ok(());
+        }
         self.end_earlier(&earlier, now)?;
         if let Some(c) = &roll_back {
-            self.roll_back_claim(c, "request_replaced", now)?;
+            self.roll_back_claim(c, REPLACED, now)?;
+        }
+        let given_up = !accepted && standing == Standing::GivenUp;
+        if given_up {
+            self.drop_half_made(&claimant, now)?;
         }
         if replaces.is_none() {
             let mut pending: Vec<ClaimRow> = self
@@ -403,8 +439,9 @@ impl Node {
         self.emit_credential(lid, remote, req.kab_priv);
         self.pair_ack(lid, from, frame);
         self.link_queue_changed(&link_id, now)?;
-        // I asked for it too: no decision to wait for (patch D4)
-        if self.asked(&claimant)? {
+        // I asked for it too (patch D4), or we had both agreed and it gave
+        // that up under way (patch D10): no decision to wait for
+        if given_up || self.asked(&claimant)? {
             self.accept_waiting(&claimant, now)?;
         }
         Ok(())

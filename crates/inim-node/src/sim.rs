@@ -17,7 +17,9 @@
 //! the sending lane lacks the remote's static; refusals E8. The answers go
 //! back to the node as events E2 … E9 at once (or after the delays set). A
 //! node that crashes loses its sessions, as `inimd` loses its I2CP sessions
-//! when it dies; restarted, it opens them again from its database.
+//! when it dies; restarted, it opens them again from its database. The
+//! actions A8 and A9 go to the model of the floodfills
+//! ([`crate::sim_netdb`]).
 //!
 //! **Phase 3 pairs.** [`SimNet::new`] authorizes every node to every other
 //! by a hash alias (`SimNode::dest`, [`Node::add_peer`]): such datagrams
@@ -28,20 +30,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use inim_core::Key32;
 use inim_i2cp::keys::x25519_public;
 use inim_mls::cgka_engine::{ConvergenceClock, ManualConvergenceClock};
+use inim_mls::host::Host;
 use inim_transport_api::{
     Action, ActionKind, ClientKey, DestHash, DestKeys, Event, Kind, LocalId, MAX_CLIENT_KEYS,
-    MAX_DATAGRAM, Refusal, RemoteRef, Role, Version,
+    MAX_DATAGRAM, NetdbAction, Refusal, RemoteRef, Role, Version,
 };
 use inim_wire::contact::is_usable_x25519;
 use inim_wire::{GARLIC_SILENT_DROP_FROM, I2CP_MAX_PAYLOAD};
 use sha2::{Digest, Sha256};
 
+use crate::db::Db;
+use crate::sim_netdb::SimNetdb;
 use crate::{DatagramKind, Dest, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptions, Npub, Result};
 
 /// One-way delay of every datagram unless a test sets other faults (an
@@ -295,6 +300,14 @@ enum Timer {
         version: Version,
         keys: Vec<ClientKey>,
     },
+    /// An A8 or A9 reaches the floodfills and is answered (patch D10);
+    /// `run`: the node's crashes when it was asked. A record on its way
+    /// lands though its node is gone.
+    Netdb {
+        node: usize,
+        run: u32,
+        action: NetdbAction,
+    },
 }
 
 type DropFilter = Box<dyn FnMut(&Sent) -> bool>;
@@ -383,6 +396,8 @@ pub struct SimNet {
     pub ns_limit: bool,
     /// New Sessions dropped by that limit.
     pub ns_dropped: u64,
+    /// The floodfills of the request boxes (patch D10).
+    pub netdb: SimNetdb,
     /// Every datagram handed to a node on a resolved session: (time, from,
     /// to) (patch D3: when a node first heard from another).
     pub delivered: Vec<(u64, usize, usize)>,
@@ -453,10 +468,23 @@ impl SimNet {
         Self::fresh(names, seed, false)
     }
 
+    /// [`SimNet::unpaired`] starting tomorrow (UTC) at `ms` after midnight:
+    /// the request box lives by the UTC day (patch D10). Tomorrow, for the
+    /// engine makes KeyPackages by the machine's clock: valid from now for
+    /// 30 days, so a test has about 28 days.
+    pub fn unpaired_at(names: &[&str], seed: u64, ms: u64) -> Result<SimNet> {
+        let now = wall_now_ms();
+        Self::fresh_at(names, seed, false, now - now % 86_400_000 + 86_400_000 + ms)
+    }
+
     fn fresh(names: &[&str], seed: u64, paired: bool) -> Result<SimNet> {
+        Self::fresh_at(names, seed, paired, wall_now_ms())
+    }
+
+    fn fresh_at(names: &[&str], seed: u64, paired: bool, start_ms: u64) -> Result<SimNet> {
         let tmp = tempfile::tempdir().map_err(|e| NodeError::Db(e.to_string()))?;
         let dir = tmp.path().to_owned();
-        let mut net = SimNet::in_dir_with(&dir, names, seed, wall_now_ms(), paired)?;
+        let mut net = SimNet::in_dir_with(&dir, names, seed, start_ms, paired)?;
         net._tmp = Some(tmp);
         Ok(net)
     }
@@ -519,6 +547,7 @@ impl SimNet {
             stale_dropped: 0,
             ns_limit: false,
             ns_dropped: 0,
+            netdb: SimNetdb::default(),
             delivered: Vec::new(),
             epochs: 0,
         };
@@ -572,8 +601,50 @@ impl SimNet {
             lane1: None,
         });
         let i = self.nodes.len() - 1;
+        let o = &self.nodes[i].opts;
+        if !o.inim_db.exists() && !o.engine_db.exists() {
+            self.empty_databases(i)?;
+        }
         self.start(i)?;
         Ok(i)
+    }
+
+    /// The two databases of a new node, with their schemas and nothing else:
+    /// made once per name in a test process, then copied. The engine's
+    /// migrations over SQLCipher were most of the time of rows that make
+    /// many networks (patch D10).
+    fn empty_databases(&self, i: usize) -> Result<()> {
+        type Files = [Vec<u8>; 2];
+        static MADE: Mutex<BTreeMap<String, Files>> = Mutex::new(BTreeMap::new());
+        let (name, o) = (&self.nodes[i].name, &self.nodes[i].opts);
+        let paths = [&o.inim_db, &o.engine_db];
+        let io = |e: std::io::Error| NodeError::Db(e.to_string());
+        let mut made = MADE.lock().map_err(|_| NodeError::Refused("sim"))?;
+        if let Some(files) = made.get(name) {
+            for (p, b) in paths.iter().zip(files) {
+                std::fs::write(p, b).map_err(io)?;
+            }
+            return Ok(());
+        }
+        drop(Db::open(&o.inim_db, &o.root, self.now / 1000)?);
+        drop(Host::open_with(
+            &o.engine_db,
+            &o.root,
+            &o.nostr_secret,
+            o.clock.clone(),
+            o.monotonic.clone(),
+        )?);
+        for p in paths {
+            // closed: nothing is left beside the file itself
+            let mut wal = p.clone().into_os_string();
+            wal.push("-wal");
+            if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) {
+                return Ok(());
+            }
+        }
+        let read = |p| std::fs::read(p).map_err(io);
+        made.insert(name.clone(), [read(paths[0])?, read(paths[1])?]);
+        Ok(())
     }
 
     pub fn idx(&self, name: &str) -> usize {
@@ -651,6 +722,9 @@ impl SimNet {
         self.nodes[i].sessions.clear();
         self.timers.retain(|_, t| match t {
             Timer::Up { node, .. } | Timer::Publish { node, .. } => *node != i,
+            Timer::Netdb { node, action, .. } => {
+                *node != i || matches!(action, NetdbAction::Publish { .. })
+            }
         });
     }
 
@@ -1241,7 +1315,20 @@ impl SimNet {
         };
         let actions = node.take_actions();
         let evs = node.take_events();
+        let netdb = node.take_netdb_actions();
         self.nodes[i].events.extend(evs);
+        for action in netdb {
+            let at = self.now + self.netdb.delay_ms + self.rng.below(self.netdb.jitter_ms + 1);
+            let run = self.nodes[i].crashes;
+            self.schedule(
+                at,
+                Timer::Netdb {
+                    node: i,
+                    run,
+                    action,
+                },
+            );
+        }
         let mut answers: Vec<Event> = Vec::new();
         for a in actions {
             self.actions.push(record(self.now, i, &a));
@@ -1450,6 +1537,20 @@ impl SimNet {
                     Some(e) => (node, e),
                     None => continue,
                 },
+                Timer::Netdb { node, run, action } => {
+                    for ev in self.netdb.carry_out(node, &action, self.now) {
+                        if self.nodes[node].node.is_none() || self.nodes[node].crashes != run {
+                            break;
+                        }
+                        let now = self.now;
+                        let r = self.node(node).on_netdb_event(ev, now);
+                        match self.after_call(node, r) {
+                            Ok(()) | Err(NodeError::Crashed(_)) => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    continue;
+                }
             };
             if self.nodes[i].node.is_none() {
                 continue;

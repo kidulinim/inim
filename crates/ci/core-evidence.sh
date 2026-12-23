@@ -10,7 +10,7 @@
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
-#       CR1 … CR9, RV1,
+#       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
 #       LN1 … LN4, RU1 … RU5, NU1 … NU9;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule) is listed as "... ok"
@@ -32,7 +32,8 @@
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT5,
 #       CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
-#       CR1 … CR9 and RV1 lines of
+#       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
+#       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
@@ -264,6 +265,31 @@ cr7_random
 cr8_request_given_up
 cr9_asks_again
 rv1_revoked_let_through
+cr10_given_up_under_way
+cr10_random
+netdb::tests::netdb_types
+bf1_request_box_format
+bf2_request_box_vectors
+bk1_capacity
+bk2_a_week_ahead
+bk3_refused_and_attacked
+bk4_wiped_and_neighbours
+bx1_found_by_npub
+bx2_live
+bx3_never_online_together
+bx4_long_records_refused
+bx5_refused
+bx6_ten_at_once
+bx7_attacker
+bx8_looking_for_each_other
+bx9_readings
+bx10_term_and_renewal
+bx11_later_versions
+bx12_crashes
+bx13_away_for_weeks
+bx14_asks_again
+bx15_limits_and_other_ways
+bx16_random
 ln1_an_emptied_lane_closes
 ln2_closing_time_kept_and_dropped
 ln3_cap_and_lane_numbers
@@ -345,7 +371,10 @@ if [ -f p3-report.txt ]; then
            '^RQ1 ' '^RF1 ' \
            '^HL1 ' '^HL2 ' '^HL3 ' '^HL4 ' '^IR1 ' '^MG1 ' '^MG2 ' \
            '^CR1 ' '^CR2 ' '^CR3 ' '^CR4 ' '^CR5 ' '^CR6 ' '^CR7 ' \
-           '^CR8 ' '^CR9 ' '^RV1 ' \
+           '^CR8 ' '^CR9 ' '^CR10 given ' '^CR10 random' '^RV1 ' \
+           '^BF1 ' '^BF2 python: ALL OK' '^BK1 ' '^BK2 ' '^BK3 ' '^BK4 ' \
+           '^BX1 ' '^BX2 ' '^BX3 ' '^BX4 ' '^BX5 ' '^BX6 ' '^BX7 ' '^BX8 ' \
+           '^BX9 ' '^BX10 ' '^BX11 ' '^BX12 ' '^BX13 ' '^BX14 ' '^BX15 ' '^BX16 ' \
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

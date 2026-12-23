@@ -500,7 +500,9 @@ fn lk1_public_link() {
     let (_, ls) = link_session(&net, "alice", &id).expect("open");
     assert!(ls.keyring.is_empty(), "the requesters' credentials cleared");
     // A contact's request at another link of the owner (its own node
-    // refuses to send one; here re-signed by its key) is dropped.
+    // refuses to send one; here re-signed by its key) is dropped: one not
+    // later than the contact. (A later one asks to be added again, patch
+    // D10, row BX14.)
     let (id2, uri2) = new_link(&mut net, "alice", None);
     let r = net.call("bob", |n, now| n.use_invitation(&uri2, None, None, now));
     assert!(
@@ -512,7 +514,6 @@ fn lk1_public_link() {
     let mut again = EnrollReq::decode(&bob_row.request).expect("request");
     again.id = id2;
     again.dest_hash = inv_remote(&inv2).hash();
-    again.created_at = net.now / 1000;
     again
         .sign(key_of("nostr/bob").expose(), &[4; 32])
         .expect("sign");

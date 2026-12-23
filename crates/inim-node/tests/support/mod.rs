@@ -1,8 +1,11 @@
 //! Shared helpers of the Phase 3 tests (docs/plans/p3-test-matrix.md).
 #![allow(dead_code, reason = "each test binary uses part of the support")]
 
+use std::collections::BTreeSet;
+
 use inim_mls::cgka_engine::conformance_snapshot::ConformanceGroupSnapshot;
 use inim_mls::cgka_traits::CgkaEngine;
+use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_mls::cgka_traits::types::GroupId;
 use inim_node::db::{Direction, MessageRow};
 use inim_node::sim::SimNet;
@@ -310,4 +313,121 @@ pub fn rotated(net: &mut SimNet, holder: &str, owner: &str) -> bool {
     let out = net.n(holder).db().rotation(&on, "out").expect("row");
     let inn = net.n(owner).db().rotation(&hn, "in").expect("row");
     out.is_some_and(|r| r.state == "done") && inn.is_some_and(|r| r.state == "confirmed")
+}
+
+// ---------------------------------------------- two people, one contact
+
+/// Steps until `pred` holds or `max_ms` of virtual time passed.
+pub fn run_until(net: &mut SimNet, max_ms: u64, mut pred: impl FnMut(&mut SimNet) -> bool) -> bool {
+    let until = net.now + max_ms;
+    loop {
+        if pred(net) {
+            return true;
+        }
+        match net.next_event() {
+            Some(t) if t <= until => {
+                net.step().expect("step");
+            }
+            _ => {
+                net.run_until(until).expect("run");
+                return pred(net);
+            }
+        }
+    }
+}
+
+pub fn groups_with(net: &mut SimNet, a: &str, b: &str) -> Vec<Vec<u8>> {
+    let want: BTreeSet<Vec<u8>> = [net.npub(a).to_vec(), net.npub(b).to_vec()].into();
+    let n = net.n(a);
+    let mut out = Vec::new();
+    for g in n.host().storage.list_groups().expect("groups") {
+        let ms: BTreeSet<Vec<u8>> = n
+            .host()
+            .engine
+            .members(&g)
+            .map(|ms| ms.iter().map(|m| m.id.as_slice().to_vec()).collect())
+            .unwrap_or_default();
+        if ms == want {
+            out.push(g.as_slice().to_vec());
+        }
+    }
+    out
+}
+
+/// `who`'s open requests, claims waiting or accepted, and live contact with
+/// `peer`: what is left of an enrollment not finished.
+pub fn loose_ends(net: &mut SimNet, who: &str, peer: &str) -> Vec<String> {
+    let p = net.npub(peer);
+    let db = net.n(who).db();
+    let mut out: Vec<String> = db
+        .invite_ins()
+        .expect("invite_ins")
+        .into_iter()
+        .filter(|r| r.inviter == p && r.state != "established")
+        .map(|r| format!("{who}: my request {}", r.state))
+        .collect();
+    out.extend(
+        db.claims()
+            .expect("claims")
+            .into_iter()
+            .filter(|c| c.claimant == p && !["established", "failed"].contains(&c.state.as_str()))
+            .map(|c| format!("{who}: request of {peer} {}", c.state)),
+    );
+    if !db.is_active_peer(&p).expect("peer") {
+        out.push(format!("{who}: {peer} is no contact"));
+    }
+    out
+}
+
+/// One contact each way, one 1:1 group, the same at both, the same SAS,
+/// nothing left open.
+pub fn one_contact(net: &mut SimNet, a: &str, b: &str) -> bool {
+    if !net.is_up(net.idx(a)) || !net.is_up(net.idx(b)) {
+        return false;
+    }
+    let (na, nb) = (net.npub(a), net.npub(b));
+    loose_ends(net, a, b).is_empty() && loose_ends(net, b, a).is_empty() && {
+        let (ga, gb) = (groups_with(net, a, b), groups_with(net, b, a));
+        ga.len() == 1
+            && ga == gb
+            && net.n(a).enrollment_sas(&nb).expect("sas").is_some()
+            && net.n(a).enrollment_sas(&nb).expect("sas")
+                == net.n(b).enrollment_sas(&na).expect("sas")
+    }
+}
+
+/// [`one_contact`] within `max_ms` of virtual time, looked at every second.
+pub fn meet(net: &mut SimNet, max_ms: u64, a: &str, b: &str) -> bool {
+    let until = net.now + max_ms;
+    while net.now < until {
+        net.run_for(1_000).expect("run");
+        if one_contact(net, a, b) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn say_why(net: &mut SimNet, what: &str, a: &str, b: &str) -> String {
+    let mut v = loose_ends(net, a, b);
+    v.extend(loose_ends(net, b, a));
+    format!(
+        "{what}: {v:?}, groups {} / {}",
+        groups_with(net, a, b).len(),
+        groups_with(net, b, a).len()
+    )
+}
+
+pub fn talk(net: &mut SimNet, a: &str, b: &str, tag: &str) {
+    let g = groups_with(net, a, b)[0].clone();
+    let (ta, tb) = (format!("{tag}: {a}"), format!("{tag}: {b}"));
+    say_now(net, a, &g, &ta);
+    say_now(net, b, &g, &tb);
+    assert!(
+        run_until(net, 300_000, |n| {
+            texts(n, b, &g).iter().any(|(_, t)| *t == ta)
+                && texts(n, a, &g).iter().any(|(_, t)| *t == tb)
+        }),
+        "{tag}: messages not delivered"
+    );
 }

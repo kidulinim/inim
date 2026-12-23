@@ -58,8 +58,9 @@ impl Node {
     /// sending side of spec §6.5's migration) and sends every peer placed in
     /// it the lane's new card. Refused while a one-time request, an accepted
     /// request or a claim, a revocation, a rotation or a previous migration
-    /// of the lane is not settled (`lane_busy`); an unanswered offer or link
-    /// request goes out again with the new card (patch D3). Returns the
+    /// of the lane is not settled (`lane_busy`); an unanswered offer, a
+    /// request to a link (patch D3) or to a person who looked for me (patch
+    /// D10) goes out again with the new card. Returns the
     /// lane's new id.
     pub fn migrate_lane(&mut self, n: u8, now: u64) -> Result<LocalId> {
         self.alive()?;
@@ -93,7 +94,7 @@ impl Node {
             .db
             .invite_ins()?
             .into_iter()
-            .filter(|r| r.local_id == old.id && link_request_open(r))
+            .filter(|r| r.local_id == old.id && rebuildable_request(r))
             .collect();
         let (new, rebuilt) = self.db.tx(|c| {
             // `t`: the new cards' time, past every card of the old
@@ -161,7 +162,9 @@ impl Node {
         let mut req = EnrollReq::decode(body).map_err(|e| refused(&e))?;
         req.card = self.card_with_aux(keys, t, &super::random32())?;
         req.nonce = super::random16();
-        req.created_at = t;
+        // later than the one it takes the place of, whose time may be a
+        // second ahead
+        req.created_at = t.max(req.created_at + 1);
         req.sig = [0; 64];
         req.sign(&self.secret(), &super::random32())
             .map_err(|e| refused(&e))?;
@@ -214,11 +217,14 @@ impl Node {
         // A one-time request names the lane in a claim the inviter keeps
         // (another request of mine for it is a conflict there), and an
         // accepted request's answer is on its way to the lane: both hold it.
-        // An unanswered link request does not: it is rebuilt (patch D3).
+        // An unanswered request to a link does not, nor one to a person who
+        // looked for me: it is rebuilt (patches D3, D10).
+        // One to a person I accepted meanwhile holds it too: made anew, it
+        // would take that acceptance back (patch D10).
         for r in self.db.invite_ins()? {
             if r.local_id == id
                 && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
-                && !link_request_open(&r)
+                && (!rebuildable_request(&r) || self.db.is_active_peer(&r.inviter)?)
             {
                 return Ok(true);
             }
@@ -508,9 +514,13 @@ impl Node {
     }
 }
 
-/// An unanswered request of mine to a public link (`requested` or
-/// `acknowledged`): a migration rebuilds it with the new card (patch D3).
-fn link_request_open(r: &InviteInRow) -> bool {
+/// An unanswered request of mine (`requested` or `acknowledged`) whose
+/// inviter takes a newer one in its place: to a public link (patch D3), or to
+/// a person whose request lay in my box (patch D10; such an invitation has no
+/// signature of its own, and its inviter may be away for months). A
+/// migration rebuilds it with the new card.
+fn rebuildable_request(r: &InviteInRow) -> bool {
     (r.state == IN_REQUESTED || r.state == IN_ACK)
-        && Invitation::decode(&r.invitation).is_ok_and(|i| i.mode == InviteMode::Link)
+        && Invitation::decode(&r.invitation)
+            .is_ok_and(|i| i.mode == InviteMode::Link || i.sig == [0; 64])
 }

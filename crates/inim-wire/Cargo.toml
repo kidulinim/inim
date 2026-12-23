@@ -18,6 +18,10 @@ k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
 # The X25519 public-key rule of the contact objects (ADR-005): the version
 # inim-i2cp and OpenMLS already lock.
 x25519-dalek.workspace = true
+# NIP-44 v2, which seals a request to the npub of the box it lies in
+# (ADR-024): the nostr revision of the workspace, a feature the engine
+# already builds.
+nostr = { workspace = true, features = ["nip44"] }
 
 [dev-dependencies]
 hex.workspace = true

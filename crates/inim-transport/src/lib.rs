@@ -214,7 +214,7 @@ mod tests {
             Some(Refusal::OtherKeys)
         );
         assert_eq!(
-            reason(precheck(None, &a1(keys(1), Role::Discovery { slot: 0 }))),
+            reason(precheck(None, &a1(keys(1), Role::Lane { n: 9 }))),
             Some(Refusal::RoleNotSupported)
         );
         let mut none = keys(1);

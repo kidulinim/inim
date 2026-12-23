@@ -46,8 +46,8 @@ two real routers carry the conversation end to end.
 | D3 | New feature: a **public contact link** — multi-use, revocable, off by default; requests wait in a queue for the owner's decision; a blocked npub's requests are dropped on every link and, if it is a contact, its access is revoked, while the link keeps working for others. | ADR-005, spec §6.5 |
 | D4 | **Lanes**: more peers than one LeaseSet holds (78) go to further Destinations of the profile. | ADR-023 |
 | D5 | LeaseSet padding: **one bucket, T = 82** (App. E item 3; L2's recommendation, confirmed by the owner the same day, as the lane cap of 8). Rule: if lookups of an 82-entry LeaseSet fail on the real network noticeably more often than of a 16-entry one (§7 below), the numbers go back to the owner. | spec §7.5 |
-| D6 | **Discovery by npub**: an npub alone finds its owner. Four npub-derived slots carry an npub-signed record with the owner's discovery link; cannot be forged or read, can be blocked by an attacker targeting one npub (mitigations measured). First start asks, "yes" preselected; agents and headless off by default; switchable at any time. | ADR-024, spec §6.5 |
-| D7 | Discovery while the owner is offline: **helpers** — contacts that hold the owner's npub-signed records for the next **365 days** (horizon decided by the owner) and publish them daily; requests wait at the searcher for up to a year; a dishonest helper can keep a switched-off discovery visible for up to a year (it leads to a closed link Destination) | ADR-024 |
+| D6 | **Discovery by npub**: an npub alone finds its owner. First start asks, "yes" preselected; agents and headless off by default; switchable at any time. (The mechanism decided this day — an npub-signed record of the owner in four slots — is replaced by D11.) | ADR-024, spec §6.5 |
+| D7 | *Cancelled by D11 (2026-12-22):* discovery while the owner is offline through helpers. | — |
 | D8 | A router in Rust (for example `emissary`, an I2P router in Rust: NTCP2, SSU2, I2CP and SAMv3) is evaluated **after the app works end to end**, as a later improvement; Phase 4 stays on the i2pd fork | §9 below |
 
 Decisions of 2026-12-18 (owner; recommended jointly by the WP3 and WP4
@@ -57,6 +57,11 @@ authors):
 |---|---|---|
 | D9 | A contact request (`ENROLL_REQ`, both modes) carries an optional unverified **name** (≤ 64 characters) and **note** (≤ 256), signed with the request; no kind-0 profile in it. One **text rule** for names and notes (refused control, separator and bidi code points and hidden text — tag characters outside the three recommended subdivision flags, chains of variation selectors, added on the WP3 author's review the same day; removed by the sender's core before signing; display isolated, unverified, links inactive, untrusted for agents); deleted on reject, block and expiry. Limits unchanged. | ADR-005 "Wire formats (frozen)", spec §5.4, §6.5 |
 | D10 | Where WP4's rows close: AC-T-01 with the formats (patch A); D01, D02, AC-T-02, AC-T-03 on the simulated network (patch B1; the register says "verified on the simulated network"); AC-T-04 after one stand scenario in which the inviter's core restarts during an enrollment; D03, D04, D06, D08, AC-T-05, AC-T-30 only on the stand over WP3. A stand run that later finds a fault in a row closed on the simulated network reopens it. | §5 WP4, register |
+Decisions of 2026-12-22 (owner):
+
+| # | Decision | Where |
+|---|---|---|
+| D11 | Discovery by npub works by a **request box** instead of a record about oneself, a discovery link and helpers: whoever looks for a person leaves a sealed request in slots that follow from that person's npub, kept there a week ahead; the person reads the own box. A request lives **30 days by default, up to a year** if the seeker chooses. A hub that keeps the box for a seeker who is away stays in **Phase 12**; the format keeps room for it. The open points were left to the first expert's decision of the same day, agreed by the second. | ADR-024 (second edition), spec §6.5, §19 |
 
 ## 2. Scope
 
@@ -77,9 +82,9 @@ proof-of-work for link requests.
 | Destination | Count | Lives | F-4 allowlist | Client list | Tunnels |
 |---|---|---|---|---|---|
 | Lane (ADR-023) | 1 … 8 (default cap) | persistent; lane n > 1 closes 24 h after its last peer | on: its peers' static keys | its peers' client keys | normal (Android: E-8) |
-| Enrollment (ADR-005) | 0 or 1 | while one-time invitations are outstanding, + 10 min | off | one `ik` per invitation | 1–2 |
-| Link (ADR-005) | 0 … 4 (default cap), + the discovery link | until the owner revokes the link (the discovery link: until discovery is switched off) | off | its `lk` | 1–2 |
-| Discovery slot (ADR-024) | 4 per npub | publication only, one record per day ahead | — | the npub-derived client key | none if the fork publishes it (`netdb.publish`, F-13), else the discovery link's |
+| Enrollment (ADR-005) | 0 or 1 | while one-time invitations are outstanding (one per person looked for among them, up to a year), + 10 min | off | one `ik` per invitation | 1–2 |
+| Link (ADR-005) | 0 … 4 (default cap) | until the owner revokes the link | off | its `lk` | 1–2 |
+| Slot of a request box (ADR-024) | 8 per npub and UTC day | no session: records put and read through the router (A8, A9, F-13) | — | — | the router's exploratory ones |
 
 Every one is an I2CP session of its own with `inim.requireClientAuthLeaseSet=true`
 and `inim.requireDatagramSender=true`; every LeaseSet is built by the core
@@ -213,14 +218,17 @@ NE7 on the stand) — complete, CI run of record 51124962007 (commit
 `7c5512d`); **D4** (2026-12-22; ADR-005 "Implementation notes (patch D4)"):
 two people who ask each other at once, a request its sender gave up, and a
 revoked contact the router lets through; rows CR1 … CR9, RV1 — complete, CI
-run of record 51305656262 (commit `4f004f3`). Then discovery
-by npub (ADR-024): first the *verify* points of
-ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
-leases, Java I2P floodfill behaviour from its source), with an attacker
-that holds the slot keys; then the slots, the record and, if chosen, the
-fork's `netdb.publish` (an L1 patch, F-13); then the helpers (D7, ADR-024:
-the 365-day bundle, publishing by a helper, the waiting request, the helper
-limits with their measured cost). Rows: D10, AC-T-32.
+run of record 51305656262 (commit `4f004f3`); **D10.1** (2026-12-23;
+[ADR-024](../adr/ADR-024-discovery-by-npub.md), second edition; ADR-005
+"Implementation notes (patch D10)"; migration `0010`): discovery by npub
+through the request box — the frozen format, both sides in the node, the
+actions A8, A9 and the events E10, E11 of ADR-025, on the simulated network —
+and what a later request of a contact means: an enrollment given up under
+way, a contact that asks to be added again; rows BF1, BF2, BK1 … BK4,
+BX1 … BX16, CR10. Then the first expert's part: F-13 in the fork, A8 and A9
+in `inim-transport`; then **D10.2**, on the stand: from npub to messages, and
+a contact removed on one side and added again from the same Destination (its
+key leaves the allowlist and comes back), which closes AC-P4-D10 and AC-T-32.
 
 **WP5 — `inimd` and the CLI.**
 The router as a child process with a generated config (desktop/headless),
@@ -269,7 +277,8 @@ patch where possible, each with its own CI run of record and close-out.
 | The daily window around 00:00 UTC | ADR-018 C-5: moved to Phase 4 by the owner on 2026-12-15 |
 | Time from invitation import to established conversation; from link request to established after acceptance | user-visible numbers for the UI and docs |
 | `leaseset_verified` after a republish; revocation `router_confirmed` time | §7.9 B on the real network (E-5 was loopback) |
-| Time to find a person by npub; discovery records found on stock floodfills | D6, ADR-024 |
+| Time to find a person by npub; the share of floodfills that keep a request put days ahead, and how many of them are lost in a day | D11, ADR-024: the seven days ahead, the two copies and the three floodfills per slot rest on models |
+| Tunnels and enrollment of a router that does not publish its RouterInfo | F-14 (before Phase 7) |
 
 ## 8. Risks
 

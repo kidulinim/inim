@@ -6,7 +6,8 @@
 //! blocklist and revocations (migration 0005, module `links`); credential
 //! rotation and the inbox of INIM app payloads (migration 0006, module
 //! `rotate`); transport offers, owed card updates and lane migration
-//! (migration 0007, module `offer`). Opened through
+//! (migration 0007, module `offer`); the request box (migration 0010, module
+//! `request_box`). Opened through
 //! `inim-core` (SQLCipher, key derived from the profile root key with
 //! `INIM/db/core/v1`, migrations).
 
@@ -22,12 +23,16 @@ use crate::{Dest, NodeError, Npub, Result};
 mod enroll;
 mod links;
 mod offer;
+mod request_box;
 mod rotate;
+mod standing;
 
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 pub use links::{LinkOutRow, RevocationRow};
 pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
+pub use request_box::{BoxReading, BoxRequestRow, SearchRow};
 pub use rotate::{InboxRow, RotationRow};
+pub use standing::{AskedAgain, AskedAgainRow};
 
 impl From<rusqlite::Error> for NodeError {
     fn from(e: rusqlite::Error) -> Self {

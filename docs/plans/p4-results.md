@@ -2231,6 +2231,173 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
   0.0 s after the lane's first E3, NE7 3.0 s.
   SD8's 23 made-up requesters all with tunnels; WP4's rows in 1 078 s.
 
+### Patch D10.1 — a person found by npub; what a later request of a contact means
+
+**Status:** implemented 2026-12-23 (L3, second expert); CI run pending. No
+register row closes with it: AC-P4-D10 and AC-T-32 wait for the stand (patch
+D10.2).
+
+On the close-out of D4. `crates/inim-wire` (`request_box`, frozen;
+`vectors/box.v1.json`; the independent checker `crates/ci/box-vectors.py`),
+`crates/inim-transport-api` (`netdb`: A8, A9, E10, E11; the role `Discovery`
+gone), `crates/inim-node` (`keeper.rs`, `node/search.rs`,
+`node/request_box.rs`, `node/standing.rs`, `sim_netdb.rs` and their tables
+new; `node/enroll.rs`, `node/links.rs`, `node/card.rs`, `node/revoke.rs`,
+`node/dests.rs`, `node/offer.rs`), migration `0010`. In crates of the first
+expert only what does not compile or misleads otherwise: `inimd`'s
+`node_api.rs` names the two new events and shows three new fields of a
+request; one test line of `inim-transport` refuses lane 9 in place of the
+role that is gone. Design and agreement: the experts' letters of 2026-12-22,
+the first expert's of 2026-12-23 (findings 1, 2); rows BF1, BF2, BK1 … BK4,
+BX1 … BX16, CR10 of [p4-test-matrix.md](p4-test-matrix.md), fixed before the
+first CI run.
+
+Found:
+
+1. **An enrollment given up under way hung the other side** (the first
+   expert, reviewing D4 with a campaign of his own: 9 of 118 random runs).
+   Alice has taken Bob's answer and waits for the group; Bob thinks better
+   of it and asks her by her link; she holds him as a contact and drops his
+   request, 2 023 copies in 15 days. His rule closes it without a new field:
+   a request later than the card I hold of its sender shows that it has me no
+   more. It is now one rule at invitations, links and the box, on both sides
+   (`node/standing.rs`; ADR-005 D10 note 4), with the two traps he named: a
+   request of mine a second ahead of my own acceptance (my card in an answer
+   is never older than my request), and a request rebuilt for a lane
+   migration (none is while its inviter is a contact). A third showed up in
+   CR10: a request made within the same second as the acceptance it takes
+   back must be later than it, so everything a node signs for a person is
+   later than the last thing it signed for that person.
+2. **A contact that only one side lost** (left open by D4) is asked about, by
+   npub, a link or an invitation, with the first expert's conditions
+   (ADR-005 D10 note 5). Kept in a table of its own: the link by which the
+   two met holds one row per person, and that row made the contact. The
+   request must survive a restart: D4 deletes what a contact left waiting.
+3. **Removing a contact left its unfinished enrollment running** (BX16,
+   seeds 112, 291; on `main` too): an answer still went out, a group was made
+   with somebody who is no contact, and its Welcome was sent again with the
+   next enrollment, 17 times and more, to a KeyPackage that was gone. Ends
+   with the contact now (note 6).
+4. **After a crash the old group was taken for the new one** (reading the
+   code with finding 2 in mind; on `main` for a contact revoked and enrolled
+   again): the group of an enrollment is looked for among the groups shared
+   with that person. Those shared before are remembered and left out (note
+   7); BX14.
+5. **A KeyPackage lives 30 days, a request up to a year** (measured: 30.00
+   days). An owner who accepts while the seeker is away asked with one that
+   was dead when the seeker came back, and every retry was refused. The
+   request is made anew in time (BX13); a lane migration would have waited up
+   to a year for it and does not.
+6. **Two enrollments at once, each side with another idea of who asked
+   last** (BX16 before the rule of finding 1): both waited up to a year.
+   Decided by time on both sides (note 4); BX16, CR10.
+7. **Wiping a box needs reading back.** A neighbour that had read the slot
+   just before writes the cell back; a record under way lands after the
+   wipe; a floodfill that was away brings an old one. BK4 wipes at every
+   1.7 s of the first minute. What still turns up once is older than the
+   contact and asks nothing.
+8. **The keeper alone** (BK1 … BK4), before: a copy that lay well was put
+   again on every look; the first copy could take the second one's slot, so
+   that one cell was wiped and the other stayed; a refusal was told after
+   minutes; without a network the wipe asked without end.
+9. **Two contacts that both move their lane while they do not hear each
+   other** never find each other again (BX16, seed 771; since patch C2): each
+   sends its new card to an address the other has left. Not changed; written
+   down in ADR-005 (they remove each other and look by npub).
+
+Local results (2 cores, an optimised build unless said otherwise):
+
+- Format (BF1): a bare request 329 bytes, the largest with the reserve 996 of
+  1 022; the independent checker `ALL OK n=70`, its NIP-44 also against the
+  NIP's own vectors.
+- Keeping (BK1): seen by the 1st / 2nd / 3rd / 7th daily reading, a tenth of
+  the floodfills lost every day: of 10 seekers 100 / 100 / 100 / 100 %, of 20
+  93.1 / 98.8 / 99.4 / 100 %, of 50 48 / 65 / 75 / 92.5 %. The first expert's
+  own model of 2026-12-22 gave the same picture.
+- Two nodes: a request read 3 s after the box is switched on, the contact 15 s
+  after the yes (BX1); live, seen after 129 s at worst (BX2); found on the
+  sixth day, the contact 15 s after both are online (BX3); a refusing network
+  told after 128 s, live through Java 126 s (BX4); ten at once all seen on the
+  first day (BX6); looking for each other at once: one contact after 140 s at
+  worst, by turns after 15 to 37 hours (BX8); 16 readings on 16 days, at least
+  260 s from the boxes of others (BX9); back after 26 days: a contact after
+  56 s (BX13). CR10: one contact within 127 s of the new request.
+- Campaigns: on the final code 1 500 random runs of CR10 (an enrollment
+  given up at any moment, losses to 40 %, restarts) and 2 000 of BX16 (ten to
+  23 steps of searching, withdrawing, accepting, rejecting, giving up,
+  removing, moving, restarting, cuts, floodfills lost): every one ends with
+  nothing open and a group that carries texts both ways, no E8. Before that
+  the same campaigns found findings 3 and 6, the comparison with the wrong
+  clock (BX16, seed 705) and, with `main`'s rule, what finding 1 describes.
+- The whole `inim-node` suite (121 tests, 99 before), `inim-wire`,
+  `inim-transport-api`, `inim-core`, `inimd` and `inim-cli`: all pass, in the
+  build CI uses; clippy and rustfmt clean; the MSRV build of job `msrv`
+  passes with Rust 1.90.
+- The local stand with D10's node (2 cores, fork `0001` … `0024`): WP3 TS1 …
+  TS23, WP4 SD1 … SD11, WP5 NE1 … NE7 all PASS; TS23 0.05 s, no E2 in TS17,
+  TS22 and SD11. It does not run the box: the transport has no A8 and A9 yet.
+
+**The time of job `core`** (the first expert, 2026-12-23: two hours of 150
+minutes). A sample of the new rows showed 95 % of their time in one place:
+the engine's migrations, made anew for the two databases of every node of
+every network. The simulated network now copies databases made once.
+`request_box.rs` 1 490 s before, 193 s after (2 cores, the build CI uses);
+`crossed.rs` 184 s with 12 tests, against 1 275 s with 10 on the runner of
+run 51305656262; `faults.rs` 274 s against 1 338 s.
+
+Mutations (source restored after each), on the rows named:
+
+| Id | Mutation | Failed rows |
+|---|---|---|
+| D10-M1 | the owner is not under the signature | BF1 |
+| D10-M2 | a contact's later request dropped (as before) | CR10 |
+| D10-M3 | given up, but asked about | CR10 |
+| D10-M4 | the same at an invitation | CR10 |
+| D10-M5 | my card may be older than my own request | CR10 |
+| D10-M6 | a request may carry the time of my last answer | CR10 |
+| D10-M7 | a lane moves while a crossing is open | — |
+| D10-M8 | the group nobody joined is kept | CR10 |
+| D10-M9 | removing a contact leaves its enrollment running | CR10 |
+| D10-M10 | an answer given up is taken | CR10 (added for it) |
+| D10-M11 | a contact lost by the other is never asked about | BX14 |
+| D10-M12 | a contact that asks again is added without a question | BX14 |
+| D10-M13 | a refusal is forgotten | BX14 |
+| D10-M14 | every request of a person listed | BX14 |
+| D10-M15 | the old group taken for the new one after a crash | BX14 |
+| D10-M16 | the same where the group is waited for | BX14 |
+| D10-M17 | the old access not revoked by a yes (link, invitation) | BX14 |
+| D10-M18 | a search beside a request counts as giving up at once | BX8 |
+| D10-M19 | an old cell asks about a living contact | BX8 |
+| D10-M20 | a later request of mine does not settle an older one of its | BX8 (added for it) |
+| D10-M21 | the box read at the screen whatever the setting | BX9 |
+| D10-M22 | own and others' boxes at the same time | BX9 (added for it) |
+| D10-M23 | the invitation of a request open to anybody | BX5 |
+| D10-M24 | no limit on requests an hour | BX7 |
+| D10-M25 | an older request taken after a newer | BX10 |
+| D10-M26 | looking for somebody is no consent | BX15 |
+| D10-M27 | the KeyPackage is not renewed | BX13 (no end) |
+| D10-M28 | the person looked for may not ask again | BX13 |
+| D10-M29 | a search ends with nothing wiped | BX1, BX12 |
+| D10-M30 | the search goes on beside the contact | BX14, BX15 |
+| D10-M31 | a cell of an unknown type is not kept | BX11 |
+| D10-M32 | five days ahead, not seven | BX3 |
+| D10-M33 | nothing is read back | BK3, BK4 |
+| D10-M34 | both copies may lie in one slot | BK1, BK2, BK3, BK4 |
+| D10-M35 | a neighbour's cells are overwritten | BK1, BK2, BK3, BK4 |
+| D10-M36 | the wipe is not read back | BK4 (added for it) |
+| D10-M37 | no waiting for a record under way before the wipe | — |
+| D10-M38 | refused records ahead are not told | BX4 |
+| D10-M39 | no short record on Java | BX4 (added for it) |
+| D10-M40 | the box is not read at Java at the screen | BX4 |
+| D10-M41 | what is asked for stays in the queue of the box after a block | BX15 (added for it) |
+| D10-M42 | an ended invitation leaves the request of a lost contact waiting | BX14 (added for it) |
+
+40 of 42 killed; seven survived first and got the case that kills them. The
+two left change nothing a test can see: M7, because a lane with an
+acceptance under way is held by that acceptance already (the condition is for
+a contact made by an offer); M37, because the wipe looks again after it
+(M36) and finds what landed late.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`
