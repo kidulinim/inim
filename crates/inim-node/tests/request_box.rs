@@ -1408,9 +1408,12 @@ fn bx13_away_for_weeks() {
         (r.state, EnrollReq::decode(&r.request).expect("request"))
     };
     let (_, before) = request(&mut net);
-    net.run_for(24 * DAY).expect("run");
-    assert_eq!(request(&mut net).1, before, "good for 25 days");
-    net.run_for(2 * DAY).expect("run");
+    // Its KeyPackage is good for 25 days by the machine's clock, and the
+    // simulated one runs 9 to 33 hours ahead of that ([`SimNet::unpaired_at`]):
+    // here between day 23.6 and day 24.6, by the time of day of the run.
+    net.run_for(23 * DAY).expect("run");
+    assert_eq!(request(&mut net).1, before, "good for 23 days");
+    net.run_for(3 * DAY).expect("run");
     let (st, after) = request(&mut net);
     assert_eq!(st, "requested");
     assert!(stat(&mut net, "bob", "enroll_request_renewed") > 0);

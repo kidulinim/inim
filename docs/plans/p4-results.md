@@ -2304,6 +2304,14 @@ Found:
    other** never find each other again (BX16, seed 771; since patch C2): each
    sends its new card to an address the other has left. Not changed; written
    down in ADR-005 (they remove each other and look by npub).
+10. **BX13 failed when it ran between 00:00 and 09:00 UTC** (the first
+    expert, reading the patch; before the first CI run). A KeyPackage's 30
+    days are counted by the machine's clock, the simulated network starts at
+    nine in the morning of the next UTC day, so a request is made anew 23.6 to
+    24.6 days after it was made, by the time of day of the run; the row asked
+    for no less than 24. It says 23 now. The rows of `request_box.rs`,
+    `crossed.rs` and `keeper.rs` were run with the machine's clock at 00:03,
+    09:10 and 23:50 UTC: no other row depends on it.
 
 Local results (2 cores, an optimised build unless said otherwise):
 
