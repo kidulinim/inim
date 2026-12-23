@@ -75,6 +75,18 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     rebase: `Daemon_Singleton::init`/`start` are the embedded router's path too, so an
     upstream change there reaches the library; new `exit ()` calls in `Config.cpp` need
     the `SetEmbedded` branch. The prefix map is a possible small upstream change.
+20. `0020` — Appendix B: options an I2CP session must set ([README.md](README.md)).
+21. `0021` — F-4 both ways ([README.md](README.md)).
+22. `0022` — pinned remote keys, `outbound_refused` ([README.md](README.md)).
+23. `0023` — ECIES-X25519: a New Session is taken once (ephemeral key) and only if it is
+    recent (DateTime block), as the specification requires; upstream has neither check
+    (below). For i2pd-hardened too.
+24. `0024` — ECIES-X25519: a New Session Reply is answered, an unanswered session is kept
+    150 s; a revocation ends every session of the peer, the allowlist is checked on every
+    message; a session's end removes only itself; `keyring.remove` of a key still on the
+    allowlist detaches the session (`Detach ()`) instead of ending it. On a rebase: if upstream changes
+    `ECIESX25519_RESTART_TIMEOUT` (120 s), `ECIESX25519_SESSION_ESTABLISH_TIMEOUT` must
+    stay above it.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: E-3…E-10 per the Phase 1 plan.
@@ -136,6 +148,15 @@ Upstream-relevant findings, not reported upstream yet:
   daemon's shutdown loop and the congestion code. Harmless in practice on x86, undefined
   behaviour by the standard. Fixed in `0016` (atomics, an atomic copy of the size); a small
   upstream candidate.
+- An ECIES-X25519 New Session is taken as often as it comes, whatever its age: neither
+  the DateTime block nor the ephemeral key is checked, which the specification requires
+  (Java I2P does both). Whoever saw one on its way can replay it without a key: its
+  message is delivered again, and a session older than 120 s is replaced by one the
+  sender no longer knows. Still in master (`fbae70ef`, 2026-12-20). Fixed in `0023`.
+- A New Session Reply is never answered when there is nothing to send (the specification
+  requires a response), and its sender forgets the session after 15 s while the other
+  side uses it for up to 120 s: after a pause messages are lost for up to two minutes.
+  Fixed in `0024`.
 - The `i2pd` link order (`libi2pd.a` before `libi2pdclient.a`) resolves only because
   the web console pulls Destination and Streaming in first. Not a bug upstream (the
   console is always built there); `0014` links the client library first.

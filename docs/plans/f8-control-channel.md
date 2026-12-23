@@ -136,7 +136,7 @@ connection:
 | `op` | Arguments | Result | Effect |
 |---|---|---|---|
 | `keyring.set` | `dest`, `blinded`, `key`, optional `static` [bstr32…] | — | F-1: `SetKeyRingKey`; with `static`: `SetKeyRingSessionKeys` |
-| `keyring.remove` | `dest`, `blinded` | `removed` (bool: an entry existed), `ecies_sessions`: [before, after] | F-1: `RemoveKeyRingKey`: entry zeroised, cached LeaseSet evicted, sessions of the linked static keys closed |
+| `keyring.remove` | `dest`, `blinded` | `removed` (bool: an entry existed), `ecies_sessions`: [before, after] | F-1: `RemoveKeyRingKey`: entry zeroised, cached LeaseSet evicted, sessions of the linked static keys closed (patch 0024: with the allowlist on and the key still on it they are only no longer sent over, and received over for 180 s more) |
 | `allowlist.set` | `dest`, `enabled` (bool) | `enabled` | F-4 on or off |
 | `allowlist.add` | `dest`, `keys` [bstr32…] | `allowed` (count) | F-4 `AddAllowedStaticKeys` |
 | `allowlist.remove` | `dest`, `keys` [bstr32…] | `allowed`, `revoked`, `ecies_sessions`: [before, after] | F-4 `RemoveAllowedStaticKeys`: removes the keys and revokes their sessions and tag sets |

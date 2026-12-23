@@ -11,8 +11,8 @@
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       LN1 … LN4, RU1 … RU5, NU1 … NU9;
-#       the rule of TS10, TS17, TS22: up_without_e3_rule) is listed as
-#       "... ok"
+#       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
+#       sends_refused_rule) is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -257,6 +257,7 @@ ln2_closing_time_kept_and_dropped
 ln3_cap_and_lane_numbers
 ln4_a_lane_freed_by_an_ended_request_closes
 up_without_e3_rule
+sends_refused_rule
 ru1_main_network_config
 ru2_test_network_config
 ru3_refused_options

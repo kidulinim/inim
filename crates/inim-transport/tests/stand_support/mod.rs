@@ -1,7 +1,7 @@
 //! The fork stand's shared code (Phase 4): a profile is an `inim-node`
 //! with `inim-transport`, driven as `inimd` will drive it; the stand's
 //! control (`e1-stand.sh`), its session options, rows, the transport's
-//! contract over a window. Used by `stand.rs` (WP3, rows TS1 … TS22) and
+//! contract over a window. Used by `stand.rs` (WP3, rows TS1 … TS23) and
 //! `stand_wp4.rs` (WP4 patch D2, rows SD1 … SDn); each takes the part it
 //! needs, hence `dead_code` allowed here.
 #![allow(dead_code)]
@@ -135,6 +135,39 @@ pub fn up_without_e3(
         }
     }
     (missing, closed)
+}
+
+/// TS17, TS22, WP4's stand: the E2 since `since` (`profile id`). An E2 for a
+/// remote whose last A7 the node handed before its last A4 for the same
+/// Destination is listed apart and does not count: the allowlist changed
+/// while that send's lookup ran, and the transport refuses it (ADR-025
+/// amendment item 2). An E2 for an A7 handed after the A4 counts. Returns
+/// (counted, handed before the allowlist changed).
+pub fn sends_refused(
+    name: &str,
+    seen: &[(u64, Event)],
+    acts: &[Act],
+    since: u64,
+) -> (Vec<String>, Vec<String>) {
+    let (mut counted, mut before) = (vec![], vec![]);
+    for (at, e) in seen.iter().filter(|(at, _)| *at >= since) {
+        let Event::SendRefused { id, to } = e else {
+            continue;
+        };
+        let last = |kind: ActionKind, remote: Option<DestHash>| {
+            acts.iter().rposition(|a| {
+                a.at <= *at
+                    && a.id == *id
+                    && a.kind == kind
+                    && (kind != ActionKind::A7 || a.remote == remote)
+            })
+        };
+        match (last(ActionKind::A7, Some(*to)), last(ActionKind::A4, None)) {
+            (Some(a7), Some(a4)) if a7 < a4 => before.push(format!("{name} {id}")),
+            _ => counted.push(format!("{name} {id}")),
+        }
+    }
+    (counted, before)
 }
 
 pub struct Profile {
@@ -744,13 +777,15 @@ pub fn config(dir: &str, router: &str, extra: &BTreeMap<String, String>) -> Conf
 }
 
 /// The transport's contract over a window (TS17, TS22, WP4's stand): every
-/// E8 since `since` (profile, id, action, reason), the E2 and E6 counts, the
+/// E8 since `since` (profile, id, action, reason), the E2 and those of a send
+/// handed before the allowlist changed ([`sends_refused`]), the E6 count, the
 /// Destinations up without E3 and those the node itself closed before E3
 /// ([`up_without_e3`]).
 #[derive(Debug, Default)]
 pub struct Contract {
     pub e8: Vec<(&'static str, LocalId, ActionKind, Refusal)>,
-    pub e2: usize,
+    pub e2: Vec<String>,
+    pub e2_before: Vec<String>,
     pub e6: usize,
     pub missing: Vec<String>,
     pub closed: Vec<String>,
@@ -765,11 +800,13 @@ impl Contract {
                     Event::Refused {
                         id, action, reason, ..
                     } => c.e8.push((p.name, *id, *action, reason.clone())),
-                    Event::SendRefused { .. } => c.e2 += 1,
                     Event::PeerKeyMismatch { .. } => c.e6 += 1,
                     _ => {}
                 }
             }
+            let (e2, before) = sends_refused(p.name, &p.seen, &p.acts, since);
+            c.e2.extend(e2);
+            c.e2_before.extend(before);
             let (m, cl) = up_without_e3(p.name, &p.seen, &p.acts, since);
             c.missing.extend(m);
             c.closed.extend(cl);
@@ -779,14 +816,14 @@ impl Contract {
 
     /// No E8, no E2, no E6, no Destination up without E3.
     pub fn clean(&self) -> bool {
-        self.e8.is_empty() && self.e2 == 0 && self.e6 == 0 && self.missing.is_empty()
+        self.e8.is_empty() && self.e2.is_empty() && self.e6 == 0 && self.missing.is_empty()
     }
 
     /// The row text, as TS17 and TS22 print it.
     pub fn detail(&self) -> String {
         format!(
-            "E8 {:?}; E2 {}; E6 {}; Destinations up without E3: {:?} (closed by the node before E3: {:?})",
-            self.e8, self.e2, self.e6, self.missing, self.closed
+            "E8 {:?}; E2 {:?} (handed before the allowlist changed: {:?}); E6 {}; Destinations up without E3: {:?} (closed by the node before E3: {:?})",
+            self.e8, self.e2, self.e2_before, self.e6, self.missing, self.closed
         )
     }
 }

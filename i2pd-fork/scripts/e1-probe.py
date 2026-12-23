@@ -2977,6 +2977,9 @@ class HoldSession(F4Session):
         print(f"  [{self.tag}] -> CreateLeaseSet2 for the held request at {time.strftime('%H:%M:%S', time.localtime())}")
 
 
+LSQ1_SESSIONS = 4
+
+
 def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
     """Patch 0017 stand mode (docs/plans/i2cp-ls-update.md, rows 0-3): a
     LeaseSet update that comes while the client creates a LeaseSet is queued
@@ -2997,22 +3000,11 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
     keydir = tempfile.mkdtemp(prefix="inim-lsq1-")
     h = None
     try:
-        kf = os.path.join(keydir, "h.keys")
-        subprocess.check_output([helper, "gen", kf])
         tail = E2LogTail(p["cli_log_path"])
         # zero-hop outbound tunnel: it exists at once, so each inbound tunnel's
         # update reaches PostCreateNewLeaseSet on its own -- with no outbound
         # tunnel yet the readiness timer folds them into one request and nothing
         # is queued (amendment after CI run 48956980581)
-        h = HoldSession("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "H",
-                        opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=0;"
-                             "inbound.quantity=3;outbound.quantity=1")
-        h.hold = True
-        # 0
-        e2_pump([h], 90, lambda: h.held is not None)
-        crit(0, h.held is not None, f"first request: {h.rvls[0][1] if h.rvls else 'none'} leases")
-        if h.held is None:
-            return 1
         # 1 (amendment after the runs of record 49534927143 and 49882418809,
         # owner decision 2026-12-17; docs/plans/i2cp-ls-update.md): every
         # request is held, at most three, until cli.log shows the queued line
@@ -3020,42 +3012,67 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         # first hold that sees the line is the exercised one. One hold failed
         # when H's first round built one tunnel: the pool retries a failed
         # build when it is next managed, 10-14 s later, after the hold.
-        holds = []          # (hold, request no., leases, queued seen, held s)
-        no_next = None      # seconds waited in vain for the next request
-        base = 0
-        while True:
-            k = len(holds) + 1
-            req = len(h.rvls)
-            th, nh = h.rvls[-1]
-            tail.poll()
-            base = tail.text.count(queued)
-            e2_pump([h], max(0.0, th + 8 - time.time()),
-                    lambda: (tail.poll(), tail.text.count(queued) > base)[1])
-            tail.poll()
-            seen = tail.text.count(queued) > base
-            held_s = time.time() - th
-            holds.append((k, req, nh, seen, held_s))
-            print(f"lsq1_hold {k} request=#{req} leases={nh} queued={'yes' if seen else 'no'} held_s={held_s:.1f}")
-            if seen or k == 3:
-                break
-            h.release()
+        # Up to LSQ1_SESSIONS sessions (amendment 2026-12-22): when all of H's
+        # tunnels are there before the first hold, nothing can be queued any
+        # more in that session; the next one, with keys of its own, builds its
+        # tunnels anew.
+        first = None        # leases of the first request
+        for s in range(1, LSQ1_SESSIONS + 1):
+            kf = os.path.join(keydir, f"h{s}.keys")
+            subprocess.check_output([helper, "gen", kf])
+            h = HoldSession("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "H",
+                            opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=0;"
+                                 "inbound.quantity=3;outbound.quantity=1")
             h.hold = True
-            t_wait = time.time()
-            e2_pump([h], 60, lambda: h.held is not None)
+            # 0
+            e2_pump([h], 90, lambda: h.held is not None)
+            if first is None or h.held is None:
+                first = h.rvls[0][1] if h.rvls else "none"
+                crit(0, h.held is not None, f"first request: {first} leases")
             if h.held is None:
-                no_next = time.time() - t_wait
-                h.hold = False
+                return 1
+            holds = []          # (hold, request no., leases, queued seen, held s)
+            no_next = None      # seconds waited in vain for the next request
+            base = 0
+            while True:
+                k = len(holds) + 1
+                req = len(h.rvls)
+                th, nh = h.rvls[-1]
+                tail.poll()
+                base = tail.text.count(queued)
+                e2_pump([h], max(0.0, th + 8 - time.time()),
+                        lambda: (tail.poll(), tail.text.count(queued) > base)[1])
+                tail.poll()
+                seen = tail.text.count(queued) > base
+                held_s = time.time() - th
+                holds.append((k, req, nh, seen, held_s))
+                print(f"lsq1_hold session={s} {k} request=#{req} leases={nh} queued={'yes' if seen else 'no'} held_s={held_s:.1f}")
+                if seen or k == 3:
+                    break
+                h.release()
+                h.hold = True
+                t_wait = time.time()
+                # a failed build is tried again 10-14 s later; the last session waits longer
+                e2_pump([h], 60 if s == LSQ1_SESSIONS else 20, lambda: h.held is not None)
+                if h.held is None:
+                    no_next = time.time() - t_wait
+                    h.hold = False
+                    break
+            if seen or s == LSQ1_SESSIONS:
                 break
+            print(f"lsq1_session {s}: nothing queued ({holds[0][2]} of 3 tunnels at the first request); a new session")
+            h.sock.close()
+            time.sleep(2)
         k, req, nh, seen, held_s = holds[-1]
         earlier = "; ".join(f"hold {x[0]}: request #{x[1]}, {x[2]} leases, nothing queued in {x[4]:.1f} s"
                             for x in (holds[:-1] if seen else holds)) or "none"
         if seen:
             crit(1, True, f"'{queued}' x{tail.text.count(queued) - base} in hold {k} of at most 3 "
-                          f"(request #{req}, {nh} leases, after {held_s:.1f} s); holds before it: {earlier}")
+                          f"of session {s} of at most {LSQ1_SESSIONS} (request #{req}, {nh} leases, after {held_s:.1f} s); holds before it: {earlier}")
         else:
             why = (f"no further request within {no_next:.0f} s after the last answer"
                    if no_next is not None else "three holds")
-            crit(1, False, f"'{queued}' in no hold ({why}): {earlier}")
+            crit(1, False, f"'{queued}' in no hold of {s} sessions ({why}): {earlier}")
         # 2
         tail.poll()
         mark = len(tail.text)   # rows 2 and 3 read cli.log from here on

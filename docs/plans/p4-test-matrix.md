@@ -447,6 +447,71 @@ after this amendment (same C2 code).
 
 **Met** in CI run 50639384884 (TS10, TS17, TS22 PASS).
 
+### Patch 3 — fork patches 0023 and 0024: a New Session taken once, sessions agreed on both sides (workflows `build-i2pd-fork` and `build-core`)
+
+Criteria fixed on 2026-12-22, before the first CI run. No register row
+closes with it (it serves AC-T-06, AC-T-07 and the times of every row after
+a pause). Agreed by the two experts on 2026-12-22 (the first expert's
+prototype, the second expert's review). Unit tests, in-process, no network,
+the wall clock moved, in both images:
+
+`tests/test-new-session-replay.cpp` (0023):
+
+| Row | Pass criterion |
+|---|---|
+| RP1 | the same New Session again 1, 100, 121 and 290 s later: nothing delivered, the session it opened stays in the table, counted `replayed`; 310 s later: the same, counted `bad_time` |
+| RP2 | 20 minutes, a message each way every 10 s, the old New Session replayed every 15 s: every message delivered, both over their first session, the replayed message never delivered again |
+| RP3 | the sender's clock 290 s behind or 110 s ahead: taken; 310 s behind or 130 s ahead: not, no session, counted `bad_time` |
+| RP4 | a payload that does not start with a DateTime block of 4 bytes is not recent; −300 … +120 s are, −301 and +121 s are not |
+| RP5 | three New Sessions of one peer: each delivered, none counted |
+| RP6 | their keys are held 410 s later and gone 430 s later (after the cleanup) |
+| RP7 | a New Session of a key off the allowlist, or with an altered payload, leaves no key; the genuine one of the same ephemeral key is then taken |
+
+`tests/test-ratchet-sync.cpp` (0024):
+
+| Row | Pass criterion |
+|---|---|
+| SY1 | the side that opened a session owes a response to the New Session Reply: an empty message (nothing for the node) or any message; then the other side holds the session as established (not expired 300 s later) and owes nothing |
+| SY2 | a reply never answered: the session is still there and takes a message 122 s later, and is gone after 152 s |
+| SY3 | silence of 20, 60, 100, 130 and 300 s after the first exchange, then ten messages each way: every one delivered |
+| SY4 | the same after two sessions opened at the same time, in both orders of arrival |
+| SY5 | two sessions opened at the same time, then the revocation, by F-4 (allowlist on) and by F-1 (off): no message of either delivered, no session left |
+| SY6 | allowlist off, revoked while our New Session is not answered: the reply is not taken (with it on: O4 of `test-allowlist-outbound`, unchanged) |
+| SY7 | allowlist on, a session of a key not on it in the table: no message delivered, each counted `not_allowlisted`; the key added: delivered |
+| SY8 | the end of the session that is not in the table leaves the one in it; its own end removes it |
+| SY9 | the peer lost its session 30 s after it was made and opened a new one: its message arrives, ours over the old one does not; the key ring entry removed and set again, the key staying on the allowlist (A6, A5: the node's reset on `HELLO`): messages arrive both ways |
+| SY10 | the same reset when the session the peer opened is established and in our table: a message each way every 5 s for 300 s, none lost; nothing more is sent over that session, and after 180 s it is not received over either; the key taken off the allowlist: it ends at once |
+
+Stand row, at the end of `stand_wp3` (Alice on `srv`, Carol on `cli`):
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| TS23 | after 135 s of silence Alice sends Carol a text; 60 s after it arrived Carol answers; 3 s after that arrived Alice sends another: each arrives within the limit | 30 s each |
+
+TS15 (unchanged, limit 300 s) covers SY10 on the stand when the reset comes
+late: 90 s in CI run 51050435965, 98 s in a local run before item 4 of 0024.
+
+**Amendment of TS17, TS22 and SD11 (2026-12-22, L1, before the first CI run
+of this patch): an E2 for a send the node handed before it changed the
+allowlist does not count.** One local run of this patch
+failed TS17 with `E2 1`, nothing refused by the router. The acknowledgement
+of TS12's last message is handed to the transport just before the revocation;
+if the allowlist changes while the lookup of that send runs, the transport
+answers E2, as ADR-025 says (amendment item 2). Seen again in one of three
+runs with the processor kept busy during TS11 … TS13: `alice 1`, handed
+before the allowlist changed. The rule: an E2 of a Destination for a
+remote whose last A7 was handed before the last A4 of that Destination (by
+the order they were handed in) is printed apart, `handed before the allowlist
+changed: […]`; an E2 for an A7 handed after the A4 still fails the rows. Its
+own test: `sends_refused_rule` in `crates/inim-transport/tests/stand.rs` (job
+`core`, listed in C1).
+
+Evidence: `ci-evidence.sh` **V2**: `test-new-session-replay` and
+`test-ratchet-sync` `all checks passed` in both images; V1 and V4 the series
+`0001` … `0024` applied; every other row of that run as before.
+`p4-evidence.sh` **P7** reads the rows TS1 … TS23 in this order, **P9**
+TS18 … TS23 each PASS (`validation: P1-P13 ok`).
+
 ### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
 
 Criteria fixed on 2026-12-21, before the first run of this patch.

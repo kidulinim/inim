@@ -147,7 +147,10 @@ re-resolution, `peer_key_mismatch`, the order of §7.9 B; **2** lanes with
 WP4's placement: D09, AC-T-31 (at the first stand run with both,
 ADR-025; complete, CI run 50534702140: lane 2 on the stand,
 the retirement of an emptied lane and the cap in the node, and `remote` in
-E8 by the owner's decision of 2026-12-20).
+E8 by the owner's decision of 2026-12-20); **3** the fork patches 0023 (a New
+Session taken once and only if recent) and 0024 (a New Session Reply
+answered, a revocation that reaches every session of the peer), with stand
+row TS23 (2026-12-22; no register row).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

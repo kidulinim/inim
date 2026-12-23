@@ -13,7 +13,8 @@
 #        on its own stand after the WP1 stand has stopped
 #   WP3  crates/inim-transport/tests/stand.rs on a fresh stand of its own
 #        after WP2 (rows TS1 … TS10, patch 1b; TS11 … TS17, patch 1c: a
-#        revocation; TS18 … TS22, patch 2: lane 2): four profiles, each an
+#        revocation; TS18 … TS22, patch 2: lane 2; TS23, patch 3: after a
+#        silence): four profiles, each an
 #        inim-node with inim-transport; it restarts srv and cli itself
 #        (e1-stand.sh halt / relaunch)
 #   WP4  crates/inim-transport/tests/stand_wp4.rs (WP4 patch D2, the second

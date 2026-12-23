@@ -135,6 +135,25 @@ test-hook build; the mutations built on the same series):
 | MQ2 | hold 2 saw the line; no request after its answer | row 2 red |
 | MQ3 | hold 1 saw the line; 4067 further requests in 20 s against 0 new tunnels | row 3 red |
 
+### Amendment of 2026-12-22 (L1): a new session when nothing can be queued
+
+Found while the fork patches 0023 and 0024 were checked locally: `lsq1`
+failed rows 1–2 in 3 of 4 runs on `0001–0022` and in 3 of 7 with them. In
+each all three inbound tunnels were there before the first hold or came with
+the second request; the pool is then complete, no LeaseSet update follows,
+and nothing can be queued whatever the router does.
+
+Row 1 changed (rows 0, 2 and 3 unchanged): if no further request comes within
+20 s, the probe closes the session and opens another with keys of its own,
+which builds its tunnels anew; at most four sessions, the last one waits 60 s
+as before. The probe prints the session and the hold that saw the line.
+
+| Run | Result |
+|---|---|
+| `0001–0024`, five runs | rows 0–3 OK; four in session 1, one in session 2 |
+| `0001–0022`, three runs | rows 0–3 OK; two in session 1, one in session 2 |
+| MQ1 | nothing queued in four sessions: rows 1, 2 red |
+
 ### Mutations (local, before the first run)
 
 | # | Mutation | Expected red |

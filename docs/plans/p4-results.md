@@ -641,6 +641,90 @@ Alice–Bob (limit 420 s; usually 31 – 47 s, 39 s and 44 s in the runs
 above on the same code). Not a row of this patch; noted for WP4.
 
 
+### Patch 3 — fork patches 0023 and 0024
+
+**Status:** implemented 2026-12-22 (L1, first expert); CI runs pending
+(`build-i2pd-fork` and `build-core` on the same commit).
+
+Where it comes from. While D10 was designed, texts on the stand took 91 s and
+102 s to arrive after a minute of silence. The side that opens an ECIES
+session goes on using it for up to 120 s; its peer forgets it after 15 s if
+its reply was not answered, and i2pd never answers one. The second expert's
+review of the first prototype found two more: nothing refuses a replayed New
+Session, and a revoked peer keeps a session opened at the same time as ours.
+
+Found by this patch's own stand runs: in one of them TS15 took 98 s. The node
+answers a `HELLO` with A6 and A5; when the `HELLO` came after the contact's
+new session was already established, `keyring.remove` ended that very
+session, and the contact went on sending over it until it was 120 s old (both
+routers' logs). CI run 51050435965 had shown the same on `0022` (TS15, 90 s).
+Item 4 of `0024` and row SY10 are the correction.
+
+What was left out: the prototype also replaced a session in use by the
+peer's New Session at once. No router does (i2pd and Java I2P wait 2
+minutes, the specification recommends 3), and without the replay check it
+made the replay worse (the second expert's measurement: 107 of 120 messages
+lost instead of 27). The case it was for, a peer that lost its session, is
+the node's: the reset on `HELLO` stays (SY9, SY10, NE6, NE7).
+
+Limits. The list of ephemeral keys is empty after a router restart: a New
+Session of the last 5 minutes can then be replayed once. A clock more than 5
+minutes behind or 2 minutes ahead of the peer's makes New Sessions fail
+(`bad_time` in the log); a router with such a clock has no transport
+sessions either.
+
+Local results (2026-12-22, L1; series `0001` … `0024` on the pinned base):
+
+- Unit tests: the fork's tests pass in the regular and in the hooks image,
+  among them RP1 … RP7 and SY1 … SY10.
+- Stand, hooks image, each block on a stand of its own: SD1 … SD11,
+  RD1 … RD9 and NE1 … NE7 PASS. WP3 six times (one with stock i2pd 2.61.0 and
+  3.0.0.1 as the floodfills, which are also the tunnels' hops; three with the
+  processor kept busy during TS11 … TS13): TS23 PASS in all, 0.04 – 3.6 s a
+  text; TS15 at most 0.14 s; every other row PASS but TS17 in one run
+  (`E2 1`: the amendment of TS17, TS22 and SD11 in the matrix; the three runs
+  after it pass). The two texts of TS23 that took 3.3 s and 3.6 s arrived in
+  time over the session, but Alice's router had no live LeaseSet of Carol, so
+  F-9 dropped the Datagram3 (`no_leaseset`) and the node's Datagram2 came 3 s
+  later, as designed. No router log has a `New Sessions dropped` line: nothing
+  genuine was refused.
+- Control, the same `stand.rs` on the series `0001` … `0022`: TS1 … TS22
+  PASS, **TS23 FAIL**: 0.05 s, 0.05 s and 87 s (Alice's text right after
+  Carol's answer).
+- The 33 stand modes of job `e1` pass, `e9` (stock floodfills) among them;
+  `lsq1` only after its own correction
+  ([i2cp-ls-update.md](i2cp-ls-update.md), 2026-12-22): it failed on `0022`
+  as well (3 of 4 runs), whenever all tunnels were there before its first
+  hold.
+- Two destinations in one process, ten messages after a silence: on `0022`
+  10 of 10 lost after 20 s and 60 s, 3 of 10 after 100 s, none after 300 s;
+  with 0024 none after any of them (SY3).
+
+Mutations, each killed (by the row named):
+
+| Mutation | Killed by |
+|---|---|
+| the time of a New Session not checked | RP1 |
+| its ephemeral key not checked | RP1 |
+| age limit 330 s | RP1 |
+| ephemeral keys held 100 s | RP2 |
+| 600 s ahead allowed | RP3 |
+| ephemeral keys never dropped | RP6 |
+| the key recorded before the allowlist check | RP7 |
+| no response owed to a New Session Reply | SY1 |
+| the empty response without a DateTime block | SY1 |
+| the response does not end the debt | SY1 |
+| an unanswered session kept 15 s | SY2 |
+| a revocation ends the session in the table only | SY5 |
+| allowlist off: a revocation leaves unanswered sessions | SY6 |
+| no allowlist check on messages of a session | SY7 |
+| a session removed by key alone | SY8 |
+| a reset ends the session at once, as before | SY10 |
+| after a reset the session is still sent over | SY10 |
+| a session left by a reset never ends | SY10 |
+| allowlist off: a removal only detaches | SY5, `test-keyring-revocation` |
+| the tags of a detached session dropped at the next cleanup | SY10 |
+
 ### Amendment of TS10, TS17, TS22 (owner decision 2026-12-20)
 
 CI run [50551344883](https://github.com/kidulinim/inim/actions/runs/50551344883)

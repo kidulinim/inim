@@ -1,10 +1,10 @@
-//! Phase 4 WP3 patches 1b, 1c and 2 on the fork stand (four loopback
+//! Phase 4 WP3 patches 1b, 1c, 2 and 3 on the fork stand (four loopback
 //! routers, `e1-stand.sh`, started by `crates/ci/p4-stand.sh`): profiles —
 //! Alice on `srv`, Bob, Carol and (from TS18) Dave on `cli` — each an
 //! `inim-node` with `inim-transport`, driven as `inimd` will drive them.
 //! Rows TS1 … TS10 (patch 1b), TS11 … TS17 (patch 1c: Alice revokes Bob)
-//! and TS18 … TS22 (patch 2: Dave in Alice's lane 2) of
-//! docs/plans/p4-test-matrix.md. Ignored by default; needs
+//! and TS18 … TS22 (patch 2: Dave in Alice's lane 2), TS23 (patch 3: after a
+//! silence) of docs/plans/p4-test-matrix.md. Ignored by default; needs
 //!
 //! - `INIM_STAND_SOCKDIR`: the stand's socket directory;
 //! - `INIM_STAND_WDIR`: the stand's directory (router.info files, logs);
@@ -68,6 +68,39 @@ fn up_without_e3_rule() {
     let (missing, closed) = up_without_e3("alice", &seen, &[], 0);
     assert_eq!(missing, ["alice 2", "alice 3", "alice 4", "alice 5"]);
     assert!(closed.is_empty());
+}
+
+#[test]
+fn sends_refused_rule() {
+    let (b, c) = ([0xb; 32], [0xc; 32]);
+    let e2 = |at, id, to| (at, Event::SendRefused { id, to });
+    let act = |at, kind, id, remote| Act {
+        at,
+        kind,
+        id,
+        version: None,
+        remote,
+        keys: vec![],
+        role: None,
+    };
+    let (a4, a7) = (ActionKind::A4, ActionKind::A7);
+    // all in one millisecond: the order they were handed in counts
+    let acts = vec![
+        act(100, a7, 1, Some(b)),
+        act(100, a7, 1, Some(c)),
+        act(100, a4, 1, None),
+        act(100, a7, 1, Some(c)),
+        act(100, a7, 2, Some(b)),
+    ];
+    let of = |seen: &[(u64, Event)], since| sends_refused("alice", seen, &acts, since);
+    let named = |s: &str| vec![format!("alice {s}")];
+    // to b, handed before the A4; to c, handed after it; no A4 for 2
+    assert_eq!(of(&[e2(101, 1, b)], 100), (vec![], named("1")));
+    assert_eq!(of(&[e2(101, 1, c)], 100), (named("1"), vec![]));
+    assert_eq!(of(&[e2(101, 2, b)], 100), (named("2"), vec![]));
+    // refused before the A4 was handed; out of the window
+    assert_eq!(of(&[e2(99, 1, b)], 0), (named("1"), vec![]));
+    assert_eq!(of(&[e2(99, 1, b)], 100), (vec![], vec![]));
 }
 
 const A: usize = 0;
@@ -959,7 +992,7 @@ async fn revocation(
         && c.e8[0].3 == Refusal::UnknownRemote;
     rows.row(
         "TS17",
-        only_ts13 && c.e2 == 0 && c.e6 == 0 && c.missing.is_empty(),
+        only_ts13 && c.e2.is_empty() && c.e6 == 0 && c.missing.is_empty(),
         c.detail(),
     );
     Ok(())
@@ -1274,5 +1307,35 @@ async fn lanes(
     // TS22: the contract during TS18 … TS21
     let c = Contract::of(ps, t18);
     rows.row("TS22", c.clean(), c.detail());
+
+    // TS23: after a silence (fork patch 0024). Alice's text opens a session of
+    // its own (the old one is idle too long to be used); Carol only
+    // acknowledges it, then nothing goes either way for a minute
+    let (na, nc) = (ps[A].npub(), ps[C].npub());
+    let (Some(ga), Some(gc)) = (ps[A].group_with(&nc), ps[C].group_with(&na)) else {
+        return Err("TS23: no conversation of Alice and Carol".into());
+    };
+    let mut took = Vec::new();
+    for (i, (x, silence)) in [(A, 135), (C, 60), (A, 3)].into_iter().enumerate() {
+        run_until(ps, silence, || {}, |_| false).await;
+        let (from, y, to) = if x == A { (&ga, C, &gc) } else { (&gc, A, &ga) };
+        let text = format!("ts23-{i}");
+        let t0 = std::time::Instant::now();
+        let sent = ps[x]
+            .n()
+            .send_text(from, &text, now_ms() / 1000, now_ms())
+            .is_ok();
+        ps[x].flush();
+        let ok = sent && run_until(ps, 240, || {}, |ps| texts_have(ps, y, to, &text) >= 1).await;
+        took.push(ok.then(|| t0.elapsed().as_secs_f64()));
+    }
+    rows.row(
+        "TS23",
+        took.iter().all(|t| t.is_some_and(|t| t <= 30.0)),
+        format!(
+            "alice to carol after 135 s of silence {:?} s; carol's answer 60 s later {:?} s; alice at once after it {:?} s",
+            took[0], took[1], took[2]
+        ),
+    );
     Ok(())
 }

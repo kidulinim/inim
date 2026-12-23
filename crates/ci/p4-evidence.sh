@@ -19,13 +19,15 @@
 #       elsrevoke 7), no FAIL; at least one F-12 accept line, and each one
 #       ("f12: accept <published> <store hash>") is a LeaseSet of
 #       els-builder.log (the Rust builder) of 3991 bytes and T = 82
-#   P7  WP3 patch 1b: p4-out/p4-wp3.txt exactly the rows TS1 … TS22 in this
-#       order (TS11 … TS17 since patch 1c, TS18 … TS22 since patch 2),
+#   P7  WP3 patch 1b: p4-out/p4-wp3.txt exactly the rows TS1 … TS23 in this
+#       order (TS11 … TS17 since patch 1c, TS18 … TS22 since patch 2, TS23
+#       since patch 3),
 #       TS1 … TS10 each
 #       PASS; p4-wp3-test.log: stand_wp3 "... ok", "1 passed", no FAILED;
 #       p4-run.txt: its stand started in 1 or 2 attempts and "wp3 rc=0"
 #   P8  WP3 patch 1c: TS11 … TS17 (Alice revokes Bob) each PASS
-#   P9  WP3 patch 2: TS18 … TS22 (Dave in Alice's lane 2) each PASS
+#   P9  WP3 patches 2 and 3: TS18 … TS22 (Dave in Alice's lane 2) and TS23
+#       (after a silence; fork patch 0024) each PASS
 #   P10 WP5 patch 5a: p4-out/p4-wp5.txt exactly the rows RD1 … RD9 in this
 #       order, each PASS; p4-wp5-test.log: the nine rd* tests "... ok",
 #       "9 passed", no FAILED; p4-run.txt "wp5 rc=0" and
@@ -129,16 +131,16 @@ done
 # P7
 if [ -f "$O/p4-wp3.txt" ]; then
   rows=$(sed -n -E 's/^WP3 (TS[0-9]+) .*/\1/p' "$O/p4-wp3.txt" | tr '\n' ' ')
-  [ "$rows" = "TS1 TS2 TS3 TS4 TS5 TS6 TS7 TS8 TS9 TS10 TS11 TS12 TS13 TS14 TS15 TS16 TS17 TS18 TS19 TS20 TS21 TS22 " ] \
+  [ "$rows" = "TS1 TS2 TS3 TS4 TS5 TS6 TS7 TS8 TS9 TS10 TS11 TS12 TS13 TS14 TS15 TS16 TS17 TS18 TS19 TS20 TS21 TS22 TS23 " ] \
     || fail "P7:rows=[$rows]"
   grep -q -E '^WP3 TS([1-9]|10) FAIL' "$O/p4-wp3.txt" && fail "P7:fail-row"
   [ "$(grep -c -E '^WP3 TS([1-9]|10) PASS' "$O/p4-wp3.txt")" = 10 ] || fail "P7:pass-count"
   # P8 (patch 1c): the revocation rows
   grep -q -E '^WP3 TS1[1-7] FAIL' "$O/p4-wp3.txt" && fail "P8:fail-row"
   [ "$(grep -c -E '^WP3 TS1[1-7] PASS' "$O/p4-wp3.txt")" = 7 ] || fail "P8:pass-count"
-  # P9 (patch 2): the lane rows
-  grep -q -E '^WP3 TS(1[89]|2[0-2]) FAIL' "$O/p4-wp3.txt" && fail "P9:fail-row"
-  [ "$(grep -c -E '^WP3 TS(1[89]|2[0-2]) PASS' "$O/p4-wp3.txt")" = 5 ] || fail "P9:pass-count"
+  # P9 (patches 2 and 3): the lane rows, and after a silence
+  grep -q -E '^WP3 TS(1[89]|2[0-3]) FAIL' "$O/p4-wp3.txt" && fail "P9:fail-row"
+  [ "$(grep -c -E '^WP3 TS(1[89]|2[0-3]) PASS' "$O/p4-wp3.txt")" = 6 ] || fail "P9:pass-count"
 else
   fail "P7:no-p4-wp3.txt"
 fi
