@@ -1,0 +1,36 @@
+ADR-018 els1: b33=6pfrzleglwfgmdpjh4gtetx2o6qs634xnul4fehhzqilwcibd2rv5pyh.b32.i2p
+srv_identity=ecqe7z7nsdwq2w6uqzse4yolxzcyzhioepiigqzxpajwjeefsrta
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=8410 ls_sent=True
+owner_published=1798021527
+  [owner] -> CreateLeaseSet2 (2 leases)
+owner_f12_line=10:25:27@921/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash 62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena, published 1798021527, expires 1798022127
+type5_on_floodfills=2/2 store_hash=62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena
+  [owner] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=56888 ls_sent=True
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=10:25:34 result=0
+ping_send_time_local=10:25:34
+owner_received_ping=True owner_rx_time_local=10:25:34
+pong_send_time_local=10:25:36
+client_received_pong=True client_rx_time_local=10:25:36
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1798021527 62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena
+  f12: accept 1798021528 62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena
+  f12: accept 1798021532 62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=62ql6txvzltia3agjrvvvuwwn2sswn7fnc7eydefg3dly63sqena
+  OK(els1): C1: 3 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els1): C2: I2CP session allowlist enabled with 1 key
+  OK(els1): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(els1): 1: client resolved srv's b33
+  OK(els1): 2: owner received els1-ping
+  OK(els1): 3: client received the owner's els1-pong
+  drop_report[ping..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0
+  OK(els1): 4: no F-4 drop for the authorised, allowlisted client
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
