@@ -1,0 +1,240 @@
+5278  21:45:26.596969 socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 13<TCP:[28031]>
+5278  21:45:26.600614 bind(13<TCP:[28031]>, {sa_family=AF_INET, sin_port=htons(20114), sin_addr=inet_addr("0.0.0.0")}, 16) = 0
+5278  21:45:26.604125 listen(13<TCP:[0.0.0.0:20114]>, 4096) = 0
+5278  21:45:26.607649 accept(13<TCP:[0.0.0.0:20114]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5278  21:45:26.608000 socket(AF_UNIX, SOCK_STREAM, 0) = 20<UNIX-STREAM:[27178]>
+5278  21:45:26.608061 bind(20<UNIX-STREAM:[27178]>, {sa_family=AF_UNIX, sun_path="/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"}, 36) = 0
+5278  21:45:26.608109 listen(20<UNIX-STREAM:[27178,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, 4096) = 0
+5278  21:45:26.608143 accept(20<UNIX-STREAM:[27178,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5278  21:45:26.608237 socket(AF_UNIX, SOCK_STREAM, 0) = 24<UNIX-STREAM:[27180]>
+5278  21:45:26.608349 bind(24<UNIX-STREAM:[27180]>, {sa_family=AF_UNIX, sun_path="/tmp/inim-ctl-2KQwbv/cli-ctl.sock"}, 35) = 0
+5278  21:45:26.608423 listen(24<UNIX-STREAM:[27180,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, 4096) = 0
+5296  21:45:26.608740 accept(24<UNIX-STREAM:[27180,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5487  21:46:15.064522 socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 13<TCP:[27343]>
+5487  21:46:15.068204 bind(13<TCP:[27343]>, {sa_family=AF_INET, sin_port=htons(20114), sin_addr=inet_addr("0.0.0.0")}, 16) = 0
+5487  21:46:15.071759 listen(13<TCP:[0.0.0.0:20114]>, 4096) = 0
+5487  21:46:15.075264 accept(13<TCP:[0.0.0.0:20114]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5487  21:46:15.075558 socket(AF_UNIX, SOCK_STREAM, 0) = 20<UNIX-STREAM:[28074]>
+5487  21:46:15.075619 bind(20<UNIX-STREAM:[28074]>, {sa_family=AF_UNIX, sun_path="/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"}, 36) = 0
+5487  21:46:15.075676 listen(20<UNIX-STREAM:[28074,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, 4096) = 0
+5487  21:46:15.075763 accept(20<UNIX-STREAM:[28074,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5487  21:46:15.075889 socket(AF_UNIX, SOCK_STREAM, 0) = 24<UNIX-STREAM:[27345]>
+5487  21:46:15.075941 bind(24<UNIX-STREAM:[27345]>, {sa_family=AF_UNIX, sun_path="/tmp/inim-ctl-2KQwbv/cli-ctl.sock"}, 35) = 0
+5487  21:46:15.075995 listen(24<UNIX-STREAM:[27345,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, 4096) = 0
+5506  21:46:15.076258 accept(24<UNIX-STREAM:[27345,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5501  21:46:17.077294 socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 25<TCP:[26429]>
+5501  21:46:17.080941 connect(25<TCP:[26429]>, {sa_family=AF_INET, sin_port=htons(20112), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+5500  21:46:17.084981 sendto(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, ""..., 170, MSG_NOSIGNAL, NULL, 0) = 170
+5500  21:46:17.089570 sendto(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, ""..., 710, MSG_NOSIGNAL, NULL, 0) = 710
+5501  21:46:17.089875 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 945
+5501  21:46:22.094877 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 907
+5501  21:46:22.095398 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 937
+5501  21:46:22.095840 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 928
+5501  21:46:22.096531 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:22.097271 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1025
+5501  21:46:22.098039 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 984
+5501  21:46:22.106646 accept(13<TCP:[0.0.0.0:20114]>, NULL, NULL) = 26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>
+5501  21:46:22.110278 accept(13<TCP:[0.0.0.0:20114]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5500  21:46:22.110664 sendto(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, ""..., 182, MSG_NOSIGNAL, NULL, 0) = 182
+5501  21:46:22.111552 sendto(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, ""..., 696, MSG_NOSIGNAL, NULL, 0) = 696
+5501  21:46:25.076219 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 805
+5501  21:46:26.109053 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 956
+5501  21:46:26.110344 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 909
+5501  21:46:26.111914 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 958
+5501  21:46:26.112331 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 944
+5501  21:46:37.115173 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:37.115409 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:37.115868 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:46:41.123319 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:41.123870 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:41.125395 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1100
+5501  21:46:41.125902 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1110
+5501  21:46:41.126025 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 951
+5501  21:46:51.132763 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 933
+5501  21:46:52.133115 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:46:52.133834 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:46:52.134329 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:46:56.138888 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:46:56.139295 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:46:56.140391 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1105
+5501  21:46:56.140532 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1079
+5501  21:47:06.145297 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1098
+5501  21:47:07.146020 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:07.146455 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:47:07.147072 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:47:10.065236 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 112
+5501  21:47:10.065449 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 110
+5501  21:47:10.065638 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 101
+5501  21:47:10.065849 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 100
+5501  21:47:10.066177 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 102
+5501  21:47:10.066326 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 112
+5501  21:47:10.066467 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 115
+5501  21:47:10.066651 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 179
+5501  21:47:11.150984 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:11.151504 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:47:11.152420 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1109
+5501  21:47:11.152733 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1122
+5501  21:47:11.152831 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1120
+5501  21:47:22.156515 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:47:22.156981 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:22.157355 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:26.162254 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:47:26.162650 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:26.163729 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:26.164017 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1116
+5501  21:47:26.164432 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1120
+5501  21:47:37.167604 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:47:37.167877 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:37.168231 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:41.173988 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:41.174159 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:47:41.175143 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1087
+5501  21:47:41.175362 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1105
+5501  21:47:41.175604 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1071
+5505  21:47:45.482014 accept(20<UNIX-STREAM:[28074,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, NULL, NULL) = 27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>
+5505  21:47:45.482153 accept(20<UNIX-STREAM:[28074,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5505  21:47:45.482192 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:47:45.485381 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 8, MSG_NOSIGNAL, NULL, 0) = 8
+5506  21:47:45.488575 accept(24<UNIX-STREAM:[27345,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, NULL, NULL) = 28<UNIX-STREAM:[29111->26527,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>
+5506  21:47:45.488641 accept(24<UNIX-STREAM:[27345,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, NULL, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+5506  21:47:45.488727 sendto(28<UNIX-STREAM:[29111->26527,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, ""..., 208, MSG_NOSIGNAL, NULL, 0) = 208
+5501  21:47:49.069084 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 110
+5501  21:47:49.069286 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 192
+5501  21:47:49.069369 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 103
+5501  21:47:49.069485 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 106
+5501  21:47:49.069592 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 115
+5501  21:47:49.069866 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 107
+5501  21:47:49.070129 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 103
+5501  21:47:49.070239 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 108
+5501  21:47:52.178029 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:47:52.178294 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:52.178463 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:47:56.189063 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1068
+5501  21:47:56.189820 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1068
+5501  21:47:56.190896 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1121
+5501  21:47:56.191194 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1106
+5501  21:47:56.191361 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1065
+5501  21:47:57.192453 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 946
+5501  21:47:57.192863 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:48:07.202523 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1067
+5501  21:48:07.202861 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:48:07.203177 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5501  21:48:11.255575 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5501  21:48:11.257293 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 2115
+5501  21:48:11.257449 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1117
+5501  21:48:11.257631 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1095
+5501  21:48:12.258667 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5505  21:48:12.260401 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 52, MSG_NOSIGNAL, NULL, 0) = 52
+5505  21:48:12.308009 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 96, MSG_NOSIGNAL, NULL, 0 <unfinished ...>
+5501  21:48:12.308067 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL <unfinished ...>
+5505  21:48:12.308085 <... sendto resumed>) = 96
+5501  21:48:12.308149 <... sendmsg resumed>) = 2106
+5506  21:48:13.037798 sendto(28<UNIX-STREAM:[29111->26527,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, ""..., 125, MSG_NOSIGNAL, NULL, 0) = 125
+5506  21:48:13.038676 sendto(28<UNIX-STREAM:[29111->26527,"/tmp/inim-ctl-2KQwbv/cli-ctl.sock"]>, ""..., 19, MSG_NOSIGNAL, NULL, 0) = 19
+5501  21:48:13.041859 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1066
+5505  21:48:13.043712 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 403, MSG_NOSIGNAL, NULL, 0) = 403
+5505  21:48:13.045583 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:13.544942 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:13.545912 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:13.545978 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1065
+5505  21:48:14.046953 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:14.545486 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:14.545863 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:14.545978 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1067
+5505  21:48:15.047682 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:15.546356 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:15.546971 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:15.547228 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5505  21:48:16.048596 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:16.547229 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:16.547727 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0 <unfinished ...>
+5501  21:48:16.547763 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL <unfinished ...>
+5505  21:48:16.547786 <... sendto resumed>) = 20
+5501  21:48:16.547871 <... sendmsg resumed>) = 1062
+5505  21:48:17.049579 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5501  21:48:17.070476 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 105
+5501  21:48:17.070676 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 111
+5501  21:48:17.070817 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 112
+5501  21:48:17.071013 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 101
+5501  21:48:17.071300 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 115
+5501  21:48:17.071567 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 112
+5501  21:48:17.071690 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 182
+5501  21:48:17.071894 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 102
+5505  21:48:17.548139 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:17.548473 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:17.548587 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5505  21:48:18.050327 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 55, MSG_NOSIGNAL, NULL, 0) = 55
+5505  21:48:18.549080 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:18.549401 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:18.549512 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5505  21:48:19.051467 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:19.549941 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:19.550280 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:19.550390 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5505  21:48:20.052929 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:20.550686 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:20.551129 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:20.551231 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1061
+5505  21:48:21.053659 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 57, MSG_NOSIGNAL, NULL, 0) = 57
+5505  21:48:21.551627 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:21.552352 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:21.552450 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1065
+5505  21:48:22.053659 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5501  21:48:22.053968 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1072
+5501  21:48:22.054269 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:48:22.054555 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1069
+5505  21:48:22.552440 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:22.552923 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0 <unfinished ...>
+5501  21:48:22.552975 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL <unfinished ...>
+5505  21:48:22.552997 <... sendto resumed>) = 20
+5501  21:48:22.553072 <... sendmsg resumed>) = 1069
+5505  21:48:23.054719 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:23.553291 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:23.553663 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:23.553804 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1068
+5505  21:48:24.055845 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:24.554230 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:24.554632 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:24.554726 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5505  21:48:25.057077 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 56, MSG_NOSIGNAL, NULL, 0) = 56
+5505  21:48:25.555314 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:25.555663 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:25.555788 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1069
+5501  21:48:26.059304 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1063
+5501  21:48:26.059763 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1066
+5505  21:48:26.060736 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5501  21:48:26.060845 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1114
+5501  21:48:26.060946 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1097
+5505  21:48:26.556198 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:26.556553 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:26.556672 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1065
+5501  21:48:26.558446 sendmsg(25<TCP:[127.0.0.1:37042->127.0.0.1:20112]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1118
+5505  21:48:27.058740 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5501  21:48:27.058994 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1070
+5505  21:48:27.557352 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:27.557740 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:27.557844 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1067
+5505  21:48:28.059506 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:28.558257 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:28.558767 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:28.558857 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1071
+5505  21:48:29.060405 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 56, MSG_NOSIGNAL, NULL, 0) = 56
+5505  21:48:29.559169 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:29.559525 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0 <unfinished ...>
+5501  21:48:29.559575 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL <unfinished ...>
+5505  21:48:29.559600 <... sendto resumed>) = 20
+5501  21:48:29.559683 <... sendmsg resumed>) = 1063
+5505  21:48:30.061498 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:30.560034 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:30.560561 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:30.560712 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1064
+5505  21:48:31.062183 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:31.560937 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:31.561311 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:31.561434 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1066
+5505  21:48:32.063231 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 58, MSG_NOSIGNAL, NULL, 0) = 58
+5505  21:48:32.561856 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5505  21:48:32.562340 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 20, MSG_NOSIGNAL, NULL, 0) = 20
+5501  21:48:32.562399 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=1, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 1062
+5501  21:48:33.038199 sendmsg(26<TCP:[127.0.0.1:20114->127.0.0.1:56886]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], msg_iovlen=2, msg_controllen=0, msg_flags=0}, MSG_NOSIGNAL) = 2101
+5505  21:48:33.062692 sendto(27<UNIX-STREAM:[29107->26518,"/tmp/inim-ctl-2KQwbv/cli-i2cp.sock"]>, ""..., 8, MSG_NOSIGNAL, NULL, 0) = 8
