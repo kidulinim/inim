@@ -150,7 +150,7 @@ the retirement of an emptied lane and the cap in the node, and `remote` in
 E8 by the owner's decision of 2026-12-20); **3** the fork patches 0023 (a New
 Session taken once and only if recent) and 0024 (a New Session Reply
 answered, a revocation that reaches every session of the peer), with stand
-row TS23 (2026-12-22; no register row).
+row TS23 (CI runs 51283534343, 51283528931; no register row).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

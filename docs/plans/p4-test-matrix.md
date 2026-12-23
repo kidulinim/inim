@@ -512,6 +512,13 @@ Evidence: `ci-evidence.sh` **V2**: `test-new-session-replay` and
 `p4-evidence.sh` **P7** reads the rows TS1 … TS23 in this order, **P9**
 TS18 … TS23 each PASS (`validation: P1-P13 ok`).
 
+**Met** in CI runs [51283534343](https://github.com/kidulinim/inim/actions/runs/51283534343)
+(`build-i2pd-fork`) and
+[51283528931](https://github.com/kidulinim/inim/actions/runs/51283528931)
+(`build-core`), both on `5ce10ac` (results: [p4-results.md](p4-results.md)):
+RP1 … RP7 and SY1 … SY10 in both images, TS23 PASS, every other row of both
+runs PASS. No criterion changed after its first CI run.
+
 ### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
 
 Criteria fixed on 2026-12-21, before the first run of this patch.

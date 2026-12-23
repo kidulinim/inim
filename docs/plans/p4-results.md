@@ -643,8 +643,9 @@ above on the same code). Not a row of this patch; noted for WP4.
 
 ### Patch 3 — fork patches 0023 and 0024
 
-**Status:** implemented 2026-12-22 (L1, first expert); CI runs pending
-(`build-i2pd-fork` and `build-core` on the same commit).
+**Status:** **complete** — CI runs of record 51283534343 (`build-i2pd-fork`) and
+51283528931 (`build-core`) on `5ce10ac` (end of this section). Implemented
+2026-12-22 (L1, first expert). No register row closes with it.
 
 Where it comes from. While D10 was designed, texts on the stand took 91 s and
 102 s to arrive after a minute of silence. The side that opens an ECIES
@@ -724,6 +725,28 @@ Mutations, each killed (by the row named):
 | a session left by a reset never ends | SY10 |
 | allowlist off: a removal only detaches | SY5, `test-keyring-revocation` |
 | the tags of a detached session dropped at the next cleanup | SY10 |
+
+**Runs of record** (2026-12-23), both on `5ce10ac`, verified by L1 in
+`ci-evidence`
+(`runs/5ce10ac00821ac6af7898ebf093bb745e1a0419a/`), every job success at the
+first attempt:
+
+- [51283534343](https://github.com/kidulinim/inim/actions/runs/51283534343) (`build-i2pd-fork`): `build` with
+  `V1` … `V6` ok (`0001` … `0024` applied; the unit tests, RP1 … RP7 and
+  SY1 … SY10 among them, in both images); `e1` in five parts, no mode passed
+  on a retry; `f10` with `V9`, `V10` ok.
+- [51283528931](https://github.com/kidulinim/inim/actions/runs/51283528931) (`build-core`): `msrv`; `core`
+  `C1-C9 ok`, 278 tests; `p4-stand` `P1-P13 ok`, every stand started at its
+  first attempt.
+
+| Row | CI result (`p4-wp3.txt`) |
+|---|---|
+| TS15 | Alice to Carol 0.07 s after Bob's revocation |
+| TS17, TS22 | no E2, counted or handed before the allowlist changed |
+| TS23 | after 135 s of silence 0.05 s; Carol's answer 60 s later 0.05 s; Alice at once after it 0.05 s |
+
+TS1 … TS23 (972 s), SD1 … SD11 (1 124 s), RD1 … RD9 (379 s) and NE1 … NE7
+PASS in the same run.
 
 ### Amendment of TS10, TS17, TS22 (owner decision 2026-12-20)
 
