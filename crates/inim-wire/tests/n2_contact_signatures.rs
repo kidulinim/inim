@@ -50,7 +50,12 @@ fn n2_contact_signatures() {
         digest(DOMAIN_ENROLL_REQ, &req)
     );
     let resp = f.resp_accepted.encode().expect("response");
-    for r in [&f.resp_accepted, &f.resp_consumed, &f.resp_expired] {
+    for r in [
+        &f.resp_accepted,
+        &f.resp_crossed,
+        &f.resp_consumed,
+        &f.resp_expired,
+    ] {
         r.verify().expect("response verifies");
     }
     assert_eq!(

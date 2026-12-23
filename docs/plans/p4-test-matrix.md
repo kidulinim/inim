@@ -997,6 +997,41 @@ and MG2 PASS in job `core` (C1–C9 ok, 277 tests); in job `p4-stand` (P1–P13
 ok, every stand at its first attempt) SD1 … SD11 and TS1 … TS22 PASS with
 D3's node. No criterion of D3 changed after its first CI run.
 
+### Patch D4 — two people ask each other at once; a request given up; a revoked contact the router lets through (job `core`)
+
+Criteria fixed on 2026-12-22, before the first run. The node on the
+simulated network (ADR-005 "Implementation notes (patch D4)"); no register
+row closes. "Both accepted": each side accepted the other's request before
+either answer was taken; counted by `enroll_crossed_yielded` (an acceptance
+rolled back). "One contact each way": each is an active contact of the other
+in a lane, both hold exactly one 1:1 group and it is the same one, their SAS
+is the same, and neither has an open request to, or a waiting request of,
+the other. A "text each way": one chat text from each delivered to the
+other. No E8 and no E6 in any row.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| CR1 | `cr1_both_ask_at_once` | Alice and Bob each hold a one-time invitation (`auto_accept`) of the other's and use it, the second 0, 50, 200 ms, 1 s and 10 s after the first, either first (10 runs): within 300 s one contact each way, no `EnrollmentFailed` at either, a text each way. Both accepted in at least 2 runs; in each of these the contact row at both names the smaller npub as inviter, and the invitation of the larger reads `consumed` |
+| CR2 | `cr2_asked_while_away` | Each uses the other's invitation while the other's node is down (10 min each); then both nodes come up together, or the second while the first runs; either away first (4 runs): within 900 s one contact each way, a text each way |
+| CR3 | `cr3_asking_is_consent` | The invitations ask their owner (`ask`). Y uses X's; 0, 20 s or 2 h later X uses Y's (6 runs; when later, Y's request is listed at X until then): within 300 s one contact each way without a decision of either, no request listed at either, a late `accept_request` refused, a text each way; Carol's request to another `ask` invitation of X, whom X never asked for, is listed 300 s later. And with Y's invitation revoked before X uses it (2 runs): Y's request at X makes the contact and one group within 300 s, a text each way |
+| CR4 | `cr4_one_invitation_revoked` | Y uses X's invitation while X's node is down; X comes up, revokes it, and uses Y's; X's enrollment Destination open (another invitation) or closed, both orders (4 runs): within 300 s one group, the same at both, nothing open at X, Y's request `established` or `expired`; a text each way |
+| CR5 | `cr5_crashes` | Both ask at once (`ask` invitations), and one node crashes at one of eight points: after its request, a claim, an acceptance, the rollback of its acceptance, the stored answer, the answer's `ACK`, the created group, the established enrollment (16 runs, either node): started again 5 s later, within 900 s one contact each way, a text each way; the rollback point is reached at exactly one node. And X, who asked through an invitation Y had revoked, crashes with Y's request stored and not yet accepted (2 runs): within 300 s of its restart one group, a text each way |
+| CR6 | `cr6_links` | Each asks through the other's public link, or one through a link and the other through an `ask` invitation; both orders (4 runs): within 300 s one contact each way without a decision, a text each way. And Alice, whose lanes hold one key each and seven contacts, with Bob's request waiting (`ask`): she asks him, which takes her last lane, so his request stays listed though she asked for him; once Bob has accepted hers it is not listed, accepting it is refused `already_contact`, and it is deleted within 300 s of that; one group, a text each way |
+| CR7 | `cr7_random` | 20 seeds: random policies, a gap up to 15 s, loss up to 40 %, duplicates up to 20 %, jitter up to 3 s, up to four restarts or cuts (≤ 120 s) at random times; in about half of them one of the two had asked the other before, through an `ask` invitation or a link, and gave that up within 20 s, the other having accepted it before, after or not at all (each user then accepts any request shown): within 2 h one contact each way, a text each way; both accepted in at least one run; a request given up and one accepted by then in at least one run each |
+| CR8 | `cr8_request_given_up` | X asks Y (`ask`), Y's node has the request, X gives it up (block, unblock); then Y asks X. X's invitation `auto_accept`, or `ask` and accepted a minute later; without and with another open request of X (to an invitation Y revoked); both orders (8 runs): within 300 s one 1:1 group and no open request or claim at either, X the inviter in both contact rows, X's request still `rejected`, a text each way; Y rolled its acceptance back in every run |
+| CR9 | `cr9_asks_again` | X gave up its request, Y accepts it afterwards; X asks again at once, through another invitation, a link, or the same link, this last also with both requests made within one second; both orders (8 runs): Y gets `EnrollmentFailed` `request_replaced` for the first, the new request is shown, accepted, and makes one contact, one group within 300 s, a text each way. And one link used again (5 runs) after the request was given up, timed out (15 days), was rejected, or both removed the contact, established or with its group not made yet: Bob's state `requested` again, the request listed at Alice, once accepted `established` with a new group within 300 s; while the first request is open, or Alice is a contact, using the link again asks nothing. Two requests of Bob's, through an `ask` invitation and through a link, either first (2 runs): after the second only it is listed; a late copy of the first changes nothing, accepting the first is refused `no_pending_request`; the second makes the contact. Bob's request through an invitation Carol gets is answered `consumed`, his `ACK`s lost; he asks through another (`ask`); the first answer ends, 120 s later Alice accepts: one group within 300 s. A one-time invitation asked through before: refused `invitation_used` |
+| RV1 | `rv1_revoked_let_through` | Alice's lane holds Bob and Dave, contacts, and a group of the three. Bob writes five texts in the 1:1 group and one in the group of three; the network holds them back; Alice revokes Bob (or blocks him); then her node is handed those datagrams as if the router had let them through: all from the Destination Bob had, those of the 1:1 group also from another Destination. No text of them in Alice's store, no event, `dropped_revoked` at least once per text; Alice and Dave still exchange a text each way |
+
+Rows N1 … N5 (Patch A) run over the extended vectors of
+`contact.v1.json`: `ENROLL_RESP` with `o` (one valid object, one more
+binding) and six more refusals (`o` of 31 bytes, with the top bit set, of
+small order (two), with `consumed`, added to a signed answer): 16 valid, 109
+refused; every earlier vector unchanged.
+
+Evidence: `crates/ci/core-evidence.sh` C1 lists the ten tests and C8 the
+lines `CR1 ` … `CR9 `, `RV1 ` in `p3-report.txt`. The stand is unchanged
+(P1 … P13) and must still pass with D4's node.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;

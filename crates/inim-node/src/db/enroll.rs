@@ -599,6 +599,15 @@ impl Db {
         Ok(())
     }
 
+    /// My ended request to a public link, before a new one (patch D4).
+    pub(crate) fn delete_invite_in(c: &Connection, id: &[u8; 16], inviter: &Npub) -> Result<()> {
+        c.execute(
+            "DELETE FROM invite_in WHERE id = ?1 AND inviter = ?2",
+            params![&id[..], &inviter[..]],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn set_invite_in(
         c: &Connection,
         id: &[u8; 16],

@@ -203,6 +203,7 @@ pub fn response(who: Account, req_body: &[u8], id: [u8; 16], result: EnrollResul
         inviter: who.npub,
         req_hash: request_hash(req_body),
         result,
+        own_request: None,
         sig: [0; 64],
     };
     r.sign(&who.secret, &AUX).expect("sign response");
@@ -229,6 +230,7 @@ pub struct Fixtures {
     pub req_once: Request,
     pub req_link: Request,
     pub resp_accepted: EnrollResp,
+    pub resp_crossed: EnrollResp,
     pub resp_consumed: EnrollResp,
     pub resp_expired: EnrollResp,
     pub rotate_new: Rotate,
@@ -317,6 +319,14 @@ pub fn fixtures() -> Fixtures {
         invite_once.id,
         EnrollResult::Accepted(Box::new(card_for_bob)),
     );
+    // The same answer from an inviter that asked Bob too (patch D4).
+    let mut resp_crossed = EnrollResp {
+        own_request: Some(client_key("own-request").1),
+        ..resp_accepted.clone()
+    };
+    resp_crossed
+        .sign(&alice.secret, &AUX)
+        .expect("sign response");
     let resp_consumed = response(
         alice,
         &req_once_body,
@@ -361,6 +371,7 @@ pub fn fixtures() -> Fixtures {
         req_once,
         req_link,
         resp_accepted,
+        resp_crossed,
         resp_consumed,
         resp_expired,
         rotate_new,
@@ -1227,6 +1238,36 @@ pub fn refusals(f: &Fixtures) -> Vec<Case> {
         rp(&with(&consumed, "s", Some(Value::Uint(3)))),
         T0,
         Some("shape"),
+    ));
+    out.push(case(
+        "enroll_resp_o_31_bytes",
+        p,
+        rp(&with(&resp, "o", Some(b(&[4; 31])))),
+        T0,
+        Some("shape"),
+    ));
+    for (n, key) in bad_x25519() {
+        out.push(case(
+            &format!("enroll_resp_o_{n}"),
+            p,
+            rp(&with(&resp, "o", Some(b(&key)))),
+            T0,
+            Some("shape"),
+        ));
+    }
+    out.push(case(
+        "enroll_resp_consumed_with_o",
+        p,
+        rp(&with(&consumed, "o", Some(b(&client_key("own-request").1)))),
+        T0,
+        Some("shape"),
+    ));
+    out.push(case(
+        "enroll_resp_o_added",
+        p,
+        enc(&with(&resp, "o", Some(b(&client_key("own-request").1)))),
+        T0,
+        Some("signature"),
     ));
     let bob_card = dec(&f.card_bob.encode().expect("card"));
     out.push(case(

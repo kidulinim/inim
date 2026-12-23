@@ -200,7 +200,7 @@ impl Node {
         for r in self.db.invite_ins()? {
             let live = [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str());
             if r.inviter == *npub && live {
-                self.end_request(&r, "blocked", now)?;
+                self.end_request(&r, Some("blocked"), now)?;
             }
         }
         Ok(())
@@ -228,7 +228,7 @@ impl Node {
                 let pk = self.pair_key(d, h);
                 self.elink.remove(&pk, &f);
             }
-            self.emit_clear(d, h);
+            self.release_remote(d, h)?;
         }
         Ok(())
     }

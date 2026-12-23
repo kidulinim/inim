@@ -10,6 +10,7 @@
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       CR1 … CR9, RV1,
 #       LN1 … LN4, RU1 … RU5, NU1 … NU9;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule) is listed as "... ok"
@@ -30,7 +31,8 @@
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT5,
-#       CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1 and MG2 lines of
+#       CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       CR1 … CR9 and RV1 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
@@ -252,6 +254,16 @@ hl4_hello_paced_and_retried
 ir1_revoke_invitation
 mg1_migration_offers_and_link_requests
 mg2_accepted_link_request_replaced
+cr1_both_ask_at_once
+cr2_asked_while_away
+cr3_asking_is_consent
+cr4_one_invitation_revoked
+cr5_crashes
+cr6_links
+cr7_random
+cr8_request_given_up
+cr9_asks_again
+rv1_revoked_let_through
 ln1_an_emptied_lane_closes
 ln2_closing_time_kept_and_dropped
 ln3_cap_and_lane_numbers
@@ -332,6 +344,8 @@ if [ -f p3-report.txt ]; then
            '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' '^OF7 ' \
            '^RQ1 ' '^RF1 ' \
            '^HL1 ' '^HL2 ' '^HL3 ' '^HL4 ' '^IR1 ' '^MG1 ' '^MG2 ' \
+           '^CR1 ' '^CR2 ' '^CR3 ' '^CR4 ' '^CR5 ' '^CR6 ' '^CR7 ' \
+           '^CR8 ' '^CR9 ' '^RV1 ' \
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

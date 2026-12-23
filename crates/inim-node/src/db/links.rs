@@ -249,6 +249,29 @@ impl Db {
         Ok(())
     }
 
+    /// Whether `hash` is the Destination a contact had when I revoked it
+    /// (patch D4).
+    pub fn is_revoked_dest(&self, hash: &[u8; 32]) -> Result<bool> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT 1 FROM revocations WHERE remote_hash = ?1 LIMIT 1",
+                params![&hash[..]],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// The npubs whose access I revoked and did not give back (patch D4).
+    pub fn revoked_npubs(&self) -> Result<Vec<Npub>> {
+        let mut st = self
+            .c()
+            .prepare("SELECT npub FROM peer_auth WHERE state = 'blocked' ORDER BY npub")?;
+        let rows = st.query_map([], |r| arr32(r.get(0)?))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn revocations(&self) -> Result<Vec<RevocationRow>> {
         let mut st = self
             .c()

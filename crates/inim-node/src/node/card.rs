@@ -403,7 +403,9 @@ impl Node {
     /// A datagram at lane `id` from a Destination no contact is bound to
     /// (spec §6.5, §7.6): only an unfragmented group `EVENT`, ingested by
     /// the engine; it is acknowledged only once a `card.update` bound its
-    /// sender to a contact.
+    /// sender to a contact. A contact whose access I revoked is none of
+    /// them: neither its Destination nor our 1:1 group is taken, whatever
+    /// the router let through (patch D4).
     pub(super) fn on_unknown_sender(
         &mut self,
         id: LocalId,
@@ -411,6 +413,10 @@ impl Node {
         bytes: &[u8],
         now: u64,
     ) -> Result<()> {
+        if self.db.is_revoked_dest(&from)? {
+            self.bump("dropped_revoked");
+            return Ok(());
+        }
         let minute = now / 60_000;
         let n = self.unknown_events.entry(id).or_insert((minute, 0));
         if n.0 != minute {
@@ -445,6 +451,10 @@ impl Node {
             return Ok(());
         }
         n.1 += 1;
+        if self.revoked_pair(g)? {
+            self.bump("dropped_revoked");
+            return Ok(());
+        }
         self.bump("unknown_event");
         self.remember_event(tid, frame.id, &frame.body, None, now);
         let msg = TransportMessage {
@@ -480,6 +490,16 @@ impl Node {
             _ => self.bump("unknown_event_held"),
         }
         Ok(())
+    }
+
+    /// Whether `group` is the 1:1 group of me and a contact whose access I
+    /// revoked.
+    fn revoked_pair(&self, group: &[u8]) -> Result<bool> {
+        Ok(self
+            .db
+            .revoked_npubs()?
+            .iter()
+            .any(|p| self.one_to_one(group, p)))
     }
 
     /// After a start: the cards a migration still owes.

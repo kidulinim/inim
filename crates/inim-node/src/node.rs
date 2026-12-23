@@ -113,10 +113,16 @@ pub enum CrashPoint {
     /// Invitee: the inviter's card stored (`accepted`), no `ACK` sent
     /// (step 6).
     EnrollAfterResponseStored,
+    /// Two crossed enrollments, both accepted: my acceptance rolled back,
+    /// the inviter's answer not stored yet (patch D4).
+    EnrollAfterCrossedRolledBack,
     /// Inviter: the response's `ACK` persisted, no group created (step 7).
     EnrollAfterResponseDelivered,
     /// Inviter: the 1:1 group created, its id not stored.
     EnrollAfterGroupCreated,
+    /// Either side: the enrollment stored as established, what it met (my
+    /// open request, a request waiting for me) not settled (patch D4).
+    EnrollAfterEstablished,
     /// Link owner: a request queued (`pending`), no credential handed out,
     /// no `ACK` sent (patch B2).
     LinkAfterRequestPersisted,

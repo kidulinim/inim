@@ -24,8 +24,8 @@ use inim_mls::cgka_traits::group::ProtocolProfile;
 use inim_mls::cgka_traits::transport::TransportEnvelope;
 use inim_transport_api::{Action, LocalId, Role, Version};
 use inim_wire::contact::{
-    ContactCard, ContactError, EXPIRY_SKEW_S, EnrollReq, EnrollResp, EnrollResult, Invitation,
-    InviteMode, MAX_ONCE_LIFETIME_S, Policy, StaticKey, request_hash, sas_code,
+    ContactCard, ContactError, EXPIRY_SKEW_S, EnrollReq, EnrollResp, EnrollResult, FUTURE_SKEW_S,
+    Invitation, InviteMode, MAX_ONCE_LIFETIME_S, Policy, StaticKey, request_hash, sas_code,
 };
 use inim_wire::frag::Insert;
 use inim_wire::text::{self, TextError, TextKind};
@@ -56,6 +56,10 @@ pub const ANSWER_ATTEMPTS: u32 = 6;
 /// this long after the enrollment ended, so the last `ACK` goes out before
 /// its entry is removed.
 pub const ENROLL_LINGER_S: u64 = 60;
+/// Why an accepted request is rolled back when its requester accepted mine
+/// (patch D4): the contact goes on under the other enrollment, so it is no
+/// failure and no event says one.
+const CROSSED: &str = "crossed";
 /// Fragments of an enrollment frame (ADR-005: a request stays within 4).
 pub const MAX_ENROLL_FRAGMENTS: u16 = 4;
 
@@ -332,7 +336,7 @@ impl Node {
         let mut answers = Vec::new();
         for c in self.db.claims()? {
             if !c.link && c.id == o.id && c.state == CLAIM_PENDING {
-                let r = self.build_response(&o.id, &c.request, EnrollResult::Expired)?;
+                let r = self.build_response(&o.id, &c.request, EnrollResult::Expired, None)?;
                 answers.push(ClaimRow {
                     state: CLAIM_ANSWERED.into(),
                     response: Some(r),
@@ -366,11 +370,12 @@ impl Node {
         Ok(())
     }
 
-    /// Requests waiting for my decision (`ask`, and the queues of links).
+    /// Requests waiting for my decision (`ask`, and the queues of links). A
+    /// request of an npub that is a contact by now is none (patch D4).
     pub fn enrollment_requests(&self) -> Result<Vec<EnrollRequestView>> {
         let mut out = Vec::new();
         for c in self.db.claims()? {
-            if c.state != CLAIM_PENDING {
+            if c.state != CLAIM_PENDING || self.db.is_active_peer(&c.claimant)? {
                 continue;
             }
             if let Ok(req) = EnrollReq::decode(&c.request) {
@@ -425,7 +430,7 @@ impl Node {
         if let (Some(h), Some(d)) = (hash, dest)
             && self.open_dests.contains(&d)
         {
-            self.emit_clear(d, h);
+            self.release_remote(d, h)?;
         }
         if c.link {
             self.link_queue_changed(&c.id, now)?;
@@ -473,6 +478,10 @@ impl Node {
             if now_s > inv.expires_at {
                 return Err(NodeError::Refused("invitation_expired"));
             }
+            if self.db.is_active_peer(claimant)? {
+                // It became a contact by another enrollment (patch D4).
+                return Err(NodeError::Refused("already_contact"));
+            }
             inv.expires_at + BOOTSTRAP_EXTRA_S
         };
         let placement = self.place()?;
@@ -481,8 +490,12 @@ impl Node {
             Placement::New { keys, .. } => keys.clone(),
         };
         let card = self.card_for(&lane_keys, now)?;
-        let response =
-            self.build_response(id, &claim.request, EnrollResult::Accepted(Box::new(card)))?;
+        let response = self.build_response(
+            id,
+            &claim.request,
+            EnrollResult::Accepted(Box::new(card)),
+            self.open_request(claimant)?.as_ref(),
+        )?;
         let remote = card_remote(&req.card);
         let rhash = remote.hash();
         let card_bytes = req.card.encode().map_err(|e| refused(&e))?;
@@ -491,7 +504,7 @@ impl Node {
         let mut others: Vec<ClaimRow> = Vec::new();
         for c in self.db.claims()? {
             if !claim.link && c.id == *id && c.claimant != *claimant && c.state == CLAIM_PENDING {
-                let r = self.build_response(id, &c.request, EnrollResult::Consumed)?;
+                let r = self.build_response(id, &c.request, EnrollResult::Consumed, None)?;
                 others.push(ClaimRow {
                     state: CLAIM_ANSWERED.into(),
                     response: Some(r),
@@ -576,18 +589,25 @@ impl Node {
         self.refresh_enroll_wake()
     }
 
-    /// The signed `ENROLL_RESP` body answering `req_body`.
+    /// The signed `ENROLL_RESP` body answering `req_body`; `own_request`: my
+    /// open request to its sender, named in an acceptance (patch D4).
     fn build_response(
         &self,
         id: &[u8; 16],
         req_body: &[u8],
         result: EnrollResult,
+        own_request: Option<&InviteInRow>,
     ) -> Result<Vec<u8>> {
+        let own_request = match (&result, own_request) {
+            (EnrollResult::Accepted(_), Some(r)) => Some(x25519_public(&r.kba_priv)),
+            _ => None,
+        };
         let mut r = EnrollResp {
             id: *id,
             inviter: self.npub,
             req_hash: request_hash(req_body),
             result,
+            own_request,
             sig: [0; 64],
         };
         r.sign(&self.secret(), &random32())
@@ -712,7 +732,12 @@ impl Node {
             }
             return Ok(());
         }
-        if self.db.is_active_peer(&claimant)? {
+        let Some(earlier) = self.earlier_requests(&req, false)? else {
+            self.bump("enroll_stale_request");
+            return Ok(());
+        };
+        let accepted = earlier.iter().any(|c| c.state == CLAIM_ACCEPTED);
+        if !accepted && self.db.is_active_peer(&claimant)? {
             // A new request from an existing contact (its own core refuses
             // such an invitation): stale or forged.
             self.bump("enroll_already_contact");
@@ -743,10 +768,23 @@ impl Node {
             group_id: None,
             received_at: now_s,
         };
+        // Step 4: the KeyPackage (engine validation, the account identity
+        // proof, credential identity = the requester's npub).
+        if answer.is_none()
+            && let Err(why) = self.validate_key_package(&claimant, req.key_package.clone(), now)
+        {
+            self.bump(match why {
+                "kp_expired" => "enroll_kp_expired",
+                _ => "enroll_kp_invalid",
+            });
+            return Ok(());
+        }
+        // Only a request that is taken ends the earlier ones.
+        self.end_earlier(&earlier, now)?;
         if let Some(result) = answer {
             let row = ClaimRow {
                 state: CLAIM_ANSWERED.into(),
-                response: Some(self.build_response(&req.id, body, result)?),
+                response: Some(self.build_response(&req.id, body, result, None)?),
                 resp_frame: Some(random16()),
                 ..base
             };
@@ -757,21 +795,12 @@ impl Node {
             self.enqueue_answer(&row)?;
             return self.refresh_enroll_wake();
         }
-        // Step 4: the KeyPackage (engine validation, the account identity
-        // proof, credential identity = the requester's npub).
-        if let Err(why) = self.validate_key_package(&claimant, req.key_package.clone(), now) {
-            self.bump(match why {
-                "kp_expired" => "enroll_kp_expired",
-                _ => "enroll_kp_invalid",
-            });
-            return Ok(());
-        }
         self.db.tx(|c| Db::insert_claim(c, &base, now_s))?;
         self.bump("enroll_claimed");
         self.hit(CrashPoint::EnrollAfterClaimPersisted)?;
         self.emit_credential(eid, remote, req.kab_priv);
         self.pair_ack(eid, from, frame);
-        if inv.auto_accept {
+        if inv.auto_accept || self.asked(&claimant)? {
             match self.accept_claim(&req.id, &claimant, now) {
                 // ADR-023 item 7: every lane full; the request waits and is
                 // told, never dropped, and accepting it says `lanes_full`
@@ -863,7 +892,7 @@ impl Node {
                 )
             })?;
             if let (Some(e), Some(h)) = (eid, hash) {
-                self.emit_clear(e, h);
+                self.release_remote(e, h)?;
             }
             return self.check_enrollment_close(now);
         }
@@ -897,7 +926,7 @@ impl Node {
                 self.emit_clients(e)?;
             }
             if let Some(h) = hash {
-                self.emit_clear(e, h);
+                self.release_remote(e, h)?;
             }
         }
         if c.link {
@@ -941,7 +970,11 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         self.hit(CrashPoint::EnrollAfterGroupCreated)?;
-        let Some(c) = self.db.claim(&key.0, &key.1)? else {
+        let Some(c) = self
+            .db
+            .claim(&key.0, &key.1)?
+            .filter(|c| c.state == CLAIM_DELIVERED)
+        else {
             return Ok(());
         };
         self.db.tx(|tx| {
@@ -983,11 +1016,201 @@ impl Node {
                 self.bump("enroll_established");
                 self.events
                     .push(NodeEvent::EnrollmentEstablished { id, npub: *to });
+                self.settle_crossed(to, now)?;
                 // The bootstrap credential is replaced at once (patch C1).
                 self.start_rotation(to, group, now)?;
             }
         }
         Ok(())
+    }
+
+    // ------------------------------------------ crossed enrollments (D4)
+
+    /// My request to `npub` that is still unanswered, at most one
+    /// (`use_invitation` refuses a second).
+    pub(super) fn open_request(&self, npub: &Npub) -> Result<Option<InviteInRow>> {
+        Ok(self
+            .db
+            .invite_ins()?
+            .into_iter()
+            .find(|r| r.inviter == *npub && (r.state == IN_REQUESTED || r.state == IN_ACK)))
+    }
+
+    /// `created_at` of a new request to `npub`: now, and later than my last
+    /// one to it in any case, for only a newer request takes the place of an
+    /// earlier one there (patch D4). Never more than half of what the
+    /// receiver allows ahead of its clock.
+    fn next_request_time(&self, npub: &Npub, now_s: u64) -> Result<u64> {
+        let last = self
+            .db
+            .invite_ins()?
+            .iter()
+            .filter(|r| r.inviter == *npub)
+            .filter_map(|r| EnrollReq::decode(&r.request).ok())
+            .map(|r| r.created_at)
+            .max();
+        Ok(match last {
+            Some(t) if t >= now_s && t < now_s + FUTURE_SKEW_S / 2 => t + 1,
+            _ => now_s,
+        })
+    }
+
+    /// Whether I have an open request to `npub`. It is my consent to `npub`
+    /// as a contact: a request of `npub` that meets it is accepted without
+    /// asking (patch D4).
+    pub(super) fn asked(&self, npub: &Npub) -> Result<bool> {
+        Ok(self.open_request(npub)?.is_some())
+    }
+
+    /// A node has at most one open request to an npub, so of the requests of
+    /// one npub, through whatever invitations and links of mine, only the
+    /// newest counts (patch D4). The ones older than `req` that wait for me
+    /// or whose acceptance is not acknowledged; `None`: a newer one is here
+    /// and `req` was given up. A request for the same invitation or link
+    /// (`link`) as `req` is left to the caller.
+    pub(super) fn earlier_requests(
+        &self,
+        req: &EnrollReq,
+        link: bool,
+    ) -> Result<Option<Vec<ClaimRow>>> {
+        let mut out = Vec::new();
+        for c in self.db.claims()? {
+            let open = c.state == CLAIM_PENDING || c.state == CLAIM_ACCEPTED;
+            if c.claimant != req.card.npub || !open || (c.link == link && c.id == req.id) {
+                continue;
+            }
+            match EnrollReq::decode(&c.request) {
+                Ok(o) if o.created_at > req.created_at => return Ok(None),
+                Ok(o) if o.created_at == req.created_at => {}
+                _ => out.push(c),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Ends requests a newer one of the same npub takes the place of: one
+    /// that waits is deleted, an acceptance is rolled back
+    /// (`request_replaced`), for its answer reaches nobody any more.
+    pub(super) fn end_earlier(&mut self, earlier: &[ClaimRow], now: u64) -> Result<()> {
+        for c in earlier {
+            if c.state == CLAIM_ACCEPTED {
+                self.roll_back_claim(c, "request_replaced", now)?;
+            } else {
+                self.drop_claim(c, now)?;
+            }
+            self.bump("enroll_request_replaced");
+        }
+        Ok(())
+    }
+
+    /// Accepts a request of `npub` that waits for my decision, now that I
+    /// asked for `npub` myself (patch D4). One that cannot be accepted (its
+    /// invitation ended, its KeyPackage expired, no lane) stays as it is.
+    pub(super) fn accept_waiting(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        for c in self.db.claims()? {
+            if c.claimant != *npub || c.state != CLAIM_PENDING {
+                continue;
+            }
+            match self.accept_claim(&c.id, npub, now) {
+                Ok(()) => {
+                    self.bump("enroll_consented");
+                    break;
+                }
+                Err(NodeError::Refused(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// Two people used each other's invitations and both accepted: which of
+    /// the two enrollments goes on (patch D4). `own`: the open request the
+    /// inviter names in its answer, whose answer it still takes.
+    /// - `true`: the inviter's answer to my request is taken; my acceptance
+    ///   of its request, if there is one, is rolled back first (its group is
+    ///   made only once its answer is acknowledged, so there is none);
+    /// - `false`: the answer is dropped without an `ACK`, for my acceptance
+    ///   goes on (the inviter rolls its own back when mine arrives), or it
+    ///   is a contact already.
+    ///
+    /// The enrollment whose inviter has the smaller npub goes on, on both
+    /// sides and without a message between them: that inviter's node decides
+    /// alone and once. It either took the answer (then it accepts no request
+    /// of the other, a contact) or accepted the request (then it drops the
+    /// answer while that acceptance lives). Unless the other has given up the
+    /// request it accepted (`own` does not name it): nobody takes my answer
+    /// to it, so the other's is taken.
+    fn crossed_resolved(
+        &mut self,
+        inviter: &Npub,
+        own: Option<[u8; 32]>,
+        now: u64,
+    ) -> Result<bool> {
+        if !self.db.is_active_peer(inviter)? {
+            return Ok(true);
+        }
+        let mine = self
+            .db
+            .claims()?
+            .into_iter()
+            .find(|c| c.claimant == *inviter && c.state == CLAIM_ACCEPTED);
+        let named = |c: &ClaimRow| {
+            own.is_some() && own == EnrollReq::decode(&c.request).ok().map(|r| r.kba_pub)
+        };
+        match mine {
+            Some(c) if *inviter < self.npub || !named(&c) => {
+                self.roll_back_claim(&c, CROSSED, now)?;
+                self.bump("enroll_crossed_yielded");
+                self.hit(CrashPoint::EnrollAfterCrossedRolledBack)?;
+                Ok(true)
+            }
+            _ => {
+                self.bump("enroll_crossed_kept");
+                Ok(false)
+            }
+        }
+    }
+
+    /// `npub` is a contact and its enrollment established: a request of mine
+    /// to it that is still open ends with it (read as `established`, no
+    /// event), and requests of `npub` waiting for my decision go (patch D4).
+    fn settle_crossed(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        if !self.enrolled(npub)? {
+            return Ok(());
+        }
+        self.hit(CrashPoint::EnrollAfterEstablished)?;
+        for r in self.db.invite_ins()? {
+            if r.inviter == *npub && (r.state == IN_REQUESTED || r.state == IN_ACK) {
+                self.end_request(&r, None, now)?;
+                self.bump("enroll_request_met");
+            }
+        }
+        for c in self.db.claims()? {
+            if c.claimant == *npub && c.state == CLAIM_PENDING {
+                self.drop_claim(&c, now)?;
+                self.bump("enroll_claim_met");
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the enrollment that made `npub` a contact is established.
+    fn enrolled(&self, npub: &Npub) -> Result<bool> {
+        let Some(p) = self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub) else {
+            return Ok(false);
+        };
+        let (Some(id), Some(inviter)) = (p.invite_id, p.inviter) else {
+            return Ok(false);
+        };
+        Ok(if inviter == self.npub {
+            self.db
+                .claim(&id, npub)?
+                .is_some_and(|c| c.state == CLAIM_ESTABLISHED)
+        } else {
+            self.db
+                .invite_in(&id, &inviter)?
+                .is_some_and(|r| r.state == IN_ESTABLISHED)
+        })
     }
 
     /// After a crash between the response's acknowledgement and the stored
@@ -1027,7 +1250,7 @@ impl Node {
                     id: c.id,
                     npub: c.claimant,
                 });
-                return Ok(());
+                return self.settle_crossed(&c.claimant, now);
             }
         }
         self.create_enroll_group(&c.id, &c.claimant, &c.request, now)
@@ -1118,19 +1341,28 @@ impl Node {
         if inv.npub == self.npub {
             return Err(NodeError::Refused("own_invitation"));
         }
-        if self.db.invite_in(&inv.id, &inv.npub)?.is_some() {
-            return Ok(inv.id);
+        let before = self.db.invite_in(&inv.id, &inv.npub)?;
+        let contact = self.db.is_active_peer(&inv.npub)?;
+        if let Some(r) = &before {
+            if r.state == IN_REQUESTED || r.state == IN_ACK || contact {
+                return Ok(inv.id);
+            }
+            if inv.mode == InviteMode::Once {
+                // its inviter takes one request of mine for it
+                return Err(NodeError::Refused("invitation_used"));
+            }
+            // My request to a public link has ended: a new one takes its
+            // place (patch D4).
         }
         if self.db.is_blocked(&inv.npub)? {
             return Err(NodeError::Refused("blocked"));
         }
-        if self.db.is_active_peer(&inv.npub)? {
+        if contact {
             return Err(NodeError::Refused("already_contact"));
         }
-        let pending = self.db.invite_ins()?.into_iter().any(|r| {
-            r.inviter == inv.npub && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
-        });
-        if pending {
+        // one `accepted` whose inviter is no contact any more was removed
+        // before it was established: it holds nothing up
+        if self.asked(&inv.npub)? {
             return Err(NodeError::Refused("enrollment_pending"));
         }
         let name = clean_text(name, TextKind::Name)?;
@@ -1159,7 +1391,7 @@ impl Node {
             kab_priv: kab,
             key_package: kp.bytes.clone(),
             nonce: random16(),
-            created_at: now_s,
+            created_at: self.next_request_time(&inv.npub, now_s)?,
             name,
             note,
             sig: [0; 64],
@@ -1186,8 +1418,12 @@ impl Node {
             enroll_open: true,
             updated_at: now_s,
         };
+        if let Some(r) = before.filter(|r| r.enroll_open) {
+            self.forget_enroll_dest(&r, now)?;
+        }
         let (lane, new) = self.db.tx(|c| {
             let (lane, new) = Node::placed_lane(c, &placement, now)?;
+            Db::delete_invite_in(c, &row.id, &row.inviter)?;
             Db::insert_invite_in(
                 c,
                 &InviteInRow {
@@ -1215,6 +1451,7 @@ impl Node {
         }
         drop(row);
         self.send_ready_requests()?;
+        self.accept_waiting(&inv.npub, now)?;
         self.refresh_enroll_wake()?;
         self.pump(now)?;
         Ok(inv.id)
@@ -1355,6 +1592,9 @@ impl Node {
                     self.bump("enroll_future");
                     return Ok(());
                 }
+                if !self.crossed_resolved(&r.inviter, resp.own_request, now)? {
+                    return self.refresh_enroll_wake();
+                }
                 let remote = card_remote(&card);
                 let rhash = remote.hash();
                 let card_bytes = card.encode().map_err(|e| refused(&e))?;
@@ -1459,6 +1699,7 @@ impl Node {
                 self.bump("enroll_established");
                 self.events
                     .push(NodeEvent::EnrollmentEstablished { id: r.id, npub: w });
+                self.settle_crossed(&w, now)?;
             }
         }
         self.refresh_enroll_wake()
@@ -1641,7 +1882,7 @@ impl Node {
                         )
                     })?;
                     if let (Some(e), Some(h)) = (eid, hash) {
-                        self.emit_clear(e, h);
+                        self.release_remote(e, h)?;
                     }
                     self.check_enrollment_close(now)?;
                 }
@@ -1690,12 +1931,8 @@ impl Node {
         self.offers_tick(now)?;
         // Invitee: an unanswered request times out (`rejected`).
         for r in self.db.invite_ins()? {
-            let lane = r.local_id;
-            let enroll = Invitation::decode(&r.invitation)
-                .map(|inv| invitation_remote(&inv).hash())
-                .ok();
             if (r.state == IN_REQUESTED || r.state == IN_ACK) && now_s > r.until {
-                self.end_request(&r, "timeout", now)?;
+                self.end_request(&r, Some("timeout"), now)?;
                 self.bump("enroll_timeout");
                 continue;
             }
@@ -1704,21 +1941,29 @@ impl Node {
             let linger_over = finished && now_s >= r.updated_at + ENROLL_LINGER_S;
             let window_over = r.state == IN_ACCEPTED && now_s > r.until;
             if r.enroll_open && (linger_over || window_over) {
-                self.db.tx(|c| {
-                    Db::set_invite_in(c, &r.id, &r.inviter, &r.state, false, now_s)?;
-                    Db::bump_allowlist(c, lane)?;
-                    Ok(())
-                })?;
-                self.reload_dests()?;
-                self.emit_allowlist(lane)?;
-                if let Some(h) = enroll {
-                    self.emit_clear(lane, h);
-                }
-                self.bump("enroll_destination_forgotten");
+                self.forget_enroll_dest(&r, now)?;
             }
         }
         self.check_enrollment_close(now)?;
         self.refresh_enroll_wake()
+    }
+
+    /// Invitee: the invitation's Destination leaves my lane's allowlist and
+    /// key ring; the request keeps its state.
+    fn forget_enroll_dest(&mut self, r: &InviteInRow, now: u64) -> Result<()> {
+        let lane = r.local_id;
+        self.db.tx(|c| {
+            Db::set_invite_in(c, &r.id, &r.inviter, &r.state, false, now / 1000)?;
+            Db::bump_allowlist(c, lane)?;
+            Ok(())
+        })?;
+        self.reload_dests()?;
+        self.emit_allowlist(lane)?;
+        if let Ok(inv) = Invitation::decode(&r.invitation) {
+            self.release_remote(lane, invitation_remote(&inv).hash())?;
+        }
+        self.bump("enroll_destination_forgotten");
+        Ok(())
     }
 
     /// The end of the requester's bootstrap window of an accepted request
@@ -1762,7 +2007,8 @@ impl Node {
                 now_s,
             )?;
             if !c.link {
-                Db::settle_invite(tx, &c.id, true, now_s)?;
+                // used, not expired, when the contact goes on (patch D4)
+                Db::settle_invite(tx, &c.id, reason != CROSSED, now_s)?;
                 if let Some(e) = eid {
                     Db::bump_clients(tx, e)?;
                 }
@@ -1788,7 +2034,7 @@ impl Node {
             if !c.link {
                 self.emit_clients(e)?;
             }
-            self.emit_clear(e, h);
+            self.release_remote(e, h)?;
             if let Some(f) = c.resp_frame {
                 let pk = self.pair_key(e, h);
                 self.elink.remove(&pk, &f);
@@ -1798,21 +2044,24 @@ impl Node {
             self.link_queue_changed(&c.id, now)?;
         }
         self.bump("enroll_rolled_back");
-        self.events.push(NodeEvent::EnrollmentFailed {
-            id: c.id,
-            npub: c.claimant,
-            reason,
-        });
+        if reason != CROSSED {
+            self.events.push(NodeEvent::EnrollmentFailed {
+                id: c.id,
+                npub: c.claimant,
+                reason,
+            });
+        }
         Ok(())
     }
 
-    /// Invitee: my request ends without a contact (`rejected`): its
-    /// bootstrap key leaves my lane's client list, the invitation's
-    /// Destination my allowlist and key ring.
+    /// Invitee: my request ends unanswered, `rejected` with a `reason`, or
+    /// `established` without one (its inviter is a contact by the other
+    /// enrollment, patch D4): its bootstrap key leaves my lane's client
+    /// list, the invitation's Destination my allowlist and key ring.
     pub(super) fn end_request(
         &mut self,
         r: &InviteInRow,
-        reason: &'static str,
+        reason: Option<&'static str>,
         now: u64,
     ) -> Result<()> {
         let now_s = now / 1000;
@@ -1821,7 +2070,12 @@ impl Node {
             .map(|inv| invitation_remote(&inv).hash())
             .ok();
         self.db.tx(|c| {
-            Db::set_invite_in(c, &r.id, &r.inviter, IN_REJECTED, false, now_s)?;
+            let state = if reason.is_some() {
+                IN_REJECTED
+            } else {
+                IN_ESTABLISHED
+            };
+            Db::set_invite_in(c, &r.id, &r.inviter, state, false, now_s)?;
             Db::bump_clients(c, lane)?;
             Db::bump_allowlist(c, lane)?;
             Ok(())
@@ -1831,15 +2085,18 @@ impl Node {
         self.emit_clients(lane)?;
         self.emit_allowlist(lane)?;
         if let Some(h) = enroll {
-            self.emit_clear(lane, h);
+            self.release_remote(lane, h)?;
             let pk = self.pair_key(lane, h);
             self.elink.remove(&pk, &r.req_frame);
         }
-        self.events.push(NodeEvent::EnrollmentFailed {
-            id: r.id,
-            npub: r.inviter,
-            reason,
-        });
+        self.request_wait.remove(&(r.id, r.inviter));
+        if let Some(reason) = reason {
+            self.events.push(NodeEvent::EnrollmentFailed {
+                id: r.id,
+                npub: r.inviter,
+                reason,
+            });
+        }
         Ok(())
     }
 
@@ -1940,10 +2197,12 @@ impl Node {
                 // A request of an auto-accept invitation persisted just
                 // before a crash is accepted now.
                 CLAIM_PENDING => {
-                    let auto = self
-                        .db
-                        .invite_out(&c.id)?
-                        .is_some_and(|o| o.auto_accept && o.state == OUT_OUTSTANDING);
+                    // one I asked for too (patch D4)
+                    let auto = self.asked(&c.claimant)?
+                        || self
+                            .db
+                            .invite_out(&c.id)?
+                            .is_some_and(|o| o.auto_accept && o.state == OUT_OUTSTANDING);
                     if auto {
                         match self.accept_claim(&c.id, &c.claimant, now) {
                             Ok(()) | Err(NodeError::Refused(_)) => {}
@@ -1969,6 +2228,24 @@ impl Node {
                 }
                 _ => {}
             }
+        }
+        // what an enrollment established just before a crash leaves behind
+        let met: BTreeSet<Npub> = self
+            .db
+            .invite_ins()?
+            .into_iter()
+            .filter(|r| r.state == IN_REQUESTED || r.state == IN_ACK)
+            .map(|r| r.inviter)
+            .chain(
+                self.db
+                    .claims()?
+                    .into_iter()
+                    .filter(|c| c.state == CLAIM_PENDING)
+                    .map(|c| c.claimant),
+            )
+            .collect();
+        for npub in met {
+            self.settle_crossed(&npub, now)?;
         }
         self.check_enrollment_close(now)?;
         self.refresh_enroll_wake()

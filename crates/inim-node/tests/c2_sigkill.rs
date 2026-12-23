@@ -253,6 +253,11 @@ fn child_setup(dir: &Path) {
     write_durable(&dir.join("base"), &(now_ms() / 1000).to_string());
 }
 
+fn has_carol(w: &World, g: &GroupId) -> bool {
+    let ms = w.nodes[0].host().engine.members(g).expect("members");
+    ms.iter().any(|m| m.id.as_slice() == npub("carol"))
+}
+
 fn child_run(dir: &Path) {
     let mut w = World::open(dir);
     fs::write(dir.join("ready"), b"").expect("ready");
@@ -260,6 +265,17 @@ fn child_run(dir: &Path) {
     let base = read_u64(&dir.join("base")).expect("base");
     let step_file = dir.join("step");
     let mut k = read_u64(&step_file).unwrap_or(0);
+    // An operation under way (the KeyPackage asked for, nothing committed)
+    // ends with the process: a kill right after step 30 loses the invite,
+    // and it is made again, as a user would.
+    let gid = GroupId::new(g.clone());
+    let until = Instant::now() + Duration::from_secs(60);
+    while k > 30 && !has_carol(&w, &gid) {
+        assert!(Instant::now() < until, "Carol invited again, not added");
+        let _ = w.nodes[0].invite(&g, &[npub("carol")], now_ms());
+        w.flush();
+        w.run(500);
+    }
     while k < STEPS {
         let now = now_ms();
         let who = usize::from(!k.is_multiple_of(2));
@@ -494,6 +510,7 @@ fn c2_sigkill_stress() {
         }
     }
     assert_eq!(kills.len(), KILLS, "kills during the workload (runs {n})");
+    println!("kills {kills:?}");
     let _ = fs::remove_file(dir.join("result.txt"));
     let started = Instant::now();
     let status = spawn(&dir, "run", n).wait().expect("final run");

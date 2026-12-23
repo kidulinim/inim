@@ -2021,6 +2021,165 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
 - WP4's rows in 1 176 s; SD8's 23 made-up requesters all with tunnels
   (finding 13).
 
+### Patch D4 — two people ask each other at once; a request given up; a revoked contact the router lets through
+
+Implemented 2026-12-22 (L3, second expert), on the close-out of D3:
+`crates/inim-node` (`node/enroll.rs`, `node/links.rs`, `node/card.rs`,
+`node/revoke.rs`, `node.rs`, `db/enroll.rs`, `db/links.rs`,
+`node/dests.rs`, `tests/crossed.rs` new; `tests/enrollment.rs`,
+`tests/c2_sigkill.rs`), `crates/inim-wire` (the optional key `o` of
+`ENROLL_RESP`, its vectors) with the independent checker
+`crates/ci/contact-vectors.py`, its entries in `crates/ci/core-evidence.sh`;
+no migration, no change to the transport, `inimd` or the CI jobs. Rows CR1 …
+CR9, RV1 of [p4-test-matrix.md](p4-test-matrix.md), fixed before D4's first
+CI run; before it CR1, CR3, CR5, CR6 and RV1 were made stricter after
+mutations, and CR8, CR9 and the requests given up in CR7 were added after
+the first expert's review (findings 4 … 7). No register row closes.
+
+Found:
+
+1. **Two people who ask each other at once lock each other out** (the first
+   expert, reviewing ADR-024 with discovery by npub in mind). Confirmed on
+   `4586a20`: with `auto_accept` at the same moment, and with `ask` when both
+   users accept 20 s apart, each side accepts, each answer fails on
+   `peer_lane.npub`, and neither side gets a group or gets out of it by
+   itself (26 step errors in an hour). His first rule (withdraw on the
+   request's arrival; the larger npub ignores requests meanwhile) broke a
+   case that worked, one of the two invitations revoked, and left the `ask`
+   case; mine (the larger npub holds the request until its own enrollment
+   ends) hangs when the smaller's address is closed, as he pointed out. The
+   rule taken needs neither a message nor a timer: ADR-005 D4 note 1.
+2. **A revoked contact could still be read** (the first expert's finding in
+   the fork, whose effect in the node he asked to check). When both sides
+   opened an ECIES session at the same time, the router keeps one of them in
+   its table, goes on receiving over the other, and
+   `RevokeECIESx25519Session` ends only the one in the table; with the
+   lane's F-4 allowlist on, and once the owner wrote over the session it
+   opened itself, 100 of 100 messages of the revoked contact were handed to
+   the core (in-process, fork `0001`–`0022`; his test and one of mine). The
+   node took them for a contact's new Destination and showed their texts, of
+   a blocked contact too. Fork patch 0024 closes it in the router (WP3 patch
+   3, SY5 … SY7); D4's node refuses them whatever the router does (RV1).
+3. **TS11 again** (D3 finding 12, closed there): the router's, fork patch
+   0024; D3's reset by `HELLO` stays.
+4. **The first form of note 1 hung on a request given up** (the first
+   expert, reviewing the rule before he had the code: the larger npub gives
+   its request up after the smaller has read it, the smaller accepts it, the
+   larger accepts the smaller's). Confirmed with that form: with the smaller
+   npub accepting, no group and nothing moving an hour later, each side with
+   an accepted request; with the larger, all well. In invitations the order
+   is harmless (one revoked instead of a request given up: CR4, CR3); a
+   request can end that way today only by a block and an unblock, with
+   discovery by npub also by withdrawing a search. The answer now names its
+   sender's open request (`o`, ADR-005 D4 note 1); CR8, CR7.
+5. **Asking again after giving up reached nobody** (found with finding 4).
+   With the request given up accepted by the other side, a new one through
+   any of its invitations or links was dropped (`enroll_already_contact`),
+   up to 14 days; so on `main`, without crossing. And while both waited,
+   both were listed, the dead one too. Only the newest request of an npub
+   counts now (note 4); CR9. EN5's made-up request with another account's
+   KeyPackage now carries the current time (it was a copy of the sender's
+   earlier request, by its time the older one); its criterion is unchanged,
+   and the request that waits is still there after it.
+6. **A public link worked once per person** (found with finding 5).
+   `use_invitation` returned success and did nothing for a link used before,
+   whatever had become of the request: rejected, unanswered for 14 days,
+   given up, or a contact both sides had removed. Now it asks again; a
+   one-time invitation used before is refused with a reason (note 5); CR9.
+7. **The end of one request took the key of the next** (CR7: seed 19 ended
+   well but with an E8 in about one run of four, on the code of findings 4 …
+   6; seen first in a debug build after 400 clean seeds). Two requests of
+   one person through two one-time invitations share one credential at each
+   end. The E8 was a refused `ACK`, without effect; followed up, the same
+   fault proved to hang an enrollment, on `main` too: Bob, told that somebody
+   else took the invitation, asks through another; a minute later his node
+   forgets the first and with it the key, and his `ACK` of Alice's answer
+   never leaves. On `9f31562`, with Alice accepting 10 s after he asked, one
+   group; 300 s after, none an hour later, 13 E8 (ADR-005 D4 note 6); CR9.
+
+8. **Phase 3's C2 could fail by its own timing** (`c2_sigkill_stress`; no
+   product code). Its one invite (step 30) needs an answer of the invitee
+   before anything is stored: an operation under way ends with the process
+   (Phase 3, `Node::ops`). A kill between step 30 and that answer lost the
+   invite, and the run ended with Carol outside the group
+   (`UnknownGroup`): 2 of 6 runs on `9f31562`, 9 of 12 on D4's code, in an
+   optimised build whose ninth kill falls right there; in CI's debug
+   builds that kill fell elsewhere so far. The test now makes the invite
+   again after such a kill, as a user would; the criterion is unchanged. 14
+   of 14 pass, 13 of them with the kill at step 31.
+
+Left open: a contact that only one side removed (ADR-005 D4, last
+paragraph), for patch D10.
+
+Local runs (2 cores): the `inim-node` suite 99 tests, all pass (89 before
+D4, 10 new); CR7 2 480 times (seeds 0 … 39, 62 runs each; keys and ids
+differ from run to run): all converge without an E8. The first form of note 1
+converged in 300 seeds, for none of them held a request given up.
+`inim-wire`'s rows and the Python checker pass on the extended vectors
+(`ALL OK n=230`); clippy and rustfmt clean.
+
+The local stand with D4's final node: on the fork `0001` … `0022` WP3 TS1 …
+TS22, WP4 SD1 … SD11 and WP5 NE1 … NE7 all PASS; on `0001` … `0024`
+(2026-12-23, a clean build) the same and TS23 (8.3 s, 1.0 s, 0.05 s), no E2
+in TS17, TS22 or SD11, not even one handed before the allowlist changed. In a
+run on `0022` before these, with the node as it was before finding 7, WP3
+stopped at TS1: the E3 of Alice's first
+enrollment list did not come in 180 s, before anything of D4's was done. The
+routers' logs: `srv` never took the full RouterInfo of one of the stand's two
+floodfills (it kept the copy of that router's first seconds, which does not
+count as a floodfill), one store at the other was lost, and i2pd's
+`LeaseSetDestination::Publish` then says "no more floodfills found" and
+returns without a new attempt: the list went out 157 s later, with the next
+change of its tunnels. In six other local logs `srv` or `cli` had both.
+`0023` and `0024` do not touch that place. Reported to the first expert
+(the stand and the fork are his).
+
+Mutations (source restored after each). D4-M1 … D4-M21 ran first on the
+whole of `tests/crossed.rs`: the rows listed are all that failed; every
+mutation ran again on the final code, on one of its rows:
+
+| Id | Mutation | Failed rows |
+|---|---|---|
+| D4-M1 | the larger npub decides | CR1 |
+| D4-M2 | an answer always taken (`main`'s behaviour) | CR1, CR3, CR5, CR6, CR7 |
+| D4-M3 | nobody rolls back | CR1, CR3, CR5, CR6, CR7 |
+| D4-M4 | both roll back | CR1, CR3, CR5, CR6, CR7 |
+| D4-M5 | a dropped answer acknowledged | CR5, CR7 |
+| D4-M6 | asking is no consent, one-time invitations | CR3, CR5, CR7 |
+| D4-M7 | asking is no consent, links | CR6 |
+| D4-M8 | a waiting request not accepted when I ask | CR3 |
+| D4-M9 | anybody accepted once I asked somebody | CR3 |
+| D4-M10 | my open request not settled | CR1 … CR7 |
+| D4-M11 | a contact's waiting requests not deleted | CR6 (added for it) |
+| D4-M12 | nothing settled after a restart | CR5 |
+| D4-M13 | the rollback reported as a failure | CR1 |
+| D4-M14 | the used invitation reads `expired` | CR1 |
+| D4-M15 | my request ends as `rejected` | CR1, CR3, CR4, CR5, CR6 |
+| D4-M16 | a restart forgets the consent | CR5 (added for it) |
+| D4-M17 | a revoked Destination not refused | RV1 |
+| D4-M18 | the 1:1 group of a revoked contact not refused | RV1 |
+| D4-M19 | requests of a contact listed | CR6 |
+| D4-M20 | a late decision on a contact not refused | CR6 |
+| D4-M21 | settled before the enrollment is established | CR5 |
+| D4-M22 | an answer kept out also when it names no open request (the first form) | CR8 |
+| D4-M23 | any open request counts, not the one accepted | CR8 |
+| D4-M24 | the open request not named | CR1, CR8 |
+| D4-M25 | a newer request replaces none of another invitation, one-time invitations | CR9 |
+| D4-M26 | the same, links | CR9 |
+| D4-M27 | an accepted request of the same link kept | CR9 |
+| D4-M28 | a new request may carry the time of the last | CR9 (added for it) |
+| D4-M29 | the same link asks nothing new (`main`'s behaviour) | CR9 |
+| D4-M30 | a new request of a contact removed is a conflict | CR9 |
+| D4-M31 | a contact removed under way holds up the next request | CR9 |
+| D4-M32 | a used one-time invitation ignored | CR9 |
+| D4-M33 | an older request of the same npub taken after the newer | CR9 |
+| D4-M34 | an earlier request that waits stays beside the newer | CR9 |
+| D4-M35 | the end of a request takes the key the next one needs, at the inviter | CR9 |
+| D4-M36 | the same at the requester | CR9 |
+
+36 of 36 killed (M11, M16 and M28 survived first; CR6, CR5 and CR9 got the
+case that kills them).
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`

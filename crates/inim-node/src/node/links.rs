@@ -295,42 +295,39 @@ impl Node {
                 }
                 return Ok(());
             }
+            // Only a newer request takes the place of an earlier one.
+            let newer =
+                EnrollReq::decode(&c.request).map_or(true, |old| req.created_at > old.created_at);
+            if !newer {
+                self.bump("link_stale_request");
+                return Ok(());
+            }
             match c.state.as_str() {
-                // One pending request per npub: a newer one replaces it.
-                CLAIM_PENDING => {
-                    let newer = EnrollReq::decode(&c.request)
-                        .map_or(true, |old| req.created_at > old.created_at);
-                    if !newer {
-                        self.bump("link_stale_request");
-                        return Ok(());
-                    }
-                    replaces = Some(c);
-                }
-                // A rolled-back request leaves room for a new one.
-                CLAIM_FAILED => replaces = Some(c),
-                // An accepted request whose answer has not been taken, and
-                // a newer one of the same npub from another Destination: its
-                // lane moved and the answer went to the old one (patch D3).
-                // The acceptance is rolled back, the new request queued.
+                // One pending request per npub; a rolled-back one leaves
+                // room for a new one.
+                CLAIM_PENDING | CLAIM_FAILED => replaces = Some(c),
+                // Accepted, the answer not taken: the requester has given
+                // that request up, or its lane moved and the answer went to
+                // the old one (patch D3). Rolled back, the new one queued.
                 CLAIM_ACCEPTED => {
-                    let moved = EnrollReq::decode(&c.request).is_ok_and(|old| {
-                        req.created_at > old.created_at
-                            && card_remote(&old.card).hash() != card_remote(&req.card).hash()
-                    });
-                    if !moved {
-                        self.bump("enroll_conflicting_request");
-                        return Ok(());
-                    }
                     roll_back = Some(c.clone());
                     replaces = Some(c);
                 }
+                // It was a contact by this link and is none any more.
+                _ if !self.db.is_active_peer(&claimant)? => replaces = Some(c),
                 _ => {
                     self.bump("enroll_conflicting_request");
                     return Ok(());
                 }
             }
         }
-        if roll_back.is_none() && self.db.is_active_peer(&claimant)? {
+        // the same for requests through another invitation or link (patch D4)
+        let Some(earlier) = self.earlier_requests(req, true)? else {
+            self.bump("link_stale_request");
+            return Ok(());
+        };
+        let accepted = roll_back.is_some() || earlier.iter().any(|c| c.state == CLAIM_ACCEPTED);
+        if !accepted && self.db.is_active_peer(&claimant)? {
             self.bump("enroll_already_contact");
             return Ok(());
         }
@@ -342,6 +339,7 @@ impl Node {
             self.bump("link_rate");
             return Ok(());
         }
+        self.end_earlier(&earlier, now)?;
         if let Some(c) = &roll_back {
             self.roll_back_claim(c, "request_replaced", now)?;
         }
@@ -378,7 +376,7 @@ impl Node {
         };
         let old_hash = replaces
             .as_ref()
-            .filter(|_| roll_back.is_none())
+            .filter(|c| c.state != CLAIM_ACCEPTED)
             .and_then(|c| EnrollReq::decode(&c.request).ok())
             .map(|r| card_remote(&r.card).hash());
         self.db.tx(|c| {
@@ -400,11 +398,16 @@ impl Node {
         if let Some(h) = old_hash
             && h != remote.hash()
         {
-            self.emit_clear(lid, h);
+            self.release_remote(lid, h)?;
         }
         self.emit_credential(lid, remote, req.kab_priv);
         self.pair_ack(lid, from, frame);
-        self.link_queue_changed(&link_id, now)
+        self.link_queue_changed(&link_id, now)?;
+        // I asked for it too: no decision to wait for (patch D4)
+        if self.asked(&claimant)? {
+            self.accept_waiting(&claimant, now)?;
+        }
+        Ok(())
     }
 
     /// Links expire; queued requests expire after [`LINK_REQUEST_S`].

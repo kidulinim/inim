@@ -68,6 +68,7 @@ fn n1_contact_codec() {
     }
     for (n, r) in [
         ("resp_accepted", &f.resp_accepted),
+        ("resp_crossed", &f.resp_crossed),
         ("resp_consumed", &f.resp_consumed),
         ("resp_expired", &f.resp_expired),
     ] {

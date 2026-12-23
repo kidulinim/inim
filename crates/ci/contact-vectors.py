@@ -514,10 +514,13 @@ def enroll_req(m):
 
 
 def enroll_resp(m):
-    top(m, {"i", "n", "q", "s", "c", "sig"})
+    top(m, {"i", "n", "q", "s", "c", "o", "sig"})
     s = uint(m, "s")
     shape(s in (0, 1, 2), "s")
     shape((s == 0) == ("c" in m), "c does not match s")
+    if "o" in m:
+        shape(s == 0, "o without accepted")
+        shape(usable_x25519(fixed(m, "o", 32)), "o not a usable X25519 key")
     if s == 0:
         card(m["c"])
     fixed(m, "i", 16)

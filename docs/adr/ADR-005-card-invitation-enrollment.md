@@ -130,8 +130,10 @@ hour, queue 100) are unchanged; the request stays within 4 fragments.
 `consumed` or `expired` answer, which has no card, names its signer too),
 `req` = SHA-256 of the exact request body bytes it answers, `result`
 (`accepted` / `consumed` / `expired`), on `accepted` the inviter's **card**
-(the lane in which the invitee is placed; its npub is the inviter's), `sig`.
-A rejected link request gets no answer (below).
+(the lane in which the invitee is placed; its npub is the inviter's) and, if
+the inviter has an open request of its own to the invitee, the client key of
+that request (added 2026-12-22, patch D4 note 1), `sig`. A rejected link
+request gets no answer (below).
 
 **MLS app payloads** (kind 30078, `d` tags registered in ADR-003; the
 event's content is base64url without padding of the payload's CBOR map):
@@ -163,7 +165,8 @@ MLS sender's.
    sending Destination (Datagram2, router-proven, F-9) equals the hash in
    Bob's card; KeyPackage valid (engine validation incl. the account
    identity proof), credential identity = Bob's npub. Policy `auto_accept`
-   or `ask` (human default: shows Bob's npub, waits for confirmation).
+   or `ask` (human default: shows Bob's npub, waits for confirmation; not
+   if Alice has an open request to Bob herself, patch D4 note 2).
 5. **Alice accepts:** places Bob in one of her lanes (creating it if needed,
    and waiting for its `leaseset_verified`); adds Bob's static keys to that
    lane's allowlist; authorizes `kBA_pub` there (label `contact:<npub>`,
@@ -257,7 +260,9 @@ revoking it stops new requests at once.
 
 ## Wire formats (frozen)
 
-Frozen 2026-12-18 (Phase 4 WP4 patch A). Code: `crates/inim-wire`
+Frozen 2026-12-18 (Phase 4 WP4 patch A). One addition since, before any
+release: the optional `o` of `ENROLL_RESP` (patch D4, 2026-12-22); every
+object without it keeps its bytes and its vectors. Code: `crates/inim-wire`
 (`contact`, `text`). Vectors: `crates/inim-wire/vectors/contact.v1.json`;
 independent checker: `crates/ci/contact-vectors.py` (standard-library
 Python, its own CBOR, BIP-340 and Destination code; it also passes the
@@ -302,7 +307,7 @@ key. Keys of other types (not all zero) are carried and ignored.
 | **ContactCard** (`INIM/card/v1`) | `v`, `n` npub (32), `d`, `x`, `f`?, `t` created_at, `sig` | signer `n`; `f`: 1 … 16 feature names of 1 … 32 bytes `[a-z0-9._-]`, strictly ascending, absent when none (none are defined in v1; unknown ones are ignored); refused when `t` > now + 600 s (`future`) |
 | **Invitation** (`INIM/invite/v1`) | `v`, `m` mode (0 once, 1 link), `n` npub (32), `i` id (16), `d`, `x`, `k` client-auth key `ik`/`lk` (32), `e` expires_at?, `h` policy (0 ask, 1 auto-accept), `nm` name?, `sig` | signer `n`; once: `e` required, refused (`future`) when `e` > now + 7 days + 60 s; link: `h` = 0; expired when now > `e` + 60 s; at most 1 024 bytes (`too_large`, checked before decoding) |
 | **`ENROLL_REQ` body** (`INIM/enroll-req/v1`) | `v`, `i` id (16), `n` inviter npub (32), `dh` hash of the enrollment/link Destination (32), `c` the invitee's card, `kb` kBA_pub (32, a usable X25519 key), `ka` kAB_priv (32), `kp` KeyPackage (1 … 4 096 bytes), `r` nonce (16), `t` created_at, `nm` name?, `nt` note?, `sig` | signer: `c`'s npub (the card is verified first); refused when `t` > now + 600 s |
-| **`ENROLL_RESP` body** (`INIM/enroll-resp/v1`) | `v`, `i` id (16), `n` inviter npub (32), `q` SHA-256 of the request body bytes (32), `s` result (0 accepted, 1 consumed, 2 expired), `c` card (only with `s` = 0), `sig` | signer `n`; `c`'s npub = `n` |
+| **`ENROLL_RESP` body** (`INIM/enroll-resp/v1`) | `v`, `i` id (16), `n` inviter npub (32), `q` SHA-256 of the request body bytes (32), `s` result (0 accepted, 1 consumed, 2 expired), `c` card (only with `s` = 0), `o`? the `kb` of the inviter's own open request to the invitee (only with `s` = 0; a usable X25519 key; added 2026-12-22, patch D4 note 1), `sig` | signer `n`; `c`'s npub = `n` |
 | `inim.transport.rotate.v1` | `v`, `s` (0 new key, 1 applied), `q` seq (≥ 1), `k` new client key (32, only with `s` = 0) | inside MLS, no signature of its own; `k` a usable X25519 key |
 | `inim.transport.offer.v1` | `v`, `to` target npub (32), `k` client key for the target's lane (32), `c` the sender's card | the card's signature; the node checks its npub is the MLS sender; `k` a usable X25519 key |
 | `inim.card.update.v1` | `v`, `c` the new card | as above |
@@ -849,7 +854,9 @@ Sessions).
    (`EnrollmentFailed`, reason `request_replaced`: the contact row, the
    lane's keys, the credentials go) and the new request is queued, for the
    owner to decide again. Any other request from an npub whose request was
-   accepted is a conflict, as before.
+   accepted is a conflict, as before. (Since patch D4 note 4 any newer
+   request does this, from the same Destination and through another
+   invitation or link too.)
 6. **One datagram per 250 ms to a cold peer, whatever it carries**
    (`link.rs`). i2pd takes a New Session at a Destination only when more
    than 200 ms passed since the last one it took there, from any sender
@@ -869,6 +876,129 @@ Sessions).
    node's start until a datagram of it arrives, and again when its session
    is new: after its `HELLO` reset it (note 2) and after a lane it is placed
    in opened (note 1).
+
+## Implementation notes (patch D4)
+
+Phase 4 WP4 patch D4, 2026-12-22: two people who ask each other at the same
+time, a request its sender has given up, and a contact whose access was
+revoked, in `inim-node` (`node/enroll.rs`, `node/links.rs`, `node/card.rs`)
+and one optional key of `ENROLL_RESP` (`inim-wire`), on the simulated network
+(rows CR1 … CR9, RV1 of [p4-test-matrix.md](../plans/p4-test-matrix.md)). The
+first fault was found by the first expert reviewing ADR-024 (discovery by npub
+makes two people who look for each other the common case): each accepted the
+other's request, each answer then failed on the contact that was already
+there (`peer_lane.npub`), and neither side got a group or got out of it. He
+also found the order in which the first form of note 1 hung.
+
+1. **Both may accept; the smaller npub's invitation decides.** An answer
+   `accepted` to my request whose inviter is a contact already:
+   - if I accepted a request of that inviter whose answer is not
+     acknowledged yet, and the **inviter's npub is smaller than mine** (bytes
+     compared in order) **or the inviter has given that request up** (below),
+     my acceptance is rolled back (as an acceptance never taken, note 8 of
+     patch B1, but no `EnrollmentFailed`, and a one-time invitation stays
+     `consumed`), then the answer is taken as usual;
+   - otherwise the answer is dropped and **not** acknowledged: my acceptance
+     goes on, or the contact is made.
+
+   No group is lost by the rollback: the inviter creates it only once its
+   answer is acknowledged (step 7). The two sides cannot decide differently.
+   The node with the smaller npub decides alone and in one transaction:
+   either it takes the other's answer, and then accepts no request of a
+   contact; or it accepts the other's request, and then drops the other's
+   answers while that acceptance lives. The other node only follows: it
+   rolls back when an answer reaches it, which exists only in the second
+   case. No message is added and no timer is needed. If the smaller side's
+   answer never arrives, its acceptance ends as any untaken one does and the
+   other's answer is taken then.
+
+   **A request given up.** That holds only while the larger side still takes
+   the answer to the request the smaller one accepted. If it has given that
+   request up (blocked and unblocked the inviter; the withdrawal of a search,
+   ADR-024), its lane admits the inviter's enrollment address no more and the
+   request's KeyPackage is gone: the smaller side's answer reaches nobody,
+   and the larger side's is dropped until the acceptance ends (an hour after
+   the invitation's expiry, 14 days for a link). Only the larger side knows.
+   So an acceptance names, under `o`, the client key `kb` of its sender's own
+   open request to the receiver, if there is one, and I keep my acceptance
+   against a larger npub only if `o` names the request I accepted. Again
+   only one side rolls back: a node has at most one open request to an npub
+   and starts none while it holds an acceptance of that npub
+   (`already_contact`), so one that leaves `o` out takes no answer of mine
+   later. A request that `o` does name can still end before my answer comes:
+   by its time, and my acceptance of it ends with it; or by a block, which
+   ends the other's acceptance as well. (The withdrawal of a search will
+   have to wait while an acceptance of that npub is open.) The `kb` and not
+   a hash of the request, because a lane migration rebuilds an open link
+   request with the same keys (patch D3 note 4).
+
+   *Not taken:* the first expert's proposal that a request given up counts
+   again once its sender accepts the other's. Its KeyPackage's private keys
+   were deleted, its lane may be closed by then, and both would have to be
+   kept for a request the user has withdrawn.
+2. **Asking is consent.** While a request of mine to an npub is open, a
+   request of that npub (to a one-time invitation or a public link) is
+   accepted without a decision, whichever came first; one already waiting is
+   accepted when I use an invitation of its sender. The user chose this npub
+   as a contact; its request is signed by it. A request of anybody else
+   waits as before. The blocklist, the KeyPackage checks, the queue limits
+   of a link and the eight-lane cap apply unchanged.
+3. **What the contact leaves behind is settled when it is established:** an
+   open request of mine to the contact ends and reads `established` (no
+   event; its key leaves the lane's list, its KeyPackage is deleted), a
+   request of the contact that still waits for me (it found no free lane) is
+   deleted. Repeated after a restart. `enrollment_requests` never lists a
+   request of a contact, and accepting one is refused (`already_contact`).
+4. **Of the requests of one npub only the newest counts.** A node has at most
+   one open request to an npub, so a request with a later `created_at`,
+   through whatever invitation or link of mine, means that the earlier one
+   was given up: if it waits for a decision it is deleted, if it was accepted
+   and its answer is not acknowledged, the acceptance is rolled back
+   (`EnrollmentFailed`, reason `request_replaced`); the new request is
+   handled as any other. Before, two requests of one person stood in the
+   list, and after an acceptance the new one was dropped
+   (`enroll_already_contact`) until the acceptance ended. An older request
+   that arrives after a newer one is dropped (`enroll_stale_request`,
+   `link_stale_request`). The requester's `created_at` is later than its last
+   request to that npub even within one second. A request that is not taken
+   ends nothing: at an invitation the KeyPackage is checked first, at a link
+   the checks of B2 come first, the hourly rate among them.
+5. **A public link can be asked again.** `use_invitation` with a link I have
+   used before did nothing and said nothing, whatever had become of that
+   request (rejected or never answered for 14 days, given up, the contact
+   removed since). Now a new request takes the ended one's place; the link's
+   owner takes a newer request also when the earlier one had made a contact
+   that is none any more. While a request is open or the inviter is a
+   contact, the call still changes nothing. A one-time invitation takes one
+   request of mine (B1): asked again it is refused, `invitation_used`. A
+   contact removed before its enrollment was established no longer blocks
+   the next request to it (`enrollment_pending`).
+6. **One credential per Destination, whoever needs it.** The key ring holds
+   one credential for a remote. Two requests of one person through two
+   one-time invitations share both ends, my lane and the inviter's
+   enrollment Destination; when the first ended (answered `consumed` or
+   `expired` and forgotten a minute later at the requester; its answer
+   acknowledged or given up at the inviter) its A6 took away the credential
+   the second needs, and the second waited, its answer or the `ACK` of it
+   refused (E8 `UnknownRemote`), until a restart. Now the end of a request
+   leaves the ring the credential of the newest one still live between the
+   two (`release_remote`).
+7. **A revoked contact is refused by the node too.** B2 left it to the
+   router's allowlist (F-4) to keep a revoked contact out of a lane; a
+   datagram that came through all the same, from a Destination no contact
+   has, was taken for a contact's new Destination (note on `card.update`,
+   patch C2) and its `EVENT` given to the engine: the texts of a revoked, and
+   of a blocked, contact would have been stored and shown. The router does
+   let them through in one case until fork patch 0024 (p4-results D4
+   finding 2). The node now drops every datagram from a Destination a contact
+   had when it was revoked, before parsing it, and every `EVENT` of the 1:1
+   group with a revoked contact, whatever Destination it comes from
+   (`dropped_revoked`).
+
+Left open, for discovery by npub (patch D10), where it becomes common: a
+contact that only one side removed. The other still has it as a contact and
+drops its new request (`enroll_already_contact`); both must remove the
+contact before they can meet again.
 
 ## Destination migration (lost device)
 
@@ -913,4 +1043,6 @@ AC-T-04, owner decision D10). The public link, blocklist and revocation:
 rows LK1 … LK6 (patch B2). Rotation and the end of an unrotated bootstrap
 key: rows RT1 … RT5 (patch C1; D04 and AC-T-05 close on the stand). The
 migration path and `transport.offer`: rows CU1 … CU5 and OF1 … OF6 (patch
-C2), OF7 (patch C2b); D06 and AC-T-10 close on the stand.
+C2), OF7 (patch C2b); D06 and AC-T-10 close on the stand. Two people who ask
+each other at once, a request given up, a link asked again and a revoked
+contact the router lets through: rows CR1 … CR9, RV1 (patch D4).

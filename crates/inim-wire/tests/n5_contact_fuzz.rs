@@ -59,6 +59,7 @@ fn n5_contact_fuzz() {
         f.invite_link.encode().expect("test data"),
         f.req_once.req.encode().expect("test data"),
         f.resp_accepted.encode().expect("test data"),
+        f.resp_crossed.encode().expect("test data"),
         f.resp_consumed.encode().expect("test data"),
         f.rotate_new.encode().expect("test data"),
         f.offer.encode().expect("test data"),

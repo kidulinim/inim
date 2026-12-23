@@ -356,6 +356,25 @@ impl Node {
         });
     }
 
+    /// An enrollment ended that needed the credential of `remote_hash` at
+    /// `id`: the requester's lane at an enrollment or link Destination, the
+    /// invitation's Destination at my lane. It leaves the key ring, unless
+    /// another request between the same two is live (one answered and the
+    /// next, through another invitation): then the ring holds that one's
+    /// credential (patch D4). Called with the ended request's new state
+    /// stored.
+    pub(super) fn release_remote(&mut self, id: LocalId, remote_hash: Dest) -> Result<()> {
+        let other = self
+            .credentials_of(id)?
+            .into_iter()
+            .rfind(|(r, _)| r.hash() == remote_hash);
+        match other {
+            Some((r, key)) => self.emit_credential(id, r, *key),
+            None => self.emit_clear(id, remote_hash),
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_clear(&mut self, id: LocalId, remote_hash: Dest) {
         if !self.open_dests.contains(&id) {
             return;

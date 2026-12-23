@@ -210,7 +210,10 @@ finding 2), and one datagram per 250 ms to a cold peer whatever it carries
 IR1, MG1, MG2 on the simulated network, fixed before D3's first run; its
 run of record is shared with the first expert's patch 5c on top (rows NE6,
 NE7 on the stand) — complete, CI run of record 51124962007 (commit
-`7c5512d`). Then discovery by npub (ADR-024): first the *verify* points of
+`7c5512d`); **D4** (2026-12-22; ADR-005 "Implementation notes (patch D4)"):
+two people who ask each other at once, a request its sender gave up, and a
+revoked contact the router lets through; rows CR1 … CR9, RV1. Then discovery
+by npub (ADR-024): first the *verify* points of
 ADR-024 on the stand (type-5 future `published`, a slot LeaseSet without
 leases, Java I2P floodfill behaviour from its source), with an attacker
 that holds the slot keys; then the slots, the record and, if chosen, the

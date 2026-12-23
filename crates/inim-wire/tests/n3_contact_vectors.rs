@@ -152,6 +152,7 @@ fn build() -> J {
     }
     for (n, r) in [
         ("enroll_resp_accepted", &f.resp_accepted),
+        ("enroll_resp_accepted_own_request", &f.resp_crossed),
         ("enroll_resp_consumed", &f.resp_consumed),
         ("enroll_resp_expired", &f.resp_expired),
     ] {
@@ -209,6 +210,7 @@ fn build() -> J {
         { "request": "enroll_req_once", "invitation": "invite_once" },
         { "request": "enroll_req_link", "invitation": "invite_link" },
         { "response": "enroll_resp_accepted", "request": "enroll_req_once" },
+        { "response": "enroll_resp_accepted_own_request", "request": "enroll_req_once" },
         { "response": "enroll_resp_consumed", "request": "enroll_req_once" },
         { "response": "enroll_resp_expired", "request": "enroll_req_once" },
     ]);

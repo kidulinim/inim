@@ -977,6 +977,10 @@ pub struct EnrollResp {
     /// [`request_hash`] of the request answered.
     pub req_hash: [u8; 32],
     pub result: EnrollResult,
+    /// `o`, only with an acceptance: the client key (`kb`) of the inviter's
+    /// own open request to the invitee, whose answer it still takes; absent
+    /// when it has none (ADR-005 patch D4).
+    pub own_request: Option<[u8; 32]>,
     pub sig: [u8; 64],
 }
 
@@ -987,6 +991,11 @@ impl EnrollResp {
             if c.npub != self.inviter {
                 return Err(ContactError::Shape("c is not the inviter's"));
             }
+            if self.own_request.is_some_and(|k| !is_usable_x25519(&k)) {
+                return Err(ContactError::Shape("o"));
+            }
+        } else if self.own_request.is_some() {
+            return Err(ContactError::Shape("o without accepted"));
         }
         Ok(())
     }
@@ -1006,6 +1015,9 @@ impl EnrollResp {
             EnrollResult::Expired => 2,
         };
         put(&mut m, "s", Value::Uint(s));
+        if let Some(o) = &self.own_request {
+            put(&mut m, "o", Value::Bytes(o.to_vec()));
+        }
         Ok(Value::Map(m))
     }
 
@@ -1020,7 +1032,7 @@ impl EnrollResp {
 
     pub fn decode(buf: &[u8]) -> Result<Self> {
         let v = decode_top(buf)?;
-        let f = Fields::new(&v, &["i", "n", "q", "s", "c", "sig"], true)?;
+        let f = Fields::new(&v, &["i", "n", "q", "s", "c", "o", "sig"], true)?;
         let result = match (f.uint("s")?, f.has("c")) {
             (0, true) => EnrollResult::Accepted(Box::new(ContactCard::from_value(
                 f.get("c").ok_or(ContactError::Shape("c"))?,
@@ -1031,11 +1043,17 @@ impl EnrollResp {
             (2, false) => EnrollResult::Expired,
             _ => return Err(ContactError::Shape("s")),
         };
+        let own_request = if f.has("o") {
+            Some(f.x25519("o")?)
+        } else {
+            None
+        };
         let resp = EnrollResp {
             id: f.fixed("i")?,
             inviter: f.fixed("n")?,
             req_hash: f.fixed("q")?,
             result,
+            own_request,
             sig: f.sig()?,
         };
         resp.check()?;

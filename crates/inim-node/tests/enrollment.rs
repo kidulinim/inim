@@ -872,6 +872,9 @@ fn en5_replay_and_concurrent_claims() {
         .expect("the loser's request");
     let mut kp_forged = loser_req.clone();
     kp_forged.id = id4;
+    // newer than the loser's request that waits (patch D4 note 4), which
+    // stays all the same
+    kp_forged.created_at = net.now / 1_000 + 1;
     kp_forged.key_package = EnrollReq::decode(&carol_req.1.body)
         .expect("req")
         .key_package;
@@ -911,6 +914,7 @@ fn en5_replay_and_concurrent_claims() {
         inviter: alice,
         req_hash: [0x55; 32],
         result: EnrollResult::Consumed,
+        own_request: None,
         sig: [0; 64],
     };
     wrong.sign(&signer("alice"), &[6; 32]).expect("sign");
