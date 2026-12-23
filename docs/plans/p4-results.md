@@ -2046,6 +2046,10 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
 
 ### Patch D4 — two people ask each other at once; a request given up; a revoked contact the router lets through
 
+**Status:** **complete** — CI run of record
+[51305656262](https://github.com/kidulinim/inim/actions/runs/51305656262)
+on `4f004f3` (end of this section). No register row closes with it.
+
 Implemented 2026-12-22 (L3, second expert), on the close-out of D3:
 `crates/inim-node` (`node/enroll.rs`, `node/links.rs`, `node/card.rs`,
 `node/revoke.rs`, `node.rs`, `db/enroll.rs`, `db/links.rs`,
@@ -2202,6 +2206,30 @@ mutation ran again on the final code, on one of its rows:
 
 36 of 36 killed (M11, M16 and M28 survived first; CR6, CR5 and CR9 got the
 case that kills them).
+
+#### Run of record
+
+[51305656262](https://github.com/kidulinim/inim/actions/runs/51305656262)
+on `4f004f3`, read by the second expert from `ci-evidence`
+(`runs/4f004f35559a7e166edeccf70c955aeb78d91478/{core,p4}/51305656262-1/`):
+`msrv`, `core` (C1–C9 ok, 288 tests) and `p4-stand` (P1–P13 ok, every stand
+at its first attempt) success at the first attempt; it was D4's first CI run.
+
+The rows (`p3-report.txt`) and, not criteria, their numbers:
+
+- CR1: ten runs, both had accepted in 6 of them; CR2: four, in none; CR3:
+  six with a decision asked for and none needed, two with the other's own
+  invitation revoked; CR4: four; CR5: twelve crashes at the eight points
+  and two where only the request being taken could make the contact; CR6:
+  four; CR7: 20 runs with 20 restarts, both had accepted in 5, a request
+  given up in 10, held accepted by the other in 6; CR8: eight; CR9: sixteen.
+  One contact each way and one 1:1 group in every one.
+- RV1: no text and no event of a revoked and of a blocked contact, whatever
+  Destination its datagrams came from.
+- On the stand, after a restart, Alice ↔ Bob: TS4 2.6 s, TS5 9.0 s, TS6
+  4.9 s, TS11 8.6 s; Alice ↔ Carol in TS11 0.06 s; NE4 9.0 s; NE6 the text
+  0.0 s after the lane's first E3, NE7 3.0 s.
+  SD8's 23 made-up requesters all with tunnels; WP4's rows in 1 078 s.
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 

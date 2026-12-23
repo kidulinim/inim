@@ -1039,6 +1039,12 @@ Evidence: `crates/ci/core-evidence.sh` C1 lists the ten tests and C8 the
 lines `CR1 ` … `CR9 `, `RV1 ` in `p3-report.txt`. The stand is unchanged
 (P1 … P13) and must still pass with D4's node.
 
+**Met** in CI run [51305656262](https://github.com/kidulinim/inim/actions/runs/51305656262)
+(commit `4f004f3`): CR1 … CR9 and RV1 PASS in job `core` (C1–C9 ok, 288
+tests); in job `p4-stand` (P1–P13 ok, every stand at its first attempt)
+SD1 … SD11, TS1 … TS23 and NE1 … NE7 PASS with D4's node and fork `0001` …
+`0024`. No criterion of D4 changed after its first CI run.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;
