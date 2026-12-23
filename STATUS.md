@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 5ce10ac00821ac6af7898ebf093bb745e1a0419a | 2026-12-23T08:58:15Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51283534343 |
 | 5ce10ac00821ac6af7898ebf093bb745e1a0419a | 2026-12-23T08:31:25Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51283534343 |
 | 5ce10ac00821ac6af7898ebf093bb745e1a0419a | 2026-12-23T08:29:45Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/51283534343 |
 | 5ce10ac00821ac6af7898ebf093bb745e1a0419a | 2026-12-23T08:21:52Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51283534343 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | ae99a3c94f3bb443e6d135b17c08f74f1661e1a7 | 2026-12-21T06:06:24Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50733391188 |
 | f280e31ea1417c3e39bfcd4ca0c9550d22512258 | 2026-12-20T22:13:56Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/50677619074 |
 | f280e31ea1417c3e39bfcd4ca0c9550d22512258 | 2026-12-20T21:42:04Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50677619074 |
-| 85c394157ca2bcf49957e1d7794f6c9c7d24fd66 | 2026-12-20T20:16:52Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/50668837916 |
