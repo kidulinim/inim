@@ -227,7 +227,8 @@ through the request box — the frozen format, both sides in the node, the
 actions A8, A9 and the events E10, E11 of ADR-025, on the simulated network —
 and what a later request of a contact means: an enrollment given up under
 way, a contact that asks to be added again; rows BF1, BF2, BK1 … BK4,
-BX1 … BX16, CR10. Then the first expert's part: F-13 in the fork, A8 and A9
+BX1 … BX16, CR10 — complete, CI run of record 51442106032 (commit
+`398e076`). Then the first expert's part: F-13 in the fork, A8 and A9
 in `inim-transport`; then **D10.2**, on the stand: from npub to messages, and
 a contact removed on one side and added again from the same Destination (its
 key leaves the allowlist and comes back), which closes AC-P4-D10 and AC-T-32.

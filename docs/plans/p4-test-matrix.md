@@ -1148,6 +1148,14 @@ Evidence: `crates/ci/core-evidence.sh` C1 lists the 25 tests and C8 the lines
 `p3-report.txt`. The stand is unchanged (P1 … P13) and must still pass with
 D10's node.
 
+**Met** in CI run [51442106032](https://github.com/kidulinim/inim/actions/runs/51442106032)
+(commit `398e076`, the last of four pushed together: D10.1 is `cdb2a2b`, the
+correction of BX13 `2aaebde`): BF1, BF2, BK1 … BK4, BX1 … BX16 and CR10 PASS
+in job `core` (C1–C9 ok, 313 tests); in job `p4-stand` (P1–P13 ok)
+SD1 … SD11, TS1 … TS23 and NE1 … NE7 PASS with D10.1's node and fork `0001`
+… `0025`. One criterion changed, before the first CI run: BX13's request is
+made anew not before day 23, not 24.
+
 Time of job `core`: its tests alone took 97 minutes in CI run 51305656262,
 against 34 on a faster runner the day before (run 51090900172), with a limit
 of 150 for the job. The limit is 240 now (the first expert). And the

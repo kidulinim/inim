@@ -2303,9 +2303,10 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
 
 ### Patch D10.1 — a person found by npub; what a later request of a contact means
 
-**Status:** implemented 2026-12-23 (L3, second expert); CI run pending. No
-register row closes with it: AC-P4-D10 and AC-T-32 wait for the stand (patch
-D10.2).
+**Status:** implemented 2026-12-23 (L3, second expert); **complete** — CI
+run of record [51442106032](https://github.com/kidulinim/inim/actions/runs/51442106032)
+on `398e076` (end of this section). No register row closes with it: AC-P4-D10 and
+AC-T-32 wait for the stand (patch D10.2).
 
 On the close-out of D4. `crates/inim-wire` (`request_box`, frozen;
 `vectors/box.v1.json`; the independent checker `crates/ci/box-vectors.py`),
@@ -2475,6 +2476,41 @@ two left change nothing a test can see: M7, because a lane with an
 acceptance under way is held by that acceptance already (the condition is for
 a contact made by an offer); M37, because the wipe looks again after it
 (M36) and finds what landed late.
+
+#### Run of record
+
+[51442106032](https://github.com/kidulinim/inim/actions/runs/51442106032)
+on `398e076` (D10.1 `cdb2a2b`, the first expert's correction of BX13 `2aaebde` and
+fork patch `0025` on the close-out of D4), read by the second expert from
+`ci-evidence` (`runs/398e0764346b1deb3c347898b69cad645dcaca48/{core,p4}/51442106032-1/`):
+`msrv`, `core` (C1–C9 ok, 313 tests) and `p4-stand` (P1–P13 ok) success at the
+first attempt; it was D10.1's first CI run.
+
+The rows (`p3-report.txt`) and, not criteria, their numbers:
+
+- BF1: a bare request 329 bytes, the largest 996 of 1 022; BF2: the
+  independent checker `ALL OK n=70`.
+- BK1, seen by the 1st / 2nd / 3rd / 7th daily reading: of 10 seekers
+  100 / 100 / 100 / 100 %, of 20 93.1 / 98.8 / 99.4 / 100 %, of 50
+  48 / 65 / 75 / 92.5 %. BK2: there at 30 of 30 hours of days 0 … 7, on none
+  of the day after. BK4: 0 of 640 not seen.
+- BX1: seen 3 s after the box is switched on, the contact 15 s after the yes;
+  BX2: live, seen after 129 s at worst; BX3: found on day 6; BX4: told after
+  128 s, through Java seen after 126 s; BX6: ten at once, all on the first
+  day; BX8: both at once 140 s at worst, by turns after 15 to 37 hours; BX9:
+  16 readings on 16 days, at least 247 s from the boxes of others; BX13: the
+  contact 39 s after coming back.
+- BX16: 20 random runs, each ends with one contact. CR10: 12 combinations,
+  one contact within 127 s; 60 random runs, given up under way 50 times, the
+  other holding a contact in 15 and its group in 2: nothing left open.
+- On the stand, after a restart, Alice ↔ Bob: TS4 3.2 s, TS5 3.7 s, TS6 3.6 s,
+  TS11 5.6 s; Alice ↔ Carol in TS11 0.11 s; NE4 28 s; NE6 the text 0.0 s after
+  the lane's first E3, NE7 both 0.0 s after it. SD8's 23 made-up requesters
+  all with tunnels; WP4's rows in 1 046 s. The box is not on the stand yet.
+- Job `core` published its evidence 42 minutes after the push, against
+  126 in run 51305656262: the simulated network copies its empty databases
+  now (the runners differ in speed, too). `request_box.rs` 101 s,
+  `crossed.rs` 94 s (1 275 s before).
 
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
