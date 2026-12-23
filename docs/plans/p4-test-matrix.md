@@ -472,7 +472,7 @@ the wall clock moved, in both images:
 | Row | Pass criterion |
 |---|---|
 | SY1 | the side that opened a session owes a response to the New Session Reply: an empty message (nothing for the node) or any message; then the other side holds the session as established (not expired 300 s later) and owes nothing |
-| SY2 | a reply never answered: the session is still there and takes a message 122 s later, and is gone after 152 s |
+| SY2 | a reply never answered: the session is still there and takes a message 122 s later, and is gone after 152 s (replaced by patch 4's SY2) |
 | SY3 | silence of 20, 60, 100, 130 and 300 s after the first exchange, then ten messages each way: every one delivered |
 | SY4 | the same after two sessions opened at the same time, in both orders of arrival |
 | SY5 | two sessions opened at the same time, then the revocation, by F-4 (allowlist on) and by F-1 (off): no message of either delivered, no session left |
@@ -518,6 +518,30 @@ TS18 … TS23 each PASS (`validation: P1-P13 ok`).
 (`build-core`), both on `5ce10ac` (results: [p4-results.md](p4-results.md)):
 RP1 … RP7 and SY1 … SY10 in both images, TS23 PASS, every other row of both
 runs PASS. No criterion changed after its first CI run.
+
+### Patch 4 — fork patch 0025: an unanswered session is received over, not sent over, after 15 s (workflows `build-i2pd-fork` and `build-core`)
+
+Criteria fixed on 2026-12-23, before the first CI run. No register row
+closes with it. It corrects item 1 of 0024: a session whose New Session Reply
+was not answered was sent over for 150 s, although the peer can read only the
+first 12 replies ([p4-results.md](p4-results.md), WP3 patch 4). Unit tests,
+in-process, no network, the wall clock moved, in both images:
+
+`tests/test-ratchet-sync.cpp` (0025; SY1 and SY3 … SY10 as in patch 3, the
+sessions now those `GetRoutingSession` gives):
+
+| Row | Pass criterion |
+|---|---|
+| SY2 | (replaces patch 3's) a reply never answered: 17 s later the session is not in the table and not given for sending, and a message we send first goes over a session of our own and arrives; 122 s later a message of the peer over the first session is taken, and that session is the one in use again, both ways, 300 s later too; with no message over it its tags are gone after 182 s |
+| SY11 | the first 20 replies lost: 17 s later the peer's next New Session is taken, and from then on 20 messages each way arrive, with no cleanup in between |
+| SY12 | the first reply arrives only after the peer has opened a second session: what the peer sends over the first is taken; the first is in use unless the second is established by then; `session_up` and `session_down` (F-5) match the sessions in the table at every step |
+| SY13 | the allowlist turned on without the peer's key while its unanswered session is out of the table: its message over that session is not delivered, counted `not_allowlisted`, and the session is not put back |
+
+Stand rows: none new; TS15 and TS23, and every other row, as before.
+
+Evidence: `ci-evidence.sh` **V2**: `test-ratchet-sync: all checks passed` in
+both images; V1 and V4 the series `0001` … `0025` applied; every other row of
+that run as before. `p4-evidence.sh` P1–P13 as before.
 
 ### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
 

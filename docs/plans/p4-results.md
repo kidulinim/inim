@@ -748,6 +748,75 @@ first attempt:
 TS1 … TS23 (972 s), SD1 … SD11 (1 124 s), RD1 … RD9 (379 s) and NE1 … NE7
 PASS in the same run.
 
+### Patch 4 — fork patch 0025
+
+**Status:** implemented 2026-12-23 (L1, first expert); CI runs
+`build-i2pd-fork` and `build-core` pending. No register row closes with it.
+
+Where it comes from. While 0024 was brought to i2pd-hardened, one of 14 runs
+of a local network of i2pd routers (stock 2.61.0 and 3.0.0.1 among them) had
+no datagram through for two minutes after the start. The server's log said 26
+times that a session with the client's key already exists; the client could
+read none of its replies. The cause is item 1 of `0024`: it kept a session
+whose reply was not answered for 150 s and sent over it all that time. The
+peer has tags for 12 replies to one New Session
+(`ECIESX25519_NSR_NUM_GENERATED_TAGS`). When the first 12 were lost (tunnels
+still being built, a tunnel that fails), it can read none of the later ones,
+and until the session is 120 s old its next New Session is taken but not
+used. i2pd's 15 s, wrong when the reply had arrived, had limited this case.
+
+The two times are now apart. After 15 s without an answer nothing more is
+sent over the session, as in i2pd; but it is detached (`Detach ()`, as the
+reset of `0024` item 4), so what the peer sends over it is taken for 180 s,
+and the first such message puts it back into use unless another session is
+established. The 15 s are checked when a New Session of the peer comes and
+when we send, not only at the cleanup every 44 to 74 s.
+
+How much it is, in a simulation outside the tree (300 pairs of destinations
+with i2pd's own code, 15 minutes each, a link whose directions fail at random
+for 1 to 60 s, the same messages for each version; of the messages that got
+through the link, those not taken):
+
+| Version | about 1 message a second | about 1 in 5 seconds |
+|---|---|---|
+| i2pd 2.61.0 | 2.23 % | 2.45 % |
+| `0001` … `0024` | 3.86 % | 0.33 % |
+| `0001` … `0025` | 0.29 % | 0.02 % |
+
+What is left is another case: more than 24 messages in a row lost in an
+established session, after which the receiver no longer has the tags of the
+next ones, until the session is replaced. It is in the protocol; the node's
+retries grow apart and do not send so many in a row to a silent peer.
+
+Local results (2026-12-23, L1; the 25 patches applied with `git am` on the
+pinned base give the development tree, `f7a2dd01`):
+
+- Unit tests: the 33 tests of the fork pass in the regular and in the hooks
+  image, among them SY1 … SY13.
+- Stand, hooks image, each block on a stand of its own, each at its first
+  attempt: TS1 … TS23, SD1 … SD11, RD1 … RD9 and NE1 … NE7 PASS, with the
+  node of `17d126a` and again with that of WP4 patch D10.1. TS15 0.06 and
+  0.09 s, TS23 0.04 … 0.05 s; no New Session dropped.
+- `e1`: the 33 modes of the five parts PASS, none on a retry.
+
+Mutations, each killed (by the row named):
+
+| Mutation | Killed by |
+|---|---|
+| the unanswered session sent over for 150 s (`0024`) | SY2 |
+| it is still given for sending after 15 s | SY2 |
+| the peer's New Session does not replace it | SY11 |
+| replaced, it is ended, not detached | SY12 |
+| at the cleanup it is ended, not detached | SY2 |
+| the peer's message over it does not put it back into use | SY2 |
+| put back, it still counts as detached | SY2 |
+| put back, its tags still expire | SY2 |
+| never answered, its tags never expire | SY2 |
+| it replaces an established session | SY12 |
+| put back with a key off the allowlist | SY13 |
+| no `session_up` when it is put back | SY12 |
+| no `session_down` for the session it replaces | SY12 |
+
 ### Amendment of TS10, TS17, TS22 (owner decision 2026-12-20)
 
 CI run [50551344883](https://github.com/kidulinim/inim/actions/runs/50551344883)
@@ -1914,7 +1983,8 @@ Found (written into ADR-005's notes):
     unconfirmed session**, in ordinary talk too: after one exchange and a
     pause of 20 s or 60 s, 10 of 10 messages of the opener were lost (the
     first expert, in one process). Fork patch 0024 corrects it (WP3 patch 3):
-    the reply confirmed, 150 s in place of 15 s. **A session one side has
+    the reply confirmed, 150 s in place of 15 s (corrected by 0025, WP3
+    patch 4). **A session one side has
     lost is another case; D3's reset by `HELLO` (A6, then A5) covers it and
     stays**, with 0024 too, which keeps i2pd's 120 s. On `0022` the reset had
     a fault of its own (the first expert, in both routers' logs): when the

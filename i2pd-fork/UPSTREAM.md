@@ -82,11 +82,12 @@ Applied in numeric order with `git am` (see [README.md](README.md#patch-series))
     recent (DateTime block), as the specification requires; upstream has neither check
     (below). For i2pd-hardened too.
 24. `0024` — ECIES-X25519: a New Session Reply is answered, an unanswered session is kept
-    150 s; a revocation ends every session of the peer, the allowlist is checked on every
+    150 s (corrected by `0025`); a revocation ends every session of the peer, the allowlist is checked on every
     message; a session's end removes only itself; `keyring.remove` of a key still on the
-    allowlist detaches the session (`Detach ()`) instead of ending it. On a rebase: if upstream changes
-    `ECIESX25519_RESTART_TIMEOUT` (120 s), `ECIESX25519_SESSION_ESTABLISH_TIMEOUT` must
-    stay above it.
+    allowlist detaches the session (`Detach ()`) instead of ending it.
+25. `0025` — ECIES-X25519: an unanswered session is sent over for 15 s and received over for
+    180 s. On a rebase: if upstream changes `ECIESX25519_RESTART_TIMEOUT` (120 s),
+    `ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT` (180 s) must stay above it.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test. Next: E-3…E-10 per the Phase 1 plan.
@@ -156,7 +157,8 @@ Upstream-relevant findings, not reported upstream yet:
 - A New Session Reply is never answered when there is nothing to send (the specification
   requires a response), and its sender forgets the session after 15 s while the other
   side uses it for up to 120 s: after a pause messages are lost for up to two minutes.
-  Fixed in `0024`.
+  Fixed in `0024` and `0025`. To keep sending over it for longer is no fix: the other side
+  has tags for 12 replies only.
 - The `i2pd` link order (`libi2pd.a` before `libi2pdclient.a`) resolves only because
   the web console pulls Destination and Streaming in first. Not a bug upstream (the
   console is always built there); `0014` links the client library first.
