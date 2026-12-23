@@ -166,6 +166,25 @@ Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
    part 4): every row OK, delivery again 30–53 s (`core` 35.9 / 34.9,
    `term` 33.8 / 32.8, `kill` 39.3 / 38.3, `cli` 51.6 / 52.6, `reset`
    31.3 / 30.3 s), no datagram sent before a restart arrived after it.
+6. **A sender that resolved its peer once goes silent when the peer's
+   LeaseSet changes at the wrong moment** (CI run 51442117169 on `398e076`,
+   first attempt of `e7`, row 8 before phase `cli`: C2 → S 19 of the last 20
+   seconds, S → C2 none; the second attempt passed). After the `kill` restart
+   S got C2's LeaseSet from a floodfill at 22:09:31, the one published at
+   22:00:21; C2 replaced it at 22:09:37; S's New Session reached C2 at
+   22:09:54. A session opened by the peer starts as "the peer has our
+   LeaseSet" (`attachLeaseSetNS` false, the same in i2pd 2.61.0 and 3.0), so
+   C2 did not send S the new one, and S's copy ended at 22:10:21. From then
+   on S asked the floodfills for C2's plain identity hash, 214 times, which
+   finds no Encrypted LeaseSet (finding 3). Not a fault of a fork patch, and
+   INIM's transport is not affected: it asks for the b33 before every
+   datagram (ADR-025), so the router fetches the next LeaseSet by its store
+   hash. The probe asked once per phase; now it asks before every datagram,
+   as the transport does. No criterion changed.
+   What stays open is finding 3's other half, on the router: in the last 5 s
+   of a cached LeaseSet `FindLeaseSet` refreshes it by the plain hash, also
+   for a send that was resolved a moment before. The next fork patch refuses
+   that lookup and refreshes by the store hash (L1).
 
 ## Not covered
 

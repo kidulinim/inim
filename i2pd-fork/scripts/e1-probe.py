@@ -5094,6 +5094,15 @@ def e7_send(sess, target_full, sender, target, what, nonce):
     return t
 
 
+def e7_ask(sess, name, n):
+    """HostLookup of name on sess, the answer not waited for (request ids of
+    their own, 0x4537....; e2_resolve matches its answer by id)"""
+    nb = name.encode()
+    sess.sock.sendall(frame(T_HOST_LOOKUP, struct.pack(">H", sess.session_id)
+                            + struct.pack(">I", 0x45370000 | (n & 0xFFFF))
+                            + struct.pack(">I", 8000) + bytes([1, len(nb)]) + nb))
+
+
 def e7_pump(objs, budget, cond=lambda: False, tick=None):
     """service every live session and control connection (objs() is read
     again each round: sessions die and are made during a phase) until cond()
@@ -5353,6 +5362,11 @@ def run_e7(host, port, b33name, helper, keysfile, srvkeys, params_path):
                 continue
             seq[(a, b)] += 1
             try:
+                # as inim-transport: the b33 is asked for before every datagram. The
+                # router answers from its cache while the LeaseSet it has is good and
+                # fetches the next one when it is not; a send by hash alone cannot
+                # (e7-results.md, finding 6). The answer is not waited for.
+                e7_ask(o, D[b]["b33"] + ".b32.i2p", next_nonce())
                 e7_send(o, D[b]["full"], a, b, str(seq[(a, b)]), next_nonce())
             except OSError:
                 o.kill()

@@ -543,6 +543,24 @@ Evidence: `ci-evidence.sh` **V2**: `test-ratchet-sync: all checks passed` in
 both images; V1 and V4 the series `0001` … `0025` applied; every other row of
 that run as before. `p4-evidence.sh` P1–P13 as before.
 
+### The stand and UTC midnight (2026-12-24)
+
+No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it
+crossed UTC midnight: an Encrypted LeaseSet ends with its UTC day, floodfills
+drop it 51 s before that (ADR-018, fact 8), and SD4's lookups fell into those
+51 s. The `e1` modes have a guard for
+this since run 47712375941; `p4-stand.sh` now has one too: WP1, WP3, WP4 and
+WP5b do not start when midnight would fall into them, but at 00:00:30 UTC
+(`<part>_midnight_guard wait_s=N` in `p4-run.txt`).
+
+SD8 failed in the same run for another reason, for its author to know. The 23
+made-up requesters of SD8 … SD10 open their Destinations at once; a router
+drops tunnel build messages of one neighbour beyond six in half a second
+(`MAX_NUM_THROTTLED_TUNNEL_BUILD_MESSAGES`, the same in i2pd 2.61.0 and 3.0),
+and on four routers that burst also cost Alice's first link its new tunnel,
+so its LeaseSet ended 15 s before the next one. SD4's longer way had moved
+the burst into the half minute in which that link renews.
+
 ### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
 
 Criteria fixed on 2026-12-21, before the first run of this patch.

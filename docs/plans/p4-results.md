@@ -750,8 +750,18 @@ PASS in the same run.
 
 ### Patch 4 — fork patch 0025
 
-**Status:** implemented 2026-12-23 (L1, first expert); CI runs
-`build-i2pd-fork` and `build-core` pending. No register row closes with it.
+**Status:** complete 2026-12-23 (L1, first expert). CI runs of record, both
+on `398e076` and read from `ci-evidence`:
+[51442117169](https://github.com/kidulinim/inim/actions/runs/51442117169)
+(`build-i2pd-fork`) and
+[51442106032](https://github.com/kidulinim/inim/actions/runs/51442106032)
+(`build-core`). `build`: V1 … V6 ok, 25 patches, SY1 … SY13 in both images;
+`f10`: V9, V10 ok; `e1`: the 33 modes PASS, `e7` at its second attempt (the
+probe, not the router: [e7-results.md](e7-results.md), finding 6); `core`:
+C1 … C9 ok, 313 tests; `p4-stand`: P1 … P13 ok, every stand at its first
+attempt, TS1 … TS23, SD1 … SD11, RD1 … RD9 and NE1 … NE7 PASS. TS23: 0.05 s
+each. No criterion changed after its first run. No register row closes with
+it.
 
 Where it comes from. While 0024 was brought to i2pd-hardened, one of 14 runs
 of a local network of i2pd routers (stock 2.61.0 and 3.0.0.1 among them) had

@@ -53,6 +53,8 @@
 #       (one line per row), wp5b-logs.tar.gz (the two inimd logs),
 #       p4-wp5c-test.log, p4-wp5c.txt, wp5c-logs.tar.gz (patch 5c),
 #       wp5b-routers.tar.gz (router logs, only when a WP5b or 5c test failed)
+# A part whose stand would run over UTC midnight waits until 00:00:30 UTC
+# (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
 # Exit: 0 only when the stand started and every test and mode passed.
 set -uo pipefail
 
@@ -70,6 +72,20 @@ run="$OUT/p4-run.txt"
 log() { echo "$*" | tee -a "$run"; }
 
 log "p4_start_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# UTC-midnight guard, as the e1 modes have (i2pd-fork/scripts/e1-lib.sh,
+# midnight_guard_wait; ADR-018, fact 8): an Encrypted LeaseSet ends with its UTC
+# day, floodfills drop it 51 s before, and the owner publishes the next day's a few
+# seconds after midnight, up to 20 s later when it has just published. A fresh lookup
+# in between finds nothing, and a row that makes one fails for that alone (SD4 in a
+# local run of 2026-12-24). So a part does not start when midnight would fall into it. $1 = the part, $2 = the seconds it may take, its stand's start in.
+midnight_guard() {
+  local left=$((86400 - $(date -u +%s) % 86400))
+  [ "$left" -ge "$2" ] && return 0
+  log "$1_midnight_guard wait_s=$((left + 30))"
+  sleep $((left + 30))
+}
+
 g++ -std=c++20 -I"$I2PD_SRC/libi2pd" "$ROOT/i2pd-fork/scripts/e1-keyhelper.cpp" "$I2PD_SRC/libi2pd.a" \
   -lssl -lcrypto -lz -lboost_program_options -lpthread -o "$OUT/e1-keyhelper" > "$OUT/keyhelper-build.log" 2>&1 \
   || { log "keyhelper_build FAIL"; exit 1; }
@@ -97,6 +113,7 @@ echo "$SOCK" > "$E1MAT/ctl.enable"
 touch "$E1MAT/srv-i2cp.enable"
 export WDIR E1MAT I2PD
 
+midnight_guard wp1 600
 # A stand start that fails is retried once (infrastructure, named in the
 # results); the tests themselves are never retried.
 started=0
@@ -170,6 +187,7 @@ rm -rf "$WDIR3" "$E1MAT3"
 mkdir -p "$E1MAT3"
 echo "$SOCK3" > "$E1MAT3/ctl.enable"
 touch "$E1MAT3/srv-i2cp.enable"
+midnight_guard wp3 1800
 started3=0
 : > "$OUT/wp3-stand-start.log"
 for attempt in 1 2; do
@@ -212,6 +230,7 @@ if [ -f "$WP4_TEST" ]; then
   mkdir -p "$E1MAT4"
   echo "$SOCK4" > "$E1MAT4/ctl.enable"
   touch "$E1MAT4/srv-i2cp.enable"
+  midnight_guard wp4 1800
   started4=0
   : > "$OUT/wp4-stand-start.log"
   for attempt in 1 2; do
@@ -271,6 +290,7 @@ echo "$SOCK5" > "$E1MAT5/ctl.enable"
 touch "$E1MAT5/srv-i2cp.enable"
 : > "$OUT/p4-wp5b.txt"
 : > "$OUT/p4-wp5c.txt"
+midnight_guard wp5b 1200
 started5=0
 : > "$OUT/wp5b-stand-start.log"
 for attempt in 1 2; do
