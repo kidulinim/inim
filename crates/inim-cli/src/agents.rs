@@ -1,0 +1,299 @@
+//! `inim agents`: tokens for programs, with rights of their own (Phase 6
+//! patch P6.1, ADR-015).
+
+use std::path::Path;
+
+use clap::{ArgGroup, Subcommand};
+use inim_ipc::agents::{
+    AgentCreateParams, AgentGrantParams, AgentRenewParams, AgentRevokeParams, GiveCapability,
+    new_token_file, write_agent_token,
+};
+use inim_ipc::{Client, NoParams};
+use serde_json::{Value, json};
+
+use crate::{Fail, clean, parse_ttl, s};
+
+/// Rights are no wall for a program that runs as this user (ADR-015 §1, T3).
+pub const NOTE_FILES: &str = "note: rights do not hold back a program that can read your files \
+     or run commands as you; such a one belongs in a container or under another user, with \
+     inimd --agent-socket";
+/// `search.start` for somebody who waits already is a yes (ADR-015 §4).
+const NOTE_LETS_IN: &str = "note: search and invite.accept also let in a person who already waits \
+     for your decision, when the agent looks for that person or uses their invitation";
+
+#[derive(Debug, Subcommand)]
+pub enum AgentsCmd {
+    /// A token for a program: a script, a bot, an AI agent. Without options it
+    /// may do nothing.
+    ///
+    /// The token is printed once; with --token-file FILE it is written to that
+    /// new file instead.
+    Create {
+        name: String,
+        /// It may read this conversation (npub or group id), or `all`, those
+        /// to come as well. Repeatable.
+        #[arg(long, value_name = "CONV|all")]
+        read: Vec<String>,
+        /// It may write to this conversation, or to `all`. Repeatable.
+        #[arg(long, value_name = "CONV|all")]
+        send: Vec<String>,
+        /// contacts.manage, invite.create, invite.accept, search,
+        /// approvals.resolve or admin. Repeatable.
+        #[arg(long, value_name = "CAPABILITY")]
+        allow: Vec<String>,
+        /// How long the token lives: 24h, 30d (default 90d; at most 366d).
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+        /// Texts a minute, over all conversations (default 20; at most 600).
+        #[arg(long, value_name = "N")]
+        sends_per_minute: Option<u32>,
+    },
+    /// Agents, their rights and connections.
+    List,
+    /// Give an agent one more right.
+    #[command(group(ArgGroup::new("right").required(true).args(["read", "send", "allow"])))]
+    Grant {
+        /// The agent's id.
+        id: String,
+        #[arg(long, value_name = "CONV|all")]
+        read: Option<String>,
+        #[arg(long, value_name = "CONV|all")]
+        send: Option<String>,
+        #[arg(long, value_name = "CAPABILITY")]
+        allow: Option<String>,
+        /// How long it holds (default: as long as the token).
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+    },
+    /// Revoke an agent's token, or one of its rights.
+    Revoke {
+        id: String,
+        /// Only this right, by its number.
+        #[arg(long, value_name = "N")]
+        right: Option<i64>,
+    },
+    /// Give a token a new end; also one that has ended.
+    Renew {
+        id: String,
+        /// From now on (default 90d; at most 366d).
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+    },
+}
+
+fn right(capability: &str, conv: Option<&str>) -> GiveCapability {
+    GiveCapability {
+        capability: capability.to_owned(),
+        conv: conv.map(str::to_owned),
+        ttl_s: None,
+    }
+}
+
+pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Result<Value, Fail> {
+    Ok(match action {
+        AgentsCmd::Create {
+            name,
+            read,
+            send,
+            allow,
+            ttl,
+            sends_per_minute,
+        } => {
+            let capabilities = read
+                .iter()
+                .map(|v| right("read", Some(v)))
+                .chain(send.iter().map(|v| right("send", Some(v))))
+                .chain(allow.iter().map(|v| right(v, None)))
+                .collect();
+            let p = AgentCreateParams {
+                name: name.clone(),
+                capabilities,
+                ttl_s: *ttl,
+                sends_per_min: *sends_per_minute,
+            };
+            let v = create(c, &p, token_file)?;
+            eprintln!("{NOTE_FILES}");
+            if allow.iter().any(|a| a == "search" || a == "invite.accept") {
+                eprintln!("{NOTE_LETS_IN}");
+            }
+            v
+        }
+        AgentsCmd::List => c.call("agents.list", &NoParams {})?,
+        AgentsCmd::Grant {
+            id,
+            read,
+            send,
+            allow,
+            ttl,
+        } => {
+            let (capability, conv) = match (read, send, allow) {
+                (Some(v), _, _) => ("read", Some(v)),
+                (_, Some(v), _) => ("send", Some(v)),
+                (_, _, Some(a)) => (a.as_str(), None),
+                _ => return Err(Fail::Usage("give --read, --send or --allow".into())),
+            };
+            c.call(
+                "agents.grant",
+                &AgentGrantParams {
+                    id: id.clone(),
+                    capability: capability.to_owned(),
+                    conv: conv.cloned(),
+                    ttl_s: *ttl,
+                },
+            )?
+        }
+        AgentsCmd::Revoke { id, right } => c.call(
+            "agents.revoke",
+            &AgentRevokeParams {
+                id: id.clone(),
+                right: *right,
+            },
+        )?,
+        AgentsCmd::Renew { id, ttl } => c.call(
+            "agents.renew",
+            &AgentRenewParams {
+                id: id.clone(),
+                ttl_s: *ttl,
+            },
+        )?,
+    })
+}
+
+/// Makes the agent. The file comes first: a token is made only when there is
+/// a place for it.
+fn create(c: &mut Client, p: &AgentCreateParams, token_file: Option<&Path>) -> Result<Value, Fail> {
+    let Some(path) = token_file else {
+        return Ok(c.call("agents.create", p)?);
+    };
+    let no = |e: std::io::Error| Fail::Other(format!("{}: {e}", path.display()));
+    let file = new_token_file(path).map_err(no)?;
+    let made = c.call("agents.create", p);
+    let mut v = match made {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            return Err(e.into());
+        }
+    };
+    let token = v["token"].take();
+    write_agent_token(file, token.as_str().unwrap_or_default()).map_err(no)?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("token");
+        o.insert("token_file".into(), json!(path));
+    }
+    Ok(v)
+}
+
+// ---- text output -------------------------------------------------------------------
+
+fn right_line(r: &Value) -> String {
+    let mut line = format!("  {:>4}  {:<17}", s(&r["id"]), s(&r["capability"]));
+    match r["conversation"].as_str() {
+        None => {}
+        Some("all") => line += " all",
+        Some(g) => {
+            line += &format!(" {g}");
+            if let Some(n) = r["npub"].as_str() {
+                line += &format!(" ({n})");
+            }
+        }
+    }
+    if let Some(t) = r["expires_at"].as_u64() {
+        line += &format!("  until {t}");
+    }
+    match r["state"].as_str() {
+        None | Some("active") => {}
+        Some("former") => line += "  former: this contact has a new conversation",
+        Some(state) => line += &format!("  {state}"),
+    }
+    line
+}
+
+/// An agent and its rights.
+fn agent(a: &Value) -> String {
+    let mut head = format!("{}  {}", s(&a["id"]), clean(&s(&a["name"])));
+    if let Some(state) = a["state"].as_str() {
+        head += &format!("  {state}");
+    }
+    if a["state"] != "revoked" {
+        head += &format!(
+            "  until {}  {} texts a minute",
+            s(&a["expires_at"]),
+            s(&a["sends_per_min"])
+        );
+    }
+    if let Some(n) = a["connections"].as_u64().filter(|n| *n > 0) {
+        head += &format!("  connections {n}");
+    }
+    let rights = a["rights"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if a["state"] == "revoked" {
+        return head;
+    }
+    if rights.is_empty() {
+        return format!("{head}\n  no rights");
+    }
+    let lines: Vec<String> = rights.iter().map(right_line).collect();
+    format!("{head}\n{}", lines.join("\n"))
+}
+
+pub fn render(action: &AgentsCmd, v: &Value) -> String {
+    match action {
+        AgentsCmd::Create { .. } => {
+            let token = match v["token_file"].as_str() {
+                Some(f) => format!("token written to {f}"),
+                None => format!("token {}", s(&v["token"])),
+            };
+            format!("{}\n{token}", agent(v))
+        }
+        AgentsCmd::List => {
+            let l: Vec<String> = v.as_array().into_iter().flatten().map(agent).collect();
+            if l.is_empty() {
+                "no agents (inim agents create NAME)".into()
+            } else {
+                l.join("\n")
+            }
+        }
+        AgentsCmd::Grant { .. } => right_line(v),
+        AgentsCmd::Revoke { right: Some(r), .. } => format!("right {r} of {} revoked", s(&v["id"])),
+        AgentsCmd::Revoke { .. } => format!(
+            "{} revoked, connections closed: {}",
+            s(&v["id"]),
+            s(&v["connections_closed"])
+        ),
+        AgentsCmd::Renew { .. } => format!("{} until {}", s(&v["id"]), s(&v["expires_at"])),
+    }
+}
+
+/// `inim info` with an agent's token.
+pub fn render_info(v: &Value) -> String {
+    format!(
+        "INIM {} (API {})\nstate      {}\nidentity   {}\nnode       {}\nagent      {}",
+        s(&v["daemon_version"]),
+        s(&v["api_version"]),
+        s(&v["state"]),
+        s(&v["npub"]),
+        s(&v["node"]),
+        agent(&v["agent"])
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_cannot_rewrite_the_screen() {
+        let a = json!({"id": "ab", "name": "x\u{202e}y", "rights": [], "expires_at": 5,
+                       "sends_per_min": 20, "state": "active"});
+        let t = agent(&a);
+        assert!(!t.contains('\u{202e}') && t.contains("\\u{202e}"), "{t}");
+        assert!(t.contains("no rights") && t.contains("until 5"), "{t}");
+        let r = json!({"id": 7, "capability": "send", "conversation": "5f", "npub": "npub1x",
+                       "expires_at": null, "state": "former"});
+        assert!(
+            right_line(&r).contains("5f (npub1x)  former"),
+            "{}",
+            right_line(&r)
+        );
+    }
+}

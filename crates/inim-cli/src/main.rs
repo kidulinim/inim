@@ -6,8 +6,13 @@
 //! from stdin; never from the command line (argv is visible to other users
 //! of the host).
 //!
+//! With `--token-file` the CLI is an agent's (ADR-015): it uses that token,
+//! may do what the token may, and never touches the owner's.
+//!
 //! Exit status: 0 ok · 1 error reported by the daemon · 2 usage ·
 //! 3 daemon not running / unreachable · 4 confirmation not given.
+
+mod agents;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -26,6 +31,8 @@ use inim_ipc::{
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
+
+use crate::agents::AgentsCmd;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Format {
@@ -59,6 +66,14 @@ struct Cli {
     /// Output format.
     #[arg(long, value_enum, default_value_t = Format::Text, global = true)]
     format: Format,
+    /// Be the agent whose token is in this file. With `agents create`: write
+    /// the new token there.
+    #[arg(long, env = "INIM_TOKEN_FILE", value_name = "FILE", global = true)]
+    token_file: Option<PathBuf>,
+    /// The agent socket (inimd --agent-socket) instead of the profile's own;
+    /// with --token-file.
+    #[arg(long, env = "INIM_SOCKET", value_name = "PATH", global = true)]
+    socket: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -171,6 +186,12 @@ enum Cmd {
     Offers {
         #[command(subcommand)]
         action: OffersCmd,
+    },
+    /// Programs with a token and rights of their own: create, list, grant,
+    /// revoke, renew.
+    Agents {
+        #[command(subcommand)]
+        action: AgentsCmd,
     },
 }
 
@@ -338,6 +359,14 @@ enum DaemonCmd {
         platform: Platform,
         #[command(flatten)]
         router: RouterFlags,
+        /// A second socket, for agents under another user or in a container:
+        /// an absolute path in a directory of yours that nobody else can
+        /// write to.
+        #[arg(long, value_name = "PATH")]
+        agent_socket: Option<PathBuf>,
+        /// Who may connect there besides you: a group, by name or number.
+        #[arg(long, value_name = "GROUP")]
+        agent_socket_group: Option<String>,
     },
     /// Lock the profile and stop inimd.
     Stop,
@@ -439,6 +468,65 @@ fn profile_dir(cli: &Cli) -> Result<PathBuf, Fail> {
         .ok_or_else(|| Fail::Usage("no --profile and no $HOME / $XDG_DATA_HOME".into()))
 }
 
+/// Who this client is: the owner of a profile, or an agent.
+enum Access {
+    Owner(PathBuf),
+    Agent { token: PathBuf, socket: PathBuf },
+}
+
+impl Access {
+    fn of(cli: &Cli) -> Result<Access, Fail> {
+        // `agents create` writes its token there
+        let creates = matches!(
+            cli.cmd,
+            Cmd::Agents {
+                action: AgentsCmd::Create { .. }
+            }
+        );
+        let owners = matches!(cli.cmd, Cmd::Agents { .. } | Cmd::Daemon { .. });
+        match (&cli.token_file, &cli.socket) {
+            (Some(_), None) if creates => Ok(Access::Owner(profile_dir(cli)?)),
+            (None, None) => Ok(Access::Owner(profile_dir(cli)?)),
+            _ if owners => Err(Fail::Usage(
+                "only the owner starts inimd and makes agents: without --token-file and --socket"
+                    .into(),
+            )),
+            // the owner's token goes to no other socket than its own
+            (None, Some(_)) => Err(Fail::Usage("--socket needs --token-file".into())),
+            (Some(token), Some(socket)) => Ok(Access::Agent {
+                token: token.clone(),
+                socket: socket.clone(),
+            }),
+            (Some(token), None) => Ok(Access::Agent {
+                token: token.clone(),
+                socket: inim_core::ProfilePaths::new(profile_dir(cli)?).socket(),
+            }),
+        }
+    }
+
+    fn connect(&self) -> Result<Client, Fail> {
+        match self {
+            Access::Owner(dir) => connect(dir),
+            Access::Agent { token, socket } => connect_agent(token, socket),
+        }
+    }
+}
+
+fn connect_agent(token: &Path, socket: &Path) -> Result<Client, Fail> {
+    let t = inim_ipc::read_token(token)
+        .map_err(|e| Fail::Other(format!("{}: {e}", token.display())))?;
+    if !inim_core::agents::is_token(&t) {
+        return Err(Fail::Other(format!(
+            "{}: this is not an agent's token",
+            token.display()
+        )));
+    }
+    let mut c = Client::connect(socket, CALL_TIMEOUT)
+        .map_err(|e| Fail::NotRunning(format!("no inimd at {} ({e})", socket.display())))?;
+    c.hello(&t, CLIENT_NAME)?;
+    Ok(c)
+}
+
 fn connect(dir: &Path) -> Result<Client, Fail> {
     let paths = inim_core::ProfilePaths::new(dir);
     let token = inim_ipc::read_token(&paths.token()).map_err(|e| {
@@ -523,7 +611,11 @@ fn log_tail(path: &Path) -> String {
         .join("\n")
 }
 
-fn daemon_start(dir: &Path, platform: Platform, router: &RouterFlags) -> Result<Value, Fail> {
+fn daemon_start(
+    dir: &Path,
+    platform: Platform,
+    more: &[std::ffi::OsString],
+) -> Result<Value, Fail> {
     if let Ok(mut c) = connect(dir) {
         let v = c.call("info", &NoParams {})?;
         return Ok(
@@ -547,7 +639,7 @@ fn daemon_start(dir: &Path, platform: Platform, router: &RouterFlags) -> Result<
             Platform::Headless => "headless",
             Platform::Desktop => "desktop",
         })
-        .args(router.args())
+        .args(more)
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(log2)
@@ -607,13 +699,27 @@ fn daemon_stop(dir: &Path) -> Result<Value, Fail> {
 }
 
 fn run(cli: &Cli) -> Result<Value, Fail> {
-    let dir = profile_dir(cli)?;
+    let access = Access::of(cli)?;
     match &cli.cmd {
         Cmd::Daemon { action } => match action {
-            DaemonCmd::Start { platform, router } => daemon_start(&dir, *platform, router),
-            DaemonCmd::Stop => daemon_stop(&dir),
+            DaemonCmd::Start {
+                platform,
+                router,
+                agent_socket,
+                agent_socket_group,
+            } => {
+                let mut more = router.args();
+                if let Some(p) = agent_socket {
+                    more.extend(["--agent-socket".into(), p.into()]);
+                }
+                if let Some(g) = agent_socket_group {
+                    more.extend(["--agent-socket-group".into(), g.into()]);
+                }
+                daemon_start(&profile_dir(cli)?, *platform, &more)
+            }
+            DaemonCmd::Stop => daemon_stop(&profile_dir(cli)?),
             DaemonCmd::Status => {
-                let mut c = connect(&dir)?;
+                let mut c = access.connect()?;
                 let v = c.call("info", &NoParams {})?;
                 Ok(
                     serde_json::json!({ "running": true, "state": v["state"], "profile": v["profile"] }),
@@ -626,7 +732,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             lock_timeout,
             passphrase_stdin,
         } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             let p = match unlock {
                 Mode::Passphrase => {
                     let pw = new_passphrase(*passphrase_stdin)?;
@@ -661,7 +767,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             passphrase_stdin,
             key_file,
         } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             let p = if let Some(kf) = key_file {
                 let kek = inim_core::keystore::read_kek_file(kf)
                     .map_err(|e| Fail::Other(e.to_string()))?;
@@ -692,17 +798,17 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             };
             Ok(c.call("unlock", &p)?)
         }
-        Cmd::Lock => Ok(connect(&dir)?.call("lock", &NoParams {})?),
-        Cmd::Info => Ok(connect(&dir)?.call("info", &NoParams {})?),
-        Cmd::Describe => Ok(connect(&dir)?.call("describe", &NoParams {})?),
-        Cmd::Audit { limit } => Ok(connect(&dir)?.call(
+        Cmd::Lock => Ok(access.connect()?.call("lock", &NoParams {})?),
+        Cmd::Info => Ok(access.connect()?.call("info", &NoParams {})?),
+        Cmd::Describe => Ok(access.connect()?.call("describe", &NoParams {})?),
+        Cmd::Audit { limit } => Ok(access.connect()?.call(
             "list_audit_log",
             &AuditParams {
                 limit: Some(*limit),
             },
         )?),
         Cmd::Invite { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 InviteCmd::Create {
                     ttl,
@@ -747,7 +853,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             })
         }
         Cmd::Requests { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 RequestsCmd::List => c.call("requests.list", &NoParams {})?,
                 RequestsCmd::Accept { id, npub } => c.call(
@@ -768,7 +874,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             })
         }
         Cmd::Link { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 LinkCmd::Create { ttl, name } => c.call(
                     "link.create",
@@ -782,7 +888,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             })
         }
         Cmd::Search { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 SearchCmd::Start {
                     npub,
@@ -806,7 +912,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             })
         }
         Cmd::Box { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 BoxCmd::Reading { reading } => c.call(
                     "box.reading",
@@ -820,7 +926,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             })
         }
         Cmd::Contacts { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             let np = |n: &String| NpubParams { npub: n.clone() };
             Ok(match action {
                 ContactsCmd::List => c.call("contacts.list", &NoParams {})?,
@@ -856,7 +962,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 }
                 _ => return Err(Fail::Usage("give --text \"…\" or --stdin".into())),
             };
-            Ok(connect(&dir)?.call(
+            Ok(access.connect()?.call(
                 "send_message",
                 &SendParams {
                     to: to.clone(),
@@ -864,15 +970,16 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 },
             )?)
         }
-        Cmd::Messages { conv, limit } => Ok(connect(&dir)?.call(
+        Cmd::Messages { conv, limit } => Ok(access.connect()?.call(
             "messages.list",
             &MessagesParams {
                 conv: conv.clone(),
                 limit: Some(*limit),
+                service: None,
             },
         )?),
         Cmd::Events { since, follow } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             if *follow {
                 follow_events(&mut c, *since, cli.format)?;
                 return Ok(Value::Null);
@@ -886,7 +993,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             )?)
         }
         Cmd::Offers { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             Ok(match action {
                 OffersCmd::Policy { policy } => c.call(
                     "offers.policy",
@@ -903,8 +1010,12 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 }
             })
         }
+        Cmd::Agents { action } => {
+            let mut c = access.connect()?;
+            agents::run(action, &mut c, cli.token_file.as_deref())
+        }
         Cmd::Identity { action } => {
-            let mut c = connect(&dir)?;
+            let mut c = access.connect()?;
             match action {
                 IdentityCmd::Show => Ok(c.call("get_own_profile", &NoParams {})?),
                 IdentityCmd::Generate => Ok(c.call("generate_identity", &NoParams {})?),
@@ -1167,6 +1278,21 @@ fn render_info(v: &Value) -> String {
         }
         out.push(line);
     }
+    let a = &v["agents"];
+    if a.is_object() {
+        let mut line = format!(
+            "agents     {} tokens, {} connections",
+            s(&a["tokens"]),
+            s(&a["connections"])
+        );
+        if let Some(p) = a["socket"].as_str() {
+            line += &format!(", socket {p}");
+            if let Some(g) = a["group"].as_u64() {
+                line += &format!(" (group {g})");
+            }
+        }
+        out.push(line);
+    }
     out.join("\n")
 }
 
@@ -1213,7 +1339,9 @@ fn render_box(action: &BoxCmd, v: &Value) -> String {
 
 fn render_text(cmd: &Cmd, v: &Value) -> String {
     match cmd {
+        Cmd::Info if v["agent"].is_object() => agents::render_info(v),
         Cmd::Info => render_info(v),
+        Cmd::Agents { action } => agents::render(action, v),
         Cmd::Invite {
             action: InviteCmd::Create { .. },
         }
@@ -1292,8 +1420,9 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
                 a.iter()
                     .map(|e| {
                         format!(
-                            "{}  {:<20} {:<8} {}",
+                            "{}  {:<22} {:<20} {:<8} {}",
                             s(&e["at"]),
+                            s(&e["actor"]),
                             s(&e["action"]),
                             s(&e["outcome"]),
                             e["detail"].as_str().unwrap_or("")

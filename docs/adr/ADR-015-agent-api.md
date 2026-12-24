@@ -1,8 +1,9 @@
 # ADR-015: Agent API — who an agent is, what it may do, approvals, MCP
 
-**Status: proposed** (Phase 6 author, 2026-12-24), for review by the first and
-the second expert. The access model (§1 … §8) and the criteria of patch P6.1
-are agreed before the first code; §9 … §13 say where the later patches go.
+**Status: accepted** (Phase 6 author, 2026-12-24; first and second expert,
+2026-12-25, with corrections that are worked in): the access model (§1 … §8),
+implemented by patch P6.1, and the event rows of §10. §9 and §11 … §13 say
+where the later patches go.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -27,7 +28,7 @@ capability given to one agent, for a conversation or for all, until a time.
 
 ## Facts
 
-Measured or read on 2026-12-24, INIM at `a624338`.
+Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
 
 1. **The owner token is a file of the owner's user** (0600, new at every
    start). Every program of that user can read it. An agent's own shell
@@ -77,6 +78,19 @@ Measured or read on 2026-12-24, INIM at `a624338`.
    calls without `initialize`, and serves clients that still send
    `initialize` with no extra code. An error number of ours goes out
    unchanged if it is handed to `rmcp` as an error.
+10. **A directory is as safe as what lies above it.** With the directory
+    itself right (own, 0750) but its parent writable for a group, a user of
+    that group renamed it, put one of his own in its place and got the `hello`
+    of an agent, token and all (found by the first expert).
+11. **`/proc` shows a process to every program of its user**, unless that
+    program has a process space of its own: with the profile directory hidden
+    from it, one read the owner token through `/proc/<pid>/root` and opened
+    `/proc/<pid>/mem` (found by the first expert). With the process's
+    "dumpable" flag off neither works, nor `environ` and `maps`; the token
+    file is still seen through any other process of the owner.
+12. **Events lost the id of what they are about.** The log wrote the number of
+    the event over the field `id`, so nobody learnt which invitation or search
+    was meant (read: `node_host.rs`, since Phase 4 patch 5b).
 
 ## Decision
 
@@ -108,7 +122,7 @@ strangers.
 | Way | T1, T2 | T3 | For |
 |---|---|---|---|
 | **A** the owner's user, `<profile>/inimd.sock`, agent token | yes | no | scripts; programs without shell and file tools |
-| **B** the owner's user, but the *whole* agent program in a sandbox that does not show it the profile directory; agent socket | yes | as good as the sandbox | desktop agents |
+| **B** the owner's user, but the *whole* agent program in a sandbox that does not show it the profile directory **and has a process space of its own with its own `/proc`** (fact 11); agent socket | yes | as good as the sandbox | desktop agents |
 | **C** another user of the machine; agent socket with a group | yes | yes | services |
 | **D** a container that sees the directory of the agent socket and nothing else of INIM | yes | as good as the container | agents with a shell |
 | **E** owner mode under a user of its own | yes | there is nothing of a person's to take | bots with a name of their own |
@@ -120,19 +134,30 @@ every agent with a shell.
 
 - It takes agent tokens only. The owner token is refused there, also the
   right one: a copy of it is worth nothing in a container.
-- The peer's uid is logged and not checked (fact 2). Who may connect is
-  decided by the file system: the socket is 0600; with the option
-  `--agent-socket-group GROUP` it belongs to that group and is 0660.
-- Its directory is what one shares or mounts (fact 3). It is absolute, exists,
-  is no symbolic link, belongs to the daemon's user, is writable by nobody
-  else, and does not lie in the profile directory. Otherwise `inimd` does not
-  start: whoever can write there could put a socket of his own in its place
-  and collect tokens.
+- The peer's uid is not checked (fact 2); the log names it at level `debug`.
+  (Above that level nothing is logged of a connection there: whoever may
+  connect could fill the disk with it. Refused tokens are in the audit log.)
+  Who may connect is decided by the file system: the socket is 0600; with the
+  option `--agent-socket-group GROUP` it belongs to that group and is 0660.
+- Its directory is what one shares or mounts (fact 3). The path is absolute,
+  without links; the directory exists, belongs to the daemon's user, and
+  nobody else writes to it. **Everything above it, up to the root, belongs to
+  that user or to root, and nobody else writes there either** (fact 10), but
+  for a directory with the sticky bit, as `/tmp` is. It neither lies in the
+  profile directory nor holds it: whoever is shown the one would be shown the
+  other. Otherwise `inimd` does not start and makes nothing: whoever has a
+  hand in the path could put a socket of his own in its place and collect
+  tokens.
 - Something else at the path is never deleted: only a socket that nobody
   answers on is replaced.
 
 The owner's socket stays as it is: same uid only, closed without a byte
 otherwise. It takes agent tokens as well (way A).
+
+**`inimd` closes its memory**: before it reads anything secret it turns its
+"dumpable" flag off (`prctl`). No other program of its user reads its memory
+or its files through `/proc/<its pid>` any more, and a crash leaves no keys on
+the disk. That is one way less, not a wall: way B needs what its row says.
 
 No TCP, also not on loopback, and no abstract socket: neither has a file mode.
 
@@ -145,7 +170,8 @@ secret scanners find it.
   and the secret, the times and the limit; not the secret. 256 random bits
   need no slow hash. The comparison takes constant time.
 - The token is shown once, when it is made; `inim agents create` with
-  `--token-file FILE` writes it to a new file (0600) instead.
+  `--token-file FILE` writes it to a new file (0600) instead, which it makes
+  first: no token without a place.
 - Every token ends: after 90 days by default, 366 at most; the owner renews
   it with `agents.renew`. At most 64 tokens live at a time.
 - A wrong, unknown, ended or revoked token gets the same answer
@@ -161,9 +187,9 @@ is revoked by itself. No capability includes another.
 | Capability | For | Methods | Events |
 |---|---|---|---|
 | (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered) | `node.started`, `node.stopped`, `node.failed` (no detail) |
-| `read` | a conversation or all | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
-| `send` | a conversation or all | `send_message` | `message.delivery`, `message.not_delivered` |
-| `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated` |
+| `read` | a conversation or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
+| `send` | a conversation or all, those to come as well | `send_message` | `message.delivery`, `message.not_delivered` |
+| `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
 | `search` (new, ADR-024) | — | `search.start`, and `search.list`, `search.now`, `search.withdraw` for its own | `search.changed` for its own |
@@ -177,6 +203,13 @@ is revoked by itself. No capability includes another.
   display. A contact that was removed and added again is a new acquaintance,
   perhaps somebody who stole its `nsec` (ADR-005, patch D10, note 5): a new
   conversation, so no right passes over, and the owner decides anew.
+- **What an npub names**, for a right, for an agent and for the owner: of the
+  groups of just the two, those that are not from before the contact was last
+  added (`group_before`). None, also in the moment between the yes and the new
+  conversation: `no_conversation`. One: that one. More, when a larger group
+  has come down to the two: `ambiguous_conversation`, and no right is given;
+  each has its group id. (Rule of the second expert; once the node keeps for
+  each contact which conversation is its present one, it answers instead.)
 - **`read` opens the whole conversation**, also what was written before the
   right was given.
 - **`send` into a 1:1 conversation needs it to be the contact's present one.**
@@ -187,17 +220,30 @@ is revoked by itself. No capability includes another.
   it, or a note that asks for it opens the door.
 - `message.invalidated` and `message.restored` do not say yet which
   conversation they belong to; until the second expert adds it, only an agent
-  that may read all sees them.
-- **Its own** invitations and searches are those this token made; `inimd`
-  writes down who made which. Without `contacts.manage` an agent learns
-  nothing of the others: a list of invitations is a list of acquaintances.
+  that may read all sees them. `group.change` names no group while one is
+  being founded: then it is the owner's alone.
+- **What INIM's nodes write each other** (kind 30078: profiles, new addresses,
+  keys, the empty message in place of a withdrawn one) no agent gets, neither
+  as an event nor in `messages.list`. There is nothing in it to read, and
+  number and time would tell about the profile. The owner may leave it out too
+  (`service: false`).
+- **Its own** invitations, requests and searches are those this token made;
+  `inimd` writes down who made which. Without `contacts.manage` an agent learns
+  nothing of the others: a list of invitations is a list of acquaintances. Nor
+  does it take one over: where the node would answer with another's request on
+  the same invitation, or end another's search for the same person, the agent
+  is refused (`enrollment_pending`, `search_open`). A public link can be asked
+  again when a request to it has ended; the request is then whose it was last.
 - **`auto_accept` in `invite.create` is refused to an agent** until the owner
   allows it for the profile (P6.3; spec §10.5).
 - **`invite.accept` and `search` show the profile's npub and address to a
   person the agent picks**, for instance the writer of a text that asks for
   it; and their refusals show whether *one* npub is a contact or blocked
-  (fact 5). Whoever gives them gives that away. With P6.3 they can be given
-  in the form *ask* (§9).
+  (fact 5). Whoever gives them gives that away, ten times an hour (§7). With
+  P6.3 they can be given in the form *ask* (§9).
+- **They also let in.** If that person waits for a decision already, looking
+  for them or using their invitation is the yes, at once and without
+  `approvals.resolve`; so it is for the owner. `agents create` says it.
 
 ### 5. What is checked, and where
 
@@ -243,20 +289,26 @@ which does not lock by itself.
 | calls of a token | 600 a minute, 100 at once |
 | time of a token on the node's thread | 15 s a minute, 5 s at once |
 | texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600 |
+| people a token approaches: `invite.accept` and `search.start` together | 10 an hour |
+| open invitations of all agents together | 6 of the node's 8 |
+| open searches of all agents together | 24 of the node's 32 |
 
-Over a limit: `rate_limited` with `retry_after_s`. The counts live in memory
-and outlast a lock. The owner has no limits. Spec §10.5 asks for outgoing
-limits by default; the node's time is there because one call may read a long
-conversation and everybody waits for that thread.
+Over a limit: `rate_limited` with `retry_after_s`; over a share: `refused`,
+`invitations_full` or `searches_full`, as from the node. The counts live in
+memory and outlast a lock. The owner has no limits, and what the shares leave
+is the owner's. Spec §10.5 asks for outgoing limits by default; the node's
+time is there because one call may read a long conversation and everybody
+waits for that thread. A person is counted before anything is answered, since
+a refusal says something about that person too.
 
 ### 8. Audit and error codes
 
 **Audit.** `audit_log` gets agents as actors (`agent:<id>`).
 
-- Every changing call of an agent, every refusal for want of a right, every
-  `hello` refused to a token that is known; of the owner: tokens and rights,
-  invitations, requests, links, searches, blocking, removing, offers, the
-  reading of the box.
+- Every changing call of an agent, every refusal for want of a right or
+  because a share is used up, every `hello` refused to a token that is known;
+  of the owner: tokens and rights, invitations, requests, links, searches,
+  blocking, removing, offers, the reading of the box.
 - **The row of an agent's call is written before the action** (`failed`,
   `interrupted`) and completed after it. If it cannot be written the call is
   refused and nothing happens. So no action is without a row, whatever
@@ -307,7 +359,7 @@ The policy for strangers stays `ask` (§10.5). The owner may allow agents
 invited itself, P6.3 adds the scope *own*: the conversations that came of its
 own invitations and searches.
 
-### 10. Events over restarts (P6.2; needs the second expert)
+### 10. Events over restarts (P6.2b; agreed with the second expert)
 
 An event has a number that grows for the life of the profile. `wait_events`
 keeps its form: `run` becomes the id of the log instead of the process,
@@ -316,21 +368,30 @@ it are gone: 30 days are kept, and no more than 100 000 events.
 
 **The event is written in the transaction of what it reports.** That is the
 only way without a loss: written later, it falls into the gap of fact 7;
-written before, it reports what may not be. The transactions are the node's.
-Proposal:
+written before, it reports what may not be. The transactions are the node's,
+so the second expert writes the table and the rows, in a small patch after
+P5.2:
 
 - `inimd` hands the node a function that turns a `NodeEvent` into a row (type,
-  conversation, JSON); the form of the events stays in `inimd`. The node
-  writes the row on the connection it is writing on.
+  conversation, subject, JSON); the form of the events stays in `inimd`. It is
+  pure: no database, no lock, no waiting. `None`: this one is not kept.
 - For the events of messages (`Message`, `Delivery`, `MessageInvalidated`,
   `MessageRestored`, `NotDelivered`) in the same transaction as the row of the
-  message or the delivery. For the others right after their state.
+  message or the delivery. For the others right after their state. After a
+  crash the engine hands out again what it had: an event is written only with
+  a row that is new, so none comes twice.
+- The number of the row is the cursor and never given again; `inimd` writes
+  its own events (`node.started`, `resync`) into the same table and drops the
+  old ones.
+- `MessageInvalidated` and `MessageRestored` get their conversation and the
+  message's `app_event_id`; `Message` comes no more for kind 30078.
+- **A rejected request leaves no trace** (AC-T-30), not here either: the
+  subject of an event names the request, and the node deletes its events in
+  the transaction that rejects it. The subject is the id *and* the npub:
+  several people may wait on one invitation, and rejecting one of them must
+  not touch the others.
 - After an unclean stop `inimd` adds the event `resync`: what is no message
   may have changed without an event; read the lists again.
-
-If that comes later than P6.2, `inimd` writes the events itself and, at each
-start, makes up those of messages by comparing with `messages` (its `seq`
-only grows). That covers messages, not deliveries, and is the second choice.
 
 ### 11. A text once and only once (P6.2)
 
@@ -345,6 +406,10 @@ text, the time and the random tag of the event.
   over a crash at any moment.
 - The same key with another text or conversation: `idempotency_conflict`.
 - A send the node refused frees its key. Keys live 7 days.
+- A message that was withdrawn before it left is forgotten by the node
+  (`Node::cancel_message`, Phase 5), and the same event would be sent anew. So
+  withdrawing marks the key as spent: its repetition answers "withdrawn" and
+  sends nothing (second expert).
 
 These are the rules of the IETF draft for HTTP
 ([draft 09](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/09/)):
@@ -406,6 +471,9 @@ server cannot do either.
   that gives one conversation per token.
 - A right to read shows the texts to the agent, and with it to whoever runs
   its model.
+- The limits say how often, not how much: 20 texts a minute, each as long as a
+  text may be (256 KiB), are 7 GB a day on this disk and on the contact's.
+  Limits by size come with the pages of P6.4.
 - `inimd` cannot tell a person at the keyboard from a program of the owner's
   user (T3, T4). Approvals protect only from agents that cannot reach the
   owner token.
@@ -414,7 +482,7 @@ server cannot do either.
 
 ## Later
 
-- **Backup (Phase 9):** a restored profile revokes all agent tokens and gets
+- **Backup (Phase 11):** a restored profile revokes all agent tokens and gets
   a new event log id; else an old copy would revive a revoked token (§9.5).
 - **Android (Phase 7):** no agent socket; agents there are apps, and need a
   way of their own.
@@ -448,7 +516,7 @@ server cannot do either.
 
 ## Verification
 
-P6.1: rows AG1 … AG22 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
+P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
 in job `core`, the conversations on the simulated network. Register rows:
 AC-P6-D05 and D07 close with P6.1, AC-P6-D03 and D04 with P6.2, AC-P6-D06 and
 AC-T-25 with P6.3, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26

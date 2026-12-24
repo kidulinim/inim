@@ -147,8 +147,8 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `contacts.list` | contacts | npub, lane, petname, name (untrusted), automated, bootstrap, conversations |
 | `contacts.rename` {npub, petname} | local petname (1 … 64 characters, no control characters) | petname |
 | `contacts.revoke` {npub} / `contacts.revocation` {npub} | revoke; its typed result (§7.9 B.7) | revocation: state, applied, sessions_closed, router_confirmed, pending |
-| `send_message` {to, text} | to an npub (its one 1:1 conversation) or a group id | app_event_id, group, state `queued` |
-| `messages.list` {conv, limit=50} | the last messages, oldest first; never consumed | app_event_id, author, direction, kind, created_at, state, text, untrusted (incoming) |
+| `send_message` {to, text} | to an npub (its one present 1:1 conversation: not one from before the contact was last added, ADR-015 §4) or a group id | app_event_id, group, state `queued` |
+| `messages.list` {conv, limit=50, service} | the last messages, oldest first; never consumed; `service: false` leaves out what INIM's nodes write each other (kind 30078) | app_event_id, author, direction, kind, created_at, state, text, untrusted (incoming) |
 | `wait_events` {since, timeout_ms ≤ 60 000, limit, run} | events after `since`; long-poll | run, reset, gap, events, next |
 | `offers.policy` {policy} / `offers.list` / `offers.accept` / `offers.refuse` {npub} | transport offers (C2) | policy, npub, state |
 
@@ -165,8 +165,9 @@ database row (rows hold keys and credentials). The CLI prints others' texts
 with control and bidirectional-override characters escaped.
 
 `auto_accept` is per invitation and off by default (§10.5). The owner token
-is the only token in Phase 4; per-profile policy for agents comes with the
-capabilities of Phase 6. The transport-offer policy stays at the node's
+is the only token in Phase 4; since Phase 6 patch P6.1 programs have tokens
+with rights of their own ([ADR-015](../adr/ADR-015-agent-api.md)). The
+transport-offer policy stays at the node's
 default `ask` (agents' default `auto` is Phase 8, spec line 412).
 
 ### Events
@@ -175,7 +176,9 @@ default `ask` (agents' default `auto` is Phase 8, spec line 412).
 `at` (unix ms) and `type` — the node's events (`enrollment.established`,
 `message`, `revocation.changed`, … one name per `NodeEvent` variant; a new
 variant does not compile until it is named) and the host's (`node.started`,
-`node.stopped` with its reason, `node.failed`). The last 10 000 are kept;
+`node.stopped` with its reason, `node.failed`). What an event is about names
+its own id `invitation_id`, `search_id` or `link_id` (until Phase 6 patch P6.1
+the number `id` was written over it). The last 10 000 are kept;
 `gap` says older ones were dropped. `run` names the run: a client that passes
 the `run` of an earlier answer gets `reset: true` and the events from the
 start when `inimd` restarted. Durable cursors are Phase 6.
@@ -193,7 +196,8 @@ sas NPUB | block NPUB | unblock NPUB | blocked`,
 `inim send --to NPUB|GROUP (--text T | --stdin)`, `inim messages CONV [--limit N]`,
 `inim events [--since N] [--follow]`, `inim offers policy [auto|ask|never] |
 list | accept NPUB | refuse NPUB`; `--format json` for all. `inim daemon
-start` passes `--router-i2cp` and `--router-control` on.
+start` passes `--router-i2cp`, `--router-control` and `--agent-socket` on.
+`inim agents` and `inim --token-file`: [p6-plan.md](p6-plan.md) §4.
 
 ## 8. Finding: a text to a node that has just started again waits for the other router
 

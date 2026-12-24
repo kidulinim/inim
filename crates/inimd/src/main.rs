@@ -13,12 +13,19 @@
 //! 6. with a router (its own, or one given by `--router-i2cp` and
 //!    `--router-control`), runs the node and the transport while the profile
 //!    is unlocked and has an identity (Phase 4 WP5b, [`node_host`]);
-//! 7. serves until `shutdown`, SIGTERM or SIGINT, then stops the node and
-//!    the router, locks the profile, removes socket and token and exits 0.
+//! 7. with `--agent-socket`, takes agents there too, by their own tokens
+//!    (Phase 6 patch P6.1, [`agents`], [`agent_socket`]);
+//! 8. serves until `shutdown`, SIGTERM or SIGINT, then stops the node and
+//!    the router, locks the profile, removes sockets and token and exits 0.
+//!
+//! It forbids other programs of its user to read its memory (ADR-015 §2).
 //!
 //! Exit status: 0 normal stop · 1 start error · 2 usage · 3 profile owned
 //! by another process.
 
+mod agent_gate;
+mod agent_socket;
+mod agents;
 mod node_api;
 mod node_host;
 mod ownership;
@@ -110,6 +117,17 @@ struct Args {
     /// KEY=VALUE, repeatable; test networks only (with --test-net).
     #[arg(long, value_name = "KEY=VALUE")]
     session_option: Vec<String>,
+
+    /// A second socket, for agents (programs with a token of their own)
+    /// under another user or in a container. An absolute path in a directory
+    /// of yours that nobody else can write to; share or mount the directory.
+    #[arg(long, value_name = "PATH")]
+    agent_socket: Option<PathBuf>,
+
+    /// Who may connect there besides you: a group, by name (/etc/group) or
+    /// number.
+    #[arg(long, value_name = "GROUP")]
+    agent_socket_group: Option<String>,
 }
 
 /// Checks `--session-option` values (KEY=VALUE; never an `inim.` option,
@@ -319,6 +337,12 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(args: Args) -> Result<(), (u8, String)> {
+    // Before anything secret is read: no program of the same user opens this
+    // process's memory or files through /proc, and a crash dumps no keys.
+    // Children are not affected (an exec resets it).
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+        .map_err(|e| (1, format!("prctl: {e}")))?;
     let platform = match args.platform {
         Platform::Headless => PlatformKind::Headless,
         Platform::Desktop => PlatformKind::Desktop,
@@ -345,8 +369,18 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         .clone()
         .or_else(inim_core::profile::default_profile_dir)
         .ok_or((2, "no --profile and no $HOME / $XDG_DATA_HOME".to_string()))?;
-    inim_core::profile::ensure_private_dir(&dir).map_err(|e| (1, e.to_string()))?;
     let paths = ProfilePaths::new(&dir);
+    let agent_socket = agent_socket::check(
+        args.agent_socket.as_deref(),
+        args.agent_socket_group.as_deref(),
+        &dir,
+    )
+    .map_err(|e| match (e.0, paths.is_owned()) {
+        // it is answered by the inimd that has this profile
+        (1, Ok(true)) => (3, "profile is owned by another inimd".into()),
+        _ => e,
+    })?;
+    inim_core::profile::ensure_private_dir(&dir).map_err(|e| (1, e.to_string()))?;
     let router_paths = router::RouterPaths::new(&dir);
     if let Some(o) = &router_opts {
         o.check_paths(&router_paths)?;
@@ -374,6 +408,11 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         .build()
         .map_err(|e| (1, format!("runtime: {e}")))?;
     rt.block_on(async move {
+        let agent_listener = agent_socket
+            .as_ref()
+            .map(agent_socket::bind)
+            .transpose()
+            .map_err(|e| (1, format!("agent socket: {e}")))?;
         let token =
             inim_ipc::write_token(&paths.token()).map_err(|e| (1, format!("token: {e}")))?;
         let listener = bind_private(&paths.socket()).map_err(|e| (1, format!("socket: {e}")))?;
@@ -393,6 +432,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             events,
             life: tokio::sync::Mutex::new(()),
             serving: std::sync::atomic::AtomicUsize::new(0),
+            agents: Arc::new(agents::Agents::new(agent_socket.clone())),
         });
         // unlocked at start with an identity: the node starts now
         daemon.reconcile_node().await;
@@ -400,7 +440,20 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let mut sigint = signal(SignalKind::interrupt()).map_err(|e| (1, e.to_string()))?;
         tracing::info!(profile = %dir.display(), pid = std::process::id(), "inimd ready");
 
-        let srv = tokio::spawn(server::serve(listener, daemon.clone(), rx.clone()));
+        let srv = tokio::spawn(server::serve(
+            listener,
+            daemon.clone(),
+            rx.clone(),
+            server::Door::Owner,
+        ));
+        let agent_srv = agent_listener.map(|l| {
+            tokio::spawn(server::serve(
+                l,
+                daemon.clone(),
+                rx.clone(),
+                server::Door::Agents,
+            ))
+        });
         let idle = tokio::spawn(server::idle_lock_loop(daemon.clone(), rx.clone()));
         let sup = router.map(|r| tokio::spawn(router::supervise(r, router_go_rx, rx.clone())));
         let mut rx_main = rx;
@@ -411,6 +464,9 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         }
         daemon.request_shutdown();
         let _ = srv.await;
+        if let Some(s) = agent_srv {
+            let _ = s.await;
+        }
         let _ = idle.await;
         // the node first: its Destinations close while the router still runs
         let life = daemon.life.lock().await;
@@ -443,6 +499,9 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         drop(life);
         let _ = std::fs::remove_file(paths.socket());
         let _ = std::fs::remove_file(paths.token());
+        if let Some(s) = &agent_socket {
+            agent_socket::remove(s);
+        }
         locked.map_err(|e| (1, format!("lock at shutdown: {e}")))?;
         tracing::info!("inimd stopped");
         Ok(())

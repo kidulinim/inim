@@ -35,6 +35,9 @@ pub enum CoreError {
     ConfirmationRequired,
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+    /// Well-formed, and not done; the reason is a stable word.
+    #[error("refused: {0}")]
+    Refused(&'static str),
     #[error("profile header: {0}")]
     Header(String),
     #[error("database schema {found} is newer than this build ({supported})")]
@@ -69,6 +72,7 @@ impl CoreError {
             CoreError::NoIdentity => "no_identity",
             CoreError::ConfirmationRequired => "confirmation_required",
             CoreError::InvalidArgument(_) => "invalid_params",
+            CoreError::Refused(_) => "refused",
             CoreError::Header(_) => "profile_header_invalid",
             CoreError::SchemaTooNew { .. } => "schema_too_new",
             CoreError::Integrity(_) => "storage_integrity",

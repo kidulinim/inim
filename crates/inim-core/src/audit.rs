@@ -1,10 +1,12 @@
 //! Audit log (spec §10.3, §14.1): security-relevant actions without
-//! plaintext or secrets.
+//! plaintext or secrets. Who acted is `owner` or `agent:<id>` (ADR-015 §8).
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::Result;
+use crate::agents::AgentId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -23,21 +25,83 @@ impl Outcome {
     }
 }
 
-/// Who acted. Phase 2 has only the profile owner; Phase 6 adds agent tokens.
+/// The actor of everything done with the owner token.
 pub const ACTOR_OWNER: &str = "owner";
 
-/// Appends one record. `detail` must hold only non-secret facts.
+/// Rows kept of one agent. The owner's are never pushed out.
+pub const AGENT_ROWS: i64 = 10_000;
+
+/// The actor name of an agent.
+pub fn agent_actor(id: &AgentId) -> String {
+    format!("agent:{}", hex::encode(id))
+}
+
+fn insert(
+    conn: &Connection,
+    now: u64,
+    actor: &str,
+    action: &str,
+    outcome: Outcome,
+    detail: Option<Value>,
+) -> Result<i64> {
+    let detail = detail.map(|d| d.to_string());
+    conn.execute(
+        "INSERT INTO audit_log (at, action, actor, outcome, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![now as i64, action, actor, outcome.as_str(), detail],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Appends one record of the owner. `detail` must hold only non-secret facts.
 pub fn record(
     conn: &Connection,
     now: u64,
     action: &str,
     outcome: Outcome,
-    detail: Option<serde_json::Value>,
+    detail: Option<Value>,
 ) -> Result<()> {
+    insert(conn, now, ACTOR_OWNER, action, outcome, detail).map(|_| ())
+}
+
+/// Appends one record of an agent and drops its oldest ones beyond
+/// [`AGENT_ROWS`].
+pub fn record_agent(
+    conn: &Connection,
+    now: u64,
+    agent: &AgentId,
+    action: &str,
+    outcome: Outcome,
+    detail: Option<Value>,
+) -> Result<i64> {
+    let actor = agent_actor(agent);
+    let id = insert(conn, now, &actor, action, outcome, detail)?;
+    conn.execute(
+        "DELETE FROM audit_log WHERE actor = ?1 AND id <=
+           (SELECT id FROM audit_log WHERE actor = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+        params![actor, AGENT_ROWS],
+    )?;
+    Ok(id)
+}
+
+/// The row of an agent's action before it happens: `failed`, `interrupted`
+/// until [`finish`] says otherwise. If this fails the action must not happen.
+pub fn begin(conn: &Connection, now: u64, agent: &AgentId, action: &str) -> Result<i64> {
+    record_agent(
+        conn,
+        now,
+        agent,
+        action,
+        Outcome::Failed,
+        Some(json!({ "interrupted": true })),
+    )
+}
+
+/// Completes the row `id`.
+pub fn finish(conn: &Connection, id: i64, outcome: Outcome, detail: Option<Value>) -> Result<()> {
     let detail = detail.map(|d| d.to_string());
     conn.execute(
-        "INSERT INTO audit_log (at, action, actor, outcome, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![now as i64, action, ACTOR_OWNER, outcome.as_str(), detail],
+        "UPDATE audit_log SET outcome = ?2, detail = ?3 WHERE id = ?1",
+        params![id, outcome.as_str(), detail],
     )?;
     Ok(())
 }

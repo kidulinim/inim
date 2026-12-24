@@ -9,6 +9,7 @@
 //! same code can run in `inimd` (desktop/headless) and inside the Android
 //! app through UniFFI (Phase 7).
 
+pub mod agents;
 pub mod audit;
 pub mod core;
 pub mod error;

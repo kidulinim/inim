@@ -8,25 +8,31 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use inim_core::{
-    Core, CoreError, InitRequest, InitUnlock, Key32, LockReason, SecretString, UnlockSecret,
+    Core, CoreError, InitRequest, InitUnlock, Key32, LockReason, SecretString, StateName,
+    UnlockSecret,
 };
 use inim_ipc::{
     AuditParams, ERROR_CODES, ExportIdentityParams, HelloParams, ImportIdentityParams,
-    IncomingRequest, InitializeParams, MAX_LINE, MAX_WAIT_MS, METHODS, NoParams, RpcError,
-    UnlockParams, WaitEventsParams, parse_params, response_line, token_eq,
+    IncomingRequest, InitializeParams, MAX_LINE, MAX_WAIT_MS, NoParams, RpcError, UnlockParams,
+    WaitEventsParams, parse_params, response_line, token_eq,
 };
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use zeroize::Zeroizing;
 
+use crate::agent_gate::{self, Gate};
+use crate::agents::{self, AgentConn, Agents};
 use crate::node_host::{EventLog, NodeHost};
 
-/// Concurrent client connections (CLI, later agents).
+/// Concurrent connections of the owner's clients; agents have their own
+/// ([`agents::MAX_CONNECTIONS`]).
 const MAX_CONNECTIONS: usize = 32;
+/// How long a connection may say nothing before its `hello`.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest a single request holds the idle lock off: one that hangs must
 /// not keep the profile unlocked for good.
 const SERVING_MAX: Duration = Duration::from_secs(600);
@@ -48,8 +54,11 @@ pub struct Daemon {
     /// Held while the node starts or stops together with a core change, so
     /// the node never runs while the profile is locked.
     pub life: tokio::sync::Mutex<()>,
-    /// Node requests being served ([`Serving`]): the idle lock waits.
+    /// Node requests of the owner being served ([`Serving`]): the idle lock
+    /// waits.
     pub serving: AtomicUsize,
+    /// Agents: their rights, connections and limits (ADR-015).
+    pub agents: Arc<Agents>,
 }
 
 /// A node request being served: until it is answered the profile is in use.
@@ -100,11 +109,22 @@ impl Daemon {
             })
             .await;
         }
-        with_core(self, move |c| c.lock(reason)).await
+        let agents = self.agents.clone();
+        let r = with_core(self, move |c| {
+            agents.clear();
+            c.lock(reason)
+        })
+        .await;
+        // agents that wait for events hear of it
+        self.events.notify.notify_waiters();
+        r
     }
 }
 
-fn core_err(e: CoreError) -> RpcError {
+pub fn core_err(e: CoreError) -> RpcError {
+    if let CoreError::Refused(reason) = e {
+        return RpcError::refused(reason);
+    }
     let mut r = RpcError::app(e.code(), e.to_string());
     if let (CoreError::RateLimited { retry_after_s }, Some(d)) = (&e, r.data.as_mut()) {
         d.retry_after_s = Some(*retry_after_s);
@@ -114,7 +134,7 @@ fn core_err(e: CoreError) -> RpcError {
 
 /// Runs `f` on a blocking thread with the core locked. A poisoned core
 /// mutex (a panic inside a core operation) stops the daemon: fail closed.
-async fn with_core<T, F>(d: &Arc<Daemon>, f: F) -> Result<Value, RpcError>
+pub async fn with_core<T, F>(d: &Arc<Daemon>, f: F) -> Result<Value, RpcError>
 where
     F: FnOnce(&mut Core) -> Result<T, CoreError> + Send + 'static,
     T: Serialize + Send + 'static,
@@ -124,7 +144,7 @@ where
 }
 
 /// [`with_core`] returning the value itself.
-async fn with_core_t<T, F>(d: &Arc<Daemon>, f: F) -> Result<T, RpcError>
+pub async fn with_core_t<T, F>(d: &Arc<Daemon>, f: F) -> Result<T, RpcError>
 where
     F: FnOnce(&mut Core) -> Result<T, CoreError> + Send + 'static,
     T: Send + 'static,
@@ -185,27 +205,39 @@ fn node_info(d: &Daemon, v: &mut Value) {
     };
 }
 
-/// A node method: the node must be there (it starts if the profile is
-/// unlocked with an identity). The call is owner activity from its start to
-/// its answer: the first one waits while the node opens, and a lock timeout
-/// shorter than that must not cut it off.
-async fn node_call(d: &Arc<Daemon>, job: crate::node_host::Job) -> Result<Value, RpcError> {
+pub fn no_router() -> RpcError {
+    RpcError::app(
+        "no_router",
+        "inimd has no router (start it with --router): no node, no network",
+    )
+}
+
+/// Starts the node if it is not up; an error when the profile is locked or
+/// has no identity.
+pub async fn ensure_node(d: &Arc<Daemon>, node: &Arc<NodeHost>) -> Result<(), RpcError> {
+    if !node.is_up() {
+        let _life = d.life.lock().await;
+        if !node.is_up() {
+            let keys = with_core_t(d, |c| c.node_keys()).await?;
+            node.start(keys, tokio::runtime::Handle::current());
+        }
+    }
+    Ok(())
+}
+
+/// A node method of the owner: the node must be there (it starts if the
+/// profile is unlocked with an identity). The call is owner activity from its
+/// start to its answer: the first one waits while the node opens, and a lock
+/// timeout shorter than that must not cut it off. An agent's call is none of
+/// this ([`agents::call`]).
+pub async fn node_call(d: &Arc<Daemon>, job: crate::node_host::Job) -> Result<Value, RpcError> {
     let Some(node) = d.node.clone() else {
-        return Err(RpcError::app(
-            "no_router",
-            "inimd has no router (start it with --router): no node, no network",
-        ));
+        return Err(no_router());
     };
     let serving = Serving::new(d);
     touch(d).await?;
     let answer = async {
-        if !node.is_up() {
-            let _life = d.life.lock().await;
-            if !node.is_up() {
-                let keys = with_core_t(d, |c| c.node_keys()).await?;
-                node.start(keys, tokio::runtime::Handle::current());
-            }
-        }
+        ensure_node(d, &node).await?;
         node.call(job).await
     };
     tokio::pin!(answer);
@@ -268,6 +300,44 @@ fn hello_result(d: &Daemon, core: &Core) -> Value {
     })
 }
 
+/// `describe`: the same for the owner and for agents.
+pub fn describe(raw: Option<&RawValue>) -> Result<Value, RpcError> {
+    let _: NoParams = parse_params(raw)?;
+    Ok(json!({
+        "api_version": inim_ipc::API_VERSION,
+        "methods": inim_ipc::methods_json(),
+        "error_codes": ERROR_CODES,
+    }))
+}
+
+/// Writes a call of the owner to the node down, if it is one of those that
+/// are.
+async fn audit_owner(
+    d: &Arc<Daemon>,
+    method: &str,
+    raw: Option<&RawValue>,
+    r: &Result<Value, RpcError>,
+) {
+    let Some((outcome, detail)) = agent_gate::owner_row(method, raw, r) else {
+        return;
+    };
+    let action = method.to_owned();
+    let done = with_core_t(d, move |c| {
+        inim_core::audit::record(
+            c.for_owner()?,
+            inim_core::core::now_unix(),
+            &action,
+            outcome,
+            Some(detail),
+        )
+    })
+    .await;
+    if let Err(e) = done {
+        tracing::error!(method, error = %e, "not in the audit log");
+    }
+}
+
+/// A call of the owner.
 async fn dispatch(
     d: &Arc<Daemon>,
     method: &str,
@@ -275,22 +345,32 @@ async fn dispatch(
 ) -> Result<Value, RpcError> {
     let raw = params.as_deref();
     if let Some(job) = crate::node_api::node_job(method, raw) {
-        return node_call(d, job?).await;
+        let job = Gate::new(d).owners(method, raw, job?);
+        let r = node_call(d, job).await;
+        audit_owner(d, method, raw, &r).await;
+        return r;
+    }
+    if let Some(r) = agents::owner_method(d, method, raw).await {
+        return r;
     }
     match method {
-        "describe" => {
-            let _: NoParams = parse_params(raw)?;
-            Ok(json!({
-                "api_version": inim_ipc::API_VERSION,
-                "methods": METHODS,
-                "error_codes": ERROR_CODES,
-            }))
-        }
+        "describe" => describe(raw),
         "info" => {
             let _: NoParams = parse_params(raw)?;
-            let mut v = with_core(d, |c| Ok(c.info())).await?;
+            let reg = d.agents.clone();
+            let mut v = with_core(d, move |c| {
+                if !reg.is_loaded()
+                    && c.state() == StateName::Unlocked
+                    && let Err(e) = reg.load(c)
+                {
+                    tracing::error!(error = %e, "the agents cannot be read");
+                }
+                Ok(c.info())
+            })
+            .await?;
             transport_info(d, &mut v);
             node_info(d, &mut v);
+            v["agents"] = d.agents.info_json();
             Ok(v)
         }
         "initialize" => {
@@ -407,28 +487,127 @@ async fn write_line(
     w.write_all(&line).await
 }
 
-async fn handle_conn(stream: UnixStream, d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>) {
-    // Same-uid peers only; anything else is closed without a byte (F-8 rule).
-    let my_uid = rustix::process::geteuid().as_raw();
-    match stream.peer_cred() {
-        Ok(c) if c.uid() == my_uid => {}
-        Ok(c) => {
-            tracing::warn!(peer_uid = c.uid(), "IPC connection from another uid closed");
-            return;
+/// Which socket a connection came in at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    /// `<profile>/inimd.sock`: programs of the daemon's own user; the owner
+    /// token or an agent's.
+    Owner,
+    /// `--agent-socket`: whoever the file system lets in; agents' tokens only.
+    Agents,
+}
+
+/// Who a connection is, once its `hello` was good.
+enum Who {
+    Owner,
+    Agent(AgentConn),
+}
+
+/// Checks the first request of a connection. `slot` is what the connection
+/// holds; an agent at the owner's socket gives it back and takes one of the
+/// agents'.
+async fn hello(
+    d: &Arc<Daemon>,
+    door: Door,
+    req: &IncomingRequest,
+    slot: &mut Option<OwnedSemaphorePermit>,
+) -> Result<(Value, Who), RpcError> {
+    let mut p: HelloParams = match (req.method.as_str(), parse_params(req.params.as_deref())) {
+        ("hello", Ok(p)) => p,
+        _ => return Err(RpcError::unauthorized()),
+    };
+    if p.token.starts_with(inim_core::agents::TOKEN_PREFIX) {
+        let token = std::mem::take(&mut p.token);
+        let theirs = match door {
+            Door::Agents => slot.take(),
+            Door::Owner => None,
+        };
+        let (v, conn) = agents::hello(d, token, theirs).await?;
+        *slot = None;
+        return Ok((v, Who::Agent(conn)));
+    }
+    if !token_eq(&p.token, &d.token) {
+        return Err(RpcError::unauthorized());
+    }
+    if door == Door::Agents {
+        // A right one, in the wrong place: somebody carries a copy around.
+        tracing::warn!("the owner token at the agent socket; refused");
+        return Err(RpcError::unauthorized());
+    }
+    let (core, dd) = (d.core.clone(), d.clone());
+    tokio::task::spawn_blocking(move || core.lock().map(|g| hello_result(&dd, &g)).ok())
+        .await
+        .ok()
+        .flatten()
+        .map(|v| (v, Who::Owner))
+        .ok_or_else(|| RpcError::app("internal", "core unavailable"))
+}
+
+/// Waits for the end of an agent's token; never ends for anybody else.
+async fn token_ended(who: &mut Option<Who>) {
+    match who {
+        Some(Who::Agent(c)) => {
+            let _ = c.end.changed().await;
         }
+        _ => std::future::pending().await,
+    }
+}
+
+/// Writes an answer. A peer that does not read keeps its connection, but not
+/// for more than a second after its token was revoked.
+async fn answer(
+    w: &mut tokio::net::unix::OwnedWriteHalf,
+    id: &Value,
+    r: Result<Value, RpcError>,
+    who: &mut Option<Who>,
+) -> bool {
+    tokio::select! {
+        r = write_line(w, id, r) => r.is_ok(),
+        () = async {
+            token_ended(who).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        } => false,
+    }
+}
+
+async fn handle_conn(
+    stream: UnixStream,
+    d: Arc<Daemon>,
+    mut shutdown: watch::Receiver<bool>,
+    door: Door,
+    slot: OwnedSemaphorePermit,
+) {
+    // At the owner's socket same-uid peers only; anything else is closed
+    // without a byte (F-8 rule). At the agents' the file system has decided
+    // (ADR-015 §2): the uid is only noted.
+    let my_uid = rustix::process::geteuid().as_raw();
+    let peer_uid = match stream.peer_cred() {
+        Ok(c) => c.uid(),
         Err(e) => {
             tracing::warn!(error = %e, "IPC peer credentials unavailable; closed");
             return;
         }
+    };
+    if door == Door::Owner && peer_uid != my_uid {
+        tracing::warn!(peer_uid, "IPC connection from another uid closed");
+        return;
     }
+    let mut slot = Some(slot);
     let (r, mut w) = stream.into_split();
     let mut r = BufReader::new(r);
-    let mut authed = false;
+    let mut who: Option<Who> = None;
+    let hello_by = tokio::time::Instant::now() + HELLO_TIMEOUT;
     loop {
         let mut buf = Zeroizing::new(Vec::with_capacity(512));
         let mut limited = (&mut r).take(MAX_LINE as u64 + 1);
+        let nobody = who.is_none();
         let n = tokio::select! {
             _ = shutdown.changed() => break,
+            () = token_ended(&mut who) => break,
+            () = tokio::time::sleep_until(hello_by), if nobody => {
+                tracing::debug!(?door, "no hello in time; connection closed");
+                break;
+            }
             n = limited.read_until(b'\n', &mut buf) => n,
         };
         let n = match n {
@@ -473,47 +652,73 @@ async fn handle_conn(stream: UnixStream, d: Arc<Daemon>, mut shutdown: watch::Re
             continue;
         }
         let started = Instant::now();
-        if !authed {
-            let ok = if req.method == "hello" {
-                match parse_params::<HelloParams>(req.params.as_deref()) {
-                    Ok(p) => token_eq(&p.token, &d.token),
-                    Err(_) => false,
+        let agent = match &who {
+            None => {
+                let (res, new) = match hello(&d, door, &req, &mut slot).await {
+                    Ok((v, new)) => (Ok(v), Some(new)),
+                    Err(e) => {
+                        let code = e.app_code().unwrap_or("-");
+                        match door {
+                            Door::Owner => tracing::warn!(
+                                code,
+                                "IPC request without a valid hello; connection closed"
+                            ),
+                            // Who may connect there must not fill the disk.
+                            Door::Agents => {
+                                tracing::debug!(
+                                    code,
+                                    peer_uid,
+                                    "no valid hello at the agent socket"
+                                )
+                            }
+                        }
+                        (Err(e), None)
+                    }
+                };
+                if let Some(Who::Agent(c)) = &new {
+                    tracing::debug!(agent = %hex::encode(c.id), ?door, peer_uid, "agent connected");
                 }
-            } else {
-                false
-            };
-            if !ok {
-                tracing::warn!(method = %req.method, "IPC request without a valid hello; connection closed");
-                let _ = write_line(&mut w, &id, Err(RpcError::unauthorized())).await;
-                break;
+                who = new;
+                if write_line(&mut w, &id, res).await.is_err() || who.is_none() {
+                    break;
+                }
+                continue;
             }
-            authed = true;
-            let core = d.core.clone();
-            let dd = d.clone();
-            let v = tokio::task::spawn_blocking(move || {
-                core.lock().map(|g| hello_result(&dd, &g)).ok()
-            })
-            .await
-            .ok()
-            .flatten();
-            let res = v.ok_or_else(|| RpcError::app("internal", "core unavailable"));
-            if write_line(&mut w, &id, res).await.is_err() {
-                break;
-            }
-            continue;
-        }
+            Some(Who::Owner) => None,
+            Some(Who::Agent(c)) => Some((c.id, c.end.clone())),
+        };
         let method = req.method.clone();
-        let res = dispatch(&d, &method, req.params).await;
+        let (res, end) = match agent {
+            None => (dispatch(&d, &method, req.params).await, false),
+            Some((agent, mut end)) => {
+                let a = tokio::select! {
+                    biased;
+                    // Revoked while it waited. A job the node has begun is
+                    // finished all the same.
+                    _ = end.changed() => agents::Answer {
+                        result: Err(RpcError::unauthorized()),
+                        end: true,
+                    },
+                    a = agents::call(&d, agent, &method, req.params) => a,
+                };
+                (a.result, a.end)
+            }
+        };
         // Method name and outcome code only: never parameters or results.
         tracing::debug!(
-            method = %method,
+            method = inim_ipc::method_spec(&method).map_or("?", |m| m.name),
+            agent = %who.as_ref().map_or_else(String::new, |w| match w {
+                Who::Owner => String::new(),
+                Who::Agent(c) => hex::encode(c.id),
+            }),
             ok = res.is_ok(),
             code = res.as_ref().err().and_then(|e| e.app_code()).unwrap_or("-"),
             ms = started.elapsed().as_millis() as u64,
             "ipc"
         );
+        // the owner's alone: an agent's `shutdown` was refused
         let stop = method == "shutdown" && res.is_ok();
-        if write_line(&mut w, &id, res).await.is_err() {
+        if !answer(&mut w, &id, res, &mut who).await || end {
             break;
         }
         if stop {
@@ -524,8 +729,18 @@ async fn handle_conn(stream: UnixStream, d: Arc<Daemon>, mut shutdown: watch::Re
     }
 }
 
-pub async fn serve(listener: UnixListener, d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+/// Serves one socket. The owner's has slots of its own, so that agents
+/// cannot shut the owner out.
+pub async fn serve(
+    listener: UnixListener,
+    d: Arc<Daemon>,
+    mut shutdown: watch::Receiver<bool>,
+    door: Door,
+) {
+    let slots = match door {
+        Door::Owner => Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+        Door::Agents => d.agents.slots.clone(),
+    };
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
@@ -539,15 +754,15 @@ pub async fn serve(listener: UnixListener, d: Arc<Daemon>, mut shutdown: watch::
                     }
                 };
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
-                    tracing::warn!("too many IPC connections; refused");
+                    match door {
+                        Door::Owner => tracing::warn!("too many IPC connections; refused"),
+                        Door::Agents => tracing::debug!("too many connections of agents; refused"),
+                    }
                     continue;
                 };
                 let dd = d.clone();
                 let rx = shutdown.clone();
-                tokio::spawn(async move {
-                    handle_conn(stream, dd, rx).await;
-                    drop(permit);
-                });
+                tokio::spawn(handle_conn(stream, dd, rx, door, permit));
             }
         }
     }
@@ -576,8 +791,17 @@ pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>)
                 if let Some(node) = &d.node {
                     node.stop("idle_lock").await;
                 }
-                let r = with_core_t(&d, |c| c.lock_if_idle(Instant::now())).await;
+                let agents = d.agents.clone();
+                let r = with_core_t(&d, move |c| {
+                    let now = Instant::now();
+                    if c.idle_lock_in(now).is_some_and(|left| left.is_zero()) {
+                        agents.clear();
+                    }
+                    c.lock_if_idle(now)
+                })
+                .await;
                 drop(life);
+                d.events.notify.notify_waiters();
                 match r {
                     Ok(Some(_)) => {}
                     // used again while the node stopped: unlocked, so the
@@ -591,9 +815,74 @@ pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>)
 }
 
 #[cfg(test)]
+impl Daemon {
+    /// A daemon without sockets for the tests of this crate: a key-file
+    /// profile under `tmp`, unlocked; `attached`: with a node whose router
+    /// never answers.
+    pub fn for_tests(
+        tmp: &std::path::Path,
+        lock_timeout_s: Option<u64>,
+        attached: bool,
+    ) -> Arc<Daemon> {
+        let dir = tmp.join("p");
+        inim_core::profile::ensure_private_dir(&dir).expect("dir");
+        let paths = inim_core::ProfilePaths::new(&dir);
+        let mut core = Core::open(paths.clone(), inim_core::CoreConfig::default()).expect("open");
+        core.initialize(InitRequest {
+            unlock: InitUnlock::KeyFile(tmp.join("p.kek")),
+            lock_timeout_s,
+        })
+        .expect("initialize");
+        let events = Arc::new(EventLog::new());
+        let node = attached.then(|| {
+            let net = crate::node_host::NetConfig {
+                i2cp: tmp.join("none-i2cp.sock"),
+                control: tmp.join("none-ctl.sock"),
+                session_options: Default::default(),
+                mode: "attached",
+            };
+            Arc::new(NodeHost::new(net, paths, events.clone()))
+        });
+        Arc::new(Daemon {
+            core: Arc::new(Mutex::new(core)),
+            token: Zeroizing::new(String::new()),
+            profile_dir: dir,
+            shutdown_tx: watch::channel(false).0,
+            router: None,
+            router_go: watch::channel(false).0,
+            node,
+            events,
+            life: tokio::sync::Mutex::new(()),
+            serving: AtomicUsize::new(0),
+            agents: Arc::new(Agents::new(None)),
+        })
+    }
+
+    /// A token with `capabilities`, all without a scope.
+    pub fn agent_for_tests(&self, name: &str, capabilities: &[&str]) -> inim_core::agents::AgentId {
+        use inim_core::agents::{NewAgent, NewRight, Scope, create};
+        let right = |c: &&str| NewRight {
+            capability: (*c).into(),
+            scope: Scope::None,
+            npub: None,
+            expires_at: None,
+        };
+        let new = NewAgent {
+            name: name.into(),
+            sends_per_min: 1,
+            expires_at: u32::MAX.into(),
+            rights: capabilities.iter().map(right).collect(),
+        };
+        let mut c = self.core.lock().expect("core");
+        let (a, _) = create(c.for_owner().expect("db"), 1, &new).expect("agent");
+        self.agents.load(&c).expect("load");
+        a.id
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use inim_core::{CoreConfig, ProfilePaths, StateName};
 
     fn state(d: &Daemon) -> StateName {
         d.core.lock().expect("core").state()
@@ -604,26 +893,7 @@ mod tests {
     #[tokio::test]
     async fn nu9_idle_lock_waits_for_a_request() {
         let t = tempfile::tempdir().expect("tmp");
-        let dir = t.path().join("p");
-        inim_core::profile::ensure_private_dir(&dir).expect("dir");
-        let mut core = Core::open(ProfilePaths::new(&dir), CoreConfig::default()).expect("open");
-        core.initialize(InitRequest {
-            unlock: InitUnlock::KeyFile(t.path().join("p.kek")),
-            lock_timeout_s: Some(1),
-        })
-        .expect("initialize");
-        let d = Arc::new(Daemon {
-            core: Arc::new(Mutex::new(core)),
-            token: Zeroizing::new(String::new()),
-            profile_dir: dir,
-            shutdown_tx: watch::channel(false).0,
-            router: None,
-            router_go: watch::channel(false).0,
-            node: None,
-            events: Arc::new(EventLog::new()),
-            life: tokio::sync::Mutex::new(()),
-            serving: AtomicUsize::new(0),
-        });
+        let d = Daemon::for_tests(t.path(), Some(1), false);
         let request = Serving::new(&d);
         let idle = tokio::spawn(idle_lock_loop(d.clone(), d.shutdown_tx.subscribe()));
         tokio::time::sleep(Duration::from_secs(4)).await;
@@ -641,6 +911,51 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(answer.elapsed() >= Duration::from_secs(1), "locked early");
+        d.request_shutdown();
+        idle.await.expect("idle loop");
+    }
+
+    /// AG16, the part inside inimd: the idle lock does not wait for the call
+    /// of an agent, however long that takes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ag16_the_lock_does_not_wait_for_an_agent() {
+        let t = tempfile::tempdir().expect("tmp");
+        let d = Daemon::for_tests(t.path(), Some(1), true);
+        d.core
+            .lock()
+            .expect("core")
+            .generate_identity()
+            .expect("identity");
+        let id = d.agent_for_tests("a", &["contacts.manage"]);
+        d.reconcile_node().await;
+        // The node's thread is busy for four seconds; the agent's call waits
+        // behind that.
+        let node = d.node.clone().expect("node");
+        let busy = tokio::spawn(async move {
+            node.call(Box::new(|_, _| {
+                std::thread::sleep(Duration::from_secs(4));
+                Ok(Value::Null)
+            }))
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let dd = d.clone();
+        let call =
+            tokio::spawn(async move { agents::call(&dd, id, "contacts.list", None).await.result });
+        let idle = tokio::spawn(idle_lock_loop(d.clone(), d.shutdown_tx.subscribe()));
+        // whoever locks holds `life` from the stop of the node on
+        while d.life.try_lock().is_ok() {
+            assert!(!call.is_finished(), "the lock waited for the agent's call");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!busy.is_finished(), "the lock waited for the node");
+        busy.await.expect("task").expect("four seconds");
+        while state(&d) != StateName::Locked {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if let Err(e) = call.await.expect("task") {
+            assert_eq!(e.app_code(), Some("locked"));
+        }
         d.request_shutdown();
         idle.await.expect("idle loop");
     }

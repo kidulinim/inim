@@ -18,6 +18,7 @@ use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::{BoxReading, Direction, MessageState, OfferPolicy};
+use inim_node::profile::INIM_APP_KIND;
 use inim_node::{
     ChangeState, Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent,
     OfferCheck, RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState,
@@ -178,8 +179,9 @@ fn box_json(n: &Node) -> Result<Value, RpcError> {
 }
 
 /// The node's event as the API shows it (`type` and its fields; `id` and
-/// `at` are added by the log). Every variant is named: a new one does not
-/// compile until it is shown here.
+/// `at` are added by the log, so what the event is about never calls its own
+/// id `id`). Every variant is named: a new one does not compile until it is
+/// shown here.
 pub fn event_json(e: &NodeEvent) -> Value {
     fn h(b: impl AsRef<[u8]>) -> String {
         hex::encode(b)
@@ -318,19 +320,20 @@ pub fn event_json(e: &NodeEvent) -> Value {
             "welcomer": npub_opt(welcomer), "epoch": epoch,
         }),
         NodeEvent::EnrollRequest { id, npub } => {
-            json!({ "type": "enrollment.request", "id": h(id), "npub": n(npub) })
+            json!({ "type": "enrollment.request", "invitation_id": h(id), "npub": n(npub) })
         }
         NodeEvent::ContactAdded { npub, local } => {
             json!({ "type": "contact.added", "npub": n(npub), "local": local })
         }
         NodeEvent::EnrollmentEstablished { id, npub } => {
-            json!({ "type": "enrollment.established", "id": h(id), "npub": n(npub) })
+            json!({ "type": "enrollment.established", "invitation_id": h(id), "npub": n(npub) })
         }
         NodeEvent::EnrollmentFailed { id, npub, reason } => json!({
-            "type": "enrollment.failed", "id": h(id), "npub": n(npub), "reason": reason,
+            "type": "enrollment.failed", "invitation_id": h(id), "npub": n(npub),
+            "reason": reason,
         }),
         NodeEvent::InvitationExpired { id } => {
-            json!({ "type": "invitation.expired", "id": h(id) })
+            json!({ "type": "invitation.expired", "invitation_id": h(id) })
         }
         NodeEvent::PeerKeyMismatch { local, remote } => {
             json!({ "type": "peer.key_mismatch", "local": local, "remote": h(remote) })
@@ -345,7 +348,8 @@ pub fn event_json(e: &NodeEvent) -> Value {
             json!({ "type": "box.requests", "waiting": waiting })
         }
         NodeEvent::SearchChanged { id, npub, state } => json!({
-            "type": "search.changed", "id": h(id), "npub": n(npub), "state": search_str(*state),
+            "type": "search.changed", "search_id": h(id), "npub": n(npub),
+            "state": search_str(*state),
         }),
         NodeEvent::RevocationChanged { npub, status } => json!({
             "type": "revocation.changed", "npub": n(npub), "status": revocation_json(status),
@@ -398,12 +402,23 @@ fn groups_with(node: &Node, peer: &[u8; 32]) -> Result<Vec<Vec<u8>>, RpcError> {
     Ok(out)
 }
 
-/// A conversation: a contact's npub (its one 1:1 group) or a group id.
-fn resolve(node: &Node, conv: &str) -> Result<Vec<u8>, RpcError> {
+/// The present 1:1 conversations with `peer`: without those from before it was
+/// last added, for a contact that comes back is a new acquaintance. One as a
+/// rule; none until the new one is there; more when a larger group has come
+/// down to the two of us.
+fn present_with(node: &Node, peer: &[u8; 32]) -> Result<Vec<Vec<u8>>, RpcError> {
+    let before = node.db().groups_before(peer).map_err(node_err)?;
+    let mut gs = groups_with(node, peer)?;
+    gs.retain(|g| !before.contains(g));
+    Ok(gs)
+}
+
+/// A conversation: a contact's npub (its one present 1:1 group) or a group id.
+pub fn resolve(node: &Node, conv: &str) -> Result<Vec<u8>, RpcError> {
     let conv = conv.trim();
     if conv.starts_with("npub1") {
         let pk = parse_npub(conv)?;
-        let mut gs = groups_with(node, &pk)?;
+        let mut gs = present_with(node, &pk)?;
         return match gs.len() {
             0 => Err(RpcError::app(
                 "no_conversation",
@@ -857,7 +872,10 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
             let limit = p.limit.unwrap_or(MESSAGES_DEFAULT).clamp(1, MESSAGES_MAX) as usize;
             job(move |n, _| {
                 let g = resolve(n, &p.conv)?;
-                let rows = n.db().messages(&g).map_err(node_err)?;
+                let mut rows = n.db().messages(&g).map_err(node_err)?;
+                if p.service == Some(false) {
+                    rows.retain(|r| r.kind != INIM_APP_KIND);
+                }
                 let skip = rows.len().saturating_sub(limit);
                 let mut out: Vec<Value> = Vec::new();
                 for r in rows.iter().skip(skip) {

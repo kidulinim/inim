@@ -1,7 +1,8 @@
 # Phase 6 plan — Agent API, rights, approvals, MCP
 
-**Status:** plan (Phase 6 author, 2026-12-24), for review by the first and
-the second expert. Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
+**Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
+second expert (2026-12-25, their corrections worked in); **P6.1 implemented**.
+Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
 first CI run (P6.1's are there); results into `p6-results.md`.
@@ -17,10 +18,11 @@ conversation without a human (AC-MVP-09) and cannot do what it was not given.
 |---|---|
 | S1 | Phase 6 is a third lane of work and starts **before the end of Phases 4 and 5**. Its patches touch neither the fork nor the transport crates nor `inim-node`, `inim-wire`, `inim-mls`; the row that needs two real routers closes on the stand in patch P6.6. |
 
-## 2. What the research found (2026-12-24, on `a624338`)
+## 2. What the research found (2026-12-24, on `a624338`; R-17 … on 2026-12-25)
 
 "Measured": a test of its own on the simulated network, through the very jobs
-of `node_api.rs`, or a trial program; "read": in the source named.
+of `node_api.rs`, or a trial program; "read": in the source named; "review":
+found by the expert named, and measured again here.
 
 | # | Finding | How | Handled in |
 |---|---|---|---|
@@ -40,23 +42,31 @@ of `node_api.rs`, or a trial program; "read": in the source named.
 | R-14 | `messages.list` reads the whole conversation from the database and then drops all but the last page; the node's thread waits for it | read: `node_api.rs`, `db.rs` | ADR §7; P6.4 |
 | R-15 | INIM's error numbers collide with MCP's; `rmcp` passes them on unchanged | measured; MCP 2026-07-28 | ADR §8, §13 |
 | R-16 | `rmcp` 3.17.0 without its HTTP part: 26 packages more, none of them HTTP or TLS; Rust 1.90; old and new clients | measured | ADR §13 |
+| R-17 | The directory of the agent socket can be swapped by whoever may write above it | review (first expert) | ADR §2 |
+| R-18 | A program of the same user that does not see the profile directory reads the owner token through `/proc/<pid>/root` and the memory through `/proc/<pid>/mem`, unless its process space is its own | review (first expert) | ADR §2 |
+| R-19 | Eight open invitations and 32 searches are all a profile has: one agent could hold them all. A search counts as a yes to a request that waits | review (first expert) | ADR §4, §7 |
+| R-20 | `group_before` leaves two present conversations with an npub when a larger group has come down to the two | review (second expert) | ADR §4 |
+| R-21 | `message` events and `messages.list` show what INIM's nodes write each other | review (second expert) | ADR §4 |
+| R-22 | **Events lose the id of the invitation or the search they are about:** the log writes the event's number over it | read: `node_host.rs`; found while the filter for an agent's own objects was written | `invitation_id`, `search_id` in `event_json` |
+| R-23 | `invite.accept` with an invitation that somebody else has used already answers with that request, `search.start` ends another's open search for the same person: an agent would take over what is not its own | read: `enroll.rs`, `search.rs` | ADR §4 |
 
 ## 3. Patches
 
 | Patch | What | Needs | Register rows |
 |---|---|---|---|
 | **P6.1 access** (first with code) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
-| **P6.2a one text, once** | `idempotency_key`, the random tag | P6.1 | AC-P6-D04; its part of AC-T-25 |
+| **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key) | P6.1 | AC-P6-D04; its part of AC-T-25 |
 | **P6.2b events that last** | the event log in the database, cursors over restarts, `resync` | P6.1; the event rows of the second expert (§5) | AC-P6-D03 |
 | **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
-| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
+| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
 The order is the first expert's, with P6.2 in two parts: sending once and only
-once needs nobody and does not wait for the agreement on events. P6.2a and
-P6.2b may come in one patch if the agreement is there in time. A patch that
-changes this list says so here.
+once needs nobody and does not wait for the event rows. P6.2a and P6.2b may
+come in one patch if the rows are there in time. The node's own changes of a
+group (`Node::changes`, `cancel_change`, Phase 5) get methods with the group
+methods of Phase 8. A patch that changes this list says so here.
 
 ## 4. P6.1 — design
 
@@ -64,31 +74,32 @@ changes this list says so here.
 
 | File | New or changed | Holds |
 |---|---|---|
-| `inim-core/migrations/00NN_agents.sql` | new | the tables below; the number is the next free one when the patch lands |
+| `inim-core/migrations/0013_agents.sql` | new | the tables below |
 | `inim-core/src/agents.rs` | new | tokens and rights in the database: make, check, list, grant, revoke, renew |
 | `inim-core/src/audit.rs` | changed | actor, a row begun and completed, the last 10 000 per agent |
 | `inim-core/src/core.rs` | changed | the ways to both that do not count as activity |
-| `inim-ipc/src/agents.rs` | new | parameters, capabilities, token file of an agent |
-| `inim-ipc/src/lib.rs` | changed | the capability of every method in the method table (`m()` makes an entry the owner's), `agents.*`, `permission_denied` with `needs`, the numbers |
+| `inim-ipc/src/agents.rs` | new | capabilities, which method needs which (without an entry: the owner's), parameters, token file of an agent |
+| `inim-ipc/src/lib.rs`, `src/node.rs` | changed | `agents.*`, `permission_denied` with `needs`, the numbers, who may call a method in `describe`; `service` in `messages.list` |
 | `inimd/src/agents.rs` | new | live rights, connections, limits, the steps of a call |
 | `inimd/src/agent_gate.rs` | new | scope check on the node's thread; answers and events cut to the scope |
 | `inimd/src/agent_socket.rs` | new | the rules for the path, the socket |
-| `inimd/src/server.rs`, `main.rs` | changed | who a connection is; time until `hello`; the options |
+| `inimd/src/server.rs`, `main.rs` | changed | who a connection is; time until `hello`; the options; the memory closed; the owner's rows in the audit log |
 | `inimd/src/node_host.rs` | changed | the event log hands events out through a filter |
-| `inimd/src/node_api.rs` | two words, one function | `resolve` and `groups_with` visible in the crate; `resolve` takes the present conversation (§5) |
+| `inimd/src/node_api.rs` | changed | `resolve` takes the present conversation (ADR §4), `service` in `messages.list`, events name what they are about `invitation_id` and `search_id` |
 | `inim-cli/src/main.rs`, `src/agents.rs` | changed, new | `inim agents …`, `--token-file`, `--socket`, `inim daemon start --agent-socket` |
 | the specification §10.2, §10.3 | changed | the agent socket, the commands, the capability `search` |
 
 No new dependency: `sha2`, `getrandom` and `hex` are there. `inimd` gets
 `inim-node` with the feature `sim` for its tests only, as `inim-transport` has
-it; the shipped binary is built without it (checked with `cargo tree`).
+it; the shipped programs are built without it (check C5 of job `core`, since
+WP4 patch D10.2).
 
 ### Tables
 
 ```sql
 CREATE TABLE agent_tokens (
     id             BLOB    PRIMARY KEY CHECK (length(id) = 8),
-    name           TEXT    NOT NULL,
+    name           TEXT    NOT NULL,        -- unique among those not revoked
     secret_hash    BLOB    NOT NULL CHECK (length(secret_hash) = 32),
     sends_per_min  INTEGER NOT NULL CHECK (sends_per_min BETWEEN 1 AND 600),
     created_at     INTEGER NOT NULL,
@@ -110,13 +121,14 @@ CREATE TABLE agent_permissions (
     revoked_at    INTEGER
 ) STRICT;
 
--- Which invitation, request on an invitation or search an agent made.
+-- Which invitation, request on an invitation or search an agent made: the id;
+-- of a request the id and its inviter's npub (the id is the inviter's choice).
 CREATE TABLE agent_made (
-    kind   TEXT    NOT NULL CHECK (kind IN ('invite', 'request', 'search')),
-    id     BLOB    NOT NULL CHECK (length(id) = 16),
-    agent  BLOB    NOT NULL REFERENCES agent_tokens (id) ON DELETE CASCADE,
-    at     INTEGER NOT NULL,
-    PRIMARY KEY (kind, id)
+    kind    TEXT    NOT NULL CHECK (kind IN ('invite', 'request', 'search')),
+    object  BLOB    NOT NULL,
+    agent   BLOB    NOT NULL REFERENCES agent_tokens (id) ON DELETE CASCADE,
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (kind, object)
 ) STRICT;
 ```
 
@@ -172,26 +184,32 @@ inim daemon start --agent-socket PATH [--agent-socket-group GROUP]
 
 `GROUP` is a number or a name in `/etc/group`. Without `--token-file` the
 token is printed once. `agents create` says in one line that rights do not
-hold back a program that can read this user's files (ADR §1, T3).
+hold back a program that can read this user's files (ADR §1, T3), and in
+another, if it applies, that `search` and `invite.accept` let in whoever waits
+already (ADR §4). `INIM_TOKEN_FILE` and `INIM_SOCKET` do what the options do.
+As an agent, `inim` neither starts `inimd` nor makes agents, and a file with
+the owner token is refused: that token goes to no other socket than its own.
 
 ### The steps of an agent's call
 
-1. Unknown method: `method_not_found`. A method of the owner:
+1. Calls used up: `rate_limited`.
+2. Unknown method: `method_not_found`. A method of the owner:
    `permission_denied`, locked or not.
-2. Profile locked: `locked`.
-3. Token ended or revoked: `unauthorized`, connection closed.
-4. Calls and node time used up: `rate_limited`.
-5. Capability missing: `permission_denied`.
-6. For a changing call the audit row, begun.
-7. On the node's thread, in one job: find the conversation, check the scope,
-   for a text count it, run the method's own job, cut the answer to the scope.
-8. Complete the audit row, answer.
+3. Profile locked: `locked`. Token ended or revoked: `unauthorized`,
+   connection closed.
+4. Capability missing: `permission_denied`.
+5. Node time used up: `rate_limited`.
+6. On the node's thread, in one job: the form of the parameters; rights once
+   more; the conversation is found, or the object, and the scope checked; the
+   text or the person is counted, the share looked at; for a changing call the
+   audit row begun; the method's own job; what it made and the audit row
+   completed; the answer cut to the scope.
 
 ### Traps
 
 - `Core::storage()` counts as activity and `node_call` holds the idle lock
   off: an agent's call goes past both.
-- The node's thread may take the core's lock for a moment (step 7); nobody may
+- The node's thread may take the core's lock for a moment (step 6); nobody may
   hold the core's lock while waiting for the node's thread.
 - `bind_private` deletes whatever lies at its path: right for a file of the
   profile, wrong for a path somebody typed.
@@ -208,20 +226,19 @@ two enrollments and texts both ways take 5.4 s in a debug build. Tokens,
 sockets, locking and limits are tested on the daemon as a process, as in
 `node_rpc.rs`; the CLI as in `cli.rs`.
 
-## 5. What is needed from the others
+## 5. What the others do (agreed 2026-12-25)
 
-| To | What | For | Without it |
-|---|---|---|---|
-| second expert | **consent:** of two 1:1 conversations with a contact `resolve` in `node_api.rs` takes the one that is not in `group_before` (`Db::groups_before`). Measured: that leaves exactly one, the same at both ends, whether the contact came back by an invitation or through the box, also when it left and came back twice. I write it | P6.1 | R-7 stays for the owner; agents get it from their own check |
-| second expert | **decision:** is the former conversation only read, as the specification says (then the node refuses to send there), or is the text to be changed (R-8)? | — | an agent's `send` is kept away from it in any case |
-| second expert | the conversation in `MessageInvalidated` and `MessageRestored` | any time | hidden from agents that may read single conversations only |
-| second expert | **event rows in the node's transactions** (ADR §10): a function in `NodeOptions` that makes the row, five events in the transaction of their row, the others after it | P6.2b | the second choice of ADR §10, deliveries without a guarantee |
-| second expert | that `send_app_event` with the very same event changes nothing stays a promise (row DL12) | P6.2a | — |
-| second expert | messages of a conversation after a place, at most so many, from the database | P6.4 | R-14 |
-| first expert | row AG18 runs a program as another user: `sudo -n setpriv` and `python3` in job `core`; both are on the runner today | P6.1 | — |
-| first expert | `inim-mcp` in the list of job `msrv` | P6.5 | — |
-| first expert | the stand | P6.6 | — |
-| the next close-out | the register's line "Phase 6 and later … the gate of the phase before" with S1 | — | — |
+| Who | What | For |
+|---|---|---|
+| second expert | consent to `resolve` in `node_api.rs`, with a rule for more than one present conversation (R-20): done in P6.1, row AG7 | P6.1 |
+| second expert | **the former conversation is only read**, as the specification says: the node refuses to write or change there (`conversation_closed`), from the transaction in which the new contact is accepted. It remembers for each contact which conversation is the present one (`Node::conversation_with`); `resolve` asks it from then on. In a small patch after P5.2 | R-7, R-8, R-20; no patch of Phase 6 waits for it |
+| second expert | **the events in the node's transactions** (ADR §10), the table `events` with them; the conversation and `app_event_id` in `MessageInvalidated` and `MessageRestored`; no `Message` for kind 30078. In the same patch | P6.2b |
+| second expert | the very same event handed to `send_app_event` again changes nothing (row DL12), but for a message withdrawn before it left | P6.2a |
+| second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
+| first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
+| first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
+| first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
+| first expert | the stand | P6.6 |
 
 ## 6. Risks
 
@@ -237,7 +254,7 @@ sockets, locking and limits are tested on the daemon as a process, as in
 ## 7. CI
 
 Every row of P6.1 runs in job `core`. `core-evidence.sh`: the test names in
-C1, `MIN_TESTS` raised, and a new check that the line `AG18 another user: ok`
-is there, so that this row is never skipped in silence. Job `msrv` builds
-`inim-core`, `inim-ipc` and `inim-cli` as before. The stand is not touched
-before P6.6.
+C1, `MIN_TESTS` raised, and in C8 the line `AG18 another user: ok` among those
+that have to be in the report, so that this row is never skipped in silence.
+Job `msrv` builds `inim-core`, `inim-ipc` and `inim-cli` as before. The stand
+is not touched before P6.6.

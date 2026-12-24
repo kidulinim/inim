@@ -92,7 +92,10 @@ profile id, mode, KDF parameters, so an edited header fails closed):
   token are replaced only while holding it.
 - Access: 0700 directory, 0600 socket, `SO_PEERCRED` uid = daemon uid
   (otherwise closed without a byte), first request `hello` with the owner
-  token (constant-time compare; a bad hello closes the connection).
+  token (constant-time compare; a bad hello closes the connection). Since
+  Phase 6 patch P6.1 also with the token of an agent, a second socket for
+  agents, 10 s for the `hello`, and the daemon's memory closed to other
+  programs of its user ([ADR-015](../adr/ADR-015-agent-api.md)).
 - JSON-RPC 2.0, one object per line, ≤ 1 MiB; strict parameters
   (`deny_unknown_fields`); secret parameters parsed straight into
   zeroize-on-drop structs; requests are logged by method name and outcome

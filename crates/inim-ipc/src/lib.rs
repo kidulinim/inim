@@ -7,9 +7,13 @@
 //! 2. the daemon checks the peer's uid (`SO_PEERCRED`) equals its own and
 //!    closes the connection without data otherwise;
 //! 3. the first request must be `hello` with the owner token from
-//!    `<profile>/ipc.token` (0600, new random value at every daemon start).
-//!    Phase 6 adds agent tokens with capabilities; "database unlocked" never
-//!    implies any capability (§10.3).
+//!    `<profile>/ipc.token` (0600, new random value at every daemon start),
+//!    or with the token of an agent ([`agents`], ADR-015), which may do what
+//!    its rights say; "database unlocked" never implies any capability
+//!    (§10.3).
+//!
+//! A second socket (`inimd --agent-socket`) takes agent tokens only, from
+//! whoever the file system lets connect.
 //!
 //! No network listener exists. Errors carry a stable machine code in
 //! `error.data.code` (§10.3 "structured errors"); mutating methods return
@@ -56,6 +60,9 @@ pub struct ErrorData {
     /// `no_such_offer`, …), stable per reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// With `permission_denied`: the capability that is lacking, or `owner`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, thiserror::Error)]
@@ -77,6 +84,7 @@ impl RpcError {
                 code: code.to_owned(),
                 retry_after_s: None,
                 reason: None,
+                needs: None,
             }),
         }
     }
@@ -103,7 +111,34 @@ impl RpcError {
         RpcError::app("invalid_params", msg)
     }
     pub fn unauthorized() -> Self {
-        RpcError::app("unauthorized", "send hello with the owner token first")
+        RpcError::app("unauthorized", "send hello with a valid token first")
+    }
+
+    /// An agent's call without the right it needs. One text for a capability,
+    /// whatever was asked for: it must not tell whether there is such a
+    /// contact or conversation (ADR-015 §5).
+    pub fn permission_denied(needs: &str) -> Self {
+        let mut e = RpcError::app(
+            "permission_denied",
+            if needs == "owner" {
+                "only the owner may do this".to_owned()
+            } else {
+                format!("this token lacks {needs} for this call")
+            },
+        );
+        if let Some(d) = e.data.as_mut() {
+            d.needs = Some(needs.to_owned());
+        }
+        e
+    }
+
+    /// Too much, too fast; or, with `locked`, come back later.
+    pub fn retry_after(code: &str, message: impl Into<String>, seconds: u64) -> Self {
+        let mut e = RpcError::app(code, message);
+        if let Some(d) = e.data.as_mut() {
+            d.retry_after_s = Some(seconds);
+        }
+        e
     }
 
     /// The stable machine code, if any.
@@ -112,8 +147,10 @@ impl RpcError {
     }
 }
 
-/// JSON-RPC numeric codes. `error.data.code` is the stable identifier;
-/// the number only follows JSON-RPC conventions.
+/// JSON-RPC numeric codes. `error.data.code` is the stable identifier. The
+/// numbers of INIM's own codes lie outside -32768 … -32000: JSON-RPC keeps
+/// that range for itself, and MCP gives meanings of its own to some of it
+/// (-32002, -32020, -32021; ADR-015 §8).
 pub fn rpc_code(app: &str) -> i64 {
     match app {
         "parse_error" => -32700,
@@ -121,28 +158,29 @@ pub fn rpc_code(app: &str) -> i64 {
         "method_not_found" => -32601,
         "invalid_params" => -32602,
         "internal" => -32603,
-        "unauthorized" => -32001,
-        "locked" => -32002,
-        "not_initialized" => -32003,
-        "already_initialized" => -32004,
-        "bad_secret" => -32005,
-        "rate_limited" => -32006,
-        "identity_exists" => -32007,
-        "no_identity" => -32008,
-        "confirmation_required" => -32009,
-        "wrong_unlock_method" => -32010,
-        "keyfile_insecure" => -32011,
-        "storage_integrity" | "schema_too_new" | "sqlcipher_unavailable" => -32012,
-        "unsupported" => -32013,
-        "no_router" => -32014,
-        "refused" => -32015,
-        "not_found" => -32016,
-        "no_conversation" => -32017,
-        "ambiguous_conversation" => -32018,
-        "node_failed" => -32019,
-        "access_revoked" => -32020,
-        "engine" => -32021,
-        _ => -32000,
+        "unauthorized" => -31001,
+        "locked" => -31002,
+        "not_initialized" => -31003,
+        "already_initialized" => -31004,
+        "bad_secret" => -31005,
+        "rate_limited" => -31006,
+        "identity_exists" => -31007,
+        "no_identity" => -31008,
+        "confirmation_required" => -31009,
+        "wrong_unlock_method" => -31010,
+        "keyfile_insecure" => -31011,
+        "storage_integrity" | "schema_too_new" | "sqlcipher_unavailable" => -31012,
+        "unsupported" => -31013,
+        "no_router" => -31014,
+        "refused" => -31015,
+        "not_found" => -31016,
+        "no_conversation" => -31017,
+        "ambiguous_conversation" => -31018,
+        "node_failed" => -31019,
+        "access_revoked" => -31020,
+        "engine" => -31021,
+        "permission_denied" => -31022,
+        _ => -31000,
     }
 }
 
@@ -180,6 +218,7 @@ pub const ERROR_CODES: &[&str] = &[
     "node_failed",
     "access_revoked",
     "engine",
+    "permission_denied",
 ];
 
 #[derive(Debug, Serialize)]
@@ -235,7 +274,7 @@ pub const METHODS: &[MethodSpec] = &[
         name: "hello",
         mutating: false,
         secret_params: true,
-        summary: "authenticate with the owner token; returns API version and state",
+        summary: "authenticate with the owner token or an agent's; returns API version and state",
     },
     MethodSpec {
         name: "describe",
@@ -444,6 +483,24 @@ pub const METHODS: &[MethodSpec] = &[
     ),
     m("offers.accept", true, "accept a waiting transport offer"),
     m("offers.refuse", true, "refuse a waiting transport offer"),
+    // Phase 6 patch P6.1 (ADR-015): agents, for the owner alone.
+    m(
+        "agents.create",
+        true,
+        "a token for a program, with its rights; the token is shown once",
+    ),
+    m(
+        "agents.list",
+        false,
+        "agents: rights, ends, connections; never a token",
+    ),
+    m("agents.grant", true, "give an agent one more right"),
+    m(
+        "agents.revoke",
+        true,
+        "revoke one right of an agent, or its token: its connections end",
+    ),
+    m("agents.renew", true, "set a new end for an agent's token"),
 ];
 
 const fn m(name: &'static str, mutating: bool, summary: &'static str) -> MethodSpec {
@@ -457,6 +514,24 @@ const fn m(name: &'static str, mutating: bool, summary: &'static str) -> MethodS
 
 pub fn method_spec(name: &str) -> Option<&'static MethodSpec> {
     METHODS.iter().find(|m| m.name == name)
+}
+
+/// The methods as `describe` lists them: with who may call each
+/// (`capabilities`: `["owner"]`, `[]` for every agent, or those of which one
+/// is enough).
+pub fn methods_json() -> Vec<Value> {
+    METHODS
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "name": m.name,
+                "mutating": m.mutating,
+                "secret_params": m.secret_params,
+                "summary": m.summary,
+                "capabilities": agents::need(m.name).names(),
+            })
+        })
+        .collect()
 }
 
 // ---- parameters --------------------------------------------------------------
@@ -518,6 +593,7 @@ pub struct AuditParams {
 #[serde(deny_unknown_fields)]
 pub struct NoParams {}
 
+pub mod agents;
 mod node;
 pub use node::*;
 
@@ -550,13 +626,14 @@ pub fn write_token(path: &Path) -> std::io::Result<Zeroizing<String>> {
     Ok(token)
 }
 
-/// Reads the owner token; refuses a file group/others can read.
+/// Reads a token (the owner's, an agent's); refuses a file group/others can
+/// read.
 pub fn read_token(path: &Path) -> std::io::Result<Zeroizing<String>> {
     let md = std::fs::metadata(path)?;
     if md.permissions().mode() & 0o077 != 0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "ipc.token is readable by group/others",
+            "the token file is readable by group/others",
         ));
     }
     let mut s = Zeroizing::new(String::new());
@@ -689,7 +766,37 @@ mod tests {
         assert_eq!(names.len(), METHODS.len());
         for c in ["locked", "bad_secret", "unauthorized", "invalid_params"] {
             assert!(ERROR_CODES.contains(&c));
-            assert_ne!(rpc_code(c), -32000);
+            assert_ne!(rpc_code(c), -31000);
+        }
+    }
+
+    /// AG20: the names of the errors are what they were, one more; the
+    /// numbers of INIM's own lie outside the range JSON-RPC and MCP keep for
+    /// themselves.
+    #[test]
+    fn ag20_error_numbers() {
+        const NAMES: &str = "parse_error invalid_request method_not_found invalid_params internal
+            unauthorized locked not_initialized already_initialized already_unlocked bad_secret
+            rate_limited wrong_unlock_method keyfile_insecure identity_exists no_identity
+            confirmation_required profile_header_invalid schema_too_new storage_integrity
+            sqlcipher_unavailable unsupported storage io no_router refused not_found
+            no_conversation ambiguous_conversation node_failed access_revoked engine
+            permission_denied";
+        assert_eq!(ERROR_CODES, NAMES.split_whitespace().collect::<Vec<_>>());
+        let standard = [-32700, -32600, -32601, -32602, -32603];
+        for (c, want) in ERROR_CODES.iter().zip(standard) {
+            assert_eq!(rpc_code(c), want, "{c}");
+        }
+        for c in &ERROR_CODES[standard.len()..] {
+            let n = rpc_code(c);
+            assert!(!(-32768..=-32000).contains(&n), "{c}: {n}");
+        }
+        for (c, n) in [
+            ("locked", -31002),
+            ("access_revoked", -31020),
+            ("permission_denied", -31022),
+        ] {
+            assert_eq!(rpc_code(c), n, "{c}");
         }
     }
 
@@ -705,7 +812,7 @@ mod tests {
             Err(RpcError::app("locked", "the profile is locked")),
         );
         let v: Value = serde_json::from_slice(&e).expect("json");
-        assert_eq!(v["error"]["code"], -32002);
+        assert_eq!(v["error"]["code"], -31002);
         assert_eq!(v["error"]["data"]["code"], "locked");
     }
 

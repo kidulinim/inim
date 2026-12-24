@@ -36,6 +36,9 @@ zeroize.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# real conversations without a network (src/agent_gate/tests.rs, Phase 6
+# patch P6.1); never in the shipped binary
+inim-node = { workspace = true, features = ["sim"] }
 tempfile.workspace = true
 serde_json.workspace = true
 # the stand rows (tests/e2e_stand.rs): the floodfills' identity hashes

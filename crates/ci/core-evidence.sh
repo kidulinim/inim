@@ -13,7 +13,8 @@
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
 #       LN1 … LN4, NB1 … NB9, RU1 … RU5, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
-#       sends_refused_rule) is listed as "... ok"
+#       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
+#       AG23), is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -37,7 +38,8 @@
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2; the DL and OB lines of
-#       p5-test-matrix.md)
+#       p5-test-matrix.md; the AG lines of p6-test-matrix.md, among them
+#       "AG18 another user: ok", so that this row is never skipped in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
@@ -49,7 +51,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=142
+MIN_TESTS=410
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -390,6 +392,39 @@ bx17_the_first_seconds
 ob21_eight_operations_at_a_time
 a_peer_that_is_away
 withdrawn_while_the_peer_is_away
+ag1_tokens
+ag1_token_in_the_database
+ag1_rights_over_a_restart
+ag2_hello
+ag3_locked_profile
+ag4_method_table
+ag4_closed_by_default
+ag5_read_scope
+ag6_send_scope
+ag7_contact_added_again
+ag7_two_present_conversations
+ag8_rights_end_at_once
+ag9_events
+ag9_every_type_of_event
+ag10_info
+ag11_its_own
+ag12_auto_accept
+ag13_rates
+ag13_buckets_and_windows
+ag13_node_time
+ag13_calls
+ag14_audit
+ag14_the_last_rows_of_an_agent
+ag15_row_before_the_action
+ag16_idle_lock
+ag16_the_lock_does_not_wait_for_an_agent
+ag17_agent_socket_path
+ag18_another_user
+ag19_connections
+ag20_error_numbers
+ag21_cli
+ag22_existing_profile
+ag23_memory_is_closed
 "
 
 overall="$OVERALL"
@@ -452,7 +487,8 @@ if [ -f p3-report.txt ]; then
            '^BX9 ' '^BX10 ' '^BX11 ' '^BX12 ' '^BX13 ' '^BX14 ' '^BX15 ' '^BX16 ' \
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
            '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 ' \
-           '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^BX17 '; do
+           '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^BX17 ' \
+           '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

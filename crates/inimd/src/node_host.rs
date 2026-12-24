@@ -86,6 +86,7 @@ impl EventLog {
 
     /// Appends `body` (an object with `type`) with its id and time.
     pub fn push(&self, mut body: Value) {
+        debug_assert!(body.get("id").is_none(), "`id` is the event's number");
         if let Ok(mut g) = self.inner.lock() {
             let id = g.next;
             g.next += 1;
@@ -107,23 +108,35 @@ impl EventLog {
     /// Events with an id above `since`, at most `limit`; and whether older
     /// events than the first returned were dropped from memory (`gap`).
     pub fn since(&self, since: u64, limit: usize) -> (Vec<Value>, bool) {
+        let (events, gap, _) = self.since_shown(since, limit, |e| Some(e.clone()));
+        (events, gap)
+    }
+
+    /// [`Self::since`] for a caller that may not see everything: `show` gives
+    /// an event as it may be seen, or `None`. What is hidden is passed over
+    /// and does not count for `limit`; the last part is the id to go on from.
+    pub fn since_shown(
+        &self,
+        since: u64,
+        limit: usize,
+        show: impl Fn(&Value) -> Option<Value>,
+    ) -> (Vec<Value>, bool, u64) {
         let Ok(g) = self.inner.lock() else {
-            return (vec![], false);
+            return (vec![], false, since);
         };
-        let first = g
-            .buf
-            .front()
-            .and_then(|v| v["id"].as_u64())
-            .unwrap_or(g.next);
+        let id_of = |v: &Value| v["id"].as_u64().unwrap_or(0);
+        let first = g.buf.front().map_or(g.next, id_of);
         let gap = since + 1 < first && since < g.next - 1;
-        let out = g
-            .buf
-            .iter()
-            .filter(|v| v["id"].as_u64().is_some_and(|i| i > since))
-            .take(limit)
-            .cloned()
-            .collect();
-        (out, gap)
+        let mut out = Vec::new();
+        let mut next = since;
+        for e in g.buf.iter().filter(|e| id_of(e) > since) {
+            if out.len() == limit {
+                break;
+            }
+            next = id_of(e);
+            out.extend(show(e));
+        }
+        (out, gap, next)
     }
 }
 

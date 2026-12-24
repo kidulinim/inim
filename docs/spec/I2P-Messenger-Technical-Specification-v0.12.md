@@ -665,7 +665,7 @@ Sender fan-out to each reachable member, independent per-member state, gossip/sy
 Two SQLCipher databases per profile, both in the profile directory (0700), keys derived from the profile's root key (§9.3):
 
 - **Engine database** (`storage-sqlite`, schema and migrations owned by the MDK tag): MLS state, groups, KeyPackages, inbound transport records, the message timeline. One-way migrations; downgrades unsupported.
-- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `kp_issued` (KeyPackages issued per peer, §6.4), `messages` (delivered and sent Marmot app payloads), `profiles` (newest valid profile event per npub, §5.4), `petnames`, `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. Migration 0002 (Phase 3) adds `peer_auth` (Destination only), `kp_issued`, `messages`, `profiles`, `petnames`; 0011 (Phase 5) `own_events` and `delivery` (the state of each own message at each recipient), 0012 `changes` (own changes of groups that wait or are under way).
+- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `kp_issued` (KeyPackages issued per peer, §6.4), `messages` (delivered and sent Marmot app payloads), `profiles` (newest valid profile event per npub, §5.4), `petnames`, `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. Migration 0002 (Phase 3) adds `peer_auth` (Destination only), `kp_issued`, `messages`, `profiles`, `petnames`; 0011 (Phase 5) `own_events` and `delivery` (the state of each own message at each recipient), 0012 `changes` (own changes of groups that wait or are under way); 0013 (Phase 6) `agent_tokens`, `agent_permissions`, `agent_made` (what each agent made).
 
 INIM tables never duplicate engine state (no INIM `mls_state`, `conversations` or `key_packages` tables, and no INIM outbox of ciphertext: the engine's frozen fanout is the outbox, ADR-021; what is not encrypted yet waits in `messages` and `changes`). The engine keeps transport records only for convergence and releases them, so the **delivered app payloads are the application's**: INIM keeps them in `messages`, keyed by the engine's MLS message id and unique by app event id per group (ADR-007, corrected in Phase 3; v0.12 said "no INIM `messages` table").
 
@@ -734,6 +734,9 @@ inim messages <conv> [--since CURSOR]
 inim events --follow [--since CURSOR]
 inim group create|add|remove|leave …
 inim transit show|set --enabled --share 20
+inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow <capability>]… [--ttl 90d] [--token-file <file>]
+inim agents list | grant <id> … | revoke <id> [--right N] | renew <id>   # tokens and rights of agents (ADR-015)
+inim --token-file <file> [--socket <path>] <any command>   # as that agent
 inim --format json <any command>
 ```
 
@@ -741,7 +744,7 @@ inim --format json <any command>
 
 Goal: an AI agent or script can run the whole messenger lifecycle reliably, unattended, without a human screen.
 
-- **Protocol:** JSON-RPC 2.0, newline-delimited, over stdio (`inim agent`) or a local Unix socket/named pipe with a strong local token. No network listener by default.
+- **Protocol:** JSON-RPC 2.0, newline-delimited, over stdio (`inim agent`) or a local Unix socket/named pipe with a strong local token. No network listener by default. A second socket (`inimd --agent-socket`, off by default) is for agents under another user or in a container; it never takes the owner token (added 2026-12-25, ADR-015).
 - **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`.
 - **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively.
 - **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state.
@@ -749,7 +752,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.
 - **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.
 - **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
-- **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by contact/conversation, with rate limits), `contacts.manage`, `invite.create`, `invite.accept`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability.
+- **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by conversation, with rate limits), `contacts.manage`, `invite.create`, `invite.accept`, `search` (looking for a person by npub, §6.5; added 2026-12-25), `approvals.resolve`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability. A right is for a conversation, not for a person: a contact that comes back is a new acquaintance (§6.5), and the owner gives it anew (ADR-015).
 - **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy.
 - **Two operating modes:** *owner mode* (the agent holds the identity and runs unattended; policies `auto_accept` allowed) and *delegate mode* (the agent acts on a human's profile under limited capabilities).
 - **Audit:** security-relevant actions are logged without plaintext or secrets.

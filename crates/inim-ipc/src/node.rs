@@ -147,13 +147,17 @@ pub struct SendParams {
 }
 
 /// `messages.list`: `conv` as `send_message`'s `to`; the last `limit`
-/// messages (default 50, at most 1000), oldest first.
+/// messages (default 50, at most 1000), oldest first. `service: false`:
+/// without those INIM's nodes write each other (kind 30078: profiles, new
+/// addresses); an agent never gets them.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessagesParams {
     pub conv: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<bool>,
 }
 
 /// `wait_events`: events with an id above `since`, waiting up to

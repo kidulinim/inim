@@ -1,0 +1,612 @@
+//! What an agent's call may touch (ADR-015 §4, §5): checked on the node's
+//! thread, after the conversation was found and before anything is done, in
+//! one job with the method itself, which stays the one of `node_api`.
+//!
+//! A refusal does not tell: a contact outside the agent's rights, a stranger
+//! and an id that does not exist get the same answer.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use inim_core::agents::{AgentId, Made};
+use inim_core::audit::{self, Outcome};
+use inim_core::{Core, CoreError};
+use inim_ipc::agents::{Capability, need};
+use inim_ipc::{
+    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessagesParams, RpcError,
+    SearchStartParams, SendParams, parse_params,
+};
+use inim_mls::cgka_traits::CgkaEngine;
+use inim_mls::cgka_traits::types::GroupId;
+use inim_node::profile::INIM_APP_KIND;
+use inim_node::{Node, SearchState, SearchView};
+use serde::Serialize;
+use serde_json::value::RawValue;
+use serde_json::{Map, Value, json};
+
+use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, Reach, View, Why};
+use crate::node_api::{node_err, node_job, parse_id16, parse_npub, resolve};
+use crate::node_host::Job;
+use crate::server::{Daemon, core_err};
+
+#[cfg(test)]
+mod tests;
+
+/// Takes an agent's calls to the node.
+#[derive(Debug, Clone)]
+pub struct Gate {
+    agents: Arc<Agents>,
+    core: Arc<Mutex<Core>>,
+}
+
+// ---- conversations -------------------------------------------------------------
+
+/// The other one of a conversation of two.
+fn peer_of(n: &Node, group: &[u8]) -> Option<[u8; 32]> {
+    let members: BTreeSet<Vec<u8>> = n
+        .host()
+        .engine
+        .members(&GroupId::new(group.to_vec()))
+        .ok()?
+        .iter()
+        .map(|m| m.id.as_slice().to_vec())
+        .collect();
+    let me = n.npub().to_vec();
+    if members.len() != 2 || !members.contains(&me) {
+        return None;
+    }
+    members
+        .into_iter()
+        .find(|m| *m != me)
+        .and_then(|m| m.try_into().ok())
+}
+
+/// Whether `group` is a 1:1 conversation its contact has left behind: removed
+/// and added again, it has another one now, or will in a moment.
+pub fn is_former(n: &Node, group: &[u8]) -> Result<bool, RpcError> {
+    let Some(peer) = peer_of(n, group) else {
+        return Ok(false);
+    };
+    let before = n.db().groups_before(&peer).map_err(node_err)?;
+    Ok(before.iter().any(|g| g == group))
+}
+
+/// The conversation the owner names for a right, and whose it is. Several
+/// with one npub: the owner has to give the id of the one that is meant.
+pub fn for_owner(n: &Node, conv: &str) -> Result<(Vec<u8>, Option<[u8; 32]>), RpcError> {
+    let g = resolve(n, conv)?;
+    let peer = peer_of(n, &g);
+    Ok((g, peer))
+}
+
+/// The conversation an agent names, if its rights reach it.
+fn reached(n: &Node, reach: &Reach, conv: &str, needs: &str) -> Result<Vec<u8>, RpcError> {
+    match resolve(n, conv) {
+        Ok(g) if reach.covers(&g) => Ok(g),
+        // It may see them all: it hears what the owner does. So does whoever
+        // names nothing that could be a conversation.
+        Err(e) if reach.all || e.app_code() == Some("invalid_params") => Err(e),
+        _ => Err(RpcError::permission_denied(needs)),
+    }
+}
+
+// ---- the call --------------------------------------------------------------------
+
+fn raw_of<T: Serialize>(p: &T) -> Result<Box<RawValue>, RpcError> {
+    serde_json::value::to_raw_value(p).map_err(|e| RpcError::app("internal", e.to_string()))
+}
+
+fn not_found(what: &str) -> RpcError {
+    RpcError::app("not_found", format!("no such {what}"))
+}
+
+/// The key of a request of mine: an invitation's id is its inviter's choice.
+fn request_key(id: &[u8; 16], inviter: &[u8; 32]) -> Vec<u8> {
+    [&id[..], &inviter[..]].concat()
+}
+
+/// A request of mine that waits for its inviter's answer: using the
+/// invitation again sends nothing new.
+fn waits(state: Option<&str>) -> bool {
+    matches!(state, Some("requested" | "acknowledged"))
+}
+
+fn is_open(s: &SearchView) -> bool {
+    matches!(
+        s.state,
+        SearchState::Placing | SearchState::Kept | SearchState::TodayOnly | SearchState::Blocked
+    )
+}
+
+/// Whether the call changes something; two methods only read without their
+/// parameter.
+pub fn changes(method: &str, raw: Option<&RawValue>) -> bool {
+    let given = |key: &str| {
+        raw.and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
+            .is_some_and(|v| !v[key].is_null())
+    };
+    match method {
+        "box.reading" => given("reading"),
+        "offers.policy" => given("policy"),
+        m => inim_ipc::method_spec(m).is_some_and(|s| s.mutating),
+    }
+}
+
+impl Gate {
+    pub fn new(d: &Daemon) -> Gate {
+        Gate {
+            agents: d.agents.clone(),
+            core: d.core.clone(),
+        }
+    }
+
+    fn core<T>(&self, f: impl FnOnce(&Core) -> Result<T, CoreError>) -> Result<T, RpcError> {
+        // Only for a moment: nobody holds this lock while waiting for the
+        // node's thread.
+        let g = self
+            .core
+            .lock()
+            .map_err(|_| RpcError::app("internal", "core state poisoned"))?;
+        f(&g).map_err(core_err)
+    }
+
+    /// The method `method` for the agent `id`; `now` in unix ms.
+    pub fn run(
+        &self,
+        n: &mut Node,
+        now: u64,
+        id: &AgentId,
+        method: &str,
+        raw: Option<&RawValue>,
+    ) -> Result<Value, RpcError> {
+        let began = Instant::now();
+        let r = self.checked(n, now, id, method, raw);
+        self.agents
+            .used_node(id, began.elapsed(), self.agents.clock());
+        r
+    }
+
+    /// Writes down that the gate did not let a call pass: for want of a right
+    /// or, with a reason, for what is open already.
+    fn refused(&self, id: &AgentId, method: &str, e: RpcError) -> RpcError {
+        let d = e.data.as_ref();
+        let why = match (e.app_code(), d.and_then(|d| d.reason.as_deref())) {
+            (Some("permission_denied"), _) => {
+                Why::Needs(d.and_then(|d| d.needs.as_deref()).unwrap_or("-"))
+            }
+            (Some("refused"), Some(reason)) => Why::Reason(reason),
+            _ => return e,
+        };
+        let noted = self.core(|c| self.agents.note_refusal(c, id, method, why));
+        if let Err(e) = noted {
+            tracing::error!(error = %e, "a refusal is not in the audit log");
+        }
+        e
+    }
+
+    fn checked(
+        &self,
+        n: &mut Node,
+        now: u64,
+        id: &AgentId,
+        method: &str,
+        raw: Option<&RawValue>,
+    ) -> Result<Value, RpcError> {
+        // Its form first: a call that is not well-formed asked for nothing.
+        drop(node_job(method, raw).ok_or_else(|| RpcError::method_not_found(method))??);
+        let view = self.agents.view(id, now / 1000).map_err(Gone::error)?;
+        let needs = need(method);
+        let params = if view.may(needs) {
+            self.look(n, now, &view, method, raw)
+        } else {
+            Err(RpcError::permission_denied(needs.name()))
+        }
+        .map_err(|e| self.refused(id, method, e))?;
+        let params = params.as_deref().or(raw);
+        let job = node_job(method, params).ok_or_else(|| RpcError::method_not_found(method))??;
+        let act = || {
+            let v = job(n, now)?;
+            if let Some((kind, object)) = made_by(method, &v)
+                && let Err(e) =
+                    self.core(|c| self.agents.note_made(c, now / 1000, id, kind, &object))
+            {
+                tracing::error!(error = %e, "who made it is not written down");
+            }
+            Ok(v)
+        };
+        let answer = if changes(method, raw) {
+            self.written_down(now / 1000, id, method, params, act)?
+        } else {
+            act()?
+        };
+        Ok(self.cut(&view, method, answer))
+    }
+
+    /// Acts with a row in the audit log. The row comes first: without it
+    /// nothing happens, and one that is not completed says so.
+    fn written_down(
+        &self,
+        now: u64,
+        id: &AgentId,
+        method: &str,
+        params: Option<&RawValue>,
+        act: impl FnOnce() -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError> {
+        let row = self.core(|c| audit::begin(c.for_agents()?, now, id, method))?;
+        let result = act();
+        let (outcome, detail) = record_of(method, params, &result);
+        if let Err(e) = self.core(|c| audit::finish(c.for_agents()?, row, outcome, Some(detail))) {
+            tracing::error!(error = %e, "a row of the audit log is not completed");
+        }
+        result
+    }
+
+    /// Whether the call may touch what it names; texts and people approached
+    /// are counted here. Returns the parameters to go on with, if they are
+    /// others: the conversation as it was found, so that the method takes the
+    /// very one that was checked.
+    fn look(
+        &self,
+        n: &Node,
+        now: u64,
+        v: &View,
+        method: &str,
+        raw: Option<&RawValue>,
+    ) -> Result<Option<Box<RawValue>>, RpcError> {
+        let own = |kind, object: &[u8]| self.agents.made_by(&v.id, kind, object);
+        let agents = |kind, object: &[u8]| self.agents.made_by_an_agent(kind, object);
+        match method {
+            "messages.list" => {
+                let mut p: MessagesParams = parse_params(raw)?;
+                p.conv = hex::encode(reached(n, &v.read, &p.conv, "read")?);
+                // what the nodes write each other is nothing to read
+                p.service = Some(false);
+                return raw_of(&p).map(Some);
+            }
+            "send_message" => {
+                let mut p: SendParams = parse_params(raw)?;
+                let g = reached(n, &v.send, &p.to, "send")?;
+                if is_former(n, &g)? {
+                    return Err(if v.send.all {
+                        RpcError::refused("former_conversation")
+                    } else {
+                        RpcError::permission_denied("send")
+                    });
+                }
+                self.agents.take_text(v, self.agents.clock())?;
+                p.to = hex::encode(g);
+                return raw_of(&p).map(Some);
+            }
+            "invite.create" => {
+                let p: InviteCreateParams = parse_params(raw)?;
+                if p.auto_accept {
+                    // the owner's to allow (P6.3)
+                    return Err(RpcError::permission_denied("owner"));
+                }
+                let rows = n.db().invite_outs().map_err(node_err)?;
+                let open = rows.iter().filter(|r| r.state == "outstanding");
+                if open.filter(|r| agents(Made::Invite, &r.id)).count() >= AGENT_INVITES {
+                    return Err(RpcError::refused("invitations_full"));
+                }
+            }
+            "invite.state" | "invite.revoke" => {
+                let p: IdParams = parse_params(raw)?;
+                if !own(Made::Invite, &parse_id16(&p.id)?) {
+                    return Err(not_found("invitation"));
+                }
+            }
+            "invite.accept" => {
+                let p: InviteAcceptParams = parse_params(raw)?;
+                let i = n.preview_invitation(&p.uri, now).map_err(node_err)?;
+                let state = n.enrollment_state(&i.id, &i.npub).map_err(node_err)?;
+                let contact = n.db().is_active_peer(&i.npub).map_err(node_err)?;
+                let pending = waits(state.as_deref());
+                if (pending || (contact && state.is_some()))
+                    && own(Made::Request, &request_key(&i.id, &i.npub))
+                {
+                    // its own, again: the node answers with the first one
+                    return Ok(None);
+                }
+                self.agents.take_approach(&v.id, self.agents.clock())?;
+                // Somebody else's request is not to become this agent's: the
+                // node would answer with that one.
+                if contact {
+                    return Err(RpcError::refused("already_contact"));
+                }
+                if pending {
+                    return Err(RpcError::refused("enrollment_pending"));
+                }
+            }
+            "enrollment.state" => {
+                let p: EnrollmentParams = parse_params(raw)?;
+                let key = request_key(&parse_id16(&p.id)?, &parse_npub(&p.inviter)?);
+                if !own(Made::Request, &key) {
+                    return Err(not_found("enrollment"));
+                }
+            }
+            "search.start" => {
+                let p: SearchStartParams = parse_params(raw)?;
+                let who = parse_npub(&p.npub)?;
+                // before any answer: each says something about that person
+                self.agents.take_approach(&v.id, self.agents.clock())?;
+                let mut open = n.searches().map_err(node_err)?;
+                open.retain(is_open);
+                match open.iter().find(|s| s.npub == who) {
+                    // The node would end that search for the new one.
+                    Some(s) if !own(Made::Search, &s.id) => {
+                        return Err(RpcError::refused("search_open"));
+                    }
+                    Some(_) => {}
+                    None => {
+                        open.retain(|s| agents(Made::Search, &s.id));
+                        if open.len() >= AGENT_SEARCHES {
+                            return Err(RpcError::refused("searches_full"));
+                        }
+                    }
+                }
+            }
+            "search.now" | "search.withdraw" => {
+                let p: IdParams = parse_params(raw)?;
+                if !own(Made::Search, &parse_id16(&p.id)?) {
+                    return Err(not_found("search"));
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// The owner's own job. A public link may be asked again when a request
+    /// to it has ended: the new one is the owner's, whoever made the last.
+    pub fn owners(self, method: &str, raw: Option<&RawValue>, job: Job) -> Job {
+        let uri = match parse_params::<InviteAcceptParams>(raw) {
+            Ok(p) if method == "invite.accept" => p.uri,
+            _ => return job,
+        };
+        Box::new(move |n, now| {
+            let ended = n
+                .preview_invitation(&uri, now)
+                .ok()
+                .map(|i| (i.id, i.npub))
+                .filter(|(id, k)| {
+                    n.enrollment_state(id, k)
+                        .is_ok_and(|s| s.is_some() && !waits(s.as_deref()))
+                });
+            let r = job(n, now)?;
+            if let Some((id, k)) = ended
+                && waits(r["state"].as_str())
+                && let Err(e) = self.core(|c| {
+                    self.agents
+                        .forget_made(c, Made::Request, &request_key(&id, &k))
+                })
+            {
+                tracing::error!(error = %e, "whose request it is now is not written down");
+            }
+            Ok(r)
+        })
+    }
+
+    /// The answer as far as the agent may see it.
+    fn cut(&self, v: &View, method: &str, mut answer: Value) -> Value {
+        if v.has(Capability::ContactsManage) {
+            return answer;
+        }
+        let Some(rows) = answer.as_array_mut() else {
+            return answer;
+        };
+        let own = |r: &Value, kind| {
+            r["id"]
+                .as_str()
+                .and_then(|s| hex::decode(s).ok())
+                .is_some_and(|id| self.agents.made_by(&v.id, kind, &id))
+        };
+        match method {
+            "contacts.list" if !v.read.all => rows.retain_mut(|r| {
+                let Some(c) = r["conversations"].as_array_mut() else {
+                    return false;
+                };
+                c.retain(|g| {
+                    g.as_str()
+                        .and_then(|s| hex::decode(s).ok())
+                        .is_some_and(|g| v.read.covers(&g))
+                });
+                !c.is_empty()
+            }),
+            "invite.list" => rows.retain(|r| own(r, Made::Invite)),
+            "search.list" => rows.retain(|r| own(r, Made::Search)),
+            _ => {}
+        }
+        answer
+    }
+}
+
+/// What the answer says was made.
+fn made_by(method: &str, answer: &Value) -> Option<(Made, Vec<u8>)> {
+    let id = || hex::decode(answer["id"].as_str()?).ok();
+    match method {
+        "invite.create" => Some((Made::Invite, id()?)),
+        // no id when the person's own request was accepted instead
+        "search.start" => Some((Made::Search, id()?)),
+        "invite.accept" => {
+            let inviter = parse_npub(answer["inviter"].as_str()?).ok()?;
+            Some((Made::Request, [id()?, inviter.to_vec()].concat()))
+        }
+        _ => None,
+    }
+}
+
+// ---- audit -------------------------------------------------------------------------
+
+/// What the audit log keeps of a call of the owner to the node (ADR-015 §8):
+/// of what opens or closes the profile to somebody. Not of texts, petnames,
+/// or what is on the screen, nor of a call the node never got.
+pub fn owner_row(
+    method: &str,
+    raw: Option<&RawValue>,
+    result: &Result<Value, RpcError>,
+) -> Option<(Outcome, Value)> {
+    let quiet = matches!(
+        method,
+        "send_message" | "contacts.rename" | "box.screen" | "box.npub_copied"
+    );
+    let unheard = result.as_ref().is_err_and(|e| {
+        matches!(
+            e.app_code(),
+            Some("locked" | "not_initialized" | "no_identity" | "no_router")
+        )
+    });
+    (!quiet && !unheard && changes(method, raw)).then(|| record_of(method, raw, result))
+}
+
+/// Outcome and facts of a call for the audit log: ids, sizes, states and
+/// codes. An npub is its first eight hex digits, as the display shows it.
+/// Never a text, a name, a note, a URI or a token. Of a rejected request only
+/// its id: rejecting leaves nothing (AC-T-30).
+pub fn record_of(
+    method: &str,
+    raw: Option<&RawValue>,
+    result: &Result<Value, RpcError>,
+) -> (Outcome, Value) {
+    let p: Value = raw
+        .and_then(|r| serde_json::from_str(r.get()).ok())
+        .unwrap_or(Value::Null);
+    let a = result.as_ref().unwrap_or(&Value::Null);
+    let short = |v: &Value| {
+        v.as_str()
+            .and_then(|s| parse_npub(s).ok())
+            .map(|k| json!(hex::encode(&k[..4])))
+    };
+    let mut d = Map::new();
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v
+            && !v.is_null()
+        {
+            d.insert(k.to_owned(), v);
+        }
+    };
+    let id = |v: &Value| v["id"].as_str().map(|s| json!(s));
+    match method {
+        "send_message" => {
+            let g = a["group"].as_str().or(p["to"].as_str());
+            put(
+                "conversation",
+                g.filter(|g| !g.starts_with("npub")).map(|g| json!(g)),
+            );
+            put("message", a["app_event_id"].as_str().map(|m| json!(m)));
+            put("bytes", p["text"].as_str().map(|t| json!(t.len())));
+        }
+        "contacts.rename" | "contacts.revoke" | "blocklist.add" | "blocklist.remove"
+        | "offers.accept" | "offers.refuse" => put("npub", short(&p["npub"])),
+        "invite.create" => {
+            put("id", id(a));
+            put("expires_at", Some(a["expires_at"].clone()));
+            put("auto_accept", Some(a["auto_accept"].clone()));
+        }
+        "invite.accept" => {
+            put("id", id(a));
+            put("npub", short(&a["inviter"]));
+            put("link", Some(a["link"].clone()));
+        }
+        "search.start" => {
+            put("id", id(a));
+            put("npub", short(&p["npub"]));
+            put("state", Some(a["state"].clone()));
+        }
+        "requests.accept" => {
+            put("id", id(&p));
+            put("npub", short(&p["npub"]));
+        }
+        "requests.reject" => {
+            put("id", id(&p));
+            put(
+                "blocked",
+                p["block"].as_bool().filter(|b| *b).map(|b| json!(b)),
+            );
+        }
+        "link.create" => put("id", id(a)),
+        "invite.revoke" | "link.revoke" | "search.now" | "search.withdraw" => put("id", id(&p)),
+        "box.reading" => put("reading", Some(p["reading"].clone())),
+        "offers.policy" => put("policy", Some(p["policy"].clone())),
+        _ => {}
+    }
+    let outcome = match result {
+        Ok(_) => Outcome::Ok,
+        Err(e) => {
+            put("code", e.app_code().map(|c| json!(c)));
+            put(
+                "reason",
+                e.data
+                    .as_ref()
+                    .and_then(|x| x.reason.as_deref())
+                    .map(|r| json!(r)),
+            );
+            if e.app_code() == Some("refused") {
+                Outcome::Refused
+            } else {
+                Outcome::Failed
+            }
+        }
+    };
+    (outcome, Value::Object(d))
+}
+
+// ---- events ------------------------------------------------------------------------
+
+/// The event as an agent sees it, if it may (ADR-015 §4). `made`: whether
+/// this agent made an object. **A type that is not named here is hidden.**
+pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<Value> {
+    use Capability::*;
+    let bytes = |k: &str| e[k].as_str().and_then(|s| hex::decode(s).ok());
+    // an event that does not say its conversation is only for who reads all
+    let covered = |r: &Reach| r.all || bytes("group").is_some_and(|g| r.covers(&g));
+    let own = |c, kind, key: &str| v.has(c) && bytes(key).is_some_and(|object| made(kind, &object));
+    let own_invite = || own(InviteCreate, Made::Invite, "invitation_id");
+    let own_request = || {
+        v.has(InviteAccept)
+            && bytes("invitation_id").is_some_and(|id| {
+                e["npub"]
+                    .as_str()
+                    .and_then(|s| parse_npub(s).ok())
+                    .is_some_and(|k| made(Made::Request, &[id, k.to_vec()].concat()))
+            })
+    };
+    let see = match e["type"].as_str()? {
+        "node.started" | "node.stopped" => true,
+        "node.failed" => {
+            // the detail may name files
+            let mut e = e.clone();
+            e.as_object_mut()?.remove("detail");
+            return Some(e);
+        }
+        "message" => e["kind"] != INIM_APP_KIND && covered(&v.read),
+        "message.invalidated"
+        | "message.restored"
+        | "group.created"
+        | "group.invited"
+        | "group.joined"
+        | "group.forked"
+        | "group.recovered"
+        | "group.recovery_parked"
+        | "group.member_recovered"
+        | "group.ended"
+        | "group.returned" => covered(&v.read),
+        // null while the group is being founded
+        "group.change" => !e["group"].is_null() && covered(&v.read),
+        "message.delivery" | "message.not_delivered" => covered(&v.send),
+        "contact.added" | "revocation.changed" | "profile.updated" | "welcome.failed"
+        | "welcome.unusable" => v.has(ContactsManage),
+        "enrollment.established" | "enrollment.failed" => {
+            v.has(ContactsManage) || own_invite() || own_request()
+        }
+        "enrollment.request" => v.has(ApprovalsResolve) || own_invite(),
+        "invitation.expired" => own_invite(),
+        "search.changed" => v.has(ContactsManage) || own(Search, Made::Search, "search_id"),
+        "link.requests" | "box.requests" | "offer.request" | "offer.completed"
+        | "offer.expired" => v.has(ApprovalsResolve),
+        "link.expired" | "lane.migrated" | "peer.key_mismatch" | "credential.rotated"
+        | "bootstrap.expired" | "rotation.overdue" | "card.updated" | "op.failed" => v.has(Admin),
+        _ => false,
+    };
+    see.then(|| e.clone())
+}

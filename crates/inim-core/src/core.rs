@@ -304,6 +304,23 @@ impl Core {
         }
     }
 
+    /// The database for a command of the owner (`agents`, `audit`): counts as
+    /// activity, as every other one.
+    pub fn for_owner(&mut self) -> Result<&rusqlite::Connection> {
+        Ok(self.storage()?.conn())
+    }
+
+    /// The database for a call of an agent: **no activity** (ADR-015 §6). A
+    /// program that asks every few seconds must not keep a person's profile
+    /// open.
+    pub fn for_agents(&self) -> Result<&rusqlite::Connection> {
+        match &self.state {
+            State::Unlocked(u) => Ok(u.storage.conn()),
+            State::Locked => Err(CoreError::Locked),
+            State::Uninitialized => Err(CoreError::NotInitialized),
+        }
+    }
+
     // ---- initialize -------------------------------------------------------
 
     pub fn initialize(&mut self, req: InitRequest) -> Result<InitOutcome> {
