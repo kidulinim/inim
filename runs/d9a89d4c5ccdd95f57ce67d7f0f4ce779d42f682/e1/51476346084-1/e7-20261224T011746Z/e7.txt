@@ -1,0 +1,77 @@
+e7_dest S ident=w2biqp6td7doufgxy5hb27t53kdyvt3nni4qzhpkkz2mfdjboqnq store_hash=sht452avgfzxpagxek5touek4dbdiyghzwb4kdk3j4iw7hj6qnfq router=srv
+e7_dest C1 ident=aoceynjkyil2arraj6s4t2ifyspmm6do6sou2mid7f4zfy3hcwgq store_hash=mthpbugjo46j4qgeu3wzc5w3cynwam3jyrgmtqenmbt7e5kc2tdq router=cli
+e7_dest C2 ident=c3np2wmpx7ufuiiwcbdc7tf7frtw6rsw5krdulvd4rkfi4iix5pq store_hash=6apw7cp7jownaatcu3vhzyxjr74mc3ufkkc22b4xnxhapwcpyq5a router=cli
+E-7 e7: S=w2biqp6td7doufgxy5hb27t53kdyvt3nni4qzhpkkz2mfdjboqnq (srv.keys) on srv; C1, C2 on cli; C1 revoked in S's allowlist only
+srv_identity=w2biqp6td7doufgxy5hb27t53kdyvt3nni4qzhpkkz2mfdjboqnq
+  [S] -> CreateLeaseSet2 (1 leases)
+  [C1] -> CreateLeaseSet2 (1 leases)
+  [C2] -> CreateLeaseSet2 (1 leases)
+e7_c0 S_created=True C1_created=True C2_created=True S_accepted=True S_on_all_floodfills=True S_allowlist=True/2 C1_accepted=True C1_on_all_floodfills=True C1_allowlist=True/1 C2_accepted=True C2_on_all_floodfills=True C2_allowlist=True/1 srv_keyring=True cli_keyring=True subscribe=True
+e7_baseline C1 resolve_S=0 S_identity=True S_resolves=0 C1_identity=True ping=True pong=True
+e7_baseline C2 resolve_S=0 S_identity=True S_resolves=0 C2_identity=True ping=True pong=True
+e7_revoke ok=True allowed=1 revoked=1 ecies_sessions=2,1 time=01:21:37.069
+e7_before core c2_to_s_last20s=20 s_to_c2_last20s=20 c1_to_s_since_revoke=0
+e7_restart core kind=core router=srv gone_ms=0 time=01:23:37.069
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (2 leases)
+e7_back core S create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True verified=True
+e7_failclosed core who=S target=C2 before_keyring=1 no_keyring_line=True after_keyring=0 identity_same=True
+  [C1] -> CreateLeaseSet2 (1 leases)
+e7_revoked_resolve core c1_resolve=0 S_identity=True
+e7_delivery core c2_to_s_s=62.0 s_to_c2_s=61.0 sent_before_restart_c2_to_s=0 sent_before_restart_s_to_c2=0 c2_not_allowlisted=0 s_not_allowlisted=21 c1_to_s_delivered_since_revoke=0 c1_sent_this_phase=49 s_allowlist_keys=1
+e7_before term c2_to_s_last20s=19 s_to_c2_last20s=20 c1_to_s_since_revoke=0
+e7_datadir term router=srv after=term files=5 destinations=0 tags=0 secret_hits=0
+e7_restart term kind=term router=srv stop_ms=728 halted=True relaunched=True i2cp_back_s=0.2 router_keys_unchanged=True time=01:26:49.051
+  [S] -> CreateLeaseSet2 (1 leases)
+e7_back term S create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True verified=True
+e7_failclosed term who=S target=C2 before_keyring=1 no_keyring_line=True after_keyring=0 identity_same=True
+  [C1] -> CreateLeaseSet2 (1 leases)
+e7_revoked_resolve term c1_resolve=0 S_identity=True
+  [C1] -> CreateLeaseSet2 (2 leases)
+e7_delivery term c2_to_s_s=62.8 s_to_c2_s=61.8 sent_before_restart_c2_to_s=0 sent_before_restart_s_to_c2=0 c2_not_allowlisted=0 s_not_allowlisted=21 c1_to_s_delivered_since_revoke=0 c1_sent_this_phase=30 s_allowlist_keys=1
+e7_before kill c2_to_s_last20s=20 s_to_c2_last20s=20 c1_to_s_since_revoke=0
+e7_datadir kill router=srv after=kill files=7 destinations=0 tags=0 secret_hits=0
+e7_restart kill kind=kill router=srv stop_ms=2 halted=True relaunched=True i2cp_back_s=0.2 router_keys_unchanged=True time=01:30:01.852
+  [C2] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (1 leases)
+e7_back kill S create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True verified=True
+e7_failclosed kill who=S target=C2 before_keyring=1 no_keyring_line=True after_keyring=0 identity_same=True
+  [C1] -> CreateLeaseSet2 (1 leases)
+e7_revoked_resolve kill c1_resolve=0 S_identity=True
+e7_delivery kill c2_to_s_s=55.1 s_to_c2_s=54.1 sent_before_restart_c2_to_s=0 sent_before_restart_s_to_c2=0 c2_not_allowlisted=0 s_not_allowlisted=21 c1_to_s_delivered_since_revoke=0 c1_sent_this_phase=30 s_allowlist_keys=1
+e7_before cli c2_to_s_last20s=20 s_to_c2_last20s=20 c1_to_s_since_revoke=0
+e7_datadir cli router=cli after=term files=6 destinations=0 tags=0 secret_hits=0
+e7_restart cli kind=term router=cli stop_ms=827 halted=True relaunched=True i2cp_back_s=0.2 router_keys_unchanged=True time=01:33:06.989
+  [C1] -> CreateLeaseSet2 (1 leases)
+  [C2] -> CreateLeaseSet2 (1 leases)
+e7_back cli C1 create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True
+e7_back cli C2 create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True
+e7_failclosed cli who=C2 target=S before_keyring=1 no_keyring_line=True after_keyring=0 identity_same=True
+e7_revoked_resolve cli c1_resolve=0 S_identity=True
+e7_delivery cli c2_to_s_s=26.0 s_to_c2_s=27.0 sent_before_restart_c2_to_s=0 sent_before_restart_s_to_c2=0 c2_not_allowlisted=0 s_not_allowlisted=152 c1_to_s_delivered_since_revoke=0 c1_sent_this_phase=21 s_allowlist_keys=1
+e7_before reset c2_to_s_last20s=20 s_to_c2_last20s=20 c1_to_s_since_revoke=0
+e7_datadir reset router=srv after=term files=6 destinations=0 tags=0 secret_hits=0
+e7_restart reset kind=term router=srv stop_ms=1036 halted=True relaunched=True i2cp_back_s=0.2 router_keys_unchanged=False router_keys_new=True time=01:35:43.950
+  [S] -> CreateLeaseSet2 (1 leases)
+e7_back reset S create_attempts=1 created=True allowlist_enabled=True allowlist_keys=1 accepted=True on_all_floodfills=True verified=True
+e7_failclosed reset who=S target=C2 before_keyring=1 no_keyring_line=True after_keyring=0 identity_same=True
+  [C1] -> CreateLeaseSet2 (1 leases)
+e7_revoked_resolve reset c1_resolve=0 S_identity=True
+e7_delivery reset c2_to_s_s=33.4 s_to_c2_s=32.4 sent_before_restart_c2_to_s=0 sent_before_restart_s_to_c2=0 c2_not_allowlisted=0 s_not_allowlisted=21 c1_to_s_delivered_since_revoke=0 c1_sent_this_phase=30 s_allowlist_keys=1
+e7_end s_allowlist_keys=1 s_not_allowlisted=21 c1_to_s_delivered_since_revoke=0 sent_C1_S=758 sent_C2_S=728 sent_S_C2=677
+DONE (e7: facts recorded; rows checked by e7-verdict.py)
+
+---- E-7 stand rows (e7-test-matrix.md) ----
+srv_store_hash=sht452avgfzxpagxek5touek4dbdiyghzwb4kdk3j4iw7hj6qnfq
+  OK(e7): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  OK(e7): C0: S, C1, C2 created at the first attempt, accepted, on both floodfills; allowlists from the session options (S 2 keys, C1 and C2 1); key rings both ways; two-way baseline for C1 and C2
+  OK(e7): 1: C1 leaves S's allowlist (allowed 1, its session revoked); S's LeaseSet still lists C1
+  OK(e7): 2: core restart: the router dropped S's session 0 ms after the connection ended; router restarts: stopped (term 728 ms, kill 2 ms, cli 827 ms, reset 1036 ms), I2CP answered again; every restarted owner created again at the first attempt
+  OK(e7): 3: after every restart each owner's LeaseSet was accepted under the same store hash, reached both floodfills (S's verified); fresh lookups returned the same identities
+  OK(e7): 4: after each router stop (srv SIGTERM twice, srv SIGKILL, cli SIGTERM) its data dir held no file under destinations/ or tags/ and none of the 12 Destination secrets; the routers' own key files were unchanged by a restart; after the data reset srv had new router keys (and the same Destination, row 3)
+  OK(e7): 5: after every restart the allowlist was in force from the session's creation with the core's keys only (S: C2; C1, C2: S); the restarted side's lookup failed with 'no key ring entry' until the core gave the key ring again, and worked after it
+  OK(e7): 6: C1, revoked before the restarts but still in S's LeaseSet, found S after every restart; none of its datagrams reached S, S counted them not_allowlisted
+  OK(e7): 7: after every restart S's datagrams passed C2's allowlist (S's static key from before the restarts) and C2's passed S's: no LeaseSet key changed (C2 not_allowlisted 0)
+  OK(e7): 8: both directions delivered again within 180 s of every restart (C2->S/S->C2: core 62.0/61.0 s, term 62.8/61.8 s, kill 55.1/54.1 s, cli 26.0/27.0 s, reset 33.4/32.4 s)
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
