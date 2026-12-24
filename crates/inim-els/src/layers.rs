@@ -17,6 +17,7 @@
 
 use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
+use curve25519_dalek::scalar::Scalar;
 use hkdf::Hkdf;
 use inim_i2cp::LocalKeys;
 use inim_i2cp::keys::x25519_public;
@@ -85,6 +86,103 @@ fn client_okm(
     hkdf::<52>(epk, &auth_input[..], b"ELS2_XCA")
 }
 
+/// `subcredential ‖ published`: what every key of an Encrypted LeaseSet2 is
+/// derived from.
+fn outer_input(sub: &[u8; 32], published: u32) -> [u8; 36] {
+    let mut v = [0u8; 36];
+    v[..32].copy_from_slice(sub);
+    v[32..].copy_from_slice(&published.to_be_bytes());
+    v
+}
+
+/// The outer layer and the signature: `plain` encrypted with `L1K`, the
+/// header before it, all signed with the blinded key (`a1`, `pub1`). Draws
+/// the 80 random bytes of the signature.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn close(
+    a1: &Scalar,
+    pub1: &[u8; 32],
+    sub: &[u8; 32],
+    published: u32,
+    expires: u16,
+    outer_salt: &[u8; 32],
+    mut plain: Vec<u8>,
+    rng: &mut dyn Random,
+) -> Result<Vec<u8>, Error> {
+    let l1k = hkdf::<44>(outer_salt, &outer_input(sub, published), b"ELS2_L1K");
+    chacha(&l1k[..], &mut plain);
+    let len_outer = u16::try_from(32 + plain.len()).map_err(|_| Error::TooLarge)?;
+    let mut ls = Vec::with_capacity(HEADER + 32 + plain.len() + 64);
+    ls.push(STORE_TYPE_ENCRYPTED);
+    ls.extend_from_slice(&blind::ST_A_BLINDED);
+    ls.extend_from_slice(pub1);
+    ls.extend_from_slice(&published.to_be_bytes());
+    ls.extend_from_slice(&expires.to_be_bytes());
+    ls.extend_from_slice(&0u16.to_be_bytes());
+    ls.extend_from_slice(&len_outer.to_be_bytes());
+    ls.extend_from_slice(outer_salt);
+    ls.extend_from_slice(&plain);
+    let mut t = Zeroizing::new([0u8; 80]);
+    rng.fill(&mut t[..])?;
+    let sig = reddsa::sign(a1, pub1, &ls, &t);
+    ls.extend_from_slice(&sig);
+    Ok(ls)
+}
+
+/// The parts of an Encrypted LeaseSet2 (store type first) that are not
+/// encrypted, the lengths checked; neither its key nor its signature.
+pub(crate) struct Outer<'a> {
+    pub(crate) blinded: [u8; 32],
+    pub(crate) published: u32,
+    pub(crate) expires: u16,
+    /// Everything the signature covers.
+    signed: &'a [u8],
+    signature: [u8; 64],
+}
+
+impl<'a> Outer<'a> {
+    pub(crate) fn parse(leaseset: &'a [u8]) -> Result<Outer<'a>, Error> {
+        let m = Error::Malformed;
+        if leaseset.len() < HEADER + 32 + 64
+            || leaseset[0] != STORE_TYPE_ENCRYPTED
+            || leaseset[1..3] != blind::ST_A_BLINDED
+        {
+            return Err(m("not an Encrypted LeaseSet2 with a RedDSA key"));
+        }
+        let blinded = leaseset[3..35].try_into().map_err(|_| m("blinded key"))?;
+        let published =
+            u32::from_be_bytes([leaseset[35], leaseset[36], leaseset[37], leaseset[38]]);
+        let expires = u16::from_be_bytes([leaseset[39], leaseset[40]]);
+        if leaseset[41..43] != [0, 0] {
+            return Err(Error::Unsupported("outer flags (offline keys)"));
+        }
+        let len_outer = u16::from_be_bytes([leaseset[43], leaseset[44]]) as usize;
+        if len_outer < 32 || HEADER + len_outer + 64 != leaseset.len() {
+            return Err(m("outer ciphertext length"));
+        }
+        let (signed, signature) = leaseset.split_at(HEADER + len_outer);
+        Ok(Outer {
+            blinded,
+            published,
+            expires,
+            signed,
+            signature: signature.try_into().map_err(|_| m("signature"))?,
+        })
+    }
+
+    /// Checks the signature and takes the outer layer off.
+    pub(crate) fn open(&self, sub: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        if !reddsa::verify(&self.blinded, self.signed, &self.signature) {
+            return Err(Error::Malformed("outer signature"));
+        }
+        let (salt, body) = self.signed[HEADER..].split_at(32);
+        let mut plain = Zeroizing::new(body.to_vec());
+        let l1k = hkdf::<44>(salt, &outer_input(sub, self.published), b"ELS2_L1K");
+        chacha(&l1k[..], &mut plain);
+        Ok(plain)
+    }
+}
+
 /// A sealed Encrypted LeaseSet2.
 #[derive(Debug, Clone)]
 pub struct Sealed {
@@ -111,9 +209,7 @@ pub fn seal(
     let a_pub = keys.destination().signing_key();
     let (a1, pub1) = blind::blinded_private(&keys.signing_scalar_bytes(), &a_pub, &date);
     let sub = blind::subcredential(&a_pub, &pub1);
-    let mut outer_input = [0u8; 36];
-    outer_input[..32].copy_from_slice(&sub);
-    outer_input[32..].copy_from_slice(&published.to_be_bytes());
+    let outer_input = outer_input(&sub, published);
 
     let mut outer_salt = [0u8; 32];
     rng.fill(&mut outer_salt)?;
@@ -145,24 +241,16 @@ pub fn seal(
     let at = plain.len();
     plain.extend_from_slice(inner);
     chacha(&l2k[..], &mut plain[at..]);
-    let l1k = hkdf::<44>(&outer_salt, &outer_input, b"ELS2_L1K");
-    chacha(&l1k[..], &mut plain);
-
-    let len_outer = u16::try_from(32 + plain.len()).map_err(|_| Error::TooLarge)?;
-    let mut ls = Vec::with_capacity(HEADER + 32 + plain.len() + 64);
-    ls.push(STORE_TYPE_ENCRYPTED);
-    ls.extend_from_slice(&blind::ST_A_BLINDED);
-    ls.extend_from_slice(&pub1);
-    ls.extend_from_slice(&published.to_be_bytes());
-    ls.extend_from_slice(&expires.to_be_bytes());
-    ls.extend_from_slice(&0u16.to_be_bytes());
-    ls.extend_from_slice(&len_outer.to_be_bytes());
-    ls.extend_from_slice(&outer_salt);
-    ls.extend_from_slice(&plain);
-    let mut t = Zeroizing::new([0u8; 80]);
-    rng.fill(&mut t[..])?;
-    let sig = reddsa::sign(&a1, &pub1, &ls, &t);
-    ls.extend_from_slice(&sig);
+    let ls = close(
+        &a1,
+        &pub1,
+        &sub,
+        published,
+        expires,
+        &outer_salt,
+        plain,
+        rng,
+    )?;
     Ok(Sealed {
         leaseset: ls,
         store_hash: blind::store_hash(&pub1),
@@ -188,41 +276,19 @@ pub struct Opened {
 /// LeaseSet2 is returned as bytes, not verified (the router does that).
 pub fn open(leaseset: &[u8], a_pub: &[u8; 32], client_private: &[u8; 32]) -> Result<Opened, Error> {
     let m = Error::Malformed;
-    if leaseset.len() < HEADER + 32 + 64
-        || leaseset[0] != STORE_TYPE_ENCRYPTED
-        || leaseset[1..3] != blind::ST_A_BLINDED
-    {
-        return Err(m("not an Encrypted LeaseSet2 with a RedDSA key"));
-    }
-    let pub1: [u8; 32] = leaseset[3..35].try_into().map_err(|_| m("blinded key"))?;
-    let published = u32::from_be_bytes([leaseset[35], leaseset[36], leaseset[37], leaseset[38]]);
-    let expires = u16::from_be_bytes([leaseset[39], leaseset[40]]);
-    if leaseset[41..43] != [0, 0] {
-        return Err(Error::Unsupported("outer flags (offline keys)"));
-    }
-    let len_outer = u16::from_be_bytes([leaseset[43], leaseset[44]]) as usize;
-    if len_outer < 32 + 1 + 32 || HEADER + len_outer + 64 != leaseset.len() {
-        return Err(m("outer ciphertext length"));
-    }
+    let outer = Outer::parse(leaseset)?;
+    let (published, expires, pub1) = (outer.published, outer.expires, outer.blinded);
     if blind::blinded_public(a_pub, &blind::utc_date(published))? != pub1 {
         return Err(m(
             "blinded key is not this Destination's for the day of 'published'",
         ));
     }
-    let sig: [u8; 64] = leaseset[HEADER + len_outer..]
-        .try_into()
-        .map_err(|_| m("signature"))?;
-    if !reddsa::verify(&pub1, &leaseset[..HEADER + len_outer], &sig) {
-        return Err(m("outer signature"));
-    }
     let sub = blind::subcredential(a_pub, &pub1);
-    let mut outer_input = [0u8; 36];
-    outer_input[..32].copy_from_slice(&sub);
-    outer_input[32..].copy_from_slice(&published.to_be_bytes());
-    let outer_salt = &leaseset[HEADER..HEADER + 32];
-    let mut plain = Zeroizing::new(leaseset[HEADER + 32..HEADER + len_outer].to_vec());
-    let l1k = hkdf::<44>(outer_salt, &outer_input, b"ELS2_L1K");
-    chacha(&l1k[..], &mut plain);
+    let plain = outer.open(&sub)?;
+    if plain.len() < 1 + 32 {
+        return Err(m("outer ciphertext length"));
+    }
+    let outer_input = outer_input(&sub, published);
     if plain[0] != FLAGS_DH {
         return Err(Error::Unsupported(
             "layer-1 flags other than DH client authorisation",

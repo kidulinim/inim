@@ -164,7 +164,9 @@ sent over, after 15 s; no register row); **5** the fork's base, from i2pd
 (`netdb.put`, `netdb.get`), no lookup by a contact's identity hash, and three
 corrections found on the way ([f13-netdb.md](f13-netdb.md); CI runs
 51544051631, 51544035948; no register row);
-**7** A8, A9, E10 and E11 in `inim-transport`, and `inimd`'s side of them.
+**7** A8, A9, E10 and E11 in `inim-transport`, `inimd`'s side of them and the
+commands of the search: a person found by npub over real routers
+([p4-box-transport.md](p4-box-transport.md); no register row).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

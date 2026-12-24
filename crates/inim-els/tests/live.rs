@@ -9,6 +9,10 @@
 //!    current time and 3 leases is opened by i2pd's client path with every
 //!    client key and refused for a stranger, and passes the fork's F-12 check
 //!    with the session key (store hash equal).
+//! 3. Records of the request box (ADR-024, W11): i2pd's code finds the
+//!    signature of `record::seal`'s good, its key the slot's of the day, and
+//!    reads the payload; a record signed by i2pd's code opens with
+//!    `record::SlotDay`.
 
 mod common;
 
@@ -120,9 +124,67 @@ fn live_against_i2pd() {
         "the fork's F-12 check"
     );
     assert_eq!(f["store_hash"], hex::encode(b.store_hash));
-    let _ = std::fs::remove_dir_all(&dir);
     println!(
         "W7 Rust-built LeaseSet ({} bytes, T={T_BUCKET}): i2pd opened it with {opened} keys, refused a stranger, F-12 accepted",
         b.leaseset.len() - 1
     );
+
+    // W11: a slot of a request box, three days, both ways
+    let seed = *x25519_generate().expect("rng");
+    let slot = LocalKeys::from_parts(&seed, &ls_priv, &[7; 32]);
+    let sf = dir.join("slot.keys");
+    std::fs::write(&sf, &*slot.to_i2pd_keys()).expect("slot keys");
+    let sfs = sf.to_str().expect("path");
+    let payload: Vec<u8> = (0..3_851u32).map(|i| (i * 7 + i / 256) as u8).collect();
+    let today = published / 86_400;
+    for (day, expires) in [(today, u16::MAX), (today + 7, u16::MAX), (today + 430, 840)] {
+        let at = day * 86_400 + 23 * 3_600;
+        let (record, hash) =
+            inim_els::record::seal(&seed, at, expires, &payload, &mut OsRandom).expect("seal");
+        assert_eq!(record.len(), LEASESET_LEN);
+        let date = inim_els::blind::utc_date(at);
+        let date = std::str::from_utf8(&date).expect("date");
+        let of = |r: &[u8]| {
+            common::vectors(&run(Command::new(&chk).args([
+                "record",
+                sfs,
+                date,
+                &hex::encode(r),
+            ])))
+        };
+        let o = of(&record);
+        assert_eq!((o["signature"].as_str(), o["blinded"].as_str()), ("1", "1"));
+        assert_eq!(o["store_hash"], hex::encode(hash));
+        assert_eq!(
+            (o["published"].clone(), o["expires"].clone()),
+            (at.to_string(), expires.to_string())
+        );
+        assert_eq!(
+            o["payload"],
+            hex::encode(&payload),
+            "i2pd reads the payload"
+        );
+        let mut bad = record.clone();
+        bad[100] ^= 1;
+        assert_eq!(of(&bad)["signature"], "0");
+        // the other way round
+        let theirs = run(Command::new(&kh).args([
+            "box-record",
+            sfs,
+            &at.to_string(),
+            &expires.to_string(),
+            "3883",
+        ]));
+        let theirs = hex::decode(theirs.trim()).expect("hex");
+        let k = inim_els::record::SlotDay::new(&seed, day).expect("day");
+        assert_eq!(k.store_hash(), hash);
+        let r = k.open(&theirs).expect("a record i2pd's code signed");
+        assert_eq!(
+            (r.published, r.expires, r.payload.len()),
+            (at, expires, 3_851)
+        );
+        assert_eq!(of(&theirs)["payload"], hex::encode(&r.payload));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("W11 records of the request box: 3 days, both ways, with i2pd's code");
 }

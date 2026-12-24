@@ -8,10 +8,10 @@
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
-#       V2, W1 … W5, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
+#       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
-#       LN1 … LN4, RU1 … RU5, NU1 … NU9;
+#       LN1 … LN4, NB1 … NB9, RU1 … RU5, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule) is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
@@ -268,6 +268,18 @@ rv1_revoked_let_through
 cr10_given_up_under_way
 cr10_random
 netdb::tests::netdb_types
+control::tests::netdb_operations
+w9_box_record_vectors
+w10_records_of_others
+nb1_publish
+nb2_fetch
+nb3_every_end
+nb4_no_router
+nb5_many_at_once
+nb6_side_by_side
+nb7_not_well_formed
+nb8_the_end
+nb9_nothing_shown
 bf1_request_box_format
 bf2_request_box_vectors
 bk1_capacity
@@ -316,6 +328,9 @@ cli_ttl_and_clean
 nu8_invite_revoke
 nu8_cli_invite_revoke
 nu9_idle_lock_waits_for_a_request
+nu10_search_and_box_methods
+nu11_nu12_request_through_the_box
+nu13_cli_search_and_box
 dl1_what_the_engine_still_reads
 dl2_long_queue_to_an_absent_contact
 dl3_restarts_on_the_way

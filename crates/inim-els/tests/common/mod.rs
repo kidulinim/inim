@@ -144,3 +144,43 @@ pub fn check(text: &str) {
         );
     }
 }
+
+/// A record as anybody can make one who knows the slot's seed: signed with
+/// the key of `day`, whatever `published` says, with these flags; ten
+/// minutes long.
+pub fn record_of_day(
+    seed: &[u8; 32],
+    day: u32,
+    published: u32,
+    flags: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
+    let keys = LocalKeys::from_parts(seed, &[1; 32], &[2; 32]);
+    let a_pub = keys.destination().signing_key();
+    let date = blind::utc_date(day * 86_400);
+    let (a1, pub1) = blind::blinded_private(&keys.signing_scalar_bytes(), &a_pub, &date);
+    let salt = [3u8; 32];
+    let mut ikm = blind::subcredential(&a_pub, &pub1).to_vec();
+    ikm.extend_from_slice(&published.to_be_bytes());
+    let mut k = [0u8; 44];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), &ikm)
+        .expand(b"ELS2_L1K", &mut k)
+        .expect("hkdf");
+    let mut body = payload.to_vec();
+    let mut c = chacha20::ChaCha20::new_from_slices(&k[..32], &k[32..]).expect("key");
+    c.seek(64u32);
+    c.apply_keystream(&mut body);
+    let mut r = vec![5, 0, 11];
+    r.extend_from_slice(&pub1);
+    r.extend_from_slice(&published.to_be_bytes());
+    r.extend_from_slice(&600u16.to_be_bytes());
+    r.extend_from_slice(&flags.to_be_bytes());
+    r.extend_from_slice(&((32 + body.len()) as u16).to_be_bytes());
+    r.extend_from_slice(&salt);
+    r.extend_from_slice(&body);
+    let sig = inim_els::reddsa::sign(&a1, &pub1, &r, &[4; 80]);
+    r.extend_from_slice(&sig);
+    r.remove(0);
+    r
+}

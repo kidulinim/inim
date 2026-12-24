@@ -5,7 +5,7 @@ actions A8 and A9 of [ADR-025](../adr/ADR-025-core-transport-interface.md)
 stand on: the core's own LeaseSets, one for a slot of a request box
 ([ADR-024](../adr/ADR-024-discovery-by-npub.md)), put into I2P's network
 database and read from it, through the router's control channel. A8 and A9
-themselves (`inim-transport`) are the next patch.
+themselves (`inim-transport`) are patch 7 ([p4-box-transport.md](p4-box-transport.md)).
 
 | Patch | What |
 |---|---|

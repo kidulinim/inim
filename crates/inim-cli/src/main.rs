@@ -18,10 +18,11 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use inim_ipc::{
-    AuditParams, Client, ClientError, EnrollmentParams, ExportIdentityParams, IdParams,
-    ImportIdentityParams, InitializeParams, InviteAcceptParams, InviteCreateParams,
-    LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams, RejectParams,
-    RenameParams, RequestParams, SendParams, UnlockParams, UriParams, WaitEventsParams,
+    AuditParams, BoxReadingParams, BoxScreenParams, Client, ClientError, EnrollmentParams,
+    ExportIdentityParams, IdParams, ImportIdentityParams, InitializeParams, InviteAcceptParams,
+    InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
+    RejectParams, RenameParams, RequestParams, SearchStartParams, SendParams, UnlockParams,
+    UriParams, WaitEventsParams,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -114,7 +115,7 @@ enum Cmd {
         #[command(subcommand)]
         action: InviteCmd,
     },
-    /// Requests waiting for my decision (ask invitations, link queues).
+    /// Requests waiting for my decision (ask invitations, link queues, my box).
     Requests {
         #[command(subcommand)]
         action: RequestsCmd,
@@ -123,6 +124,16 @@ enum Cmd {
     Link {
         #[command(subcommand)]
         action: LinkCmd,
+    },
+    /// Look for a person by npub: leaves a contact request in that person's box.
+    Search {
+        #[command(subcommand)]
+        action: SearchCmd,
+    },
+    /// My own box: whoever knows my npub can leave a contact request there.
+    Box {
+        #[command(subcommand)]
+        action: BoxCmd,
     },
     /// Contacts: list, rename, revoke, SAS, block.
     Contacts {
@@ -227,6 +238,43 @@ enum LinkCmd {
     List,
     /// Revoke a link.
     Revoke { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum SearchCmd {
+    /// Leave a request; it stays until it is answered, withdrawn or over.
+    Start {
+        npub: String,
+        /// Lifetime: 24h, 7d, 30d (default 30d; at most 365d).
+        #[arg(long, value_parser = parse_ttl)]
+        ttl: Option<u64>,
+        /// My name as that person will see it (unverified).
+        #[arg(long)]
+        name: Option<String>,
+        /// A few words to that person (unverified).
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// The people I look for.
+    List,
+    /// That person is online now as well: my request goes out again at once.
+    Now { id: String },
+    /// Stop looking for a person.
+    Withdraw { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum BoxCmd {
+    /// Show or set whether the box is read by itself: off (nobody finds me by
+    /// npub), daily, or hourly (only for a node that runs around the clock).
+    Reading { reading: Option<String> },
+    /// Somebody is leaving me a request now: read the box at once and every
+    /// two minutes for a quarter of an hour (see `inim requests list`).
+    Watch {
+        /// Stop it.
+        #[arg(long)]
+        stop: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -733,6 +781,44 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 LinkCmd::Revoke { id } => c.call("link.revoke", &IdParams { id: id.clone() })?,
             })
         }
+        Cmd::Search { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                SearchCmd::Start {
+                    npub,
+                    ttl,
+                    name,
+                    note,
+                } => c.call(
+                    "search.start",
+                    &SearchStartParams {
+                        npub: npub.clone(),
+                        ttl_s: *ttl,
+                        name: name.clone(),
+                        note: note.clone(),
+                    },
+                )?,
+                SearchCmd::List => c.call("search.list", &NoParams {})?,
+                SearchCmd::Now { id } => c.call("search.now", &IdParams { id: id.clone() })?,
+                SearchCmd::Withdraw { id } => {
+                    c.call("search.withdraw", &IdParams { id: id.clone() })?
+                }
+            })
+        }
+        Cmd::Box { action } => {
+            let mut c = connect(&dir)?;
+            Ok(match action {
+                BoxCmd::Reading { reading } => c.call(
+                    "box.reading",
+                    &BoxReadingParams {
+                        reading: reading.clone(),
+                    },
+                )?,
+                BoxCmd::Watch { stop } => {
+                    c.call("box.screen", &BoxScreenParams { shown: !stop })?
+                }
+            })
+        }
         Cmd::Contacts { action } => {
             let mut c = connect(&dir)?;
             let np = |n: &String| NpubParams { npub: n.clone() };
@@ -1084,6 +1170,47 @@ fn render_info(v: &Value) -> String {
     out.join("\n")
 }
 
+/// One search: what a person has to know about its state.
+fn search_line(v: &Value) -> String {
+    let state = s(&v["state"]);
+    let more = match state.as_str() {
+        "placing" => " (the request is on its way into the box)",
+        "today_only" => " (seen only on days this device is online)",
+        "blocked" => {
+            " (nothing stays in this person's box; be online together and use `inim search now`)"
+        }
+        "accepted" => " (that person had asked already)",
+        _ => "",
+    };
+    match v["id"].as_str() {
+        Some(id) => format!(
+            "{id}  {}  {state}{more}  until {}",
+            s(&v["npub"]),
+            s(&v["expires_at"])
+        ),
+        None => format!("{}  {state}{more}", s(&v["npub"])),
+    }
+}
+
+fn render_box(action: &BoxCmd, v: &Value) -> String {
+    let reading = s(&v["reading"]);
+    if reading == "off" {
+        return "off: nobody finds me by npub (inim box reading daily)".into();
+    }
+    match action {
+        BoxCmd::Watch { stop: false } => {
+            "reading the box now and every two minutes for 15 minutes; see `inim requests list`"
+                .into()
+        }
+        _ => format!(
+            "{reading}, last read {}",
+            v["read_at"]
+                .as_u64()
+                .map_or_else(|| "never".into(), |t| t.to_string())
+        ),
+    }
+}
+
 fn render_text(cmd: &Cmd, v: &Value) -> String {
     match cmd {
         Cmd::Info => render_info(v),
@@ -1117,6 +1244,15 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         Cmd::Invite {
             action: InviteCmd::Revoke { .. },
         } => format!("{} {}", s(&v["id"]), s(&v["state"])),
+        Cmd::Search {
+            action: SearchCmd::List,
+        } => v
+            .as_array()
+            .map(|a| a.iter().map(search_line).collect::<Vec<_>>().join("\n"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "nobody (inim search start <npub>)".into()),
+        Cmd::Search { .. } => search_line(v),
+        Cmd::Box { action } => render_box(action, v),
         Cmd::Send { .. } => format!("{} ({})", s(&v["app_event_id"]), s(&v["state"])),
         Cmd::Messages { .. } => render_messages(v),
         Cmd::Contacts {

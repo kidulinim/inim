@@ -17,11 +17,15 @@
 //!   `published` is the caller's and must be newer than the last one
 //!   ([`earliest_published`]).
 //!
+//! [`record`] makes and opens the records of the request box (ADR-024): the
+//! outer layer alone, under a slot's key.
+//!
 //! No I/O; randomness comes from a [`Random`] the caller gives ([`OsRandom`]
 //! in production).
 
 pub mod blind;
 pub mod layers;
+pub mod record;
 pub mod reddsa;
 
 use inim_i2cp::LocalKeys;

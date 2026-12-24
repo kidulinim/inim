@@ -4,8 +4,9 @@
 //! One thread owns the [`Node`] (synchronous SQLCipher work never runs on
 //! the async workers) and its [`Transport`]. It waits for the next owner
 //! request, transport event or node timer, runs it, then hands the node's
-//! actions to the transport and its events to the [`EventLog`]: the driver
-//! of ADR-025, the same as the stand tests' (`stand_support::Profile`).
+//! actions to the transport (those of the request box, A8 and A9, too) and
+//! its events to the [`EventLog`]: the driver of ADR-025, the same as the
+//! stand tests' (`stand_support::Profile`).
 //!
 //! The node runs while the profile is unlocked and has an identity, and only
 //! when inimd has a router (its own, `--router`, or one it is attached to).
@@ -15,12 +16,12 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use inim_core::{NodeKeys, ProfilePaths};
 use inim_ipc::RpcError;
 use inim_node::{LANE_IDLE_S, LANE_KEYS, Node, NodeError, NodeOptions};
-use inim_transport::{Config, Transport};
+use inim_transport::{Config, Output, StatsReader, Transport};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -169,7 +170,8 @@ struct Status {
     started_at: Option<u64>,
     starts: u64,
     step_errors: u64,
-    stats: BTreeMap<&'static str, u64>,
+    /// The transport's counters, as they are when somebody asks.
+    stats: Option<StatsReader>,
     /// The node's own counters (counts only, as the transport's).
     counters: BTreeMap<&'static str, u64>,
 }
@@ -223,7 +225,7 @@ impl NodeHost {
                     started_at: None,
                     starts: 0,
                     step_errors: 0,
-                    stats: BTreeMap::new(),
+                    stats: None,
                     counters: BTreeMap::new(),
                 }),
                 events,
@@ -266,7 +268,7 @@ impl NodeHost {
             "control": self.net.control,
             "session_options": self.net.session_options.keys().collect::<Vec<_>>(),
             "events": { "run": self.shared.events.run, "last": self.shared.events.last() },
-            "transport": s.stats,
+            "transport": s.stats.as_ref().map(StatsReader::read).unwrap_or_default(),
             "counters": s.counters,
         })
     }
@@ -288,7 +290,7 @@ impl NodeHost {
             s.detail = None;
             s.starts += 1;
             // the counts of this run of the node, not of the one before
-            s.stats.clear();
+            s.stats = None;
             s.counters.clear();
         }
         let (tx, rx) = mpsc::unbounded_channel();
@@ -403,7 +405,7 @@ impl Drop for ExitGuard {
 
 enum Wake {
     Cmd(Option<Cmd>),
-    Event(Option<inim_transport_api::Event>),
+    Output(Option<Output>),
     Timer,
 }
 
@@ -448,22 +450,15 @@ fn node_thread(
         s.state = NodeState::Running;
         s.npub = Some(npub.clone());
         s.started_at = Some(now_ms());
+        s.stats = Some(tr.stats_reader());
     }
     shared
         .events
         .push(json!({ "type": "node.started", "npub": npub }));
     tracing::info!("node running");
 
-    let mut stats_at = Instant::now();
     'run: loop {
         flush(&mut node, &tr, &shared);
-        if stats_at.elapsed() >= Duration::from_secs(1) {
-            stats_at = Instant::now();
-            let st = tr.stats();
-            if let Ok(mut s) = shared.status.lock() {
-                s.stats = st;
-            }
-        }
         // the node's counters as of this pass (a small map; `info.node`
         // reads them without waking the node)
         if let Ok(mut s) = shared.status.lock()
@@ -479,7 +474,7 @@ fn node_thread(
             tokio::select! {
                 biased;
                 c = rx.recv() => Wake::Cmd(c),
-                e = tr.next_event() => Wake::Event(e),
+                o = tr.next_output() => Wake::Output(o),
                 _ = tokio::time::sleep(wait) => Wake::Timer,
             }
         });
@@ -489,19 +484,19 @@ fn node_thread(
                 let r = job(&mut node, now_ms());
                 let _ = reply.send(r);
             }
-            Wake::Event(Some(ev)) => {
-                if step_failed(node.on_transport_event(ev, now_ms()), &shared) {
+            Wake::Output(Some(o)) => {
+                if step_failed(on_output(&mut node, o), &shared) {
                     break 'run;
                 }
             }
-            Wake::Event(None) => {
+            Wake::Output(None) => {
                 shared.set(NodeState::Failed, Some("the transport stopped".into()));
                 break 'run;
             }
             Wake::Timer => {}
         }
-        while let Some(ev) = tr.try_event() {
-            if step_failed(node.on_transport_event(ev, now_ms()), &shared) {
+        while let Some(o) = tr.try_output() {
+            if step_failed(on_output(&mut node, o), &shared) {
                 break 'run;
             }
         }
@@ -530,9 +525,17 @@ fn node_thread(
     guard.clean = true;
 }
 
+fn on_output(node: &mut Node, o: Output) -> Result<(), NodeError> {
+    match o {
+        Output::Event(e) => node.on_transport_event(e, now_ms()),
+        Output::Netdb(e) => node.on_netdb_event(e, now_ms()),
+    }
+}
+
 /// One round's output: actions to the transport, events to the log.
 fn flush(node: &mut Node, tr: &Transport, shared: &Shared) {
     tr.apply(node.take_actions());
+    tr.apply_netdb(node.take_netdb_actions());
     for e in node.take_events() {
         shared.events.push(event_json(&e));
     }

@@ -1,5 +1,5 @@
 //! `inim-transport`: the transport side of ADR-025 (Phase 4 WP3). It takes
-//! the node's actions A1 … A7 and gives back the events E1 … E9, over the
+//! the node's actions A1 … A9 and gives back the events E1 … E11, over the
 //! fork's I2CP and control channel (Unix sockets).
 //!
 //! Each local Destination (`LocalId`) is one task with its own I2CP
@@ -9,10 +9,14 @@
 //! only `DestinationState` (E5). A coordinator routes the actions by `id`
 //! and answers what needs no Destination (A1 checks, an unknown `id`).
 //!
+//! The request box's records (A8, A9) are no Destination's: module
+//! [`netdb`].
+//!
 //! The transport keeps the keys in memory only and logs no secret, address
 //! or contact (spec §4, ADR-025 decision 5); [`Transport::stats`] are counts.
 
 pub mod core;
+pub mod netdb;
 pub mod options;
 pub mod shell;
 
@@ -20,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use inim_transport_api::{Action, DestKeys, Event, LocalId, Refusal};
+use inim_transport_api::{Action, DestKeys, Event, LocalId, NetdbAction, NetdbEvent, Refusal};
 use tokio::sync::mpsc;
 
 /// Where the router is, and what the deployment adds to every session.
@@ -36,11 +40,51 @@ pub struct Config {
     pub session_options: BTreeMap<String, String>,
 }
 
+/// Counters of the whole transport (fixed names, counts only).
+pub(crate) type Stats = Arc<Mutex<BTreeMap<&'static str, u64>>>;
+
+pub(crate) fn bump(stats: &Stats, name: &'static str, n: u64) {
+    if n > 0
+        && let Ok(mut g) = stats.lock()
+    {
+        *g.entry(name).or_insert(0) += n;
+    }
+}
+
+/// The counters of a transport, to be read from any thread, also after it
+/// ended.
+#[derive(Clone)]
+pub struct StatsReader(Stats);
+
+impl std::fmt::Debug for StatsReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StatsReader").field(&self.read()).finish()
+    }
+}
+
+impl StatsReader {
+    /// As they are now ([`Transport::stats`]).
+    pub fn read(&self) -> BTreeMap<&'static str, u64> {
+        self.0.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+}
+
 /// The node's handle: actions in, events out.
 pub struct Transport {
     actions: mpsc::UnboundedSender<Vec<Action>>,
     events: mpsc::UnboundedReceiver<Event>,
-    stats: Arc<Mutex<BTreeMap<&'static str, u64>>>,
+    netdb_actions: mpsc::UnboundedSender<Vec<NetdbAction>>,
+    netdb_events: mpsc::UnboundedReceiver<NetdbEvent>,
+    stats: Stats,
+}
+
+/// Something for the node, of either kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Output {
+    /// E1 … E9: `Node::on_transport_event`.
+    Event(Event),
+    /// E10, E11: `Node::on_netdb_event`.
+    Netdb(NetdbEvent),
 }
 
 impl std::fmt::Debug for Transport {
@@ -51,15 +95,21 @@ impl std::fmt::Debug for Transport {
 
 impl Transport {
     /// Starts the coordinator on the current tokio runtime. Connections are
-    /// made per Destination, on its A1.
+    /// made per Destination, on its A1, and per A8 and A9.
     pub fn spawn(cfg: Config) -> Transport {
         let (atx, arx) = mpsc::unbounded_channel();
         let (etx, erx) = mpsc::unbounded_channel();
-        let stats = Arc::new(Mutex::new(BTreeMap::new()));
-        tokio::spawn(coordinate(Arc::new(cfg), arx, etx, stats.clone()));
+        let (natx, narx) = mpsc::unbounded_channel();
+        let (netx, nerx) = mpsc::unbounded_channel();
+        let stats: Stats = Arc::new(Mutex::new(BTreeMap::new()));
+        let cfg = Arc::new(cfg);
+        tokio::spawn(netdb::serve(cfg.clone(), narx, netx, stats.clone()));
+        tokio::spawn(coordinate(cfg, arx, etx, stats.clone()));
         Transport {
             actions: atx,
             events: erx,
+            netdb_actions: natx,
+            netdb_events: nerx,
             stats,
         }
     }
@@ -71,9 +121,45 @@ impl Transport {
         }
     }
 
-    /// The next event. Cancel-safe. `None` once the transport stopped.
+    /// Hands the node's actions on the network database over
+    /// (`Node::take_netdb_actions`), in order.
+    pub fn apply_netdb(&self, actions: Vec<NetdbAction>) {
+        if !actions.is_empty() {
+            let _ = self.netdb_actions.send(actions);
+        }
+    }
+
+    /// The next event of either kind. Cancel-safe. `None` once the transport
+    /// stopped.
+    pub async fn next_output(&mut self) -> Option<Output> {
+        tokio::select! {
+            biased;
+            e = self.events.recv() => e.map(Output::Event),
+            Some(e) = self.netdb_events.recv() => Some(Output::Netdb(e)),
+        }
+    }
+
+    /// One of either kind if one is waiting.
+    pub fn try_output(&mut self) -> Option<Output> {
+        self.try_event()
+            .map(Output::Event)
+            .or_else(|| self.try_netdb_event().map(Output::Netdb))
+    }
+
+    /// The next event of a Destination (E1 … E9). Cancel-safe. `None` once
+    /// the transport stopped.
     pub async fn next_event(&mut self) -> Option<Event> {
         self.events.recv().await
+    }
+
+    /// The next answer to A8 or A9. Cancel-safe.
+    pub async fn next_netdb_event(&mut self) -> Option<NetdbEvent> {
+        self.netdb_events.recv().await
+    }
+
+    /// An answer to A8 or A9 if one is waiting.
+    pub fn try_netdb_event(&mut self) -> Option<NetdbEvent> {
+        self.netdb_events.try_recv().ok()
     }
 
     /// An event if one is waiting.
@@ -81,9 +167,14 @@ impl Transport {
         self.events.try_recv().ok()
     }
 
-    /// Counters of all Destinations together (fixed names, counts only).
+    /// Counters of all Destinations together and of the operations on the
+    /// network database (`netdb_*`): fixed names, counts only.
     pub fn stats(&self) -> BTreeMap<&'static str, u64> {
-        self.stats.lock().map(|g| g.clone()).unwrap_or_default()
+        self.stats_reader().read()
+    }
+
+    pub fn stats_reader(&self) -> StatsReader {
+        StatsReader(self.stats.clone())
     }
 }
 
@@ -122,7 +213,7 @@ async fn coordinate(
     cfg: Arc<Config>,
     mut actions: mpsc::UnboundedReceiver<Vec<Action>>,
     events: mpsc::UnboundedSender<Event>,
-    stats: Arc<Mutex<BTreeMap<&'static str, u64>>>,
+    stats: Stats,
 ) {
     let mut open: BTreeMap<LocalId, Entry> = BTreeMap::new();
     while let Some(batch) = actions.recv().await {

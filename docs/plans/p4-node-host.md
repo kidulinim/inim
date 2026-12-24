@@ -25,7 +25,7 @@ the same socket). The node and the transport are WP3/WP4's, unchanged:
 | `inim` commands for each method | group commands, profile commands (later phases) |
 | an in-memory event log with long-poll (`wait_events`) | events kept across restarts (Phase 6) |
 | revoking a one-time invitation: `invite.revoke`, `inim invite revoke` (patch 5c, over WP4 D3's `revoke_invitation`) | — |
-| — | discovery by npub: the node has it since WP4 patch D10.1 (`search`, `searches`, `withdraw_search`, `box_reading`, `box_screen`); its methods and commands are added with the transport's side (A8, A9). `requests.list` shows `by_npub`, `again` and `expires_at` |
+| discovery by npub: `search.*`, `box.*` and the commands `inim search`, `inim box` (WP3 patch 7, over the node's methods of WP4 patch D10.1; [p4-box-transport.md](p4-box-transport.md)). `requests.list` shows `by_npub`, `again` and `expires_at` | the question at the first start of a person's app (Phase 7) |
 
 ## 2. Where the node runs
 
@@ -34,11 +34,13 @@ synchronous, so their work never runs on the async workers (the same rule as
 the core's, `server.rs`). The thread's loop is ADR-025's driver, the same as
 the stand tests' (`stand_support::Profile`):
 
-1. hand the node's actions to the transport (`take_actions` → `apply`) and
-   its events to the event log (`take_events`);
+1. hand the node's actions to the transport (`take_actions` → `apply`,
+   `take_netdb_actions` → `apply_netdb`) and its events to the event log
+   (`take_events`);
 2. wait for the first of: an owner request, a transport event, the node's
    next wake time (`next_wake`);
-3. run it (`call`, `on_transport_event`, `on_tick` when due), then every
+3. run it (`call`, `on_transport_event`, `on_netdb_event`, `on_tick` when
+   due), then every
    transport event already waiting, then the timer if it is due; back to 1.
 
 A request runs between two steps, never in the middle of one. A failed step
@@ -52,7 +54,8 @@ itself — so the node can start before the router is ready.
 `not_configured` without a router), `detail`, `npub`, `started_at`,
 `starts`, `step_errors`, the node's counters (5c; counts only), `router` (`supervised` or `attached`), the socket
 paths, the names of the session options, the event log's `run` and last id,
-and the transport's counters (counts only). Both sets of counters are the
+and the transport's counters (counts only; read live since WP3 patch 7,
+before it as of the node's last wake). Both sets of counters are the
 current run of the node's: a start clears them.
 
 ## 3. When it runs
@@ -127,7 +130,7 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | Method | Does | Answer |
 |---|---|---|
 | `invite.create` {ttl_s=600, auto_accept=false, name} | a one-time invitation | id, `inim://i/…` URI, expires_at, auto_accept, state |
-| `invite.list` | my invitations | id, state, auto_accept, expires_at, consumed_by, settled_at |
+| `invite.list` | my invitations (not those inside my searches: `search.list`) | id, state, auto_accept, expires_at, consumed_by, settled_at |
 | `invite.preview` {uri} | reads an invitation | inviter, id, link, expires_at, auto_accept, name (untrusted) |
 | `invite.accept` {uri, name, note} | sends the enrollment request | id, inviter, link, state |
 | `invite.state` {id} / `enrollment.state` {id, inviter} | states | state |
@@ -136,6 +139,10 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `requests.list` | waiting requests (ask invitations, link queues, my box), one per person | id, link, npub, name and note (untrusted), received_at, by_npub, again (a contact asks to be added again: a yes ends its old access), expires_at |
 | `requests.accept` {id, npub} / `requests.reject` {id, npub, block} | decide | state (`accepted`, `rejected`), blocked |
 | `link.create` {ttl_s, name} / `link.list` / `link.revoke` {id} | public links | id, URI, state, expires_at, waiting |
+| `search.start` {npub, ttl_s, name, note} | looks for a person by npub: my request goes into that person's box, for 30 days (at most 365) | id, npub, state, created_at, expires_at; or state `accepted` without an id: that person had asked me already |
+| `search.list` / `search.now` {id} / `search.withdraw` {id} | the people I look for; out again at once, both being online; the end of it | as `search.start`; states `placing`, `kept`, `today_only`, `blocked`, `found`, `expired`, `withdrawn` |
+| `box.reading` {reading} | reads or sets whether my own box is read by itself: `off` (at first), `daily`, `hourly` | reading, read_at |
+| `box.screen` {shown} / `box.npub_copied` | my npub or my requests are on the screen, or I copied my npub: the box is read more often for a while | reading, read_at |
 | `blocklist.add` / `.remove` {npub}, `blocklist.list` | block (a contact is revoked too) | blocked, revoked, revocation |
 | `contacts.list` | contacts | npub, lane, petname, name (untrusted), automated, bootstrap, conversations |
 | `contacts.rename` {npub, petname} | local petname (1 … 64 characters, no control characters) | petname |
@@ -147,7 +154,8 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 
 Errors keep the core's codes (`locked`, `not_initialized`, `no_identity`,
 `invalid_params` …) and add `no_router`, `refused` (with the node's reason in
-`data.reason`, e.g. `invitation_lifetime`, `own_npub`, `no_such_offer`),
+`data.reason`, e.g. `invitation_lifetime`, `own_npub`, `no_such_offer`,
+`no_open_search`),
 `not_found`, `no_conversation`, `ambiguous_conversation`, `node_failed`,
 `access_revoked`, `engine`.
 
@@ -178,6 +186,8 @@ start when `inimd` restarted. Durable cursors are Phase 6.
 accept URI [--name N] [--note T] | revoke ID (5c) | status ID [--inviter NPUB]`,
 `inim requests list | accept ID NPUB | reject ID NPUB | block ID NPUB`,
 `inim link create [--ttl …] [--name N] | list | revoke ID`,
+`inim search start NPUB [--ttl 30d] [--name N] [--note T] | list | now ID |
+withdraw ID`, `inim box reading [off|daily|hourly] | watch [--stop]`,
 `inim contacts list | rename NPUB PETNAME | revoke NPUB | revocation NPUB |
 sas NPUB | block NPUB | unblock NPUB | blocked`,
 `inim send --to NPUB|GROUP (--text T | --stdin)`, `inim messages CONV [--limit N]`,

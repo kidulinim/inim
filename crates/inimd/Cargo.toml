@@ -40,6 +40,10 @@ tempfile.workspace = true
 serde_json.workspace = true
 # the stand rows (tests/e2e_stand.rs): the floodfills' identity hashes
 sha2.workspace = true
+# the request box over a fake router (tests/node_rpc.rs, NU11, NU12) and on
+# the stand (tests/e2e_box.rs): opening the records
+inim-els.workspace = true
+inim-wire.workspace = true
 
 [lints]
 workspace = true

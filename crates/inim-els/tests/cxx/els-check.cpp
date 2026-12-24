@@ -24,7 +24,12 @@
 //   f12 <keys-file> <els-hex> <ls-priv-hex32>
 //       the fork's F-12 check (LocalEncryptedLeaseSet2 from I2CP, DH client
 //       auth required): accepted 0/1, error, store_hash.
-// <els-hex> starts with the store type byte 5.
+//   record <keys-file> <YYYYMMDD> <record-hex>
+//       a record of the request box (ADR-024): signature 0/1 as i2pd checks
+//       it without a key, blinded 0/1 (its key is the one of <keys-file> on
+//       that day), store_hash, published, expires, payload (i2pd's HKDF and
+//       ChaCha20 over the outer ciphertext).
+// <els-hex> starts with the store type byte 5; <record-hex> is without it.
 //
 // Build: g++ -std=c++20 -I<i2pd-src>/libi2pd els-check.cpp <i2pd-src>/libi2pd.a \
 //        -lssl -lcrypto -lz -lboost_program_options -lpthread -o els-check
@@ -231,6 +236,28 @@ int main (int argc, char * argv[])
         i2p::data::LocalEncryptedLeaseSet2 ls (identity, els.data () + 1, els.size () - 1, priv.data (), true, error);
         printf ("accepted %d\nerror %s\nstore_hash %s\n", ls.IsAccepted () ? 1 : 0,
             error.empty () ? "-" : error.c_str (), Hex (ls.GetStoreHash (), 32).c_str ());
+        return 0;
+    }
+
+    if (mode == "record" && argc == 5 && strlen (argv[3]) == 8)
+    {
+        std::vector<uint8_t> r;
+        if (!Unhex (argv[4], r) || r.size () < 44 + 32 + 64) { fprintf (stderr, "els-check: record\n"); return 2; }
+        i2p::data::LeaseSet2 ls (i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, r.data (), r.size (), false);
+        uint8_t pub[128], sub[36], k[64];
+        blindedKey->GetBlindedKey (argv[3], pub);
+        blindedKey->GetSubcredential (pub, 32, sub);
+        memcpy (sub + 32, r.data () + 34, 4);
+        size_t len = ((size_t)r[42] << 8) | r[43];
+        if (len < 32 || 44 + len + 64 != r.size ()) { fprintf (stderr, "els-check: length\n"); return 2; }
+        i2p::crypto::HKDF (r.data () + 44, sub, 36, "ELS2_L1K", k);
+        std::vector<uint8_t> payload (len - 32);
+        i2p::crypto::ChaCha20 (r.data () + 76, payload.size (), k, k + 32, payload.data ());
+        printf ("signature %d\nblinded %d\nstore_hash %s\npublished %u\nexpires %u\npayload %s\n",
+            ls.IsValid () ? 1 : 0, memcmp (pub, r.data () + 2, 32) ? 0 : 1,
+            Hex (blindedKey->GetStoreHash (argv[3]), 32).c_str (),
+            ((unsigned)r[34] << 24) | ((unsigned)r[35] << 16) | ((unsigned)r[36] << 8) | r[37],
+            ((unsigned)r[38] << 8) | r[39], Hex (payload.data (), payload.size ()).c_str ());
         return 0;
     }
     fprintf (stderr, "els-check: bad arguments\n");

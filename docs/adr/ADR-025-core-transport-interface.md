@@ -365,11 +365,18 @@ Destination. Two actions and two events, in types of their own
    asked for the slot, also one asked instead of a silent one, so it can be
    above `floodfills`. An answer comes within 60 s.
 
-The transport and the fork's operations behind it (`netdb.put`,
-`netdb.get`, F-13) are the WP3 author's; until they are there `inimd` hands
-the node's netdb actions to nobody, and the box is off by default. The
-simulated network answers them by the rules measured on the floodfills' code
-(`inim_node::sim_netdb`).
+7. **In the transport** (WP3 patch 7, 2026-12-24;
+   [p4-box-transport.md](../plans/p4-box-transport.md)): every action is
+   answered, also one under way when the router is lost (note 4 allows
+   silence, the node's 90 s stay as the last resort), and at most 86 s after
+   it was handed over. An action waits up to 24 s for its turn (eight run at
+   once) and for a router. E11 come slot by slot, as the router has them. A
+   copy that does not open is counted neither in `copies` nor in
+   `answered_none`, and zeros mean `answered_none` 0 too: nobody was reached.
+   A payload of another length than 3 851 bytes is not sent.
+
+The simulated network answers A8 and A9 by the rules measured on the
+floodfills' code (`inim_node::sim_netdb`); the box is off by default.
 
 ## Specification (proposed for v0.12)
 

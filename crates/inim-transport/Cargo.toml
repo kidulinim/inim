@@ -27,7 +27,8 @@ inim-node = { workspace = true, features = ["sim"] }
 inim-core.workspace = true
 inim-mls.workspace = true
 inim-wire.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros", "rt-multi-thread"] }
+# `test-util`: tests/netdb.rs runs the limits of A8 and A9 on a clock that jumps
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros", "rt-multi-thread", "test-util"] }
 x25519-dalek.workspace = true
 sha2.workspace = true
 

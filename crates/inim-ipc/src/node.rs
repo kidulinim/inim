@@ -43,7 +43,8 @@ pub struct InviteAcceptParams {
     pub note: Option<String>,
 }
 
-/// `invite.state`, `invite.revoke`, `link.revoke`: one id.
+/// `invite.state`, `invite.revoke`, `link.revoke`, `search.now`,
+/// `search.withdraw`: one id.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IdParams {
@@ -94,6 +95,38 @@ pub struct LinkCreateParams {
     pub ttl_s: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+/// `search.start`: a request in the box of `npub` (ADR-024).
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchStartParams {
+    pub npub: String,
+    /// Seconds until the request ends (default 30 days, at most 365).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_s: Option<u64>,
+    /// My name as that person will see it, unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A few words to that person, unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// `box.reading`: without `reading` it only reads the setting.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoxReadingParams {
+    /// `off`, `daily` or `hourly`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<String>,
+}
+
+/// `box.screen`: my npub or my requests are on the screen, or no more.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoxScreenParams {
+    pub shown: bool,
 }
 
 /// `contacts.rename`.

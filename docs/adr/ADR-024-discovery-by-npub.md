@@ -240,8 +240,12 @@ kept for today only, or only live, and the app says which. That is also why
 - The format: rows BF1, BF2. The keeping of a request without a node: BK1 …
   BK4. The two nodes on the simulated network with floodfills by the rules of
   "Facts": BX1 … BX16 (docs/plans/p4-test-matrix.md, "Patch D10").
-- On the stand, from npub to messages, with the fork's `netdb.put` and
-  `netdb.get` (F-13): patch D10.2.
+- The records byte for byte (`inim-els`): row W9, with a checker written from
+  this document (`crates/ci/box-record-vectors.py`), and W11, both ways with
+  i2pd's own code.
+- On the stand, with the fork's `netdb.put` and `netdb.get` (F-13): the
+  records rows TN1 … TN8, from npub to messages through `inimd` rows NE8, NE9
+  (WP3 patch 7); the rows of AC-P4-D10: patch D10.2.
 - On the real network (WP6 b): the time to find a person by npub; the share
   of floodfills that keep a record put days ahead; how many of them are lost
   in a day.

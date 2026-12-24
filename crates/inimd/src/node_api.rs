@@ -9,17 +9,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use inim_ipc::{
-    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, LinkCreateParams,
-    MessagesParams, NoParams, NpubParams, OfferPolicyParams, RejectParams, RenameParams,
-    RequestParams, RpcError, SendParams, UriParams, parse_params,
+    BoxReadingParams, BoxScreenParams, EnrollmentParams, IdParams, InviteAcceptParams,
+    InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
+    RejectParams, RenameParams, RequestParams, RpcError, SearchStartParams, SendParams, UriParams,
+    parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
-use inim_node::db::{Direction, MessageState, OfferPolicy};
+use inim_node::db::{BoxReading, Direction, MessageState, OfferPolicy};
 use inim_node::{
     Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent, OfferCheck,
-    RevocationState, RevocationStatus, SearchState,
+    RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState, SearchView,
 };
 use inim_transport_api::{LocalId, Role};
 use serde_json::value::RawValue;
@@ -128,6 +129,39 @@ fn search_str(s: SearchState) -> &'static str {
         SearchState::Expired => "expired",
         SearchState::Withdrawn => "withdrawn",
     }
+}
+
+fn search_json(s: &SearchView) -> Value {
+    json!({
+        "id": hex::encode(s.id),
+        "npub": npub_str(&s.npub),
+        "state": search_str(s.state),
+        "created_at": s.created_at,
+        "expires_at": s.expires_at,
+    })
+}
+
+/// My search with this id as it stands now.
+fn search_view(n: &Node, id: &[u8; 16]) -> Result<Value, RpcError> {
+    n.searches()
+        .map_err(node_err)?
+        .iter()
+        .find(|s| s.id == *id)
+        .map(search_json)
+        .ok_or_else(|| not_found("search"))
+}
+
+/// `off` tells whoever shows my npub that nobody finds me by it.
+fn box_json(n: &Node) -> Result<Value, RpcError> {
+    let (reading, read_at) = n.db().box_reading().map_err(node_err)?;
+    Ok(json!({
+        "reading": match reading {
+            BoxReading::Off => "off",
+            BoxReading::Daily => "daily",
+            BoxReading::Hourly => "hourly",
+        },
+        "read_at": read_at.map(|ms| ms / 1000),
+    }))
 }
 
 /// The node's event as the API shows it (`type` and its fields; `id` and
@@ -419,6 +453,8 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                 let rows = n.db().invite_outs().map_err(node_err)?;
                 Ok(Value::Array(
                     rows.iter()
+                        // the invitation in a request of mine: `search.list`
+                        .filter(|r| r.sought.is_none())
                         .map(|r| {
                             json!({
                                 "id": hex::encode(r.id),
@@ -597,6 +633,84 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
             job(move |n, now| {
                 n.revoke_link(&id, now).map_err(node_err)?;
                 Ok(json!({ "id": hex::encode(id), "state": "revoked" }))
+            })
+        })(),
+        "search.start" => (|| {
+            let p: SearchStartParams = parse_params(raw)?;
+            let pk = parse_npub(&p.npub)?;
+            let mut o = SearchOptions {
+                name: p.name,
+                note: p.note,
+                ..SearchOptions::default()
+            };
+            if let Some(t) = p.ttl_s {
+                o.lifetime_s = t;
+            }
+            job(
+                move |n, now| match n.search(&pk, &o, now).map_err(node_err)? {
+                    SearchStart::Placed(id) => search_view(n, &id),
+                    // that person had asked me already: a contact in a moment
+                    SearchStart::Accepted => Ok(json!({
+                        "id": Value::Null, "npub": npub_str(&pk), "state": "accepted",
+                    })),
+                },
+            )
+        })(),
+        "search.list" => (|| {
+            let _: NoParams = parse_params(raw)?;
+            job(|n, _| {
+                let s = n.searches().map_err(node_err)?;
+                Ok(Value::Array(s.iter().map(search_json).collect()))
+            })
+        })(),
+        "search.now" => (|| {
+            let p: IdParams = parse_params(raw)?;
+            let id = parse_id16(&p.id)?;
+            job(move |n, now| {
+                n.search_now(&id, now).map_err(node_err)?;
+                search_view(n, &id)
+            })
+        })(),
+        "search.withdraw" => (|| {
+            let p: IdParams = parse_params(raw)?;
+            let id = parse_id16(&p.id)?;
+            job(move |n, now| {
+                n.withdraw_search(&id, now).map_err(node_err)?;
+                search_view(n, &id)
+            })
+        })(),
+        "box.reading" => (|| {
+            let p: BoxReadingParams = parse_params(raw)?;
+            let set = match p.reading.as_deref() {
+                None => None,
+                Some("off") => Some(BoxReading::Off),
+                Some("daily") => Some(BoxReading::Daily),
+                Some("hourly") => Some(BoxReading::Hourly),
+                Some(other) => {
+                    return Err(RpcError::invalid_params(format!(
+                        "reading {other:?}: expected off, daily or hourly"
+                    )));
+                }
+            };
+            job(move |n, now| {
+                if let Some(m) = set {
+                    n.set_box_reading(m, now).map_err(node_err)?;
+                }
+                box_json(n)
+            })
+        })(),
+        "box.screen" => (|| {
+            let p: BoxScreenParams = parse_params(raw)?;
+            job(move |n, now| {
+                n.box_screen(p.shown, now).map_err(node_err)?;
+                box_json(n)
+            })
+        })(),
+        "box.npub_copied" => (|| {
+            let _: NoParams = parse_params(raw)?;
+            job(|n, now| {
+                n.npub_copied(now).map_err(node_err)?;
+                box_json(n)
             })
         })(),
         "blocklist.add" => (|| {

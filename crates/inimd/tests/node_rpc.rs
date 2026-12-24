@@ -1,15 +1,23 @@
 //! The node inside inimd without a network (Phase 4 WP5b): rows NU1 … NU6
 //! of docs/plans/p4-test-matrix.md (NU7: crates/inim-cli/tests/cli.rs);
-//! patch 5c: NU8 (`invite.revoke`).
+//! patch 5c: NU8 (`invite.revoke`); WP3 patch 7: NU10 … NU12 (`search.*`,
+//! `box.*`; NU11 and NU12 with a network database behind the control socket).
 //! Each inimd is attached to socket paths where nothing listens: the node
 //! and the transport run, the transport keeps reconnecting, and everything up
 //! to the network can be checked.
 
+#[path = "../../inim-transport/tests/fake_router/mod.rs"]
+mod fake_router;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use fake_router::FakeRouter;
+use inim_els::record::SlotDay;
 use inim_ipc::{Client, ClientError, NoParams};
+use inim_wire::request_box::{BoxRecord, slot_seeds};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_inimd");
@@ -894,5 +902,325 @@ fn nu8_invite_revoke() {
     assert_eq!(d.stop().code(), Some(0));
     println!(
         "NU8 PASS revoked, listed revoked, refusals not_outstanding and unknown_invitation, revoked after a restart"
+    );
+}
+
+const DAY_S: u64 = 86_400;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
+}
+
+fn npub_of(d: &Daemon) -> String {
+    d.node()["npub"].as_str().expect("npub").to_owned()
+}
+
+fn wait_for(what: &str, secs: u64, d: &Daemon, mut f: impl FnMut() -> bool) -> Duration {
+    let from = Instant::now();
+    while !f() {
+        assert!(
+            from.elapsed() < Duration::from_secs(secs),
+            "not in {secs} s: {what}\n{}\n{}",
+            d.node(),
+            d.log()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    from.elapsed()
+}
+
+/// NU10 (WP3 patch 7): `search.*` and `box.*` without a network.
+#[test]
+fn nu10_search_and_box_methods() {
+    let t = tempfile::tempdir().expect("tmp");
+    let tmp = t.path();
+    let a = ready(tmp, "a");
+    let b = ready(tmp, "b");
+    let c = ready(tmp, "c");
+    let (na, nb, nc) = (npub_of(&a), npub_of(&b), npub_of(&c));
+
+    // my own box: off until somebody says otherwise
+    let off = json!({ "reading": "off", "read_at": null });
+    assert_eq!(a.ok("box.reading", json!({})), off);
+    assert_eq!(a.ok("box.screen", json!({ "shown": true })), off);
+    assert_eq!(a.ok("box.npub_copied", json!({})), off);
+    for m in ["daily", "hourly", "off", "daily"] {
+        assert_eq!(a.ok("box.reading", json!({ "reading": m }))["reading"], m);
+        assert_eq!(a.ok("box.reading", json!({}))["reading"], m);
+    }
+    assert_eq!(
+        a.ok("box.screen", json!({ "shown": false }))["read_at"],
+        json!(null)
+    );
+    for (m, p) in [
+        ("box.reading", json!({ "reading": "weekly" })),
+        ("box.reading", json!({ "mode": "daily" })),
+        ("box.screen", json!({})),
+        ("search.start", json!({})),
+        ("search.start", json!({ "npub": "00".repeat(32) })),
+        ("search.now", json!({ "id": "xyz" })),
+    ] {
+        assert_eq!(a.code(m, p.clone()), "invalid_params", "{m} {p}");
+    }
+
+    // looking for people
+    assert_eq!(a.ok("search.list", json!({})), json!([]));
+    for (p, reason) in [
+        (json!({ "npub": na }), "own_npub"),
+        (json!({ "npub": nb, "ttl_s": 0 }), "search_lifetime"),
+        (
+            json!({ "npub": nb, "ttl_s": 365 * DAY_S + 1 }),
+            "search_lifetime",
+        ),
+        (
+            json!({ "npub": nb, "name": "n".repeat(64), "note": "é".repeat(250) }),
+            "text_too_long",
+        ),
+    ] {
+        assert_eq!(a.refused("search.start", p.clone()), reason, "{p}");
+    }
+    let before = unix_now();
+    let s1 = a.ok(
+        "search.start",
+        json!({ "npub": nb, "name": "Alice", "note": "from the lake" }),
+    );
+    assert_eq!((&s1["npub"], &s1["state"]), (&json!(nb), &json!("placing")));
+    let (from, to) = (
+        s1["created_at"].as_u64().expect("time"),
+        s1["expires_at"].as_u64().expect("time"),
+    );
+    assert!((before..=unix_now()).contains(&from));
+    assert_eq!(to - from, 30 * DAY_S, "30 days unless chosen otherwise");
+    assert_eq!(a.ok("search.list", json!({})), json!([s1]));
+    assert_eq!(
+        a.ok("invite.list", json!({})),
+        json!([]),
+        "the invitation inside is no invitation to hand out"
+    );
+    assert_eq!(a.ok("search.now", json!({ "id": s1["id"] })), s1);
+    // anew: the newer takes its place
+    let s2 = a.ok("search.start", json!({ "npub": nb, "ttl_s": 365 * DAY_S }));
+    assert_ne!(s1["id"], s2["id"]);
+    let states = |d: &Daemon| -> BTreeMap<String, String> {
+        d.ok("search.list", json!({}))
+            .as_array()
+            .expect("list")
+            .iter()
+            .map(|s| {
+                let f = |k: &str| s[k].as_str().expect("text").to_owned();
+                (f("id"), f("state"))
+            })
+            .collect()
+    };
+    let id = |s: &Value| s["id"].as_str().expect("id").to_owned();
+    let want = |v: &[(&Value, &str)]| -> BTreeMap<String, String> {
+        v.iter().map(|(s, st)| (id(s), (*st).to_owned())).collect()
+    };
+    assert_eq!(states(&a), want(&[(&s1, "withdrawn"), (&s2, "placing")]));
+    for m in ["search.now", "search.withdraw"] {
+        assert_eq!(a.refused(m, json!({ "id": s1["id"] })), "no_open_search");
+        let nobody = json!({ "id": "00".repeat(16) });
+        assert_eq!(a.refused(m, nobody), "no_open_search");
+    }
+    assert_eq!(
+        a.ok("search.withdraw", json!({ "id": s2["id"] }))["state"],
+        "withdrawn"
+    );
+    // a blocked npub is not looked for
+    let s3 = a.ok("search.start", json!({ "npub": nc }));
+    a.ok("blocklist.add", json!({ "npub": nc }));
+    assert_eq!(states(&a)[&id(&s3)], "withdrawn");
+    assert_eq!(a.refused("search.start", json!({ "npub": nc })), "blocked");
+    let s4 = a.ok("search.start", json!({ "npub": nb }));
+    let changed: BTreeSet<String> = a.events(0)["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|e| e["type"] == "search.changed" && e["state"] == "withdrawn")
+        .map(|e| e["id"].to_string())
+        .collect();
+    assert_eq!(changed.len(), 3);
+
+    let names: Vec<String> = a.ok("describe", json!({}))["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(str::to_owned))
+        .collect();
+    let new = [
+        "search.start",
+        "search.list",
+        "search.now",
+        "search.withdraw",
+        "box.reading",
+        "box.screen",
+        "box.npub_copied",
+    ];
+    assert!(new.iter().all(|n| names.iter().any(|x| x == n)));
+    assert_eq!(a.node()["step_errors"], 0);
+    // it all stays over a restart; nothing is handed out while locked
+    a.ok("lock", json!({}));
+    for m in ["search.list", "box.npub_copied"] {
+        assert_eq!(a.code(m, json!({})), "locked");
+    }
+    let dir = a.dir.clone();
+    assert_eq!(a.stop().code(), Some(0));
+    let a = Daemon::start(&dir, &attach_args(tmp));
+    a.wait_node("running", 30);
+    assert_eq!(states(&a)[&id(&s4)], "placing");
+    assert_eq!(a.ok("box.reading", json!({}))["reading"], "daily");
+    println!("NU10 PASS 7 methods, 4 searches");
+}
+
+/// Every record the floodfills hold of a box's slots, by (kind, day, slot):
+/// the requests in it.
+fn shelf_of(r: &FakeRouter, npub: &str) -> BTreeMap<(String, u32, usize), usize> {
+    let npub = inim_core::identity::parse_npub(npub).expect("npub");
+    let today = (unix_now() / DAY_S) as u32;
+    let mut out = BTreeMap::new();
+    let g = r.shared.lock().expect("lock");
+    for (i, seed) in slot_seeds(&npub).iter().enumerate() {
+        for day in today - 1..=today + 8 {
+            let k = SlotDay::new(seed, day).expect("day");
+            for kind in ["i2pd", "java"] {
+                let Some(c) = g.shelf.get(&(kind.to_owned(), k.store_hash())) else {
+                    continue;
+                };
+                assert_eq!(c[0].len(), inim_els::LEASESET_LEN);
+                let rec = k.open(&c[0]).expect("opens with the slot's key");
+                let rec = BoxRecord::decode(&rec.payload).expect("a record");
+                out.insert((kind.to_owned(), day, i), rec.occupied().count());
+            }
+        }
+    }
+    assert_eq!(out.len(), g.shelf.len(), "nothing else is there");
+    out
+}
+
+/// NU11 and NU12 (WP3 patch 7): from npub to the request, and back out of
+/// the box, over two inimd and one network database behind their control
+/// sockets (no I2CP: the enrollment itself is the stand's, NE8).
+#[test]
+fn nu11_nu12_request_through_the_box() {
+    // four minutes on one UTC day: the days ahead are counted from it
+    let left = DAY_S - unix_now() % DAY_S;
+    if left < 240 {
+        std::thread::sleep(Duration::from_secs(left + 1));
+    }
+    let t = tempfile::tempdir().expect("tmp");
+    let tmp = t.path();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let router = {
+        let _g = rt.enter();
+        FakeRouter::start(&tmp.join("none-ctl.sock"))
+    };
+    let alice = ready(tmp, "alice");
+    let bob = ready(tmp, "bob");
+    let (na, nb) = (npub_of(&alice), npub_of(&bob));
+
+    // Bob asks; Alice's box is read by nobody
+    let s = bob.ok(
+        "search.start",
+        json!({ "npub": na, "name": "Bob", "note": "we met at the lake" }),
+    );
+    let put = wait_for("the request in the box", 30, &bob, || {
+        shelf_of(&router, &na)
+            .iter()
+            .any(|((k, ..), n)| k == "i2pd" && *n == 1)
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(alice.ok("requests.list", json!({})), json!([]));
+    // she switches it on: read at once
+    alice.ok("box.reading", json!({ "reading": "daily" }));
+    let found = wait_for("the request at its owner", 30, &alice, || {
+        alice.ok("requests.list", json!({})) != json!([])
+    });
+    let q = alice.ok("requests.list", json!({}));
+    assert_eq!(q.as_array().map(Vec::len), Some(1));
+    let q = &q[0];
+    assert_eq!((&q["id"], &q["npub"]), (&s["id"], &json!(nb)));
+    assert_eq!((&q["by_npub"], &q["again"]), (&json!(true), &json!(false)));
+    assert_eq!(q["name"], json!({ "text": "Bob", "untrusted": true }));
+    assert_eq!(
+        q["note"],
+        json!({ "text": "we met at the lake", "untrusted": true })
+    );
+    assert_eq!(q["expires_at"], s["expires_at"]);
+    let evs = alice.events(0);
+    assert!(
+        evs["events"]
+            .as_array()
+            .expect("events")
+            .iter()
+            .any(|e| e["type"] == "box.requests" && e["waiting"] == 1)
+    );
+    let read_at = alice.ok("box.reading", json!({}))["read_at"]
+        .as_u64()
+        .expect("read");
+    assert!((unix_now() - 60..=unix_now()).contains(&read_at));
+    // it is read back, and put for the days ahead
+    let kept = wait_for("kept", 180, &bob, || {
+        bob.ok("search.list", json!({}))[0]["state"] == "kept"
+    });
+    let shelf = shelf_of(&router, &na);
+    let today = (unix_now() / DAY_S) as u32;
+    let days: BTreeSet<u32> = shelf
+        .iter()
+        .filter(|((k, ..), n)| k == "i2pd" && **n == 1)
+        .map(|((_, d, _), _)| *d)
+        .collect();
+    assert!((today..=today + 7).all(|d| days.contains(&d)), "{days:?}");
+    assert!(shelf.keys().any(|(k, ..)| k == "java"), "{shelf:?}");
+    for d in [&alice, &bob] {
+        let n = d.node();
+        assert_eq!(n["step_errors"], 0);
+        assert!(n["transport"]["netdb_done"].as_u64() > Some(0));
+        assert_eq!(n["transport"]["netdb_zeros"], json!(null), "{n}");
+    }
+    println!(
+        "NU11 PASS put in {} ms, found {} ms after the box was switched on, kept for 8 days after {} s",
+        put.as_millis(),
+        found.as_millis(),
+        kept.as_secs()
+    );
+
+    // NU12: withdrawn: the box is empty again, on every day
+    let w = bob.ok("search.withdraw", json!({ "id": s["id"] }));
+    assert_eq!(w["state"], "withdrawn");
+    let gone = wait_for("the cells taken out", 240, &bob, || {
+        shelf_of(&router, &na)
+            .iter()
+            .all(|((k, ..), n)| k == "java" || *n == 0)
+    });
+    // switched off: read no more
+    alice.ok("box.reading", json!({ "reading": "off" }));
+    std::thread::sleep(Duration::from_secs(1));
+    let asked = router.ops().len();
+    alice.ok("box.screen", json!({ "shown": true }));
+    alice.ok("box.npub_copied", json!({}));
+    std::thread::sleep(Duration::from_secs(3));
+    let after = router.ops();
+    let of_alice: Vec<[u8; 32]> = {
+        let npub = inim_core::identity::parse_npub(&na).expect("npub");
+        slot_seeds(&npub)
+            .iter()
+            .map(|s| SlotDay::new(s, today).expect("day").store_hash())
+            .collect()
+    };
+    let whole_box = after[asked..]
+        .iter()
+        .filter(|o| of_alice.iter().all(|k| o.keys.contains(k)))
+        .count();
+    assert_eq!(whole_box, 0, "a box that is off was read");
+    println!(
+        "NU12 PASS wiped from every day {} s after it was withdrawn",
+        gone.as_secs()
     );
 }

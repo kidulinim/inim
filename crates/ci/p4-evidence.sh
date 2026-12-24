@@ -43,6 +43,12 @@
 #   P13 WP5 patch 5c: p4-out/p4-wp5c.txt exactly the rows NE6, NE7 in this
 #       order, each PASS; p4-wp5c-test.log: stand_wp5c "... ok", "1 passed",
 #       no FAILED; p4-run.txt: "wp5c rc=0"
+#   P14 WP3 patch 7: p4-out/p4-wp3n.txt exactly the rows TN1 … TN8 in this
+#       order, each PASS; p4-wp3n-test.log: stand_wp3n "... ok", "1 passed",
+#       no FAILED; p4-run.txt: "wp3n rc=0"
+#   P15 WP3 patch 7 through inimd: p4-out/p4-wp5d.txt exactly the rows NE8,
+#       NE9 in this order, each PASS; p4-wp5d-test.log: stand_wp5d "... ok",
+#       "1 passed", no FAILED; p4-run.txt: "wp5d rc=0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
 #       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
 #       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
@@ -236,6 +242,38 @@ else
   fail "P13:no-p4-wp5c-test.log"
 fi
 grep -q -E '^wp5c rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P13:rc"
+# P14
+if [ -f "$O/p4-wp3n.txt" ]; then
+  rows=$(sed -n -E 's/^WP3 (TN[0-9]+) .*/\1/p' "$O/p4-wp3n.txt" | tr '\n' ' ')
+  [ "$rows" = "TN1 TN2 TN3 TN4 TN5 TN6 TN7 TN8 " ] || fail "P14:rows=[$rows]"
+  [ "$(grep -c -E '^WP3 TN[1-8] PASS ' "$O/p4-wp3n.txt")" = 8 ] || fail "P14:pass-count"
+else
+  fail "P14:no-p4-wp3n.txt"
+fi
+if [ -f "$O/p4-wp3n-test.log" ]; then
+  grep -q -E '^test stand_wp3n \.\.\. ok$' "$O/p4-wp3n-test.log" || fail "P14:stand_wp3n"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp3n-test.log" && fail "P14:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp3n-test.log" || fail "P14:count"
+else
+  fail "P14:no-p4-wp3n-test.log"
+fi
+grep -q -E '^wp3n rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P14:rc"
+# P15
+if [ -f "$O/p4-wp5d.txt" ]; then
+  rows=$(sed -n -E 's/^WP5d (NE[0-9]+) .*/\1/p' "$O/p4-wp5d.txt" | tr '\n' ' ')
+  [ "$rows" = "NE8 NE9 " ] || fail "P15:rows=[$rows]"
+  [ "$(grep -c -E '^WP5d NE[89] PASS ' "$O/p4-wp5d.txt")" = 2 ] || fail "P15:pass-count"
+else
+  fail "P15:no-p4-wp5d.txt"
+fi
+if [ -f "$O/p4-wp5d-test.log" ]; then
+  grep -q -E '^test stand_wp5d \.\.\. ok$' "$O/p4-wp5d-test.log" || fail "P15:stand_wp5d"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp5d-test.log" && fail "P15:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp5d-test.log" || fail "P15:count"
+else
+  fail "P15:no-p4-wp5d-test.log"
+fi
+grep -q -E '^wp5d rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P15:rc"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -259,7 +297,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P13 ok}"
+  echo "validation:${notes:- P1-P15 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -296,6 +334,7 @@ publish_once() {
   for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
+           p4-wp3n-test.log p4-wp3n.txt p4-wp5d-test.log p4-wp5d.txt wp5d-logs.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
            p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz \
            wp5b-stand-start.log p4-wp5b-test.log p4-wp5b.txt wp5b-logs.tar.gz wp5b-routers.tar.gz \

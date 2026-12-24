@@ -360,6 +360,37 @@ pub const METHODS: &[MethodSpec] = &[
     m("link.list", false, "my public links and their queues"),
     m("link.revoke", true, "revoke a public link"),
     m(
+        "search.start",
+        true,
+        "look for a person by npub: leaves a request in that person's box",
+    ),
+    m(
+        "search.list",
+        false,
+        "the people I look for, and where my request stands",
+    ),
+    m(
+        "search.now",
+        true,
+        "both are online: my request goes out again, for half an hour also where it is seen at once",
+    ),
+    m("search.withdraw", true, "stop looking for a person"),
+    m(
+        "box.reading",
+        true,
+        "read or set whether my own box is read by itself (off, daily, hourly); off: nobody finds me by npub",
+    ),
+    m(
+        "box.screen",
+        true,
+        "my npub or my requests are on the screen: my box is read at once and every two minutes, for a quarter of an hour",
+    ),
+    m(
+        "box.npub_copied",
+        true,
+        "I copied my npub: my box is read every two minutes for half an hour",
+    ),
+    m(
         "blocklist.add",
         true,
         "block an npub (revokes it if it is a contact)",

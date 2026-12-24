@@ -722,6 +722,8 @@ inim profile show | set --name … --about … | import-kind0 <json>
 inim contacts rename <npub> <petname>      # local only
 inim invite create [--ttl 10m] | list | revoke <id>
 inim invite accept <inim://i/...>
+inim search start <npub> [--ttl 30d] [--name …] [--note …] | list | now <id> | withdraw <id>   # discovery by npub (ADR-024)
+inim box reading [off|daily|hourly] | watch            # my own request box; off until switched on
 inim contacts list | show <npub> | revoke <npub>
 inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
 inim messages <conv> [--since CURSOR]

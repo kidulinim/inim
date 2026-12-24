@@ -2,7 +2,8 @@
 //! a 4-byte big-endian length (1 … 65 535) and one CBOR item of the ADR-003
 //! profile. Requests and responses are paired by `id`; events (`t = "ev"`,
 //! F-5 and F-6) are queued in arrival order and their `seq` is checked to
-//! run from 1 without gaps.
+//! run from 1 without gaps. `netdb.get` answers with frames of its own
+//! before its response (`t = "part"`, F-13).
 //!
 //! Requests holding a private key (`keyring.set`) are encoded into a buffer
 //! that is zeroised after the write; nothing here logs a frame.
@@ -21,6 +22,9 @@ pub const MAX_FRAME: usize = 65_535;
 /// The router gives up on a request after 10 s (`stopped`); the client
 /// waits a little longer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// `netdb.put` and `netdb.get` go through the network: the router answers
+/// within 57 s (f13-netdb.md); the client waits a little longer.
+pub const NETDB_TIMEOUT: Duration = Duration::from_secs(62);
 
 /// One event (`{t: "ev", ev, seq, dest?, ...}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +54,89 @@ pub struct Status {
     pub drops_anonymous: u64,
     pub drops_elgamal: u64,
     pub drops_auth_failed: u64,
+}
+
+/// How `netdb.put` or `netdb.get` ended (F-13). Whatever it is, the numbers
+/// beside it say what was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetdbEnd {
+    Done,
+    /// No tunnel could be built.
+    NoTunnels,
+    /// The router knows no floodfill of the kind.
+    NoFloodfills,
+    Timeout,
+    /// It could not begin in time: too many at once.
+    Busy,
+    /// A word this version does not know.
+    Other,
+}
+
+impl NetdbEnd {
+    fn of(m: &Map) -> Result<Self, Error> {
+        let w = get(m, "end")?
+            .as_text()
+            .ok_or(Error::Protocol("end is not a text"))?;
+        Ok(match w {
+            "done" => NetdbEnd::Done,
+            "no_tunnels" => NetdbEnd::NoTunnels,
+            "no_floodfills" => NetdbEnd::NoFloodfills,
+            "timeout" => NetdbEnd::Timeout,
+            "busy" => NetdbEnd::Busy,
+            _ => NetdbEnd::Other,
+        })
+    }
+}
+
+/// What the floodfills hold for one key of a `netdb.get`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NetdbPart {
+    pub key: [u8; 32],
+    /// Every different LeaseSet, without the store type; their signatures
+    /// are not checked.
+    pub copies: Vec<Vec<u8>>,
+    /// Floodfills asked.
+    pub asked: u64,
+    /// Of them, those that said they hold none.
+    pub none: u64,
+}
+
+impl std::fmt::Debug for NetdbPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // the key says whose record was looked for
+        write!(
+            f,
+            "NetdbPart({} copies, asked {}, none {})",
+            self.copies.len(),
+            self.asked,
+            self.none
+        )
+    }
+}
+
+impl NetdbPart {
+    fn of(m: &Map) -> Result<Self, Error> {
+        let key = get(m, "key")?
+            .as_bytes()
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .ok_or(Error::Protocol("part key is not bstr32"))?;
+        let copies = get(m, "copies")?
+            .as_array()
+            .ok_or(Error::Protocol("copies is not an array"))?
+            .iter()
+            .map(|v| {
+                v.as_bytes()
+                    .map(<[u8]>::to_vec)
+                    .ok_or(Error::Protocol("a copy is not a bstr"))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(NetdbPart {
+            key,
+            copies,
+            asked: uint(m, "asked")?,
+            none: uint(m, "none")?,
+        })
+    }
 }
 
 fn get<'a>(m: &'a Map, k: &str) -> Result<&'a Value, Error> {
@@ -125,7 +212,16 @@ fn keys32(keys: &[[u8; 32]]) -> Value {
 }
 
 enum Frame {
-    Res { id: u64, ok: bool, fields: Map },
+    Res {
+        id: u64,
+        ok: bool,
+        fields: Map,
+    },
+    /// A piece of the answer to request `id` (`netdb.get`).
+    Part {
+        id: u64,
+        fields: Map,
+    },
     Ev(Event),
 }
 
@@ -262,6 +358,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                     fields: m,
                 }))
             }
+            Some("part") => Ok(Frame::Part {
+                id: uint(&m, "id")?,
+                fields: m,
+            }),
             Some("error") => Err(router_error(&m)),
             _ => Err(Error::Protocol("unknown message type")),
         }
@@ -270,6 +370,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
     /// Sends one request and waits for its response; events that arrive
     /// meanwhile are queued. `ok: false` is [`Error::Refused`] with the code.
     pub async fn request(&mut self, op: &str, args: Vec<(&str, Value)>) -> Result<Map, Error> {
+        self.request_in_parts(op, args, REQUEST_TIMEOUT, |_| {
+            Err(Error::Protocol("this request is not answered in parts"))
+        })
+        .await
+    }
+
+    /// [`Self::request`] of an operation that may take `limit` and answer
+    /// with `part` frames before its response.
+    async fn request_in_parts(
+        &mut self,
+        op: &str,
+        args: Vec<(&str, Value)>,
+        limit: Duration,
+        mut part: impl FnMut(&Map) -> Result<(), Error>,
+    ) -> Result<Map, Error> {
         let id = self.next_id;
         self.next_id += 1;
         let mut m: Vec<(&str, Value)> = vec![
@@ -303,13 +418,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                             ))
                         };
                     }
-                    Frame::Res { .. } => {
+                    Frame::Part { id: rid, fields } if rid == id => part(&fields)?,
+                    Frame::Res { .. } | Frame::Part { .. } => {
                         return Err(Error::Protocol("response to an unknown request"));
                     }
                 }
             }
         };
-        tokio::time::timeout(REQUEST_TIMEOUT, wait)
+        tokio::time::timeout(limit, wait)
             .await
             .map_err(|_| Error::Timeout)?
     }
@@ -321,7 +437,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
         }
         match self.read_frame().await? {
             Frame::Ev(e) => Ok(e),
-            Frame::Res { .. } => Err(Error::Protocol("response without a request")),
+            Frame::Res { .. } | Frame::Part { .. } => {
+                Err(Error::Protocol("response without a request"))
+            }
         }
     }
 
@@ -470,6 +588,61 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
             ],
         )
         .await
+    }
+
+    /// F-13 `netdb.put`: hands a type-5 LeaseSet (without its store type) to
+    /// the `floodfills` (1 … 8) nearest of `kind` (`"i2pd"`, `"java"`) for the
+    /// UTC day of its `published`. To how many it was sent.
+    pub async fn netdb_put(
+        &mut self,
+        record: &[u8],
+        kind: &str,
+        floodfills: u8,
+    ) -> Result<(u64, NetdbEnd), Error> {
+        let r = self
+            .request_in_parts(
+                "netdb.put",
+                vec![
+                    ("record", Value::bytes(record.to_vec())),
+                    ("kind", Value::text(kind)),
+                    ("floodfills", Value::Uint(u64::from(floodfills))),
+                ],
+                NETDB_TIMEOUT,
+                |_| Err(Error::Protocol("netdb.put is not answered in parts")),
+            )
+            .await?;
+        Ok((uint(&r, "sent")?, NetdbEnd::of(&r)?))
+    }
+
+    /// F-13 `netdb.get`: what the `floodfills` (1 … 8) nearest of `kind` hold
+    /// under each of `keys` (1 … 8 different ones) on the UTC day `day`.
+    /// `part` gets the answer for each key as it comes, in any order; those
+    /// it got count, however the request ends.
+    pub async fn netdb_get(
+        &mut self,
+        keys: &[[u8; 32]],
+        day: u32,
+        kind: &str,
+        floodfills: u8,
+        mut part: impl FnMut(NetdbPart),
+    ) -> Result<NetdbEnd, Error> {
+        let r = self
+            .request_in_parts(
+                "netdb.get",
+                vec![
+                    ("keys", keys32(keys)),
+                    ("day", Value::Uint(u64::from(day))),
+                    ("kind", Value::text(kind)),
+                    ("floodfills", Value::Uint(u64::from(floodfills))),
+                ],
+                NETDB_TIMEOUT,
+                |m| {
+                    part(NetdbPart::of(m)?);
+                    Ok(())
+                },
+            )
+            .await?;
+        NetdbEnd::of(&r)
     }
 
     pub async fn router_subscribe(&mut self) -> Result<Map, Error> {
@@ -644,6 +817,126 @@ mod tests {
             Err(Error::RouterError(e)) => assert_eq!(e, "version"),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn res(id: u64, fields: Vec<(&'static str, Value)>) -> Value {
+        let mut m = vec![
+            ("t", Value::text("res")),
+            ("id", Value::Uint(id)),
+            ("ok", Value::Bool(true)),
+        ];
+        m.extend(fields);
+        Value::map(m)
+    }
+
+    fn part(id: u64, key: u8, copies: Vec<Vec<u8>>, asked: u64, none: u64) -> Value {
+        Value::map([
+            ("t", Value::text("part")),
+            ("id", Value::Uint(id)),
+            ("key", Value::bytes(vec![key; 32])),
+            (
+                "copies",
+                Value::Array(copies.into_iter().map(Value::bytes).collect()),
+            ),
+            ("asked", Value::Uint(asked)),
+            ("none", Value::Uint(none)),
+        ])
+    }
+
+    /// U3 (F-13): the arguments of `netdb.put` and `netdb.get`; parts in any
+    /// order, events between them; the end; what no router sends.
+    #[tokio::test]
+    async fn netdb_operations() {
+        let (a, mut b) = tokio::io::duplex(1 << 18);
+        let router = tokio::spawn(async move {
+            read_req(&mut b).await;
+            send(&mut b, hello()).await;
+            let r = read_req(&mut b).await;
+            let want = Value::map([
+                ("t", Value::text("req")),
+                ("id", Value::Uint(1)),
+                ("op", Value::text("netdb.put")),
+                ("record", Value::bytes(vec![7; 3991])),
+                ("kind", Value::text("java")),
+                ("floodfills", Value::Uint(4)),
+            ]);
+            assert_eq!(Value::Map(r), want);
+            let end = |w: &str| ("end", Value::text(w));
+            send(&mut b, res(1, vec![("sent", Value::Uint(3)), end("done")])).await;
+            let r = read_req(&mut b).await;
+            let want = Value::map([
+                ("t", Value::text("req")),
+                ("id", Value::Uint(2)),
+                ("op", Value::text("netdb.get")),
+                ("keys", keys32(&[[1; 32], [2; 32]])),
+                ("day", Value::Uint(20_811)),
+                ("kind", Value::text("i2pd")),
+                ("floodfills", Value::Uint(3)),
+            ]);
+            assert_eq!(Value::Map(r), want);
+            // eight copies as long as there can be go into one frame
+            send(&mut b, part(2, 2, vec![vec![9; 4096]; 8], 5, 0)).await;
+            let ev = Value::map([
+                ("t", Value::text("ev")),
+                ("ev", Value::text("transit")),
+                ("seq", Value::Uint(1)),
+            ]);
+            send(&mut b, ev).await;
+            send(&mut b, part(2, 1, vec![], 3, 2)).await;
+            send(&mut b, res(2, vec![end("timeout")])).await;
+            // the third ends in a way no version has yet
+            read_req(&mut b).await;
+            send(&mut b, res(3, vec![end("tired")])).await;
+            // the fourth is refused after one part
+            read_req(&mut b).await;
+            send(&mut b, part(4, 1, vec![], 1, 1)).await;
+            let mut no = res(4, vec![("err", Value::text("stopped"))]);
+            if let Value::Map(m) = &mut no {
+                m.insert(Key::from("ok"), Value::Bool(false));
+            }
+            send(&mut b, no).await;
+            // a part of another request
+            read_req(&mut b).await;
+            send(&mut b, part(4, 1, vec![], 1, 1)).await;
+            b
+        });
+        let mut c = Control::connect(a).await.expect("hello");
+        assert_eq!(
+            c.netdb_put(&[7; 3991], "java", 4).await.expect("put"),
+            (3, NetdbEnd::Done)
+        );
+        let mut parts = Vec::new();
+        let keys = [[1; 32], [2; 32]];
+        let end = c
+            .netdb_get(&keys, 20_811, "i2pd", 3, |p| parts.push(p))
+            .await
+            .expect("get");
+        assert_eq!(end, NetdbEnd::Timeout);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(
+            (parts[0].key, parts[0].asked, parts[0].none),
+            ([2; 32], 5, 0)
+        );
+        assert_eq!(parts[0].copies, vec![vec![9u8; 4096]; 8]);
+        assert_eq!(
+            (parts[1].key, parts[1].asked, parts[1].none),
+            ([1; 32], 3, 2)
+        );
+        assert_eq!(
+            format!("{:?}", parts[0]),
+            "NetdbPart(8 copies, asked 5, none 0)"
+        );
+        assert_eq!(c.take_queued_events().len(), 1);
+        let end = c.netdb_get(&keys, 1, "i2pd", 1, |_| {}).await;
+        assert_eq!(end.expect("get"), NetdbEnd::Other);
+        let mut n = 0;
+        let r = c.netdb_get(&keys, 1, "i2pd", 1, |_| n += 1).await;
+        assert!(matches!(r, Err(Error::Refused(e)) if e == "stopped"));
+        assert_eq!(n, 1, "what came before the end counts");
+        let r = c.netdb_get(&keys, 1, "i2pd", 1, |_| n += 1).await;
+        assert!(matches!(r, Err(Error::Protocol(_))));
+        assert_eq!(n, 1);
+        drop(router.await.expect("join"));
     }
 
     #[test]

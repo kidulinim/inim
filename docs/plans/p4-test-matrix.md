@@ -572,6 +572,75 @@ modes `nd1` (S0 … S11) and `nh1` (H0 … H5), both in part 5 of the job `e1`,
 (`build-core`: C1 … C9, P1 … P13 ok), both on `d581f13`; no criterion changed
 after its first CI run.
 
+### Patch 7 — the request box over real routers: A8, A9, E10, E11 (workflow `build-core`)
+
+Criteria fixed on 2026-12-24, before the first CI run. Design:
+[p4-box-transport.md](p4-box-transport.md). No register row closes with it:
+AC-P4-D10 and AC-T-32 need WP4 patch D10.2. The fork does not change.
+
+**Without the stand** (job `core`). The rows NB run the real transport
+against `tests/fake_router` — the control channel's `hello`, `netdb.put` and
+`netdb.get` with two floodfills of each kind behind them — on a clock of the
+test's own; NU11 and NU12 run two `inimd` against it.
+
+| Row | Pass criterion | Test |
+|---|---|---|
+| W9 | five records (today's; the last slot on the day after a leap day; one of 14 minutes; a payload of 100 bytes in the last second there is; an empty one) are byte for byte what the code builds; each opens with its slot and day; `crates/ci/box-record-vectors.py`, written from ADR-024, the I2P specifications and the RFCs, makes the same seeds, keys, hashes, layers and signatures and refuses the twelve wrong ones, each for the reason it names (`ALL OK n=17`) | `w9_box_record_vectors` |
+| W10 | a record signed with one day's key whose `published` lies nine days later opens by the day of the key and by no other; another slot's key and other days open nothing; well signed offline keys are refused; the slot's key is the one of a Destination with that seed; two records of the same payload share the header alone; a payload too long for a LeaseSet and a day beyond `published` are refused; `Debug` shows a length at most | `w10_records_of_others` |
+| U3 | `netdb.put` and `netdb.get` as the router takes them; parts in any order, one with eight copies of 4 096 bytes, an event between them; every `end`, and one no version knows; refused after a part: the part counts; a part of another request is a protocol error | `netdb_operations` |
+| NB1 | A8 reaches the router as one record of 3 991 bytes that opens with the slot's key of the day of `published`, with the payload, term, kind and number of floodfills given; E10 has the router's `sent` | `nb1_publish` |
+| NB2 | A9 asks for the slots' hashes of its day, in the order of the seeds; one E11 for each as the router answers; every copy that opens, two different ones for one slot, one of another length too; three that do not open are neither copies nor "none" | `nb2_fetch` |
+| NB3 | after each of thirteen ends (done, the four others and an unknown one, two refusals, the connection lost at once and after three slots, rubbish after five, answers for a foreign key and one slot twice, silence): exactly one E11 for each of eight seeds, those answered with their numbers, the others zeros, at once — after 62 s for silence —, and the one counter; the same for E10 after four | `nb3_every_end` |
+| NB4 | without a router zeros after 22 … 24 s; a router that comes after 10 s carries it out; one that goes in the middle: zeros within a second; a socket nobody answers on: zeros within 24 s | `nb4_no_router` |
+| NB5 | thirty at once, 10 s each: never more than eight connections, the first 24 carried out, in order, six zeros after 24 s; begun at the last moment and never answered: zeros before the node's 90 s | `nb5_many_at_once` |
+| NB6 | one that is never answered does not hold up two others | `nb6_side_by_side` |
+| NB7 | ten actions the router would refuse, or that would make a record of another length: zeros at once, the router hears nothing | `nb7_not_well_formed` |
+| NB8 | the transport dropped: every connection is closed within a second; a Destination without I2CP does not matter | `nb8_the_end` |
+| NB9 | neither a seed nor a slot's hash in `Debug` of actions, events, transport and keys, nor in the counters | `nb9_nothing_shown` |
+| NU10 | without a network: `box.reading` `off` at first, its three settings, `box.screen` and `box.npub_copied`; `search.start` with 30 days as the default, `placing`, in `search.list` and not in `invite.list`; a second one for the same npub replaces the first; `search.now`, `search.withdraw`, both `no_open_search` for one that is over; a blocked npub's search ends; the refusals `own_npub`, `search_lifetime` (0, 365 days and a second), `text_too_long`, `blocked`; six malformed calls `invalid_params`; `describe` lists the seven; `locked` while locked; all of it kept over a restart | `nu10_search_and_box_methods` |
+| NU11 | Bob looks for Alice: his request is in her box, nobody reads it; she switches `box.reading` to `daily` and it is in her `requests.list` with id, npub, `by_npub`, name and note (untrusted) and in the event `box.requests`; `search.list` says `kept` within 180 s, and the request lies in today's and the next seven days' slots of i2pd's floodfills and in one of Java's; every record has 3 991 bytes and opens with a slot's key; no zeros, no step errors | `nu11_nu12_request_through_the_box` |
+| NU12 | Bob withdraws: within 240 s no cell is left in any slot of i2pd's floodfills; Alice switches her box off: it is not read again, on the screen or not | the same |
+| NU13 | `inim search start`, `list`, `now`, `withdraw`, `inim box reading`, `watch`, `--stop`: what they print, a box that is off says so, the node's refusals with exit 1 | `nu13_cli_search_and_box` |
+
+**On the stand** (job `p4-stand`). W11 with W6 and W7 (`live_against_i2pd`,
+P5): records for today, in a week and in 430 days, sealed by `inim-els`: i2pd's
+code finds the signature good, the key the slot's of that day, the hash the
+same, and reads the payload with its own HKDF and ChaCha20; a changed byte
+fails the signature; records signed by i2pd's code open in `inim-els`.
+
+Rows TN on WP3's stand after `stand_wp3` (`crates/inim-transport/tests/stand_netdb.rs`,
+test `stand_wp3n`): a transport on `srv` and one on `cli`, no node, the box
+of a random npub, records as the core puts them (23:00 UTC of their day,
+18.2 h). Before the rows both routers are asked until each reaches both
+floodfills (at most 300 s; not a row).
+
+| Row | Pass criterion |
+|---|---|
+| TN1 | A8 on `srv` for today: E10 `sent` 2 |
+| TN2 | A9 on `cli` for the eight slots: eight E11; the one slot with one copy, the same `published` and bytes, `asked` 2, none 0; seven with no copy, `asked` 2, none 2 |
+| TN3 | a later record takes its place on both floodfills, an earlier one does not |
+| TN4 | a record for the day in seven days is read under that day, not under today |
+| TN5 | a record of another length put by somebody else is passed on as it is; one with a wrong signature is no copy |
+| TN6 | kind `java`, of which the stand has none: E10 0, eight E11 of zeros, both ends `no_floodfills` |
+| TN7 | four A8 and eight A9 handed over at once: each answered once within 90 s, none `busy`, the four records then on both floodfills |
+| TN8 | `cli` killed: an A9 is answered with zeros within 26 s; `cli` started again: the record is read within 300 s |
+
+Rows NE8 and NE9 on WP5b's stand after `stand_wp5c`
+(`crates/inimd/tests/e2e_box.rs`, test `stand_wp5d`), fresh profiles, Alice's
+`inimd` attached to `srv`, Bob's to `cli`, the options of NE1 … NE5:
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| NE8 | Alice's box is `off` at first; she switches it to `daily`; Bob, who has her npub and nothing else, looks for her (`search.start` with name and note, `placing`); she looks at her requests (`box.screen`): his is there as he wrote it; she accepts; both get `enrollment.established` and one 1:1 conversation; a text each way arrives exactly once; his search is `found`, no request waits, `invite.list` is empty | the request 300 s from the search; contacts 600 s, conversation 300 s, texts 300 s |
+| NE9 | Bob's node says the request is wiped; read by a stranger through `netdb.get`, no slot of today and the seven days ahead has a cell left in its newest record, and at least the eight records it was in are there; `step_errors` 0 on both; both `inimd` stop with exit 0 | wiped 420 s |
+
+Evidence: `core-evidence.sh` C1 lists the tests of the rows W9, W10, U3,
+NB1 … NB9 and NU10 … NU13. `p4-evidence.sh` **P14**: `p4-wp3n.txt` exactly
+TN1 … TN8 in this order, each PASS; `stand_wp3n ... ok`, `1 passed`, no
+FAILED; `wp3n rc=0`. **P15**: `p4-wp5d.txt` exactly NE8, NE9, each PASS;
+`stand_wp5d ... ok`, `1 passed`, no FAILED; `wp5d rc=0` (`validation: P1-P15
+ok`).
+
 ### The stand and UTC midnight (2026-12-24)
 
 No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it

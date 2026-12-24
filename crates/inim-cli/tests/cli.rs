@@ -470,3 +470,77 @@ fn nu8_cli_invite_revoke() {
     assert_eq!(e["error"]["data"]["code"], "refused");
     assert_eq!(e["error"]["data"]["reason"], "not_outstanding");
 }
+
+/// NU13 (WP3 patch 7): `inim search …`, `inim box …`.
+#[test]
+fn nu13_cli_search_and_box() {
+    let t = tempfile::tempdir().expect("tmp");
+    let p = t.path().join("profile");
+    let kf = t.path().join("agent.kek");
+    let i2cp = t.path().join("none-i2cp.sock");
+    let ctl = t.path().join("none-ctl.sock");
+    ok(inim(
+        &p,
+        &[
+            "daemon",
+            "start",
+            "--router-i2cp",
+            i2cp.to_str().expect("utf8"),
+            "--router-control",
+            ctl.to_str().expect("utf8"),
+        ],
+        None,
+    ));
+    let _stop = Stop(&p);
+    ok(inim(
+        &p,
+        &[
+            "init",
+            "--unlock",
+            "keyfile",
+            "--keyfile",
+            kf.to_str().expect("utf8"),
+        ],
+        None,
+    ));
+    ok(inim(&p, &["identity", "generate"], None));
+    let run = |args: &[&str]| text(&ok(inim(&p, args, None))).trim().to_owned();
+    let as_json = |args: &[&str]| {
+        let all: Vec<&str> = ["--format", "json"].iter().chain(args).copied().collect();
+        json(&inim(&p, &all, None))
+    };
+
+    // off, and said so where it matters
+    let off = "off: nobody finds me by npub (inim box reading daily)";
+    assert_eq!(run(&["box", "reading"]), off);
+    assert_eq!(run(&["box", "watch"]), off);
+    assert_eq!(run(&["box", "reading", "daily"]), "daily, last read never");
+    assert!(run(&["box", "watch"]).starts_with("reading the box now"));
+    assert_eq!(run(&["box", "watch", "--stop"]), "daily, last read never");
+    assert_eq!(as_json(&["box", "reading"])["reading"], "daily");
+    let o = inim(&p, &["box", "reading", "weekly"], None);
+    assert_eq!(o.status.code(), Some(1));
+
+    // NIP-19's example npub
+    let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+    assert_eq!(
+        run(&["search", "list"]),
+        "nobody (inim search start <npub>)"
+    );
+    let line = run(&["search", "start", npub, "--ttl", "7d", "--note", "hello"]);
+    let v = as_json(&["search", "list"]);
+    let id = v[0]["id"].as_str().expect("id").to_owned();
+    let until = v[0]["expires_at"].as_u64().expect("time");
+    assert!((unix_now() + 7 * 86_400 - 120..=unix_now() + 7 * 86_400).contains(&until));
+    let want =
+        format!("{id}  {npub}  placing (the request is on its way into the box)  until {until}");
+    assert_eq!(line, want);
+    assert_eq!(run(&["search", "list"]), want);
+    assert_eq!(run(&["search", "now", &id]), want);
+    let gone = format!("{id}  {npub}  withdrawn  until {until}");
+    assert_eq!(run(&["search", "withdraw", &id]), gone);
+    let e = as_json(&["search", "withdraw", &id]);
+    assert_eq!(e["error"]["data"]["reason"], "no_open_search");
+    let e = as_json(&["search", "start", npub, "--ttl", "366d"]);
+    assert_eq!(e["error"]["data"]["reason"], "search_lifetime");
+}
