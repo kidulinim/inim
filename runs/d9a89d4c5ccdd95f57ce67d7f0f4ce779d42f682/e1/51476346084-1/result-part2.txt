@@ -1,0 +1,17 @@
+workflow: build-i2pd-fork
+job: e1/part2
+run: https://github.com/kidulinim/inim/actions/runs/51476346084
+commit: d9a89d4c5ccdd95f57ce67d7f0f4ce779d42f682
+date_utc: 2026-12-24T01:51:13Z
+steps:
+  checkout: success
+  install_deps: success
+  fetch_upstream: success
+  apply_patches: success
+  build: success
+  unit_tests: not_run
+  e1_selftest: success
+  e1_cases: success
+  e1_passed_on_retry: none
+evidence_validation: V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped
+overall: success

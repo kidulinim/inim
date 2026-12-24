@@ -1,0 +1,44 @@
+F-4 f4revoke: b33=z4lfpvonwcpxulhmksaqjgp4tyzitloduxhuf56t7qsfedwy32fmtpxt.b32.i2p
+srv_identity=cc6uu4m26el6vmmmcevmnjzdvil6zamdyb5t6ahqlpnf5bmatska
+probe_static_key_b64=S65qhB7qkMELgdCLycpXlEfmwfunAiOg2NBXNPVDjyc=
+  [A] <- SessionStatus status=1 sessionID=39750
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=01:15:48 result=0
+syn_send_time_local=01:15:48 established=True reply_time_local=01:15:49
+send1_time_local=01:15:49 statuses=[1, 4]
+removal_time_local=01:16:00 hook_line_found=True
+  [A] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+send2_time_local=01:16:02 statuses=[1, 4]
+session_a_destroyed_time_local=01:16:12
+  [B] <- SessionStatus status=1 sessionID=32916
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] <- HostReply result=0 ident_len=391 (resolve-b)
+resolve_b_time_local=01:16:33 result=0
+  [B] -> CreateLeaseSet2 (2 leases)
+  [B] -> CreateLeaseSet2 (3 leases)
+  [B] -> CreateLeaseSet2 (5 leases)
+syn_b_send_time_local=01:16:33 established_b=False
+  [B] -> CreateLeaseSet2 (4 leases)
+send3_time_local=01:17:03 statuses=[1, 4]
+  [B] -> CreateLeaseSet2 (6 leases)
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- F-4 srv-side criteria (f4-test-matrix.md) ----
+  syn=01:15:48 send1=01:15:49 removal=01:16:00 send3=01:17:03
+  OK(f4revoke): srv allowlist enabled with 1 key
+  rx_in_window[send1..+15s]=1
+  OK(f4revoke): srv received send1 before the removal
+f4_hook_check: keys=1 for=S65qhB7q allowed=1->0 ecies_sessions=1->0
+f4_hook_check: OK
+  OK(f4revoke): hook: key removed and the live session revoked
+  rx_in_window[removal..+30s]=0 (expect 0)
+  OK(f4revoke): no srv receipt in [removal..+30s]
+  drop_report[removal..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(f4revoke): new session from the removed key dropped: not_allowlisted=1
+  rx_in_window[send3..+15s]=0 (expect 0)
+  OK(f4revoke): no srv receipt of send3 (session B)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

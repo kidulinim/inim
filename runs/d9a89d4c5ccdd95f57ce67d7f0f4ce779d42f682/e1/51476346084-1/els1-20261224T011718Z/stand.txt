@@ -1,0 +1,70 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/els1-20261224T011718Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 6905)
+[e1-stand]   launched ff2 (pid 6908)
+[e1-stand]   launched srv (pid 6911)
+[e1-stand]   launched cli (pid 6914)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/els1-20261224T011718Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/els1-20261224T011718Z/wdir/ff2/data/router.info
+reseed.zip size: 1019
+reseed-ff1.zip size: 519 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 7013)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 7035)
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 7075)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 7097)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=15 (30/90s)
+[e1-stand] mesh wait: session lines=15 (40/90s)
+[e1-stand] mesh wait: session lines=18 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+01:19:37@71/[1;34mdebug[0m - NTCP2: Next frame sent 121
+01:19:37@71/[1;34mdebug[0m - NTCP2: Sent length 3149
+01:19:37@71/[1;34mdebug[0m - NTCP2: Next frame sent 3151
+--- ff2 ---
+01:19:37@845/[1;34mdebug[0m - NTCP2: I2NP
+01:19:37@845/[1;34mdebug[0m - NTCP2: Block type 254 of size 10
+01:19:37@845/[1;34mdebug[0m - NTCP2: Padding
+--- srv ---
+01:19:27@582/[1;34mdebug[0m - NTCP2: I2NP
+01:19:27@582/[1;34mdebug[0m - NTCP2: Block type 254 of size 5
+01:19:27@582/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+01:19:37@985/[1;34mdebug[0m - NTCP2: I2NP
+01:19:37@985/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+01:19:37@985/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=hvohoctdu7gvbqhem4h5ytwqqg36hupvkqmklmwuftncbhffnhda ident_b64_4=PVx3 ident_b64_full=PVx3CmOnzVDA5GcP3E7Qgbfj0fVUGKWy1CzaIJylacY= 
+  ff2: identity full length: 391 ident_b32=c4llhqeaqwvx75gcqv6kzetdktenxgueqq4mlvmd25itmhwbzn6a ident_b64_4=Fxaz ident_b64_full=FxazwICFq3~0woV8rJJjVMjbmoSEOMXVg9dRNh7By3w= 
+  srv: identity full length: 391 ident_b32=su3t4zt4yns32epiq6m5mvoygoe6uxlti47ibam2d5lc3aopys7a ident_b64_4=lTc+ ident_b64_full=lTc-ZnzDZb0R6IeZ1lXYM4nqXXNHPoCBmh9WLYHPxL4= 
+  cli: identity full length: 391 ident_b32=i4ulqjm2l2jgw52ihtrbokc37xcuok6g7gwqpsmu7uthrhcgddkq ident_b64_4=Ryi4 ident_b64_full=Ryi4JZpekmt3SDziFyhb~cVHK8b5rQfJlP0meJxGGNU= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=18
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 01:18:54: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=18 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/els1-20261224T011718Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
