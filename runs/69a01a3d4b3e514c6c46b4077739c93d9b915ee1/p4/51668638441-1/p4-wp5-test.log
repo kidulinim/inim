@@ -1,0 +1,23 @@
+   Compiling tokio v1.52.1
+   Compiling inim-i2cp v0.1.0 (/home/runner/work/inim/inim/crates/inim-i2cp)
+   Compiling inim-transport-api v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport-api)
+   Compiling inim-els v0.1.0 (/home/runner/work/inim/inim/crates/inim-els)
+   Compiling inim-node v0.1.0 (/home/runner/work/inim/inim/crates/inim-node)
+   Compiling inim-transport v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport)
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.48s
+     Running tests/router.rs (target/debug/deps/router-27fe337348ee2218)
+
+running 9 tests
+test rd1_start_files_process ... ok
+test rd2_waits_for_initialize ... ok
+test rd3_listeners ... ok
+test rd4_crash_restart ... ok
+test rd5_hang_restart ... ok
+test rd6_clean_stop ... ok
+test rd7_leftover_router ... ok
+test rd8_refused_start_backoff ... ok
+test rd9_main_network_config ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 363.26s
+
