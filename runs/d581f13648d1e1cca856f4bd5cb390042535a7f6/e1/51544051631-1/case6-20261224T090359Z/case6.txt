@@ -1,0 +1,77 @@
+E-1 case6: host=127.0.0.1 port=7654 b33=rcuyeg4ygtoya3djdu4jzbycw37zyoold62w7pjnlpq2bl7pr62zwz25.b32.i2p
+srv_dest_b64=kBV4ko4Gd-vTcdpNG5t8YL23Qk2xQ0N6O0iEsv-WCdk=
+srv_identity=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+  [B] -> CreateLeaseSet2 (2 leases)
+  [B] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+resolve1_start_time_local=09:06:40
+resolve1_start_utc_date=20261224
+resolve1_reply_utc_date=20261224
+resolve1_time_local=09:06:40
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+resolve1_expected_srv_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+resolve1b_start_time_local=09:06:45
+resolve1b_start_utc_date=20261224
+  [B] -> CreateLeaseSet2 (4 leases)
+resolve1b_reply_utc_date=20261224
+resolve1b_time_local=09:06:45
+  [B] <- HostReply result=0 ident_len=391 (resolve1b)
+resolve1b_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+resolve1b_expected_srv_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+  [B] -> CreateLeaseSet2 (5 leases)
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+send1_time_local=09:06:45 statuses=[1, 4]
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 0 of 4
+  [wait] expired so far: 4 of 4
+ls_expired_time_local=09:16:02
+refresh_start_time_local=09:16:05
+refresh_start_utc_date=20261224
+  [B] -> CreateLeaseSet2 (5 leases)
+  [B] -> CreateLeaseSet2 (7 leases)
+refresh_reply_utc_date=20261224
+refresh_time_local=09:16:25
+send2_time_local=09:16:05 statuses=[1, 4]
+  [A] -> CreateLeaseSet2 (5 leases)
+resolve2_start_time_local=09:16:30
+resolve2_start_utc_date=20261224
+resolve2_reply_utc_date=20261224
+resolve2_time_local=09:16:30
+  [B] <- HostReply result=0 ident_len=391 (resolve2)
+resolve2_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+resolve2_expected_srv_identity_b32=sakxreuoaz36xu3r3jgrxg34mc63oqsnwfbug6r3jcclf74wbhmq
+  [A] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+send3_time_local=09:16:30 statuses=[1, 4]
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- case 6 log criteria ----
+  srv_dest_b64=kBV4ko4Gd-vTcdpNG5t8YL23Qk2xQ0N6O0iEsv-WCdk=
+  OK(case6): LAS expiry marker in cli.log, for each of the two sessions -- test condition created
+  OK(case6): temporal markers -- all 6 unique and in order
+case6_time_marker_check: OK -- 6 unique well-formed markers in order send1<expiry<send2<resolve2_start<resolve2<send3 (each step <= 1800 s)
+  OK(case6): per-send status attribution -- send2 and send3 both 4, no 21
+case6[send1]: statuses=[1, 4] (informational)
+case6[send2]: OK -- statuses=[1, 4], 4 present, no 21
+case6[send3]: OK -- statuses=[1, 4], 4 present, no 21
+  OK(case6): delivery of send1: rx_in_window[send1..+15s]=1
+  OK(case6): delivery of send2: rx_in_window[send2..+15s]=1
+  OK(case6): delivery of send3: rx_in_window[send3..+15s]=1
+  resolve1: utc_date=20261224 store_hash=y3rkpncl463xz5vyfzhunn33daye2e4wdtzjzkympbkslsrfhnaq window=[09:06:40..09:06:42] dblookup total=1 srv=0 cli=1 unattributed=0
+  OK(case6): derived store hash y3rkpncl463xz5vyfzhunn33daye2e4wdtzjzkympbkslsrfhnaq == hash srv published (floodfill Store request) -- derivation verified
+  OK(case6): resolve1: 1 client DatabaseLookup (attributed to cli by reply path) for the store hash -- lookups are visible in floodfill logs (positive control)
+  resolve2: utc_date=20261224 store_hash=y3rkpncl463xz5vyfzhunn33daye2e4wdtzjzkympbkslsrfhnaq window=[09:16:30..09:16:32] dblookup total=1 srv=0 cli=1 unattributed=0
+  OK(case6): resolve2: 1 client DatabaseLookup (attributed to cli by reply path) for the re-derived store hash in [resolve2 start .. reply+2s] -- resolve went to the network
+  refresh: utc_date=20261224 store_hash=y3rkpncl463xz5vyfzhunn33daye2e4wdtzjzkympbkslsrfhnaq window=[09:16:05..09:16:27] dblookup total=1 srv=0 cli=1 unattributed=0
+  OK(case6): refresh: 1 client DatabaseLookup for the re-derived store hash after send2, which nobody resolved
+  OK(case6): identity hash: 0 DatabaseLookup for srv's at both floodfills in the whole run
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
