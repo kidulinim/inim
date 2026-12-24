@@ -18,8 +18,8 @@ use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::{Direction, MessageState, OfferPolicy};
 use inim_node::{
-    InviteOptions, LinkOptions, Node, NodeError, NodeEvent, OfferCheck, RevocationState,
-    RevocationStatus, SearchState,
+    Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent, OfferCheck,
+    RevocationState, RevocationStatus, SearchState,
 };
 use inim_transport_api::{LocalId, Role};
 use serde_json::value::RawValue;
@@ -31,6 +31,23 @@ use crate::node_host::Job;
 pub const INVITE_TTL_S: u64 = 600;
 /// Longest petname (characters).
 pub const PETNAME_MAX: usize = 64;
+/// How far a message of mine got at one recipient (Phase 5 patch 1).
+fn delivery_str(s: DeliveryState) -> &'static str {
+    match s {
+        DeliveryState::Queued => "queued",
+        DeliveryState::Sent => "sent",
+        DeliveryState::Received => "received",
+        DeliveryState::Delivered => "delivered",
+        DeliveryState::Failed => "failed",
+    }
+}
+
+fn delivery_json(d: &Delivery) -> Value {
+    json!({
+        "npub": npub_str(&d.npub), "state": delivery_str(d.state), "reason": d.reason, "at": d.at,
+    })
+}
+
 /// Default and largest `messages.list` page.
 pub const MESSAGES_DEFAULT: u32 = 50;
 pub const MESSAGES_MAX: u32 = 1000;
@@ -166,6 +183,16 @@ pub fn event_json(e: &NodeEvent) -> Value {
         } => json!({
             "type": "message.not_delivered", "group": h(group),
             "message_id": h(message_id), "reason": reason,
+        }),
+        NodeEvent::Delivery {
+            group,
+            app_event_id,
+            npub,
+            state,
+            reason,
+        } => json!({
+            "type": "message.delivery", "group": h(group), "app_event_id": app_event_id,
+            "npub": n(npub), "state": delivery_str(*state), "reason": reason,
         }),
         NodeEvent::ProfileUpdated { npub } => json!({ "type": "profile.updated", "npub": n(npub) }),
         NodeEvent::ChangeSuperseded {
@@ -678,10 +705,16 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                 let g = resolve(n, &p.conv)?;
                 let rows = n.db().messages(&g).map_err(node_err)?;
                 let skip = rows.len().saturating_sub(limit);
-                let out: Vec<Value> = rows
-                    .iter()
-                    .skip(skip)
-                    .map(|r| {
+                let mut out: Vec<Value> = Vec::new();
+                for r in rows.iter().skip(skip) {
+                    // what became of a message of mine at each recipient
+                    let delivery = if r.direction == Direction::Out {
+                        let d = n.deliveries(&g, &r.app_event_id).map_err(node_err)?;
+                        Some(d.iter().map(delivery_json).collect::<Vec<Value>>())
+                    } else {
+                        None
+                    };
+                    out.push({
                         let text = (r.kind == 9)
                             .then(|| MarmotAppEvent::decode(&r.payload).ok().map(|a| a.content))
                             .flatten();
@@ -699,9 +732,10 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                             },
                             "text": text,
                             "untrusted": incoming,
+                            "delivery": delivery,
                         })
-                    })
-                    .collect();
+                    });
+                }
                 Ok(json!({ "group": hex::encode(&g), "messages": out }))
             })
         })(),

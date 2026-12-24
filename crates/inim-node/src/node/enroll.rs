@@ -39,7 +39,7 @@ use super::dests::{Placement, card_remote, hash_of, invitation_remote, new_dest_
 use super::standing::{Standing, Waiting};
 use super::{CrashPoint, Node, NodeEvent, delivered, random16, random32};
 use crate::db::{ClaimRow, Db, InviteInRow, InviteOutRow, PeerLaneRow};
-use crate::link::What;
+use crate::link::{Answer, What};
 use crate::{Dest, NodeError, Npub, Result};
 
 /// One-time invitations outstanding at once (ADR-005 step 1).
@@ -2097,10 +2097,11 @@ impl Node {
             }
         };
         for e in &ack.entries {
-            let Some(ob) = self.elink.on_ack(pk, e) else {
-                continue;
+            let what = match self.elink.on_ack(pk, e, now) {
+                Some(Answer::Delivered(w) | Answer::Unreadable(w)) => w,
+                Some(Answer::Held(_)) | None => continue,
             };
-            match ob.what {
+            match what {
                 What::EnrollReq { id, inviter } => self.request_acknowledged(&id, &inviter, now)?,
                 What::EnrollResp { id, claimant } => self.resp_delivered(&id, &claimant, now)?,
                 _ => {}

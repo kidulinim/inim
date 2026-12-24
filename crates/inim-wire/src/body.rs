@@ -103,13 +103,21 @@ impl EventBody {
     }
 }
 
-/// ACK levels (§8.2).
+/// ACK levels (§8.2; ADR-021 item 3, corrected in Phase 5 patch 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AckLevel {
-    /// The receiver holds these fragments (or answered a `PING`).
+    /// With `frags`: the receiver holds these fragments. Without: it holds
+    /// the whole frame durably but has not opened it (yet), or it took a
+    /// `PING` or a `HELLO`.
     Received = 0,
-    /// The engine committed the whole frame (H3).
+    /// The frame did what it carries: an application message is stored, a
+    /// commit, a proposal or a Welcome is taken (H3).
     Delivered = 1,
+    /// The receiver has the whole frame and will never read it (its keys are
+    /// gone, or it left the branch it was made on): the sender encrypts the
+    /// message again. For a commit, a proposal or a Welcome the same as
+    /// `Delivered`: nothing more is owed.
+    Unreadable = 2,
 }
 
 /// One acknowledged frame.
@@ -188,6 +196,7 @@ impl AckBody {
             let level = match em.get(&Key::from("l")).and_then(Value::as_uint) {
                 Some(0) => AckLevel::Received,
                 Some(1) => AckLevel::Delivered,
+                Some(2) => AckLevel::Unreadable,
                 _ => return Err(WireError::Shape("ACK level")),
             };
             let frags = match em.get(&Key::from("f")) {
@@ -210,8 +219,8 @@ impl AckBody {
                     Some(out)
                 }
             };
-            if frags.is_some() && level == AckLevel::Delivered {
-                return Err(WireError::Shape("DELIVERED carries no fragment list"));
+            if frags.is_some() && level != AckLevel::Received {
+                return Err(WireError::Shape("only RECEIVED carries a fragment list"));
             }
             entries.push(AckEntry { id, level, frags });
         }

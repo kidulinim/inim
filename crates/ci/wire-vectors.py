@@ -191,14 +191,14 @@ def ack(b):
         if not isinstance(e, dict) or set(e) - {"i", "l", "f"}:
             raise Refused("shape", "entry")
         i, lvl = e.get("i"), e.get("l")
-        if not isinstance(i, bytes) or len(i) != 16 or lvl not in (0, 1) or isinstance(lvl, bool):
+        if not isinstance(i, bytes) or len(i) != 16 or lvl not in (0, 1, 2) or isinstance(lvl, bool):
             raise Refused("shape", "entry fields")
         r = {"i": i.hex(), "l": lvl}
         if "f" in e:
             f = e["f"]
             if not isinstance(f, list) or not 1 <= len(f) <= 64 or not all(uint(x) and x < 64 for x in f):
                 raise Refused("shape", "f")
-            if any(x >= y for x, y in zip(f, f[1:])) or lvl == 1:
+            if any(x >= y for x, y in zip(f, f[1:])) or lvl != 0:
                 raise Refused("shape", "f order/level")
             r["f"] = f
         out.append(r)

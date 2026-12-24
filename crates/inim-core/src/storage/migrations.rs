@@ -88,6 +88,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "request_box",
         sql: include_str!("../../migrations/0010_request_box.sql"),
     },
+    Migration {
+        version: 11,
+        name: "delivery",
+        sql: include_str!("../../migrations/0011_delivery.sql"),
+    },
 ];
 
 /// Highest schema version this build knows.

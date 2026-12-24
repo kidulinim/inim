@@ -45,7 +45,7 @@ use inim_wire::{EventBody, EventKind, Frame, FrameType};
 use super::dests::{card_remote, hash_of, new_dest_keys};
 use super::enroll::{IN_ACCEPTED, IN_ACK, IN_REQUESTED, refused};
 use super::rotation::{SENT, WAITING};
-use super::{Collect, CrashPoint, Node, NodeEvent, delivered, frame_id_of, group_message_id};
+use super::{Collect, CrashPoint, Node, NodeEvent, frame_id_of, group_message_id};
 use crate::db::{Db, InviteInRow, OfferOutRow, PeerLaneRow};
 use crate::link::What;
 use crate::profile::INIM_APP_KIND;
@@ -403,7 +403,7 @@ impl Node {
         self.events.push(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = Collect::default();
         self.host.resume(now, &mut w)?;
-        self.dispatch(w).map(|()| true)
+        self.dispatch(w, now).map(|()| true)
     }
 
     /// A datagram at lane `id` from a Destination no contact is bound to
@@ -489,9 +489,7 @@ impl Node {
         match self.by_dest.get(&from).copied() {
             // the card.update in it (or an earlier one) bound the sender
             Some(peer) if self.lane_of(&peer) == Some(id) => {
-                let diag = self.diag(g);
-                self.remember_done(peer, frame.id, diag, now);
-                self.send_ack(&peer, vec![delivered(frame.id)], diag);
+                self.answer(peer, frame.id, tid, g, &received, now)?;
             }
             _ => self.bump("unknown_event_held"),
         }

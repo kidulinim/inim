@@ -12,6 +12,7 @@
 //! (`inim-member:<hex>`); the node resolves the member's I2P Destination when
 //! it sends, so a Destination can change without touching frozen fanouts.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,7 +23,9 @@ use cgka_traits::engine::{
 use cgka_traits::engine_state::PendingStateRef;
 use cgka_traits::error::EngineError;
 use cgka_traits::ingest::IngestOutcome;
-use cgka_traits::storage::{CommittedRosterStorage, MessageStorage, OutboundFanoutStorage};
+use cgka_traits::storage::{
+    CommittedRosterStorage, MessageStorage, OutboundFanoutStorage, OutboundIntentStorage,
+};
 use cgka_traits::transport::{TransportEnvelope, TransportMessage};
 use cgka_traits::types::{GroupId, MemberId, MessageId};
 use cgka_traits::{
@@ -134,7 +137,11 @@ pub struct Host {
     pub storage: SqliteAccountStorage,
     pub id: MemberId,
     pending_groups: Vec<GroupId>,
-    regenerated: Vec<Regenerated>,
+    frozen: Vec<Frozen>,
+    /// Queued intents whose message is frozen and on its way: the engine
+    /// keeps them until somebody took it, and has nothing to do for them.
+    frozen_intents: HashSet<MessageId>,
+    opened: crate::OpenedLog,
     sent_welcomes: Vec<SentWelcome>,
 }
 
@@ -150,14 +157,19 @@ pub struct SentWelcome {
     pub commit_id: MessageId,
 }
 
-/// An own application message the engine regenerated from a queued intent
-/// (it was accepted while the group was not ready) and the host froze.
+/// A message this device made for a group and the host froze (H1), in the
+/// order they were made: the application messages of an epoch use the
+/// generations of the device's sender ratchet in this order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Regenerated {
-    pub intent_id: MessageId,
-    /// Transport id of the message as sent.
+pub struct Frozen {
+    pub group_id: GroupId,
+    /// Its transport id.
     pub wire_id: MessageId,
-    pub source_epoch: u64,
+    /// The epoch it was made in.
+    pub epoch: u64,
+    /// The Marmot app event it carries; `None`: a commit or a proposal.
+    pub app_event_id: Option<String>,
+    pub recipients: Vec<MemberId>,
 }
 
 /// What an ACK did ([`Host::ack_target`]).
@@ -232,15 +244,29 @@ impl Host {
         monotonic: Option<Arc<dyn cgka_traits::maintenance::MonotonicClock>>,
     ) -> Result<Host> {
         let storage = crate::open_engine_storage(path, root).map_err(HostError::Storage)?;
-        let mut engine = crate::build_engine_with(storage.clone(), nostr_secret, clock, monotonic)?;
+        let opened = crate::OpenedLog::default();
+        let mut engine = crate::build_engine_noting(
+            storage.clone(),
+            nostr_secret,
+            clock,
+            monotonic,
+            opened.clone(),
+        )?;
         engine.hydrate_all_stored_groups()?;
         let id = engine.self_id();
+        let frozen_intents = engine
+            .outbound_fanouts()?
+            .iter()
+            .filter_map(|f| f.queued_intent_id().cloned())
+            .collect();
         Ok(Host {
             engine,
             storage,
             id,
             pending_groups: Vec::new(),
-            regenerated: Vec::new(),
+            frozen: Vec::new(),
+            frozen_intents,
+            opened,
             sent_welcomes: Vec::new(),
         })
     }
@@ -320,7 +346,62 @@ impl Host {
             fanout.set_application_message(app)?;
         }
         self.engine.put_outbound_fanout(&fanout)?;
+        let frozen = self.describe(&fanout)?;
+        self.frozen.extend(frozen);
         Ok(fanout)
+    }
+
+    /// What `fanout` is, for [`Self::take_frozen`]; `None` for one of no
+    /// group.
+    pub fn describe(&self, fanout: &OutboundFanout) -> Result<Option<Frozen>> {
+        let Some(group_id) = fanout.group_id().cloned() else {
+            return Ok(None);
+        };
+        let wire_id = fanout.message_id().clone();
+        let app = fanout.application_message();
+        let epoch = match app {
+            Some(a) => a.source_epoch.0,
+            // the engine's record of an own commit or proposal names the
+            // epoch it was made in
+            None => match self.storage.get_message(&wire_id) {
+                Ok(r) => r.epoch.0,
+                Err(cgka_traits::storage::StorageError::NotFound) => {
+                    self.engine.epoch(&group_id)?.0
+                }
+                Err(e) => return Err(e.into()),
+            },
+        };
+        let mut recipients = Vec::new();
+        for e in fanout.request().target.endpoints() {
+            recipients.push(member_of(e)?);
+        }
+        Ok(Some(Frozen {
+            group_id,
+            wire_id,
+            epoch,
+            app_event_id: app.map(|a| a.app_event_id.clone()),
+            recipients,
+        }))
+    }
+
+    /// The group messages frozen since the last call, in order.
+    pub fn take_frozen(&mut self) -> Vec<Frozen> {
+        std::mem::take(&mut self.frozen)
+    }
+
+    /// What the group message with this transport id was opened to in this
+    /// process, if it was.
+    pub fn opened(&self, wire_id: &[u8]) -> Option<crate::Opened> {
+        self.opened.get(wire_id)
+    }
+
+    /// The log of what was opened (a handle to it).
+    pub fn opened_log(&self) -> crate::OpenedLog {
+        self.opened.clone()
+    }
+
+    pub fn forget_opened(&self, wire_id: &[u8]) {
+        self.opened.forget(wire_id);
     }
 
     /// H1 for an invite: seal the Welcomes and freeze the commit in one
@@ -347,6 +428,8 @@ impl Host {
                 commit_id: commit_id.clone(),
             });
         }
+        let frozen = self.describe(&fanout)?;
+        self.frozen.extend(frozen);
         Ok(fanout)
     }
 
@@ -440,6 +523,7 @@ impl Host {
         }
         let (gid, intent) = (gid.clone(), intent.clone());
         self.engine.retire_drained_queued_intent(&gid, &intent)?;
+        self.frozen_intents.remove(&intent);
         Ok(())
     }
 
@@ -499,6 +583,29 @@ impl Host {
                 .any(|s| matches!(s, FanoutTargetStatus::Accepted));
         self.finish_if_done(&fanout)?;
         Ok(Refusal::Closed { reached_none })
+    }
+
+    /// An application message's target ends without an acceptance: the
+    /// member will never read this copy of it, left the group, or was
+    /// passed over for good. `false` when it is not outstanding, or not an
+    /// application message's (a commit stays owed).
+    pub fn fail_target(&mut self, id: &MessageId, to: &MemberId) -> Result<bool> {
+        let Some(mut fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(false);
+        };
+        let Some(index) = fanout.target_index_of(&endpoint_for(to)) else {
+            return Ok(false);
+        };
+        if fanout.application_message().is_none()
+            || !fanout.outstanding_target_indexes().contains(&index)
+        {
+            return Ok(false);
+        }
+        fanout.mark_target_failed(index)?;
+        self.engine.put_outbound_fanout(&fanout)?;
+        self.retire_intent_if_resolved(&fanout)?;
+        self.finish_if_done(&fanout)?;
+        Ok(true)
     }
 
     /// Persists one more attempt to `to` (a retry; the first attempt is
@@ -768,20 +875,16 @@ impl Host {
                     .engine
                     .regenerated_queued_intent_for_message(&msg.id)
                     .map(|(_, intent)| intent);
-                if let Some(intent) = &intent {
-                    self.regenerated.push(Regenerated {
-                        intent_id: intent.clone(),
-                        wire_id: msg.id.clone(),
-                        source_epoch: source_epoch.0,
-                    });
-                }
                 let request = self.group_request(gid, msg)?;
                 let mut fanout = OutboundFanout::stage(request, None, Some(gid.clone()), now_ms)?;
                 fanout.set_application_message(app)?;
-                if let Some(intent) = intent {
+                if let Some(intent) = intent.clone() {
                     fanout.set_queued_intent(intent)?;
                 }
                 self.engine.put_outbound_fanout(&fanout)?;
+                self.frozen_intents.extend(intent);
+                let frozen = self.describe(&fanout)?;
+                self.frozen.extend(frozen);
                 Ok(Some(fanout))
             }
             SendResult::Queued { .. } | SendResult::NoChange { .. } => Ok(None),
@@ -887,9 +990,20 @@ impl Host {
             .prepare_convergence_cutoff_delay_ms(gid)
             .map_err(|e| HostError::Contract(format!("convergence: {e}")))?;
         let mut arm = |ms: u64| wake = Some(wake.map_or(ms, |w| w.min(ms)));
-        if self.engine.has_queued_outbound_intents(gid)?
-            || self.engine.has_pending_convergence_inputs(gid)?
-        {
+        // The engine drains its queue only while the group is stable; a
+        // change of mine that nobody took yet ends with an `ACK`, and the
+        // node wakes the group then (Phase 5 patch 1: before, a node whose
+        // contact was away woke five times a second for days).
+        let to_drain = self
+            .engine
+            .epoch_state(gid)
+            .is_none_or(|s| !s.is_resolving_local_publish())
+            && self
+                .storage
+                .list_queued_outbound_intents(gid)?
+                .iter()
+                .any(|q| !self.frozen_intents.contains(&q.id));
+        if to_drain || self.engine.has_pending_convergence_inputs(gid)? {
             arm(QUEUE_POLL_MS);
         }
         if let Some(ms) = self
@@ -904,8 +1018,6 @@ impl Host {
         Ok(wake)
     }
 
-    /// Own application messages regenerated from queued intents since the
-    /// last call.
     /// Welcomes of own invites frozen since the last call.
     pub fn take_sent_welcomes(&mut self) -> Vec<SentWelcome> {
         std::mem::take(&mut self.sent_welcomes)
@@ -922,10 +1034,6 @@ impl Host {
             Err(cgka_traits::storage::StorageError::NotFound) => Ok(None),
             Err(e) => Err(e.into()),
         }
-    }
-
-    pub fn take_regenerated(&mut self) -> Vec<Regenerated> {
-        std::mem::take(&mut self.regenerated)
     }
 
     /// The rejoin offers stored for `gid` (each with the token naming the

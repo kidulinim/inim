@@ -117,6 +117,12 @@ only conversation-linked datum, visible only to authorized peers inside I2P.
 
 ## 4. ACK levels and confirmation (ADR-021 item 3)
 
+*Amended 2026-12-24 by ADR-021 item 11 (Phase 5 patch 1,
+[p5-plan.md](p5-plan.md) §4): DELIVERED of an application message means that
+it is stored; a whole frame held unopened is answered with RECEIVED without
+`f`, which confirms a commit too; new level 2, UNREADABLE. The text below is
+Phase 3's.*
+
 `ACK` body: a list of entries `{i: frame id, l: level, f?: [fragment indices]}`
 and an optional diagnostic `d: [epoch, 8 bytes]`.
 
@@ -178,6 +184,11 @@ outstanding target gets all fragments again).
 | Member left the group | its targets of application messages are abandoned; a commit keeps them until `sync_window` (D07 finding 9c) | ADR-021 |
 | `KP_FETCH` | retried on the same schedule; gives up after 6 attempts with `kp_unavailable` | — |
 | Our router refuses a member (`MessageStatus` 5) or the core revokes it | application messages to it end (also unacknowledged earlier ones); commits and owed Welcomes wait unsent, no attempts spent, ended only by `sync_window`, and go out in send order when it is allowed again; every other member refused → `AccessRevoked` at once | ADR-021 item 8 |
+
+Added 2026-12-24 (ADR-021 item 11): the order window over a group's messages
+to one peer; a retry of an older frame goes ahead of a newer frame's first
+attempt; a frame the peer holds unopened is asked about with one unit every
+30 s to 10 min.
 
 Retry is required even without loss: E-10's run of record lost one `ACK`
 (169/170) with every unit delivered.

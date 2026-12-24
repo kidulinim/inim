@@ -24,14 +24,14 @@ pub mod sim_netdb;
 
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
-    ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, CrashPoint, ENROLL_CLOSE_S,
-    ENROLL_LINGER_S, EnrollRequestView, GroupStatus, InvitationView, InviteOptions, KP_RENEW_S,
-    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE,
-    MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE, MAX_LINKS, MAX_OUTSTANDING_INVITES,
-    MAX_SEARCHES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S,
-    OfferCheck, OpId, READ_FLOODFILLS, READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer,
-    RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState, SearchView,
-    WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
+    ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, CrashPoint, Delivery,
+    DeliveryState, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView, GroupStatus, InvitationView,
+    InviteOptions, KP_RENEW_S, LINK_RATE_PER_HOUR, LINK_REQUEST_S, LIVE_SEARCH_MS, LinkOptions,
+    LinkView, MAX_BOX_QUEUE, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE, MAX_LINKS,
+    MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S,
+    OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, READ_FLOODFILLS, READ_FLOODFILLS_JAVA,
+    RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus, SearchOptions, SearchStart,
+    SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
@@ -86,6 +86,35 @@ pub const HELLO_ATTEMPTS: u32 = 5;
 pub const WINDOW: usize = 8;
 /// A unit not acknowledged after this long no longer counts as in flight.
 pub const INFLIGHT_TIMEOUT_MS: u64 = 3_000;
+/// MLS reads a message as long as fewer than this many later ones of its
+/// sender in its epoch were read before it (the engine's
+/// `DEFAULT_OUT_OF_ORDER_TOLERANCE`; row DL1 checks it): the key of an older
+/// one is gone.
+pub const OUT_OF_ORDER: u64 = 100;
+/// So no message leaves more than this many places ahead of the oldest one
+/// of its group the peer has not taken (Phase 5 patch 1). The rest of
+/// [`OUT_OF_ORDER`] is for places that never left (a crash between the
+/// encryption and its record).
+pub const ORDER_WINDOW: u64 = 64;
+/// Epochs behind its own in which a member still reads a message (the
+/// engine's `V1_APP_MESSAGE_PAST_EPOCH_LIMIT`; row DL1).
+pub const PAST_EPOCHS: u64 = 5;
+/// After this many attempts in a row that the peer was heard after, without
+/// a word on the frame, the messages behind it wait no longer: the peer
+/// cannot take it in. At 30 % loss either way 1 frame in 200 is lost as often
+/// by chance, over 13 minutes; the peer then may not read it, and it is
+/// encrypted again.
+pub const IGNORED_ATTEMPTS: u32 = 8;
+/// A frame the peer holds unopened is asked about no sooner than this.
+pub const HELD_PROBE_MS: u64 = 30_000;
+/// How long a member on my own branch and epoch may say it holds a message
+/// of mine unopened before I take it for unreadable: its engine tries what
+/// it holds after every change of epoch, in slices.
+pub const HELD_GRACE_MS: u64 = 60_000;
+/// Times one message is encrypted for a member that could not read it
+/// before, the first time included; then its delivery has failed (Signal
+/// Desktop and WhatsApp Web stop after five as well).
+pub const MAX_ENCRYPTIONS: u32 = 5;
 /// Secondary targets are retried this long after the first ACK, then
 /// abandoned (`sync_window`, §6.8).
 pub const SYNC_WINDOW_MS: u64 = 14 * 24 * 3_600 * 1_000;

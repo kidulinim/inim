@@ -136,6 +136,23 @@ fn build() -> J {
     };
     valid.push(frame_json("ack_delivered_diag", &Frame::new(FrameType::Ack, [0x34; 16], ack2.encode().expect("test data")),
         json!({"a": [{"i": h(&[0x32; 16]), "l": 1}, {"i": h(&[0x33; 16]), "l": 0}], "d": [7, "0102030405060708"]})));
+    let ack3 = AckBody {
+        entries: vec![AckEntry {
+            id: [0x35; 16],
+            level: AckLevel::Unreadable,
+            frags: None,
+        }],
+        diag: Some((9, [8, 7, 6, 5, 4, 3, 2, 1])),
+    };
+    valid.push(frame_json(
+        "ack_unreadable",
+        &Frame::new(
+            FrameType::Ack,
+            [0x36; 16],
+            ack3.encode().expect("test data"),
+        ),
+        json!({"a": [{"i": h(&[0x35; 16]), "l": 2}], "d": [9, "0807060504030201"]}),
+    ));
 
     valid.push(frame_json(
         "kp_fetch",
@@ -386,6 +403,29 @@ fn build() -> J {
                     ("i", V::bytes(vec![1; 16])),
                     ("l", V::Uint(1)),
                     ("f", V::Array(vec![V::Uint(0)])),
+                ])]),
+            )]),
+            "ack",
+        ),
+        invalid(
+            "ack_unreadable_with_f",
+            fr(vec![(
+                "a",
+                V::Array(vec![V::map([
+                    ("i", V::bytes(vec![1; 16])),
+                    ("l", V::Uint(2)),
+                    ("f", V::Array(vec![V::Uint(0)])),
+                ])]),
+            )]),
+            "ack",
+        ),
+        invalid(
+            "ack_unknown_level",
+            fr(vec![(
+                "a",
+                V::Array(vec![V::map([
+                    ("i", V::bytes(vec![1; 16])),
+                    ("l", V::Uint(3)),
                 ])]),
             )]),
             "ack",

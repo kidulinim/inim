@@ -60,7 +60,7 @@ per value.
 |---|---|---|
 | 1 | `HELLO` | defined; body `{vs, fs, mf}` |
 | 2 | `EVENT` | defined; body `{k, g?, m}` |
-| 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}` |
+| 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}`; `l` = 0 RECEIVED (the only one that may carry `f`), 1 DELIVERED, 2 UNREADABLE (added 2026-12-24, ADR-021 item 11); another level is refused |
 | 4 | `KP_FETCH` | defined; empty body |
 | 5 | `KP_RESP` | defined; body `{q, k}` or `{q, e}` |
 | 6, 7 | `SYNC_REQ`, `SYNC_RESP` | codes fixed; bodies Phase 8 |

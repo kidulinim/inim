@@ -10,8 +10,8 @@ use inim_mls::cgka_engine::{ConvergenceClock, key_package_metadata};
 use inim_mls::cgka_traits::app_components::NOSTR_ROUTING_COMPONENT_ID;
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_mls::cgka_traits::engine::{
-    CgkaEngine, CreateGroupRequest, GroupEvent, KeyPackage, SendIntent, SendResult,
-    SupersededIntentOutcome, SupersededIntentReport,
+    CgkaEngine, CreateGroupRequest, GroupEvent, KeyPackage, SendIntent, SupersededIntentOutcome,
+    SupersededIntentReport,
 };
 use inim_mls::cgka_traits::engine_state::GroupLifecycleState;
 use inim_mls::cgka_traits::group::ProtocolProfile;
@@ -34,9 +34,9 @@ use sha2::{Digest, Sha256};
 
 use crate::db::{
     Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow, MessageRow, MessageState,
-    SeenOffer,
+    SeenOffer, Stored,
 };
-use crate::link::{Link, Unit, What};
+use crate::link::{Answer, Link, Unit, What};
 use crate::profile::{
     self, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
 };
@@ -46,6 +46,7 @@ use crate::{
 };
 
 mod card;
+mod delivery;
 mod dests;
 mod enroll;
 mod hello;
@@ -58,6 +59,7 @@ mod rotation;
 mod search;
 mod standing;
 
+pub use delivery::{Delivery, DeliveryState};
 pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
 
 /// The `RemoteRef` a card names (the simulator's `card_hash`).
@@ -160,6 +162,13 @@ pub enum CrashPoint {
     OfferAfterPersisted,
     /// A member became a peer by offers (stored), nothing emitted.
     OfferAfterCompleted,
+    /// An own message is stored, the engine has not got it (Phase 5 patch 1).
+    MessageAfterStored,
+    /// The engine took a group message in, the node has not stored it.
+    AfterIngestBeforeStored,
+    /// A member cannot read a message of mine: stored as to be encrypted
+    /// again, its old copy not given up yet.
+    MessageAfterUnreadable,
 }
 
 /// What happened, for the application (the daemon / agent API later).
@@ -211,6 +220,17 @@ pub enum NodeEvent {
         group: Vec<u8>,
         message_id: Vec<u8>,
         reason: &'static str,
+    },
+    /// A message of mine (not one of INIM's own payloads) got further at
+    /// one recipient: it holds it (`Received`), stored it (`Delivered`), or
+    /// will not get it (`Failed`, with the `reason` of
+    /// [`Delivery::reason`]). [`Node::deliveries`] has all of them.
+    Delivery {
+        group: Vec<u8>,
+        app_event_id: String,
+        npub: Npub,
+        state: DeliveryState,
+        reason: Option<String>,
     },
     ProfileUpdated {
         npub: Npub,
@@ -495,6 +515,7 @@ struct Fetch {
 }
 
 struct Done {
+    level: AckLevel,
     diag: Option<(u64, [u8; 8])>,
     at: u64,
 }
@@ -626,6 +647,8 @@ pub struct Node {
     recovery_cooldown: BTreeMap<(Vec<u8>, Npub), u64>,
     /// `HELLO`s owed and the resets they brought (patch D3).
     hello: hello::Hello,
+    /// What became of messages (Phase 5 patch 1).
+    deliveries: delivery::Deliveries,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -712,6 +735,7 @@ impl Node {
             serves: BTreeMap::new(),
             recovery_cooldown: BTreeMap::new(),
             hello: hello::Hello::default(),
+            deliveries: delivery::Deliveries::default(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -739,9 +763,10 @@ impl Node {
         node.check_invalidated()?;
         node.drain_events()?;
         node.project(now)?;
+        node.delivery_resume(now)?;
         let mut w = Collect::default();
         node.host.resume(now, &mut w)?;
-        node.dispatch(w)?;
+        node.dispatch(w, now)?;
         for g in node.host.storage.list_groups()? {
             node.wakes.insert(g.as_slice().to_vec(), now);
         }
@@ -818,7 +843,8 @@ impl Node {
     }
 
     /// Nothing outstanding: no frame waiting for an ACK, no fetch, no
-    /// pending operation, no engine work scheduled.
+    /// pending operation, no engine work scheduled. A message a member holds
+    /// unopened until something else reaches it does not count.
     pub fn is_idle(&self) -> bool {
         self.link.is_idle()
             && self.elink.is_idle()
@@ -830,6 +856,7 @@ impl Node {
             && !self.recovery_busy()
             && self.hello.idle()
             && self.boxes.idle()
+            && self.deliveries_idle()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -863,10 +890,11 @@ impl Node {
         if let Some(t) = self.boxes.wake() {
             arm(t);
         }
-        if !self.link.is_idle()
+        if self.link.has_frames()
             || !self.elink.is_idle()
             || self.reasm.in_progress() > 0
             || self.ereasm.in_progress() > 0
+            || !self.deliveries_idle()
         {
             arm(self.last_maintain + 60_000);
         }
@@ -916,7 +944,7 @@ impl Node {
             // What waited for this peer's Destination goes out now.
             let mut w = Collect::default();
             self.host.resume(now, &mut w)?;
-            self.dispatch(w)?;
+            self.dispatch(w, now)?;
             self.pump(now)?;
         }
         Ok(())
@@ -933,7 +961,7 @@ impl Node {
         self.lane_of.insert(npub, lane);
         let mut w = Collect::default();
         self.host.resume(now, &mut w)?;
-        self.dispatch(w)?;
+        self.dispatch(w, now)?;
         if self.refused.contains(&npub) {
             // A revoked contact enrolled again is allowed again (§7.9 B,
             // ADR-021 item 8).
@@ -952,7 +980,7 @@ impl Node {
         let Some(peer) = self.by_dest.get(&to).copied() else {
             return Ok(());
         };
-        self.refuse_peer(peer)?;
+        self.refuse_peer(peer, now)?;
         self.pump(now)
     }
 
@@ -973,7 +1001,7 @@ impl Node {
     pub fn set_access(&mut self, peer: Npub, allowed: bool, now: u64) -> Result<()> {
         self.alive()?;
         if !allowed {
-            self.refuse_peer(peer)?;
+            self.refuse_peer(peer, now)?;
             return self.pump(now);
         }
         if !self.refused.remove(&peer) {
@@ -992,7 +1020,7 @@ impl Node {
             self.host.transmit_to(&mut f, &to, now, &mut w)?;
         }
         self.host.deliver_owed_welcomes(&mut w)?;
-        self.dispatch(w)?;
+        self.dispatch(w, now)?;
         self.pump(now)
     }
 
@@ -1015,7 +1043,7 @@ impl Node {
     }
 
     /// Stops every send to `peer` (ADR-021 item 8).
-    fn refuse_peer(&mut self, peer: Npub) -> Result<()> {
+    fn refuse_peer(&mut self, peer: Npub, now: u64) -> Result<()> {
         if !self.refused.insert(peer) {
             return Ok(());
         }
@@ -1033,17 +1061,30 @@ impl Node {
                     .group_id()
                     .map(|g| g.as_slice().to_vec())
                     .unwrap_or_default();
-                self.refuse_group_target(&peer, f.message_id(), &group)?;
+                self.refuse_group_target(&peer, f.message_id(), &group, now)?;
             }
         }
         Ok(())
     }
 
-    fn refuse_group_target(&mut self, peer: &Npub, id: &MessageId, group: &[u8]) -> Result<()> {
+    fn refuse_group_target(
+        &mut self,
+        peer: &Npub,
+        id: &MessageId,
+        group: &[u8],
+        now: u64,
+    ) -> Result<()> {
         match self.host.refuse_target(id, &member(peer))? {
             Refusal::Paused => self.bump("paused_refused"),
             Refusal::Closed { reached_none } => {
                 self.bump("closed_refused");
+                if let Some(app) = self
+                    .db
+                    .own_event(id.as_slice())?
+                    .and_then(|e| e.app_event_id)
+                {
+                    self.failed(group, &app, peer, "access_revoked", now)?;
+                }
                 if reached_none {
                     self.events.push(NodeEvent::NotDelivered {
                         group: group.to_vec(),
@@ -1125,11 +1166,12 @@ impl Node {
     }
 
     fn pump(&mut self, now: u64) -> Result<()> {
-        self.sync_regenerated()?;
+        self.record_frozen(now)?;
+        self.delivery_pump(now)?;
         self.record_sent_welcomes(now)?;
         self.start_due_recoveries(now)?;
         for g in std::mem::take(&mut self.branch_changed) {
-            self.reconcile_own(&g)?;
+            self.reconcile_own(&g, now)?;
             self.offers_due.insert(g);
         }
         for g in std::mem::take(&mut self.offers_due) {
@@ -1171,7 +1213,8 @@ impl Node {
     }
 
     /// Puts what the host sent into the frame layer as `EVENT` frames.
-    fn dispatch(&mut self, w: Collect) -> Result<()> {
+    fn dispatch(&mut self, w: Collect, now: u64) -> Result<()> {
+        self.record_frozen(now)?;
         let mut welcomes: Option<BTreeMap<Vec<u8>, Vec<u8>>> = None;
         for (to, msg) in w.0 {
             let (Some(peer), Ok(id)) = (npub_of(&to), <[u8; 32]>::try_from(msg.id.as_slice()))
@@ -1191,7 +1234,7 @@ impl Node {
                 match &msg.envelope {
                     TransportEnvelope::GroupMessage { transport_group_id } => {
                         let group = transport_group_id.clone();
-                        self.refuse_group_target(&peer, &msg.id, &group)?;
+                        self.refuse_group_target(&peer, &msg.id, &group, now)?;
                     }
                     TransportEnvelope::Welcome { .. } => self.bump("paused_refused"),
                 }
@@ -1234,10 +1277,18 @@ impl Node {
                     continue;
                 }
             };
-            if let Err(e) =
-                self.link
-                    .enqueue(peer, FrameType::Event, frame_id_of(&id), &encoded, what)
-            {
+            let order = match &what {
+                What::Group { .. } => self.order_of(&id)?,
+                _ => None,
+            };
+            if let Err(e) = self.link.enqueue_in(
+                peer,
+                FrameType::Event,
+                frame_id_of(&id),
+                &encoded,
+                what,
+                order,
+            ) {
                 self.bump_wire(&e);
             }
         }
@@ -1249,16 +1300,9 @@ impl Node {
         *t = (*t).min(now);
     }
 
-    /// One send through the engine: stage (H1: freeze before anything
-    /// leaves), then transmit. `own` is the sender's history row, written
-    /// right after the freeze.
-    fn commit_intent(
-        &mut self,
-        group: &[u8],
-        intent: SendIntent,
-        own: Option<MessageRow>,
-        now: u64,
-    ) -> Result<()> {
+    /// One change of the group through the engine: stage (H1: freeze before
+    /// anything leaves), then transmit. Messages: [`Self::submit`].
+    fn commit_intent(&mut self, group: &[u8], intent: SendIntent, now: u64) -> Result<()> {
         let gid = GroupId::new(group.to_vec());
         // `FORKED`: nothing is staged or sent until the copy is repaired
         // (spec §6.7; the engine refuses too, ADR-021 item 10).
@@ -1271,40 +1315,15 @@ impl Node {
             return Err(NodeError::AccessRevoked);
         }
         let result = self.host.engine.send(intent)?;
-        let queued = match &result {
-            SendResult::Queued { intent_id, .. } => Some(intent_id.clone()),
-            _ => None,
-        };
         self.hit(CrashPoint::AfterSendBeforeFreeze)?;
         let fanout = self.host.freeze_result(&gid, result, now)?;
-        if let Some(row) = own {
-            self.db.insert_message(&row, now / 1000)?;
-            // The engine names an own message by its transport id (e.g. in
-            // AppMessageInvalidated when its branch loses).
-            match (&fanout, &queued) {
-                (Some(f), _) => {
-                    if let Some(app) = f.application_message() {
-                        self.db.set_own_wire(
-                            group,
-                            &row.app_event_id,
-                            f.message_id().as_slice(),
-                            app.source_epoch.0,
-                        )?;
-                    }
-                }
-                (None, Some(intent)) => {
-                    self.db
-                        .set_own_queued(group, &row.app_event_id, intent.as_slice())?;
-                }
-                (None, None) => {}
-            }
-        }
         self.hit(CrashPoint::AfterFreezeBeforeTransmit)?;
+        self.record_frozen(now)?;
         let mut w = Collect::default();
         if let Some(mut f) = fanout {
             self.host.transmit(&mut f, now, &mut w)?;
         }
-        self.dispatch(w)?;
+        self.dispatch(w, now)?;
         self.drain_events()?;
         self.wake(group, now);
         self.pump(now)
@@ -1434,7 +1453,7 @@ impl Node {
             group_id: GroupId::new(group.to_vec()),
             members: members.iter().map(member).collect(),
         };
-        self.commit_intent(group, intent, None, now)
+        self.commit_intent(group, intent, now)
     }
 
     pub fn rename(&mut self, group: &[u8], name: &str, now: u64) -> Result<()> {
@@ -1444,7 +1463,7 @@ impl Node {
             name: Some(name.to_owned()),
             description: None,
         };
-        self.commit_intent(group, intent, None, now)
+        self.commit_intent(group, intent, now)
     }
 
     /// Sends a chat message (kind 9). `created_at` (seconds) is fixed by the
@@ -1471,7 +1490,9 @@ impl Node {
 
     /// Sends any Marmot app event of this account (INIM's kind-30078
     /// payloads, later the agent API's kinds). The event's pubkey must be
-    /// the own npub.
+    /// the own npub. Once this returns the message is stored and will go,
+    /// now or when the engine can take it, after those before it; the very
+    /// same event again changes nothing (Phase 5 patch 1).
     pub fn send_app_event(&mut self, group: &[u8], event: &MarmotAppEvent, now: u64) -> Result<()> {
         self.alive()?;
         if event.pubkey != hex::encode(self.npub) || event.validate_id().is_err() {
@@ -1493,16 +1514,12 @@ impl Node {
             kind: event.kind,
             created_at: event.created_at,
             epoch: None,
-            payload: payload.clone(),
+            payload,
             state: MessageState::Sent,
         };
-        let intent = SendIntent::AppMessage {
-            group_id: GroupId::new(group.to_vec()),
-            payload,
-            expected_epoch: None,
-            only_to_members: None,
-        };
-        self.commit_intent(group, intent, Some(own), now)
+        self.submit(&own, now)?;
+        self.drain_events()?;
+        self.pump(now)
     }
 
     // ----------------------------------------------------------- profiles
@@ -1851,7 +1868,7 @@ impl Node {
                 };
                 match self.host.create_group(req, &mut w) {
                     Ok(gid) => {
-                        self.dispatch(w)?;
+                        self.dispatch(w, now)?;
                         let g = gid.as_slice().to_vec();
                         self.wake(&g, now);
                         self.events.push(NodeEvent::GroupCreated {
@@ -1878,7 +1895,7 @@ impl Node {
                     key_packages: kps,
                     initial_admins: vec![],
                 };
-                match self.commit_intent(&group, intent, None, now) {
+                match self.commit_intent(&group, intent, now) {
                     Ok(()) => self.events.push(NodeEvent::Invited { op, group }),
                     Err(NodeError::Crashed(p)) => return Err(NodeError::Crashed(p)),
                     Err(_) => {
@@ -1984,9 +2001,12 @@ impl Node {
         };
         if frame.frag.is_some() {
             if let Some(d) = self.done.get(&(peer, frame.id)) {
-                let diag = d.diag;
+                let (level, diag) = (d.level, d.diag);
                 self.bump("late_fragment");
-                self.send_ack(&peer, vec![delivered(frame.id)], diag);
+                self.send_ack(&peer, vec![delivery::ack_of(frame.id, level)], diag);
+                return self.pump(now);
+            }
+            if frame.t == FrameType::Event && self.held_again(peer, frame.id, now)? {
                 return self.pump(now);
             }
             match self.reasm.insert(&peer, &frame, now) {
@@ -2063,9 +2083,12 @@ impl Node {
             }
         };
         if let Some(d) = self.done.get(&(peer, id)) {
-            let diag = d.diag;
+            let (level, diag) = (d.level, d.diag);
             self.bump("duplicate_event");
-            self.send_ack(&peer, vec![delivered(id)], diag);
+            self.send_ack(&peer, vec![delivery::ack_of(id, level)], diag);
+            return Ok(());
+        }
+        if self.held_again(peer, id, now)? {
             return Ok(());
         }
         let (tid, envelope) = match &ev.kind {
@@ -2105,6 +2128,7 @@ impl Node {
             }
         };
         self.bump(ingest_name(&received));
+        self.hit(CrashPoint::AfterIngestBeforeStored)?;
         self.drain_events()?;
         self.project(now)?;
         if let inim_mls::host::Received::Joined(gid) = &received
@@ -2136,6 +2160,8 @@ impl Node {
         };
         if let Some(g) = &group {
             self.wake(g, now);
+            self.look_at_held(g);
+            self.look_at_outbox(g);
         }
         if matches!(ev.kind, EventKind::Welcome)
             && matches!(
@@ -2156,23 +2182,38 @@ impl Node {
             return Ok(());
         }
         self.hit(CrashPoint::AfterIngestBeforeAck)?;
-        let diag = match &ev.kind {
-            EventKind::Group { g } => self.diag(g),
-            EventKind::Welcome => None,
-        };
-        self.remember_done(peer, id, diag, now);
-        self.bump("delivered");
-        self.send_ack(&peer, vec![delivered(id)], diag);
+        match &ev.kind {
+            EventKind::Group { g } => self.answer(peer, id, tid, g, &received, now)?,
+            EventKind::Welcome => {
+                self.remember_done(peer, id, AckLevel::Delivered, None, now);
+                self.bump("delivered");
+                self.send_ack(&peer, vec![delivered(id)], None);
+            }
+        }
         Ok(())
     }
 
-    fn remember_done(&mut self, peer: Npub, id: [u8; 16], diag: Option<(u64, [u8; 8])>, now: u64) {
+    fn remember_done(
+        &mut self,
+        peer: Npub,
+        id: [u8; 16],
+        level: AckLevel,
+        diag: Option<(u64, [u8; 8])>,
+        now: u64,
+    ) {
         if self.done.len() >= 4096
             && let Some(oldest) = self.done.iter().min_by_key(|(_, d)| d.at).map(|(k, _)| *k)
         {
             self.done.remove(&oldest);
         }
-        self.done.insert((peer, id), Done { diag, at: now });
+        self.done.insert(
+            (peer, id),
+            Done {
+                level,
+                diag,
+                at: now,
+            },
+        );
     }
 
     fn on_ack_frame(&mut self, peer: Npub, body: &[u8], now: u64) -> Result<()> {
@@ -2184,12 +2225,45 @@ impl Node {
             }
         };
         for e in &ack.entries {
-            let Some(ob) = self.link.on_ack(&peer, e) else {
+            let Some(answer) = self.link.on_ack(&peer, e, now) else {
+                if e.level == AckLevel::Delivered {
+                    self.late_word(peer, &e.id, now)?;
+                }
                 continue;
             };
-            match ob.what {
+            let (level, what) = match answer {
+                Answer::Delivered(w) => (AckLevel::Delivered, w),
+                Answer::Unreadable(w) => (AckLevel::Unreadable, w),
+                Answer::Held(w) => (AckLevel::Received, w),
+            };
+            match what {
                 What::Group { id, group } => {
+                    if let Some(diag) = ack.diag {
+                        self.note_epoch(peer, &group, diag, now);
+                    }
+                    let own = self.db.own_event(&id)?;
+                    let message = own.as_ref().filter(|o| o.app_event_id.is_some());
+                    match (level, message) {
+                        (AckLevel::Received, Some(m)) => {
+                            self.held_by(peer, m, ack.diag, now)?;
+                            continue;
+                        }
+                        (AckLevel::Unreadable, Some(m)) => {
+                            self.unreadable_at(peer, m, now)?;
+                            self.look_at_outbox(&group);
+                            continue;
+                        }
+                        // A commit or a proposal is taken as soon as it is
+                        // outside this device, read or not (H2).
+                        (AckLevel::Received, None) => {
+                            self.link.remove(&peer, &e.id);
+                        }
+                        _ => {}
+                    }
                     self.hit(CrashPoint::AfterDeliveredBeforeConfirm)?;
+                    if let Some(m) = message {
+                        self.delivered_to(peer, m, now)?;
+                    }
                     let acked = self
                         .host
                         .ack_target(&MessageId::new(id.to_vec()), &member(&peer))?;
@@ -2198,7 +2272,7 @@ impl Node {
                         self.hit(CrashPoint::AfterConfirmBeforeWelcome)?;
                         let mut w = Collect::default();
                         self.host.deliver_owed_welcomes(&mut w)?;
-                        self.dispatch(w)?;
+                        self.dispatch(w, now)?;
                     }
                     if let (Some((ep, x)), Some((mine, d))) = (ack.diag, self.diag(&group)) {
                         if ep == mine && x != d {
@@ -2208,8 +2282,11 @@ impl Node {
                         }
                     }
                     self.drain_events()?;
+                    self.look_at_outbox(&group);
                     self.wake(&group, now);
                 }
+                // nobody holds a Welcome unopened: it goes on being sent
+                What::Welcome { .. } if level == AckLevel::Received => {}
                 What::Welcome { id, group } => {
                     if !self.host.on_welcome_ack(&MessageId::new(id.to_vec()))? {
                         // Its invite lost to another branch: not owed now.
@@ -2231,7 +2308,11 @@ impl Node {
                 | What::Recovery { .. }
                 | What::EnrollReq { .. }
                 | What::EnrollResp { .. } => {}
-                What::Relay { .. } => self.bump("relay_acked"),
+                What::Relay { .. } => {
+                    // it has it, read or not: that is all a relay is for
+                    self.link.remove(&peer, &e.id);
+                    self.bump("relay_acked");
+                }
                 What::Hello { .. } => self.bump("hello_answered"),
             }
         }
@@ -2254,9 +2335,11 @@ impl Node {
                 }
                 GroupEvent::CommitRolledBack { group_id, .. } => {
                     self.bump("commit_rolled_back");
+                    self.group_moved(group_id.as_slice());
                     self.branch_changed.insert(group_id.as_slice().to_vec());
                 }
                 GroupEvent::GroupStateRevalidated { group_id, .. } => {
+                    self.group_moved(group_id.as_slice());
                     self.branch_changed.insert(group_id.as_slice().to_vec());
                 }
                 GroupEvent::GroupUnrecoverable { group_id } => {
@@ -2264,6 +2347,7 @@ impl Node {
                 }
                 GroupEvent::EpochChanged { group_id, .. } => {
                     self.bump("epoch_changed");
+                    self.group_moved(group_id.as_slice());
                     self.offers_due.insert(group_id.as_slice().to_vec());
                     self.roster_due.insert(group_id.as_slice().to_vec());
                 }
@@ -2278,6 +2362,11 @@ impl Node {
                     self.branch_changed.insert(group_id.as_slice().to_vec());
                     self.superseded_due.push(invalidated_commit_id);
                 }
+                GroupEvent::QueuedIntentRefused {
+                    group_id,
+                    intent_id,
+                    ..
+                } => self.given_back(group_id.as_slice(), intent_id.as_slice())?,
                 _ => {}
             }
         }
@@ -2415,7 +2504,7 @@ impl Node {
     /// when terminal) are marked invalidated, and ones back on it restored.
     /// The engine reports an own message's loss only when it is terminal,
     /// so the node reads the engine's record (by transport id) instead.
-    fn reconcile_own(&mut self, group: &[u8]) -> Result<()> {
+    fn reconcile_own(&mut self, group: &[u8], now: u64) -> Result<()> {
         let gid = GroupId::new(group.to_vec());
         let Ok(epoch) = self.host.engine.epoch(&gid) else {
             return Ok(());
@@ -2438,22 +2527,10 @@ impl Node {
                 }
             } else if !off_branch && invalidated && self.db.restore_own(&wire)? {
                 self.bump("restored");
+                self.branch_back(group, &wire, now)?;
                 self.events
                     .push(NodeEvent::MessageRestored { message_id: wire });
             }
-        }
-        Ok(())
-    }
-
-    /// Own messages the engine regenerated from queued intents: their
-    /// transport ids.
-    fn sync_regenerated(&mut self) -> Result<()> {
-        for r in self.host.take_regenerated() {
-            self.db.set_own_wire_by_intent(
-                r.intent_id.as_slice(),
-                r.wire_id.as_slice(),
-                r.source_epoch,
-            )?;
         }
         Ok(())
     }
@@ -2860,6 +2937,9 @@ impl Node {
         let mut counts: Vec<&'static str> = Vec::new();
         let mut relays: Vec<(Npub, Npub)> = Vec::new();
         let me = self.npub;
+        let opened = self.host.opened_log();
+        let mut bad: Vec<Vec<u8>> = Vec::new();
+        let mut touched: BTreeSet<Vec<u8>> = BTreeSet::new();
         self.host.project(|ev| {
             match ev {
                 GroupEvent::MessageReceived {
@@ -2870,13 +2950,16 @@ impl Node {
                     payload,
                     ..
                 } => {
+                    touched.insert(group_id.as_slice().to_vec());
                     let Some(author) = npub_of(sender) else {
+                        bad.push(message_id.as_slice().to_vec());
                         counts.push("app_event_bad_sender");
                         return Ok(());
                     };
                     let app = match MarmotAppEvent::decode(payload) {
                         Ok(a) if a.validate_id().is_ok() && a.pubkey == hex::encode(author) => a,
                         _ => {
+                            bad.push(message_id.as_slice().to_vec());
                             counts.push("app_event_invalid");
                             return Ok(());
                         }
@@ -2893,7 +2976,10 @@ impl Node {
                         payload: payload.clone(),
                         state: MessageState::Delivered,
                     };
-                    let inserted = db.insert_message(&row, now_s).map_err(|e| e.to_string())?;
+                    let wire = opened.id_of(message_id.as_slice());
+                    let stored = db
+                        .store_received(&row, wire.as_deref(), now_s)
+                        .map_err(|e| e.to_string())?;
                     let d_tag = app.first_tag_value("d").unwrap_or_default();
                     if app.kind == INIM_APP_KIND
                         && d_tag == inim_wire::contact::D_TAG_OFFER
@@ -2944,15 +3030,20 @@ impl Node {
                             Err(r) => counts.push(r.as_str()),
                         }
                     }
-                    if inserted {
-                        events.push(NodeEvent::Message {
+                    match stored {
+                        Stored::New => events.push(NodeEvent::Message {
                             group: group_id.as_slice().to_vec(),
                             author,
                             app_event_id: app.id,
                             kind: app.kind,
-                        });
-                    } else {
-                        counts.push("message_duplicate");
+                        }),
+                        Stored::Revived => {
+                            counts.push("message_revived");
+                            events.push(NodeEvent::MessageRestored {
+                                message_id: message_id.as_slice().to_vec(),
+                            });
+                        }
+                        Stored::Known => counts.push("message_duplicate"),
                     }
                 }
                 GroupEvent::GroupJoined {
@@ -2969,6 +3060,10 @@ impl Node {
         })?;
         for c in counts {
             self.bump(c);
+        }
+        self.deliveries.bad.extend(bad);
+        for g in touched {
+            self.look_at_held(&g);
         }
         self.events.extend(events);
         for (group, welcomer) in joined {
@@ -3079,10 +3174,12 @@ impl Node {
                 Ok(None) => {}
                 Err(_) => self.bump("advance_error"),
             }
-            self.dispatch(w)?;
+            self.dispatch(w, now)?;
             for other in self.host.take_pending_groups() {
                 self.wake(other.as_slice(), now);
             }
+            self.look_at_held(gid.as_slice());
+            self.look_at_outbox(gid.as_slice());
         }
         self.expire_offer_queries(now);
         self.drain_events()?;
@@ -3098,44 +3195,35 @@ impl Node {
         self.pump(now)
     }
 
-    /// Secondary targets past `sync_window` are abandoned, and so are an
-    /// application message's targets of members who left (p3-binding §6);
-    /// expired issued KeyPackages are deleted.
+    /// Secondary targets of a commit past `sync_window` are abandoned (an
+    /// application message's: [`Self::maintain_app_targets`]); expired issued
+    /// KeyPackages are deleted.
     fn maintain(&mut self, now: u64) -> Result<()> {
         self.reissue_superseded(now, true)?;
+        self.maintain_app_targets(now)?;
         let fanouts: Vec<OutboundFanout> = self.host.engine.outbound_fanouts()?;
         for f in fanouts {
             let accepted = f
                 .target_statuses()
                 .iter()
                 .any(|s| matches!(s, FanoutTargetStatus::Accepted));
-            if !accepted {
-                continue;
-            }
-            let expired = f
-                .first_attempt_at_ms()
-                .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS));
             // A commit keeps the targets of members who left until
             // `sync_window` (D07 finding 9c): a member removed on our branch
             // while it sat on a rival one learns of it only from our commits.
-            let commit = f.pending_kind().is_some();
-            let roster: Option<Vec<MemberId>> = f.group_id().and_then(|g| {
-                self.host
-                    .storage
-                    .committed_roster(g)
-                    .ok()
-                    .flatten()
-                    .map(|r| r.members.ids().to_vec())
-            });
+            if !accepted
+                || f.application_message().is_some()
+                || !f
+                    .first_attempt_at_ms()
+                    .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS))
+            {
+                continue;
+            }
             let mut gone = Vec::new();
             for i in f.outstanding_target_indexes() {
                 let Some(m) = f.target_endpoint(i).and_then(|e| member_of(e).ok()) else {
                     continue;
                 };
-                let left = !commit && roster.as_ref().is_some_and(|r| !r.contains(&m));
-                if expired || left {
-                    gone.push(m);
-                }
+                gone.push(m);
             }
             if gone.is_empty() {
                 continue;

@@ -643,7 +643,7 @@ impl Node {
                         s.commit = Some(id);
                     }
                 }
-                self.dispatch(w)?;
+                self.dispatch(w, now)?;
                 self.recovery_cooldown
                     .insert((group.clone(), peer), now + RECOVERY_COOLDOWN_MS);
                 self.bump("recovery_committed");

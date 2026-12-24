@@ -306,7 +306,7 @@ struct Frame {
 |---|---|
 | `HELLO` | protocol versions, features, max frame size |
 | `EVENT` | one Marmot transport message of the INIM I2P binding (group message or Welcome delivery), bytes as the binding defines them (ADR-021): a group message is wrapped under its epoch's group-event exporter key, as Marmot's transports do |
-| `ACK` | list of frame ids + level (`RECEIVED` per fragment, or `DELIVERED` after `ingest`) + optional `(epoch, 8-byte exporter digest)` for diagnostics |
+| `ACK` | list of frame ids + level (`RECEIVED` per fragment, or of a whole message that is held unopened; `DELIVERED` when it is stored; `UNREADABLE` when it will never be read as it was encrypted, §8.2) + optional `(epoch, 8-byte exporter digest)` for diagnostics |
 | `KP_FETCH` / `KP_RESP` | request/response for a KeyPackage |
 | `SYNC_REQ` / `SYNC_RESP` | missing messages for a group (§6.8) |
 | `ENROLL_REQ` / `ENROLL_RESP` | contact enrollment (§6.5) |
@@ -441,7 +441,7 @@ Tier A limit: default ≤ 32 members until experiments E-6/E-11 give measured nu
 
 MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own rules (CR-1…CR-4). The pinned engine implements this as part of Marmot: **publish-before-apply** (a local change is staged, published, and applied only after the caller confirms publication) and **distributed convergence** (every honest client that receives the same valid messages lands on the same canonical branch, independent of arrival order; recovery states for branches that lost). INIM uses it with one adaptation (ADR-022, 2026-12-16): MDK `v0.23.0` let a device's own history decide which received messages count as witnesses — an application message a reorg withdrew after the device delivered it, and a rival branch's message from an epoch below its tip that arrived after the next commit, stopped counting there — so two devices holding the same messages could stay split; INIM builds the engine from its fork `v0.23.0-inim.2` (`v0.23.0` plus reviewed patches), which counts them; the fork's second patch keeps a device that comes back to an epoch it had sent in from reusing its sender-ratchet generations (MDK rebuilt that epoch from its entry snapshot, and the next message was refused by every receiver). INIM's requirements:
 
-- **Delivery confirmation:** a commit is confirmed to the engine on the **first recipient's `DELIVERED` ACK** (never on `RECEIVED`) (the commit is then outside the device and must be applied); the other recipients are retried with the identical bytes from the frozen fanout until they ACK or leave the group. Never on local queueing alone. [M: E-0]
+- **Delivery confirmation:** a commit is confirmed to the engine on the **first recipient's ACK of the whole frame** — `DELIVERED`, or `RECEIVED` when the recipient holds it and cannot open it yet; never on a fragment's `RECEIVED` (corrected 2026-12-24, ADR-021 item 11) — (the commit is then outside the device and must be applied); the other recipients are retried with the identical bytes from the frozen fanout until they ACK or leave the group. Never on local queueing alone. [M: E-0]
 - **Host contract (normative; ADR-007, ADR-021) [M: E-0]:**
   - **H1 freeze before send:** every engine output (commit, app message, Welcome, automatic commit or proposal) is recorded as an `OutboundFanout` in the engine database before its first transmission, one endpoint per recipient Destination; a target is marked attempting before it is sent to. Recipients of a commit are the **committed** roster of its epoch (a member being removed receives the commit that removes them; an invitee receives a Welcome, not the commit). Welcomes of an invite are released only after the commit is confirmed (the engine's owed-Welcome index).
   - **H2 confirm:** first ACK → `confirm_published_fanout`; a message regenerated from a queued intent names the intent in its fanout, and the intent is retired once the message is resolved (a recipient accepted it, or every target was refused for good), idempotently: an intent the engine already deleted (it deletes a removed member's queued intents and keeps their fanouts) counts as retired, and a restart retires what an ACK saved before a crash did not.
@@ -449,12 +449,12 @@ MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own r
   - **H4 restart:** open, hydrate all groups, re-send every non-terminal fanout with its frozen bytes, deliver owed Welcomes, re-project pending events. A commit created but not frozen before a crash is rolled back by the engine (`PendingCommitRecovered`); a frozen one is kept and completed.
   - **H5 scheduler:** the engine bounds each call's background work (500 ms) and may queue sends behind a pending convergence (`Queued`); the core keeps a wakeup armed while a convergence cutoff is pending, queued intents remain, a SelfRemove auto-commit is scheduled, a leave step is owed or the engine put the group back into its pending set during the call (a slice that ran out of its budget; the core drains that set after every call, not only before it: Phase 3 results finding 14, 2026-12-17), and publishes what the engine produces by itself (`drain_auto_publish`, `drain_auto_proposals`).
 - **Visibility:** the engine state `Unrecoverable` is surfaced as the group status `FORKED`: sending stops, the user/agent is notified (`group_forked`), state is never silently rolled back. `Recovering` is shown as `recovering`: the engine repairs the group and queues sends meanwhile (ADR-004). The halted copy is recovered by an admin, as MDK's runtime recovers it: it asks one admin at a time over `RECOVERY`; the admin's engine checks the member's leaf and its proof of the old leaf key and commits one `RecoverMembers` (remove and add of that leaf); the Welcome of that commit replaces the halted copy (no consent is asked: the copy is unusable; history is kept). A copy that cannot sign (its key is gone) needs a new invite (ADR-021 item 10). [M: Phase 3, rows V11, V12]
-- **ACK diagnostics:** `DELIVERED` carries `(epoch, first 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖ exporter("marmot/group-event")))` so a divergence is visible early in logs and status; it reveals nothing about the key.
+- **ACK diagnostics:** the ACK of a whole group message carries `(epoch, first 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖ exporter("marmot/group-event")))` so a divergence is visible early in logs and status; it reveals nothing about the key.
 - **Fixed in the binding [M: Phase 3]:** with raw MLS bytes, two admins on opposite sides of a partition, each confirmed by a member on its side, could stay split after the heal, and application messages of the winning branch could be lost. The engine handles messages of branches it has not adopted only when the transport layer fails for them, so group messages are wrapped under their epoch's key (§6.3, ADR-021 item 1); see ADR-004.
 - **Own work on a losing branch [M: Phase 3]:** the engine decides what becomes of a device's own messages, changes and invites when branch selection supersedes them; the core shows it to the user, re-issues what the engine re-queues, re-invites with fresh KeyPackages over `KP_FETCH`, and replaces a group copy that came from a lost invite only with the user's consent (ADR-021 item 7).
 - **Admins:** who may commit follows Marmot's admin policy component; in 1:1 groups both parties are admins.
 - Engine parameters that bound history (past-epoch window, retained history) are set in the INIM profile and recorded in `DEPENDENCIES.md`.
-- Outbox stores **final ciphertext** (the frozen fanout). Retries resend identical bytes; the core never re-encrypts (that would advance the ratchet and create a new logical message). A logical message is identified by its Marmot app event id; the core fixes the event's `created_at` when the user sends, so a re-send after a crash before freezing yields the same id and receivers project it once.
+- Outbox stores **final ciphertext** (the frozen fanout). Retries resend identical bytes. The core encrypts a message again only when a recipient could not read it as it was encrypted (its keys of that epoch or place are gone; corrected 2026-12-24, ADR-021 item 11): the same Marmot app event in the present epoch, never for members it was not written for, at most 5 times for a recipient. A logical message is identified by its Marmot app event id; the core fixes the event's `created_at` when the user sends, so a re-send after a crash before freezing yields the same id and receivers project it once.
 - ADR-004 records the mapping and the verification: E-0 (concurrent commits converge over INIM's transport; crash at every contract boundary and under SIGKILL) [M] and the Phase 3 fault tests over real frames (delay, duplication, partition, crash).
 
 ### 6.8 Catch-up and member-as-relay
@@ -624,10 +624,12 @@ Direct peer-to-peer delivery. No offline delivery promise without a relay (§19)
 | CREATED | Built by the core |
 | QUEUED | Persisted in outbox (final ciphertext stored) |
 | SENT | Handed to the transport |
-| RECEIVED | Peer core accepted the frame (transport-level ACK) |
-| DELIVERED | Peer core persisted the message durably and ACKed |
+| RECEIVED | Peer core holds the whole message and has not opened it (it lacks a change of the group) |
+| DELIVERED | Peer core persisted the message durably — it is in its timeline — and ACKed |
 | READ | Application-level read receipt, optional, carried **inside MLS** |
-| FAILED | Terminal, with diagnostic reason |
+| FAILED | Terminal, with diagnostic reason: the recipient cannot read it (after 5 encryptions), left the group, was revoked, had 14 days; the sender is out of the group; its branch of the group lost; the group has members it was not written for |
+
+These are states of a message **at one recipient**; in a group each member has its own (§8.5). In CREATED the message is already stored, before the engine gets it, and waits there while the engine cannot take it.
 
 Do not equate RECEIVED, DELIVERED and READ. Read receipts are not themselves acknowledged (no ACK recursion). ACK frames are authenticated by the sender Destination and associated with a frame id; `RECEIVED`/`DELIVERED` need no extra MLS layer.
 
@@ -635,7 +637,8 @@ Do not equate RECEIVED, DELIVERED and READ. Read receipts are not themselves ack
 
 - Every logical frame has a stable id; retries reuse it with bounded exponential backoff and jitter.
 - Retries to a silent peer keep send order: while a peer has sent nothing since the last attempt of its oldest waiting frame, no frame is retried to it ahead of that frame; when it is heard again, every frame waiting at least one retry interval is resent at once in send order. Fewer retries while a peer is away, and a peer back from silence gets the frames in send order (ADR-021 item 5).
-- The receiver persists before sending `DELIVERED`. The sender keeps the outbox record until `DELIVERED`.
+- The receiver persists before sending `DELIVERED`, and says `RECEIVED` of a message it holds unopened and `UNREADABLE` of one it will never read. The sender keeps the outbox record until `DELIVERED`.
+- Order window (ADR-021 item 11): MLS reads a sender's message only while few later ones were read before it, and only for a few epochs. To one peer nothing leaves more than 64 places ahead of the oldest message of the group the peer has not taken, and no commit takes it more than 5 epochs past one it has not got.
 - Duplicate frames and duplicate MLS ciphertexts (OpenMLS rejects reused generations) are recognized by id and **are not errors**: they are re-ACKed and produce no visible message or side effect.
 - Retention and expiry policies are explicit; pending messages are never silently dropped.
 

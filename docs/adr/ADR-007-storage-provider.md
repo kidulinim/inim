@@ -140,6 +140,13 @@ on Android (mlock budget). Kept.
 - Own sent messages get an `out` row right after the freeze; a crash
   between the freeze and that row leaves the message sent without an own
   row (to be reconciled from the engine's sent record, Phase 5).
+  *Closed 2026-12-24 (Phase 5 patch 1):* the `out` row is written **before**
+  the engine gets the message (`messages.pending`, migration 0011), so an
+  accepted message is never without its row, and at start a row the engine
+  did not get is handed over, a fanout the node did not note is adopted
+  (rows DL11, DL12). The order of what a device made for a group
+  (`own_events`) and the state of each message at each recipient
+  (`delivery`) are INIM's; they hold no ciphertext and no MLS state.
 
 ## Verification
 E-0 rows E0-2…E0-4 (contract, crash at every boundary, SIGKILL stress);

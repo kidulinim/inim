@@ -7,7 +7,8 @@
 //! rotation and the inbox of INIM app payloads (migration 0006, module
 //! `rotate`); transport offers, owed card updates and lane migration
 //! (migration 0007, module `offer`); the request box (migration 0010, module
-//! `request_box`). Opened through
+//! `request_box`); what became of every own message (migration 0011, module
+//! `delivery`). Opened through
 //! `inim-core` (SQLCipher, key derived from the profile root key with
 //! `INIM/db/core/v1`, migrations).
 
@@ -20,6 +21,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Dest, NodeError, Npub, Result};
 
+mod delivery;
 mod enroll;
 mod links;
 mod offer;
@@ -27,6 +29,7 @@ mod request_box;
 mod rotate;
 mod standing;
 
+pub use delivery::{DeliveryRow, Fate, OwnEvent, PendingRow, Stored};
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 pub use links::{LinkOutRow, RevocationRow};
 pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
@@ -313,42 +316,6 @@ impl Db {
             params![message_id],
         )?;
         Ok(n == 1)
-    }
-
-    /// An own row went out: its transport id and source epoch.
-    pub fn set_own_wire(
-        &self,
-        group: &[u8],
-        app_event_id: &str,
-        wire_id: &[u8],
-        epoch: u64,
-    ) -> Result<()> {
-        self.c().execute(
-            "UPDATE messages SET wire_id = ?3, epoch = ?4, queued_intent = NULL
-             WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
-            params![group, app_event_id, wire_id, epoch as i64],
-        )?;
-        Ok(())
-    }
-
-    /// An own row the engine queued (sent later, regenerated).
-    pub fn set_own_queued(&self, group: &[u8], app_event_id: &str, intent: &[u8]) -> Result<()> {
-        self.c().execute(
-            "UPDATE messages SET queued_intent = ?3
-             WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out' AND wire_id IS NULL",
-            params![group, app_event_id, intent],
-        )?;
-        Ok(())
-    }
-
-    /// The engine regenerated the queued intent `intent` and it went out.
-    pub fn set_own_wire_by_intent(&self, intent: &[u8], wire_id: &[u8], epoch: u64) -> Result<()> {
-        self.c().execute(
-            "UPDATE messages SET wire_id = ?2, epoch = ?3, queued_intent = NULL
-             WHERE queued_intent = ?1",
-            params![intent, wire_id, epoch as i64],
-        )?;
-        Ok(())
     }
 
     /// The transport id an own row went out under, if it did.

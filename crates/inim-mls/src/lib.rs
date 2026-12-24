@@ -12,8 +12,9 @@
 //! `marmot-session`, `marmot-app`, `marmot-observability` (spec v0.12 §4;
 //! checked by test E0-1).
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cgka_engine::account_identity_proof::{
     AccountIdentityProofRequest, AccountIdentityProofSigner,
@@ -168,6 +169,98 @@ impl TransportPeeler for I2pPeeler {
     }
 }
 
+/// What [`I2pPeeler`] opened a group message to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened {
+    /// SHA-256 of the MLS bytes: the id the engine keeps the message by
+    /// (`GroupEvent::MessageReceived::message_id`).
+    pub content: [u8; 32],
+    /// An application message: Marmot sends those as MLS `PrivateMessage`,
+    /// commits and proposals in plaintext
+    /// (`PURE_PLAINTEXT_WIRE_FORMAT_POLICY`).
+    pub app: bool,
+}
+
+/// The group messages opened lately, by transport id: the engine names an
+/// application message by its content, the frame it came in by its
+/// transport id, and the host has to tell the sender of the frame what
+/// became of the message (Phase 5 patch 1).
+#[derive(Debug, Clone, Default)]
+pub struct OpenedLog(Arc<Mutex<OpenedMaps>>);
+
+#[derive(Debug, Default)]
+struct OpenedMaps {
+    /// transport id → what it opened to
+    by_wire: BTreeMap<Vec<u8>, Opened>,
+    /// MLS message id → the transport id it came under last
+    by_content: BTreeMap<[u8; 32], Vec<u8>>,
+}
+
+/// Entries an [`OpenedLog`] keeps; beyond them the host falls back to what
+/// the engine stored.
+const OPENED_MAX: usize = 16_384;
+
+impl OpenedLog {
+    fn note(&self, id: &MessageId, mls: &[u8]) {
+        use sha2::{Digest, Sha256};
+        let Ok(mut m) = self.0.lock() else { return };
+        if m.by_wire.len() >= OPENED_MAX {
+            m.by_wire.clear();
+            m.by_content.clear();
+        }
+        let content: [u8; 32] = Sha256::digest(mls).into();
+        // MLSMessage: version (2 bytes), wire format (2 bytes; 2: private)
+        let app = mls.get(2..4) == Some(&[0, 2]);
+        let id = id.as_slice().to_vec();
+        m.by_content.insert(content, id.clone());
+        m.by_wire.insert(id, Opened { content, app });
+    }
+
+    pub fn get(&self, wire_id: &[u8]) -> Option<Opened> {
+        self.0.lock().ok()?.by_wire.get(wire_id).copied()
+    }
+
+    /// The transport id the message `content` came under last.
+    pub fn id_of(&self, content: &[u8]) -> Option<Vec<u8>> {
+        let content = <[u8; 32]>::try_from(content).ok()?;
+        self.0.lock().ok()?.by_content.get(&content).cloned()
+    }
+
+    pub fn forget(&self, wire_id: &[u8]) {
+        if let Ok(mut m) = self.0.lock()
+            && let Some(o) = m.by_wire.remove(wire_id)
+        {
+            m.by_content.remove(&o.content);
+        }
+    }
+}
+
+/// [`I2pPeeler`] that notes what it opens.
+#[derive(Debug)]
+struct NotingPeeler(OpenedLog);
+
+impl TransportPeeler for NotingPeeler {
+    fn peel_group_message(
+        &self,
+        msg: &PreparedGroupMessage<'_>,
+        ctx: &GroupContextSnapshot,
+    ) -> Result<PeeledMessage, PeelerError> {
+        let peeled = I2pPeeler.peel_group_message(msg, ctx)?;
+        if let PeeledContent::MlsMessage { bytes } = &peeled.content {
+            self.0.note(&msg.message.id, bytes);
+        }
+        Ok(peeled)
+    }
+
+    fn wrap_group_message(
+        &self,
+        payload: &EncryptedPayload,
+        ctx: &GroupContextSnapshot,
+    ) -> Result<TransportMessage, PeelerError> {
+        I2pPeeler.wrap_group_message(payload, ctx)
+    }
+}
+
 /// Welcome side: the Welcome ciphertext travels raw inside the end-to-end
 /// encrypted, destination-authenticated I2P session to the invitee (spec
 /// §6.5 step 5; p3-binding §9). The engine never seals; the host binds these
@@ -280,13 +373,30 @@ pub fn build_engine_with(
     clock: Option<Arc<dyn ConvergenceClock>>,
     monotonic: Option<Arc<dyn cgka_traits::maintenance::MonotonicClock>>,
 ) -> Result<Engine<SqliteAccountStorage>, EngineError> {
+    build_engine_noting(
+        storage,
+        nostr_secret,
+        clock,
+        monotonic,
+        OpenedLog::default(),
+    )
+}
+
+/// [`build_engine_with`] whose peeler notes in `opened` what it opens.
+pub fn build_engine_noting(
+    storage: SqliteAccountStorage,
+    nostr_secret: &Key32,
+    clock: Option<Arc<dyn ConvergenceClock>>,
+    monotonic: Option<Arc<dyn cgka_traits::maintenance::MonotonicClock>>,
+    opened: OpenedLog,
+) -> Result<Engine<SqliteAccountStorage>, EngineError> {
     let signer = NostrProofSigner::new(nostr_secret).map_err(EngineError::Other)?;
     let id = signer.member_id();
     let mut b = EngineBuilder::new(storage)
         .identity(id.as_slice().to_vec())
         .account_identity_proof_signer(Arc::new(signer))
         .supported_app_components(INIM_APP_COMPONENTS)
-        .peeler(Box::new(I2pPeeler));
+        .peeler(Box::new(NotingPeeler(opened)));
     if let Some(c) = clock {
         b = b.convergence_clock(c);
     }

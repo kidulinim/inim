@@ -116,6 +116,11 @@ fn w1_codec() {
                 level: AckLevel::Delivered,
                 frags: None,
             },
+            AckEntry {
+                id: [2; 16],
+                level: AckLevel::Unreadable,
+                frags: None,
+            },
         ],
         diag: Some((42, [5; 8])),
     };
@@ -248,11 +253,15 @@ fn w1_codec() {
         "shape"
     );
     assert_eq!(
+        ack_bad(V::map([("a", V::Array(vec![entry(2, Some(vec![0]))]))])),
+        "shape"
+    );
+    assert_eq!(
         ack_bad(V::map([("a", V::Array(vec![entry(0, Some(vec![2, 1]))]))])),
         "shape"
     );
     assert_eq!(
-        ack_bad(V::map([("a", V::Array(vec![entry(2, None)]))])),
+        ack_bad(V::map([("a", V::Array(vec![entry(3, None)]))])),
         "shape"
     );
     let kp_bad = |v: V| {

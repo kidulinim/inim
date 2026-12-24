@@ -60,7 +60,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
 2. **Size** (E-10): no datagram above **6 571 B** leaves the node; larger
    frames are fragmented (≤ 64 fragments, ≈ 418 KB); reassembly 8 frames per
    peer, 4 MiB, 120 s.
-3. **ACK levels**: RECEIVED per fragment (selective retransmit) and for
+3. **ACK levels** (what they say of a group message and what confirms a
+   commit: amended by item 11, 2026-12-24): RECEIVED per fragment
+   (selective retransmit) and for
    `PING`; DELIVERED only after `ingest`/`join_welcome` returned and the
    INIM side was projected; **H2 confirms on DELIVERED only**. DELIVERED
    carries `[epoch, 8 bytes of SHA-256("INIM/epoch-diag/v1" ‖
@@ -176,6 +178,47 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    resumes (H4). A request from a healthy copy, for another member's leaf,
    or to a non-admin, and a grant with a wrong proof are refused by the
    engines. Details in p3-binding.md §13. Rows V11, V12.
+11. **"Delivered" means stored** (added 2026-12-24, Phase 5 patch 1; found
+   by measuring: of 300 messages written to a contact that was away 100
+   arrived and 300 were acknowledged as delivered,
+   [p5-plan.md](../plans/p5-plan.md) §2). Until then DELIVERED said that the
+   engine had returned, also of a message it could not read any more.
+   - **The answer to a whole `EVENT`.** For an application message:
+     DELIVERED — it is in the receiver's timeline; RECEIVED without a
+     fragment list — held unopened, something is missing; **UNREADABLE**
+     (level 2, new) — it will never be read as it was encrypted. For a
+     commit or a proposal: DELIVERED once the engine took it in, RECEIVED
+     while it is held unopened. The receiver sends the next answer by itself
+     when a held message was opened or given up, and answers a frame that
+     comes again, also after a restart, from its database. All levels carry
+     the epoch diagnostic.
+   - **H2** confirms a commit on DELIVERED **or on RECEIVED of the whole
+     frame**: either way it is outside the device (before, a held commit was
+     answered with DELIVERED). A fragment's RECEIVED still confirms nothing.
+   - **What could not be read is encrypted again**, the same Marmot app
+     event, in the present epoch, for the whole group (so that members keep
+     the same convergence witnesses, ADR-022), `only_to_members` = those it
+     was written for and the author; at most 5 times for a recipient, then
+     it has failed there. It is done on UNREADABLE, when the recipient names
+     an epoch more than 5 past the message's (unless the author lags as far
+     behind it: then not before it caught up), and when it holds the message
+     for 60 s on the author's own epoch and branch. This replaces "the core
+     never re-encrypts" (spec §6.7) for this case only; every other retry
+     sends the frozen bytes.
+   - **Order window.** To one peer no message of a group leaves more than 64
+     places ahead of the oldest one of this device the peer has not taken
+     (the engine reads a message at most 99 places behind its sender's
+     newest), and no commit takes the peer more than 5 epochs past an
+     application message it has not got (one it holds unopened holds up no
+     commit: the commit may be what it lacks). A frame the peer passed over 8
+     times in a row, though heard, no longer holds up the others.
+   - **An own message is stored before the engine gets it** and waits, in
+     order and over restarts, while the engine cannot take it. The same app
+     event submitted again is the same message.
+   - The state of a message is kept **per recipient**, with a reason when it
+     failed. A message sent on a branch that lost has failed where it was not
+     stored before (`superseded`); if that branch is selected again, it goes
+     again. Rows DL1 … DL21.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

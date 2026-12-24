@@ -316,6 +316,34 @@ cli_ttl_and_clean
 nu8_invite_revoke
 nu8_cli_invite_revoke
 nu9_idle_lock_waits_for_a_request
+dl1_what_the_engine_still_reads
+dl2_long_queue_to_an_absent_contact
+dl3_restarts_on_the_way
+dl4_older_than_the_epochs_kept
+dl4_the_author_lags_behind
+dl5_behind_a_pending_change
+dl6_held_until_the_change_arrives
+dl7_never_readable
+dl7_held_where_nothing_is_missing
+dl7_a_welcome_is_not_held
+dl7_a_change_held_is_accepted
+dl8_hostile_member
+dl9_new_members_do_not_get_older_messages
+dl10_reasons
+dl11_refused_after_it_was_queued
+dl11_written_by_a_member_already_removed
+dl11_written_on_a_lost_branch_by_a_member_then_removed
+dl12_crashes
+dl13_answers_after_a_restart
+dl14_sent_again_after_its_branch_lost
+dl14_a_branch_that_came_back
+dl15_random
+dl16_random_with_members_coming_and_going
+window_over_the_oldest_not_taken
+commits_wait_for_old_messages
+a_frame_passed_over_steps_aside
+a_change_does_not_wait_for_what_is_held
+dl21_a_waiting_node_sleeps
 "
 
 overall="$OVERALL"
@@ -375,7 +403,8 @@ if [ -f p3-report.txt ]; then
            '^BF1 ' '^BF2 python: ALL OK' '^BK1 ' '^BK2 ' '^BK3 ' '^BK4 ' \
            '^BX1 ' '^BX2 ' '^BX3 ' '^BX4 ' '^BX5 ' '^BX6 ' '^BX7 ' '^BX8 ' \
            '^BX9 ' '^BX10 ' '^BX11 ' '^BX12 ' '^BX13 ' '^BX14 ' '^BX15 ' '^BX16 ' \
-           '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 '; do
+           '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
+           '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

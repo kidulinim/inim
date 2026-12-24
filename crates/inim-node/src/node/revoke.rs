@@ -278,7 +278,7 @@ impl Node {
         self.emit_allowlist(lane)?;
         self.emit_clear(lane, remote_hash);
         self.emit_clients(lane)?;
-        self.refuse_peer(*npub)?;
+        self.refuse_peer(*npub, now)?;
         if let Some(d) = self.dest_of.remove(npub) {
             self.by_dest.remove(&d);
         }

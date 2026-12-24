@@ -556,7 +556,7 @@ impl Node {
         self.events.push(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = super::Collect::default();
         self.host.resume(now, &mut w)?;
-        self.dispatch(w)
+        self.dispatch(w, now)
     }
 
     /// Both offers there and the member's accepted: it becomes a peer of
