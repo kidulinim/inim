@@ -10,6 +10,10 @@ simulated network with its own clock. The stand gets rows with P5.6.
 
 ## P5.1 — "delivered means stored"
 
+**Complete** with CI run of record
+[51563252396](https://github.com/kidulinim/inim/actions/runs/51563252396)
+on `30c21ea` (2026-12-24); no criterion changed after the first CI run.
+
 `crates/inim-node/tests/delivery.rs` (DL1 … DL16, DL21), unit tests of
 `crates/inim-node/src/link.rs` (DL17 … DL19), `crates/inim-wire` (DL20).
 Every measured line goes to the evidence (`p3-report.txt`, check C8).

@@ -5,8 +5,12 @@ Criteria: [p5-test-matrix.md](p5-test-matrix.md). Plan:
 
 ## P5.1 — "delivered means stored"
 
-**Status:** implemented 2026-12-24 (L2; owner decision R1 of the same day:
-Phase 5 starts before Phase 4 ends), on `d581f13`; CI run pending.
+**Status:** **complete** 2026-12-24, CI run of record
+[51563252396](https://github.com/kidulinim/inim/actions/runs/51563252396)
+on `30c21ea`. Implemented the same day (second expert; owner decision R1:
+Phase 5 starts before Phase 4 ends), on `d581f13`. No criterion changed after
+the first CI run. It closes no row of the register by itself (READ is left of
+AC-P5-D04: P5.5).
 
 ### What changed
 
@@ -102,3 +106,26 @@ the rows named for it: 49 killed. The two that live:
 | the rows DL1 … DL14, DL21 repeated | 8 of 8 rounds; the 6 before found that DL2 asked for an order of arrival the network does not promise (the criterion is now the order of encryption, before any CI run) |
 | random histories (DL15, DL16), fresh seeds | 260 on the code before the last clean-up, half of them on slow engines, and 81 on the final one: none red. The campaigns before found findings 3 … 8 and 10 |
 | the stand of Phase 4 (`crates/ci/p4-stand.sh`) with this node and the router of `d9a89d4` (not yet with fork patches `0026` … `0030`) | exit 0 at the first attempt: S1 … S11, the `els` modes, TS 23, SD 11, NE 7 rows PASS; enrollment 48 s, a text 0.5 s |
+
+### CI run of record
+
+[51563252396](https://github.com/kidulinim/inim/actions/runs/51563252396) (`build-core`)
+on `30c21ea`, read from `ci-evidence` (`core/51563252396-1`,
+`p4/51563252396-1`), success at the first attempt:
+
+| Job | Result |
+|---|---|
+| core | C1–C9 ok, 341 tests, 0 failed (19 ignored: the rows of the stands); the MSRV build, formatting, clippy, the vectors and the release build success; every row DL1 … DL21 ok |
+| p4-stand | P1–P13 ok, the stand at its first attempt, with this node and, for the first time, the router with fork patches `0026` … `0030`: S1 … S11, TS1 … TS23, SD1 … SD11, RD1 … RD9, NE1 … NE7 PASS; enrollment 49 s, a text 0.5 s |
+
+What its rows measured:
+
+| Row | Value |
+|---|---|
+| DL2, 180 messages to a contact that was away | all read 10 s after its return without loss; 11 min at 10 % loss; 29 min at 30 % loss and 1.5 s one way |
+| DL4 | 8 messages behind 5 and 8 changes of the group: 8 of 8 read 2 s after, 0 and 6 encrypted again |
+| DL5 | 262 messages behind a pending change and 60 more while they leave: all read 30 s after the contact's return |
+| DL6 | a held message is asked about 12 times in an hour, and said to be delivered 0.5 s after it was read |
+| DL8 | a member that reads nothing: the others have each of 12 messages within 1 s |
+| DL15, DL16 | 10 random histories, 2 713 messages, each stored at every recipient or reported as failed there (203 `superseded`, 13 `left`) |
+| DL21 | 72 to 115 wakes in an hour for an absent contact |
