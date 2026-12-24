@@ -144,7 +144,9 @@ Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
    floodfill). A router-side refusal of that lookup for sessions with
    `inim.requireClientAuthLeaseSet` would make it fail closed; it belongs to
    the same Phase 4 work (L1), not to Phase 1: the core rule exists and E-7
-   needs no router change.
+   needs no router change. **Closed on the router 2026-12-24** by fork patch
+   `0026`: no session asks for a contact by its identity hash
+   ([f13-netdb.md](f13-netdb.md) §4, stand mode `nh1`).
 4. The router writes nothing for an I2CP destination at any stop (row 4):
    `tags/` stays empty because INIM's sessions are ECIES only, and no
    `destinations/` file exists because only tunnels.conf destinations persist
@@ -183,8 +185,9 @@ Earlier: run 49859543370 on `fa2ab34`, part 4 green with every `e7` row OK
    as the transport does. No criterion changed.
    What stays open is finding 3's other half, on the router: in the last 5 s
    of a cached LeaseSet `FindLeaseSet` refreshes it by the plain hash, also
-   for a send that was resolved a moment before. The next fork patch refuses
-   that lookup and refreshes by the store hash (L1).
+   for a send that was resolved a moment before. Fork patch `0026`
+   (2026-12-24) refuses that lookup and refreshes by the store hash
+   ([f13-netdb.md](f13-netdb.md) §4).
 
 ## Not covered
 

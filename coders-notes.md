@@ -121,7 +121,9 @@ record.
   minutes. A send before the contact's b33 is resolved again makes the
   router look up the contact's plain identity hash at the floodfills (spec
   §7.10): after any restart the probe resolves first, then sends.
-- E-9 (stand mode `e9`, 33rd mode, alone in part 5; part B in the build job;
+- F-13 (stand mode `nd1`) and `0026` (stand mode `nh1`), both in part 5 of the
+  job `e1`, 35 modes now ([design and criteria](docs/plans/f13-netdb.md)).
+- E-9 (stand mode `e9`, 33rd mode, in part 5; part B in the build job;
   [design](docs/plans/e9-traffic-audit.md), [criteria](docs/plans/e9-test-matrix.md)):
   `E1_STRACE_DIR` makes `e1-stand.sh` start every router under strace
   (network calls, appended per start; pid file = the router); `I2PD_<router>`

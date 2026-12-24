@@ -392,7 +392,11 @@ PY
   plant_srv_ls_seed || { echo "E1_STAND_FAILED"; stop; sleep 3; return 2; }
   echo "[e1-stand] phase 3b: launch srv"
   launch srv
-  sleep 5
+  # Not 5 s: a router looks after its tunnels every 5 s, and i2pd takes one new
+  # connection from an address at a time. srv and cli, both on 127.0.0.1, then
+  # asked ff2 in the same millisecond now and then; cli was refused, did without
+  # ff2 for the rest of the run and built no inbound tunnel (2026-12-24, case6).
+  sleep 6.5
   echo "[e1-stand] phase 3c: launch cli"
   launch cli
 

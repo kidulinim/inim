@@ -1,4 +1,4 @@
-From 9c61d74e1a3364a9c58a1e7c887ef20449bc0dd3 Mon Sep 17 00:00:00 2001
+From 59fff85f1ce324ed2a45cc76f5b6af288d8f285a Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
 Subject: [PATCH] E-1 test-only hooks (INIM_TEST_HOOKS builds only)
@@ -22,7 +22,10 @@ length, broken peer static key (whole entry rejected).
 Makefile.linux: NEEDED_CXXFLAGS given on the command line (the test-hook
 builds) no longer replaces the language standard and -fPIC the makefile adds:
 i2pd 3.0 needs C++20 or later.
+Makefile: the tracking of headers (-MMD -MP) is an override too, or make
+ignores it after those of Makefile.linux.
 ---
+ Makefile                       |   2 +-
  Makefile.linux                 |  10 +-
  libi2pd/Config.cpp             |  11 ++
  libi2pd/Destination.cpp        |   6 +
@@ -34,11 +37,24 @@ i2pd 3.0 needs C++20 or later.
  tests/.gitignore               |   1 +
  tests/Makefile                 |   6 +-
  tests/test-keyring-preload.cpp | 122 ++++++++++++++++++++
- 11 files changed, 447 insertions(+), 7 deletions(-)
+ 12 files changed, 448 insertions(+), 8 deletions(-)
  create mode 100644 libi2pd/TestKeyRingPreload.cpp
  create mode 100644 libi2pd/TestKeyRingPreload.h
  create mode 100644 tests/test-keyring-preload.cpp
 
+diff --git a/Makefile b/Makefile
+index 679dc56e..5c135fe5 100644
+--- a/Makefile
++++ b/Makefile
+@@ -73,7 +73,7 @@ else # not supported
+ endif
+ 
+ INCFLAGS += -I$(LIB_SRC_DIR) -I$(LIB_CLIENT_SRC_DIR) -I$(LANG_SRC_DIR)
+-NEEDED_CXXFLAGS += -MMD -MP
++override NEEDED_CXXFLAGS += -MMD -MP
+ 
+ ifeq ($(USE_GIT_VERSION),yes)
+ 	GIT_VERSION := $(shell git describe --tags)
 diff --git a/Makefile.linux b/Makefile.linux
 index 2c9d7996..00267200 100644
 --- a/Makefile.linux

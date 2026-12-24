@@ -186,7 +186,8 @@ class CtlClient:
     """One control-channel connection (Unix socket). hello() sends the
     handshake; req() sends one request and waits for its response. Event
     frames (F-5, t = "ev") that arrive meanwhile are kept in self.events, as
-    are those collected by read(); nothing is skipped."""
+    are those collected by read(); the part frames of a request (F-13, t =
+    "part") in self.parts until the next one. Nothing is skipped."""
 
     def __init__(self, path, timeout=15):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -195,6 +196,7 @@ class CtlClient:
         self.next_id = 1
         self.hello_reply = None
         self.events = []
+        self.parts = []
         self.tag = "ctl"
 
     def send(self, msg):
@@ -228,11 +230,15 @@ class CtlClient:
         self.next_id += 1
         msg = {"t": "req", "id": rid, "op": op}
         msg.update(args)
+        self.parts = []
         self.send(msg)
         while True:
             r = self.recv()
             if r.get("t") == "ev":
                 self.events.append(r)
+                continue
+            if r.get("t") == "part" and r.get("id") == rid:
+                self.parts.append(r)
                 continue
             if r.get("t") == "res" and r.get("id") == rid:
                 return r

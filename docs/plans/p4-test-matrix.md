@@ -38,7 +38,7 @@ test (later rows depend on it).
 | Row | Pass criterion | Budget |
 |---|---|---|
 | S0 (`keyhelper_live`) | V1's checks against vectors made by the keyhelper built in this job | — |
-| S1 | both control channels answer `hello` v1 with exactly the twelve operations (F-8, F-5, F-6) | — |
+| S1 | both control channels answer `hello` v1 with exactly the fourteen operations (F-8, F-5, F-6; since patch 6 of WP3 also F-13, before it twelve) | — |
 | S2 | `subscribe` and `allowlist.add` (allowed = 1) on the owner's Destination; the router asks for a LeaseSet and takes the Encrypted LeaseSet; events `ready` (true) and `leaseset_verified` arrive | 180 s |
 | S3 | the client's Rust-built plain LeaseSet2 is taken: the router asks for it and the session reports `ready` (true) as an event (both sessions are subscribed before their first LeaseSet) | 60 + 30 s |
 | S4 | HostLookup of the owner's b33 from the client session: before `keyring.set` result ≠ 0 (fail closed, F-11); after `keyring.set` (with the owner's static key) result 0 and the Destination equals the owner's | 30 s per lookup, 3 lookups after `keyring.set` |
@@ -555,6 +555,16 @@ NE1 … NE7 as they are, on the new router.
 [51476331883](https://github.com/kidulinim/inim/actions/runs/51476331883)
 (`build-core`), both on `d9a89d4`; no criterion changed after its first CI
 run.
+
+### Patch 6 — fork patches 0026 … 0030: F-13, no lookup by an identity hash, tunnels and queues (workflows `build-i2pd-fork` and `build-core`)
+
+Criteria fixed on 2026-12-24, before the first CI run:
+[f13-netdb.md](f13-netdb.md) §8. Unit tests in both images: OH1 … OH6
+(`0026`), TP1 … TP4 (`0027`), QW1 … QW4 (`0028`), ND1 … ND19 (`0029`),
+LR1 (`0030`); stand
+modes `nd1` (S0 … S11) and `nh1` (H0 … H5), both in part 5 of the job `e1`,
+35 modes now. No register row closes with it. Of this file only S1 changes:
+`hello` lists fourteen operations.
 
 ### The stand and UTC midnight (2026-12-24)
 

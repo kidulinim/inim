@@ -274,18 +274,21 @@ no_key_hook_line() {
 no_per_client_auth_log() {
   grep -aq 'New remote encrypted LeaseSet2 failed: no per-client auth' "$1" 2>/dev/null
 }
-# ls_expired_logged <cli.log> <ident_b64>: rc 0 iff the LAS-expiry marker
-# 'Destination: Remote LeaseSet <ident b64> expired' is present (case 6 item
-# 2). REQUIRED positive proof the test condition was created -- absent line
+# ls_expired_logged <cli.log> <ident_b64> [<n>]: rc 0 iff the LAS-expiry marker
+# 'Destination: Remote LeaseSet <ident b64> expired' is there at least n times
+# (default: once). Case 6: four times, a session keeps a LeaseSet of a b33
+# under two keys, the identity hash and the hash of the day.
+# REQUIRED positive proof the test condition was created -- an absent line
 # means FAIL even if the scenario around it "passes", per the process rule
 # (round 18 item 4: negative checks never stand alone).
 ls_expired_logged() {
   [ -n "$2" ] || return 1
-  grep -aq "Destination: Remote LeaseSet $2 expired" "$1" 2>/dev/null
+  local n
+  n=$(grep -ac "Destination: Remote LeaseSet $2 expired" "$1" 2>/dev/null)
+  [ "${n:-0}" -ge "${3:-1}" ]
 }
 # msg_status_count <case.txt> <status>: number of '<- MessageStatus status=<n>'
-# lines seen by the probe in that run (case 6 uses 21=NoLeaseSet twice: send2
-# and send3; 4 on send2 means the cache did not expire -- FAIL, not "ok").
+# lines seen by the probe in that run (21 = NoLeaseSet, 4 = sent).
 msg_status_count() {
   grep -ac "MessageStatus status=$2" "$1" 2>/dev/null || true
 }
@@ -347,15 +350,13 @@ PYEOF
 }
 # case6_send_status_check <case-log>: parses the per-send summary lines
 # '<tag>_time_local=HH:MM:SS statuses=[...]' -- NOT the raw global stream.
-# Rules (round 19 reviewer item 4):
-#   - exactly one usable summary for send2 and one for send3;
-#   - send2 must contain 21 and must NOT contain 4;
-#   - send3 must contain 21 and must NOT contain 4;
-#   - if send2 contains 4: special frozen-criterion diagnosis
-#     'send2 got MessageStatus 4 -- cache did not expire; test condition was
-#     not created';
-#   - 4 on send1/send4 must NOT cause a failure;
-#   - missing, malformed, duplicate or empty send2/send3 summaries fail
+# Rules (second edition of case 6, 2026-12-24: patch 0026 looks a LeaseSet
+# that has expired up again by the hash of the day):
+#   - exactly one usable summary for each of send1, send2 and send3;
+#   - send2 (after the expiry, not resolved again) and send3 (resolved again)
+#     must contain 4 and must NOT contain 21 (NoLeaseSet);
+#   - send1 is informational (srv's receipt is checked in e1-run.sh);
+#   - missing, malformed, duplicate or empty summaries of send2/send3 fail
 #     closed (nonzero);
 #   - prints a per-send verdict; returns nonzero on any failure.
 # No eval: the status list is parsed with regex only.
@@ -371,7 +372,7 @@ except OSError:
     sys.exit(1)
 
 summary = re.compile(
-    r'^(send[1-4])_time_local=\d\d:\d\d:\d\d statuses=\[([^\]]*)\]$')
+    r'^(send[1-3])_time_local=\d\d:\d\d:\d\d statuses=\[([^\]]*)\]$')
 found = {}
 for ln in lines:
     m = summary.match(ln.strip())
@@ -407,37 +408,28 @@ def verdict(tag, expected_ok):
     if not expected_ok:
         print(f"case6[{tag}]: statuses={codes} (informational)")
         return
-    if 4 in codes:
-        if tag == 'send2':
-            print("case6[send2]: FAIL -- send2 got MessageStatus 4 -- cache did not expire; test condition was not created")
-        else:
-            print(f"case6[{tag}]: FAIL -- statuses={codes}, must not contain 4")
+    if 21 in codes:
+        print(f"case6[{tag}]: FAIL -- statuses={codes}, must not contain 21 (NoLeaseSet)")
         rc = 1
-    elif 21 not in codes:
-        print(f"case6[{tag}]: FAIL -- statuses={codes}, expected 21 (NoLeaseSet)")
+    elif 4 not in codes:
+        print(f"case6[{tag}]: FAIL -- statuses={codes}, expected 4")
         rc = 1
     else:
-        print(f"case6[{tag}]: OK -- statuses={codes}, 21 present, no 4")
+        print(f"case6[{tag}]: OK -- statuses={codes}, 4 present, no 21")
 
 verdict('send1', False)
 verdict('send2', True)
 verdict('send3', True)
-verdict('send4', False)
 sys.exit(rc)
 PYEOF
 }
 # case6_time_marker_check <case-log>: strict temporal-marker audit for
-# case 6 (round 19 item 2). Each marker must appear EXACTLY once, be
-# well-formed HH:MM:SS, and the send2 no-delivery window end must be >= the
-# send2 send anchor. Missing, duplicate or malformed markers all fail
-# closed (nonzero). Verifies:
-#   send2_time_local, send3_time_local, send4_time_local,
-#   resolve2_start_time_local, resolve2_time_local,
-#   send2_no_delivery_window_end_local.
-# Anchoring: the window end is compared to send2_time_local, NOT scenario
-# start. Order: send2 < send3 < window end < resolve2 start < resolve2 reply
-# < send4, each step a bounded forward distance mod 24 h (midnight-safe and
-# an inversion fails; see MAX_STEP below).
+# case 6 (round 19 item 2; second edition 2026-12-24). Each marker must appear
+# EXACTLY once and be well-formed HH:MM:SS. Missing, duplicate or malformed
+# markers all fail closed (nonzero). Order: send1 < expiry (the last line
+# waited for) < send2 < resolve2 start < resolve2 reply < send3, each step a bounded
+# forward distance mod 24 h (midnight-safe and an inversion fails; see
+# MAX_STEP below).
 case6_time_marker_check() {
   python3 - "$1" << 'PYEOF'
 import re, sys
@@ -448,9 +440,8 @@ except OSError:
     print("case6_time_marker_check: cannot read case log")
     sys.exit(1)
 
-names = ["send2_time_local", "send3_time_local", "send4_time_local",
-         "resolve2_start_time_local", "resolve2_time_local",
-         "send2_no_delivery_window_end_local"]
+names = ["send1_time_local", "ls_expired_time_local", "send2_time_local",
+         "resolve2_start_time_local", "resolve2_time_local", "send3_time_local"]
 # probe prints e.g. "send2_time_local=19:36:50 statuses=[1, 21]" -- the value
 # may carry a trailing summary; the LEADING time must be well-formed HH:MM:SS.
 T = re.compile(r'^(\d\d:\d\d:\d\d)(\s+.*)?$')
@@ -484,15 +475,11 @@ def tsec(hhmmss):
 # Bounded forward steps instead of "earlier clock time => add a day".
 # A clock time earlier than its predecessor is ambiguous: a midnight
 # crossing, or the two events are in the wrong order. The old rule always
-# chose "midnight", so any inversion (resolve2 before the window end,
-# window end before send2, send4 before resolve2) turned into a ~24 h gap
-# and PASSED. The whole case-6 sequence runs well under an hour, so the
-# forward distance (b - a) mod 86400 of every step must stay small; an
-# inversion yields a distance close to 86400 and fails.
-MAX_STEP = 1800   # s; longest legitimate step is send3 -> window end (~6.5 min)
-chain = ["send2_time_local", "send3_time_local",
-         "send2_no_delivery_window_end_local", "resolve2_start_time_local",
-         "resolve2_time_local", "send4_time_local"]
+# chose "midnight", so any inversion turned into a ~24 h gap and PASSED. The
+# whole case-6 sequence runs well under an hour, so the forward distance
+# (b - a) mod 86400 of every step must stay small; an inversion yields a
+# distance close to 86400 and fails.
+MAX_STEP = 1800   # s; the longest legitimate step is send1 -> expiry (up to 16 min)
 
 if not rc:
     try:
@@ -501,27 +488,19 @@ if not rc:
         bad.append(f"time out of range: {e}")
         rc = 1
 if not rc:
-    for a, b in zip(chain, chain[1:]):
+    for a, b in zip(names, names[1:]):
         d = (t[b] - t[a]) % 86400
         if d > MAX_STEP:
             bad.append(f"order: {b}={found[b][0]} is not within {MAX_STEP} s after "
                        f"{a}={found[a][0]} (forward distance {d} s) -- events out of order")
             rc = 1
-    # window duration must be >= 300 s counted from the real t_send2
-    s2 = found["send2_time_local"][0]
-    w_end = found["send2_no_delivery_window_end_local"][0]
-    win = (t["send2_no_delivery_window_end_local"] - t["send2_time_local"]) % 86400
-    if win < 300:
-        bad.append(f"no-delivery window too short: {w_end} - {s2} = "
-                   f"{win} s, expected >= 300 s counted from send2")
-        rc = 1
 
 for line in bad:
     print("case6_time_marker_check: FAIL --", line)
 if rc == 0:
     print("case6_time_marker_check: OK -- 6 unique well-formed markers in order "
-          "send2<send3<window_end<resolve2_start<resolve2<send4 (each step <= "
-          f"{MAX_STEP} s), window >= 300 s from send2")
+          "send1<expiry<send2<resolve2_start<resolve2<send3 (each step <= "
+          f"{MAX_STEP} s)")
 sys.exit(rc)
 PYEOF
 }

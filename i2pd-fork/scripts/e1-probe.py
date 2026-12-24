@@ -48,6 +48,13 @@ Modes:
   e9  - 0 <b33name> <helper> <cli-keys> <srv-keys> <pe9.json>
          E-9 part A: INIM's traffic on a stand whose floodfills are stock i2pd
          releases, every router under strace; see docs/plans/e9-test-matrix.md.
+  nd1 - 0 <b33name> <helper> <cli-keys> <srv-keys> <pnd.json>
+         F-13: LeaseSets no router owns, put and read over the control channels
+         of cli and srv (netdb.put, netdb.get); see docs/plans/f13-netdb.md.
+  nh1 - 0 <b33name> <helper> <cli-keys> <srv-keys> <pnh.json>
+         patch 0026: a session that goes on sending while its peer's LeaseSet
+         ends again and again; no lookup by an identity hash; see
+         docs/plans/f13-netdb.md.
   lsq1 - 0 <b33name> <helper> <cli-keys> <srv-keys> <plsq.json>
          patch 0017: the probe holds its answer to the first
          RequestVariableLeaseSet; the update queued meanwhile must be
@@ -59,12 +66,7 @@ Wire protocol (I2CP):
 """
 import base64, gzip, hashlib, os, re, select, shutil, socket, struct, subprocess, sys, time
 
-# case6 frozen no-delivery window parameters (round 19 midnight review).
-# HOLD_INTERVAL_SECS: how long we wait before resolve2/send4 (>
-# HOLD_MIN_SECS to leave measurement slack).
-# HOLD_MIN_SECS: frozen-criterion requirement, measured by monotonic clock.
-HOLD_MIN_SECS = 300
-HOLD_INTERVAL_SECS = 320
+CASE6_EXPIRY_BUDGET = 16 * 60   # s: until both cached LeaseSets of case6 have expired
 PROTO_BYTE = 0x2A
 T_GET_DATE = 32
 T_SET_DATE = 33
@@ -594,22 +596,21 @@ def run_case45(host, port, b33name, helper, keysfile, srvkeys,
     print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
     return 0
 
-def run_case6(host, port, b33name, helper, keysfile, srvkeys,
-              cli_log_path, wait_secs=90):
-    """case6 (round 18; procedure supersedes round 11 -- srv is NOT restarted).
-    resolve1 -> send1 (delivered) -> ACTIVE wait for the LAS expiry marker in
-    cli.log (`Destination: Remote LeaseSet <ident b64> expired`) -> send2 (21
-    expected) -> send3 (21 again -- router must NOT self-heal) -> resolve2
-    (HostLookup b33 re-networked) -> send4 (delivered again). Active socket
-    pump throughout (answer_rvl), no blind sleeps. The expiry marker is a
-    REQUIRED positive proof: without it FAIL even if the rest 'passes'."""
-    import re as _re
+def run_case6(host, port, b33name, helper, keysfile, srvkeys, cli_log_path):
+    """case6, second edition (2026-12-24, fork patch 0026; e1-test-matrix.md).
+    Two sessions A and B of cli resolve srv's b33, A sends (delivered). Both
+    wait, answering RequestVariableLeaseSet, until cli.log shows that the copy
+    of each has expired: the REQUIRED positive proof of the test condition.
+    A then sends without resolving again: its router fetches the LeaseSet by
+    the hash of the day. B resolves again (HostLookup) and sends. e1-run.sh
+    checks srv's receipts and the lookups at the floodfills."""
+    import atexit
+    import tempfile
     srv_ident_b32 = derive_ident(helper, srvkeys)
-    # round 19 item 1: independent strict conversion; fail closed on any error.
     try:
         srv_dest_b64 = ident_b32_to_i2p_b64(srv_ident_b32)
-    except (ValueError, Exception) as _e:
-        print(f"FAIL: cannot derive srv dest ident from srv.keys: {_e}")
+    except Exception as e:
+        print(f"FAIL: cannot derive srv dest ident from srv.keys: {e}")
         return 1
     if not srv_dest_b64:
         print("FAIL: srv dest ident b64 is empty -- fail closed")
@@ -617,262 +618,120 @@ def run_case6(host, port, b33name, helper, keysfile, srvkeys,
     print(f"E-1 case6: host={host} port={port} b33={b33name}")
     print(f"srv_dest_b64={srv_dest_b64}")
     print(f"srv_identity={srv_ident_b32}")
-    session = socket.create_connection((host, port), timeout=5)
-    session.sendall(bytes([PROTO_BYTE]))
-    session.sendall(frame(T_GET_DATE, b""))
-    mtype, payload = read_frame(session)
-    print(f"  <- SetDate type={mtype}")
-    opts = "i2cp.dontPublishLeaseSet=true"
-    session.sendall(frame(T_CREATE_SESSION, build_create_session(helper, keysfile, opts)))
-    dh_priv_hex = os.urandom(32).hex()
-    session_id = None
+    keydir = tempfile.mkdtemp(prefix="inim-case6-")
+    atexit.register(shutil.rmtree, keydir, True)
+    b_keys = os.path.join(keydir, "B.keys")
+    subprocess.check_output([helper, "gen", b_keys])
+    class Session(F4Session):
+        statuses = ()   # of every message, in order
 
-    def answer_rvl(rvl_payload):
-        n = rvl_payload[2] if len(rvl_payload) >= 3 else 0
-        leases = rvl_payload[3:3 + 44 * n]
-        ls2 = build_ls2_payload(helper, keysfile, dh_priv_hex, leases.hex())
-        session.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", session_id or 0) + ls2))
-        return n
+        def read(self, timeout=1.0):
+            mtype, payload = super().read(timeout)
+            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
+                self.statuses += (payload[6],)
+            return mtype, payload
 
-    ls2_sent = False
-    deadline_setup = time.time() + 60
-    while time.time() < deadline_setup and (not ls2_sent):
-        r, _, _ = select.select([session], [], [], 1.0)
-        if not r:
-            continue
-        try:
-            mtype, payload = read_frame(session, timeout=2)
-        except (socket.timeout, OSError):
-            continue
-        if mtype == T_SESSION_STATUS and payload and len(payload) >= 3:
-            session_id = struct.unpack(">H", payload[:2])[0]
-            status = payload[2]
-            print(f"  <- SessionStatus status={status} sessionID={session_id}")
-            if status != SESSION_CREATED:
-                print("  FAIL: session not created")
-                return 1
-        elif mtype == T_REQUEST_VARIABLE_LEASESET:
-            n = answer_rvl(payload)
-            ls2_sent = True
-            print(f"  -> CreateLeaseSet2 (type 41, {n} leases) in reply to RequestVariableLeaseSet")
-    if not ls2_sent:
+    # both sockets are always served (e2_pump): the router ends a session that
+    # does not answer its RequestVariableLeaseSet
+    a = Session(host, port, b33name, helper, keysfile, os.urandom(32).hex(), "A")
+    b = Session(host, port, b33name, helper, b_keys, os.urandom(32).hex(), "B")
+    both = (a, b)
+    failures = []
+    if not e2_pump(both, 60, lambda: a.ls_sent and b.ls_sent):
         print("  FAIL: no CreateSession/LS2 exchange in budget")
         return 1
 
-    def host_lookup_once(req_id):
-        name_bytes = b33name.encode()
-        hl = bytearray()
-        hl += struct.pack(">H", 0xFFFF)
-        hl += struct.pack(">I", req_id)
-        hl += struct.pack(">I", 8000)
-        hl.append(1)
-        hl.append(len(name_bytes))
-        hl += name_bytes
-        session.sendall(frame(T_HOST_LOOKUP, bytes(hl)))
-
-    def wait_host_reply(budget=20):
-        end = time.time() + budget
-        while time.time() < end:
-            try:
-                r, _, _ = select.select([session], [], [], 1.0)
-                if not r:
-                    continue
-                mtype, payload = read_frame(session, timeout=2)
-            except (socket.timeout, OSError):
-                continue
-            if mtype == T_REQUEST_VARIABLE_LEASESET:
-                answer_rvl(payload)
-                continue
-            if mtype == T_HOST_REPLY and payload:
-                result_code = payload[6] if len(payload) >= 7 else -1
-                ident = payload[7:] if len(payload) > 7 else b""
-                reply_time = time.strftime("%H:%M:%S", time.localtime())
-                return result_code, ident, reply_time
-        return -1, b"", ""
-
-    def resolve(tag):
-        # Case-6 markers for the DatabaseLookup proof (matrix step 5): the
-        # lookup window starts when HostLookup is sent; the UTC date at both
-        # ends selects which daily store hash e1-run.sh re-derives (the
-        # blinded key rotates at 00:00 UTC).
+    def start(tag):
+        # the UTC date at both ends selects which daily store hash e1-run.sh
+        # derives for the lookup window (the blinded key rotates at 00:00 UTC)
         print(f"{tag}_start_time_local={time.strftime('%H:%M:%S', time.localtime())}")
         print(f"{tag}_start_utc_date={time.strftime('%Y%m%d', time.gmtime())}")
-        req_id = (int(time.time()) + 7) & 0xFFFFFFFF
-        host_lookup_once(req_id)
-        print(f"  -> HostLookup {tag} (reqId={req_id})")
-        rc, ident, t_reply = wait_host_reply()
-        print(f"{tag}_reply_utc_date={time.strftime('%Y%m%d', time.gmtime())}")
-        print(f"  <- HostReply result={rc} ident_len={len(ident)} ({tag})")
-        return rc, ident, t_reply
 
-    def ident_matches_srv(ident, tag):
+    def end_of(tag):
+        print(f"{tag}_reply_utc_date={time.strftime('%Y%m%d', time.gmtime())}")
+        print(f"{tag}_time_local={time.strftime('%H:%M:%S', time.localtime())}")
+
+    def resolve(x, tag):
+        start(tag)
+        rc, ident = e2_resolve(x, both, b33name, budget=20)
+        end_of(tag)
+        print(f"  [{x.tag}] <- HostReply result={rc} ident_len={len(ident)} ({tag})")
         got = base64.b32encode(hashlib.sha256(ident).digest()).decode().lower().rstrip("=")
         print(f"{tag}_identity_b32={got}")
         print(f"{tag}_expected_srv_identity_b32={srv_ident_b32}")
-        return got == srv_ident_b32
+        if rc != HOST_REPLY_OK or not ident:
+            print(f"  FAIL: {tag} result={rc}, expected 0 and an identity")
+            return None
+        if got != srv_ident_b32:
+            print(f"  FAIL: {tag} identity MISMATCH -- HostReply returned a DIFFERENT Destination")
+            return None
+        return ident
 
-    def send_raw(ident, tag):
-        gz = bytearray(gzip.compress(b"E1-CASE6", mtime=0))
+    def send(x, ident, tag):
+        gz = bytearray(gzip.compress(b"E1-CASE6-" + tag.encode(), mtime=0))
         gz[4:8] = b"\0\0\0\0"
-        gz[9] = 18
-        body = (struct.pack(">H", session_id) + ident
-                + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7))
-        session.sendall(frame(T_SEND_MESSAGE, body))
-        t_send = time.strftime("%H:%M:%S", time.localtime())
-        print(f"  -> SendMessage raw_len={len(gz)} ({tag})")
-        statuses = []
-        end = time.time() + 60
-        while time.time() < end:
-            try:
-                r, _, _ = select.select([session], [], [], 1.5)
-                if not r:
-                    continue
-                mtype, payload = read_frame(session, timeout=2)
-            except (socket.timeout, OSError):
-                continue
-            if mtype == T_REQUEST_VARIABLE_LEASESET:
-                answer_rvl(payload)
-                continue
-            if mtype == T_MESSAGE_STATUS and payload and len(payload) >= 7:
-                statuses.append(payload[6])
-                print(f"  <- MessageStatus status={payload[6]} ({tag})")
-        return t_send, statuses
+        gz[9] = 18   # PROTOCOL_TYPE_RAW
+        before = len(x.statuses)
+        x.sock.sendall(frame(T_SEND_MESSAGE, struct.pack(">H", x.session_id) + ident
+                             + struct.pack(">I", len(gz)) + bytes(gz) + struct.pack(">I", 7)))
+        t = time.strftime("%H:%M:%S", time.localtime())
+        e2_pump(both, 20)
+        return t, list(x.statuses[before:])
 
-    # ---- step 1: resolve1 + send1 (before any expiry) ----
-    rc1, ident1, t_r1 = resolve("resolve1")
-    print(f"resolve1_time_local={t_r1}")
-    if rc1 != HOST_REPLY_OK or not ident1:
-        print("  FAIL: resolve1 did not return an identity")
+    # ---- 1: both resolve, A sends ----
+    ident_a = resolve(a, "resolve1")
+    if not ident_a:
         return 1
-    if not ident_matches_srv(ident1, "resolve1"):
-        print("  FAIL: resolve1 identity MISMATCH -- HostReply returned a DIFFERENT Destination")
+    e2_pump(both, 5)
+    ident_b = resolve(b, "resolve1b")
+    if not ident_b:
         return 1
-    t_send1, st1 = send_raw(ident1, "send1")
-    print(f"send1_time_local={t_send1} statuses={st1}")
+    t, st = send(a, ident_a, "send1")
+    print(f"send1_time_local={t} statuses={st}")
 
-    # ---- step 2: ACTIVE wait for the LAS expiry marker in cli.log ----
-    # The marker is `Destination: Remote LeaseSet <ident b64> expired`
-    # (Destination.cpp cleanup sweep). It is the REQUIRED positive proof the
-    # condition was created (round 18 item 3). The wait pumps the socket the
-    # whole time (answer_rvl keeps the session LS fresh).
-    import re as _re
-    expiry_re = _re.compile(r"Destination: Remote LeaseSet "
-                            + _re.escape(srv_dest_b64) + r" expired")
-    ls_expired_time = ""
-    fpos = 0
-    dot_print = 0
-    deadline = time.time() + 16 * 60
-    while time.time() < deadline and not ls_expired_time:
-        try:
-            r, _, _ = select.select([session], [], [], 5.0)
-            if r:
-                mtype, payload = read_frame(session, timeout=1)
-                if mtype == T_REQUEST_VARIABLE_LEASESET:
-                    answer_rvl(payload)
-        except (socket.timeout, OSError):
-            pass
+    # ---- 2: both copies expire ----
+    # `Destination: Remote LeaseSet <ident b64> expired` (Destination.cpp,
+    # cleanup sweep): a session keeps the LeaseSet under two keys, the identity
+    # hash and the hash of the day, so two lines for each of the two
+    expiry_re = re.compile(r"Destination: Remote LeaseSet " + re.escape(srv_dest_b64) + r" expired")
+    expired = []
+    deadline = time.monotonic() + CASE6_EXPIRY_BUDGET
+    said = time.monotonic()
+    while time.monotonic() < deadline and len(expired) < 4:
+        e2_pump(both, 5)
         try:
             with open(cli_log_path, errors="replace") as lf:
-                lf.seek(fpos)
-                for line in lf:
-                    m = expiry_re.search(line)
-                    if m:
-                        ts = line.split("@", 1)[0].strip()
-                        ls_expired_time = ts
-                        print(f"  [expiry] LAS {srv_dest_b64[:8]}.. expired at {ts}")
-                        break
-                fpos = lf.tell()
+                expired = [ln.split("@", 1)[0].strip() for ln in lf if expiry_re.search(ln)]
         except OSError:
             pass
-        if not ls_expired_time:
-            now = time.time()
-            if now - dot_print > 60:
-                elapsed = int(now - deadline + 16 * 60)
-                print(f"  [wait] expiry marker not yet, elapsed={elapsed}s", flush=True)
-                dot_print = now
-    if ls_expired_time:
-        print(f"ls_expired_time_local={ls_expired_time}")
-
-    failures = []
-    if not ls_expired_time:
-        failures.append("no LAS expiry marker within 16 min -- test condition never created")
-
-    # ---- step 3: send2, no re-resolve. Expect 21 (NoLeaseSet) ----
-    t_send2, st2 = send_raw(ident1, "send2")
-    print(f"send2_time_local={t_send2} statuses={st2}")
-    if 21 not in st2:
-        if 4 in st2:
-            failures.append("send2 got MessageStatus 4 -- cache did NOT expire, "
-                            "test condition not created (result not re-interpreted)")
-        else:
-            failures.append(f"send2 statuses={st2}, expected 21 (NoLeaseSet)")
-
-    # ---- step 4: send3, again 21 -- router must not self-heal ----
-    t_send3, st3 = send_raw(ident1, "send3")
-    print(f"send3_time_local={t_send3} statuses={st3}")
-    if 21 not in st3:
-        failures.append(f"send3 statuses={st3}, expected 21 (router self-healed or odd)")
-
-    # ---- round 19: HOLD resolve2 until the [send2..+300s] window is closed ----
-    # The frozen matrix requires BOTH rx_in_window[send2..+300s]=0 (no delivery
-    # right after expiry) AND rx_in_window[send4..+15s]>=1 (delivery restored
-    # after resolve2). Those two are mutually exclusive while send4 lands
-    # inside the 300s window, so resolve2 is deferred -- criteria untouched,
-    # only the step ORDER makes them satisfiable together (nothing is delivered
-    # in the window, then delivery resumes after it).
-    # round 19 midnight review item 3: measurement on monotonic clocks ONLY.
-    # HH:MM:SS is ambiguous across midnight (deadline lands on the next
-    # conditional day while _now stays on the first -> infinite loop). Wall
-    # clock is used only to PRINT markers, never to control the wait.
-    _hold_start_mono = time.monotonic()
-    _hold_deadline_mono = _hold_start_mono + HOLD_INTERVAL_SECS
-    _dots = 0
-    while time.monotonic() < _hold_deadline_mono:
-        try:
-            r, _, _ = select.select([session], [], [], 2.0)
-            if r:
-                mtype, payload = read_frame(session, timeout=1)
-                if mtype == T_REQUEST_VARIABLE_LEASESET:
-                    answer_rvl(payload)
-        except (socket.timeout, OSError):
-            pass
-        _left = _hold_deadline_mono - time.monotonic()
-        if _left > 0 and time.monotonic() - _dots > 45:
-            print(f"  [window] holding resolve2 until send2..+300s closes ({int(_left)}s left)", flush=True)
-            _dots = time.monotonic()
-    _held_secs = time.monotonic() - _hold_start_mono
-    print(f"send2_no_delivery_hold_measured_s={_held_secs:.1f}")
-    if _held_secs < HOLD_MIN_SECS:
-        print(f"FAIL: measured hold {_held_secs:.1f}s < required {HOLD_MIN_SECS}s -- "
-              f"window shorter than frozen criterion demands")
+        if time.monotonic() - said > 60:
+            print(f"  [wait] expired so far: {len(expired)} of 4", flush=True)
+            said = time.monotonic()
+    if len(expired) < 4:
+        print(f"  FAIL: {len(expired)} expiry markers in {CASE6_EXPIRY_BUDGET // 60} min, expected 4 -- test condition not created")
         return 1
-    # round 19 item 2: explicit window-end marker, anchored to the ACTUAL
-    # send2 send time (t_send2 from send_raw), never scenario start.
-    if not t_send2:
-        print("FAIL: send2_time-local marker missing -- no-delivery window not anchored")
-        return 1
-    _window_end_local = time.strftime("%H:%M:%S", time.localtime())
-    print(f"send2_no_delivery_window_end_local={_window_end_local}")
-    # ---- step 5: resolve2 (HostLookup b33) restores the LS ----
-    # resolve() prints resolve2_start_time_local / resolve2_start_utc_date /
-    # resolve2_reply_utc_date (one of each; the marker audit requires that).
-    rc2, ident2, t_r2 = resolve("resolve2")
-    print(f"resolve2_time_local={t_r2}")
-    if rc2 != HOST_REPLY_OK or not ident2:
-        failures.append(f"resolve2 result={rc2}, expected 0 (b33 lookup must restore the LS)")
-    elif not ident_matches_srv(ident2, "resolve2"):
-        # round 19 item 1: HostReply identity must be srv's destination
-        failures.append("resolve2 identity MISMATCH -- HostReply returned a DIFFERENT "
-                        "Destination, fail closed")
+    print(f"ls_expired_time_local={expired[3]}")
 
-    # ---- step 6: send4 to the destination returned by resolve2 ----
-    # (srv receipt checked in e1-run.sh). If resolve2 failed there is nothing
-    # valid to send to; send to ident1 only so the log still shows status.
-    t_send4, st4 = send_raw(ident2 if ident2 else ident1, "send4")
-    print(f"send4_time_local={t_send4} statuses={st4}")
+    # ---- 3: A sends without resolving again ----
+    start("refresh")
+    t, st = send(a, ident_a, "send2")
+    end_of("refresh")
+    print(f"send2_time_local={t} statuses={st}")
+    if 4 not in st or 21 in st:
+        failures.append(f"send2 statuses={st}, expected 4 and no 21: the router looks the LeaseSet up by the hash of the day")
+
+    # ---- 4: B resolves again and sends ----
+    e2_pump(both, 5)   # its lookup is not to fall into the window of send2's
+    ident_b = resolve(b, "resolve2")
+    if not ident_b:
+        return 1
+    t, st = send(b, ident_b, "send3")
+    print(f"send3_time_local={t} statuses={st}")
+    if 4 not in st or 21 in st:
+        failures.append(f"send3 statuses={st}, expected 4 and no 21")
+    for f in failures:
+        print(f"  FAIL: {f}")
     if failures:
-        for f in failures:
-            print(f"  FAIL: {f}")
         return 1
     print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
     return 0
@@ -2410,22 +2269,24 @@ def run_e4(host, port, b33name, helper, keysfile, srvkeys, params_path):
             tail.poll()
         return t, rc, ident, tail.text
 
-    def names_c_not_found(text):
-        return any(c64 in ln and "not found" in ln for ln in text.splitlines())
-
     nkr_c = "no key ring entry for " + cp["blinded_b64"]
     req_c = "Requesting " + c64
+
+    def refused(text):
+        """patch 0026: an INIM session asks the netDb by no identity hash. The
+        line comes at most once a minute, so once in each of steps 2 and 7"""
+        return "Lookup by an identity hash refused" in text and req_c not in text
 
     # 1: S cannot read C's LeaseSet
     t, rc, _, sl = lookup(s, cp["b33"] + ".b32.i2p", srv_log, lambda x: nkr_c in x)
     print(f"e4_p1 time_local={hms(t)} result={rc} no_key_ring_entry={sl.count(nkr_c)}")
     if rc != 1 or nkr_c not in sl:
         failures.append(f"1: S b33 lookup of C: result={rc}, no_key_ring_entry={sl.count(nkr_c)}")
-    # 2: nothing under C's identity hash
-    t, rc, _, sl = lookup(s, cp["ident_b32"] + ".b32.i2p", srv_log, names_c_not_found)
-    print(f"e4_p2 time_local={hms(t)} result={rc} ident_not_found={names_c_not_found(sl)}")
-    if rc != 1 or not names_c_not_found(sl):
-        failures.append(f"2: S b32 lookup of C: result={rc}, not_found_line={names_c_not_found(sl)}")
+    # 2: C's identity hash is not asked for
+    t, rc, _, sl = lookup(s, cp["ident_b32"] + ".b32.i2p", srv_log, refused)
+    print(f"e4_p2 time_local={hms(t)} result={rc} ident_refused={refused(sl)}")
+    if rc != 1 or not refused(sl):
+        failures.append(f"2: S b32 lookup of C: result={rc}, refused_line={refused(sl)}, srv_lookup_of_c={sl.count(req_c)}")
 
     # 3: C -> S
     t, rc, s_ident, _ = lookup(c, sp["b33"] + ".b32.i2p", cli_log)
@@ -2491,13 +2352,13 @@ def run_e4(host, port, b33name, helper, keysfile, srvkeys, params_path):
     tail = E2LogTail(srv_log)
     t = e4_send(s, sessions, c_ident_full, "e4-late", 4301)
     st = e4_final_status(s, sessions, 4301, 30)
-    e2_pump(sessions, 15, lambda: (tail.poll(), names_c_not_found(tail.text))[1])
+    e2_pump(sessions, 15, lambda: (tail.poll(), refused(tail.text))[1])
     e2_pump(sessions, 30, lambda: c.got("e4-late") is not None)
     late_rx = c.got("e4-late") is not None
-    print(f"e4_p7 send_local={hms(t)} status={st} ident_not_found={names_c_not_found(tail.text)} "
+    print(f"e4_p7 send_local={hms(t)} status={st} ident_refused={refused(tail.text)} "
           f"late_received={late_rx}")
-    if st != 21 or not names_c_not_found(tail.text) or late_rx:
-        failures.append(f"7: late send: status={st}, not_found_line={names_c_not_found(tail.text)}, received={late_rx}")
+    if st != 21 or not refused(tail.text) or late_rx:
+        failures.append(f"7: late send: status={st}, refused_line={refused(tail.text)}, srv_lookup_of_c={tail.text.count(req_c)}, received={late_rx}")
 
     # 8: C's traffic restores the reply path
     t, rc, s_ident, _ = lookup(c, sp["b33"] + ".b32.i2p", cli_log)
@@ -3255,7 +3116,7 @@ def run_tr1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         r0 = get("get0")
         sub = ctl_call(ctl, "router_subscribe", "router.subscribe")
         want_ops = {"transit.get", "transit.set", "router.subscribe", "router.unsubscribe"}
-        crit(0, want_ops <= ops and len(ops) == 12 and r0 and r0.get("enabled") is True and r0.get("share") == 100
+        crit(0, want_ops <= ops and len(ops) == 14 and r0 and r0.get("enabled") is True and r0.get("share") == 100
              and sub and all(sub.get(k) == r0.get(k) for k in ("enabled", "share", "max_tunnels")),
              f"ops={len(ops)} transit_ops={len(want_ops & ops)}/4; get: {st(r0)}; snapshot: {st(sub)}")
         if not (r0 and sub):
@@ -5735,6 +5596,381 @@ def run_e9(host, port, b33name, helper, keysfile, srvkeys, params_path):
     return 0
 
 
+# ---- stand modes nd1 and nh1 (docs/plans/f13-netdb.md) ----
+
+NETDB_LOOKUP = re.compile(r"NetDb: DatabaseLookup for (\S+) received flags=(\d+) reply tunnel (\d+) via (\S+)")
+
+
+def i2p_b64(raw):
+    return base64.b64encode(raw).decode().replace("+", "-").replace("/", "~")
+
+
+def nd_lookups(texts):
+    """the DatabaseLookups in floodfill logs: (key b64, reply tunnel, via)"""
+    return [(m.group(1), m.group(3), m.group(4)) for t in texts for m in NETDB_LOOKUP.finditer(t)]
+
+
+def run_nd1(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """F-13 stand mode (docs/plans/f13-netdb.md, rows S0-S11). Records of
+    identities no router knows, as a request box's slots are (e1-keyhelper
+    box-record), are put into the network database by one router and read by
+    the other. Prints nd_cN=ok|fail lines for e1-run.sh."""
+    import inimctl, tempfile
+    with open(params_path) as f:
+        p = json.load(f)
+    print("F-13 nd1: netdb.put and netdb.get")
+    print(f"srv_identity={derive_ident(helper, srvkeys)}")
+    results = {}
+    slots = {}      # store hash -> name
+    today = int(time.time()) // 86400
+
+    def crit(n, ok, detail):
+        results[n] = bool(ok)
+        print(f"nd_c{n}={'ok' if ok else 'fail'} {detail}")
+
+    keydir = tempfile.mkdtemp(prefix="inim-nd1-")
+    ctls = {}
+    ffs = [E2LogTail(x) for x in p["ff_log_paths"]]
+    try:
+        def record(name, published=None, payload=3883):
+            """a record of the slot 'name' (its keys), 3 991 bytes without the
+            store type as every record of a request box; and its hash"""
+            kf = os.path.join(keydir, name + ".keys")
+            if not os.path.exists(kf):
+                subprocess.check_output([helper, "gen", kf])
+            rec = hex2bytes(subprocess.check_output([helper, "box-record", kf, str(published or int(time.time())), "65535" if published else "600",
+                                                     str(payload)]).decode().strip())
+            h = hashlib.sha256(rec[:34]).digest()
+            slots[h] = name
+            return rec, h
+
+        def absent():
+            h = os.urandom(32)
+            slots[h] = "absent"
+            return h
+
+        def op(router, name, **args):
+            """one operation; (result, its parts, seconds, the lookups the
+            floodfills saw meanwhile)"""
+            for t in ffs:
+                t.poll()
+            t0 = time.time()
+            r = ctls[router].req(name, **args)
+            dt = time.time() - t0
+            parts = list(ctls[router].parts)
+            time.sleep(1)
+            seen = nd_lookups(t.poll() for t in ffs)
+            shown = " ".join(f"{slots.get(x['key'], '?')}:copies={len(x['copies'])},asked={x['asked']},none={x['none']}" for x in parts)
+            print(f"nd_op {router} {name} kind={args.get('kind')} floodfills={args.get('floodfills')} -> ok={r.get('ok')} "
+                  f"end={r.get('end')} sent={r.get('sent')} err={r.get('err')} {shown} in {dt:.1f} s, {len(seen)} lookups at the floodfills")
+            return r, {x["key"]: x for x in parts}, dt, seen
+
+        def put(router, rec, n=2, kind="i2pd"):
+            return op(router, "netdb.put", record=rec, kind=kind, floodfills=n)
+
+        def get(router, keys, n=2, kind="i2pd", day=today):
+            return op(router, "netdb.get", keys=keys, day=day, kind=kind, floodfills=n)
+
+        # S0
+        nops = {}
+        for r in ("cli", "srv"):
+            ctls[r] = inimctl.CtlClient(p[r + "_ctl"], timeout=70)
+            nops[r] = set(ctls[r].hello().get("ops", []))
+        crit(0, all({"netdb.put", "netdb.get"} <= v and len(v) == 14 for v in nops.values()),
+             f"ops: cli={len(nops['cli'])} srv={len(nops['srv'])}, netdb.put and netdb.get in both")
+        # S1: cli puts, both floodfills hold it; S2: srv reads it
+        a1, ha = record("A")
+        r1, _, dt1, l1 = put("cli", a1)
+        crit(1, len(a1) == 3991 and r1.get("ok") and r1.get("sent") == 2 and r1.get("end") == "done" and dt1 < 60,
+             f"sent={r1.get('sent')} of {len(a1)} bytes in {dt1:.1f} s")
+        r2, p2, dt2, l2 = get("srv", [ha])
+        x = p2.get(ha, {})
+        crit(2, r2.get("ok") and r2.get("end") == "done" and x.get("copies") == [a1] and x.get("asked") == 2 and x.get("none") == 0 and dt2 < 60,
+             f"copies={len(x.get('copies', []))} identical={x.get('copies') == [a1]} asked={x.get('asked')} none={x.get('none')} in {dt2:.1f} s")
+        # S3: 8 keys at once
+        b1, hb = record("B", payload=300)
+        put("srv", b1)
+        gone = [absent() for _ in range(6)]
+        r3, p3, dt3, l3 = get("cli", [ha, hb] + gone)
+        crit(3, r3.get("ok") and len(p3) == 8 and p3[ha]["copies"] == [a1] and p3[hb]["copies"] == [b1]
+             and all(p3[g]["copies"] == [] and p3[g]["asked"] == 2 and p3[g]["none"] == 2 for g in gone) and dt3 < 60,
+             f"parts={len(p3)} A={len(p3.get(ha, {}).get('copies', []))} B={len(p3.get(hb, {}).get('copies', []))} "
+             f"absent none={[p3.get(g, {}).get('none') for g in gone]} in {dt3:.1f} s")
+        # S4: a newer version at one floodfill only: nothing is flooded, both versions are read
+        time.sleep(2)
+        a2, ha2 = record("A")
+        r4, _, _, l4 = put("srv", a2, n=1)
+        r4g, p4, _, l4g = get("cli", [ha])
+        x = p4.get(ha, {})
+        crit(4, ha2 == ha and r4.get("sent") == 1 and sorted(x.get("copies", [])) == sorted([a1, a2]) and x.get("none") == 0,
+             f"sent={r4.get('sent')}; copies={len(x.get('copies', []))}, both versions={sorted(x.get('copies', [])) == sorted([a1, a2])}")
+        # S5: a record of a day to come, as the box's: published three days ahead
+        e1, he = record("E", published=(today + 3) * 86400 + 60)
+        r5, _, _, l5 = put("cli", e1)
+        r5g, p5, _, l5g = get("srv", [he], day=today + 3)
+        x = p5.get(he, {})
+        crit(5, r5.get("sent") == 2 and x.get("copies") == [e1] and x.get("asked") == 2 and x.get("none") == 0,
+             f"published 3 days ahead: sent={r5.get('sent')}; copies={len(x.get('copies', []))} identical={x.get('copies') == [e1]} none={x.get('none')}")
+        # S6: a record whose signature is wrong is sent, and no floodfill keeps it
+        c1, hc = record("C")
+        c1 = c1[:-1] + bytes([c1[-1] ^ 1])
+        r6, _, _, l6 = put("cli", c1)
+        r6g, p6, _, l6g = get("srv", [hc])
+        x = p6.get(hc, {})
+        crit(6, r6.get("sent") == 2 and x.get("copies") == [] and x.get("none") == 2,
+             f"sent={r6.get('sent')}; copies={len(x.get('copies', []))} none={x.get('none')}")
+        # S7: no Java floodfills here
+        r7, _, dt7, _ = put("cli", a1, kind="java")
+        r7g, p7, dt7g, _ = get("cli", [ha], kind="java")
+        x = p7.get(ha, {})
+        crit(7, r7.get("ok") and r7.get("sent") == 0 and r7.get("end") == "no_floodfills" and r7g.get("end") == "no_floodfills"
+             and x.get("copies") == [] and x.get("asked") == 0 and x.get("none") == 0,
+             f"put sent={r7.get('sent')} end={r7.get('end')}; get asked={x.get('asked')} end={r7g.get('end')}")
+        # S8: refused before anything is built
+        bad = [ctls["cli"].req("netdb.put", record=a1, kind="i2pd", floodfills=9),
+               ctls["cli"].req("netdb.put", record=a1[:-1], kind="i2pd", floodfills=2),
+               ctls["cli"].req("netdb.get", keys=[ha, ha], day=1, kind="i2pd", floodfills=2),
+               ctls["cli"].req("netdb.get", keys=[], day=1, kind="i2pd", floodfills=2)]
+        crit(8, all(b.get("err") == "bad_args" for b in bad), f"errors={[b.get('err') for b in bad]}")
+        # S9: whose tunnels: one pair for an operation, used by nothing else
+        reads = {"get A": (l2, [ha]), "get 8": (l3, [ha, hb] + gone), "get A2": (l4g, [ha]), "get E": (l5g, [he]), "get C": (l6g, [hc])}
+        for t in ffs:
+            t.poll()
+        with_own, paths = True, []
+        for name, (seen, keys) in reads.items():
+            b64 = {i2p_b64(k) for k in keys}
+            mine = {(tn, via) for k, tn, via in seen if k in b64}
+            if len(mine) != 1 or {k for k, _, _ in seen if k in b64} != b64:
+                with_own = False
+            paths += list(mine)
+        every = nd_lookups(open(x, errors="replace").read() for x in p["ff_log_paths"])
+        slot64 = {i2p_b64(k) for k in slots}
+        near = sum(1 for k, tn, via in every if (tn, via) in paths and k not in slot64)
+        stray = sum(1 for k, tn, via in every if (tn, via) not in paths and k in slot64)
+        crit(9, with_own and len(set(paths)) == len(paths) == len(reads) and stray == 0,
+             f"reads={len(reads)}, reply tunnels={len(set(paths))}, a slot's hash through another tunnel: {stray}; near hashes through them: {near}")
+        # S10: the slots' hashes in the logs of the two routers that asked
+        forms = [f for k in slots for f in (i2p_b64(k), base64.b32encode(k).decode().lower().rstrip("="), k.hex())]
+        hits = {}
+        for r in ("cli", "srv"):
+            text = open(p[r + "_log_path"], errors="replace").read()
+            hits[r] = sum(1 for f in forms if f in text)
+            print("nd_log " + r + ": " + " | ".join(m.group(0) for m in re.finditer(r"InimNetDb: [^\n]*", text)))
+        crit(10, hits == {"cli": 0, "srv": 0} and len(forms) == 3 * len(slots), f"{len(slots)} hashes in 3 forms: found cli={hits['cli']} srv={hits['srv']}")
+        # S11: a floodfill is gone
+        env = dict(os.environ, WDIR=p["wdir"], FF_COUNT="2")
+        h = subprocess.run(["bash", p["stand_script"], "halt", "ff2", "kill"], env=env, capture_output=True, text=True, timeout=120)
+        halted = "E1_STAND_HALTED ff2" in h.stdout
+        # ff1 and ff2 are the only hops cli and srv have here, and tunnels need two: until ff2 is
+        # out of the choice of hops, for minutes at times, the whole router may build none. An
+        # operation must then end in time and say so, and both routers must go on answering
+        ok11, out = halted, []
+        for r in ("cli", "srv"):
+            rg, pg, dtg, _ = get(r, [ha])
+            x = pg.get(ha, {})
+            n = len(x.get("copies", []))
+            rp, _, dtp, _ = put(r, b1)
+            if rg.get("end") == "done":
+                good = n == 1 and x["copies"][0] in (a1, a2) and x.get("asked", 0) >= 1
+            else:
+                good = rg.get("end") == "no_tunnels" and (n, x.get("asked"), x.get("none")) == (0, 0, 0)
+            good = good and (rp.get("sent", 0) >= 1 if rp.get("end") == "done" else (rp.get("end"), rp.get("sent")) == ("no_tunnels", 0))
+            ok11 = ok11 and good and dtg < 60 and dtp < 60
+            out.append(f"{r}: get copies={n} asked={x.get('asked')} none={x.get('none')} end={rg.get('end')} in {dtg:.1f} s, "
+                       f"put sent={rp.get('sent')} end={rp.get('end')} in {dtp:.1f} s")
+        crit(11, ok11, f"halted={halted}; " + "; ".join(out))
+    except Exception as ex:
+        print(f"  FAIL: exception {type(ex).__name__}: {ex}")
+        return 1
+    finally:
+        for c in ctls.values():
+            c.close()
+        shutil.rmtree(keydir, ignore_errors=True)
+    missing = [n for n in range(12) if n not in results]
+    for n in missing:
+        print(f"nd_c{n}=fail not evaluated")
+    if missing or not all(results.values()):
+        print("  FAIL: nd1: " + ", ".join(str(n) for n in range(12) if not results.get(n)))
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
+NH_LIFE = 45        # seconds a LeaseSet of S lives
+NH_RENEW = 22       # seconds between two of them (PUBLISH_MIN_INTERVAL is 20)
+NH_SEND = 110       # seconds C sends while S renews
+NH_AFTER = 75       # seconds C goes on after S has ended
+
+
+class NhOwner(E7Owner):
+    """owner whose LeaseSets live NH_LIFE seconds"""
+
+    def _create_ls2(self):
+        if self.published:
+            while int(time.time()) <= self.published[-1]:
+                time.sleep(0.05)
+        out = subprocess.check_output([self.helper, "build-els", self.keysfile, self.ls_priv_hex, self.leases_hex or "-",
+                                       ",".join(self.auth_pubs) or "-", "dh", str(NH_LIFE)])
+        msg = hex2bytes(out.decode().strip())
+        self.published.append(struct.unpack(">I", msg[1 + 2 + 32:1 + 2 + 32 + 4])[0])
+        self.sock.sendall(frame(T_CREATE_LEASESET2, struct.pack(">H", self.session_id or 0) + msg))
+
+
+def run_nh1(host, port, b33name, helper, keysfile, srvkeys, params_path):
+    """patch 0026 stand mode (docs/plans/f13-netdb.md, rows H0-H5). Prints
+    nh_cN=ok|fail lines for e1-run.sh."""
+    import tempfile
+    with open(params_path) as f:
+        p = json.load(f)
+    lsp = os.environ.get("E1_NH_LS_PRIVS", "").split(",")
+    cred = os.environ.get("E1_NH_CRED_B64", "")
+    if len(lsp) != 2 or any(len(x) != 64 for x in lsp) or not cred:
+        print("  FAIL: E1_NH_LS_PRIVS / E1_NH_CRED_B64 not set")
+        return 1
+    S, C = p["srv"], p["cli"]
+    s_ident, c_ident = derive_ident(helper, S["keys"]), derive_ident(helper, C["keys"])
+    s_full, s_hash = i2p_b64_decode(S["pub_b64"]), b32_to_bytes(s_ident)
+    store = subprocess.check_output([helper, "storehash", S["keys"]]).decode().strip()
+    print(f"nh1: S={s_ident} on srv, its LeaseSets live {NH_LIFE} s; C={c_ident} on cli")
+    print(f"srv_identity={s_ident}")
+    results = {}
+
+    def crit(n, ok, detail):
+        results[n] = bool(ok)
+        print(f"nh_c{n}={'ok' if ok else 'fail'} {detail}")
+
+    keydir = tempfile.mkdtemp(prefix="inim-nh1-")
+    objs = []
+    ffs = [E2LogTail(x, 0) for x in p["ff_log_paths"]]
+    cli = E2LogTail(p["cli_log_path"])
+
+    def lookups(raw):
+        """DatabaseLookups for this hash at the floodfills so far"""
+        for t in ffs:
+            t.poll()
+        b = i2p_b64(raw)
+        return sum(1 for t in ffs for m in NETDB_LOOKUP.finditer(t.text) if m.group(1) == b)
+
+    def asked_by_cli(raw):
+        """those cli's sessions sent for this hash (srv asks for S's too, to
+        verify what it published)"""
+        cli.poll()
+        return cli.text.count(f"Destination: DatabaseLookup for {i2p_b64(raw)} sent to")
+
+    def run(sec, cond=lambda: False, tick=None):
+        return e7_pump(lambda: objs, sec, cond, tick)
+
+    def ident_of(name):
+        kf = os.path.join(keydir, name + ".keys")
+        subprocess.check_output([helper, "gen", kf])
+        full = i2p_b64_decode(subprocess.check_output([helper, "derive", kf]).decode().strip().split(";")[1])
+        return full, hashlib.sha256(full).digest()
+    try:
+        opts = "inim.requireClientAuthLeaseSet=true;inbound.quantity=2;outbound.quantity=2;inbound.length=1;outbound.length=1"
+        s = NhOwner("unix:" + p["srv_i2cp"], 0, helper, S["keys"], lsp[0], [S["auth_pub_b64"]], opts, tag="S")
+        c = E7Owner("unix:" + p["cli_i2cp"], 0, helper, C["keys"], lsp[1], [C["auth_pub_b64"]], opts, tag="C")
+        ctl = E7Ctl(p["cli_ctl"])
+        objs += [s, c, ctl]
+
+        def renew():
+            """S's next LeaseSet, NH_RENEW seconds after the last"""
+            if not s.dead and s.published and time.time() >= s.published[-1] + NH_RENEW:
+                s._create_ls2()
+        ready = run(90, lambda: s.ls_sent and c.ls_sent, tick=renew)
+        kr = ctl.req("keyring.set", dest=b32_to_bytes(c_ident), blinded=i2p_b64_decode(S["blinded_b64"]), key=i2p_b64_decode(cred),
+                     static=[i2p_b64_decode(S["ls_pub_b64"])])
+        rc, ident = -1, b""
+        end = time.time() + 60
+        while rc != 0 and time.time() < end:
+            rc, ident = e2_resolve(c, objs, S["b33"] + ".b32.i2p", budget=15)
+            run(1, tick=renew)
+        crit(0, ready and kr.get("ok") and rc == 0 and e2_sha_b32(ident) == s_ident,
+             f"S and C ready={ready} keyring={kr.get('ok')} resolved={rc} identity={bool(ident) and e2_sha_b32(ident) == s_ident}")
+        if rc != 0:
+            return 1
+        # H1: one message every half second, one LeaseSet every NH_RENEW seconds, not one HostLookup
+        nonce, sent, state = [9000], [], {"next": time.time()}
+
+        def tick():
+            now = time.time()
+            if now >= state["next"]:
+                nonce[0] += 1
+                sent.append((nonce[0], e7_send(c, s_full, "C", "S", str(nonce[0]), nonce[0])))
+                state["next"] = now + 0.5
+            renew()
+        store_before = asked_by_cli(b32_to_bytes(store))
+        t0, ls0 = time.time(), len(s.published)
+        run(NH_SEND, tick=tick)
+        num1, ls1 = len(sent), len(s.published) - ls0
+        run(5, tick=renew)
+
+        def times(first, last):
+            """send time of every message that arrived"""
+            ids = {d.split(b"|")[3].decode(): t for t, d in s.rx if d.startswith(b"e7|C|S|")}
+            return [t for n, t in sent[first:last] if str(n) in ids]
+        got = times(0, num1)
+        gaps = [b - a for a, b in zip([t0] + got, got + [t0 + NH_SEND])]
+        crit(1, num1 >= NH_SEND and len(got) >= num1 * 0.95 and max(gaps) <= 5 and ls1 >= 4,
+             f"{len(got)} of {num1} messages in {NH_SEND} s, longest gap {max(gaps):.1f} s; {ls1} new LeaseSets, each for {NH_LIFE} s")
+        store1 = asked_by_cli(b32_to_bytes(store)) - store_before
+        crit(2, lookups(s_hash) == 0 and store1 >= 2,
+             f"lookups by S's identity hash at the floodfills {lookups(s_hash)}; cli's by its hash of the day {store1} (without a HostLookup)")
+        # H3: S has ended; C goes on past the end of its last LeaseSet
+        s.destroy()
+        s.dead = True
+        last_end = s.published[-1] + NH_LIFE
+        store_before = asked_by_cli(b32_to_bytes(store))
+        run(NH_AFTER, tick=tick)
+        store2 = asked_by_cli(b32_to_bytes(store)) - store_before
+        crit(3, time.time() > last_end + 15 and lookups(s_hash) == 0 and store2 >= 1 and len(sent) > num1 + 50,
+             f"{len(sent) - num1} messages after S had ended, {time.time() - last_end:.0f} s past its last LeaseSet: "
+             f"lookups by S's identity hash {lookups(s_hash)}, cli's by its hash of the day {store2}")
+        # H4: C writes to a destination it has no b33 of
+        x_full, x_hash = ident_of("X")
+        cli.poll()
+        for i in range(10):
+            nonce[0] += 1
+            e7_send(c, x_full, "C", "X", str(i), nonce[0])
+            run(0.5)
+        run(5)
+        cli.poll()
+        refused = [ln for ln in cli.text.splitlines() if "Lookup by an identity hash refused" in ln]
+        crit(4, lookups(x_hash) == 0 and len(refused) == 1 and i2p_b64(x_hash) not in refused[0],
+             f"10 messages to an unknown destination: {lookups(x_hash)} lookups, {len(refused)} line in cli's log")
+        # H5: the same by an ordinary session: the floodfills' logs do show such lookups
+        y_full, y_hash = ident_of("Y")
+        kf = os.path.join(keydir, "D.keys")
+        subprocess.check_output([helper, "gen", kf])
+        d = F4Session("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "D")
+        d.dead = False
+        objs.append(d)
+        ok_d = run(60, lambda: d.ls_sent)
+        for i in range(5):
+            nonce[0] += 1
+            e7_send(d, y_full, "D", "Y", str(i), nonce[0])
+            run(1)
+        run(5)
+        crit(5, ok_d and lookups(y_hash) >= 1, f"an ordinary session, 5 messages to an unknown destination: {lookups(y_hash)} lookups")
+    except Exception as ex:
+        print(f"  FAIL: exception {type(ex).__name__}: {ex}")
+        return 1
+    finally:
+        for o in objs:
+            try:
+                o.sock.close()
+            except OSError:
+                pass
+        shutil.rmtree(keydir, ignore_errors=True)
+    missing = [n for n in range(6) if n not in results]
+    for n in missing:
+        print(f"nh_c{n}=fail not evaluated")
+    if missing or not all(results.values()):
+        print("  FAIL: nh1: " + ", ".join(str(n) for n in range(6) if not results.get(n)))
+        return 1
+    print("  PASS (scenario expectations; log criteria checked in e1-run.sh)")
+    return 0
+
+
 if __name__ == "__main__":
     import json
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -5762,6 +5998,9 @@ if __name__ == "__main__":
     elif mode == "lsq1":
         rc = run_lsq1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                       sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
+    elif mode in ("nd1", "nh1"):
+        rc = (run_nd1 if mode == "nd1" else run_nh1)(sys.argv[2], int(sys.argv[3]), sys.argv[4],
+                                                     sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])
     elif mode == "tr1":
         rc = run_tr1(sys.argv[2], int(sys.argv[3]), sys.argv[4],
                      sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8])

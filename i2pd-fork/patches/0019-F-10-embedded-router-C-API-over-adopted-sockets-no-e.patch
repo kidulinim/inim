@@ -1,4 +1,4 @@
-From 7cf130d271f616e4a3a49d7a603b0bc7f210fc23 Mon Sep 17 00:00:00 2001
+From 9e2162f934696f10f266b9b0686461061e4529d1 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-10: embedded router (C API over adopted sockets), no exit
@@ -85,7 +85,7 @@ index 75bd6abb..5cf1a49b 100644
  /libi2pdclient.so
  /libi2pdlang.so
 diff --git a/Makefile b/Makefile
-index bfdc59a8..4e1b9f4b 100644
+index f6821455..89685ed4 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -18,6 +18,7 @@ SHLIB_CLIENT := libi2pdclient.$(SHARED_SUFFIX)

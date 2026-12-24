@@ -357,6 +357,13 @@ Destination. Two actions and two events, in types of their own
    the node gives an answer 90 s.
 5. **Neither the router's cache nor its LeaseSet lookups** take part: a
    record is not parsed beyond its outer layer, and is not kept.
+6. **In the router** (F-13, fork patch `0029`, 2026-12-24;
+   [f13-netdb.md](../plans/f13-netdb.md)): the pair of note 3 is built for the
+   action and closed after it, and carries nothing else. The floodfills are
+   looked for with a random hash that lies near the slot today; the slot's
+   own hash reaches only the floodfills asked for it. `asked` counts those
+   asked for the slot, also one asked instead of a silent one, so it can be
+   above `floodfills`. An answer comes within 60 s.
 
 The transport and the fork's operations behind it (`netdb.put`,
 `netdb.get`, F-13) are the WP3 author's; until they are there `inimd` hands

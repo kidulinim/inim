@@ -41,6 +41,7 @@ rm -f "$E1MAT/papb.json" "$E1MAT/apb-ls.dat" "$E1MAT"/apb-*.keys
 rm -f "$E1MAT/pe5.json" "$E1MAT/e5-ls.dat" "$E1MAT"/e5-*.keys
 rm -f "$E1MAT/pe7.json" "$E1MAT/e7-ls.dat" "$E1MAT"/e7-*.keys
 rm -f "$E1MAT/pe9.json" "$E1MAT/e9-ls.dat" "$E1MAT"/e9-*.keys
+rm -f "$E1MAT/pnd.json" "$E1MAT/pnh.json" "$E1MAT/nh-ls.dat"
 FF_COUNT="${FF_COUNT:-2}"
 RUN_ID="${CASE}-$(date -u +%Y%m%dT%H%M%SZ)"
 LOGDIR="$E1MAT/e1-logs/$RUN_ID"
@@ -463,6 +464,72 @@ if [ "$CASE" = tr1 ]; then
 }
 EOF
   echo "[e1-run] F-6: srv control channel and cli I2CP in $CTL_SOCKDIR"
+fi
+
+# F-13 stand mode nd1 (docs/plans/f13-netdb.md): srv keeps its server tunnel
+# and gets the control channel, cli I2CP and the control channel. The probe
+# makes the LeaseSets it stores of throwaway identities and halts ff2 at the end.
+if [ "$CASE" = nd1 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-ctl.enable"
+  cat > "$E1MAT/pnd.json" <<EOF
+{
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "srv_ctl": "$CTL_SOCKDIR/srv-ctl.sock",
+  "cli_log_path": "$WDIR/cli.stdout",
+  "srv_log_path": "$WDIR/srv.stdout",
+  "ff_log_paths": ["$WDIR/ff1.stdout", "$WDIR/ff2.stdout"],
+  "stand_script": "$HERE/e1-stand.sh",
+  "wdir": "$WDIR"
+}
+EOF
+  echo "[e1-run] F-13: control channels of cli and srv in $CTL_SOCKDIR"
+fi
+
+# Patch 0026 stand mode nh1 (docs/plans/f13-netdb.md): S = srv.keys is an
+# owner session on srv whose LeaseSets live 45 seconds, C = cli.keys one on
+# cli that has S's credential. The LeaseSet keys and the credential go to the
+# probe by environment only.
+NH_SECRETS=""; NH_LS_PRIVS=""
+if [ "$CASE" = nh1 ]; then
+  CTL_SOCKDIR=$(mktemp -d /tmp/inim-ctl-XXXXXX) || { echo "[e1-run] FAIL: no socket dir" >&2; exit 1; }
+  chmod 0711 "$CTL_SOCKDIR"
+  trap 'rm -rf "$CTL_SOCKDIR"' EXIT
+  echo "$CTL_SOCKDIR" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
+  NH_LSPUB=()
+  for r in srv cli; do
+    lspub=$("$HELPER" gen-lskey "$E1MAT/nh-ls.dat" | sed -n 's/^pub_b64=//p')
+    lshex=$(head -c 64 "$E1MAT/nh-ls.dat" | tail -c 32 | od -An -tx1 | tr -d ' \n')
+    lsb64=$(head -c 64 "$E1MAT/nh-ls.dat" | tail -c 32 | base64 -w0)
+    rm -f "$E1MAT/nh-ls.dat"
+    if [ -z "$lspub" ] || [ "${#lshex}" != 64 ]; then
+      echo "[e1-run] FAIL: cannot generate the nh1 LeaseSet key of $r" >&2; exit 1
+    fi
+    NH_LSPUB+=("$lspub")
+    NH_LS_PRIVS="$NH_LS_PRIVS${NH_LS_PRIVS:+,}$lshex"
+    NH_SECRETS="$NH_SECRETS $lsb64"
+  done
+  cat > "$E1MAT/pnh.json" <<EOF
+{
+  "srv_i2cp": "$CTL_SOCKDIR/srv-i2cp.sock",
+  "cli_i2cp": "$CTL_SOCKDIR/cli-i2cp.sock",
+  "cli_ctl": "$CTL_SOCKDIR/cli-ctl.sock",
+  "srv": { "keys": "$E1MAT/srv.keys", "b33": "$SRV_B33", "blinded_b64": "$SRV_BLINDED", "auth_pub_b64": "$SRV_AUTH_PUB", "ls_pub_b64": "${NH_LSPUB[0]}", "pub_b64": "$SRV_PUB" },
+  "cli": { "keys": "$E1MAT/cli.keys", "b33": "$CLI_B33", "blinded_b64": "$CLI_BLINDED", "auth_pub_b64": "$CLI_A_PUB", "ls_pub_b64": "${NH_LSPUB[1]}", "pub_b64": "$CLI_PUB" },
+  "cli_log_path": "$WDIR/cli.stdout",
+  "ff_log_paths": ["$WDIR/ff1.stdout", "$WDIR/ff2.stdout"]
+}
+EOF
+  echo "[e1-run] patch 0026: S (srv.keys) on srv with short-lived LeaseSets, C (cli.keys) on cli; sockets in $CTL_SOCKDIR"
+fi
+if [ "$CASE" = nd1 ] || [ "$CASE" = nh1 ]; then
+  [ "$FF_COUNT" = 2 ] || { echo "[e1-run] FAIL: $CASE needs both floodfills" >&2; exit 1; }
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$E1MAT/p${CASE%1}.json" \
+    || { echo "[e1-run] FAIL: p${CASE%1}.json invalid" >&2; exit 1; }
 fi
 
 # Patch 0017 stand mode lsq1 (docs/plans/i2cp-ls-update.md): cli runs I2CP on
@@ -954,9 +1021,9 @@ case "$CASE" in
   *)     KEYRING_BODY="[{ \"blinded_ident_b64\": \"$SRV_BLINDED\", \"key_b64\": \"$SRV_AUTH_PRIV\", \"peer_static_keys_b64\": [] }]";;
 esac
 case "$CASE" in
-  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|apb|e5|e7|e9|tr1|lsq1)
+  ctl1|ctl2|ev1|ev2|e2|e4|e6|dg1|e3|e10|apb|e5|e7|e9|tr1|lsq1|nd1|nh1)
     # F-8/F-5 (and E-2, E-4, E-6, F-9): no preload -- the key ring is set through the control channel;
-    # F-6 (tr1) and patch 0017 (lsq1) resolve nothing
+    # F-6 (tr1), patch 0017 (lsq1) and F-13 (nd1) resolve nothing
     rm -f "$E1MAT/keyring.json"
     echo "[e1-run] server tunnel ($CASE) generated; no key-ring preload";;
   *)
@@ -992,7 +1059,7 @@ fi
 # F-9 (docs/plans/f9-test-matrix.md): about 10 min with four owner sessions;
 # the same rule as E-4 (no owner LeaseSet built in the last 10 min before UTC
 # midnight), so the same start window
-if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ] || [ "$CASE" = apb ] || [ "$CASE" = e5 ] || [ "$CASE" = e7 ] || [ "$CASE" = e9 ]; then
+if [ "$CASE" = dg1 ] || [ "$CASE" = e3 ] || [ "$CASE" = e10 ] || [ "$CASE" = apb ] || [ "$CASE" = e5 ] || [ "$CASE" = e7 ] || [ "$CASE" = e9 ] || [ "$CASE" = nd1 ] || [ "$CASE" = nh1 ]; then
   DG_GUARD_WAIT=$(e4_guard_wait "$(( $(date -u +%s) % 86400 ))")
   if [ "$DG_GUARD_WAIT" -gt 0 ]; then
     echo "[e1-run] F-9 UTC-midnight guard: waiting ${DG_GUARD_WAIT}s (until 00:00:30 UTC)"
@@ -1146,6 +1213,8 @@ case "$CASE" in
   e9) PROBE_LAST="$E1MAT/pe9.json";;
   tr1) PROBE_LAST="$E1MAT/ptr.json";;
   lsq1) PROBE_LAST="$E1MAT/plsq.json";;
+  nd1) PROBE_LAST="$E1MAT/pnd.json";;
+  nh1) PROBE_LAST="$E1MAT/pnh.json";;
 esac
 # F-8 modes: the probe reaches cli/srv through the Unix sockets in pctl.json
 # (host/port unused); the client credential goes by environment only.
@@ -1201,6 +1270,13 @@ if [ "$CASE" = e7 ]; then
   PROBE_HOST=-; PROBE_PORT=0
   export E1_E7_LS_PRIVS="$E7_LS_PRIVS" E1_E7_CREDS="$E7_CREDS"
 fi
+# F-13: the control channels from pnd.json
+[ "$CASE" = nd1 ] && { PROBE_HOST=-; PROBE_PORT=0; }
+# patch 0026: the LeaseSet keys of S and C and C's credential for S
+if [ "$CASE" = nh1 ]; then
+  PROBE_HOST=-; PROBE_PORT=0
+  export E1_NH_LS_PRIVS="$NH_LS_PRIVS" E1_NH_CRED_B64="$SRV_AUTH_PRIV"
+fi
 # E-9: S's and C's LeaseSet keys and client-auth keys
 if [ "$CASE" = e9 ]; then
   PROBE_HOST=-; PROBE_PORT=0
@@ -1212,6 +1288,7 @@ PROBE_RC=${PIPESTATUS[0]}
 unset E1_E2_AUTH_PRIVS E1_E2_OWNER_LS_PRIVS E1_E4_LS_PRIVS E1_E4_CRED_B64 E1_E6_CREDS E1_E6_LS_PRIV
 unset E1_DG_LS_PRIVS E1_DG_CREDS E1_E3_LS_PRIVS E1_E3_CRED E1_E3_STREAM_CRED E1_E10_LS_PRIVS E1_E10_CRED
 unset E1_APB_LS_PRIVS E1_APB_CREDS E1_E5_LS_PRIVS E1_E5_CREDS E1_E7_LS_PRIVS E1_E7_CREDS E1_E9_LS_PRIVS E1_E9_CREDS
+unset E1_NH_LS_PRIVS E1_NH_CRED_B64
 
 # round 10 item 5.1 / round 11 item R2: negative controls must FAIL if the
 # expected reason lines are missing (shared logic in e1-lib.sh, selftested).
@@ -1451,45 +1528,30 @@ if [ "$CASE" = "case7" ]; then
     c7_ok "no 'no key ring entry' and no 'Can't calculate authCookie' (rejection reason is LS format)"
 fi
 
-# round 18 item 3: case6 log criteria (frozen matrix, round 18 section).
-# Positive/negative ordering per the process rule: the expiry line is the
-# POSITIVE proof the test condition was created; only then are the negative
-# checks (send2/send3 giving status 21 = NoLeaseSet) evidence of correct
-# behaviour. A status of 4 (success) on send2 means the cache did not expire
-# -- FAIL with that explanation, no reinterpretation.
+# Case 6 log criteria (e1-test-matrix.md, second edition of 2026-12-24: with
+# patch 0026 the router looks a LeaseSet that has expired up again itself, by
+# the hash of the day). The expiry lines are the POSITIVE proof that the test
+# condition was created; without them nothing after them counts.
 if [ "$CASE" = "case6" ]; then
   {
     echo ""
-    echo "---- case 6 log criteria (round 18 item 3) ----"
+    echo "---- case 6 log criteria ----"
   } >> "$LOGDIR/$CASE.txt"
   c6_fail() { echo "  FAIL(case6): $1" >> "$LOGDIR/$CASE.txt"; PROBE_RC=1; }
   c6_ok()   { echo "  OK(case6): $1" >> "$LOGDIR/$CASE.txt"; }
-  # round 19 reviewer item 2: the expiry marker names the DESTINATION ident
-  # of srv (exactly IdentHash of srv identity), which is already derived
-  # fail-fast at the top of e1-run.sh. mapping.txt is NOT used here and the
-  # criterion is unchanged -- only which ident is authoritative is fixed.
+  # the marker names the DESTINATION ident of srv (IdentHash of its identity),
+  # derived fail-fast at the top of e1-run.sh; mapping.txt is NOT used here
   echo "  srv_dest_b64=$SRV_DEST_B64" >> "$LOGDIR/$CASE.txt"
   if [ -z "$SRV_DEST_B64" ]; then
     c6_fail "srv_dest_b64 is empty (ident derivation failed) -- criteria not evaluated"
-  elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64"; then
-    c6_ok "LAS expiry marker in cli.log -- test condition created"
+  elif ls_expired_logged "$WDIR/cli.stdout" "$SRV_DEST_B64" 4; then
+    c6_ok "LAS expiry marker in cli.log, for each of the two sessions -- test condition created"
   else
-    c6_fail "no 'Remote LeaseSet $SRV_DEST_B64 expired' line -- the cache never expired, test condition was NOT created"
+    c6_fail "not four 'Remote LeaseSet $SRV_DEST_B64 expired' lines -- test condition was NOT created"
   fi
-  SEND2_TS=$(grep -aoE 'send2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-  SEND3_TS=$(grep -aoE 'send3_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-  SEND4_TS=$(grep -aoE 'send4_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-  RESOLVE2_TS=$(grep -aoE 'resolve2_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-  echo "  send2=$SEND2_TS send3=$SEND3_TS resolve2=$RESOLVE2_TS send4=$SEND4_TS" >> "$LOGDIR/$CASE.txt"
-  # round 19 reviewer item 4: per-send status attribution via the shared
-  # case6_send_status_check (exactly one summary per tag; 21 required and 4
-  # forbidden on send2/send3; 4 on send1/send4 is legal and never fails).
-  # round 19 midnight review item 4: strict temporal-marker audit. Broken,
-  # missing, duplicated markers, wrong window duration or wrong resolve2
-  # order all FAIL the real run (case6_time_marker_check is selftested).
   if c6_time_out=$(case6_time_marker_check "$LOGDIR/$CASE.txt"); then
     {
-      echo "  OK(case6): temporal markers -- all 6 unique, window >= 300s from send2, resolve2 after window"
+      echo "  OK(case6): temporal markers -- all 6 unique and in order"
       echo "$c6_time_out"
     } >> "$LOGDIR/$CASE.txt"
   else
@@ -1501,7 +1563,7 @@ if [ "$CASE" = "case6" ]; then
   fi
   if c6_status_out=$(case6_send_status_check "$LOGDIR/$CASE.txt"); then
     {
-      echo "  OK(case6): per-send status attribution -- send2 and send3 both 21, no 4 (router does not self-heal)"
+      echo "  OK(case6): per-send status attribution -- send2 and send3 both 4, no 21"
       echo "$c6_status_out"
     } >> "$LOGDIR/$CASE.txt"
   else
@@ -1511,23 +1573,22 @@ if [ "$CASE" = "case6" ]; then
     } >> "$LOGDIR/$CASE.txt"
     PROBE_RC=1
   fi
-  # matrix step 1: positive delivery proof for send1 (before expiry)
-  SEND1_TS=$(grep -aoE '^send1_time_local=[0-9:]+' "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
-  if [ -z "$SEND1_TS" ]; then
-    c6_fail "send1_time_local missing -- send1 delivery not evaluated"
-  else
-    n=$(rx_in_window "$WDIR/srv.stdout" "$SEND1_TS" 15)
-    echo "  rx_in_window[send1..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
-    [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send1 .. +15s] -- delivery before expiry not shown"
-  fi
-  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND2_TS" 300)
-  echo "  rx_in_window[send2..+300s]=$n (expect 0)" >> "$LOGDIR/$CASE.txt"
-  [ "$n" -eq 0 ] || c6_fail "srv received message in [send2 .. send2+5min] -- must NOT be delivered after expiry"
-  n=$(rx_in_window "$WDIR/srv.stdout" "$SEND4_TS" 15)
-  echo "  rx_in_window[send4..+15s]=$n (expect >=1)" >> "$LOGDIR/$CASE.txt"
-  [ "$n" -ge 1 ] || c6_fail "no srv receipt in [send4 .. +15s] -- delivery must be restored after resolve2"
+  # srv's receipts: before the expiry, after it without and with a new resolve
+  for tag in send1 send2 send3; do
+    ts=$(grep -aoE "^${tag}_time_local=[0-9:]+" "$LOGDIR/$CASE.txt" | head -1 | cut -d= -f2)
+    if [ -z "$ts" ]; then
+      c6_fail "${tag}_time_local missing -- its delivery not evaluated"
+      continue
+    fi
+    n=$(rx_in_window "$WDIR/srv.stdout" "$ts" 15)
+    if [ "$n" -ge 1 ]; then
+      c6_ok "delivery of $tag: rx_in_window[$tag..+15s]=$n"
+    else
+      c6_fail "no srv receipt in [$tag .. +15s]"
+    fi
+  done
 
-  # matrix step 5: resolve2 must reach the network. The store hash is
+  # send2's own lookup and resolve2 must reach the network. The store hash is
   # re-derived for the UTC date of each lookup (blinded key rotates at 00:00
   # UTC) with e1-keyhelper storehash, i.e. BlindedPublicKey::GetStoreHash of
   # the pinned i2pd -- never copied from an earlier resolution or a log.
@@ -1588,6 +1649,18 @@ if [ "$CASE" = "case6" ]; then
     fi
   else
     c6_fail "resolve2 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated (fail closed)"
+  fi
+  if r3n=$(c6_lookup refresh) && [ -n "$r3n" ] && [ "$r3n" -ge 1 ]; then
+    c6_ok "refresh: $r3n client DatabaseLookup for the re-derived store hash after send2, which nobody resolved"
+  else
+    c6_fail "refresh: no client DatabaseLookup for the store hash after send2 (${r3n:-not evaluable})"
+  fi
+  # the constant hash that the daily one hides (E-7, finding 3)
+  n=$(grep -ahF "DatabaseLookup for $SRV_DEST_B64 " "$WDIR/ff1.stdout" "$WDIR/ff2.stdout" 2>/dev/null | wc -l)
+  if [ -n "$SRV_DEST_B64" ] && [ "$n" -eq 0 ]; then
+    c6_ok "identity hash: 0 DatabaseLookup for srv's at both floodfills in the whole run"
+  else
+    c6_fail "identity hash: $n DatabaseLookup for srv's at the floodfills"
   fi
 fi
 
@@ -2115,6 +2188,43 @@ if [ "$CASE" = tr1 ]; then
   fi
 fi
 
+# F-13 stand mode (docs/plans/f13-netdb.md): the probe's nd_cN lines plus the
+# routers' own account of every operation
+if [ "$CASE" = nd1 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- F-13 criteria (f13-netdb.md, S0-S11) ----"; } >> "$CL"
+  n_fail() { echo "  FAIL($CASE): $1" >> "$CL"; PROBE_RC=1; }
+  n_ok()   { echo "  OK($CASE): $1" >> "$CL"; }
+  for n in $(seq 0 11); do
+    line=$(grep -a "^nd_c$n=" "$CL" | head -1)
+    case "$line" in
+      "nd_c$n=ok "*) n_ok "$n: ${line#nd_c$n=ok }";;
+      *) n_fail "$n: ${line:-no result line}";;
+    esac
+  done
+  nc=$(grep -ac "InimNetDb: \(put\|get\) (" "$WDIR/cli.stdout"); ns=$(grep -ac "InimNetDb: \(put\|get\) (" "$WDIR/srv.stdout")
+  if [ "$nc" = 9 ] && [ "$ns" = 7 ]; then
+    n_ok "logs: 16 operations, 9 on cli and 7 on srv"
+  else
+    n_fail "logs: operations cli=$nc srv=$ns (expected 9 7)"
+  fi
+fi
+
+# Patch 0026 stand mode (docs/plans/f13-netdb.md): the probe's nh_cN lines
+if [ "$CASE" = nh1 ]; then
+  CL="$LOGDIR/$CASE.txt"
+  { echo ""; echo "---- patch 0026 criteria (f13-netdb.md, H0-H5) ----"; } >> "$CL"
+  PUB1=$(grep -aoE "I2CP: F-12: Encrypted LeaseSet2 accepted: store hash [a-z2-7]+, published [0-9]+" "$WDIR/srv.stdout" | head -1 | awk '{print $NF}')
+  [ -n "$PUB1" ] && echo "srv_store_hash=$("$HELPER" storehash "$E1MAT/srv.keys" "$(date -u -d "@$PUB1" +%Y%m%d)")" >> "$CL"
+  for n in $(seq 0 5); do
+    line=$(grep -a "^nh_c$n=" "$CL" | head -1)
+    case "$line" in
+      "nh_c$n=ok "*) echo "  OK($CASE): $n: ${line#nh_c$n=ok }" >> "$CL";;
+      *) echo "  FAIL($CASE): $n: ${line:-no result line}" >> "$CL"; PROBE_RC=1;;
+    esac
+  done
+fi
+
 # Patch 0017 stand mode (docs/plans/i2cp-ls-update.md): the probe's lq_cN lines
 # plus cli.log: the update queued during the held answer and requested again
 if [ "$CASE" = lsq1 ]; then
@@ -2186,8 +2296,8 @@ if [ "$CASE" = e4 ]; then
     x_ok "1: S's b33 lookup of C: result=1, 'no key ring entry' for C's blinded identity"
   else x_fail "1: $(pl e4_p1)"; fi
   # 2
-  if [ "$(pv e4_p2 result)" = 1 ] && [ "$(pv e4_p2 ident_not_found)" = True ]; then
-    x_ok "2: S's b32 lookup of C: result=1, C's identity hash not found in the netDb"
+  if [ "$(pv e4_p2 result)" = 1 ] && [ "$(pv e4_p2 ident_refused)" = True ]; then
+    x_ok "2: S's b32 lookup of C: result=1, refused: the netDb is asked by no identity hash"
   else x_fail "2: $(pl e4_p2)"; fi
   # 3
   if [ "$(pv e4_p3 resolve_result)" = 0 ] && [ "$(pv e4_p3 identity_match)" = True ] \
@@ -2209,8 +2319,8 @@ if [ "$CASE" = e4 ]; then
     x_ok "6: no LeaseSet from C during the silence; S dropped C's copy at $(pv e4_p6 expired_local), within its expiry window"
   else x_fail "6: $(pl e4_p6_wait) | $(pl e4_p6)"; fi
   # 7
-  if [ "$(pv e4_p7 status)" = 21 ] && [ "$(pv e4_p7 ident_not_found)" = True ] && [ "$(pv e4_p7 late_received)" = False ]; then
-    x_ok "7: after that S cannot reach C: MessageStatus 21 (NoLeaseSet), C's identity hash not found, not delivered"
+  if [ "$(pv e4_p7 status)" = 21 ] && [ "$(pv e4_p7 ident_refused)" = True ] && [ "$(pv e4_p7 late_received)" = False ]; then
+    x_ok "7: after that S cannot reach C: MessageStatus 21 (NoLeaseSet), no lookup by C's identity hash, not delivered"
   else x_fail "7: $(pl e4_p7)"; fi
   # 8
   if [ "$(pv e4_p8 resolve_result)" = 0 ] && [ "$(pv e4_p8 identity_match)" = True ] \
@@ -2561,7 +2671,7 @@ cp "$WDIR/mapping.txt" "$LOGDIR/mapping.txt" 2>/dev/null
 # ADR-018 modes: srv's Destination is an I2CP session (no 'Local address'
 # line); the identity binding is the store hash derived from srv.keys.
 case "$CASE" in
-  els*|ctl2|ev*|e2|e4|e6|dg1|e10|apb|e5|e7|e9) V7_CHECK=v7_store_hash_check ;;
+  els*|ctl2|ev*|e2|e4|e6|dg1|e10|apb|e5|e7|e9|nh1) V7_CHECK=v7_store_hash_check ;;
   *)    V7_CHECK=v7_identity_check ;;
 esac
 if ! $V7_CHECK "$LOGDIR/$CASE.txt" "$LOGDIR/srv.log" >> "$LOGDIR/$CASE.txt"; then
@@ -2594,6 +2704,8 @@ export E1_SECRET_KEYSFILE="$E1MAT/srv.keys"
 [ -n "$E7_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E7_SECRETS"
 # E-9: C's keys file and client-auth key, both LeaseSet keys
 [ -n "$E9_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $E9_SECRETS"
+# patch 0026: both owner LeaseSet keys
+[ -n "$NH_SECRETS" ] && export E1_SECRET_ITEMS="$E1_SECRET_ITEMS $NH_SECRETS"
 SCANNED_FILES=()
 for f in "$LOGDIR"/*; do
   [ -f "$f" ] && SCANNED_FILES+=("$f")

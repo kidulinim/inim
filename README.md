@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
+- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty-five patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -64,8 +64,10 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
   - `0018` logger fix — `Log::Stop ()` without a lost wakeup or a racing flush (a router refusing to start sometimes never exited); unit test `test-log-stop` ([plan](docs/plans/log-stop.md));
   - `0019` F-10 — the router as a library inside the app's process: C API `daemon/InimEmbed.h` (`libi2pdembed.a`), I2CP and control channel over socketpair ends only, no listener; Android library `libinim_i2pd.so`, reproducible. PASSED in CI run 49121345409 ([design](docs/plans/f10-embedded-android.md), [results](docs/plans/f10-results.md));
   - `0020` Appendix B (B-01, B-03) — an I2CP session that can publish its LeaseSet must require a client-built Encrypted LeaseSet2 with DH auth (refused at creation otherwise; a reconfigure cannot make it public), and F-12 refuses PSK client auth; unit test `test-i2cp-session-options`, stand mode `apb` ([design](docs/plans/appendix-b.md), [results](docs/plans/appendix-b-results.md));
-  - `0021` F-4 both ways (E-5) — with the allowlist on, a destination neither opens nor uses a session to a key that is not on it; a send to a revoked contact gets `MessageStatus` 5; unit test `test-allowlist-outbound`, stand mode `e5` ([design](docs/plans/e5-revoke.md), [results](docs/plans/e5-results.md)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`, E-5 `e5`, E-7 `e7`, E-9 `e9`: 33 modes) in five parallel parts, under an hour per run; E-9's cold start runs in the build job ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0021` F-4 both ways (E-5) — with the allowlist on, a destination neither opens nor uses a session to a key that is not on it; a send to a revoked contact gets `MessageStatus` 5; unit test `test-allowlist-outbound`, stand mode `e5` ([design](docs/plans/e5-revoke.md), [results](docs/plans/e5-results.md));
+  - `0022` pinned remote keys, `0024` revocation of every session of a contact ([details](i2pd-fork/README.md));
+  - `0026` no lookup of a contact by its constant identity hash; `0027` a lane's first tunnels are not built through another lane's; `0028` a message does not lie in the router until the next one comes; `0029` F-13 — `netdb.put` and `netdb.get`, the core's own LeaseSets in I2P's network database, on which finding a person by npub stands; `0030` a router that knows one floodfill and has no tunnels no longer crashes on a LeaseSet request; stand modes `nd1`, `nh1` ([design, criteria](docs/plans/f13-netdb.md)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`, E-5 `e5`, E-7 `e7`, E-9 `e9`, F-13 `nd1`, `0026` `nh1`: 35 modes) in five parallel parts, under an hour per run; E-9's cold start runs in the build job ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -75,7 +77,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 | 3 No key | case3 | fails closed (ADR-019) |
 | 4 Key removed, established two-way session | case4 (+ control case4nc) | session revoked (1→0), no further delivery, re-resolve fails |
 | 5 Key removed, cached LeaseSet | case5 (+ control case5nc) | cache evicted, re-resolve fails |
-| 6 LeaseSet expired | case6 | sends fail with NoLeaseSet; fresh HostLookup reaches the network; delivery resumes |
+| 6 LeaseSet expired | case6 | a send makes the router look it up by the hash of the day, never by the identity hash; a fresh HostLookup reaches the network; both delivered (since patch `0026`; before: sends fail with NoLeaseSet until the HostLookup) |
 | 7 LeaseSet without per-client auth | case7 | rejected |
 
 ### Next

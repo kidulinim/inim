@@ -132,6 +132,8 @@ connection:
 - Unknown keys in a request are refused (`bad_args`), so a typo cannot be
   silently ignored.
 - All keys and identities are 32-byte byte strings (`bstr32`).
+- `netdb.get` (F-13, [f13-netdb.md](f13-netdb.md)) sends `{ t: "part", id, … }`
+  frames before its response; no other operation does.
 
 | `op` | Arguments | Result | Effect |
 |---|---|---|---|

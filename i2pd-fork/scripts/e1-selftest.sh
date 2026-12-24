@@ -279,7 +279,7 @@ printf '12:11:02@1/debug - Destination: something else\n' > "$D"
 ls_expired_logged "$D" "aOtH99-U5XUeUjuYlL0PTicMCWOj0MKLHDRh9Oy1jHw="; t "T57 MUTATION: no expiry marker at all -> rc!=0 (condition never created)" 1 $?
 D="$TMP/c6st.log"
 printf '<- MessageStatus status=1 (send1)\n<- MessageStatus status=4 (send1)\n<- MessageStatus status=21 (send2)\n<- MessageStatus status=21 (send3)\n<- MessageStatus status=1 (send4)\n' > "$D"
-n=$(msg_status_count "$D" 21); [ "$n" = 2 ]; t "T58 msg_status_count 21 counts send2+send3 (2)" 0 $?
+n=$(msg_status_count "$D" 21); [ "$n" = 2 ]; t "T58 msg_status_count 21 counts both (2)" 0 $?
 n=$(msg_status_count "$D" 4); [ "$n" = 1 ]; t "T59 msg_status_count 4 counts send1 only (1)" 0 $?
 n=$(msg_status_count "$D" 42); [ "$n" = 0 ]; t "T60 MUTATION absent status -> 0 (not a pass, an exact count)" 0 $?
 echo "[selftest] === b32_to_i2p_b64 STRICT (round 19 item 1) ==="
@@ -295,112 +295,54 @@ out=$(b32_to_i2p_b64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!") ; rc
 [ "$rc" != 0 ] && [ -z "$out" ]; t "T64 invalid base32 alphabet fails, emits nothing" 0 $?
 out=$(b32_to_i2p_b64 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") ; rc=$?
 [ "$rc" != 0 ] && [ -z "$out" ]; t "T65 wrong-length (51 chars) fails, emits nothing" 0 $?
-echo "[selftest] === case6_send_status_check attribution (round 19 item 4) ==="
+echo "[selftest] === case6_send_status_check attribution (second edition of case 6, 2026-12-24) ==="
 D="$TMP/c6stat.txt"
-printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[1, 21]\nsend3_time_local=13:23:18 statuses=[1, 21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
-case6_send_status_check "$D" >/dev/null; t "T66 send1=4 send2=21 send3=21 send4=4 -> PASS" 0 $?
-printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[1, 4]\nsend3_time_local=13:23:18 statuses=[1, 21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
-out=$(case6_send_status_check "$D"); rc=$?
-[ "$rc" != 0 ] && echo "$out" | grep -q 'cache did not expire'; t "T67 send2=4 FAILs with cache-not-expired diagnosis" 0 $?
-printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\nsend4_time_local=13:25:00 statuses=[1]\n' > "$D"
-case6_send_status_check "$D" >/dev/null; t "T68 send1=4 alone does not contaminate send2/send3 -> PASS" 0 $?
-printf 'send1_time_local=13:20:00 statuses=[1]\nsend2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\nsend4_time_local=13:25:00 statuses=[1, 4]\n' > "$D"
-case6_send_status_check "$D" >/dev/null; t "T69 send4=4 alone does not contaminate send2/send3 -> PASS" 0 $?
-printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend3_time_local=13:23:18 statuses=[21]\n' > "$D"
+c6s() { printf 'send1_time_local=13:20:00 statuses=[%s]\nsend2_time_local=13:31:17 statuses=[%s]\nsend3_time_local=13:31:38 statuses=[%s]\n' "$@" > "$D"; case6_send_status_check "$D" > "$TMP/c6stat.out"; }
+c6s "1, 4" "1, 4" "1, 4"; t "T66 send1, send2, send3 all 4 -> PASS" 0 $?
+c6s "1, 4" "1, 21" "1, 4"; rc=$?
+[ "$rc" != 0 ] && grep -q 'case6\[send2\]: FAIL.*NoLeaseSet' "$TMP/c6stat.out"; t "T67 MUTATION send2=21 (the router did not look the LeaseSet up) -> FAIL, named" 0 $?
+c6s "1" "4" "4"; t "T68 send1 without 4 does not contaminate send2/send3 -> PASS" 0 $?
+c6s "1, 4" "1" "1, 4"; rc1=$?; c6s "1, 4" "1, 4" "1, 4, 21"; rc2=$?
+[ "$rc1" != 0 ] && [ "$rc2" != 0 ]; t "T69 MUTATION send2 without 4, or send3 with 21 next to 4 -> FAIL" 0 $?
+printf 'send1_time_local=13:20:00 statuses=[1, 4]\nsend3_time_local=13:31:38 statuses=[4]\n' > "$D"
 rc1=0; case6_send_status_check "$D" >/dev/null || rc1=$?
-printf 'send2_time_local=13:22:17 statuses=[21]\nsend1_time_local=13:20:00 statuses=[1, 4]\n' > "$D"
+printf 'send2_time_local=13:31:17 statuses=[4]\nsend1_time_local=13:20:00 statuses=[1, 4]\n' > "$D"
 rc2=0; case6_send_status_check "$D" >/dev/null || rc2=$?
 [ "$rc1" != 0 ] && [ "$rc2" != 0 ]; t "T70 missing send2 OR missing send3 summary -> FAIL (both fail closed)" 0 $?
-printf 'send2_time_local=13:22:17 statuses=[21]\nsend2_time_local=13:22:18 statuses=[21]\nsend3_time_local=13:23:18 statuses=[21]\n' > "$D"
+printf 'send2_time_local=13:31:17 statuses=[4]\nsend2_time_local=13:31:18 statuses=[4]\nsend3_time_local=13:31:38 statuses=[4]\n' > "$D"
 rc1=0; case6_send_status_check "$D" >/dev/null || rc1=$?
-printf 'send2_time_local=13:22:17 statuses=[21]\nsend3_time_local=13:23:18 statuses=[bogus]\n' > "$D"
+printf 'send2_time_local=13:31:17 statuses=[4]\nsend3_time_local=13:31:38 statuses=[bogus]\n' > "$D"
 rc2=0; case6_send_status_check "$D" >/dev/null || rc2=$?
 [ "$rc1" != 0 ] && [ "$rc2" != 0 ]; t "T71 duplicate OR malformed per-send summary -> FAIL (fails closed)" 0 $?
 echo "[selftest] === per-ident marker (round 19 item 5) ==="
 D="$TMP/c6ident.log"
 printf '12:11:02@1/debug - Destination: Remote LeaseSet oNzWspryb6Ak2-2A5RqGqpSvgRmphavLcOqfj~u4beM= expired\n' > "$D"
 ls_expired_logged "$D" "2yz6~gsI3HJOrqmFsZlgZbPKMLKU6if0iUjb95L-hrw="; t "T72 expiry line for router ident does NOT match expected Destination ident -> NOT found" 1 $?
-echo "[selftest] === case6_time_marker_check midnight + duration (midnight review item 2) ==="
+O="oNzWspryb6Ak2-2A5RqGqpSvgRmphavLcOqfj~u4beM="
+ls_expired_logged "$D" "$O" 2; rc1=$?
+printf '12:11:12@1/debug - Destination: Remote LeaseSet %s expired\n' "$O" >> "$D"
+ls_expired_logged "$D" "$O" 2; rc2=$?
+printf '12:11:13@1/debug - Destination: Remote LeaseSet %s expired\n' "$O" >> "$D"
+ls_expired_logged "$D" "$O" 2; rc3=$?
+[ "$rc1" = 1 ] && [ "$rc2" = 0 ] && [ "$rc3" = 0 ]; t "T73 expiry markers counted: one is not two, three are enough" 0 $?
+echo "[selftest] === case6_time_marker_check: order, midnight, inversions ==="
 D="$TMP/c6time.txt"
-printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:03:10\nsend2_no_delivery_window_end_local=00:03:05\nresolve2_start_time_local=00:03:05\nresolve2_time_local=00:03:08\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T73 midnight crossover 23:58->00:03, window 305s -> PASS" 0 $?
-printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:00:30\nsend2_no_delivery_window_end_local=00:00:30\nresolve2_start_time_local=00:00:30\nresolve2_time_local=00:00:33\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T74 MUTATION midnight window only 150s -> FAIL (must be >= 300s from send2)" 1 $?
-printf 'send2_time_local=23:58:00\nsend3_time_local=23:58:30\nsend4_time_local=00:03:10\nsend2_no_delivery_window_end_local=00:03:05\nresolve2_start_time_local=00:01:00\nresolve2_time_local=00:01:03\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T75 MUTATION resolve2 before window end across midnight -> FAIL" 1 $?
-printf 'send2_time_local=19:36:50 statuses=[1, 21]\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T76 same-day window 320s with trailing statuses= -> PASS" 0 $?
-printf 'send2_time_local=19:36:50\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:39:00\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T77 MUTATION same-day window only 130s -> FAIL (duration check)" 1 $?
-printf 'send2_time_local=19:36:50\nsend2_time_local=19:37:00\nsend3_time_local=19:37:50\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T78 MUTATION duplicate send2 marker -> FAIL (exactly one per marker)" 1 $?
-printf 'send2_time_local=19:36:50\nsend3_time_local=xx:yy:zz\nsend4_time_local=19:42:11\nsend2_no_delivery_window_end_local=19:42:10\nresolve2_start_time_local=19:42:10\nresolve2_time_local=19:42:11\n' > "$D"
-case6_time_marker_check "$D" >/dev/null; t "T79 MUTATION malformed time value -> FAIL closed" 1 $?
-echo "[selftest] === probe hold deadline on monotonic clock (midnight review items 3/5/6) ==="
-# T80: the hold loop must terminate right after its monotonic deadline.
-# Same code shape as e1-probe.py run_case6 hold, with a 1.2s interval so the
-# selftest stays fast; the real case uses HOLD_INTERVAL_SECS=320.
-out=$(python3 - << 'PYEOF'
-import time
-t0 = time.monotonic()
-deadline = t0 + 1.2
-iterations = 0
-while time.monotonic() < deadline:
-    time.sleep(0.05)
-    iterations += 1
-held = time.monotonic() - t0
-print(f"held={held:.2f} iterations={iterations}")
-PYEOF
-)
-held=$(echo "$out" | sed -n 's/.*held=\([0-9.]*\).*/\1/p')
-python3 -c "import sys; sys.exit(0 if 1.2 <= float('$held') < 3.0 else 1)"; t "T80 real monotonic hold loop terminates after deadline (1.2s window, measured >= 1.2s)" 0 $?
-# T81: the real production constants in e1-probe.py must satisfy
-# HOLD_INTERVAL_SECS >= HOLD_MIN_SECS >= 300 (frozen criterion), and the
-# hold must be governed by time.monotonic(), never by HH:MM:SS arithmetic.
-PROBE_SRC=$(dirname "$0")/e1-probe.py
-python3 - "$PROBE_SRC" << 'PYEOF'
-import re, sys
-src = open(sys.argv[1], errors="replace").read()
-mi = re.search(r'HOLD_MIN_SECS\s*=\s*(\d+)', src)
-ii = re.search(r'HOLD_INTERVAL_SECS\s*=\s*(\d+)', src)
-assert mi and ii, "constants missing"
-assert int(mi.group(1)) >= 300, "HOLD_MIN_SECS below frozen 300s"
-assert int(ii.group(1)) >= int(mi.group(1)), "hold interval below measured minimum"
-assert "time.monotonic()" in src.split("def run_case6", 1)[1].split("def write_trigger_and_wait_hook", 1)[0], "hold not monotonic"
-assert "_hold_deadline_mono" in src, "monotonic deadline missing"
-PYEOF
-t "T81 e1-probe.py: HOLD_INTERVAL_SECS=320 >= HOLD_MIN_SECS=300 >= frozen 300s, hold deadline on time.monotonic()" 0 $?
-# T82: midnight-risk -- HH:MM:SS arithmetic cannot order 23:59:30 vs 00:03:50;
-# monotonic seconds can. Proves why T73/T76 normalization is required in
-# case6_time_marker_check where only wall markers exist.
-out=$(python3 - << 'PYEOF'
-# naive wall-HH:MM:SS compare at the midnight boundary (what the old hold
-# and old marker code did):
-#   window_end="00:03:50", send2="23:59:30"  ->  window_end_str < send2_str  ->  True
-# i.e. a perfectly valid post-midnight window is MISJUDGED as ending before
-# its own send2. Monotonic seconds (or +86400 normalization) fix this.
-naive_wall = ("00:03:50" < "23:59:30")    # True -> window_end seen BEFORE send2, false FAIL
-mono_ok = (5 * 60 + 10) >= 300             # 310s across midnight: date-free, correct
-print("NAIVE_WALL_MISJUDGES", naive_wall)
-print("MONO_SAYS_OK", mono_ok)
-PYEOF
-)
-echo "$out" | grep -q 'NAIVE_WALL_MISJUDGES True' && echo "$out" | grep -q 'MONO_SAYS_OK True'; t "T82 wall HH:MM:SS misjudges the midnight boundary while monotonic duration is correct" 0 $?
-echo "[selftest] === case6_time_marker_check: same-day inversions must FAIL (round 19 review of 213788e) ==="
-# The 213788e normalization ("earlier clock time => +1 day") accepted every
-# inversion below as a ~24 h gap. Bounded forward steps must reject them.
-D="$TMP/c6inv.txt"
-c6t() {  # c6t send2 send3 window_end resolve2_start resolve2 send4
-  printf 'send2_time_local=%s statuses=[1, 21]\nsend3_time_local=%s statuses=[1, 21]\nsend2_no_delivery_window_end_local=%s\nresolve2_start_time_local=%s\nresolve2_time_local=%s\nsend4_time_local=%s statuses=[1, 4]\n' "$@" > "$D"
+c6t() {  # c6t send1 expiry send2 resolve2_start resolve2 send3
+  printf 'send1_time_local=%s statuses=[1, 4]\nls_expired_time_local=%s\nsend2_time_local=%s statuses=[1, 4]\nresolve2_start_time_local=%s\nresolve2_time_local=%s\nsend3_time_local=%s statuses=[1, 4]\n' "$@" > "$D"
   case6_time_marker_check "$D" >/dev/null
 }
-c6t 13:20:00 13:21:00 13:27:20 13:27:20 13:27:25 13:27:26; t "T83 control: real same-day order -> PASS" 0 $?
-c6t 13:20:00 13:21:00 13:27:20 13:26:20 13:26:25 13:26:26; t "T84 MUTATION resolve2 starts 60s BEFORE window end (same day) -> FAIL" 1 $?
-c6t 13:20:00 13:21:00 13:19:00 13:19:00 13:19:05 13:19:06; t "T85 MUTATION window end BEFORE send2 (same day) -> FAIL" 1 $?
-c6t 13:20:00 13:21:00 13:27:20 13:27:20 13:27:25 13:27:10; t "T86 MUTATION send4 BEFORE resolve2 reply -> FAIL" 1 $?
-c6t 13:20:00 13:19:00 13:27:20 13:27:20 13:27:25 13:27:26; t "T87 MUTATION send3 BEFORE send2 -> FAIL" 1 $?
-c6t 23:56:30 23:57:30 00:02:00 00:02:00 00:02:04 00:02:05; t "T88 real order across midnight (window 330s) -> PASS" 0 $?
-c6t 13:20:00 13:21:00 13:27:20 13:27:20 25:61:00 13:27:26; t "T89 MUTATION out-of-range clock value -> FAIL closed" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:31:15 13:31:16 13:31:16; t "T74 control: real same-day order -> PASS" 0 $?
+c6t 23:50:00 00:00:40 00:00:45 00:01:05 00:01:06 00:01:06; t "T75 real order across midnight -> PASS" 0 $?
+c6t 13:20:00 13:30:50 13:30:40 13:31:15 13:31:16 13:31:16; t "T76 MUTATION send2 BEFORE the expiry -> FAIL" 1 $?
+c6t 13:20:00 13:19:50 13:30:55 13:31:15 13:31:16 13:31:16; t "T77 MUTATION expiry BEFORE send1 -> FAIL" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:30:45 13:30:46 13:31:16; t "T78 MUTATION resolve2 BEFORE send2 -> FAIL" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:31:15 13:31:16 13:31:14; t "T79 MUTATION send3 BEFORE resolve2's reply -> FAIL" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:31:15 25:61:00 13:31:16; t "T80 MUTATION out-of-range clock value -> FAIL closed" 1 $?
+c6t 13:20:00 13:30:50 xx:yy:zz 13:31:15 13:31:16 13:31:16; t "T81 MUTATION malformed time value -> FAIL closed" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:31:15 13:31:16 13:31:16; echo "send2_time_local=13:30:56 statuses=[4]" >> "$D"
+case6_time_marker_check "$D" >/dev/null; t "T82 MUTATION duplicate send2 marker -> FAIL (exactly one per marker)" 1 $?
+c6t 13:20:00 13:30:50 13:30:55 13:31:15 13:31:16 13:31:16; sed -i '/^ls_expired/d' "$D"
+case6_time_marker_check "$D" >/dev/null; t "T83 MUTATION no expiry marker -> FAIL" 1 $?
 echo "[selftest] === hms_add (lookup window end = reply + 2 s) ==="
 [ "$(hms_add 13:27:25 2)" = "13:27:27" ]; t "T90 hms_add 13:27:25 +2 -> 13:27:27" 0 $?
 [ "$(hms_add 23:59:59 2)" = "00:00:01" ]; t "T91 hms_add wraps midnight 23:59:59 +2 -> 00:00:01" 0 $?

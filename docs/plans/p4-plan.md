@@ -160,7 +160,10 @@ patch 0025, which corrects 0024 (an unanswered session is received over, not
 sent over, after 15 s; no register row); **5** the fork's base, from i2pd
 2.61.0 to i2pd-hardened 3.0.0.1-hardened2, before F-13 (owner decision
 2026-12-24; [i2pd-base-3.0.0.1.md](i2pd-base-3.0.0.1.md); CI runs 51476346084,
-51476331883; no register row).
+51476331883; no register row); **6** the fork patches 0026 … 0030: F-13
+(`netdb.put`, `netdb.get`), no lookup by a contact's identity hash, and three
+corrections found on the way ([f13-netdb.md](f13-netdb.md); no register row);
+**7** A8, A9, E10 and E11 in `inim-transport`, and `inimd`'s side of them.
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005
@@ -231,8 +234,8 @@ actions A8, A9 and the events E10, E11 of ADR-025, on the simulated network —
 and what a later request of a contact means: an enrollment given up under
 way, a contact that asks to be added again; rows BF1, BF2, BK1 … BK4,
 BX1 … BX16, CR10 — complete, CI run of record 51442106032 (commit
-`398e076`). Then the first expert's part: F-13 in the fork, A8 and A9
-in `inim-transport`; then **D10.2**, on the stand: from npub to messages, and
+`398e076`). Then the first expert's part: F-13 in the fork (WP3 patch 6), A8
+and A9 in `inim-transport` (WP3 patch 7); then **D10.2**, on the stand: from npub to messages, and
 a contact removed on one side and added again from the same Destination (its
 key leaves the allowlist and comes back), which closes AC-P4-D10 and AC-T-32.
 

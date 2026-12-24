@@ -84,12 +84,12 @@ else
     echo "V1 patches applied: saw '${ok_n:-none}', expected $expected -- FAIL" >&2
   fi
 
-  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-i2cp-session-options: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-allowlist-outbound: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-outbound-pinned: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-new-session-replay: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-ratchet-sync: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-leaseset-verify: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-embed: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE" &&      grep -q 'e9-coldstart (regular): all checks passed' "$LOG_FILE"; then
+  if grep -q 'test-keyring-revocation: all checks passed' "$LOG_FILE" &&      grep -q 'test-keyring-preload: all checks passed' "$LOG_FILE" &&      grep -q 'test-allowlist: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-els: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-i2cp-session-options: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-allowlist-outbound: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-outbound-pinned: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-new-session-replay: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-ratchet-sync: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'test-cbor: all checks passed' "$LOG_FILE" &&      grep -q 'test-control: all checks passed' "$LOG_FILE" &&      grep -q 'test-i2cp-unix: all checks passed' "$LOG_FILE" &&      grep -q 'test-events: all checks passed' "$LOG_FILE" &&      grep -q 'test-leaseset-limits: all checks passed' "$LOG_FILE" &&      grep -q 'test-datagram-sender: all checks passed' "$LOG_FILE" &&      grep -q 'test-ratchet-static-key: all checks passed' "$LOG_FILE" &&      grep -q 'test-stripped-surfaces: all checks passed' "$LOG_FILE" &&      [ "$(grep -c 'test-transit: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-log-stop: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-leaseset-verify: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-embed: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-open-hash: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-tunnel-build-path: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-queue-wait: all checks passed' "$LOG_FILE")" -ge 2 ] &&      [ "$(grep -c 'test-netdb: all checks passed' "$LOG_FILE")" -ge 2 ] &&      grep -q 'f7-surface-check (regular): all checks passed' "$LOG_FILE" &&      grep -q 'f7-surface-check (hooks): all checks passed' "$LOG_FILE" &&      grep -q 'e9-coldstart (regular): all checks passed' "$LOG_FILE"; then
     v2=ok
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + allowlist-outbound in both images + outbound-pinned in both images + new-session-replay and ratchet-sync in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + leaseset-verify + embed in both images + F-7 surface check regular/hooks + E-9 cold start regular): ok" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + allowlist-outbound in both images + outbound-pinned in both images + new-session-replay and ratchet-sync in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + leaseset-verify + embed + open-hash + tunnel-build-path + queue-wait + netdb in both images + F-7 surface check regular/hooks + E-9 cold start regular): ok" >&2
   else
     v2=FAIL
-    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + allowlist-outbound in both images + outbound-pinned in both images + new-session-replay and ratchet-sync in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + leaseset-verify + embed in both images + F-7 surface check regular/hooks + E-9 cold start regular): NOT FOUND -- FAIL" >&2
+    echo "V2 unit-test markers (revocation + preload + allowlist + i2cp-els + i2cp-session-options in both images + allowlist-outbound in both images + outbound-pinned in both images + new-session-replay and ratchet-sync in both images + cbor + control + i2cp-unix + events + leaseset-limits + datagram-sender + ratchet-static-key + stripped-surfaces + transit + log-stop + leaseset-verify + embed + open-hash + tunnel-build-path + queue-wait + netdb in both images + F-7 surface check regular/hooks + E-9 cold start regular): NOT FOUND -- FAIL" >&2
   fi
 
   if grep -q 'No rule to make target' "$LOG_FILE"; then
@@ -115,9 +115,9 @@ else
   # the patch series (Destination|Blinding|LeaseSet|I2CP|Garlic cpp files;
   # F-8: InimCbor|InimControl|InimLocalSocket|ClientContext; F-5: TunnelPool;
   # F-9: InimDatagram; 0013: Datagram, Streaming; F-7: InimSurfaces, Daemon, Log;
-  # F-10: InimEmbed, Config).
+  # F-10: InimEmbed, Config; 0027, 0028: Tunnel; F-13: InimNetDb, NetDb, RouterInfo).
   v5=ok
-  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming InimSurfaces Daemon Log InimEmbed Config; do
+  for src in Destination Blinding LeaseSet I2CP Garlic InimCbor InimControl InimLocalSocket ClientContext TunnelPool InimDatagram Datagram Streaming InimSurfaces Daemon Log InimEmbed Config Tunnel InimNetDb NetDb RouterInfo; do
     # the patch hunks modify "$src.cpp" under some directory; we require the
     # build log to contain at least one compile/mention line for that file.
     if ! grep -q "$src\.cpp" "$LOG_FILE"; then
@@ -177,10 +177,10 @@ else
       # a failed first attempt (failed-<mode>-<UTC>, ci-e1-cases.sh retry) is kept
       # for diagnosis, not validated: it may have died before naming srv
       case "$(basename "$d")" in failed-*) continue ;; esac
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"e5*.txt "$d"e7*.txt "$d"e9*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"e5*.txt "$d"e7*.txt "$d"e9*.txt "$d"tr1*.txt "$d"lsq1*.txt "$d"nd1*.txt "$d"nh1*.txt; do
         [ -f "$c" ] || continue
         case "$(basename "$c")" in
-          els*|ctl2*|ev*|e2*|e4*|e6*|dg1*|e10*|apb*|e5*|e7*|e9*)
+          els*|ctl2*|ev*|e2*|e4*|e6*|dg1*|e10*|apb*|e5*|e7*|e9*|nh1*)
             # ADR-018 (and F-8 ctl2): srv's Destination is an I2CP session (no 'Local address');
             # the store hash derived from srv.keys binds srv.log to this run
             sid_case=$(grep -aoE 'srv_store_hash=[a-z2-7]+' "$c" | head -1 | cut -d= -f2)
@@ -207,7 +207,7 @@ else
       if [ ! -f "$d$own" ]; then
         v7=FAIL; echo "V7 $d has no $own -- FAIL" >&2
       fi
-      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"e5*.txt "$d"e7*.txt "$d"e9*.txt "$d"tr1*.txt "$d"lsq1*.txt; do
+      for c in "$d"case*.txt "$d"f4*.txt "$d"els*.txt "$d"ctl*.txt "$d"ev*.txt "$d"e2*.txt "$d"e4*.txt "$d"e6*.txt "$d"dg1*.txt "$d"e3*.txt "$d"e10*.txt "$d"apb*.txt "$d"e5*.txt "$d"e7*.txt "$d"e9*.txt "$d"tr1*.txt "$d"lsq1*.txt "$d"nd1*.txt "$d"nh1*.txt; do
         [ -f "$c" ] || continue
         case "$c" in
           "$d$own") : ;;
@@ -288,7 +288,7 @@ else
         case5nc) need="OK(V7)|OK(case5nc): no hook line|OK(case5nc): no LeaseSet cache evicted" ;;
         # cases 6/7 (matrix round 18: "case6, case7 are added to the V8
         # evidence lineage"); markers printed by e1-run.sh
-        case6)  need="OK(V7)|OK(case6): LAS expiry marker in cli.log|OK(case6): temporal markers|OK(case6): per-send status attribution|OK(case6): derived store hash|OK(case6): resolve1:|OK(case6): resolve2:|PASS (scenario expectations" ;;
+        case6)  need="OK(V7)|OK(case6): LAS expiry marker in cli.log|OK(case6): temporal markers|OK(case6): per-send status attribution|OK(case6): derived store hash|OK(case6): delivery of send1|OK(case6): delivery of send2|OK(case6): delivery of send3|OK(case6): resolve1:|OK(case6): resolve2:|OK(case6): refresh:|OK(case6): identity hash:|PASS (scenario expectations" ;;
         case7)  need="OK(V7)|OK(case7): gate: type-5=2/2|OK(case7): rejection with 'no per-client auth' suffix|OK(case7): no 'no key ring entry'" ;;
         # F-4 stand cases (docs/plans/f4-test-matrix.md)
         f4allow)  need="OK(V7)|OK(f4allow): srv allowlist enabled with 1 key|OK(f4allow): srv received send1|OK(f4allow): no F-4 drop for the allowlisted sender|PASS (scenario expectations" ;;
@@ -327,6 +327,9 @@ else
         e7)        need="OK(V7)|OK(e7): 0:|OK(e7): C0:|OK(e7): 1:|OK(e7): 2:|OK(e7): 3:|OK(e7): 4:|OK(e7): 5:|OK(e7): 6:|OK(e7): 7:|OK(e7): 8:|DONE (e7: facts recorded" ;;
         # E-9 stand mode, part A (docs/plans/e9-test-matrix.md)
         e9)        need="OK(V7)|OK(e9): 0:|OK(e9): A1:|OK(e9): A2:|OK(e9): A3:|OK(e9): A4:|OK(e9): A5:|OK(e9): A6:|DONE (e9: facts recorded" ;;
+        # F-13 and patch 0026 stand modes (docs/plans/f13-netdb.md)
+        nd1)       need="OK(V7)|OK(nd1): 0:|OK(nd1): 1:|OK(nd1): 2:|OK(nd1): 3:|OK(nd1): 4:|OK(nd1): 5:|OK(nd1): 6:|OK(nd1): 7:|OK(nd1): 8:|OK(nd1): 9:|OK(nd1): 10:|OK(nd1): 11:|OK(nd1): logs:|PASS (scenario expectations" ;;
+        nh1)       need="OK(V7)|OK(nh1): 0:|OK(nh1): 1:|OK(nh1): 2:|OK(nh1): 3:|OK(nh1): 4:|OK(nh1): 5:|PASS (scenario expectations" ;;
         # patch 0017 stand mode (docs/plans/i2cp-ls-update.md)
         lsq1)      need="OK(V7)|OK(lsq1): 0:|OK(lsq1): 1:|OK(lsq1): 2:|OK(lsq1): 3:|OK(lsq1): cli.log:|PASS (scenario expectations" ;;
         *)      need="OK(V7)" ;;

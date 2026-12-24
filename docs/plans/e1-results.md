@@ -63,6 +63,9 @@ scanner over keys and key-ring values in all encodings).
 - **LeaseSet lifetime in the client cache** is about 9–11 min (tunnel
   expiration 660 s, cleanup sweep 44–74 s). After expiry `SendMsgTo` returns
   NoLeaseSet (21) and only a b33 HostLookup restores delivery (spec §7.10).
+  **Since 2026-12-24** (fork patch `0026`) the router looks an expired
+  LeaseSet of a resolved b33 up again itself, by the hash of the day; case 6
+  has a second edition ([e1-test-matrix.md](e1-test-matrix.md)).
 
 ## Limitations
 

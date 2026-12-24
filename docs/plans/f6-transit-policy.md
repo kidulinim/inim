@@ -107,7 +107,8 @@ Event (router-level, no `dest`):
   the control channel, and the closed channel is the signal. With transit
   tunnels the shutdown waits for them (up to 10 min) and the event arrives.
 - The response of `transit.set` goes out before the event it causes.
-- `hello` lists twelve operations: the eight of F-8 and F-5, and the four above.
+- `hello` lists twelve operations: the eight of F-8 and F-5, and the four above
+  (fourteen since [F-13](f13-netdb.md), 2026-12-24).
 
 ### 2.3 What F-6 does not do
 

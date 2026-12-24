@@ -25,7 +25,7 @@ use inim_i2cp::msg::{FromRouter, Lease, Lookup, ToRouter, session_config, sessio
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
-const OPS: [&str; 12] = [
+const OPS: [&str; 14] = [
     "keyring.set",
     "keyring.remove",
     "allowlist.set",
@@ -38,6 +38,8 @@ const OPS: [&str; 12] = [
     "transit.set",
     "router.subscribe",
     "router.unsubscribe",
+    "netdb.put",
+    "netdb.get",
 ];
 
 fn env(k: &str) -> String {
@@ -472,7 +474,7 @@ async fn run(
 ) -> Result<(), String> {
     let e = |x: inim_i2cp::Error| x.to_string();
 
-    // S1: both control channels answer hello with the twelve operations
+    // S1: both control channels answer hello with the fourteen operations
     let mut want: Vec<&str> = OPS.to_vec();
     want.sort_unstable();
     let mut s_ops: Vec<&str> = w.sctl.ops().iter().map(String::as_str).collect();

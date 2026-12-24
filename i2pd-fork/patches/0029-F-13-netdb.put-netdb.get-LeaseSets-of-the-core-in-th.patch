@@ -1,0 +1,3026 @@
+From 49a52672ee8154d07dbf32f4a57b486402724b5f Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:06:47 +0000
+Subject: [PATCH] F-13: netdb.put, netdb.get: LeaseSets of the core in the
+ network database
+
+INIM fork patch 0029 (INIM ADR-024, ADR-025 amendment of 2026-12-23, A8 and A9;
+docs/plans/f13-netdb.md, rows ND1-ND19).
+
+INIM's request box is a type-5 LeaseSet that no destination of the router owns: the
+core builds it for a slot of a day, anybody who knows the npub finds the slot. The
+router could neither store such a LeaseSet nor ask more than one floodfill for it,
+and what it asked for went into a destination's cache.
+
+- netdb.put {record, kind, floodfills}: one DatabaseStore to each of the 1-8 nearest
+  floodfills of a kind, for the day of the record's "published". Reply token 0: the
+  floodfill keeps it and floods nothing; it does not confirm either, so "sent" is
+  what was sent, not what is held.
+- netdb.get {keys (1-8), day, kind, floodfills}: each of the nearest is asked for
+  each key. Answer: a "part" frame for a key with every different copy, how many were
+  asked and how many said they hold none; then the result with the reason of its end.
+- The nearest: a router knows a part of the floodfills, a writer other ones than a
+  reader. The nearest known are asked whom they know, those we miss are learned from
+  the one that named them, until two name none we miss. They are asked for a random
+  hash whose routing key today lies where the slot's lies on its day; the slot's hash
+  is seen only by the floodfills that are asked for the slot.
+- The kind, i2pd or Java I2P, by the costs a router gives its addresses
+  (RouterInfo::GetImplementation).
+- Each operation has a pair of tunnels of its own, built for it at once and closed at
+  its end (TunnelPool::SetQuickBuild); no other destination builds through them. A
+  reply key and tag for each question; what else comes out of the tunnels opens
+  nothing. A pair nobody answers through is replaced. At most 8 operations at a time,
+  an answer within 60 s, zeros if it cannot be done.
+- Nothing goes through the router's requests, its network database or a LeaseSet
+  cache; no hash and no record is logged.
+
+tests/test-netdb.cpp: ND1-ND19 against simulated floodfills;
+tests/test-tunnel-build-path.cpp: TP4. Over real tunnels: e1 stand, mode nd1.
+---
+ libi2pd/NetDb.cpp                |    8 +
+ libi2pd/NetDb.hpp                |    3 +
+ libi2pd/RouterInfo.cpp           |   21 +-
+ libi2pd/RouterInfo.h             |   12 +
+ libi2pd/Tunnel.cpp               |   16 +-
+ libi2pd/Tunnel.h                 |    2 +
+ libi2pd/TunnelPool.cpp           |   25 +-
+ libi2pd/TunnelPool.h             |    9 +
+ libi2pd_client/InimControl.cpp   |  132 +++-
+ libi2pd_client/InimControl.h     |    7 +
+ libi2pd_client/InimNetDb.cpp     | 1127 ++++++++++++++++++++++++++++++
+ libi2pd_client/InimNetDb.h       |  222 ++++++
+ tests/Makefile                   |    8 +-
+ tests/test-control.cpp           |    7 +-
+ tests/test-netdb.cpp             |  973 ++++++++++++++++++++++++++
+ tests/test-transit.cpp           |    9 +-
+ tests/test-tunnel-build-path.cpp |   19 +-
+ 17 files changed, 2563 insertions(+), 37 deletions(-)
+ create mode 100644 libi2pd_client/InimNetDb.cpp
+ create mode 100644 libi2pd_client/InimNetDb.h
+ create mode 100644 tests/test-netdb.cpp
+
+diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
+index aeb4b2f5..21fd2370 100644
+--- a/libi2pd/NetDb.cpp
++++ b/libi2pd/NetDb.cpp
+@@ -1399,6 +1399,14 @@ namespace data
+ 		return res;
+ 	}
+ 
++	std::vector<std::shared_ptr<const RouterInfo> > NetDb::GetClosestFloodfillsToPlace (const IdentHash& routingKey, size_t num,
++		const std::function<bool (const std::shared_ptr<RouterInfo>&)>& filter) const
++	{
++		std::lock_guard<std::mutex> l(m_FloodfillsMutex);
++		auto v = m_Floodfills.FindClosest (routingKey, num, filter);
++		return std::vector<std::shared_ptr<const RouterInfo> > (v.begin (), v.end ());
++	}
++
+ 	std::shared_ptr<const RouterInfo> NetDb::GetRandomRouterInFamily (FamilyID fam) const
+ 	{
+ 		return GetRandomRouter(
+diff --git a/libi2pd/NetDb.hpp b/libi2pd/NetDb.hpp
+index 76aa9f9e..33a5066f 100644
+--- a/libi2pd/NetDb.hpp
++++ b/libi2pd/NetDb.hpp
+@@ -103,6 +103,9 @@ namespace data
+ 			std::shared_ptr<const RouterInfo> GetClosestFloodfill (const IdentHash& destination, const std::unordered_set<IdentHash>& excluded, bool nextDay = false) const;
+ 			std::vector<IdentHash> GetClosestFloodfills (const IdentHash& destination, size_t num,
+ 				std::unordered_set<IdentHash>& excluded, bool closeThanUsOnly = false) const;
++			// INIM fork F-13: the nearest to a ready routing key, nearest first
++			std::vector<std::shared_ptr<const RouterInfo> > GetClosestFloodfillsToPlace (const IdentHash& routingKey, size_t num,
++				const std::function<bool (const std::shared_ptr<RouterInfo>&)>& filter) const;
+ 			std::vector<IdentHash> GetExploratoryNonFloodfill (const IdentHash& destination, size_t num, const std::unordered_set<IdentHash>& excluded);
+ 			std::shared_ptr<const RouterInfo> GetRandomRouterInFamily (FamilyID fam) const;
+ 			void SetUnreachable (const IdentHash& ident, bool unreachable);
+diff --git a/libi2pd/RouterInfo.cpp b/libi2pd/RouterInfo.cpp
+index c89a7444..2eb510f6 100644
+--- a/libi2pd/RouterInfo.cpp
++++ b/libi2pd/RouterInfo.cpp
+@@ -206,6 +206,7 @@ namespace data
+ 	{
+ 		if (len < 9) return false;
+ 		m_Caps = 0; m_Congestion = eLowCongestion;
++		m_Implementation = eImplementationUnknown; bool isMixed = false; // INIM fork F-13
+ 		m_Timestamp = bufbe64toh (buf);
+ 		size_t offset = 8; // timestamp
+ 		// read addresses
+@@ -216,7 +217,7 @@ namespace data
+ 			if (offset + 9 > len) return false; // 1 byte cost + 8 bytes date
+ 			uint8_t supportedTransports = 0;
+ 			auto address = NewAddress ();
+-			offset++; // cost, ignore
++			uint8_t cost = buf[offset]; offset++; // INIM fork F-13: tells whose code it is, otherwise ignored
+ 			address->date = bufbe64toh (buf + offset); offset += 8; // date
+ 			bool isHost = false, isStaticKey = false, isV2 = false, isIntroKey = false;
+ 			auto transportStyle = ExtractString (buf + offset, len - offset); offset += transportStyle.length () + 1;
+@@ -230,6 +231,24 @@ namespace data
+ 			}
+ 			else
+ 				address->transportStyle = eTransportUnknown;
++			// INIM fork F-13
++			Implementation implementation = eImplementationUnknown;
++			if (address->transportStyle == eTransportNTCP2)
++				implementation = cost == COST_NTCP2_PUBLISHED ? eImplementationI2pd :
++					(cost == 10 || cost == 11 ? eImplementationJava : eImplementationUnknown);
++			else if (address->transportStyle == eTransportSSU2)
++				implementation = (cost == COST_SSU2_DIRECT || cost == COST_SSU2_NON_PUBLISHED) ? eImplementationI2pd :
++					(cost == 5 || cost == 6 ? eImplementationJava : eImplementationUnknown);
++			if (implementation != eImplementationUnknown)
++			{
++				if (!m_Implementation && !isMixed)
++					m_Implementation = implementation;
++				else if (m_Implementation != implementation)
++				{
++					m_Implementation = eImplementationUnknown; // both: neither
++					isMixed = true;
++				}
++			}
+ 			address->caps = 0;
+ 			address->port = 0;
+ 			if (offset + 2 > len) return false;
+diff --git a/libi2pd/RouterInfo.h b/libi2pd/RouterInfo.h
+index 2f9c0ae5..980633cd 100644
+--- a/libi2pd/RouterInfo.h
++++ b/libi2pd/RouterInfo.h
+@@ -118,6 +118,16 @@ namespace data
+ 				eRejectAll
+ 			};
+ 
++			// INIM fork F-13: whose code a router runs, by the costs it gives its addresses: i2pd
++			// NTCP2 3, SSU2 8 or 15; Java I2P NTCP2 10 or 11, SSU2 5 or 6. The two keep type-5
++			// LeaseSets by different rules (ADR-024, facts 2 and 3). 14 is used by both.
++			enum Implementation: uint8_t
++			{
++				eImplementationUnknown = 0,
++				eImplementationI2pd,
++				eImplementationJava
++			};
++
+ 			enum AddressCaps
+ 			{
+ 				eV4 = 0x01,
+@@ -306,6 +316,7 @@ namespace data
+ 			void SetCaps (uint8_t caps) { m_Caps = caps; };
+ 
+ 			Congestion GetCongestion () const { return m_Congestion; };
++			Implementation GetImplementation () const { return m_Implementation; }; // INIM fork F-13
+ 
+ 			void SetUnreachable (bool unreachable) { m_IsUnreachable = unreachable; };
+ 			bool IsUnreachable () const { return m_IsUnreachable; };
+@@ -394,6 +405,7 @@ namespace data
+ 			char m_BandwidthCap;
+ 			int m_Version;
+ 			Congestion m_Congestion;
++			Implementation m_Implementation = eImplementationUnknown; // INIM fork F-13
+ #ifdef __cpp_lib_atomic_shared_ptr
+ 			mutable std::atomic<std::shared_ptr<RouterProfile> > m_Profile;
+ #else
+diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
+index ea5cb16c..392f02a5 100644
+--- a/libi2pd/Tunnel.cpp
++++ b/libi2pd/Tunnel.cpp
+@@ -497,6 +497,15 @@ namespace tunnel
+ 		return nullptr;
+ 	}
+ 
++	// INIM fork F-13: the tunnels of one netdb.put or netdb.get serve nobody else
++	template<typename TTunnel>
++	static bool IsForOthers (const std::shared_ptr<TTunnel>& tunnel)
++	{
++		if (!tunnel->IsEstablished ()) return false;
++		auto pool = tunnel->GetTunnelPool ();
++		return !pool || !pool->IsQuickBuild ();
++	}
++
+ 	template<typename TTunnel>
+ 	std::shared_ptr<TTunnel> Tunnels::GetRandomTunnel (const std::list<std::shared_ptr<TTunnel> >& tunnels)
+ 	{
+@@ -508,7 +517,7 @@ namespace tunnel
+ 		// try after
+ 		while (it != tunnels.end ())
+ 		{
+-			if ((*it)->IsEstablished ())
++			if (IsForOthers (*it))
+ 				return *it;
+ 			it++;
+ 		}
+@@ -518,7 +527,7 @@ namespace tunnel
+ 			it = tunnels.begin ();
+ 			while (it != it1)
+ 			{
+-				if ((*it)->IsEstablished ())
++				if (IsForOthers (*it))
+ 					return *it;
+ 				it++;
+ 			}
+@@ -694,7 +703,8 @@ namespace tunnel
+ 						ManageTunnels (ts);
+ 						lastTs = ts;
+ 					}
+-					if (ts - lastPoolsTs >= TUNNEL_POOLS_MANAGE_INTERVAL || // manage pools every 5 seconds
++					if (m_IsManagePoolsRequested.exchange (false) || // INIM fork F-13
++						ts - lastPoolsTs >= TUNNEL_POOLS_MANAGE_INTERVAL || // manage pools every 5 seconds
+ 					    ts + TUNNEL_POOLS_MANAGE_INTERVAL < lastPoolsTs)
+ 					{
+ 						ManageTunnelPools (ts);
+diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
+index 7be0efd9..a6de3985 100644
+--- a/libi2pd/Tunnel.h
++++ b/libi2pd/Tunnel.h
+@@ -249,6 +249,7 @@ namespace tunnel
+ 			    int inboundVariance, int outboundVariance,  bool isHighBandwidth);
+ 			void DeleteTunnelPool (std::shared_ptr<TunnelPool> pool);
+ 			void StopTunnelPool (std::shared_ptr<TunnelPool> pool);
++			void ManageTunnelPoolsSoon () { m_IsManagePoolsRequested = true; }; // INIM fork F-13: within a second
+ 
+ 			std::shared_ptr<I2NPMessage> NewI2NPTunnelMessage (bool endpoint);
+ 
+@@ -321,6 +322,7 @@ namespace tunnel
+ 			std::unordered_map<uint32_t, std::shared_ptr<TunnelBase> > m_Tunnels; // tunnelID->tunnel known by this id
+ 			mutable std::mutex m_PoolsMutex;
+ 			std::list<std::shared_ptr<TunnelPool>> m_Pools;
++			std::atomic<bool> m_IsManagePoolsRequested{false}; // INIM fork F-13
+ 			std::shared_ptr<TunnelPool> m_ExploratoryPool;
+ 			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_Queue;
+ 			std::atomic<uint32_t> m_MaxNumTransitTunnels; // i2pd-hardened: changed at run time (web console, I2PControl)
+diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
+index 74d60c51..4165e92e 100644
+--- a/libi2pd/TunnelPool.cpp
++++ b/libi2pd/TunnelPool.cpp
+@@ -479,8 +479,25 @@ namespace tunnel
+ 		}
+ 	}
+ 
++	// INIM fork F-13: tunnels are built at once and again at every pass over the pools until the
++	// wanted number is there; they are not tested
++	void TunnelPool::SetQuickBuild ()
++	{
++		m_IsQuickBuild = true;
++		tunnels.ManageTunnelPoolsSoon ();
++	}
++
+ 	void TunnelPool::ManageTunnels (uint64_t ts)
+ 	{
++		if (m_IsQuickBuild)
++		{
++			if (ts >= m_NextQuickBuildTime || ts + 2*TUNNEL_POOLS_MANAGE_INTERVAL < m_NextQuickBuildTime)
++			{
++				CreateTunnels (ts);
++				m_NextQuickBuildTime = ts + TUNNEL_POOLS_MANAGE_INTERVAL;
++			}
++			return;
++		}
+ 		if (ts > m_NextManageTime || ts + 2*TUNNEL_POOL_MANAGE_INTERVAL < m_NextManageTime) // in case if clock was adjusted
+ 		{
+ 			if (!m_LocalDestination || !m_LocalDestination->IsIdling ())
+@@ -582,9 +599,9 @@ namespace tunnel
+ 			hop = tryClient ?
+ 				(m_IsHighBandwidth ?
+ 				 	i2p::data::netdb.GetHighBandwidthRandomRouter (prevHop, reverse, endpoint,
+-						reverse ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering) :
++						GetPeerOrdering (reverse)) :
+ 				 	i2p::data::netdb.GetRandomRouter (prevHop, reverse, endpoint, true,
+-						reverse ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering)):
++						GetPeerOrdering (reverse))):
+ 				i2p::data::netdb.GetRandomRouter (prevHop, reverse, endpoint, false);
+ 			if (hop)
+ 			{
+@@ -619,7 +636,7 @@ namespace tunnel
+             (i2p::context.IsLimitedConnectivity () && i2p::transport::transports.GetNumPeers () > 0))))
+ 		{
+ 			auto r = i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
+-				inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering);
++				GetPeerOrdering (inbound));
+ 			if (r && r->IsECIES () && (!r->HasProfile () || !r->GetProfile ()->IsBad ()) &&
+ 				(numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true))))) // first inbound must be published ipv4
+ 			{
+@@ -635,7 +652,7 @@ namespace tunnel
+ 			if (!hop && !i) // if no suitable peer found for first hop, try already connected
+ 			{
+ 				LogPrint (eLogInfo, "Tunnels: Can't select first hop for a tunnel. Trying already connected");
+-				hop = i2p::transport::transports.GetRandomPeer (false, inbound ? &m_InboundPeerOrdering: &m_OutboundPeerOrdering);
++				hop = i2p::transport::transports.GetRandomPeer (false, GetPeerOrdering (inbound));
+ 				if (hop && !hop->IsECIES ()) hop = nullptr;
+ 			}
+ 			if (!hop)
+diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
+index c59074da..c662cf49 100644
+--- a/libi2pd/TunnelPool.h
++++ b/libi2pd/TunnelPool.h
+@@ -95,6 +95,8 @@ namespace tunnel
+ 			bool IsExploratory () const;
+ 			bool IsActive () const { return m_IsActive; };
+ 			void SetActive (bool isActive) { m_IsActive = isActive; };
++			void SetQuickBuild (); // INIM fork F-13: for one short use
++			bool IsQuickBuild () const { return m_IsQuickBuild; };
+ 			void DetachTunnels ();
+ 
+ 			int GetNumInboundTunnels () const { return m_NumInboundTunnels; };
+@@ -156,6 +158,13 @@ namespace tunnel
+ 			std::mt19937 m_Rng; // for tunnel selection
+ 			i2p::data::PeerOrdering m_InboundPeerOrdering, m_OutboundPeerOrdering;
+ 
++			// INIM fork F-13: the ordering keeps the peers of a pool that lives long at the same
++			// places of its tunnels; for one pair of tunnels it only halves the choice
++			i2p::data::PeerOrdering * GetPeerOrdering (bool isInbound)
++				{ return m_IsQuickBuild ? nullptr : (isInbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering); };
++			std::atomic<bool> m_IsQuickBuild{false}; // INIM fork F-13
++			uint64_t m_NextQuickBuildTime = 0; // in seconds, INIM fork F-13; tunnels' thread
++
+ 			int m_MinLatency = 0; // if > 0 this tunnel pool will try building tunnels with minimum latency by ms
+ 			int m_MaxLatency = 0; // if > 0 this tunnel pool will try building tunnels with maximum latency by ms
+ 
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+index 3fe97363..7e8dab0e 100644
+--- a/libi2pd_client/InimControl.cpp
++++ b/libi2pd_client/InimControl.cpp
+@@ -36,6 +36,8 @@ namespace client
+ 				{ "allowlist.set", { "enabled" }, {} },
+ 				{ "keyring.remove", { "blinded" }, {} },
+ 				{ "keyring.set", { "blinded", "key" }, { "static" } },
++				{ "netdb.get", { "day", "floodfills", "keys", "kind" }, {}, true }, // F-13
++				{ "netdb.put", { "floodfills", "kind", "record" }, {}, true }, // F-13
+ 				{ "router.subscribe", {}, { "events" }, true }, // F-6
+ 				{ "router.unsubscribe", {}, {}, true }, // F-6
+ 				{ "status", {}, {} },
+@@ -486,7 +488,10 @@ namespace client
+ 			if (!msg.Get (k)) argsOk = false;
+ 		if (spec->router)
+ 		{
+-			HandleRouterRequest (id, op, msg, argsOk);
++			if (!op.compare (0, 6, "netdb.")) // F-13
++				HandleNetDbRequest (id, op, msg, argsOk);
++			else
++				HandleRouterRequest (id, op, msg, argsOk);
+ 			return;
+ 		}
+ 		auto args = std::make_shared<Args> ();
+@@ -536,17 +541,9 @@ namespace client
+ 			return;
+ 		}
+ 
+-		uint64_t seq = ++m_NextSeq;
+ 		const std::string destName = args->dest.ToBase32 () + ".b32.i2p";
+-		auto timer = std::make_shared<boost::asio::deadline_timer> (m_Owner.GetService ());
+-		timer->expires_from_now (boost::posix_time::seconds (INIM_CONTROL_REQUEST_TIMEOUT));
+-		m_Pending[seq] = timer;
++		uint64_t seq = AddPending (id, op, destName, INIM_CONTROL_REQUEST_TIMEOUT);
+ 		auto self = shared_from_this ();
+-		timer->async_wait ([self, seq, id, op, destName](const boost::system::error_code& ec)
+-			{
+-				if (ec) return;
+-				self->Finish (seq, id, op, destName, Error ("stopped"));
+-			});
+ 		auto poster = m_Poster;
+ 		m_Owner.Resolve (args->dest, [self, poster, seq, id, op, destName, args](std::shared_ptr<LeaseSetDestination> dest)
+ 			{
+@@ -621,16 +618,8 @@ namespace client
+ 			return;
+ 		}
+ 
+-		uint64_t seq = ++m_NextSeq;
+-		auto timer = std::make_shared<boost::asio::deadline_timer> (m_Owner.GetService ());
+-		timer->expires_from_now (boost::posix_time::seconds (INIM_CONTROL_REQUEST_TIMEOUT));
+-		m_Pending[seq] = timer;
++		uint64_t seq = AddPending (id, op, "router", INIM_CONTROL_REQUEST_TIMEOUT);
+ 		auto self = shared_from_this ();
+-		timer->async_wait ([self, seq, id, op](const boost::system::error_code& ec)
+-			{
+-				if (ec) return;
+-				self->Finish (seq, id, op, "router", Error ("stopped"));
+-			});
+ 		auto poster = m_Poster;
+ 		if (op == "transit.set")
+ 		{
+@@ -667,6 +656,103 @@ namespace client
+ 		}
+ 	}
+ 
++	// INIM fork F-13: netdb.put, netdb.get. Neither the hashes nor the records are logged.
++	// netdb.get answers with a "part" frame for every key as soon as it is known, then with the
++	// result; all of a result's copies would not fit into one frame.
++	void InimControlSession::HandleNetDbRequest (uint64_t id, const std::string& op, Value& msg, bool argsOk)
++	{
++		i2p::inim::FloodfillKind kind = i2p::data::RouterInfo::eImplementationUnknown;
++		uint64_t num = 0, day = 0;
++		std::vector<uint8_t> record;
++		std::vector<i2p::data::Tag<32> > keys;
++		if (argsOk)
++		{
++			const Value * k = msg.Get ("kind"), * f = msg.Get ("floodfills");
++			argsOk = k && k->IsText () && f && f->IsUint ();
++			if (argsOk)
++			{
++				if (k->GetText () == "i2pd") kind = i2p::data::RouterInfo::eImplementationI2pd;
++				else if (k->GetText () == "java") kind = i2p::data::RouterInfo::eImplementationJava;
++				num = f->GetUint ();
++				argsOk = kind != i2p::data::RouterInfo::eImplementationUnknown &&
++					num >= 1 && num <= i2p::inim::INIM_NETDB_MAX_FLOODFILLS;
++			}
++		}
++		if (argsOk && op == "netdb.put")
++		{
++			const Value * r = msg.Get ("record");
++			argsOk = r && r->IsBytes ();
++			if (argsOk)
++			{
++				record = r->GetBytes ();
++				i2p::data::IdentHash key; uint32_t published;
++				argsOk = i2p::inim::ParseEncryptedLeaseSet (record.data (), record.size (), key, published);
++			}
++		}
++		else if (argsOk)
++		{
++			const Value * d = msg.Get ("day");
++			argsOk = d && d->IsUint () && GetKeyList (msg.Get ("keys"), keys, i2p::inim::INIM_NETDB_MAX_KEYS);
++			if (argsOk)
++			{
++				day = d->GetUint ();
++				argsOk = day <= i2p::inim::INIM_NETDB_MAX_DAY &&
++					std::set<i2p::data::IdentHash> (keys.begin (), keys.end ()).size () == keys.size (); // none twice
++			}
++		}
++		msg.Wipe ();
++		if (!argsOk)
++		{
++			LogPrint (eLogWarning, "InimControl: ", op, ": bad arguments");
++			SendResult (id, Error ("bad_args"));
++			return;
++		}
++
++		uint64_t seq = AddPending (id, op, "router", INIM_CONTROL_NETDB_TIMEOUT);
++		auto self = shared_from_this ();
++		auto poster = m_Poster;
++		if (op == "netdb.put")
++			m_Owner.GetNetDb ().Put (std::move (record), kind, num,
++				[self, poster, seq, id, op](i2p::inim::InimNetDb::End end, int sent)
++				{
++					// thread of InimNetDb
++					auto result = Ok ();
++					result.Set ("sent", Value::Uint (sent)).Set ("end", Value::Text (i2p::inim::InimNetDb::GetEndName (end)));
++					poster->Post ([self, seq, id, op, result]() { self->Finish (seq, id, op, "router", result); });
++				});
++		else
++			m_Owner.GetNetDb ().Get (std::vector<i2p::data::IdentHash> (keys.begin (), keys.end ()), day, kind, num,
++				[self, poster, seq, id](const i2p::inim::InimNetDb::Slot& slot)
++				{
++					auto copies = Value::Array ();
++					for (const auto& it: slot.copies) copies.Push (Value::Bytes (*it));
++					auto part = Value::Map ();
++					part.Set ("t", Value::Text ("part")).Set ("id", Value::Uint (id)).Set ("key", Value::Bytes (slot.key, 32))
++						.Set ("copies", copies).Set ("asked", Value::Uint (slot.asked)).Set ("none", Value::Uint (slot.none));
++					poster->Post ([self, seq, part]() { if (self->m_Pending.count (seq)) self->Send (part); });
++				},
++				[self, poster, seq, id, op](i2p::inim::InimNetDb::End end)
++				{
++					auto result = Ok ();
++					result.Set ("end", Value::Text (i2p::inim::InimNetDb::GetEndName (end)));
++					poster->Post ([self, seq, id, op, result]() { self->Finish (seq, id, op, "router", result); });
++				});
++	}
++
++	uint64_t InimControlSession::AddPending (uint64_t id, const std::string& op, const std::string& dest, int timeout)
++	{
++		uint64_t seq = ++m_NextSeq;
++		auto timer = std::make_shared<boost::asio::deadline_timer> (m_Owner.GetService ());
++		timer->expires_from_now (boost::posix_time::seconds (timeout));
++		m_Pending[seq] = timer;
++		timer->async_wait ([self = shared_from_this (), seq, id, op, dest](const boost::system::error_code& ec)
++			{
++				if (ec) return;
++				self->Finish (seq, id, op, dest, Error ("stopped"));
++			});
++		return seq;
++	}
++
+ 	void InimControlSession::Finish (uint64_t seq, uint64_t id, const std::string& op, const std::string& dest, Value result,
+ 		std::function<void ()> onOk)
+ 	{
+@@ -807,6 +893,7 @@ namespace client
+ 		m_Acceptor.cancel (ec);
+ 		m_Acceptor.close (ec);
+ 		StopIOService ();
++		m_NetDb = nullptr; // F-13: stops, its tunnels go
+ 		m_TransitWatch = nullptr; // F-6: the control thread has stopped
+ 		for (auto& it: m_Sessions) it->Shutdown ();
+ 		m_Sessions.clear ();
+@@ -822,6 +909,13 @@ namespace client
+ 		return std::make_shared<InimEventSink> (m_Poster, this, dest);
+ 	}
+ 
++	i2p::inim::InimNetDb& InimControlServer::GetNetDb ()
++	{
++		if (!m_NetDb) m_NetDb = std::make_unique<i2p::inim::InimNetDb> ();
++		m_NetDb->Start (); // nothing if it runs
++		return *m_NetDb;
++	}
++
+ 	void InimControlServer::DispatchEvent (const i2p::data::IdentHash& dest, uint32_t bit, Value ev)
+ 	{
+ 		std::vector<std::shared_ptr<InimControlSession> > sessions (m_Sessions.begin (), m_Sessions.end ()); // Send may close one
+diff --git a/libi2pd_client/InimControl.h b/libi2pd_client/InimControl.h
+index ba5a2a9e..0beeaa0b 100644
+--- a/libi2pd_client/InimControl.h
++++ b/libi2pd_client/InimControl.h
+@@ -27,6 +27,7 @@
+ #include "Destination.h"
+ #include "InimCbor.h"
+ #include "InimLocalSocket.h"
++#include "InimNetDb.h" // F-13
+ 
+ namespace i2p
+ {
+@@ -35,6 +36,7 @@ namespace client
+ 	const uint64_t INIM_CONTROL_PROTOCOL_VERSION = 1;
+ 	const size_t INIM_CONTROL_MAX_FRAME = 65535;
+ 	const int INIM_CONTROL_REQUEST_TIMEOUT = 10; // seconds; then err "stopped"
++	const int INIM_CONTROL_NETDB_TIMEOUT = 65; // seconds, for netdb.*: InimNetDb itself ends after 57 (F-13)
+ 	const size_t INIM_CONTROL_MAX_KEYS = 1024;
+ 	const size_t INIM_CONTROL_MAX_STATIC_KEYS = 16;
+ 	const size_t INIM_CONTROL_MAX_QUEUE = 4096; // frames queued for one connection; more: it is closed (F-5)
+@@ -91,6 +93,8 @@ namespace client
+ 			void HandleMessage (i2p::inim::cbor::Value& msg);
+ 			void HandleRequest (i2p::inim::cbor::Value& msg);
+ 			void HandleRouterRequest (uint64_t id, const std::string& op, i2p::inim::cbor::Value& msg, bool argsOk); // F-6
++			void HandleNetDbRequest (uint64_t id, const std::string& op, i2p::inim::cbor::Value& msg, bool argsOk); // F-13
++			uint64_t AddPending (uint64_t id, const std::string& op, const std::string& dest, int timeout); // returns seq
+ 			void Send (const i2p::inim::cbor::Value& msg, bool closeAfter = false);
+ 			void SendError (const std::string& err, const std::string& msg, bool closeAfter);
+ 			void SendResult (uint64_t id, i2p::inim::cbor::Value result); // map with ok/err set by the caller
+@@ -135,6 +139,7 @@ namespace client
+ 			void Stop ();
+ 			void AdoptSocket (int fd); // connected AF_UNIX stream fd; takes ownership
+ 			void SetAllowedUid (uid_t uid) { m_AllowedUid = uid; }; // tests
++			void SetNetDb (std::unique_ptr<i2p::inim::InimNetDb> netDb) { m_NetDb = std::move (netDb); }; // F-13: tests, before Start
+ 
+ 			auto& GetService () { return GetIOService (); };
+ 			static std::vector<std::string> GetOps ();
+@@ -150,6 +155,7 @@ namespace client
+ 			void OnTransitPolicy (bool accepts, int share, uint32_t maxTunnels, const char * reason);
+ 			void ScheduleTransitWatch ();
+ 			std::shared_ptr<i2p::garlic::DestinationEventListener> CreateEventSink (const i2p::data::IdentHash& dest);
++			i2p::inim::InimNetDb& GetNetDb (); // F-13, control thread: started by the first request
+ 
+ 		private:
+ 
+@@ -164,6 +170,7 @@ namespace client
+ 			struct { bool accepts = true; int share = 100; uint32_t maxTunnels = 0; } m_LastTransit;
+ 			int m_TransitSetsInFlight = 0;
+ 			std::unique_ptr<boost::asio::steady_timer> m_TransitWatch;
++			std::unique_ptr<i2p::inim::InimNetDb> m_NetDb; // F-13
+ 
+ 		friend class InimControlSession;
+ 		friend class InimEventSink;
+diff --git a/libi2pd_client/InimNetDb.cpp b/libi2pd_client/InimNetDb.cpp
+new file mode 100644
+index 00000000..9ec83e36
+--- /dev/null
++++ b/libi2pd_client/InimNetDb.cpp
+@@ -0,0 +1,1127 @@
++/*
++* INIM fork F-13: see InimNetDb.h and docs/plans/f13-netdb.md.
++*/
++
++#include "InimNetDb.h"
++#include <algorithm>
++#include <cstring>
++#include <openssl/rand.h>
++#include <openssl/sha.h>
++#include "Crypto.h"
++#include "ECIESX25519AEADRatchetSession.h"
++#include "Garlic.h"
++#include "Gzip.h"
++#include "I2PEndian.h"
++#include "LeaseSet.h"
++#include "Log.h"
++#include "NetDb.hpp"
++#include "Profiling.h"
++#include "RouterContext.h"
++#include "Timestamp.h"
++#include "Tunnel.h"
++#include "TunnelPool.h"
++
++namespace i2p
++{
++namespace inim
++{
++	using namespace i2p::data;
++
++	const size_t INIM_NETDB_MAX_PEERS = 80; // of those known nearest to a place looked at
++	const size_t INIM_NETDB_MAX_EXCLUDED = 40; // in one lookup
++	const size_t INIM_NETDB_MAX_QUESTIONS = 10; // of one search
++	const size_t INIM_NETDB_MAX_PENDING = 2; // questions of one search at once
++	const int INIM_NETDB_CONFIRMATIONS = 2; // floodfills that name none we miss
++	const size_t INIM_NETDB_MAX_NAMED = 16; // hashes of one answer looked at
++	const int INIM_NETDB_LEARN_TRIES = 2; // questions for a RouterInfo
++	const int INIM_NETDB_FETCH_TRIES = 2; // times a floodfill is asked for a slot
++	const size_t INIM_NETDB_MAX_SPARE = 2; // floodfills asked in place of silent ones
++	const int INIM_NETDB_MAX_PAIRS = 3; // pairs of tunnels one operation may use up
++	const size_t INIM_NETDB_MAX_SILENT = 3; // floodfills silent one after another: it is the tunnels
++	const size_t INIM_NETDB_MAX_RUNNING = 8; // operations at once,
++	const size_t INIM_NETDB_MAX_BUILDING = 3; // those of them that wait for their tunnels
++	const size_t INIM_NETDB_MAX_WAITING = 128;
++	const size_t INIM_NETDB_MAX_LEARNED = 512;
++	const uint64_t INIM_NETDB_LEARNED_TIME = 60*60*1000; // in milliseconds
++
++	IdentHash CreateRoutingKeyForDay (const IdentHash& ident, uint32_t day)
++	{
++		uint8_t buf[41]; // ident + yyyymmdd + zero
++		memcpy (buf, (const uint8_t *)ident, 32);
++		i2p::util::GetDateString (uint64_t (day)*24*60*60, (char *)(buf + 32));
++		IdentHash key;
++		SHA256 (buf, 40, key);
++		return key;
++	}
++
++	IdentHash FindNearKey (const IdentHash& place, uint32_t today)
++	{
++		static_assert (INIM_NETDB_NEAR_KEY_BITS <= 32);
++		uint8_t buf[41], h[32];
++		RAND_bytes (buf, 32);
++		i2p::util::GetDateString (uint64_t (today)*24*60*60, (char *)(buf + 32));
++		const uint32_t want = bufbe32toh ((const uint8_t *)place) >> (32 - INIM_NETDB_NEAR_KEY_BITS);
++		uint64_t n = bufbe64toh (buf);
++		for (;; n++) // 2^bits tries on average
++		{
++			htobe64buf (buf, n);
++			SHA256 (buf, 40, h);
++			if (bufbe32toh (h) >> (32 - INIM_NETDB_NEAR_KEY_BITS) == want) return IdentHash (buf);
++		}
++	}
++
++	bool ParseEncryptedLeaseSet (const uint8_t * buf, size_t len, IdentHash& key, uint32_t& published)
++	{
++		if (len < INIM_NETDB_MIN_RECORD || len > INIM_NETDB_MAX_RECORD) return false;
++		if (bufbe16toh (buf) != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519) return false;
++		if (bufbe16toh (buf + 40)) return false; // flags: no transient key
++		size_t l = bufbe16toh (buf + 42);
++		if (44 + l + 64 != len) return false;
++		published = bufbe32toh (buf + 34);
++		SHA256 (buf, 34, key);
++		return true;
++	}
++
++	static bool IsNearer (const IdentHash& a, const IdentHash& b, const IdentHash& place) // a nearer than b
++	{
++		for (int i = 0; i < 32; i++)
++		{
++			uint8_t x = a[i] ^ place[i], y = b[i] ^ place[i];
++			if (x != y) return x < y;
++		}
++		return false;
++	}
++
++	NearestFloodfills::NearestFloodfills (const IdentHash& place, FloodfillKind kind, size_t num, KnownPeers known):
++		m_Place (place), m_Kind (kind), m_Num (num), m_Known (known)
++	{
++	}
++
++	NearestFloodfills::Peers NearestFloodfills::GetPeers () const
++	{
++		auto peers = m_Known (m_Place, INIM_NETDB_MAX_PEERS);
++		std::erase_if (peers, [this](const auto& it) { return m_Silent.count (it.first) > 0; });
++		return peers;
++	}
++
++	void NearestFloodfills::Update ()
++	{
++		std::vector<IdentHash> nearest;
++		for (const auto& it: GetPeers ())
++			if (it.second == m_Kind)
++			{
++				nearest.push_back (it.first);
++				if (nearest.size () >= m_Num) break;
++			}
++		if (nearest != m_Nearest)
++		{
++			m_Nearest = std::move (nearest);
++			m_Version++;
++		}
++		if (m_ConfirmedVersion != m_Version)
++		{
++			m_ConfirmedVersion = m_Version;
++			m_Confirmed = 0;
++		}
++	}
++
++	bool NearestFloodfills::IsDone ()
++	{
++		Update ();
++		if (!m_Wanted.empty ()) return false;
++		if (m_Confirmed >= INIM_NETDB_CONFIRMATIONS) return true;
++		if (m_NumPending) return false;
++		if (m_NumAsked >= INIM_NETDB_MAX_QUESTIONS) return true;
++		for (const auto& it: GetPeers ())
++			if (!m_Asked.count (it.first)) return false;
++		return true; // nobody left to ask
++	}
++
++	bool NearestFloodfills::GetNextQuestion (Question& q)
++	{
++		if (m_NumPending >= INIM_NETDB_MAX_PENDING || m_NumAsked >= INIM_NETDB_MAX_QUESTIONS) return false;
++		// what is being learned may be nearer than everybody we could ask now
++		if (!m_Wanted.empty () || IsDone ()) return false;
++		q.excluded.clear ();
++		bool found = false;
++		for (const auto& it: GetPeers ())
++		{
++			if (!found && !m_Asked.count (it.first))
++			{
++				q.guide = it.first;
++				found = true;
++			}
++			// all that lie nearer than the last we would take, and a few more
++			if (q.excluded.size () < INIM_NETDB_MAX_EXCLUDED && (m_Nearest.size () < m_Num ||
++				!IsNearer (m_Nearest.back (), it.first, m_Place) || q.excluded.size () < m_Num + 2))
++				q.excluded.push_back (it.first);
++		}
++		if (!found) return false;
++		// named before and of no use: not to be named again
++		for (const auto& it: m_Useless)
++			if (q.excluded.size () < INIM_NETDB_MAX_EXCLUDED) q.excluded.push_back (it);
++		q.version = m_Version;
++		m_Asked.insert (q.guide);
++		m_NumAsked++;
++		m_NumPending++;
++		return true;
++	}
++
++	std::vector<IdentHash> NearestFloodfills::HandleAnswer (const Question& q, const std::vector<IdentHash>& named)
++	{
++		if (!m_Late.erase ({q.guide, q.version}) && m_NumPending) m_NumPending--;
++		m_Silent.erase (q.guide);
++		Update ();
++		auto peers = GetPeers ();
++		std::vector<IdentHash> wanted;
++		bool isMissing = false;
++		size_t num = 0;
++		for (const auto& it: named)
++		{
++			if (++num > INIM_NETDB_MAX_NAMED) break;
++			if (m_Nearest.size () >= m_Num && !IsNearer (it, m_Nearest.back (), m_Place)) continue;
++			if (m_Useless.count (it) || m_Silent.count (it)) continue;
++			if (std::any_of (peers.begin (), peers.end (), [&it](const auto& p) { return p.first == it; })) continue;
++			isMissing = true;
++			if (m_Wanted.insert (it).second) wanted.push_back (it);
++		}
++		if (!isMissing && q.version == m_Version) m_Confirmed++;
++		return wanted;
++	}
++
++	void NearestFloodfills::HandleLate (const Question& q)
++	{
++		if (m_Late.insert ({q.guide, q.version}).second && m_NumPending) m_NumPending--;
++	}
++
++	void NearestFloodfills::HandleSilence (const Question& q)
++	{
++		if (!m_Late.erase ({q.guide, q.version}) && m_NumPending) m_NumPending--;
++		m_Silent.insert (q.guide);
++	}
++
++	void NearestFloodfills::HandleLearned (const IdentHash& hash, bool isFloodfill)
++	{
++		m_Wanted.erase (hash);
++		if (!isFloodfill) m_Useless.insert (hash);
++	}
++
++	void NearestFloodfills::Reset ()
++	{
++		m_Asked.clear (); m_Silent.clear (); m_Wanted.clear (); m_Late.clear ();
++		m_NumPending = 0; m_NumAsked = 0; m_Confirmed = 0;
++	}
++
++	std::vector<IdentHash> NearestFloodfills::GetNearest ()
++	{
++		Update ();
++		return m_Nearest;
++	}
++
++	IdentHash NearestFloodfills::GetNext (const std::set<IdentHash>& excluded)
++	{
++		for (const auto& it: GetPeers ())
++			if (it.second == m_Kind && !excluded.count (it.first)) return it.first;
++		IdentHash none; none.Fill (0);
++		return none;
++	}
++
++	// what a floodfill or the last hop of a tunnel being built answers: a garlic message under a
++	// key and a tag that serve once, with one clove for ourselves
++	struct OneTimeAnswer
++	{
++		uint8_t typeID;
++		uint32_t msgID;
++		const uint8_t * payload;
++		size_t len;
++
++		static bool GetTag (std::shared_ptr<const I2NPMessage> msg, uint64_t& tag)
++		{
++			size_t len = msg->GetPayloadLength ();
++			if (len < 4 + 8 + 16) return false;
++			size_t l = bufbe32toh (msg->GetPayload ());
++			if (l > len - 4 || l < 8 + 16) return false;
++			tag = buf64toh (msg->GetPayload () + 4);
++			return true;
++		}
++
++		// after GetTag; in place. Returns false if the key does not open it; without a clove, typeID is 0
++		bool Open (std::shared_ptr<I2NPMessage> msg, const uint8_t * key)
++		{
++			uint8_t * buf = msg->GetPayload () + 4;
++			size_t l = bufbe32toh (msg->GetPayload ()) - 8 - 16;
++			uint8_t nonce[12];
++			memset (nonce, 0, 12);
++			if (!i2p::crypto::AEADChaCha20Poly1305 (buf + 8, l, buf, 8, key, nonce, buf + 8, l, false)) return false;
++			buf += 8;
++			typeID = 0; msgID = 0; payload = nullptr; len = 0;
++			while (l >= 3)
++			{
++				size_t size = bufbe16toh (buf + 1);
++				if (size > l - 3) break;
++				if (buf[0] == i2p::garlic::eECIESx25519BlkGalicClove && size > 10 && !buf[3]) // delivery local
++				{
++					typeID = buf[4];
++					msgID = bufbe32toh (buf + 5);
++					payload = buf + 13; // after the expiration
++					len = size - 10;
++					break;
++				}
++				buf += size + 3; l -= size + 3;
++			}
++			return true;
++		}
++	};
++
++	// The end of the operation's own tunnels: takes the garlic messages that come out of them.
++	// It has no identity and no keys but the one-time ones: whatever else is sent into these
++	// tunnels opens nothing and is answered by nobody.
++	class InimNetDbEndpoint: public i2p::garlic::GarlicDestination
++	{
++		public:
++
++			InimNetDbEndpoint (InimNetDbPair::GarlicHandler handler, InimNetDbPair::GarlicHandler buildReply):
++				m_Handler (handler), m_BuildReply (buildReply) {}
++
++			void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg) override
++			{
++				uint64_t tag;
++				if (!msg || !OneTimeAnswer::GetTag (msg, tag)) return;
++				i2p::data::Tag<32> key;
++				{
++					std::lock_guard<std::mutex> l (m_BuildKeysMutex);
++					auto it = m_BuildKeys.find (tag);
++					if (it != m_BuildKeys.end ())
++					{
++						key = it->second;
++						m_BuildKeys.erase (it);
++					}
++					else
++						key.Fill (0);
++				}
++				if (key.IsZero ())
++				{
++					m_Handler (msg);
++					return;
++				}
++				// the last hop of an outbound tunnel of the pair, by way of its inbound tunnel
++				OneTimeAnswer a;
++				if (a.Open (msg, key) && a.typeID == eI2NPShortTunnelBuildReply)
++					m_BuildReply (CreateI2NPMessage (eI2NPShortTunnelBuildReply, a.payload, a.len, a.msgID));
++			}
++			void SubmitECIESx25519Key (const uint8_t * key, uint64_t tag) override // Tunnel::Build
++			{
++				std::lock_guard<std::mutex> l (m_BuildKeysMutex);
++				m_BuildKeys[tag] = key;
++			}
++			void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg) override {}
++			void SetLeaseSetUpdated (bool post) override {}
++			bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag) override { return false; }
++
++			std::shared_ptr<const LocalLeaseSet> GetLeaseSet () override { return nullptr; }
++			std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return nullptr; }
++			CryptoKeyType GetRatchetsHighestCryptoType () const override { return 0; }
++
++			bool Decrypt (const uint8_t * encrypted, uint8_t * data, CryptoKeyType preferredCrypto) const override { return false; }
++			std::shared_ptr<const IdentityEx> GetIdentity () const override { return nullptr; }
++			bool SupportsEncryptionType (CryptoKeyType keyType) const override { return false; }
++			const uint8_t * GetEncryptionPublicKey (CryptoKeyType keyType) const override { return nullptr; }
++
++		protected:
++
++			void HandleI2NPMessage (const uint8_t * buf, size_t len) override {}
++			bool HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_t * payload, size_t len, uint32_t msgID,
++				i2p::garlic::ECIESX25519AEADRatchetSession * from) override { return false; }
++
++		private:
++
++			InimNetDbPair::GarlicHandler m_Handler, m_BuildReply;
++			std::mutex m_BuildKeysMutex;
++			std::unordered_map<uint64_t, i2p::data::Tag<32> > m_BuildKeys; // by tag; a few, the pair does not live long
++	};
++
++	std::shared_ptr<i2p::garlic::GarlicDestination> CreateNetDbEndpoint (InimNetDbPair::GarlicHandler handler,
++		InimNetDbPair::GarlicHandler buildReply)
++	{
++		return std::make_shared<InimNetDbEndpoint> (handler, buildReply);
++	}
++
++	class InimNetDbTunnels: public InimNetDbPair
++	{
++		public:
++
++			InimNetDbTunnels (GarlicHandler handler)
++			{
++				// as long as the router's exploratory ones, but never none
++				auto exploratory = i2p::tunnel::tunnels.GetExploratoryPool ();
++				if (!exploratory) return;
++				m_Pool = i2p::tunnel::tunnels.CreateTunnelPool (std::max (exploratory->GetNumInboundHops (), 1),
++					std::max (exploratory->GetNumOutboundHops (), 1), 2, 2, 0, 0, false); // two builds each, the first that is there is taken
++				m_Pool->SetLocalDestination (CreateNetDbEndpoint (handler, [](std::shared_ptr<I2NPMessage> msg) { i2p::HandleI2NPMessage (msg); }));
++				m_Pool->SetQuickBuild ();
++			}
++			~InimNetDbTunnels () { Close (); }
++
++			bool IsReady () override
++			{
++				if (!m_Pool) return false;
++				if (!m_Outbound) m_Outbound = m_Pool->GetNextOutboundTunnel ();
++				if (!m_Inbound) m_Inbound = m_Pool->GetNextInboundTunnel ();
++				if (!m_Outbound || !m_Inbound) return false;
++				if (m_Pool->IsActive ()) m_Pool->SetActive (false); // no more of them
++				return true;
++			}
++
++			bool CanUse (const RouterInfo& floodfill) override
++			{
++				return m_Outbound && m_Inbound && floodfill.GetIdentHash () != i2p::context.GetIdentHash () &&
++					(m_Outbound->GetFarEndTransports () & floodfill.GetCompatibleTransports (true)) &&
++					(m_Inbound->GetFarEndTransports () & floodfill.GetCompatibleTransports (false));
++			}
++
++			bool GetReplyPath (IdentHash& gateway, uint32_t& tunnelID) override
++			{
++				if (!m_Inbound) return false;
++				gateway = m_Inbound->GetNextIdentHash ();
++				tunnelID = m_Inbound->GetNextTunnelID ();
++				return true;
++			}
++
++			void Send (std::shared_ptr<const RouterInfo> floodfill, std::shared_ptr<I2NPMessage> msg) override
++			{
++				if (!m_Outbound || !floodfill || !msg) return;
++				auto wrapped = i2p::garlic::WrapECIESX25519MessageForRouter (msg, floodfill->GetIdentity ()->GetEncryptionPublicKey ());
++				if (wrapped) m_Outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0, wrapped);
++			}
++
++			void Close () override
++			{
++				if (!m_Pool) return;
++				// not to be used for anything else, for what they are left to live
++				for (auto& it: m_Pool->GetInboundTunnelsList ()) it->SetState (i2p::tunnel::eTunnelStateFailed);
++				for (auto& it: m_Pool->GetOutboundTunnelsList ()) it->SetState (i2p::tunnel::eTunnelStateFailed);
++				i2p::tunnel::tunnels.DeleteTunnelPool (m_Pool);
++				m_Pool = nullptr; m_Inbound = nullptr; m_Outbound = nullptr;
++			}
++
++		private:
++
++			std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
++			std::shared_ptr<i2p::tunnel::InboundTunnel> m_Inbound;
++			std::shared_ptr<i2p::tunnel::OutboundTunnel> m_Outbound;
++	};
++
++	static std::shared_ptr<I2NPMessage> CreateLookup (const IdentHash& key, uint8_t type, const std::vector<IdentHash>& excluded,
++		const IdentHash& gateway, uint32_t tunnelID, const uint8_t * replyKey, uint64_t replyTag)
++	{
++		auto m = NewI2NPMessage (32 + 32 + 1 + 4 + 2 + excluded.size ()*32 + 32 + 1 + 8);
++		uint8_t * buf = m->GetPayload ();
++		memcpy (buf, (const uint8_t *)key, 32); buf += 32;
++		memcpy (buf, (const uint8_t *)gateway, 32); buf += 32;
++		*buf++ = DATABASE_LOOKUP_DELIVERY_FLAG | type | DATABASE_LOOKUP_ECIES_FLAG;
++		htobe32buf (buf, tunnelID); buf += 4;
++		htobe16buf (buf, excluded.size ()); buf += 2;
++		for (const auto& it: excluded) { memcpy (buf, (const uint8_t *)it, 32); buf += 32; }
++		memcpy (buf, replyKey, 32); buf += 32;
++		*buf++ = 1; // one tag
++		memcpy (buf, &replyTag, 8); buf += 8;
++		m->len += buf - m->GetPayload ();
++		m->FillI2NPMessageHeader (eI2NPDatabaseLookup);
++		return m;
++	}
++
++	static std::shared_ptr<I2NPMessage> CreateStore (const IdentHash& key, const std::vector<uint8_t>& record)
++	{
++		// no reply token: nothing is flooded further, and a confirmation would say nothing
++		// (a Java floodfill confirms what it refuses)
++		auto m = NewI2NPMessage (DATABASE_STORE_HEADER_SIZE + record.size ());
++		uint8_t * buf = m->GetPayload ();
++		memcpy (buf + DATABASE_STORE_KEY_OFFSET, (const uint8_t *)key, 32);
++		buf[DATABASE_STORE_TYPE_OFFSET] = NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
++		htobe32buf (buf + DATABASE_STORE_REPLY_TOKEN_OFFSET, 0);
++		memcpy (buf + DATABASE_STORE_HEADER_SIZE, record.data (), record.size ());
++		m->len += DATABASE_STORE_HEADER_SIZE + record.size ();
++		m->FillI2NPMessageHeader (eI2NPDatabaseStore);
++		return m;
++	}
++
++	// One netdb.put or netdb.get, from its tunnels to its last answer. Thread of InimNetDb.
++	class InimNetDbOperation: public std::enable_shared_from_this<InimNetDbOperation>
++	{
++		public:
++
++			typedef InimNetDb::End End;
++
++			InimNetDbOperation (InimNetDb& owner, FloodfillKind kind, size_t num):
++				m_Owner (owner), m_Kind (kind), m_Num (num), m_RequestTime (i2p::util::GetMonotonicMilliseconds ()) {}
++
++			void SetPut (std::vector<uint8_t>&& record, const IdentHash& key, uint32_t day, InimNetDb::PutComplete complete)
++			{
++				m_Record = std::move (record);
++				m_PutComplete = complete;
++				AddPlace (key, day);
++			}
++
++			void SetGet (const std::vector<IdentHash>& keys, uint32_t day, InimNetDb::SlotComplete slotComplete, InimNetDb::GetComplete complete)
++			{
++				m_SlotComplete = slotComplete;
++				m_GetComplete = complete;
++				for (const auto& it: keys) AddPlace (it, day);
++			}
++
++			bool IsBuilding () const { return !m_IsReady && !m_IsFinished; }
++			bool IsFinished () const { return m_IsFinished; }
++			uint64_t GetRequestTime () const { return m_RequestTime; }
++
++			void Start (uint64_t ts) { CreatePair (ts); }
++
++			void Tick (uint64_t ts)
++			{
++				if (m_IsFinished) return;
++				if (ts >= m_RequestTime + m_Owner.GetTimes ().total)
++				{
++					Finish (m_IsReady ? End::Timeout : End::NoTunnels);
++					return;
++				}
++				if (!m_IsReady)
++				{
++					if (m_Pair->IsReady ())
++					{
++						m_IsReady = true;
++						m_PeersVersion++;
++						if (m_Places.front ().search->IsNobodyKnown ())
++						{
++							Finish (End::NoFloodfills);
++							return;
++						}
++					}
++					else
++					{
++						if (ts >= m_PairTime + m_Owner.GetTimes ().tunnels) Finish (End::NoTunnels);
++						return;
++					}
++				}
++				HandleTimeouts (ts);
++				if (m_IsFinished || !m_IsReady) return;
++				bool isDone = true;
++				for (size_t i = 0; i < m_Places.size (); i++)
++				{
++					Advance (i, ts);
++					if (m_Places[i].phase != Phase::Done) isDone = false;
++				}
++				if (!isDone) return;
++				bool isNobody = m_PutComplete ? !m_NumSent :
++					std::all_of (m_Places.begin (), m_Places.end (), [](const auto& it) { return !it.slot.asked; });
++				Finish (isNobody ? End::NoFloodfills : End::Done);
++			}
++
++			void Finish (End end)
++			{
++				if (m_IsFinished) return;
++				m_IsFinished = true;
++				if (m_Pair) m_Pair->Close ();
++				m_Pair = nullptr;
++				m_Questions.clear ();
++				LogPrint (eLogInfo, "InimNetDb: ", m_PutComplete ? "put" : "get", " (", m_Kind == RouterInfo::eImplementationJava ? "java" : "i2pd",
++					", ", m_Places.size (), "x", m_Num, ") -> ", InimNetDb::GetEndName (end), ", ", m_NumSent + m_NumQuestions, " messages, ",
++					m_NumPairs, " pairs of tunnels, ", i2p::util::GetMonotonicMilliseconds () - m_RequestTime, " ms");
++				if (m_PutComplete)
++					m_PutComplete (end, m_NumSent);
++				else
++				{
++					for (auto& it: m_Places)
++						if (it.phase != Phase::Done) Complete (it);
++					m_GetComplete (end);
++				}
++				m_PutComplete = nullptr; m_SlotComplete = nullptr; m_GetComplete = nullptr;
++			}
++
++			void Drop () // the router stops: nobody is called
++			{
++				m_IsFinished = true;
++				if (m_Pair) m_Pair->Close ();
++				m_Pair = nullptr;
++			}
++
++			void HandleGarlic (int pair, std::shared_ptr<I2NPMessage> msg)
++			{
++				if (m_IsFinished || pair != m_NumPairs || !msg) return;
++				uint64_t tag;
++				if (!OneTimeAnswer::GetTag (msg, tag)) return;
++				auto it = m_Questions.find (tag);
++				if (it == m_Questions.end ()) return; // too late, or not ours
++				OneTimeAnswer a;
++				if (!a.Open (msg, it->second.replyKey)) return;
++				auto q = it->second;
++				m_Questions.erase (it); // the first good answer counts
++				m_IsAnswered = true;
++				m_SilentInRow.clear ();
++				if (a.payload)
++					HandleAnswer (q, a.typeID, a.payload, a.len);
++				else
++					HandleNoAnswer (q);
++			}
++
++		private:
++
++			enum class Phase { Search, Fetch, Done };
++
++			struct Fetch
++			{
++				IdentHash floodfill;
++				int tries = 0, pending = 0;
++				bool isAnswered = false, isReplaced = false;
++			};
++
++			struct Place
++			{
++				InimNetDb::Slot slot;
++				IdentHash nearKey; // asked for while searching
++				std::unique_ptr<NearestFloodfills> search;
++				NearestFloodfills::Peers peers; // known nearest, see GetPeers
++				int peersVersion = 0;
++				Phase phase = Phase::Search;
++				std::vector<IdentHash> guides; // that answered
++				std::vector<Fetch> fetches;
++				size_t numSpare = 0;
++			};
++
++			struct Question
++			{
++				enum Type { eGuide, eLearn, eFetch } type;
++				size_t place;
++				NearestFloodfills::Question guide; // eGuide
++				IdentHash hash, floodfill; // eLearn: whose RouterInfo; eFetch, eLearn: who is asked
++				uint8_t replyKey[32];
++				uint64_t time;
++				bool isLate = false;
++			};
++
++			struct Wanted // the RouterInfo of a floodfill that was named
++			{
++				std::set<size_t> places;
++				IdentHash guide; // the first that named it
++				int tries = 0, pending = 0;
++			};
++
++			void AddPlace (const IdentHash& key, uint32_t day)
++			{
++				Place place;
++				place.slot.key = key;
++				place.nearKey.Fill (0);
++				auto routingKey = CreateRoutingKeyForDay (key, day);
++				place.search = std::make_unique<NearestFloodfills> (routingKey, m_Kind, m_Num,
++					[this, i = m_Places.size ()](const IdentHash& p, size_t num) { return GetPeers (i, p, num); });
++				m_Places.push_back (std::move (place));
++			}
++
++			// The router knows thousands of floodfills: they are looked through once for a pair of
++			// tunnels, and again after one was learned.
++			const NearestFloodfills::Peers& GetPeers (size_t i, const IdentHash& p, size_t num)
++			{
++				auto& place = m_Places[i];
++				if (m_Pair && place.peersVersion != m_PeersVersion)
++				{
++					place.peersVersion = m_PeersVersion;
++					place.peers.clear ();
++					for (auto& it: m_Owner.GetFloodfills (p, num, *m_Pair))
++					{
++						place.peers.push_back ({it->GetIdentHash (), it->GetImplementation ()});
++						m_Floodfills[it->GetIdentHash ()] = it;
++					}
++				}
++				return place.peers;
++			}
++
++			void CreatePair (uint64_t ts)
++			{
++				if (m_Pair) m_Pair->Close ();
++				m_NumPairs++;
++				m_PairTime = ts;
++				m_IsReady = false;
++				m_IsAnswered = false;
++				m_SilentInRow.clear ();
++				m_Questions.clear ();
++				std::weak_ptr<InimNetDbOperation> w = shared_from_this ();
++				m_Pair = m_Owner.CreatePair ([w, gate = m_Owner.m_Gate, pair = m_NumPairs](std::shared_ptr<I2NPMessage> msg)
++					{
++						auto op = w.lock ();
++						if (op) gate->Post ([op, pair, msg]() { op->HandleGarlic (pair, msg); });
++					});
++			}
++
++			bool Ask (Question&& q, const IdentHash& key, uint8_t type, const IdentHash& floodfill,
++				const std::vector<IdentHash>& excluded, uint64_t ts)
++			{
++				auto it = m_Floodfills.find (floodfill);
++				IdentHash gateway; uint32_t tunnelID;
++				if (it == m_Floodfills.end () || !m_Pair->GetReplyPath (gateway, tunnelID)) return false;
++				uint64_t tag;
++				RAND_bytes (q.replyKey, 32);
++				RAND_bytes ((uint8_t *)&tag, 8);
++				q.time = ts;
++				auto msg = CreateLookup (key, type, excluded, gateway, tunnelID, q.replyKey, tag);
++				m_Questions.emplace (tag, std::move (q));
++				m_NumQuestions++;
++				m_Pair->Send (it->second, msg);
++				return true;
++			}
++
++			void HandleTimeouts (uint64_t ts)
++			{
++				std::vector<Question> late, silent;
++				for (auto it = m_Questions.begin (); it != m_Questions.end ();)
++				{
++					auto& q = it->second;
++					if (ts >= q.time + m_Owner.GetTimes ().question)
++					{
++						silent.push_back (q);
++						it = m_Questions.erase (it);
++						continue;
++					}
++					if (!q.isLate && ts >= q.time + m_Owner.GetTimes ().late)
++					{
++						q.isLate = true;
++						late.push_back (q);
++					}
++					++it;
++				}
++				for (const auto& it: silent) m_SilentInRow.insert (it.floodfill);
++				if (!silent.empty () && m_NumPairs < INIM_NETDB_MAX_PAIRS &&
++					(!m_IsAnswered || m_SilentInRow.size () >= INIM_NETDB_MAX_SILENT))
++				{
++					// rather these tunnels than all of them
++					for (auto& it: m_Places)
++					{
++						it.search->Reset ();
++						for (auto& f: it.fetches)
++							if (!f.isAnswered && !f.isReplaced) f.tries = f.pending = 0;
++					}
++					m_Wanted.clear ();
++					CreatePair (ts);
++					return;
++				}
++				for (auto& q: late) HandleLate (q, ts);
++				for (auto& q: silent) HandleNoAnswer (q);
++			}
++
++			// no answer yet: it is asked for once more meanwhile, the first of the two counts
++			void HandleLate (const Question& q, uint64_t ts)
++			{
++				switch (q.type)
++				{
++					case Question::eGuide: m_Places[q.place].search->HandleLate (q.guide); break;
++					case Question::eLearn:
++					{
++						auto it = m_Wanted.find (q.hash);
++						if (it != m_Wanted.end ()) AskToLearn (q.hash, it->second);
++						break;
++					}
++					case Question::eFetch:
++						for (auto& it: m_Places[q.place].fetches)
++							if (it.floodfill == q.floodfill && !it.isAnswered) AskToFetch (q.place, it, ts);
++					break;
++				}
++			}
++
++			void HandleNoAnswer (const Question& q)
++			{
++				switch (q.type)
++				{
++					case Question::eGuide: m_Places[q.place].search->HandleSilence (q.guide); break;
++					case Question::eLearn: HandleNotLearned (q.hash); break;
++					case Question::eFetch:
++						for (auto& it: m_Places[q.place].fetches)
++							if (it.floodfill == q.floodfill && it.pending) it.pending--; // Advance goes on
++					break;
++				}
++			}
++
++			bool AskToFetch (size_t i, Fetch& f, uint64_t ts) // false: no more
++			{
++				if (f.tries >= INIM_NETDB_FETCH_TRIES) return false;
++				f.tries++;
++				Question q;
++				q.type = Question::eFetch;
++				q.place = i; q.hash = m_Places[i].slot.key; q.floodfill = f.floodfill;
++				if (!Ask (std::move (q), m_Places[i].slot.key, DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP, f.floodfill, {f.floodfill}, ts)) return false;
++				f.pending++;
++				return true;
++			}
++
++			void HandleAnswer (const Question& q, uint8_t typeID, const uint8_t * buf, size_t len)
++			{
++				const IdentHash& key = q.type == Question::eGuide ? m_Places[q.place].nearKey :
++					q.type == Question::eLearn ? q.hash : m_Places[q.place].slot.key;
++				if (len < 33 || memcmp (buf, (const uint8_t *)key, 32)) // not what was asked
++				{
++					HandleNoAnswer (q);
++					return;
++				}
++				if (typeID == eI2NPDatabaseSearchReply)
++				{
++					if (q.type == Question::eGuide)
++					{
++						std::vector<IdentHash> named;
++						size_t num = std::min ((size_t)buf[32], (len - 33)/32);
++						for (size_t i = 0; i < num; i++) named.push_back (IdentHash (buf + 33 + i*32));
++						auto wanted = m_Places[q.place].search->HandleAnswer (q.guide, named);
++						m_Places[q.place].guides.push_back (q.guide.guide);
++						for (const auto& it: wanted) Learn (it, q.place, q.guide.guide);
++					}
++					else if (q.type == Question::eLearn)
++						HandleNotLearned (q.hash);
++					else
++						SetFetched (q, nullptr);
++					return;
++				}
++				if (typeID == eI2NPDatabaseStore && len >= DATABASE_STORE_HEADER_SIZE)
++				{
++					uint8_t storeType = buf[DATABASE_STORE_TYPE_OFFSET];
++					size_t offset = DATABASE_STORE_HEADER_SIZE;
++					if (bufbe32toh (buf + DATABASE_STORE_REPLY_TOKEN_OFFSET)) offset += 36;
++					if (offset < len)
++					{
++						if (q.type == Question::eLearn && !storeType)
++						{
++							auto r = m_Owner.Learn (q.hash, buf + offset, len - offset, *m_Pair);
++							SetLearned (q.hash, r != nullptr);
++							return;
++						}
++						if (q.type == Question::eFetch && storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
++						{
++							IdentHash h; uint32_t published;
++							if (ParseEncryptedLeaseSet (buf + offset, len - offset, h, published) && h == q.hash)
++							{
++								SetFetched (q, std::make_shared<const std::vector<uint8_t> > (buf + offset, buf + len));
++								return;
++							}
++							// something else under this hash: neither a copy nor none
++							SetFetched (q, std::make_shared<const std::vector<uint8_t> > ());
++							return;
++						}
++					}
++				}
++				HandleNoAnswer (q);
++			}
++
++			// a RouterInfo named by "guide" for a place: the guide has it, or it could not name it
++			void Learn (const IdentHash& hash, size_t place, const IdentHash& guide)
++			{
++				auto& w = m_Wanted[hash];
++				bool isNew = w.places.empty ();
++				w.places.insert (place);
++				if (!isNew) return;
++				w.guide = guide;
++				AskToLearn (hash, w);
++			}
++
++			// once more, of another guide of the place if there is one; false: no more
++			bool AskToLearn (const IdentHash& hash, Wanted& w)
++			{
++				if (w.tries >= INIM_NETDB_LEARN_TRIES) return false;
++				Question q;
++				q.type = Question::eLearn;
++				q.place = *w.places.begin (); q.hash = hash; q.floodfill = w.guide;
++				if (w.tries)
++					for (const auto& g: m_Places[q.place].guides)
++						if (g != w.guide) { q.floodfill = g; break; }
++				w.tries++;
++				auto floodfill = q.floodfill;
++				if (!Ask (std::move (q), hash, DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP, floodfill, {floodfill},
++					i2p::util::GetMonotonicMilliseconds ())) return false;
++				w.pending++;
++				return true;
++			}
++
++			void HandleNotLearned (const IdentHash& hash)
++			{
++				auto it = m_Wanted.find (hash);
++				if (it == m_Wanted.end ()) return;
++				if (it->second.pending) it->second.pending--;
++				if (!AskToLearn (hash, it->second) && !it->second.pending) SetLearned (hash, false);
++			}
++
++			void SetLearned (const IdentHash& hash, bool isFloodfill)
++			{
++				auto it = m_Wanted.find (hash);
++				if (it == m_Wanted.end ()) return;
++				auto places = std::move (it->second.places);
++				m_Wanted.erase (it);
++				if (isFloodfill) m_PeersVersion++;
++				for (auto i: places) m_Places[i].search->HandleLearned (hash, isFloodfill);
++			}
++
++			void SetFetched (const Question& q, std::shared_ptr<const std::vector<uint8_t> > copy) // null: it holds none
++			{
++				auto& place = m_Places[q.place];
++				if (place.phase == Phase::Done) return;
++				for (auto& it: place.fetches)
++					if (it.floodfill == q.floodfill && !it.isAnswered)
++					{
++						it.isAnswered = true;
++						if (!copy)
++							place.slot.none++;
++						else if (!copy->empty () && !std::any_of (place.slot.copies.begin (), place.slot.copies.end (),
++							[&copy](const auto& c) { return *c == *copy; }))
++							place.slot.copies.push_back (copy);
++						return;
++					}
++			}
++
++			void Advance (size_t i, uint64_t ts)
++			{
++				auto& place = m_Places[i];
++				if (place.phase == Phase::Search)
++				{
++					bool isTimeOver = ts >= m_RequestTime + m_Owner.GetTimes ().search;
++					if (!isTimeOver && !place.search->IsDone ())
++					{
++						NearestFloodfills::Question g;
++						while (place.search->GetNextQuestion (g))
++						{
++							if (place.nearKey.IsZero ()) place.nearKey = FindNearKey (place.search->GetPlace (), GetToday ());
++							Question q;
++							q.type = Question::eGuide;
++							q.place = i; q.guide = g; q.floodfill = g.guide;
++							if (!Ask (std::move (q), place.nearKey, DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP, g.guide, g.excluded, ts))
++								place.search->HandleSilence (g);
++						}
++						return;
++					}
++					auto nearest = place.search->GetNearest ();
++					if (m_PutComplete)
++					{
++						for (const auto& it: nearest)
++						{
++							m_Pair->Send (m_Floodfills[it], CreateStore (place.slot.key, m_Record));
++							m_NumSent++;
++						}
++						place.phase = Phase::Done;
++						return;
++					}
++					for (const auto& it: nearest)
++						place.fetches.push_back (Fetch{it});
++					place.phase = Phase::Fetch;
++				}
++				if (place.phase == Phase::Fetch)
++				{
++					bool isPending = false;
++					for (size_t n = 0; n < place.fetches.size (); n++) // a spare one is asked in its turn
++					{
++						auto& f = place.fetches[n];
++						if (f.isAnswered || f.isReplaced) continue;
++						if (f.pending || AskToFetch (i, f, ts)) { isPending = true; continue; }
++						f.isReplaced = true; // it does not answer: the next nearest instead
++						if (place.numSpare >= INIM_NETDB_MAX_SPARE) continue;
++						place.numSpare++;
++						std::set<IdentHash> asked;
++						for (const auto& it: place.fetches) asked.insert (it.floodfill);
++						auto next = place.search->GetNext (asked);
++						if (!next.IsZero ()) place.fetches.push_back (Fetch{next}); // f is not valid any more
++					}
++					if (!isPending) Complete (place);
++				}
++			}
++
++			void Complete (Place& place)
++			{
++				place.phase = Phase::Done;
++				place.slot.asked = 0;
++				for (const auto& it: place.fetches)
++					if (it.tries || it.isReplaced) place.slot.asked++;
++				if (m_SlotComplete) m_SlotComplete (place.slot);
++			}
++
++			static uint32_t GetToday () { return i2p::util::GetSecondsSinceEpoch ()/(24*60*60); }
++
++		private:
++
++			InimNetDb& m_Owner;
++			FloodfillKind m_Kind;
++			size_t m_Num;
++			uint64_t m_RequestTime, m_PairTime = 0;
++			std::vector<uint8_t> m_Record; // put
++			int m_NumSent = 0;
++			InimNetDb::PutComplete m_PutComplete;
++			InimNetDb::SlotComplete m_SlotComplete;
++			InimNetDb::GetComplete m_GetComplete;
++			std::vector<Place> m_Places;
++			std::shared_ptr<InimNetDbPair> m_Pair;
++			int m_NumPairs = 0, m_PeersVersion = 0;
++			size_t m_NumQuestions = 0; // for the log
++			bool m_IsReady = false, m_IsFinished = false;
++			bool m_IsAnswered = false; // anything through the present pair
++			std::set<IdentHash> m_SilentInRow; // since its last answer
++			std::unordered_map<uint64_t, Question> m_Questions; // by reply tag
++			std::unordered_map<IdentHash, std::shared_ptr<const RouterInfo> > m_Floodfills;
++			std::unordered_map<IdentHash, Wanted> m_Wanted;
++	};
++
++	InimNetDb::InimNetDb ():
++		InimNetDb ([](InimNetDbPair::GarlicHandler handler) { return std::make_shared<InimNetDbTunnels> (handler); },
++			[](const IdentHash& place, size_t num, const std::function<bool (const std::shared_ptr<RouterInfo>&)>& filter)
++				{ return netdb.GetClosestFloodfillsToPlace (place, num, filter); }, InimNetDbTimes ())
++	{
++	}
++
++	InimNetDb::InimNetDb (PairFactory pairs, Floodfills floodfills, const InimNetDbTimes& times):
++		RunnableServiceWithWork ("InimNetDb"), m_Pairs (pairs), m_Floodfills (floodfills), m_Times (times),
++		m_Timer (GetIOService ()), m_Gate (std::make_shared<Gate> ())
++	{
++	}
++
++	InimNetDb::~InimNetDb ()
++	{
++		Stop ();
++	}
++
++	void InimNetDb::Start ()
++	{
++		if (IsRunning ()) return;
++		m_Gate->service = &GetIOService ();
++		StartIOService ();
++	}
++
++	void InimNetDb::Stop ()
++	{
++		if (!IsRunning ()) return;
++		{
++			std::lock_guard<std::mutex> l (m_Gate->mutex);
++			m_Gate->service = nullptr;
++		}
++		StopIOService ();
++		for (auto& it: m_Running) it->Drop ();
++		m_Running.clear ();
++		m_Waiting.clear ();
++	}
++
++	const char * InimNetDb::GetEndName (End end)
++	{
++		switch (end)
++		{
++			case End::Done: return "done";
++			case End::NoTunnels: return "no_tunnels";
++			case End::NoFloodfills: return "no_floodfills";
++			case End::Timeout: return "timeout";
++			case End::Busy: return "busy";
++		}
++		return "";
++	}
++
++	void InimNetDb::Put (std::vector<uint8_t> record, FloodfillKind kind, size_t num, PutComplete complete)
++	{
++		IdentHash key; uint32_t published;
++		if (!ParseEncryptedLeaseSet (record.data (), record.size (), key, published)) return; // checked by the caller
++		auto op = std::make_shared<InimNetDbOperation> (*this, kind, num);
++		op->SetPut (std::move (record), key, published/(24*60*60), complete);
++		m_Gate->Post ([this, op]() { Enqueue (op); });
++	}
++
++	void InimNetDb::Get (std::vector<IdentHash> keys, uint32_t day, FloodfillKind kind, size_t num,
++		SlotComplete slotComplete, GetComplete complete)
++	{
++		auto op = std::make_shared<InimNetDbOperation> (*this, kind, num);
++		op->SetGet (keys, day, slotComplete, complete);
++		m_Gate->Post ([this, op]() { Enqueue (op); });
++	}
++
++	void InimNetDb::Enqueue (std::shared_ptr<InimNetDbOperation> op)
++	{
++		if (m_Waiting.size () >= INIM_NETDB_MAX_WAITING)
++		{
++			op->Finish (End::Busy);
++			return;
++		}
++		m_Waiting.push_back (op);
++		Schedule ();
++	}
++
++	void InimNetDb::Schedule ()
++	{
++		auto ts = i2p::util::GetMonotonicMilliseconds ();
++		size_t building = std::count_if (m_Running.begin (), m_Running.end (), [](const auto& it) { return it->IsBuilding (); });
++		while (!m_Waiting.empty ())
++		{
++			if (ts >= m_Waiting.front ()->GetRequestTime () + m_Times.start)
++			{
++				m_Waiting.front ()->Finish (End::Busy);
++				m_Waiting.pop_front ();
++				continue;
++			}
++			if (m_Running.size () >= INIM_NETDB_MAX_RUNNING || building >= INIM_NETDB_MAX_BUILDING) break;
++			auto op = m_Waiting.front ();
++			m_Waiting.pop_front ();
++			op->Start (ts);
++			m_Running.push_back (op);
++			building++;
++		}
++		if (!m_IsTicking && !m_Running.empty ())
++		{
++			m_IsTicking = true;
++			m_Timer.expires_after (std::chrono::milliseconds (m_Times.tick));
++			m_Timer.async_wait ([this](const boost::system::error_code& ecode) { HandleTick (ecode); });
++		}
++	}
++
++	void InimNetDb::HandleTick (const boost::system::error_code& ecode)
++	{
++		m_IsTicking = false;
++		if (ecode == boost::asio::error::operation_aborted) return;
++		auto ts = i2p::util::GetMonotonicMilliseconds ();
++		for (auto it = m_Running.begin (); it != m_Running.end ();)
++		{
++			(*it)->Tick (ts);
++			if ((*it)->IsFinished ()) it = m_Running.erase (it);
++			else ++it;
++		}
++		Schedule ();
++	}
++
++	std::vector<std::shared_ptr<const RouterInfo> > InimNetDb::GetFloodfills (const IdentHash& place, size_t num, InimNetDbPair& pair)
++	{
++		auto res = m_Floodfills (place, num, [&pair, this](const std::shared_ptr<RouterInfo>& r)
++			{
++				return r && r->IsECIES () && !r->IsUnreachable () && !r->GetProfile ()->IsUnreachable () && pair.CanUse (*r) &&
++					!m_Learned.count (r->GetIdentHash ());
++			});
++		auto ts = i2p::util::GetMonotonicMilliseconds ();
++		for (auto it = m_Learned.begin (); it != m_Learned.end ();)
++		{
++			if (ts > it->second.second + INIM_NETDB_LEARNED_TIME)
++			{
++				it = m_Learned.erase (it);
++				continue;
++			}
++			if (pair.CanUse (*it->second.first)) res.push_back (it->second.first);
++			++it;
++		}
++		std::sort (res.begin (), res.end (), [&place](const auto& a, const auto& b)
++			{ return IsNearer (a->GetIdentHash (), b->GetIdentHash (), place); });
++		if (res.size () > num) res.resize (num);
++		return res;
++	}
++
++	std::shared_ptr<const RouterInfo> InimNetDb::Learn (const IdentHash& hash, const uint8_t * buf, size_t len, InimNetDbPair& pair)
++	{
++		if (len < 2) return nullptr;
++		size_t size = bufbe16toh (buf);
++		if (size > len - 2) return nullptr;
++		uint8_t uncompressed[MAX_RI_BUFFER_SIZE];
++		GzipInflator inflator;
++		size_t l = inflator.Inflate (buf + 2, size, uncompressed, MAX_RI_BUFFER_SIZE);
++		if (!l || l >= MAX_RI_BUFFER_SIZE) return nullptr;
++		auto r = std::make_shared<RouterInfo> (uncompressed, l); // verifies the signature
++		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
++		if (r->IsUnreachable () || r->GetIdentHash () != hash || !r->IsFloodfill () || !r->IsECIES () ||
++			!r->HasValidAddresses () || !pair.CanUse (*r) ||
++			r->GetTimestamp () > ts + NETDB_EXPIRATION_TIMEOUT_THRESHOLD*1000LL ||
++			ts > r->GetTimestamp () + NETDB_MAX_EXPIRATION_TIMEOUT*1000LL) return nullptr;
++		if (m_Learned.size () >= INIM_NETDB_MAX_LEARNED) // the oldest goes
++			m_Learned.erase (std::min_element (m_Learned.begin (), m_Learned.end (),
++				[](const auto& a, const auto& b) { return a.second.second < b.second.second; }));
++		m_Learned[hash] = { r, i2p::util::GetMonotonicMilliseconds () };
++		return r;
++	}
++}
++}
+diff --git a/libi2pd_client/InimNetDb.h b/libi2pd_client/InimNetDb.h
+new file mode 100644
+index 00000000..86c0e2a2
+--- /dev/null
++++ b/libi2pd_client/InimNetDb.h
+@@ -0,0 +1,222 @@
++/*
++* INIM fork F-13: the network database for INIM's request box (ADR-024, ADR-025 A8, A9;
++* docs/plans/f13-netdb.md): puts one type-5 LeaseSet the core built to the nearest
++* floodfills of a day, and reads every different copy the nearest ones hold.
++*
++* Nothing of it goes through the router's own network database requests or its LeaseSet
++* cache. Each operation has a pair of tunnels of its own, built for it.
++*/
++
++#ifndef INIM_NETDB_H__
++#define INIM_NETDB_H__
++
++#include <cstdint>
++#include <deque>
++#include <functional>
++#include <list>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <unordered_map>
++#include <vector>
++#include <boost/asio.hpp>
++#include "Identity.h"
++#include "RouterInfo.h"
++#include "I2NPProtocol.h"
++#include "Garlic.h"
++#include "util.h"
++
++// In libi2pd_client for the reason InimCbor.h gives: nothing in libi2pd refers to it.
++
++namespace i2p
++{
++namespace inim
++{
++	using i2p::data::IdentHash;
++	using i2p::data::RouterInfo;
++	typedef RouterInfo::Implementation FloodfillKind;
++
++	const size_t INIM_NETDB_MAX_KEYS = 8; // of one netdb.get
++	const size_t INIM_NETDB_MAX_FLOODFILLS = 8; // of one operation
++	const size_t INIM_NETDB_MAX_RECORD = 4096; // bytes of a LeaseSet
++	const size_t INIM_NETDB_MIN_RECORD = 2 + 32 + 4 + 2 + 2 + 2 + 64; // sig type, blinded key, published, expires, flags, length, signature
++	const uint32_t INIM_NETDB_MAX_DAY = 0xFFFFFFFF/(24*60*60); // the last a LeaseSet's published can name
++	const int INIM_NETDB_NEAR_KEY_BITS = 14; // a hash near a place, see FindNearKey
++
++	// the routing key of a hash on a UTC day (days since 1970-01-01)
++	IdentHash CreateRoutingKeyForDay (const IdentHash& ident, uint32_t day);
++
++	// A floodfill names the ones it knows nearest to a hash on ITS today. A slot of another day
++	// lies elsewhere, and a slot's hash is nobody's business but the final floodfills'. So a
++	// random hash is looked for whose routing key today begins as the place does
++	// (INIM_NETDB_NEAR_KEY_BITS; about 16 000 hashes, some milliseconds), and that one is asked for.
++	IdentHash FindNearKey (const IdentHash& place, uint32_t today);
++
++	// structure only: type 5's blinded RedDSA key, lengths; the hash it is stored under and its published
++	bool ParseEncryptedLeaseSet (const uint8_t * buf, size_t len, IdentHash& key, uint32_t& published);
++
++	// The search for the floodfills of a kind nearest to a place, without tunnels, timers or
++	// messages. A router knows some of the floodfills only, the writer others than the reader:
++	// the nearest known are asked for the ones they know, those nearer than ours are learned,
++	// and so on until two floodfills name none that we miss.
++	class NearestFloodfills
++	{
++		public:
++
++			typedef std::vector<std::pair<IdentHash, FloodfillKind> > Peers; // nearest first
++			typedef std::function<Peers (const IdentHash& place, size_t num)> KnownPeers;
++
++			struct Question
++			{
++				IdentHash guide;
++				std::vector<IdentHash> excluded; // the ones we know nearest to the place
++				int version;
++			};
++
++			NearestFloodfills (const IdentHash& place, FloodfillKind kind, size_t num, KnownPeers known);
++
++			bool GetNextQuestion (Question& q); // false: none now
++			// the guide named these; returned: those to be learned (their RouterInfo)
++			std::vector<IdentHash> HandleAnswer (const Question& q, const std::vector<IdentHash>& named);
++			void HandleLate (const Question& q); // no answer yet: another may be asked
++			void HandleSilence (const Question& q); // no answer: not among the nearest
++			void HandleLearned (const IdentHash& hash, bool isFloodfill);
++			void Reset (); // the tunnels were to blame: everybody may be asked again
++
++			bool IsNobodyKnown () const { return GetPeers ().empty (); }
++			bool IsDone ();
++			std::vector<IdentHash> GetNearest (); // at most num
++			IdentHash GetNext (const std::set<IdentHash>& excluded); // the nearest of the kind besides these, zero if none
++			const IdentHash& GetPlace () const { return m_Place; }
++			size_t GetNumAsked () const { return m_NumAsked; }
++
++		private:
++
++			void Update ();
++			Peers GetPeers () const;
++
++		private:
++
++			IdentHash m_Place;
++			FloodfillKind m_Kind;
++			size_t m_Num;
++			KnownPeers m_Known;
++			std::vector<IdentHash> m_Nearest;
++			int m_Version = 0, m_Confirmed = 0, m_ConfirmedVersion = 0;
++			size_t m_NumAsked = 0, m_NumPending = 0;
++			std::set<IdentHash> m_Asked, m_Silent, m_Useless, m_Wanted;
++			std::set<std::pair<IdentHash, int> > m_Late;
++	};
++
++	// A pair of tunnels of one operation. The real one is made of a tunnel pool of its own; the
++	// tests have one without tunnels.
++	class InimNetDbPair
++	{
++		public:
++
++			typedef std::function<void (std::shared_ptr<I2NPMessage>)> GarlicHandler; // any thread
++
++			virtual ~InimNetDbPair () {}
++			virtual bool IsReady () = 0; // both tunnels
++			virtual bool CanUse (const RouterInfo& floodfill) = 0; // both tunnels reach it, and it is not us
++			virtual bool GetReplyPath (IdentHash& gateway, uint32_t& tunnelID) = 0;
++			virtual void Send (std::shared_ptr<const RouterInfo> floodfill, std::shared_ptr<I2NPMessage> msg) = 0;
++			virtual void Close () = 0;
++	};
++
++	// what stands at the end of the real pair's tunnels; "buildReply" gets the answers to the
++	// building of its outbound tunnels that come through its inbound ones. For the tests
++	std::shared_ptr<i2p::garlic::GarlicDestination> CreateNetDbEndpoint (InimNetDbPair::GarlicHandler handler,
++		InimNetDbPair::GarlicHandler buildReply);
++
++	struct InimNetDbTimes // milliseconds
++	{
++		uint64_t tick = 200, late = 2500, question = 6000, // from a question to another one instead, to giving it up
++			tunnels = 25000, // for a pair of tunnels
++			start = 35000, // from the request: an operation that still waits is not begun
++			search = 45000, // from the request: the nearest known have to do
++			total = 57000; // from the request to the answer, whatever there is
++	};
++
++	class InimNetDbOperation;
++
++	class InimNetDb: private i2p::util::RunnableServiceWithWork
++	{
++		public:
++
++			// how an operation ended; whatever it is, the numbers say what was done
++			enum class End { Done, NoTunnels, NoFloodfills, Timeout, Busy };
++
++			struct Slot
++			{
++				IdentHash key;
++				std::vector<std::shared_ptr<const std::vector<uint8_t> > > copies; // every different one
++				int asked = 0, none = 0; // floodfills asked; of them, those that said they hold none
++			};
++			typedef std::function<void (const Slot& slot)> SlotComplete;
++			typedef std::function<void (End end)> GetComplete;
++			typedef std::function<void (End end, int sent)> PutComplete;
++			typedef std::function<std::shared_ptr<InimNetDbPair> (InimNetDbPair::GarlicHandler)> PairFactory;
++			typedef std::function<std::vector<std::shared_ptr<const RouterInfo> > (const IdentHash& place, size_t num,
++				const std::function<bool (const std::shared_ptr<RouterInfo>&)>& filter)> Floodfills;
++
++			InimNetDb (); // the router's
++			InimNetDb (PairFactory pairs, Floodfills floodfills, const InimNetDbTimes& times); // tests
++			~InimNetDb ();
++
++			void Start ();
++			void Stop (); // for good
++
++			// any thread; the handlers are called in the thread of this object, once each (a slot's
++			// once per key, before the end), never after Stop
++			void Put (std::vector<uint8_t> record, FloodfillKind kind, size_t num, PutComplete complete);
++			void Get (std::vector<IdentHash> keys, uint32_t day, FloodfillKind kind, size_t num,
++				SlotComplete slotComplete, GetComplete complete);
++
++			static const char * GetEndName (End end);
++
++		private:
++
++			// posts into the thread of this object while it runs: a message may come out of a
++			// tunnel in another thread when it stops
++			struct Gate
++			{
++				std::mutex mutex;
++				boost::asio::io_context * service = nullptr;
++				void Post (std::function<void ()> f)
++				{
++					std::lock_guard<std::mutex> l (mutex);
++					if (service) boost::asio::post (*service, std::move (f));
++				}
++			};
++
++			// the operations' side, thread of this object
++			const InimNetDbTimes& GetTimes () const { return m_Times; }
++			std::shared_ptr<InimNetDbPair> CreatePair (InimNetDbPair::GarlicHandler handler) { return m_Pairs (handler); }
++			std::vector<std::shared_ptr<const RouterInfo> > GetFloodfills (const IdentHash& place, size_t num, InimNetDbPair& pair);
++			std::shared_ptr<const RouterInfo> Learn (const IdentHash& hash, const uint8_t * buf, size_t len, InimNetDbPair& pair); // null: not a usable floodfill
++
++			void Enqueue (std::shared_ptr<InimNetDbOperation> op);
++			void Schedule ();
++			void HandleTick (const boost::system::error_code& ecode);
++
++		private:
++
++			PairFactory m_Pairs;
++			Floodfills m_Floodfills;
++			InimNetDbTimes m_Times;
++			std::list<std::shared_ptr<InimNetDbOperation> > m_Running;
++			std::deque<std::shared_ptr<InimNetDbOperation> > m_Waiting;
++			// RouterInfos of floodfills that were named to us and are not in the network database
++			std::unordered_map<IdentHash, std::pair<std::shared_ptr<const RouterInfo>, uint64_t> > m_Learned; // and when
++			boost::asio::steady_timer m_Timer;
++			bool m_IsTicking = false;
++			std::shared_ptr<Gate> m_Gate;
++
++		friend class InimNetDbOperation;
++	};
++}
++}
++
++#endif
+diff --git a/tests/Makefile b/tests/Makefile
+index cf136f6d..a94c54f9 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -29,7 +29,8 @@ TESTS = \
+ 	test-outbound-pinned \
+ 	test-open-hash \
+ 	test-tunnel-build-path \
+-	test-queue-wait
++	test-queue-wait \
++	test-netdb
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -186,6 +187,11 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
+ test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-13: netdb.put and netdb.get, the search for the nearest floodfills and the
++# control channel's operations against simulated floodfills (libi2pdclient)
++test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-control.cpp b/tests/test-control.cpp
+index 8deb54e5..d40981ff 100644
+--- a/tests/test-control.cpp
++++ b/tests/test-control.cpp
+@@ -163,13 +163,14 @@ int main ()
+ 		assert (Text (r, "ver") != "<none>");
+ 		auto ops = r.Get ("ops");
+ 		// F-8: six operations; F-5 (patch 0009) adds subscribe and unsubscribe;
+-		// F-6 (patch 0016) the four router-level ones
+-		assert (ops && ops->IsArray () && ops->GetArray ().size () == 12);
++		// F-6 (patch 0016) the four router-level ones, F-13 (patch 0029) two more
++		assert (ops && ops->IsArray () && ops->GetArray ().size () == 14);
+ 		std::set<std::string> got;
+ 		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
+ 		assert (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
+ 			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe",
+-			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe" }));
++			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe",
++			"netdb.get", "netdb.put" }));
+ 		std::cout << "C1 hello v=1 -> v=1, impl=i2pd-inim, the six F-8 operations + subscribe, unsubscribe (F-5) + 4 transit/router (F-6)" << std::endl;
+ 	}
+ 	// C2
+diff --git a/tests/test-netdb.cpp b/tests/test-netdb.cpp
+new file mode 100644
+index 00000000..43596ae0
+--- /dev/null
++++ b/tests/test-netdb.cpp
+@@ -0,0 +1,973 @@
++// INIM fork F-13: netdb.put and netdb.get (INIM docs/plans/f13-netdb.md, rows ND1-ND19).
++// No tunnels and no network: floodfills are simulated behind the pair of tunnels of an
++// operation (InimNetDbPair); they read the router's own DatabaseLookup and DatabaseStore
++// messages and answer as NetDb::HandleDatabaseLookupMsg does. The real tunnels: e1 stand,
++// mode nd1.
++//  ND1)  whose code a router runs, by the costs of its addresses;
++//  ND2)  the routing key of a day; ND3) a hash near a place on today's keys;
++//  ND4)  the nearest of 4 000 floodfills found by a router that knows a part of them, for a
++//        writer and a reader that know different parts; i2pd's, and Java's when they are few;
++//  ND5)  what is taken for an Encrypted LeaseSet;
++//  ND6)  put: exactly the record, under its hash, to the nearest of the kind, once, token 0;
++//  ND7)  get: every different copy once, asked and none counted, other things refused;
++//  ND8)  the slot's hash is seen by the floodfills asked for the slot only;
++//  ND9)  silent floodfills: asked twice, then the next nearest; no longer than told;
++//  ND10) dead tunnels: another pair; no tunnels, no floodfills, none of the kind: zeros;
++//  ND11) answers that are not: garbage, a wrong key, another tag, another hash, twice;
++//  ND12) a floodfill that was named is learned, a forged or an ordinary router is not;
++//  ND13) how many at once, the order, "busy"; ND14) Stop while operations run;
++//  ND15) every question its own reply key and tag, every operation its own pair;
++//  ND16) control channel: netdb.put; ND17) netdb.get, a part for a key, 8 keys of the
++//        largest copies; ND18) bad arguments;
++//  ND19) the end of the real tunnels: answers to the building of the pair's outbound tunnel
++//        go to the tunnels, once; everything else to the operation, nothing is answered.
++#include <algorithm>
++#include <atomic>
++#include <cassert>
++#include <chrono>
++#include <cstring>
++#include <functional>
++#include <future>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <random>
++#include <set>
++#include <string>
++#include <thread>
++#include <vector>
++#include <sys/socket.h>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include <openssl/sha.h>
++#include "ECIESX25519AEADRatchetSession.h"
++#include "Gzip.h"
++#include "I2NPProtocol.h"
++#include "I2PEndian.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Log.h"
++#include "RouterInfo.h"
++#include "Timestamp.h"
++#include "InimCbor.h"
++#include "InimControl.h"
++#include "InimNetDb.h"
++#include "inim-test-sock.h"
++
++using namespace i2p::data;
++using namespace i2p::inim;
++using i2p::inim::cbor::Value;
++using namespace inimtest;
++typedef std::vector<uint8_t> Bytes;
++
++static const uint32_t DAY = 24*60*60;
++static uint32_t Today () { return i2p::util::GetSecondsSinceEpoch ()/DAY; }
++static uint64_t Now () { return i2p::util::GetMonotonicMilliseconds (); }
++
++static bool Nearer (const IdentHash& a, const IdentHash& b, const IdentHash& place)
++{
++	return (a ^ place) < (b ^ place);
++}
++
++// ---- RouterInfos ----
++struct Addr { int cost; const char * style; bool isPublished; };
++
++static Bytes BuildRouterInfo (const PrivateKeys& keys, const std::vector<Addr>& addresses, bool isFloodfill, uint64_t ts, bool isForged = false)
++{
++	Bytes b (keys.GetPublic ()->GetFullLen ());
++	keys.GetPublic ()->ToBuffer (b.data (), b.size ());
++	auto put8 = [&b](int v) { b.push_back (v); };
++	auto put16 = [&](int v) { put8 (v >> 8); put8 (v & 0xFF); };
++	auto str = [&](Bytes& to, const std::string& s) { to.push_back (s.size ()); to.insert (to.end (), s.begin (), s.end ()); };
++	auto mapping = [&](const std::map<std::string, std::string>& m)
++	{
++		Bytes p;
++		for (auto& it: m) { str (p, it.first); p.push_back ('='); str (p, it.second); p.push_back (';'); }
++		put16 (p.size ());
++		b.insert (b.end (), p.begin (), p.end ());
++	};
++	for (int i = 7; i >= 0; i--) put8 (ts >> (8*i));
++	put8 (addresses.size ());
++	uint8_t s[32], iv[32]; RAND_bytes (s, 32); s[31] &= 0x7F; RAND_bytes (iv, 32);
++	int n = 0;
++	for (auto& it: addresses)
++	{
++		put8 (it.cost);
++		for (int i = 0; i < 8; i++) put8 (0);
++		str (b, it.style);
++		std::map<std::string, std::string> m = { { "s", ByteStreamToBase64 (s, 32) }, { "v", "2" } };
++		bool isSSU2 = std::string (it.style) == "SSU2";
++		if (it.isPublished) { m["host"] = "185.70." + std::to_string (n) + ".1"; m["port"] = "1234" + std::to_string (n); }
++		if (isSSU2 || it.isPublished) m["i"] = ByteStreamToBase64 (iv, isSSU2 ? 32 : 16);
++		m["caps"] = isSSU2 ? "B4" : "4";
++		mapping (m);
++		n++;
++	}
++	put8 (0);
++	mapping ({ { "caps", isFloodfill ? "XfR" : "LR" }, { "netId", "2" }, { "router.version", "0.9.66" } });
++	Bytes sig (keys.GetSignatureLen ());
++	keys.Sign (b.data (), b.size (), sig.data ());
++	if (isForged) sig[7] ^= 1;
++	b.insert (b.end (), sig.begin (), sig.end ());
++	return b;
++}
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static const std::vector<Addr> I2PD = { { 3, "NTCP2", true }, { 8, "SSU2", true } },
++	JAVA = { { 10, "NTCP2", true }, { 5, "SSU2", true } };
++
++// ---- records: the structure of an Encrypted LeaseSet, not its cryptography ----
++static Bytes Record (uint32_t published, size_t size, const uint8_t * blinded = nullptr)
++{
++	Bytes b (size);
++	RAND_bytes (b.data (), size);
++	htobe16buf (b.data (), SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
++	if (blinded) memcpy (b.data () + 2, blinded, 32);
++	htobe32buf (b.data () + 34, published);
++	htobe16buf (b.data () + 38, 600);
++	htobe16buf (b.data () + 40, 0);
++	htobe16buf (b.data () + 42, size - 44 - 64);
++	return b;
++}
++static IdentHash KeyOf (const Bytes& record) { IdentHash h; SHA256 (record.data (), 34, h); return h; }
++
++// ---- the simulated network ----
++struct Floodfill
++{
++	IdentHash hash;
++	std::shared_ptr<RouterInfo> r;
++	Bytes raw;
++	std::map<IdentHash, std::vector<Bytes> > holds; // more than one: another each time
++	std::vector<IdentHash> seen; // asked for, LeaseSet lookups
++	std::vector<std::pair<IdentHash, Bytes> > stored;
++	std::vector<uint32_t> tokens;
++	int silentTimes = 0, silentForSlot = 0; // -1: always
++	std::vector<IdentHash> names; // besides those it knows
++};
++
++class Net
++{
++	public:
++
++		struct Seen { int pair; IdentHash floodfill, key; uint8_t type; Bytes replyKey; uint64_t tag; };
++
++		Net (size_t num, double javaShare = 0): m_Work (boost::asio::make_work_guard (m_Service))
++		{
++			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
++			for (size_t i = 0; i < num; i++) Add (BuildRouterInfo (NewKeys (), i < num*javaShare ? JAVA : I2PD, true, ts));
++			m_Thread = std::thread ([this]() { m_Service.run (); });
++		}
++		~Net () { m_Service.stop (); m_Thread.join (); }
++
++		Floodfill& Add (const Bytes& raw)
++		{
++			auto f = std::make_shared<Floodfill> ();
++			f->raw = raw;
++			f->r = std::make_shared<RouterInfo> (raw.data (), raw.size ());
++			f->hash = f->r->GetIdentHash ();
++			all[f->hash] = f;
++			return *f;
++		}
++
++		std::vector<IdentHash> Nearest (const IdentHash& place, size_t n, int kind = -1, const std::set<IdentHash>& excluded = {})
++		{
++			std::vector<IdentHash> v;
++			for (auto& it: all)
++				if (it.second->r->IsFloodfill () && !excluded.count (it.first) && (kind < 0 || it.second->r->GetImplementation () == kind)) v.push_back (it.first);
++			std::sort (v.begin (), v.end (), [&](const auto& a, const auto& b) { return Nearer (a, b, place); });
++			if (v.size () > n) v.resize (n);
++			return v;
++		}
++
++		// what InimNetDb takes instead of the router's network database
++		InimNetDb::Floodfills Known ()
++		{
++			return [this](const IdentHash& place, size_t num, const std::function<bool (const std::shared_ptr<RouterInfo>&)>& filter)
++			{
++				std::lock_guard<std::mutex> l (mutex);
++				std::vector<std::shared_ptr<const RouterInfo> > v;
++				numScans++;
++				for (auto& it: all)
++					if (!unknown.count (it.first) && it.second->r->IsFloodfill () && filter (it.second->r)) v.push_back (it.second->r);
++				std::sort (v.begin (), v.end (), [&](const auto& a, const auto& b) { return Nearer (a->GetIdentHash (), b->GetIdentHash (), place); });
++				if (v.size () > num) v.resize (num);
++				return v;
++			};
++		}
++
++		// a put is done when it is sent: this many records arrive, and then no more of them
++		void WaitForStored (size_t num)
++		{
++			for (int i = 0; i < 300; i++)
++			{
++				std::this_thread::sleep_for (std::chrono::milliseconds (10));
++				std::lock_guard<std::mutex> l (mutex);
++				size_t n = 0;
++				for (auto& it: all) n += it.second->stored.size ();
++				if (n >= num) break;
++			}
++			std::this_thread::sleep_for (std::chrono::milliseconds (20));
++		}
++
++		InimNetDb::PairFactory Pairs () { return [this](InimNetDbPair::GarlicHandler h) { return std::make_shared<Pair> (*this, h); }; }
++
++		std::mutex mutex;
++		std::map<IdentHash, std::shared_ptr<Floodfill> > all;
++		std::set<IdentHash> unknown; // to the router
++		std::vector<Seen> seen;
++		int numPairs = 0, numOpen = 0, maxOpen = 0, readyMs = 0, deadPairs = 0, numScans = 0;
++		bool noTunnels = false;
++		enum { Good, Garbage, WrongKey, OtherTag, OtherHash, Twice } answers = Good;
++
++	private:
++
++		class Pair: public InimNetDbPair
++		{
++			public:
++
++				Pair (Net& net, GarlicHandler h): m_Net (net), m_Handler (h), m_Time (Now ())
++				{
++					std::lock_guard<std::mutex> l (net.mutex);
++					m_ID = ++net.numPairs;
++					m_IsDead = m_ID <= net.deadPairs;
++					net.maxOpen = std::max (net.maxOpen, ++net.numOpen);
++				}
++				~Pair () { Close (); }
++				bool IsReady () override { return !m_Net.noTunnels && Now () >= m_Time + m_Net.readyMs; }
++				bool CanUse (const RouterInfo&) override { return true; }
++				bool GetReplyPath (IdentHash& gateway, uint32_t& tunnelID) override { gateway.Fill (m_ID); tunnelID = m_ID; return true; }
++				void Send (std::shared_ptr<const RouterInfo> f, std::shared_ptr<i2p::I2NPMessage> msg) override
++				{
++					assert (!m_IsClosed);
++					if (m_IsDead) return;
++					auto t = std::make_shared<boost::asio::steady_timer> (m_Net.m_Service, std::chrono::milliseconds (2));
++					t->async_wait ([t, net = &m_Net, id = m_ID, h = m_Handler, f, msg](const boost::system::error_code&)
++						{ net->Handle (id, f->GetIdentHash (), msg, h); });
++				}
++				void Close () override
++				{
++					if (m_IsClosed) return;
++					m_IsClosed = true;
++					std::lock_guard<std::mutex> l (m_Net.mutex);
++					m_Net.numOpen--;
++				}
++
++			private:
++
++				Net& m_Net;
++				GarlicHandler m_Handler;
++				uint64_t m_Time;
++				int m_ID;
++				bool m_IsDead, m_IsClosed = false;
++		};
++
++		void Handle (int pair, const IdentHash& to, std::shared_ptr<i2p::I2NPMessage> msg, InimNetDbPair::GarlicHandler h)
++		{
++			std::unique_lock<std::mutex> l (mutex);
++			auto& f = *all.at (to);
++			const uint8_t * buf = msg->GetPayload ();
++			size_t len = msg->GetPayloadLength ();
++			assert (len >= 65);
++			IdentHash key (buf);
++			if (msg->GetTypeID () == i2p::eI2NPDatabaseStore)
++			{
++				assert (buf[32] == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
++				f.tokens.push_back (bufbe32toh (buf + 33));
++				f.stored.push_back ({ key, Bytes (buf + 37, buf + len) });
++				return;
++			}
++			assert (msg->GetTypeID () == i2p::eI2NPDatabaseLookup);
++			uint8_t flag = buf[64], type = flag & i2p::DATABASE_LOOKUP_TYPE_FLAGS_MASK;
++			assert ((flag & i2p::DATABASE_LOOKUP_DELIVERY_FLAG) && (flag & i2p::DATABASE_LOOKUP_ECIES_FLAG) && !(flag & i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG));
++			IdentHash gw; gw.Fill (pair);
++			assert (!memcmp (buf + 32, gw, 32) && bufbe32toh (buf + 65) == (uint32_t)pair); // its own tunnel
++			size_t n = bufbe16toh (buf + 69);
++			assert (len == 71 + n*32 + 41 && buf[71 + n*32 + 32] == 1);
++			std::set<IdentHash> excluded;
++			for (size_t i = 0; i < n; i++) excluded.insert (IdentHash (buf + 71 + i*32));
++			const uint8_t * replyKey = buf + 71 + n*32;
++			uint64_t tag; memcpy (&tag, replyKey + 33, 8);
++			seen.push_back ({ pair, to, key, type, Bytes (replyKey, replyKey + 32), tag });
++			if (type == i2p::DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP) f.seen.push_back (key);
++			auto& silent = f.holds.count (key) && f.silentForSlot ? f.silentForSlot : f.silentTimes;
++			if (silent) { if (silent > 0) silent--; return; }
++			std::shared_ptr<i2p::I2NPMessage> reply;
++			IdentHash name = key;
++			if (answers == OtherHash) name.Randomize ();
++			if (type == i2p::DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP && all.count (key))
++			{
++				auto& raw = all.at (key)->raw;
++				Bytes gz (raw.size () + 100);
++				i2p::data::GzipDeflator deflator;
++				size_t size = deflator.Deflate (raw.data (), raw.size (), gz.data (), gz.size ());
++				assert (size);
++				Bytes p (37 + 2 + size);
++				memcpy (p.data (), name, 32);
++				htobe16buf (p.data () + 37, size); memcpy (p.data () + 39, gz.data (), size);
++				reply = Msg (i2p::eI2NPDatabaseStore, p);
++			}
++			else if (type == i2p::DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP && f.holds.count (key))
++			{
++				auto& copies = f.holds.at (key);
++				Bytes p (37);
++				memcpy (p.data (), name, 32);
++				p[32] = NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
++				p.insert (p.end (), copies.front ().begin (), copies.front ().end ());
++				std::rotate (copies.begin (), copies.begin () + 1, copies.end ());
++				reply = Msg (i2p::eI2NPDatabaseStore, p);
++			}
++			else
++			{
++				auto v = Nearest (CreateRoutingKeyForDay (key, Today ()), 3, -1, excluded);
++				v.insert (v.end (), f.names.begin (), f.names.end ());
++				Bytes p (33 + v.size ()*32 + 32); // key, number, hashes, from
++				memcpy (p.data (), name, 32);
++				p[32] = v.size ();
++				for (size_t i = 0; i < v.size (); i++) memcpy (p.data () + 33 + i*32, v[i], 32);
++				reply = Msg (i2p::eI2NPDatabaseSearchReply, p);
++			}
++			uint8_t k[32]; memcpy (k, replyKey, 32);
++			if (answers == WrongKey) k[0] ^= 1;
++			if (answers == OtherTag) tag ^= 1;
++			auto wrapped = i2p::garlic::WrapECIESX25519Message (reply, k, tag);
++			assert (wrapped);
++			if (answers == Garbage) RAND_bytes (wrapped->GetPayload () + 12, wrapped->GetPayloadLength () - 12);
++			auto again = answers == Twice ? i2p::CopyI2NPMessage (wrapped) : nullptr;
++			l.unlock ();
++			h (wrapped);
++			if (again) h (again);
++		}
++
++		static std::shared_ptr<i2p::I2NPMessage> Msg (i2p::I2NPMessageType type, const Bytes& p)
++		{
++			auto m = i2p::NewI2NPMessage (p.size ());
++			memcpy (m->GetPayload (), p.data (), p.size ());
++			m->len += p.size ();
++			m->FillI2NPMessageHeader (type);
++			return m;
++		}
++
++	private:
++
++		boost::asio::io_context m_Service;
++		boost::asio::executor_work_guard<boost::asio::io_context::executor_type> m_Work;
++		std::thread m_Thread;
++};
++
++// the times of InimNetDbTimes, divided by 25 or so
++static InimNetDbTimes Times ()
++{
++	InimNetDbTimes t;
++	// much longer than a busy machine holds a thread up
++	t.tick = 3; t.late = 250; t.question = 600; t.tunnels = 2000; t.start = 3500; t.search = 5600; t.total = 8000;
++	return t;
++}
++
++struct GetResult
++{
++	std::vector<InimNetDb::Slot> slots;
++	InimNetDb::End end;
++	uint64_t ms;
++	const InimNetDb::Slot& Of (const IdentHash& key) const
++	{
++		const InimNetDb::Slot * s = nullptr;
++		for (auto& it: slots) if (it.key == key) { assert (!s); s = &it; }
++		assert (s);
++		return *s;
++	}
++};
++
++static std::future<GetResult> GetAsync (InimNetDb& db, std::vector<IdentHash> keys, uint32_t day, FloodfillKind kind, size_t num)
++{
++	auto p = std::make_shared<std::promise<GetResult> > ();
++	auto r = std::make_shared<GetResult> ();
++	auto t = Now ();
++	db.Get (keys, day, kind, num, [r](const InimNetDb::Slot& s) { r->slots.push_back (s); },
++		[r, p, t](InimNetDb::End end) { r->end = end; r->ms = Now () - t; p->set_value (*r); });
++	return p->get_future ();
++}
++static GetResult Get (InimNetDb& db, std::vector<IdentHash> keys, uint32_t day, FloodfillKind kind, size_t num)
++{
++	return GetAsync (db, keys, day, kind, num).get ();
++}
++static std::pair<InimNetDb::End, int> Put (InimNetDb& db, const Bytes& record, FloodfillKind kind, size_t num)
++{
++	std::promise<std::pair<InimNetDb::End, int> > p;
++	db.Put (record, kind, num, [&p](InimNetDb::End end, int sent) { p.set_value ({ end, sent }); });
++	return p.get_future ().get ();
++}
++
++static const auto i2pd = RouterInfo::eImplementationI2pd, java = RouterInfo::eImplementationJava,
++	unknown = RouterInfo::eImplementationUnknown;
++typedef InimNetDb::End End;
++
++// ---- control channel ----
++static void SendMsg (int fd, const Value& v)
++{
++	Bytes body;
++	assert (i2p::inim::cbor::Encode (v, body));
++	uint8_t h[4]; htobe32buf (h, body.size ());
++	assert (WriteAll (fd, h, 4) && WriteAll (fd, body.data (), body.size ()));
++}
++static Value Recv (int fd)
++{
++	uint8_t h[4];
++	assert (ReadAll (fd, h, 4, 5000) == 1);
++	Bytes body (bufbe32toh (h));
++	assert (body.size () && body.size () <= 65535 && ReadAll (fd, body.data (), body.size (), 5000) == 1);
++	std::string err; Value v;
++	assert (i2p::inim::cbor::Decode (body.data (), body.size (), v, err));
++	return v;
++}
++static std::string Text (const Value& m, const char * k) { auto v = m.Get (k); return v && v->IsText () ? v->GetText () : "<none>"; }
++static uint64_t Uint (const Value& m, const char * k) { auto v = m.Get (k); assert (v && v->IsUint ()); return v->GetUint (); }
++static bool IsOk (const Value& m) { auto v = m.Get ("ok"); return v && v->IsBool () && v->GetBool (); }
++static Value Req (uint64_t id, const char * op, const char * kind, uint64_t floodfills)
++{
++	auto m = Value::Map ();
++	m.Set ("t", Value::Text ("req")).Set ("id", Value::Uint (id)).Set ("op", Value::Text (op))
++	 .Set ("kind", Value::Text (kind)).Set ("floodfills", Value::Uint (floodfills));
++	return m;
++}
++static Value KeyList (const std::vector<IdentHash>& keys)
++{
++	auto a = Value::Array ();
++	for (auto& it: keys) a.Push (Value::Bytes (it, 32));
++	return a;
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	const uint32_t today = Today ();
++	auto now = i2p::util::GetMillisecondsSinceEpoch ();
++
++	// ND1
++	{
++		auto kind = [now](const std::vector<Addr>& a)
++		{
++			auto b = BuildRouterInfo (NewKeys (), a, true, now);
++			RouterInfo r (b.data (), b.size ());
++			assert (!r.IsUnreachable () && r.IsFloodfill ());
++			return r.GetImplementation ();
++		};
++		assert (kind (I2PD) == i2pd && kind (JAVA) == java);
++		assert (kind ({ { 3, "NTCP2", true } }) == i2pd && kind ({ { 15, "SSU2", false } }) == i2pd);
++		assert (kind ({ { 14, "NTCP2", false }, { 8, "SSU2", true } }) == i2pd);
++		assert (kind ({ { 11, "NTCP2", true } }) == java && kind ({ { 6, "SSU2", true }, { 14, "NTCP2", false } }) == java);
++		assert (kind ({ { 14, "NTCP2", false } }) == unknown && kind ({ { 7, "NTCP2", true } }) == unknown);
++		assert (kind ({ { 3, "NTCP2", true }, { 5, "SSU2", true }, { 8, "SSU2", true } }) == unknown); // both
++		assert (kind ({ { 3, "NTCP2", true }, { 7, "FTP", true } }) == i2pd);
++		std::cout << "ND1) i2pd and Java I2P told by the costs of the addresses, 14 and mixed ones: unknown" << std::endl;
++	}
++
++	// ND2
++	{
++		IdentHash h; h.Randomize ();
++		assert (CreateRoutingKeyForDay (h, today) == CreateRoutingKey (h));
++		uint8_t buf[40]; memcpy (buf, h, 32); memcpy (buf + 32, "20240229", 8);
++		IdentHash k; SHA256 (buf, 40, k);
++		assert (CreateRoutingKeyForDay (h, 19782) == k && CreateRoutingKeyForDay (h, today + 1) != CreateRoutingKey (h));
++		std::cout << "ND2) the routing key of a day; today's is the router's own" << std::endl;
++	}
++
++	// ND3
++	{
++		auto t = Now ();
++		for (int i = 0; i < 50; i++)
++		{
++			IdentHash place; place.Randomize ();
++			auto x = CreateRoutingKeyForDay (FindNearKey (place, today), today);
++			assert (x[0] == place[0] && (x[1] >> 2) == (place[1] >> 2));
++		}
++		std::cout << "ND3) a near hash shares " << INIM_NETDB_NEAR_KEY_BITS << " bits; " << (Now () - t)/50. << " ms" << std::endl;
++	}
++
++	// ND4: hashes only; what a floodfill names is what it knows (80 %) nearest to today's
++	// routing key of the hash asked for, three of them
++	{
++		std::mt19937 rng (13);
++		std::vector<IdentHash> ffs (4000);
++		std::map<IdentHash, FloodfillKind> kinds;
++		for (auto& it: ffs) for (int i = 0; i < 32; i++) it[i] = rng ();
++		for (size_t i = 0; i < ffs.size (); i++) kinds[ffs[i]] = i % 5 ? i2pd : java; // every fifth
++		auto nearest = [&](const IdentHash& place, size_t n, FloodfillKind kind, std::function<bool (const IdentHash&)> ok)
++		{
++			std::vector<IdentHash> v;
++			for (auto& it: ffs) if ((kind == unknown || kinds[it] == kind) && ok (it)) v.push_back (it);
++			std::partial_sort (v.begin (), v.begin () + std::min (n, v.size ()), v.end (), [&](const auto& a, const auto& b) { return Nearer (a, b, place); });
++			if (v.size () > n) v.resize (n);
++			return v;
++		};
++		auto knows = [](const IdentHash& who, const IdentHash& whom, int percent)
++		{
++			uint32_t h = 0; for (int i = 0; i < 32; i += 4) h = h*31 + (bufbe32toh (who () + i) ^ bufle32toh (whom () + i));
++			return (h >> 7) % 100 < (uint32_t)percent;
++		};
++		for (auto [kind, num, own]: { std::tuple { i2pd, 4, 25 }, { i2pd, 3, 60 }, { java, 2, 25 }, { java, 2, 60 } })
++		{
++			int numPlaces = 60, exact = 0, both = 0; size_t asked = 0, maxAsked = 0, learned = 0;
++			for (int p = 0; p < numPlaces; p++)
++			{
++				IdentHash place; for (int i = 0; i < 32; i++) place[i] = rng ();
++				auto truth = nearest (place, num, kind, [](const auto&) { return true; });
++				auto at = CreateRoutingKeyForDay (FindNearKey (place, today), today);
++				std::vector<std::vector<IdentHash> > found;
++				for (int side = 0; side < 2; side++)
++				{
++					IdentHash me; for (int i = 0; i < 32; i++) me[i] = rng ();
++					std::set<IdentHash> extra;
++					NearestFloodfills search (place, kind, num, [&](const IdentHash& pl, size_t n)
++						{
++							NearestFloodfills::Peers peers;
++							for (auto& it: nearest (pl, n, unknown, [&](const auto& h) { return knows (me, h, own) || extra.count (h); }))
++								peers.push_back ({ it, kinds[it] });
++							return peers;
++						});
++					NearestFloodfills::Question q;
++					while (!search.IsDone ())
++					{
++						assert (search.GetNextQuestion (q)); // or it would hang
++						std::set<IdentHash> excluded (q.excluded.begin (), q.excluded.end ());
++						auto named = nearest (at, 3, unknown, [&](const auto& h) { return knows (q.guide, h, 80) && !excluded.count (h); });
++						for (auto& it: search.HandleAnswer (q, named)) { extra.insert (it); search.HandleLearned (it, true); learned++; }
++					}
++					asked += search.GetNumAsked (); maxAsked = std::max (maxAsked, search.GetNumAsked ());
++					found.push_back (search.GetNearest ());
++					if (found.back () == truth) exact++;
++				}
++				std::set<IdentHash> w (found[0].begin (), found[0].end ()); // written there, read here
++				int common = 0; for (auto& it: found[1]) common += w.count (it);
++				if (common >= (num + 1)/2) both++;
++			}
++			std::cout << "ND4) " << (kind == java ? "java" : "i2pd") << " x" << num << ", the router knows " << own << " %: exactly the nearest "
++				<< exact << "/" << numPlaces*2 << ", writer and reader meet " << both << "/" << numPlaces << ", questions "
++				<< asked/(2.*numPlaces) << " (at most " << maxAsked << "), learned " << learned/(2.*numPlaces) << std::endl;
++			assert (exact >= numPlaces*2*85/100 && both == numPlaces && maxAsked <= 10);
++		}
++	}
++
++	// ND5
++	{
++		IdentHash k; uint32_t published;
++		auto r = Record (1766000000, 3991);
++		assert (ParseEncryptedLeaseSet (r.data (), r.size (), k, published) && k == KeyOf (r) && published == 1766000000);
++		auto bad = [&](size_t at, uint8_t v) { auto b = r; b[at] = v; return !ParseEncryptedLeaseSet (b.data (), b.size (), k, published); };
++		assert (bad (1, 7) && bad (41, 1) && bad (43, r[43] + 1));
++		assert (!ParseEncryptedLeaseSet (r.data (), r.size () - 1, k, published));
++		for (size_t size: { (size_t)109, (size_t)4096, (size_t)108 }) { auto s = Record (1, size); assert (ParseEncryptedLeaseSet (s.data (), size, k, published)); }
++		auto s = Record (1, 4097); assert (!ParseEncryptedLeaseSet (s.data (), s.size (), k, published));
++		assert (!ParseEncryptedLeaseSet (s.data (), 107, k, published));
++		std::cout << "ND5) an Encrypted LeaseSet by its structure, 108 to 4096 bytes" << std::endl;
++	}
++
++	// ND6
++	{
++		Net net (60, 0.2);
++		InimNetDb db (net.Pairs (), net.Known (), Times ());
++		db.Start ();
++		for (int d: { 0, 1, 30 })
++			for (auto kind: { i2pd, java })
++			{
++				for (auto& it: net.all) { it.second->stored.clear (); it.second->tokens.clear (); }
++				auto r = Record ((today + d)*DAY + 100, 3991);
++				auto res = Put (db, r, kind, 4);
++				assert (res.first == End::Done && res.second == 4);
++				net.WaitForStored (4);
++				std::lock_guard<std::mutex> l (net.mutex);
++				std::set<IdentHash> to;
++				for (auto& it: net.all)
++					for (size_t i = 0; i < it.second->stored.size (); i++)
++					{
++						assert (it.second->stored[i].first == KeyOf (r) && it.second->stored[i].second == r && !it.second->tokens[i]);
++						assert (to.insert (it.first).second); // once
++					}
++				auto want = net.Nearest (CreateRoutingKeyForDay (KeyOf (r), today + d), 4, kind);
++				assert (to == std::set<IdentHash> (want.begin (), want.end ()));
++			}
++		std::cout << "ND6) put: the record itself, to the 4 nearest of the kind on its day, once, reply token 0" << std::endl;
++	}
++
++	// ND7, ND8, ND15
++	{
++		Net net (60, 0.2);
++		InimNetDb db (net.Pairs (), net.Known (), Times ());
++		db.Start ();
++		uint32_t day = today + 3;
++		auto a = Record (day*DAY, 3991), a1 = Record (day*DAY + 5, 4000, a.data () + 2), b = Record (day*DAY, 500);
++		auto absent = Record (day*DAY, 200), strange = Record (day*DAY, 200);
++		auto at = [&](const Bytes& r) { return net.Nearest (CreateRoutingKeyForDay (KeyOf (r), day), 3, i2pd); };
++		assert (KeyOf (a) == KeyOf (a1));
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			net.all[at (a)[0]]->holds[KeyOf (a)] = { a };
++			net.all[at (a)[1]]->holds[KeyOf (a)] = { a1 };
++			net.all[at (a)[2]]->holds[KeyOf (a)] = { a };
++			net.all[at (b)[1]]->holds[KeyOf (b)] = { b };
++			net.all[at (strange)[0]]->holds[KeyOf (strange)] = { b }; // another's record under this hash
++			net.all[at (strange)[1]]->holds[KeyOf (strange)] = { Bytes (strange.begin (), strange.end () - 1) };
++		}
++		std::vector<IdentHash> keys = { KeyOf (a), KeyOf (b), KeyOf (absent), KeyOf (strange) };
++		auto r = Get (db, keys, day, i2pd, 3);
++		assert (r.end == End::Done && r.slots.size () == 4);
++		auto sa = r.Of (KeyOf (a)), sb = r.Of (KeyOf (b)), sn = r.Of (KeyOf (absent)), ss = r.Of (KeyOf (strange));
++		assert (sa.asked == 3 && sa.none == 0 && sa.copies.size () == 2);
++		assert (std::set<Bytes> ({ *sa.copies[0], *sa.copies[1] }) == std::set<Bytes> ({ a, a1 }));
++		assert (sb.asked == 3 && sb.none == 2 && sb.copies.size () == 1 && *sb.copies[0] == b);
++		assert (sn.asked == 3 && sn.none == 3 && sn.copies.empty ());
++		assert (ss.asked == 3 && ss.none == 1 && ss.copies.empty ());
++		std::cout << "ND7) get: every different copy once, asked and none counted; another's record and a cut one are no copies; "
++			<< net.seen.size () << " questions, " << net.numScans << " looks at the network database, " << r.ms << " ms" << std::endl;
++		// a second reader's look at the same slot of today: its own pair
++		Get (db, { KeyOf (a) }, day, i2pd, 3);
++		std::lock_guard<std::mutex> l (net.mutex);
++		std::set<IdentHash> slots (keys.begin (), keys.end ());
++		for (auto& it: net.all)
++			for (auto& key: it.second->seen)
++				if (slots.count (key))
++				{
++					bool isFinal = false;
++					for (auto& rec: { a, b, absent, strange })
++						if (KeyOf (rec) == key) { auto v = at (rec); isFinal = std::count (v.begin (), v.end (), it.first); }
++					assert (isFinal);
++				}
++		std::cout << "ND8) only the floodfills asked for a slot see its hash" << std::endl;
++		std::set<Bytes> replyKeys; std::set<uint64_t> tags;
++		for (auto& it: net.seen) assert (replyKeys.insert (it.replyKey).second && tags.insert (it.tag).second);
++		assert (net.numPairs == 2 && net.numOpen == 0);
++		assert (net.seen.front ().pair == 1 && net.seen.back ().pair == 2);
++		std::cout << "ND15) every question has a reply key and a tag of its own, every operation a pair of tunnels" << std::endl;
++	}
++
++	// ND9
++	{
++		Net net (60);
++		InimNetDb db (net.Pairs (), net.Known (), Times ());
++		db.Start ();
++		auto a = Record (today*DAY, 1000);
++		auto v = net.Nearest (CreateRoutingKeyForDay (KeyOf (a), today), 8, i2pd);
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			for (auto& it: v) net.all[it]->holds[KeyOf (a)] = { a };
++		}
++		auto counts = [&](int i) { std::lock_guard<std::mutex> l (net.mutex); auto& s = net.all[v[i]]->seen; return (int)std::count (s.begin (), s.end (), KeyOf (a)); };
++		auto silent = [&](int i, int times) { std::lock_guard<std::mutex> l (net.mutex); net.all[v[i]]->silentTimes = times; };
++		// the nearest does not answer at all: left out while looking for the nearest, or replaced
++		silent (0, -1);
++		auto r = Get (db, { KeyOf (a) }, today, i2pd, 2);
++		assert (r.end == End::Done && r.slots[0].copies.size () == 1 && !r.slots[0].none && r.slots[0].asked >= 2);
++		assert (counts (1) == 1 && counts (2) == 1);
++		// it answers the third time only: as a guide, for the slot, for the slot again
++		silent (0, 0);
++		std::vector<IdentHash> all8 (v.begin (), v.end ());
++		r = Get (db, { KeyOf (a) }, today, i2pd, 2);
++		assert (r.end == End::Done && r.slots[0].asked == 2 && r.ms < Times ().late);
++		auto quick = r.ms;
++		// everybody silent: three pairs, zeros and in time
++		for (auto& it: net.all) { std::lock_guard<std::mutex> l (net.mutex); it.second->silentTimes = -1; }
++		int pairs = net.numPairs;
++		r = Get (db, { KeyOf (a) }, today, i2pd, 2);
++		assert (r.slots[0].copies.empty () && !r.slots[0].none && r.ms <= Times ().total + 500);
++		assert (net.numPairs == pairs + 3);
++		std::cout << "ND9) a silent floodfill: the next nearest instead; all silent: " << InimNetDb::GetEndName (r.end) << ", asked "
++			<< r.slots[0].asked << ", after " << r.ms << " ms of " << Times ().total << "; nobody silent: " << quick << " ms" << std::endl;
++	}
++	{
++		// a final floodfill silent for the slot only, once and always
++		for (int times: { 1, -1 })
++		{
++			Net net (40);
++			InimNetDb db (net.Pairs (), net.Known (), Times ());
++			db.Start ();
++			auto a = Record (today*DAY, 1000);
++			auto v = net.Nearest (CreateRoutingKeyForDay (KeyOf (a), today), 5, i2pd);
++			for (auto& it: net.all) it.second->holds[KeyOf (a)] = { a };
++			net.all[v[2]]->silentForSlot = times;
++			auto r = Get (db, { KeyOf (a) }, today, i2pd, 5);
++			auto& seen = net.all[v[2]]->seen;
++			assert (std::count (seen.begin (), seen.end (), KeyOf (a)) == 2); // asked twice
++			assert (r.end == End::Done && r.slots[0].copies.size () == 1 && !r.slots[0].none);
++			assert (r.slots[0].asked == (times == 1 ? 5 : 6) && r.ms < (times == 1 ? Times ().question : Times ().late + 2*Times ().question)); // twice, then the next nearest
++		}
++		std::cout << "ND9) silent for the slot once: asked again; always: the next nearest too" << std::endl;
++	}
++
++	// ND10
++	{
++		auto a = Record (today*DAY, 1000);
++		for (int dead: { 1, 2, 3 })
++		{
++			Net net (30);
++			net.deadPairs = dead;
++			InimNetDb db (net.Pairs (), net.Known (), Times ());
++			db.Start ();
++			for (auto& it: net.all) it.second->holds[KeyOf (a)] = { a };
++			auto r = Get (db, { KeyOf (a) }, today, i2pd, 2);
++			assert (net.numPairs == std::min (dead + 1, 3));
++			assert (r.slots[0].copies.size () == (dead < 3 ? 1 : 0) && r.ms <= Times ().total + 500);
++			if (dead == 1) { auto p = Put (db, a, i2pd, 2); assert (p.first == End::Done && p.second == 2); }
++		}
++		Net net (30);
++		net.noTunnels = true;
++		InimNetDb db (net.Pairs (), net.Known (), Times ());
++		db.Start ();
++		auto r = Get (db, { KeyOf (a), IdentHash (KeyOf (Record (1, 200))) }, today, i2pd, 2);
++		assert (r.end == End::NoTunnels && r.slots.size () == 2 && !r.slots[0].asked && !r.slots[1].asked && r.ms >= Times ().tunnels && r.ms < Times ().tunnels + 500);
++		auto p = Put (db, a, i2pd, 2);
++		assert (p.first == End::NoTunnels && !p.second);
++		net.noTunnels = false;
++		r = Get (db, { KeyOf (a) }, today, java, 2);
++		assert (r.end == End::NoFloodfills && r.slots.size () == 1 && !r.slots[0].asked && !r.slots[0].none);
++		p = Put (db, a, java, 2);
++		assert (p.first == End::NoFloodfills && !p.second);
++		for (auto& it: net.all) net.unknown.insert (it.first);
++		p = Put (db, a, i2pd, 2);
++		assert (p.first == End::NoFloodfills && !p.second);
++		assert (net.numOpen == 0);
++		std::cout << "ND10) dead tunnels: another pair, three at most; no tunnels, no floodfills, none of the kind: zeros and why" << std::endl;
++	}
++
++	// ND11
++	{
++		for (auto answers: { Net::Garbage, Net::WrongKey, Net::OtherTag, Net::OtherHash, Net::Twice })
++		{
++			Net net (30);
++			net.answers = answers;
++			InimNetDb db (net.Pairs (), net.Known (), Times ());
++			db.Start ();
++			auto a = Record (today*DAY, 1000);
++			for (auto& it: net.all) it.second->holds[KeyOf (a)] = { a };
++			auto r = Get (db, { KeyOf (a) }, today, i2pd, 2);
++			assert (r.slots.size () == 1 && !r.slots[0].none && r.slots[0].copies.size () == (answers == Net::Twice ? 1 : 0));
++			assert (r.ms <= Times ().total + 500);
++		}
++		std::cout << "ND11) garbage, a wrong key, an unknown tag, another hash: no answers; twice the same: one" << std::endl;
++	}
++
++	// ND12
++	{
++		Net net (60);
++		uint32_t day = today + 2;
++		auto a = Record (day*DAY, 1000);
++		auto place = CreateRoutingKeyForDay (KeyOf (a), day);
++		auto v = net.Nearest (place, 6, i2pd);
++		for (int i: { 0, 1, 3 }) net.unknown.insert (v[i]); // the router does not know these
++		auto near = [&](const std::vector<Addr>& addr, bool isFloodfill, uint64_t ts, bool isForged)
++		{
++			// nearer than all
++			for (;;)
++			{
++				auto keys = NewKeys ();
++				if (Nearer (keys.GetPublic ()->GetIdentHash (), v[0], place))
++					return net.Add (BuildRouterInfo (keys, addr, isFloodfill, ts, isForged)).hash;
++			}
++		};
++		auto forged = near (I2PD, true, now, true), ordinary = near (I2PD, false, now, false), old = near (I2PD, true, now - 28*3600*1000LL, false);
++		auto javaOne = near (JAVA, true, now, false);
++		IdentHash nobody = place; nobody[31] ^= 1; // no such router
++		for (auto& it: { forged, ordinary, old, javaOne }) net.unknown.insert (it);
++		for (auto& it: net.all) it.second->names = { forged, ordinary, old, nobody };
++		// Nearest gives forged and old as floodfills too
++		InimNetDb db (net.Pairs (), net.Known (), Times ());
++		db.Start ();
++		assert (Put (db, a, i2pd, 4) == std::make_pair (End::Done, 4));
++		net.WaitForStored (4);
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			std::set<IdentHash> to;
++			for (auto& it: net.all) if (!it.second->stored.empty ()) to.insert (it.first);
++			assert (to == std::set<IdentHash> (v.begin (), v.begin () + 4));
++			net.seen.clear ();
++		}
++		assert (Put (db, a, i2pd, 4) == std::make_pair (End::Done, 4));
++		std::lock_guard<std::mutex> l (net.mutex);
++		for (auto& it: net.seen)
++			assert (it.type != i2p::DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP || it.key == forged || it.key == ordinary || it.key == old || it.key == nobody);
++		std::cout << "ND12) floodfills that were named are learned and remembered; a forged, an old and an ordinary router and nobody are not" << std::endl;
++	}
++
++	// ND13
++	{
++		Net net (30);
++		net.readyMs = 40;
++		auto times = Times ();
++		InimNetDb db (net.Pairs (), net.Known (), times);
++		db.Start ();
++		std::vector<std::future<GetResult> > f;
++		for (int i = 0; i < 12; i++) f.push_back (GetAsync (db, { KeyOf (Record (today*DAY, 200)) }, today, i2pd, 2));
++		uint64_t last = 0;
++		for (auto& it: f) { auto r = it.get (); assert (r.end == End::Done && r.slots[0].none == 2); last = std::max (last, r.ms); }
++		assert (net.maxOpen >= 3 && net.maxOpen <= 8);
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			net.noTunnels = true;
++		}
++		f.clear ();
++		for (int i = 0; i < 140; i++) f.push_back (GetAsync (db, { KeyOf (Record (today*DAY, 200)) }, today, i2pd, 2));
++		int busy = 0, atOnce = 0;
++		for (auto& it: f)
++		{
++			auto r = it.get ();
++			assert ((r.end == End::NoTunnels || r.end == End::Busy) && r.slots.size () == 1 && !r.slots[0].asked && r.ms <= times.start + times.tunnels + 500);
++			if (r.end == End::Busy) { busy++; if (r.ms < times.start/2) atOnce++; }
++		}
++		assert (busy >= 130 && atOnce >= 8 && atOnce <= 12);
++		std::cout << "ND13) 12 at once: at most " << net.maxOpen << " pairs of tunnels, all done in " << last << " ms; of 140 without tunnels "
++			<< busy << " busy, " << atOnce << " of them at once" << std::endl;
++	}
++
++	// ND14
++	{
++		Net net (30);
++		std::atomic<int> called{0};
++		for (int i = 0; i < 20; i++)
++		{
++			auto db = std::make_unique<InimNetDb> (net.Pairs (), net.Known (), Times ());
++			db->Start ();
++			for (int j = 0; j < 10; j++)
++				db->Get ({ KeyOf (Record (today*DAY, 200)) }, today, i2pd, 2, [&](const InimNetDb::Slot&) { called++; }, [&](InimNetDb::End) { called++; });
++			std::this_thread::sleep_for (std::chrono::milliseconds (i*2));
++			db->Stop ();
++			int c = called;
++			std::this_thread::sleep_for (std::chrono::milliseconds (10));
++			assert (called == c);
++			db = nullptr;
++			assert (net.numOpen == 0);
++		}
++		std::cout << "ND14) stopped while operations run: nobody is called, no tunnels are left" << std::endl;
++	}
++
++	// ND16-ND18
++	{
++		Net net (60, 0.5);
++		i2p::client::InimControlServer srv ("", [](const IdentHash&, i2p::client::InimControlServer::DestinationHandler handler) { handler (nullptr); });
++		srv.SetNetDb (std::make_unique<InimNetDb> (net.Pairs (), net.Known (), Times ()));
++		srv.Start ();
++		int sv[2];
++		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, sv) == 0);
++		srv.AdoptSocket (sv[0]);
++		int fd = sv[1];
++		auto h = Value::Map ();
++		h.Set ("t", Value::Text ("hello")).Set ("v", Value::Uint (1));
++		SendMsg (fd, h);
++		auto hello = Recv (fd);
++		std::set<std::string> ops;
++		for (auto& it: hello.Get ("ops")->GetArray ()) ops.insert (it.GetText ());
++		assert (ops.count ("netdb.put") && ops.count ("netdb.get"));
++
++		auto rec = Record (today*DAY, 3991);
++		uint64_t id = 1;
++		for (auto kind: { "i2pd", "java" })
++		{
++			auto q = Req (++id, "netdb.put", kind, 4);
++			q.Set ("record", Value::Bytes (rec));
++			SendMsg (fd, q);
++			auto r = Recv (fd);
++			assert (Text (r, "t") == "res" && Uint (r, "id") == id && IsOk (r) && Uint (r, "sent") == 4 && Text (r, "end") == "done" && r.GetMap ().size () == 5);
++		}
++		net.WaitForStored (8);
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			size_t stored = 0;
++			for (auto& it: net.all) for (auto& s: it.second->stored) { assert (s.second == rec); stored++; }
++			assert (stored == 8);
++		}
++		std::cout << "ND16) control channel: netdb.put" << std::endl;
++
++		// 8 keys, at each of the 8 nearest another copy of 4096 bytes: 32 KB in a part, 262 KB in all
++		std::vector<IdentHash> keys;
++		{
++			std::lock_guard<std::mutex> l (net.mutex);
++			for (int i = 0; i < 8; i++)
++			{
++				auto first = Record (today*DAY, 4096);
++				keys.push_back (KeyOf (first));
++				for (auto& it: net.Nearest (CreateRoutingKeyForDay (keys.back (), today), 8, i2pd))
++					net.all[it]->holds[keys.back ()] = { Record (today*DAY + i, 4096, first.data () + 2) };
++			}
++		}
++		auto q = Req (++id, "netdb.get", "i2pd", 8);
++		q.Set ("day", Value::Uint (today)).Set ("keys", KeyList (keys));
++		SendMsg (fd, q);
++		std::set<IdentHash> parts;
++		for (int i = 0; i < 8; i++)
++		{
++			auto r = Recv (fd);
++			assert (Text (r, "t") == "part" && Uint (r, "id") == id && Uint (r, "asked") == 8 && !Uint (r, "none") && r.GetMap ().size () == 6);
++			assert (r.Get ("copies")->GetArray ().size () == 8 && r.Get ("copies")->GetArray ()[7].GetBytes ().size () == 4096);
++			assert (parts.insert (IdentHash (r.Get ("key")->GetBytes ().data ())).second);
++		}
++		assert (parts == std::set<IdentHash> (keys.begin (), keys.end ()));
++		auto r = Recv (fd);
++		assert (Text (r, "t") == "res" && Uint (r, "id") == id && IsOk (r) && Text (r, "end") == "done" && r.GetMap ().size () == 4);
++		std::cout << "ND17) control channel: netdb.get, a part for a key, then the result" << std::endl;
++
++		auto bad = [&](Value v)
++		{
++			SendMsg (fd, v);
++			auto e = Recv (fd);
++			assert (Text (e, "t") == "res" && Uint (e, "id") == Uint (v, "id") && !IsOk (e) && Text (e, "err") == "bad_args");
++		};
++		auto put = [&](const char * kind, uint64_t n, const Bytes& b) { auto v = Req (++id, "netdb.put", kind, n); v.Set ("record", Value::Bytes (b)); return v; };
++		auto get = [&](const char * kind, uint64_t n, uint64_t day, const std::vector<IdentHash>& k)
++			{ auto v = Req (++id, "netdb.get", kind, n); v.Set ("day", Value::Uint (day)).Set ("keys", KeyList (k)); return v; };
++		int pairs = net.numPairs;
++		bad (put ("other", 2, rec)); bad (put ("", 2, rec)); bad (put ("i2pd", 0, rec)); bad (put ("i2pd", 9, rec));
++		bad (put ("i2pd", 2, Bytes ())); bad (put ("i2pd", 2, Bytes (3991))); bad (put ("i2pd", 2, Record (1, 4097)));
++		bad (Req (++id, "netdb.put", "i2pd", 2));
++		bad (put ("i2pd", 2, rec).Set ("dest", Value::Bytes (keys[0], 32)));
++		bad (put ("i2pd", 2, rec).Set ("day", Value::Uint (today)));
++		bad (get ("i2pd", 2, today, {})); bad (get ("i2pd", 2, 49711, { keys[0] })); bad (get ("i2pd", 9, today, { keys[0] }));
++		bad (get ("i2pd", 2, today, { keys[0], keys[1], keys[0] }));
++		auto nine = keys; nine.push_back (KeyOf (rec)); bad (get ("i2pd", 2, today, nine));
++		bad (get ("i2pd", 2, today, { IdentHash (Bytes (32).data ()) }));
++		bad (Req (++id, "netdb.get", "i2pd", 2));
++		assert (net.numPairs == pairs);
++		std::cout << "ND18) bad arguments: refused, no tunnels built" << std::endl;
++
++		// the connection goes, and the server, with an operation running
++		SendMsg (fd, get ("i2pd", 2, today, keys));
++		close (fd);
++		std::this_thread::sleep_for (std::chrono::milliseconds (20));
++		srv.Stop ();
++		assert (net.numOpen == 0);
++	}
++
++	// ND19
++	{
++		std::vector<std::shared_ptr<i2p::I2NPMessage> > answers, replies;
++		auto end = CreateNetDbEndpoint ([&](std::shared_ptr<i2p::I2NPMessage> m) { answers.push_back (m); },
++			[&](std::shared_ptr<i2p::I2NPMessage> m) { replies.push_back (m); });
++		Bytes body (1 + 4*218), key (32), key1 (32);
++		RAND_bytes (body.data (), body.size ()); RAND_bytes (key.data (), 32); RAND_bytes (key1.data (), 32);
++		uint64_t tag = 0x1122334455667788, tag1 = 0x99, tag2 = 0x77;
++		auto wrap = [&](i2p::I2NPMessageType type, const Bytes& k, uint64_t t)
++			{ return i2p::garlic::WrapECIESX25519Message (i2p::CreateI2NPMessage (type, body.data (), body.size (), 4242), k.data (), t); };
++		end->SubmitECIESx25519Key (key.data (), tag);
++		end->SubmitECIESx25519Key (key1.data (), tag1);
++		end->ProcessGarlicMessage (wrap (i2p::eI2NPShortTunnelBuildReply, key, tag2)); // an answer to a question, or a stranger's
++		assert (answers.size () == 1 && replies.empty ());
++		end->ProcessGarlicMessage (wrap (i2p::eI2NPShortTunnelBuildReply, key, tag));
++		assert (answers.size () == 1 && replies.size () == 1);
++		assert (replies[0]->GetTypeID () == i2p::eI2NPShortTunnelBuildReply && replies[0]->GetMsgID () == 4242);
++		assert (replies[0]->GetPayloadLength () == body.size () && !memcmp (replies[0]->GetPayload (), body.data (), body.size ()));
++		end->ProcessGarlicMessage (wrap (i2p::eI2NPShortTunnelBuildReply, key, tag)); // once
++		assert (answers.size () == 2 && replies.size () == 1);
++		end->ProcessGarlicMessage (wrap (i2p::eI2NPDatabaseStore, key1, tag1)); // under the key of a tunnel, but no such answer
++		assert (answers.size () == 2 && replies.size () == 1);
++		end->ProcessGarlicMessage (nullptr);
++		auto cut = i2p::NewI2NPMessage (); cut->FillI2NPMessageHeader (i2p::eI2NPGarlic);
++		end->ProcessGarlicMessage (cut);
++		assert (answers.size () == 2 && replies.size () == 1);
++		assert (!end->GetIdentity () && !end->GetLeaseSet ());
++		std::cout << "ND19) the end of the tunnels: replies to the building of a tunnel to the tunnels, once, the rest to the operation" << std::endl;
++	}
++
++	std::cout << "test-netdb: all checks passed" << std::endl;
++	return 0;
++}
+diff --git a/tests/test-transit.cpp b/tests/test-transit.cpp
+index 5b6cdaaa..e1becef1 100644
+--- a/tests/test-transit.cpp
++++ b/tests/test-transit.cpp
+@@ -212,14 +212,15 @@ int main ()
+ 	{
+ 		Conn c (srv);
+ 		auto ops = c.hello.Get ("ops");
+-		CHECK (ops && ops->IsArray () && ops->GetArray ().size () == 12);
++		CHECK (ops && ops->IsArray () && ops->GetArray ().size () == 14);
+ 		std::set<std::string> got;
+ 		for (const auto& it: ops->GetArray ()) got.insert (it.GetText ());
+ 		CHECK (got == std::set<std::string> ({ "keyring.set", "keyring.remove", "allowlist.set",
+ 			"allowlist.add", "allowlist.remove", "status", "subscribe", "unsubscribe",
+-			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe" }));
+-		CHECK (srv.GetOps ().size () == 12);
+-		std::cout << "T1 hello lists 12 operations: F-8, F-5 and transit.get, transit.set, router.subscribe, router.unsubscribe" << std::endl;
++			"transit.get", "transit.set", "router.subscribe", "router.unsubscribe",
++			"netdb.get", "netdb.put" }));
++		CHECK (srv.GetOps ().size () == 14);
++		std::cout << "T1 hello lists 14 operations: F-8, F-5, F-13 and transit.get, transit.set, router.subscribe, router.unsubscribe" << std::endl;
+ 	}
+ 
+ 	// T2
+diff --git a/tests/test-tunnel-build-path.cpp b/tests/test-tunnel-build-path.cpp
+index 4d90a379..53b29f75 100644
+--- a/tests/test-tunnel-build-path.cpp
++++ b/tests/test-tunnel-build-path.cpp
+@@ -1,9 +1,10 @@
+ // INIM fork patch 0027: what the first tunnels of a destination are built through
+-// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP3). No network.
++// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP4). No network.
+ //  TP1) with exploratory tunnels: always one of these, however many other destinations
+ //       have tunnels;
+ //  TP2) without them: any there is (as i2pd does);
+-//  TP3) exploratory tunnels that failed are not used.
++//  TP3) exploratory tunnels that failed are not used;
++//  TP4) the tunnels of one netdb.put or netdb.get (F-13) serve nobody else.
+ #include <cassert>
+ #include <iostream>
+ #include <memory>
+@@ -74,6 +75,20 @@ int main ()
+ 		assert (tunnels.GetNextInboundTunnel ()->IsEstablished () && tunnels.GetNextOutboundTunnel ()->IsEstablished ());
+ 	std::cout << "TP3) failed ones are not used" << std::endl;
+ 
++	// TP4
++	auto own = NewPool (5);
++	own->SetQuickBuild ();
++	for (int i = 0; i < 300; i++)
++		assert (tunnels.GetNextInboundTunnel ()->GetTunnelPool () != own && tunnels.GetNextOutboundTunnel ()->GetTunnelPool () != own);
++	for (auto& lane: lanes) // only its own are left
++	{
++		for (auto& it: lane->GetInboundTunnelsList ()) it->SetState (eTunnelStateFailed);
++		for (auto& it: lane->GetOutboundTunnelsList ()) it->SetState (eTunnelStateFailed);
++	}
++	assert (!tunnels.GetNextInboundTunnel () && !tunnels.GetNextOutboundTunnel ());
++	assert (own->GetNextInboundTunnel () && own->GetNextOutboundTunnel ());
++	std::cout << "TP4) those of one operation on the network database: nobody else's" << std::endl;
++
+ 	std::cout << "test-tunnel-build-path: all checks passed" << std::endl;
+ 	return 0;
+ }
+-- 
+2.43.0
+

@@ -1,4 +1,4 @@
-From 4a28d905a6dd023b87a74aab5cdae39ac5d30ad0 Mon Sep 17 00:00:00 2001
+From c036279e57fbe47da35f458feee2e6fe1dbac33c Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 08:00:44 +0000
 Subject: [PATCH] F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web
@@ -79,7 +79,7 @@ or data dir, no local destination at shutdown, every refusal, tunnels.conf).
  create mode 100644 tests/test-stripped-surfaces.cpp
 
 diff --git a/Makefile b/Makefile
-index 679dc56e..bfdc59a8 100644
+index 5c135fe5..f6821455 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -31,8 +31,14 @@ include filelist.mk

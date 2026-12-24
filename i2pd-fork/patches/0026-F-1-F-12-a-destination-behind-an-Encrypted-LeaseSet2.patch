@@ -1,0 +1,381 @@
+From a75425e1efa4d0000efa093904c13ea7e4c76923 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:49:49 +0000
+Subject: [PATCH] F-1, F-12: a destination behind an Encrypted LeaseSet2 is
+ never asked for by its identity hash
+
+INIM fork patch 0026 (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows OH1-OH6;
+docs/plans/e7-results.md, finding 3).
+
+A destination that publishes an Encrypted LeaseSet2 is stored under a hash that
+changes every day, so that a floodfill cannot tell whose LeaseSet it holds. The
+router still asked for such a destination by its identity hash: FindLeaseSet, in
+the last five seconds of the LeaseSet it had, and every send after that LeaseSet
+had ended and before the client asked for the b33 address again. Nobody publishes
+under that hash, so the lookup could only fail, and it told up to eight floodfills
+the constant hash the daily one hides.
+
+- The blinded key a remote LeaseSet2 was found by is kept with its identity hash
+  (m_BlindedRemotes, under m_KeyRingMutex; it goes with the key ring's entry).
+  RequestDestination by the identity hash of such a destination asks by the
+  blinded key instead, for every destination of the router.
+- FindLeaseSet asks for the next LeaseSet by the blinded key too, at most every
+  two seconds, and the new one takes the old one's place. Until now the request
+  ahead of the end never brought one.
+- An INIM session (inim.requireClientAuthLeaseSet) asks by no identity hash at
+  all: it knows its contacts by b33 only. Such a request is refused and counted,
+  with one line a minute in the log, without the hash.
+
+tests/test-open-hash.cpp: OH1-OH6. The lookups on the wire: e1 stand, mode nh1.
+---
+ libi2pd/Destination.cpp  |  58 +++++++++++++++++
+ libi2pd/Destination.h    |  24 +++++++
+ libi2pd_client/I2CP.h    |   1 +
+ tests/Makefile           |   8 ++-
+ tests/test-open-hash.cpp | 136 +++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 226 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test-open-hash.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 175eb57d..65b2174e 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -244,6 +244,9 @@ namespace client
+ 				if (remoteLS->ExpiresSoon())
+ 				{
+ 					LogPrint(eLogDebug, "Destination: Lease Set expires soon, updating before expire");
++					// INIM fork patch 0026: one that came encrypted is asked for by its blinded key;
++					// HandleDatabaseStoreMessage puts the new one in place
++					if (RefreshBlindedRemote (remoteLS) || !IsOpenHashLookupAllowed ()) return remoteLS;
+ 					// update now before expiration for smooth handover
+ 					auto s = shared_from_this ();
+ 					RequestDestination(ident, [s, ident] (std::shared_ptr<i2p::data::LeaseSet> ls) {
+@@ -270,6 +273,47 @@ namespace client
+ 		return nullptr;
+ 	}
+ 
++	// INIM fork patch 0026
++	std::shared_ptr<const i2p::data::BlindedPublicKey> LeaseSetDestination::GetBlindedRemote (const i2p::data::IdentHash& ident) const
++	{
++		std::lock_guard<std::mutex> lock (m_KeyRingMutex);
++		auto it = m_BlindedRemotes.find (ident);
++		return it != m_BlindedRemotes.end () ? it->second.key : nullptr;
++	}
++
++	// INIM fork patch 0026: asks for the next LeaseSet of a destination whose current one came
++	// encrypted, by its blinded key; false if this one did not
++	bool LeaseSetDestination::RefreshBlindedRemote (std::shared_ptr<const i2p::data::LeaseSet> ls)
++	{
++		std::shared_ptr<const i2p::data::BlindedPublicKey> key;
++		{
++			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
++			std::lock_guard<std::mutex> lock (m_KeyRingMutex);
++			auto it = m_BlindedRemotes.find (ls->GetIdentHash ());
++			if (it != m_BlindedRemotes.end ())
++			{
++				// a send every few milliseconds must not ask as often while the peer has none newer
++				if (ts < it->second.lastRefresh + BLINDED_REFRESH_MIN_INTERVAL && ts >= it->second.lastRefresh) return true;
++				it->second.lastRefresh = ts;
++				key = it->second.key;
++			}
++		}
++		if (!key) return false;
++		if (m_Pool && IsReady ())
++			boost::asio::post (m_Service, std::bind (&LeaseSetDestination::RequestLeaseSet, shared_from_this (),
++				key->GetStoreHash (), nullptr, key));
++		return true;
++	}
++
++	// INIM fork patch 0026: any thread; at most one line a minute, without the hash
++	void LeaseSetDestination::CountOpenHashRefusal ()
++	{
++		uint64_t num = ++m_OpenHashRefusals, ts = i2p::util::GetSecondsSinceEpoch (), last = m_LastOpenHashRefusalReport;
++		if ((!last || ts >= last + OPEN_HASH_REFUSAL_REPORT_INTERVAL || ts < last) &&
++			m_LastOpenHashRefusalReport.compare_exchange_strong (last, ts))
++			LogPrint (eLogWarning, "Destination: Lookup by an identity hash refused, only b33 addresses are asked for; total ", num);
++	}
++
+ 	std::shared_ptr<const i2p::data::LeaseSet> LeaseSetDestination::FindCachedLeaseSet (const i2p::data::IdentHash& ident) const
+ 	{
+ 		// INIM fork F-9: no request, no erase (the cleanup timer removes expired entries)
+@@ -621,6 +665,7 @@ namespace client
+ 							{
+ 								std::lock_guard<std::mutex> lock (m_KeyRingMutex);
+ 								m_KeyRingCacheKeys[request->requestedBlindedKey->GetIdentHash ()] = {ls2->GetIdentHash (), key};
++								m_BlindedRemotes[ls2->GetIdentHash ()].key = request->requestedBlindedKey; // INIM fork patch 0026
+ 							}
+ 						}
+ 						else
+@@ -946,6 +991,17 @@ namespace client
+ 
+ 	bool LeaseSetDestination::RequestDestination (const i2p::data::IdentHash& dest, RequestComplete requestComplete)
+ 	{
++		// INIM fork patch 0026: never by the identity hash of a destination that publishes an
++		// Encrypted LeaseSet2; an INIM session asks by no identity hash at all
++		auto blinded = GetBlindedRemote (dest);
++		if (blinded) return RequestDestinationWithEncryptedLeaseSet (blinded, requestComplete);
++		if (!IsOpenHashLookupAllowed ())
++		{
++			CountOpenHashRefusal ();
++			if (requestComplete)
++				boost::asio::post (m_Service, [requestComplete](void){requestComplete (nullptr);});
++			return false;
++		}
+ 		if (!m_Pool || !IsReady ())
+ 		{
+ 			if (requestComplete)
+@@ -1903,6 +1959,8 @@ namespace client
+ 				sessionKeys = std::move (sk->second);
+ 				m_KeyRingSessionKeys.erase (sk);
+ 			}
++			// INIM fork patch 0026
++			std::erase_if (m_BlindedRemotes, [&blindedIdent](const auto& it) { return it.second.key->GetIdentHash () == blindedIdent; });
+ 		}
+ 		if (hasCacheKeys)
+ 		{
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index fb258a42..c4ddfddc 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -47,6 +47,8 @@ namespace client
+ 	const int PUBLISH_VERIFICATION_TIMEOUT = 5; // in seconds after successful publish
+ 	const int PUBLISH_VERIFICATION_TIMEOUT_VARIANCE = 3; // in seconds
+ 	const int PUBLISH_MIN_INTERVAL = 20; // in seconds
++	const uint64_t BLINDED_REFRESH_MIN_INTERVAL = 2000; // in milliseconds, INIM fork patch 0026
++	const int OPEN_HASH_REFUSAL_REPORT_INTERVAL = 60; // in seconds, INIM fork patch 0026
+ 	const int PUBLISH_REGULAR_VERIFICATION_INTERNAL = 100; // in seconds periodically
+ 	const int STOP_ON_SERVICE_TIMEOUT = 10; // in seconds, how long Stop waits for the destination's thread
+ 	const int LEASESET_REQUEST_TIMEOUT = 1200; // in milliseconds
+@@ -248,6 +250,9 @@ namespace client
+ 			void CleanupRemoteLeaseSets ();
+ 			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4: every destination type
+ 			bool IsOutboundPinned (const i2p::data::RoutingDestination& destination) const override; // INIM fork patch 0022
++			std::shared_ptr<const i2p::data::BlindedPublicKey> GetBlindedRemote (const i2p::data::IdentHash& ident) const; // INIM fork patch 0026
++			bool RefreshBlindedRemote (std::shared_ptr<const i2p::data::LeaseSet> ls); // INIM fork patch 0026
++			void CountOpenHashRefusal (); // INIM fork patch 0026
+ 
+ 		private:
+ 
+@@ -293,6 +298,18 @@ namespace client
+ 			std::map<i2p::data::IdentHash, std::pair<i2p::data::IdentHash, i2p::data::IdentHash> > m_KeyRingCacheKeys; // blindedIdent -> (real ident, store hash) for cache eviction on revoke
+ 			std::map<i2p::data::IdentHash, std::vector<i2p::data::Tag<32> > > m_KeyRingSessionKeys; // blindedIdent -> peer ECIES static keys, to terminate sessions on revoke; with inim.pinRemoteKeys also the only keys an outbound session may use (patch 0022)
+ 			bool m_PinRemoteKeys = false; // INIM fork patch 0022: inim.pinRemoteKeys, set in the constructor
++			// INIM fork patch 0026: the remote destinations whose LeaseSet came as an Encrypted
++			// LeaseSet2, by identity hash. Such a destination is never asked for by that hash:
++			// nobody publishes under it, and a floodfill that sees the lookup learns the hash the
++			// daily blinded one hides. Guarded by m_KeyRingMutex; an entry goes with the key ring's.
++			struct BlindedRemote
++			{
++				std::shared_ptr<const i2p::data::BlindedPublicKey> key;
++				uint64_t lastRefresh = 0; // when its LeaseSet was asked for ahead of its end, in milliseconds
++			};
++			std::unordered_map<i2p::data::IdentHash, BlindedRemote> m_BlindedRemotes;
++			std::atomic<uint64_t> m_OpenHashRefusals{0};
++			std::atomic<uint64_t> m_LastOpenHashRefusalReport{0}; // in seconds
+ 		public:
+ 			// for HTTP only
+ 			int GetNumRemoteLeaseSets () const { std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex); return m_RemoteLeaseSets.size (); };
+@@ -314,6 +331,11 @@ namespace client
+ 					boost::asio::use_future ([this]() { return GetECIESx25519SessionsListSync (); }));
+ 			}
+ 			bool IsPinRemoteKeys () const { return m_PinRemoteKeys; }; // INIM fork patch 0022
++			// INIM fork patch 0026: may a destination be asked for by its identity hash? Not by an
++			// INIM session (I2CPDestination, inim.requireClientAuthLeaseSet): it reaches its contacts
++			// by their b33 only, and the hash of one must not show up at a floodfill
++			virtual bool IsOpenHashLookupAllowed () const { return true; };
++			uint64_t GetNumOpenHashRefusals () const { return m_OpenHashRefusals; };
+ 			void SetKeyRingKey (const i2p::data::IdentHash& blindedIdent, std::string keyBase64); // INIM fork F-1
+ 			bool GetKeyRingKey (const i2p::data::IdentHash& blindedIdent, i2p::data::Tag<32> & k) const; // INIM fork F-1/F-11
+ 			void RemoveKeyRingKey (const i2p::data::IdentHash& blindedIdent); // INIM fork F-1
+@@ -325,6 +347,8 @@ namespace client
+ 			// both ident and store hash).
+ 			void InsertRemoteLeaseSetForTest (const i2p::data::IdentHash& blindedIdent,
+ 				const i2p::data::IdentHash& storeHash, std::shared_ptr<i2p::data::LeaseSet> ls);
++			void SetBlindedRemoteForTest (const i2p::data::IdentHash& ident, std::shared_ptr<const i2p::data::BlindedPublicKey> key) // INIM fork patch 0026
++				{ std::lock_guard<std::mutex> lock(m_KeyRingMutex); m_BlindedRemotes[ident].key = key; }
+ 			bool HasRemoteLeaseSetForTest (const i2p::data::IdentHash& ident) const { std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex); return m_RemoteLeaseSets.count (ident); }
+ 	};
+ 
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index c446719d..50130c25 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -138,6 +138,7 @@ namespace client
+ 			// INIM fork F-9: inim.requireDatagramSender; checks per outcome since the session started
+ 			bool IsDatagramSenderRequired () const { return m_RequireDatagramSender; };
+ 			bool IsClientAuthLeaseSetRequired () const { return m_RequireClientAuthLeaseSet; }; // INIM fork F-12, patch 0020
++			bool IsOpenHashLookupAllowed () const override { return !m_RequireClientAuthLeaseSet; }; // INIM fork patch 0026
+ 			uint64_t GetNumDatagramChecks (DatagramSenderCheck r) const { return m_DatagramChecks[(size_t)r]; };
+ 			uint64_t GetNumPayloadsToClient () const { return m_NumPayloadsToClient; }; // Data messages passed on (MessagePayload)
+ 
+diff --git a/tests/Makefile b/tests/Makefile
+index 012bab22..881d8966 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -26,7 +26,8 @@ TESTS = \
+ 	test-embed \
+ 	test-i2cp-session-options \
+ 	test-allowlist-outbound \
+-	test-outbound-pinned
++	test-outbound-pinned \
++	test-open-hash
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -169,6 +170,11 @@ test-allowlist-outbound: test-allowlist-outbound.cpp $(LIBI2PD)
+ test-outbound-pinned: test-outbound-pinned.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0026: no lookup by the identity hash of a destination behind an
++# Encrypted LeaseSet2 (I2CPDestination, libi2pdclient)
++test-open-hash: test-open-hash.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-open-hash.cpp b/tests/test-open-hash.cpp
+new file mode 100644
+index 00000000..0736bfe9
+--- /dev/null
++++ b/tests/test-open-hash.cpp
+@@ -0,0 +1,136 @@
++// INIM fork patch 0026: no lookup by the identity hash of a destination behind an Encrypted
++// LeaseSet2 (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows OH1-OH6; the lookups
++// themselves are seen at the floodfills of the e1 stand, mode nh1).
++//  OH1) whom the rule binds: an INIM session (inim.requireClientAuthLeaseSet), no other
++//       destination and no other I2CP session;
++//  OH2) INIM session, an unknown identity hash: refused, counted, the caller gets null;
++//  OH3) INIM session, a cached LeaseSet in its last five seconds: still given, no lookup by
++//       the identity hash, whether or not it came encrypted;
++//  OH4) a destination known by its blinded key: asked for by that, in an INIM session (not
++//       counted) and in an ordinary one;
++//  OH5) the key ring's entry removed: its blinded key is forgotten with it;
++//  OH6) an ordinary destination asks as before.
++#include <cassert>
++#include <functional>
++#include <iostream>
++#include <memory>
++#include <openssl/rand.h>
++#include "Blinding.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Log.h"
++#include "Timestamp.h"
++#include "I2CP.h"
++
++using namespace i2p::data;
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++class TestLeaseSet: public LeaseSet // identity and end only
++{
++	public:
++		TestLeaseSet (std::shared_ptr<const IdentityEx> ident, uint64_t ms): LeaseSet (false) // no leases to be empty of
++		{
++			SetIdentity (std::move (ident));
++			SetExpirationTime (i2p::util::GetMillisecondsSinceEpoch () + ms);
++		}
++};
++
++static std::shared_ptr<i2p::client::I2CPDestination> Session (boost::asio::io_context& service, bool inim)
++{
++	i2p::util::Mapping params;
++	if (inim) params.Insert (i2p::client::INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET, "true");
++	return std::make_shared<i2p::client::I2CPDestination> (service, nullptr, NewKeys ().GetPublic (), true, true, params);
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	boost::asio::io_context service;
++	auto run = [&service]() { service.restart (); service.poll (); };
++	auto inim = Session (service, true), other = Session (service, false);
++	auto client = std::make_shared<i2p::client::ClientDestination> (service, NewKeys (), false, nullptr);
++
++	// OH1
++	assert (!inim->IsOpenHashLookupAllowed ());
++	assert (other->IsOpenHashLookupAllowed () && client->IsOpenHashLookupAllowed ());
++	std::cout << "OH1) by an identity hash: an INIM session never, others as before" << std::endl;
++
++	int called = 0;
++	auto complete = [&called](std::shared_ptr<const LeaseSet> ls) { assert (!ls); called++; };
++
++	// OH2
++	for (uint64_t i = 1; i <= 3; i++)
++	{
++		auto peer = NewKeys ().GetPublic ();
++		assert (!inim->FindLeaseSet (peer->GetIdentHash ()));
++		assert (!inim->RequestDestination (peer->GetIdentHash (), complete));
++		run ();
++		assert (called == (int)i && inim->GetNumOpenHashRefusals () == i);
++	}
++	assert (!inim->RequestDestination (NewKeys ().GetPublic ()->GetIdentHash ())); // nobody to tell
++	run ();
++	assert (inim->GetNumOpenHashRefusals () == 4);
++	std::cout << "OH2) an unknown identity hash: refused and counted, the caller gets null" << std::endl;
++
++	// OH3
++	auto store = [](i2p::client::LeaseSetDestination& d, std::shared_ptr<const IdentityEx> id, uint64_t ms)
++	{
++		IdentHash blinded, storeHash;
++		blinded.Randomize (); storeHash.Randomize ();
++		d.InsertRemoteLeaseSetForTest (blinded, storeHash, std::make_shared<TestLeaseSet> (id, ms));
++		return storeHash;
++	};
++	{
++		auto a = NewKeys ().GetPublic (), b = NewKeys ().GetPublic ();
++		store (*inim, a, 4000); store (*inim, b, 4000);
++		inim->SetBlindedRemoteForTest (b->GetIdentHash (), std::make_shared<BlindedPublicKey> (b, true));
++		for (int i = 0; i < 100; i++)
++		{
++			auto ls = inim->FindLeaseSet (a->GetIdentHash ()), ls1 = inim->FindLeaseSet (b->GetIdentHash ());
++			assert (ls && ls->GetIdentHash () == a->GetIdentHash ());
++			assert (ls1 && ls1->GetIdentHash () == b->GetIdentHash ());
++		}
++		run ();
++		assert (inim->GetNumOpenHashRefusals () == 4);
++		std::cout << "OH3) a LeaseSet in its last five seconds is still used, nothing is asked by the identity hash" << std::endl;
++	}
++
++	// OH4
++	auto peerKeys = NewKeys ();
++	auto peer = peerKeys.GetPublic ();
++	auto key = std::make_shared<BlindedPublicKey> (peer, true);
++	for (auto d: { inim, other })
++	{
++		d->SetBlindedRemoteForTest (peer->GetIdentHash (), key);
++		called = 0;
++		d->RequestDestination (peer->GetIdentHash (), complete); // not started: null, but not refused
++		run ();
++		assert (called == 1);
++	}
++	assert (inim->GetNumOpenHashRefusals () == 4 && !other->GetNumOpenHashRefusals ());
++	std::cout << "OH4) a destination known by its blinded key is asked for by that" << std::endl;
++
++	// OH5
++	inim->SetKeyRingKey (key->GetIdentHash (), peer->GetIdentHash ().ToBase64 ()); // any 32 bytes
++	inim->RemoveKeyRingKey (key->GetIdentHash ());
++	called = 0;
++	assert (!inim->RequestDestination (peer->GetIdentHash (), complete));
++	run ();
++	assert (called == 1 && inim->GetNumOpenHashRefusals () == 5);
++	std::cout << "OH5) removed from the key ring: the blinded key is forgotten too" << std::endl;
++
++	// OH6
++	called = 0;
++	other->RequestDestination (NewKeys ().GetPublic ()->GetIdentHash (), complete);
++	client->RequestDestination (NewKeys ().GetPublic ()->GetIdentHash (), complete);
++	run ();
++	assert (called == 2 && !other->GetNumOpenHashRefusals () && !client->GetNumOpenHashRefusals ());
++	std::cout << "OH6) others: not refused" << std::endl;
++
++	std::cout << "test-open-hash: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

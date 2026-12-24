@@ -70,15 +70,22 @@ answer when no line is expected.
 | 0 | No `inim.test.*` option in `srv`'s or `cli`'s config. |
 | C0 | Every F-12 accept line in `srv.log` has S's store hash for its UTC day, and every one in `cli.log` has C's; no F-12 refusal, no unreadable inner layer, on either router. Both store hashes are on every floodfill before step 1. The key ring entry for S is set over the control channel (`ok`; `InimControl: keyring.set for <C>.b32.i2p -> ok` in `cli.log`). |
 | 1 | S resolves C's **b33** → `result=1`; slice of `srv.log` has `no key ring entry for <B_C>`. |
-| 2 | S resolves C's **b32** (identity hash) → `result=1`; slice of `srv.log` has a line naming C's identity hash with `not found`. |
+| 2 | S resolves C's **b32** (identity hash) → `result=1`; slice of `srv.log` has `Lookup by an identity hash refused` and no `Requesting <C>` (revised, see below). |
 | 3 | C resolves S's b33 → `result=0`, identity = `srv.keys`. C sends `e4-ping`; S receives it within 30 s; `srv.log` after the send has `New remote LeaseSet added`. |
 | 4 | S sends `e4-pong` to C's identity → final `MessageStatus` 4 and C receives it within 30 s; S made no netDb request for C's identity hash meanwhile (no `Requesting <C>` in the slice). |
 | 5 | After the exchange: S's b33 lookup of C → `result=1` with `no key ring entry for <B_C>`; S's b32 lookup of C → `result=0`, identity = `cli.keys` (served from the copy, no `Requesting <C>` in the slice). |
 | 6 | Silence (no message either way) from 10 s after C got `e4-pong`. In `srv.log`, from silence start until S drops the copy: no `New remote LeaseSet added` and no `Remote LeaseSet updated`. S drops the copy (`Remote LeaseSet <C> expired`, or `Destination: Remote LeaseSet expired`) **not before** the expiry of the LeaseSet C held when it sent `e4-ping` (−2 s) and **not after** the latest expiry of C's LeaseSets built before silence start + 75 s (one cleanup period, 44 + 29 s, + 2 s; revised from + 60 s, see below). |
-| 7 | Then S sends `e4-late` to C's identity → final `MessageStatus` 21 (`NoLeaseSet`) within 30 s; slice of `srv.log` names C's identity hash with `not found`; C does not receive `e4-late` within 30 s after that status. |
+| 7 | Then S sends `e4-late` to C's identity → final `MessageStatus` 21 (`NoLeaseSet`) within 30 s; slice of `srv.log` has `Lookup by an identity hash refused` and no `Requesting <C>` (revised, see below); C does not receive `e4-late` within 30 s after that status. |
 | 8 | Recovery by client traffic: C re-resolves S's b33 → `result=0`; C's `e4-ping2` reaches S, `srv.log` has `New remote LeaseSet added` after it; S's `e4-pong2` → final `MessageStatus` 4 and C receives it within 30 s. |
 
 A timeout (no HostReply, no final `MessageStatus`) is a FAIL, never a pass.
+
+**Rows 2 and 7 revised on 2026-12-24**, before the first CI run with fork patch
+`0026` ([f13-netdb.md](f13-netdb.md) §4). Until then S's router asked the
+network database for C's identity hash and found nothing (`<C> not found`).
+Now an INIM session asks for no identity hash at all; the answer to S is the
+same, and the floodfills no longer learn whom S looks for. The refusal line is
+written at most once a minute; the two rows lie about ten minutes apart.
 
 **Revision of criterion 6 (2026-12-08, after the first local run, before any
 CI run).** The upper bound was written as "+ 60 s" on the belief that the

@@ -21,7 +21,7 @@ each with its build of about 3 minutes.
 | 2 | Fork features: case7, f4allow, f4deny, f4revoke, els1, els2, elsdeny, elsrevoke, ctl1, ctl2, ev1, ev2, tr1, lsq1 | 54 (one `lsq1` retry) |
 | 3 | Experiments and Appendix B: e2, e4, e6, dg1, e3, e10, apb | 46 |
 | 4 | Later experiments: e5 (E-5, 2026-12-15), e7 (E-7, 2026-12-16; about 20 min locally) | 36 |
-| 5 | E-9 part A: e9 alone (2026-12-16; about 4 min locally); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | 9 |
+| 5 | E-9 part A: e9 (2026-12-16; about 4 min locally); since 2026-12-24 also nd1 (F-13) and nh1 (`0026`), about 4 and 6 min locally ([f13-netdb.md](f13-netdb.md)); the job also builds the two stock i2pd releases the stand's floodfills run (pinned commits of 2.61.0 and 3.0.0.1; 3.0.x needs `libboost-json-dev` and `libboost-url-dev`, installed in that step) | 9, before nd1 and nh1 |
 
 In run 49987462847 the parts took 49, 48, 83, 37 and 10 minutes: part 3
 included a failed `e3` attempt of 36 minutes (its rows ran into their

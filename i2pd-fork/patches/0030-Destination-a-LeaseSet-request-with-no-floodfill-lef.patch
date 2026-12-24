@@ -1,0 +1,118 @@
+From 238007a121a3323aa8bbc6f515b79ce89c38e313 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 07:15:02 +0000
+Subject: [PATCH] Destination: a LeaseSet request with no floodfill left fails,
+ the router goes on
+
+INIM fork patch 0030 (INIM docs/plans/f13-netdb.md, row LR1).
+
+RequestLeaseSet asks the nearest floodfill. If the destination has no tunnel that
+reaches it, the next nearest is tried, and if there is none, a null pointer was
+dereferenced: the router crashed. That takes a router that knows one usable
+floodfill and has lost its tunnels, so a new one, or a small network. Seen on the
+e1 stand after one of its two floodfills was killed (mode nd1, row S11). The same
+in upstream's openssl branch of 2026-12-24.
+
+Now the request ends as any that finds nothing: the caller gets null, once.
+
+tests/test-netdb.cpp: LR1.
+---
+ libi2pd/Destination.cpp |  1 +
+ libi2pd/Destination.h   |  2 ++
+ libi2pd/NetDb.hpp       |  1 +
+ tests/test-netdb.cpp    | 31 ++++++++++++++++++++++++++++++-
+ 4 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 65b2174e..acc1c154 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -1106,6 +1106,7 @@ namespace client
+ 	bool LeaseSetDestination::SendLeaseSetRequest (const i2p::data::IdentHash& dest,
+ 		std::shared_ptr<const i2p::data::RouterInfo> nextFloodfill, std::shared_ptr<LeaseSetRequest> request)
+ 	{
++		if (!nextFloodfill) return false; // INIM fork patch 0030: RequestLeaseSet, when there is no other one to try
+ 		if (!request->replyTunnel || !request->replyTunnel->IsEstablished ())
+ 			request->replyTunnel = m_Pool->GetNextInboundTunnel (nullptr, nextFloodfill->GetCompatibleTransports (false)); // outbound from floodfill
+ 		if (!request->replyTunnel) LogPrint (eLogWarning, "Destination: Can't send LeaseSet request, no compatible inbound tunnels found");
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index c4ddfddc..41acaebf 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -347,6 +347,8 @@ namespace client
+ 			// both ident and store hash).
+ 			void InsertRemoteLeaseSetForTest (const i2p::data::IdentHash& blindedIdent,
+ 				const i2p::data::IdentHash& storeHash, std::shared_ptr<i2p::data::LeaseSet> ls);
++			void RequestLeaseSetForTest (std::shared_ptr<i2p::tunnel::TunnelPool> pool, const i2p::data::IdentHash& dest, RequestComplete complete) // INIM fork patch 0030
++				{ m_Pool = pool; RequestLeaseSet (dest, complete, nullptr); }
+ 			void SetBlindedRemoteForTest (const i2p::data::IdentHash& ident, std::shared_ptr<const i2p::data::BlindedPublicKey> key) // INIM fork patch 0026
+ 				{ std::lock_guard<std::mutex> lock(m_KeyRingMutex); m_BlindedRemotes[ident].key = key; }
+ 			bool HasRemoteLeaseSetForTest (const i2p::data::IdentHash& ident) const { std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex); return m_RemoteLeaseSets.count (ident); }
+diff --git a/libi2pd/NetDb.hpp b/libi2pd/NetDb.hpp
+index 33a5066f..278d7634 100644
+--- a/libi2pd/NetDb.hpp
++++ b/libi2pd/NetDb.hpp
+@@ -120,6 +120,7 @@ namespace data
+ 			// for web interface
+ 			int GetNumRouters () const { return m_RouterInfos.size (); };
+ 			int GetNumFloodfills () const { return m_Floodfills.GetSize (); };
++			void InsertFloodfillForTest (std::shared_ptr<RouterInfo> r) { m_Floodfills.Insert (r); }; // INIM fork patch 0030
+ 			int GetNumLeaseSets () const { return m_LeaseSets.size (); };
+ 
+ 			/** visit all lease sets we currently store */
+diff --git a/tests/test-netdb.cpp b/tests/test-netdb.cpp
+index 43596ae0..ad76d974 100644
+--- a/tests/test-netdb.cpp
++++ b/tests/test-netdb.cpp
+@@ -1,4 +1,5 @@
+-// INIM fork F-13: netdb.put and netdb.get (INIM docs/plans/f13-netdb.md, rows ND1-ND19).
++// INIM fork F-13: netdb.put and netdb.get (INIM docs/plans/f13-netdb.md, rows ND1-ND19; LR1 of
++// fork patch 0030 at the end).
+ // No tunnels and no network: floodfills are simulated behind the pair of tunnels of an
+ // operation (InimNetDbPair); they read the router's own DatabaseLookup and DatabaseStore
+ // messages and answer as NetDb::HandleDatabaseLookupMsg does. The real tunnels: e1 stand,
+@@ -50,6 +51,9 @@
+ #include "Log.h"
+ #include "RouterInfo.h"
+ #include "Timestamp.h"
++#include "Destination.h"
++#include "NetDb.hpp"
++#include "Tunnel.h"
+ #include "InimCbor.h"
+ #include "InimControl.h"
+ #include "InimNetDb.h"
+@@ -968,6 +972,31 @@ int main ()
+ 		std::cout << "ND19) the end of the tunnels: replies to the building of a tunnel to the tunnels, once, the rest to the operation" << std::endl;
+ 	}
+ 
++	// LR1 (INIM fork patch 0030)
++	{
++		boost::asio::io_context service;
++		auto dest = std::make_shared<i2p::client::ClientDestination> (service, NewKeys (), false, nullptr);
++		auto pool = i2p::tunnel::tunnels.CreateTunnelPool (1, 1, 1, 1, 0, 0, false); // no tunnels
++		size_t called = 0;
++		auto ask = [&]()
++		{
++			IdentHash h; h.Randomize ();
++			dest->RequestLeaseSetForTest (pool, h, [&called](std::shared_ptr<const LeaseSet> ls) { assert (!ls); called++; });
++		};
++		assert (!netdb.GetNumFloodfills ());
++		ask ();
++		assert (called == 1);
++		for (int i: { 1, 2 }) // floodfills known; with one it crashed
++		{
++			auto raw = BuildRouterInfo (NewKeys (), I2PD, true, now);
++			netdb.InsertFloodfillForTest (std::make_shared<RouterInfo> (raw.data (), raw.size ()));
++			assert (netdb.GetNumFloodfills () == i);
++			ask ();
++			assert (called == (size_t)i + 1);
++		}
++		std::cout << "LR1) a LeaseSet request without tunnels, no, one or two floodfills known: it fails, the caller is told once" << std::endl;
++	}
++
+ 	std::cout << "test-netdb: all checks passed" << std::endl;
+ 	return 0;
+ }
+-- 
+2.43.0
+

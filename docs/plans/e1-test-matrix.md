@@ -40,7 +40,7 @@ The criteria were fixed before the runs they judge and are not revised after a r
 | 3 | `case3` | no key ring entry |
 | 4 | `case4`, `case4nc` | key removed after an established two-way session; `nc` = same run without removal |
 | 5 | `case5`, `case5nc` | key removed while a LeaseSet is cached; `nc` = without removal |
-| 6 | `case6` | cached LeaseSet expires; re-resolve restores delivery |
+| 6 | `case6` | cached LeaseSet expires; the router looks it up again itself, and a re-resolve does |
 | 7 | `case7` | srv publishes an Encrypted LeaseSet without per-client auth |
 
 ## Criteria
@@ -101,41 +101,46 @@ The criteria were fixed before the runs they judge and are not revised after a r
    (`result=1`, `no key ring entry`).
 3. `case5nc`: no hook line; the resolve after the would-be removal succeeds.
 
-### Case 6 — LeaseSet expired, core re-resolves
+### Case 6 — LeaseSet expired
 
-srv stays online (its LeaseSet is renewed on tunnel rotation). One I2CP session:
+**Second edition, 2026-12-24**, fixed before the first CI run with fork patch
+`0026` ([f13-netdb.md](f13-netdb.md) §4). The first edition (all runs up to
+`d9a89d4`; in this file's history) asked for `NoLeaseSet` (21) on every send
+after the expiry until the core resolved again: i2pd then looked the contact
+up by its identity hash, under which nothing is stored. Since `0026` the
+router looks it up by the hash of the day, as the core does with a
+`HostLookup`, so a send after the expiry is delivered. The old rule would now
+ask for the fault that `0026` removes. What E-1 is about, the core that
+resolves again after an expiry, is still tested, by a second session.
 
-1. resolve1 → send1; srv receipt `rx_in_window[send1..+15s] ≥ 1`.
+srv stays online (its LeaseSet is renewed on tunnel rotation). Two I2CP
+sessions A and B of cli:
+
+1. A and B resolve srv's b33 (`resolve1`, `resolve1b`): `result=0`, identity ==
+   srv. A: send1; srv receipt `rx_in_window[send1..+15s] ≥ 1`.
 2. Active wait (the probe keeps answering `RequestVariableLeaseSet`) until
-   `cli.log` shows `Destination: Remote LeaseSet <srv destination ident, I2P base64> expired`.
-   Without this line the case FAILs: the test condition was not created.
-3. send2 without re-resolving: status 21 (NoLeaseSet) within 60 s. A status 4
-   on send2 is a FAIL ("cache did not expire, test condition not created").
-4. send3 likewise 21 (the router does not recover by itself).
-5. No srv receipt in `[send2 .. send2+300 s]`; resolve2 starts only after this
-   window closes.
-6. resolve2 (HostLookup b33): `result=0`, identity == srv. The floodfill logs
+   `cli.log` shows `Destination: Remote LeaseSet <srv destination ident, I2P base64> expired`
+   **four times**: each session keeps the LeaseSet under two keys, the identity
+   hash and the hash of the day. Otherwise the case FAILs: the test condition
+   was not created.
+3. A: send2 **without** resolving again: `MessageStatus` 4, no 21; srv receipt
+   in `[send2 .. +15 s]`; the floodfill logs show a client `DatabaseLookup` for
+   the store hash of the day after send2 (`refresh`).
+4. B: resolve2 (HostLookup b33): `result=0`, identity == srv. The floodfill logs
    show a client `DatabaseLookup` for the store hash in
-   `[resolve2 start .. resolve2 reply + 2 s]`. The store hash is re-derived for
-   the UTC date of the lookup (`e1-keyhelper storehash`, the blinded key rotates
-   at 00:00 UTC). Positive controls: the derived hash equals the hash srv
-   published (floodfill `Store request`), and resolve1's lookup is visible.
-   srv's own publish-verification lookups of the same hash are excluded.
-
-   *Measurement correction, 2026-12-09 — the criterion text is unchanged.*
-   srv's lookups were excluded by srv's schedule (an outcome line within 3 s
-   after the lookup, 3–11 s after a publish, ~100 s after a verification).
-   That rule errs towards FAIL: a client lookup next to srv's verification is
-   given to srv. It did this in a local run on 2026-12-09 (resolve1: two
-   lookups in the window, srv's and cli's; both given to srv). No CI run so
-   far was affected: 8 runs, 16 windows, no srv lookup in any of them. A
-   lookup now counts as the client's only when `cli.log` has the matching
-   send line with the same reply path (patch 0010, `dblookup_requesters`; see
-   case 5). Earlier passes stand, because the old rule could only under-count
-   the client.
-7. send4: srv receipt `rx_in_window[send4..+15s] ≥ 1`.
-8. Marker order send2 < send3 < window end < resolve2 start < resolve2 reply <
-   send4, each step a bounded forward distance (midnight-safe; an inversion fails).
+   `[resolve2 start .. resolve2 reply + 2 s]`. Then send3: `MessageStatus` 4,
+   no 21; srv receipt in `[send3 .. +15 s]`.
+5. No `DatabaseLookup` for srv's identity hash at either floodfill in the
+   whole run (E-7, finding 3).
+6. The store hash is derived for the UTC date of each lookup (`e1-keyhelper
+   storehash`, the blinded key rotates at 00:00 UTC). Positive controls: the
+   derived hash equals the hash srv published (floodfill `Store request`),
+   and resolve1's lookup is visible. A lookup counts as the client's only when
+   `cli.log` has the matching send line with the same reply path (patch 0010,
+   `dblookup_requesters`; see case 5): srv verifies its own publications by
+   the same hash.
+7. Marker order send1 < fourth expiry line < send2 < resolve2 start < resolve2 reply <
+   send3, each step a bounded forward distance (midnight-safe; an inversion fails).
 
 ### Case 7 — LeaseSet without per-client auth
 
@@ -149,5 +154,5 @@ srv stays online (its LeaseSet is renewed on tunnel rotation). One I2CP session:
 
 ## Runtime
 
-Case 6 takes ~17–21 min; the full ten-mode suite ~50 min (CI job `e1`,
+Case 6 takes ~13 min (first edition: ~17–21); the full ten-mode suite ~50 min (CI job `e1`,
 timeout 90 min).

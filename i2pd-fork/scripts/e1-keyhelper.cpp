@@ -11,7 +11,7 @@
 //                           CreateLeaseSet2 message payload minus sessionID:
 //                           [0x03 storeType][LS2 body][signature][0x00 numPrivateKeys]
 //   sign <keys-file> <hex>  sign hex buffer with keys' signature, print <hex-signature>
-//   build-els <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs>
+//   build-els <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs> [auth-mode] [seconds]
 //                           ADR-018 stand (stand-in for the core): Encrypted LeaseSet2
 //                           with per-client DH auth, built and signed here. auth-pubs:
 //                           client-auth X25519 public keys, I2P base64, comma-separated,
@@ -19,6 +19,11 @@
 //                           (self entry, F-12); entries are shuffled. Prints the hex of
 //                           the CreateLeaseSet2 payload minus sessionID:
 //                           [0x05][Encrypted LS2][0x01][2B type 4][2B len 32][lsPriv 32]
+//   box-record <keys-file> <published> <expires> <payload-bytes>
+//                           F-13 stand (mode nd1): a type-5 LeaseSet as INIM's transport
+//                           makes one for a slot of the request box (ADR-024): the blinded
+//                           key of the UTC day of <published>, <expires> seconds, a payload
+//                           of random bytes, signed with the blinded key. Prints its hex.
 //
 // Build: g++ -std=c++20 -I<i2pd-src>/libi2pd e1-keyhelper.cpp <i2pd-src>/libi2pd.a \
 //        -lssl -lcrypto -lz -lboost_program_options -lpthread -o e1-keyhelper
@@ -232,6 +237,36 @@ int main (int argc, char * argv[])
         return 0;
     }
 
+    if (mode == "box-record")
+    {
+        if (argc < 6) { fprintf (stderr, "box-record: <keys-file> <published> <expires> <payload-bytes>\n"); return 1; }
+        uint32_t published = (uint32_t)strtoul (argv[3], nullptr, 10);
+        uint16_t expires = (uint16_t)atoi (argv[4]);
+        size_t payload = (size_t)atoi (argv[5]);
+        char date[9];
+        i2p::util::GetDateString (published, date);
+        i2p::data::BlindedPublicKey blinded (keys.GetPublic (), true);
+        uint8_t blindedPriv[64], blindedPub[128];
+        if (blinded.BlindPrivateKey (keys.GetSigningPrivateKey (), date, blindedPriv, blindedPub) != 32)
+        {
+            fprintf (stderr, "box-record: EdDSA keys expected\n"); return 1;
+        }
+        std::vector<uint8_t> r (1, i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2); // signed with the type before it
+        auto put16 = [&r](uint16_t v) { r.push_back (v >> 8); r.push_back (v); };
+        put16 (blinded.GetBlindedSigType ());
+        r.insert (r.end (), blindedPub, blindedPub + 32);
+        put16 (published >> 16); put16 (published);
+        put16 (expires); put16 (0); put16 (payload); // no flags
+        size_t at = r.size ();
+        r.resize (at + payload + 64);
+        RAND_bytes (r.data () + at, payload);
+        std::unique_ptr<i2p::crypto::Signer> signer (i2p::data::PrivateKeys::CreateSigner (blinded.GetBlindedSigType (), blindedPriv));
+        signer->Sign (r.data (), at + payload, r.data () + at + payload);
+        OPENSSL_cleanse (blindedPriv, sizeof (blindedPriv));
+        printf ("%s\n", Hex (r.data () + 1, r.size () - 1).c_str ());
+        return 0;
+    }
+
     if (mode == "sign")
     {
         if (argc < 4) { fprintf (stderr, "missing hex\n"); return 1; }
@@ -343,8 +378,9 @@ int main (int argc, char * argv[])
     if (mode == "build-els")
     {
         // optional 7th argument (Appendix B stand mode apb): dh (default), none, psk (two random
-        // pre-shared keys), psk-self (the LeaseSet private key itself is one of them)
-        if (argc < 6) { fprintf (stderr, "build-els: <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs|-> [dh|none|psk|psk-self]\n"); return 1; }
+        // pre-shared keys), psk-self (the LeaseSet private key itself is one of them).
+        // optional 8th argument (stand mode nh1): the LeaseSet and its leases end after so many seconds
+        if (argc < 6) { fprintf (stderr, "build-els: <keys-file> <lsPriv-hex32> <leases-hex> <auth-pubs|-> [dh|none|psk|psk-self] [seconds]\n"); return 1; }
         std::string authMode = argc > 6 ? argv[6] : "dh";
         if (authMode != "dh" && authMode != "none" && authMode != "psk" && authMode != "psk-self")
         {
@@ -411,6 +447,8 @@ int main (int argc, char * argv[])
             uint64_t endS = endMs / 1000;
             if (endS > published && endS - published > expires) expires = (uint32_t)std::min<uint64_t> (endS - published, 65535);
         }
+        uint32_t limit = argc > 7 ? (uint32_t)atoi (argv[7]) : 0;
+        if (limit && limit < expires) expires = limit;
         std::vector<uint8_t> body (identity->GetFullLen ());
         identity->ToBuffer (body.data (), body.size ());
         auto put16 = [&body](uint16_t v) { body.push_back (v >> 8); body.push_back (v); };
@@ -426,7 +464,8 @@ int main (int argc, char * argv[])
             body.insert (body.end (), l, l + 36);
             uint64_t endMs = 0;
             for (int k = 0; k < 8; k++) endMs = (endMs << 8) | l[36 + k];
-            put32 ((uint32_t)(endMs / 1000));
+            uint32_t endS = (uint32_t)(endMs / 1000);
+            put32 (limit ? std::min (endS, published + limit) : endS);
         }
         std::vector<uint8_t> signbuf (1, i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2);
         signbuf.insert (signbuf.end (), body.begin (), body.end ());

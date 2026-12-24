@@ -81,6 +81,22 @@ A patch keeps its number for good; a missing number is in the base (below).
   session instead of ending it. On a rebase: if upstream changes
   `ECIESX25519_RESTART_TIMEOUT` (120 s), `ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT`
   (180 s) must stay above it.
+- `0026` — no lookup by the identity hash of a destination whose LeaseSet came encrypted;
+  an INIM session looks up by none at all; unit test
+  ([f13-netdb.md](../docs/plans/f13-netdb.md) §4). The first half is for every b33
+  client and belongs in i2pd-hardened.
+- `0027` — a pool without tunnels builds its first through exploratory ones; unit test
+  (§5). Belongs in i2pd-hardened.
+- `0028` — `Queue::Wait` looks into the queue before it waits; a transit tunnel's gathered
+  messages are sent on whatever comes after them; unit test (§6). Both faults are in
+  upstream's `openssl` branch of 2026-12-24; belongs in i2pd-hardened.
+- `0029` — F-13: `netdb.put`, `netdb.get` (`libi2pd_client/InimNetDb.*`), the
+  implementation a RouterInfo's address costs tell, tunnel pools for one short use; unit
+  test, stand mode `nd1` (§1 … §3). On a rebase: the address costs in `RouterInfo.h`
+  (`COST_*`) and Java I2P's (NTCP2 10, SSU2 5) must stay apart; `Tunnel::Build` hands the
+  key of a build answer to the local destination of the pool the answer comes through.
+- `0030` — `SendLeaseSetRequest` without a floodfill returns false; unit test (§7).
+  A null pointer in upstream's `openssl` branch of 2026-12-24; belongs in i2pd-hardened.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

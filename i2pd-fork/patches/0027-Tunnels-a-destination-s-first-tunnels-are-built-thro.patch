@@ -1,0 +1,183 @@
+From 280ec0b2083ad4384a4dc048095f296fbec00ccb Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:06:08 +0000
+Subject: [PATCH] Tunnels: a destination's first tunnels are built through
+ exploratory ones, not another destination's
+
+INIM fork patch 0027 (INIM ADR-023, ADR-025 note 3 on A8 and A9;
+docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP3).
+
+A tunnel is built through another one: the request for an inbound tunnel goes out
+through an outbound one, the answer for an outbound tunnel comes back through an
+inbound one. A pool that has none of its own yet took a random one of all the
+router's tunnels, so also one of another destination. The last hop of the new
+outbound tunnel then sees the gateway and the tunnel number of that destination's
+inbound tunnel, which stand in its LeaseSet: a contact who holds that LeaseSet and
+the hop together know that the two destinations live on one router. INIM keeps one
+destination for each lane so that nobody can tell that.
+
+An exploratory tunnel is taken now, as Java I2P does. Without one the choice is as
+before.
+
+tests/test-tunnel-build-path.cpp: TP1-TP3.
+---
+ libi2pd/Tunnel.cpp               | 10 +++-
+ libi2pd/Tunnel.h                 |  1 +
+ tests/Makefile                   |  8 +++-
+ tests/test-tunnel-build-path.cpp | 79 ++++++++++++++++++++++++++++++++
+ 4 files changed, 95 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test-tunnel-build-path.cpp
+
+diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
+index 00569f05..2bc83cd3 100644
+--- a/libi2pd/Tunnel.cpp
++++ b/libi2pd/Tunnel.cpp
+@@ -526,14 +526,20 @@ namespace tunnel
+ 		return nullptr;
+ 	}
+ 
++	// Asked for by a pool that has none of its own yet, to build its first tunnels through.
++	// INIM fork patch 0027: an exploratory one. A random one of all could be another
++	// destination's, and then the hop at the end of the new tunnel, or at its beginning, would
++	// learn that both belong to one router.
+ 	std::shared_ptr<InboundTunnel> Tunnels::GetNextInboundTunnel ()
+ 	{
+-		return GetRandomTunnel (m_InboundTunnels);
++		auto tunnel = m_ExploratoryPool ? m_ExploratoryPool->GetNextInboundTunnel () : nullptr;
++		return tunnel ? tunnel : GetRandomTunnel (m_InboundTunnels);
+ 	}
+ 
+ 	std::shared_ptr<OutboundTunnel> Tunnels::GetNextOutboundTunnel ()
+ 	{
+-		return GetRandomTunnel (m_OutboundTunnels);
++		auto tunnel = m_ExploratoryPool ? m_ExploratoryPool->GetNextOutboundTunnel () : nullptr;
++		return tunnel ? tunnel : GetRandomTunnel (m_OutboundTunnels);
+ 	}
+ 
+ 	std::shared_ptr<TunnelPool> Tunnels::CreateTunnelPool (int numInboundHops,
+diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
+index 19b70cbd..7be0efd9 100644
+--- a/libi2pd/Tunnel.h
++++ b/libi2pd/Tunnel.h
+@@ -231,6 +231,7 @@ namespace tunnel
+ 			std::shared_ptr<InboundTunnel> GetNextInboundTunnel ();
+ 			std::shared_ptr<OutboundTunnel> GetNextOutboundTunnel ();
+ 			std::shared_ptr<TunnelPool> GetExploratoryPool () const { return m_ExploratoryPool; };
++			void SetExploratoryPoolForTest (std::shared_ptr<TunnelPool> pool) { m_ExploratoryPool = pool; }; // INIM fork patch 0027
+ 			std::shared_ptr<TunnelBase> GetTunnel (uint32_t tunnelID);
+ 			bool AddTunnel (std::shared_ptr<TunnelBase> tunnel);
+ 			void RemoveTunnel (uint32_t tunnelID);
+diff --git a/tests/Makefile b/tests/Makefile
+index 881d8966..8b14dc6b 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -27,7 +27,8 @@ TESTS = \
+ 	test-i2cp-session-options \
+ 	test-allowlist-outbound \
+ 	test-outbound-pinned \
+-	test-open-hash
++	test-open-hash \
++	test-tunnel-build-path
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -175,6 +176,11 @@ test-outbound-pinned: test-outbound-pinned.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-open-hash: test-open-hash.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0027: the first tunnels of a destination are built through exploratory
++# ones, never through another destination's
++test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-tunnel-build-path.cpp b/tests/test-tunnel-build-path.cpp
+new file mode 100644
+index 00000000..4d90a379
+--- /dev/null
++++ b/tests/test-tunnel-build-path.cpp
+@@ -0,0 +1,79 @@
++// INIM fork patch 0027: what the first tunnels of a destination are built through
++// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP3). No network.
++//  TP1) with exploratory tunnels: always one of these, however many other destinations
++//       have tunnels;
++//  TP2) without them: any there is (as i2pd does);
++//  TP3) exploratory tunnels that failed are not used.
++#include <cassert>
++#include <iostream>
++#include <memory>
++#include <vector>
++#include "Identity.h"
++#include "Log.h"
++#include "Tunnel.h"
++#include "TunnelPool.h"
++
++using namespace i2p::tunnel;
++
++class Config: public ZeroHopsTunnelConfig
++{
++	public:
++		Config () { m_Next.Randomize (); }
++		const i2p::data::IdentHash& GetNextIdentHash () const override { return m_Next; }
++		const i2p::data::IdentHash& GetLastIdentHash () const override { return m_Next; }
++	private:
++		i2p::data::IdentHash m_Next;
++};
++
++static std::shared_ptr<TunnelPool> NewPool (int num) // with so many tunnels each way
++{
++	auto pool = tunnels.CreateTunnelPool (1, 1, num, num, 0, 0, false);
++	for (int i = 0; i < num; i++)
++	{
++		auto in = std::make_shared<InboundTunnel> (std::make_shared<Config> ());
++		in->SetTunnelPool (pool);
++		in->SetState (eTunnelStateEstablished);
++		tunnels.AddInboundTunnel (in);
++		auto out = std::make_shared<OutboundTunnel> (std::make_shared<Config> ());
++		out->SetTunnelPool (pool);
++		out->SetState (eTunnelStateEstablished);
++		tunnels.AddOutboundTunnel (out);
++	}
++	assert ((int)pool->GetInboundTunnelsList ().size () == num && (int)pool->GetOutboundTunnelsList ().size () == num);
++	return pool;
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	std::vector<std::shared_ptr<TunnelPool> > lanes = { NewPool (3), NewPool (3), NewPool (3) };
++
++	// TP2
++	bool isOther[3] = { false, false, false };
++	for (int i = 0; i < 300; i++)
++	{
++		auto in = tunnels.GetNextInboundTunnel (); auto out = tunnels.GetNextOutboundTunnel ();
++		assert (in && out);
++		for (int n = 0; n < 3; n++) isOther[n] |= in->GetTunnelPool () == lanes[n];
++	}
++	assert (isOther[0] && isOther[1] && isOther[2]);
++	std::cout << "TP2) no exploratory tunnels: any other" << std::endl;
++
++	// TP1
++	auto exploratory = NewPool (2);
++	tunnels.SetExploratoryPoolForTest (exploratory);
++	for (int i = 0; i < 300; i++)
++		assert (tunnels.GetNextInboundTunnel ()->GetTunnelPool () == exploratory &&
++			tunnels.GetNextOutboundTunnel ()->GetTunnelPool () == exploratory);
++	std::cout << "TP1) exploratory tunnels: always one of them" << std::endl;
++
++	// TP3
++	for (auto& it: exploratory->GetInboundTunnelsList ()) it->SetState (eTunnelStateFailed);
++	for (auto& it: exploratory->GetOutboundTunnelsList ()) it->SetState (eTunnelStateFailed);
++	for (int i = 0; i < 300; i++)
++		assert (tunnels.GetNextInboundTunnel ()->IsEstablished () && tunnels.GetNextOutboundTunnel ()->IsEstablished ());
++	std::cout << "TP3) failed ones are not used" << std::endl;
++
++	std::cout << "test-tunnel-build-path: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+
