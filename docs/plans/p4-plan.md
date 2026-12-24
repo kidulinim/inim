@@ -162,7 +162,8 @@ sent over, after 15 s; no register row); **5** the fork's base, from i2pd
 2026-12-24; [i2pd-base-3.0.0.1.md](i2pd-base-3.0.0.1.md); CI runs 51476346084,
 51476331883; no register row); **6** the fork patches 0026 … 0030: F-13
 (`netdb.put`, `netdb.get`), no lookup by a contact's identity hash, and three
-corrections found on the way ([f13-netdb.md](f13-netdb.md); no register row);
+corrections found on the way ([f13-netdb.md](f13-netdb.md); CI runs
+51544051631, 51544035948; no register row);
 **7** A8, A9, E10 and E11 in `inim-transport`, and `inimd`'s side of them.
 
 **WP4 — Contact establishment** (`inim-node`).

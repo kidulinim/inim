@@ -566,6 +566,12 @@ modes `nd1` (S0 … S11) and `nh1` (H0 … H5), both in part 5 of the job `e1`,
 35 modes now. No register row closes with it. Of this file only S1 changes:
 `hello` lists fourteen operations.
 
+**Met** in CI runs [51544051631](https://github.com/kidulinim/inim/actions/runs/51544051631)
+(`build-i2pd-fork`: V1 … V10 ok, all 35 modes at the first attempt) and
+[51544035948](https://github.com/kidulinim/inim/actions/runs/51544035948)
+(`build-core`: C1 … C9, P1 … P13 ok), both on `d581f13`; no criterion changed
+after its first CI run.
+
 ### The stand and UTC midnight (2026-12-24)
 
 No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it

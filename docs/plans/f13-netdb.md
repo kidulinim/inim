@@ -305,9 +305,19 @@ Java's floodfills must be of today.
 
 ## 11. Status
 
-Implemented 2026-12-24 (L1); CI runs `build-i2pd-fork` and `build-core`
-pending. Local results of the same day, on the series applied with `git am` to
-the pinned commit:
+**All criteria of §8 met.** Implemented 2026-12-24 (L1); CI runs of record
+[51544051631](https://github.com/kidulinim/inim/actions/runs/51544051631)
+(`build-i2pd-fork`) and
+[51544035948](https://github.com/kidulinim/inim/actions/runs/51544035948)
+(`build-core`), both on `d581f13`, read by L1 in `ci-evidence`: every job
+success at the first attempt; `build` V1 … V6 ok; `e1` in five parts, 35 modes
+PASS, none on a retry, `nd1` with all four operations of S11 through, `nh1`
+with 219 of 219 messages; `f10` V9, V10 ok; `core` C1–C9 ok; `p4-stand`
+P1–P13 ok, every stand started at its first attempt. No criterion changed
+after its first CI run.
+
+Local results of the same day, on the series applied with `git am` to the
+pinned commit:
 
 - Job `build`: both images, all unit tests, the surface and cold-start checks;
   V1 … V6 ok. `test-netdb` also under ASan, UBSan and TSan: no report; and six
