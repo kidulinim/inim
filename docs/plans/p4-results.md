@@ -2522,6 +2522,86 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
   now (the runners differ in speed, too). `request_box.rs` 101 s,
   `crossed.rs` 94 s (1 275 s before).
 
+### Patch D10.2 — a person found by npub on the fork stand
+
+**Status:** implemented 2026-12-24 (L1, first expert), tests only; its CI run
+is pending and closes AC-P4-D10 and AC-T-32. New:
+`crates/inim-transport/tests/stand_box.rs` (rows SB1 … SB10); the shared stand
+code hands A8, A9, E10 and E11 between node and transport and can set a
+node's clock on; `p4-stand.sh` runs the rows on a stand of their own,
+`p4-evidence.sh` P16. Criteria:
+[p4-test-matrix.md](p4-test-matrix.md), "Patch D10.2", agreed with the second
+expert (his amendments to SB1 … SB8, his rows SB9 and SB10). No crate's code
+changes.
+
+What the first local runs showed:
+
+1. **A LeaseSet of before outlives the days that are only on the nodes'
+   clocks.** In SB1's first run the contact came 684 s after Bob was back:
+   Alice, who said yes minutes (of the routers' time) after he had gone,
+   still had his LeaseSet of then, and her router sent into tunnels that
+   were no more until it ran out. After real days there is none. The row
+   waits 11 minutes after he went before she says yes; the contact is there
+   29 to 46 s after his return.
+2. **SB10 needs P5.2.** With the node of WP3 patch 7, whose next try after
+   nobody was reached comes five minutes later, it fails: the seeker's router
+   was not there for 23 s, three operations answered with zeros, the request
+   not seen in 300 s. With P5.2 it is seen after 119 s. Its first form, a
+   search right after the router was started anew, passed without P5.2 (5 s):
+   an i2pd started again reaches the floodfills it knows at once, so the row
+   now starts the router after the first answer with zeros.
+3. **What a reading is** (the second expert). A node whose question no
+   floodfill answered asks again by itself, up to three times ten minutes
+   apart. Counted by the number of A9, SB1 and SB6 could have failed with
+   nothing wrong; they count the readings that at least one floodfill
+   answered, and what a node does by itself has 900 s, room for one repeat.
+
+The rows on the final code (P5.2's node, 2 cores, 1 701 s; twice before with
+the node of WP3 patch 7 and P5.2's 30 s in it, 1 607 and 1 623 s, the same
+picture) and, not criteria, their numbers:
+
+- SB1: kept after 56 s; on the sixth day found 95 s after Alice's start, by
+  one reading; contact 46 s after Bob was back.
+- SB2: one contact 152 s after both began to look; SB8: asked again 10 s after
+  the search, the new conversation 35 s after the yes; both keys left the
+  allowlists and came back.
+- SB3: four refused by their signature or because they are sealed to somebody
+  else, one by its shape; Bob's own seen after 119 s, the contact 11 s after
+  the yes, though Mallory had asked first.
+- SB4: 64 of 64 slots held, a week ahead, after 79 s of the attacker's work;
+  Bob told after 5 s; an invitation 33 s, a link 30 s meanwhile; on the first
+  free day kept 121 s after his start, found 121 s after hers.
+- SB5: ten put in 213 s, two at a time; the readings of the first day see all
+  ten.
+- SB6: one reading on each of four days; none in the six days it was off.
+- SB7: seen after 121, 119 and 68 s; empty 52 s after the withdrawal; the
+  unknown cell passed over 16 times and still in all eight slots.
+- SB9: `today_only` said after 53 s, found the same day 1 s after the box was
+  switched on; with nothing long taken live after 121 s, `blocked` said after
+  121 s.
+- SB10: seen after 119 s, the router there after 23 s.
+
+The whole job `p4-stand` with the final code, in the three parts CI runs it in
+([ci-p4-parts.md](ci-p4-parts.md)): 81 rows and the four `els*` modes green,
+every stand at its first attempt; the parts put together by `p4-collect.sh`:
+`P1-P16 ok`. P16 refuses a row that is missing or failed, a missing file, a
+failed test, another exit code and a stand that did not start.
+
+**Can the rows fail?** On a node spoiled on purpose, each row for its own
+reason:
+
+| Spoiled | Row | What it said |
+|---|---|---|
+| put four days ahead, not seven | SB1 | not found on the sixth day |
+| looking for somebody is no consent to being asked by it | SB2 | no contact in 600 s: both requests wait for a decision |
+| the signature of a request not checked | SB3 | foreign requests in her list |
+| `blocked` never told | SB4 | not told that the box is blocked in 600 s |
+| the neighbours' cells overwritten | SB5, SB7 | 5 of ten on the first day, 7 on the second; the unknown cell left in 3 of 8 slots |
+| the box read at the screen while `off` | SB6 | 2 readings before it was switched on, 4 after it was switched off |
+| `again` not said | SB8 | marked again=false |
+| `today_only` never told | SB9 | not told that it lies there for today only |
+| five minutes after nobody was reached (`main` before P5.2) | SB10 | not seen in 300 s |
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 ### Patch 5a — the router under `inimd`

@@ -1,13 +1,16 @@
 //! The fork stand's shared code (Phase 4): a profile is an `inim-node`
 //! with `inim-transport`, driven as `inimd` will drive it; the stand's
 //! control (`e1-stand.sh`), its session options, rows, the transport's
-//! contract over a window. Used by `stand.rs` (WP3, rows TS1 … TS23) and
-//! `stand_wp4.rs` (WP4 patch D2, rows SD1 … SDn); each takes the part it
-//! needs, hence `dead_code` allowed here.
+//! contract over a window. Used by `stand.rs` (WP3, rows TS1 … TS23),
+//! `stand_wp4.rs` (WP4 patch D2, rows SD1 … SDn), `stand_netdb.rs` (TN) and
+//! `stand_box.rs` (WP4 patch D10.2, rows SB); each takes the part it needs,
+//! hence `dead_code` allowed here.
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use inim_core::Key32;
@@ -17,14 +20,17 @@ use inim_i2cp::control::Control;
 use inim_i2cp::keys::{LocalKeys, x25519_generate, x25519_public};
 use inim_i2cp::ls2::{create_leaseset2_body, now_secs};
 use inim_i2cp::msg::{FromRouter, Lookup, ToRouter, session_config};
+use inim_mls::cgka_engine::ConvergenceClock;
+use inim_mls::cgka_engine::convergence_clock::ConvergenceTime;
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::Direction;
 use inim_node::{InviteOptions, LANE_KEYS, Node, NodeEvent, NodeOptions, Npub};
-use inim_transport::{Config, Transport};
+use inim_transport::{Config, Output, Transport};
 use inim_transport_api::{
-    Action, ActionKind, DestHash, EncKey, Event, LocalId, Refusal, RemoteRef, Role,
+    Action, ActionKind, DestHash, EncKey, Event, FloodfillKind, LocalId, NetdbAction, NetdbEvent,
+    Refusal, RemoteRef, Role,
 };
 use inim_wire::contact::ContactCard;
 use sha2::{Digest, Sha256};
@@ -170,6 +176,54 @@ pub fn sends_refused(
     (counted, before)
 }
 
+/// What becomes of a profile's actions on the network database (A8, A9)
+/// between its node and its transport (`stand_box.rs`, SB9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Floodfills {
+    /// They go to the transport as they are.
+    #[default]
+    Real,
+    /// As Java I2P's do with a record of a day to come: confirmed, not kept.
+    /// Such an A8 is answered as sent and goes nowhere.
+    TakeNothingAhead,
+    /// i2pd's keep no record of the longest term: their A8 are answered as
+    /// sent, their A9 with "none". Those for Java's go to the stand's, which
+    /// are i2pd's (it has no others).
+    TakeNothingLong,
+}
+
+/// An action on the network database as the node handed it out.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    pub token: u64,
+    /// By the node's clock (ms).
+    pub at: u64,
+    pub publish: bool,
+    pub kind: FloodfillKind,
+    pub day: u32,
+    pub seeds: Vec<[u8; 32]>,
+    pub floodfills: u8,
+    /// A9: a floodfill answered for at least one slot.
+    pub answered: bool,
+}
+
+/// The engine's clock of a profile whose clock is ahead ([`Profile::ahead`]).
+struct AheadClock {
+    since: Instant,
+    from: u64,
+    ahead: Arc<AtomicU64>,
+}
+
+impl ConvergenceClock for AheadClock {
+    fn now(&self) -> ConvergenceTime {
+        let ahead = self.ahead.load(Ordering::SeqCst);
+        ConvergenceTime {
+            monotonic_ms: self.since.elapsed().as_millis() as u64 + ahead - self.from,
+            wall_ms: now_ms() + ahead,
+        }
+    }
+}
+
 pub struct Profile {
     pub name: &'static str,
     pub opts: NodeOptions,
@@ -192,6 +246,16 @@ pub struct Profile {
     pub acts: Vec<Act>,
     /// The hash of each Destination this core opened.
     pub dest_hash: BTreeMap<LocalId, DestHash>,
+    /// How far the node's clock is ahead of the machine's (ms; the routers
+    /// and the transport go by the machine's).
+    ahead: Arc<AtomicU64>,
+    /// Its actions on the network database, and what becomes of them.
+    pub asked: Vec<Asked>,
+    pub floodfills: Floodfills,
+    /// Those not answered yet: token → answers to come.
+    pub open_asks: BTreeMap<u64, usize>,
+    /// Answers given here, not by the transport.
+    made_up: VecDeque<NetdbEvent>,
 }
 
 impl Profile {
@@ -220,12 +284,37 @@ impl Profile {
             ls_pub: BTreeMap::new(),
             acts: vec![],
             dest_hash: BTreeMap::new(),
+            ahead: Arc::new(AtomicU64::new(0)),
+            asked: vec![],
+            floodfills: Floodfills::Real,
+            open_asks: BTreeMap::new(),
+            made_up: VecDeque::new(),
         }
+    }
+
+    /// The node's time (ms).
+    pub fn now(&self) -> u64 {
+        now_ms() + self.ahead.load(Ordering::SeqCst)
+    }
+
+    /// Sets the node's clock on by `ms`, running or not.
+    pub fn go_ahead(&mut self, ms: u64) {
+        self.ahead.fetch_add(ms, Ordering::SeqCst);
     }
 
     /// Opens the node from its files and starts a transport (a core start).
     pub fn start(&mut self) {
-        let n = Node::open(&self.opts, now_ms())
+        let ahead = self.ahead.load(Ordering::SeqCst);
+        self.opts.clock = (ahead > 0).then(|| {
+            Arc::new(AheadClock {
+                since: Instant::now(),
+                from: ahead,
+                ahead: self.ahead.clone(),
+            }) as Arc<dyn ConvergenceClock>
+        });
+        self.open_asks.clear();
+        self.made_up.clear();
+        let n = Node::open(&self.opts, self.now())
             .unwrap_or_else(|e| panic!("{}: open {e:?}", self.name));
         self.node = Some(n);
         self.tr = Some(Transport::spawn(self.cfg.clone()));
@@ -251,6 +340,7 @@ impl Profile {
         let (Some(n), Some(t)) = (self.node.as_mut(), self.tr.as_ref()) else {
             return;
         };
+        let netdb = n.take_netdb_actions();
         let mut acts = n.take_actions();
         for a in &mut acts {
             if let Action::SetClients { id, version, .. } = a {
@@ -289,28 +379,131 @@ impl Profile {
         self.acts.extend(acts.iter().map(|a| Act::of(at, a)));
         t.apply(acts);
         self.nev.extend(n.take_events());
+        let netdb = netdb
+            .into_iter()
+            .filter_map(|a| self.on_its_way(a))
+            .collect();
+        if let Some(t) = self.tr.as_ref() {
+            t.apply_netdb(netdb);
+        }
+    }
+
+    /// Notes an action on the network database; what the transport gets of
+    /// it ([`Floodfills`]).
+    fn on_its_way(&mut self, mut a: NetdbAction) -> Option<NetdbAction> {
+        let at = self.now();
+        let today = (at / 86_400_000) as u32;
+        let (publish, of, d, seeds, n) = match &a {
+            NetdbAction::Publish {
+                seed,
+                published,
+                kind,
+                floodfills,
+                ..
+            } => (true, *kind, published / 86_400, vec![*seed], *floodfills),
+            NetdbAction::Fetch {
+                seeds,
+                day,
+                kind,
+                floodfills,
+                ..
+            } => (false, *kind, *day, seeds.clone(), *floodfills),
+        };
+        let slots = seeds.len();
+        self.open_asks.insert(a.token(), slots);
+        self.asked.push(Asked {
+            token: a.token(),
+            at,
+            publish,
+            kind: of,
+            day: d,
+            seeds,
+            floodfills: n,
+            answered: false,
+        });
+        let i2pd = of == FloodfillKind::I2pd;
+        let stopped = match self.floodfills {
+            Floodfills::Real => false,
+            Floodfills::TakeNothingAhead => publish && i2pd && d > today,
+            Floodfills::TakeNothingLong => i2pd,
+        };
+        if stopped {
+            let token = a.token();
+            if publish {
+                self.made_up
+                    .push_back(NetdbEvent::Published { token, sent: n });
+            } else {
+                self.made_up.extend((0..slots).map(|i| NetdbEvent::Fetched {
+                    token,
+                    slot: i as u8,
+                    day: d,
+                    copies: vec![],
+                    asked: n,
+                    answered_none: n,
+                }));
+            }
+            return None;
+        }
+        if self.floodfills == Floodfills::TakeNothingLong {
+            match &mut a {
+                NetdbAction::Publish { kind, .. } | NetdbAction::Fetch { kind, .. } => {
+                    *kind = FloodfillKind::I2pd;
+                }
+            }
+        }
+        Some(a)
     }
 
     /// One round: transport events into the node, the node's timer.
     pub fn step(&mut self) -> bool {
         let mut progress = false;
         loop {
-            let ev = match self.tr.as_mut() {
-                Some(t) => t.try_event(),
-                None => None,
+            let ev = match self.made_up.pop_front() {
+                Some(e) => Some(Output::Netdb(e)),
+                None => self.tr.as_mut().and_then(Transport::try_output),
             };
             let Some(ev) = ev else { break };
             progress = true;
-            self.seen.push((now_ms(), ev.clone()));
-            if let Some(n) = self.node.as_mut() {
-                n.on_transport_event(ev, now_ms())
-                    .unwrap_or_else(|e| panic!("{}: event {e:?}", self.name));
+            let now = self.now();
+            match ev {
+                Output::Event(ev) => {
+                    self.seen.push((now_ms(), ev.clone()));
+                    if let Some(n) = self.node.as_mut() {
+                        n.on_transport_event(ev, now)
+                            .unwrap_or_else(|e| panic!("{}: event {e:?}", self.name));
+                    }
+                }
+                Output::Netdb(ev) => {
+                    if let NetdbEvent::Fetched {
+                        token,
+                        copies,
+                        answered_none,
+                        ..
+                    } = &ev
+                        && (*answered_none > 0 || !copies.is_empty())
+                        // tokens begin anew with each start of the node
+                        && let Some(a) = self.asked.iter_mut().rev().find(|a| a.token == *token)
+                    {
+                        a.answered = true;
+                    }
+                    if let Some(left) = self.open_asks.get_mut(&ev.token()) {
+                        *left -= 1;
+                        if *left == 0 {
+                            self.open_asks.remove(&ev.token());
+                        }
+                    }
+                    if let Some(n) = self.node.as_mut() {
+                        n.on_netdb_event(ev, now)
+                            .unwrap_or_else(|e| panic!("{}: answer {e:?}", self.name));
+                    }
+                }
             }
         }
+        let now = self.now();
         if let Some(n) = self.node.as_mut()
-            && n.next_wake().is_some_and(|t| t <= now_ms())
+            && n.next_wake().is_some_and(|t| t <= now)
         {
-            n.on_tick(now_ms()).unwrap_or_else(|e| panic!("tick {e:?}"));
+            n.on_tick(now).unwrap_or_else(|e| panic!("tick {e:?}"));
             progress = true;
         }
         self.flush();
@@ -466,9 +659,9 @@ pub async fn talk(ps: &mut [Profile], x: usize, y: usize, tag: &str, secs: u64) 
     let tx = format!("{tag}: {} to {}", ps[x].name, ps[y].name);
     let ty = format!("{tag}: {} to {}", ps[y].name, ps[x].name);
     let t0 = Instant::now();
-    let s = now_ms() / 1000;
-    ps[x].n().send_text(&gx, &tx, s, now_ms()).ok()?;
-    ps[y].n().send_text(&gy, &ty, s, now_ms()).ok()?;
+    let (nx, ny) = (ps[x].now(), ps[y].now());
+    ps[x].n().send_text(&gx, &tx, nx / 1000, nx).ok()?;
+    ps[y].n().send_text(&gy, &ty, ny / 1000, ny).ok()?;
     ps[x].flush();
     ps[y].flush();
     let ok = run_until(
@@ -493,7 +686,8 @@ pub async fn enroll(ps: &mut [Profile], inviter: usize, invitee: usize, secs: u6
         name: None,
     };
     let t_inv = now_ms();
-    let (id, uri) = ps[inviter].n().create_invitation(&o, now_ms()).ok()?;
+    let now = ps[inviter].now();
+    let (id, uri) = ps[inviter].n().create_invitation(&o, now).ok()?;
     ps[inviter].flush();
     // the invitation is handed over once its client list is verified (E3):
     // an earlier first attempt would only wait in the frame layer's retries
@@ -515,10 +709,8 @@ pub async fn enroll(ps: &mut [Profile], inviter: usize, invitee: usize, secs: u6
     if !verified {
         return None;
     }
-    ps[invitee]
-        .n()
-        .use_invitation(&uri, None, None, now_ms())
-        .ok()?;
+    let now = ps[invitee].now();
+    ps[invitee].n().use_invitation(&uri, None, None, now).ok()?;
     ps[invitee].flush();
     let a = ps[inviter].npub();
     let b = ps[invitee].npub();

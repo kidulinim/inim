@@ -1285,6 +1285,65 @@ the time of rows with many networks (`request_box.rs` 1 490 s before, 193 s
 after, the same machine). Nothing else about the rows changes: a new node
 starts with the same schemas and nothing in them.
 
+### Patch D10.2 — a person found by npub on the fork stand (job `p4-stand`)
+
+Criteria fixed on 2026-12-24 with the second expert, before the first CI
+run. Test: `crates/inim-transport/tests/stand_box.rs` (`stand_box`), nodes
+and transports as in WP4's and WP3's rows (`stand_support`, which now hands
+A8, A9, E10 and E11 between them as well), the fork's four routers on a fresh
+stand of their own. The person looked for is on `srv`, who looks for it on
+`cli`; every row has people of its own; the boxes are `off` as a node begins
+and set by the row. With these rows AC-P4-D10 and AC-T-32 close; the question
+at a person's first start (ADR-024 "Defaults and switching") is the app's (Phase 7; the
+close-out writes it into AC-P7-D01, so that it is not lost), here it is the
+default (off) and the switch.
+
+**Another day.** The nodes' clock is set on by whole days or hours, never
+back, and two who meet are on the same day when they do; the actions carry
+that day, and i2pd's floodfills keep a record put for a day to come and give
+it out under that day's key. The routers' clocks, and with them the
+LeaseSets of the Destinations, stay in today: the seeker's LeaseSet of
+before would be there still for whoever is "five days later", so SB1 waits
+until it has run out (11 minutes after he went).
+
+**Contact**: an active contact each way, the same single new 1:1 group at
+both, the same safety number (SAS), no request, claim or search between the
+two open. **Texts**: one each way in that group, each there exactly once
+within 300 s. **A reading**: the node asked for its own box and at least one floodfill
+answered; where none did it asks again by itself (up to three times, ten
+minutes apart), which is why what the node does by itself has 900 s.
+**Empty**: no occupied cell in the newest record of any of the
+eight slots on any of the eight days, read by a transport without a node
+(within 600 s).
+
+| Row | Pass criterion | AC-T-32 |
+|---|---|---|
+| SB1 | Alice's box `daily`; she reads it and goes. Bob, who has her npub alone, looks for her: `kept` within 300 s; he goes. On the sixth day Alice comes: her node reads the box once, by itself, without the screen, and has Bob's request (`by_npub`, his npub) within 900 s; until she accepts, her node hands no A5 and no A7: nothing leaves for him. She accepts while he is away: no conversation for a minute. Bob comes on that day: contact within 900 s, texts, his search `found`, her box empty | found by npub alone, then messages both ways; the sixth day |
+| SB2 | Alice and Bob look for each other at the same moment, both at the screen: one contact within 600 s, no request waiting at either, both searches `found`, the same safety number, texts, both boxes empty | two who look for each other |
+| SB3 | In Alice's box lie: a request that names Bob and is signed by Mallory; one of Bob's to Mallory, sealed to Alice; one of Bob's with other words than he signed; a real request of Bob's copied out of another person's box; noise of a request's length. She reads all five (`box_signature` ≥ 4, `box_request_shape` ≥ 1) and none is in her list. Bob's own then is there alone within 300 s. Mallory, who got the whole invitation of it and asks Bob with it first, is dropped by Bob's node (`enroll_not_for_requester`), no claim, no contact, no conversation. Then Alice accepts: contact within 600 s, texts | foreign signature, another npub, the invitation in other hands |
+| SB4 | Somebody who knows the npub holds all 64 slots of today and the seven days ahead on both floodfills: records under each day's own key with a `published` past the end of that day, which nobody can outdo. Bob's search is `blocked` within 600 s, with the event; nothing in Alice's list. Meanwhile an invitation and a public link of hers each make a contact (420 s; 300 s for the request and 420 s for the contact). On the first day the attacker did not reach, Bob's node puts the request by itself (`kept` within 900 s of its start), Alice's daily reading has it within 900 s of hers | an attacker holding the slot keys |
+| SB5 | Ten people put requests of two days' term into one box (the node's keeper, `inim_node::keeper`, over a transport): the readings of the first day and of the next have all ten in Alice's list, each `by_npub` and from one of the ten | ten seekers within two days |
+| SB6 | One Alice alone. As her node begins the box is `off`: in two days, then at the screen and with her npub copied, no reading. `daily`, over three days: one reading on the day it is switched on and on each day after it (the last may still have its own to come), never two, each of her own slots and of that day only, answered by the router. `off` again: at the screen, over two days, over a start, at the screen, over two days more: no reading | one reading a day without the user, none when off; off by default |
+| SB7 | A cell of a type this version does not know lies in every slot of today. Bob's request is seen within 300 s, the unknown cells passed over. He looks again while it waits: the first is `withdrawn`, the second alone in her list within 300 s, with its words. He withdraws it: nothing of his is left on any day (empty but for the unknown cells). He looks a third time: alone within 300 s, `kept` within 300 s; the unknown cell is still in all eight slots, beside his | a renewal replaces the old request; what a later version writes does no harm |
+| SB8 | SB2's two. Bob removes Alice (`router_confirmed` within 180 s) and looks for her: his request is there within 300 s, marked `again`; until she accepts nothing changes at Alice: contact, conversation, safety number, his lane key on her allowlist. She accepts: a new conversation within 600 s, texts in it, another safety number, box empty. In the A4 of both lanes the other's lane key goes and comes back | (plan, D10.2) removed and added again from the same Destination |
+| SB9 | What only other floodfills do is put between node and transport by the test. (a) Every A8 for a day to come is answered as sent and goes nowhere, as Java I2P does: `today_only` within 600 s, with the event; Alice, who switches her box on that day, has the request within 300 s. (b) A8 for i2pd's floodfills are answered as sent and their A9 with "none", the actions for Java's go to the stand's: both at the screen, the request at Alice within 300 s; `blocked` within 600 s, with the event | records ahead refused: told, and the live way works; live within 5 minutes |
+| SB10 | Alice is at the screen. Bob's router is not there yet when his node starts and he looks for her at once; the router comes when his transport has answered the first operation with zeros (counted, at least one). The request is in her list within 300 s of `search` | live within 5 minutes |
+
+Beside SB9 stands the measurement with a real Java I2P 2.14.1 floodfill
+([f13-netdb.md](f13-netdb.md) §9): it keeps a record of today and gives it
+back, and confirms one of three days ahead and does not keep it. SB10 needs
+P5.2 (row BX17: an operation that reached nobody is tried again after 30 s
+while somebody waits); without it the next try comes after five minutes and
+the row fails, as measured before.
+
+The path through `inimd` and `inim` is NE8 and NE9 (WP3 patch 7), the terms
+of 30 days and up to a year NU10.
+
+Evidence, `p4-evidence.sh` **P16**: `p4-box.txt` exactly SB1 … SB10 in this
+order, each PASS; `stand_box ... ok`, `1 passed`, no FAILED; its stand
+started in one or two attempts; `box rc=0` (`validation: P1-P16 ok`). A
+midnight guard of 70 minutes stands before the part.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;

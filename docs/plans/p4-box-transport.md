@@ -105,8 +105,8 @@ start (Phase 7).
 
 The rows of AC-P4-D10 and AC-T-32 that need more than this path: seeker and
 owner never online at the same time, several days, many seekers, an attacker
-at the slots, two who look for each other, a year's term. This patch closes
-no register row.
+at the slots, two who look for each other. This patch closes no register row.
+(WP4 patch D10.2: rows SB1 … SB10, [p4-test-matrix.md](p4-test-matrix.md).)
 
 ## 5. Found on the way
 

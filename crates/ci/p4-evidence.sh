@@ -49,6 +49,10 @@
 #   P15 WP3 patch 7 through inimd: p4-out/p4-wp5d.txt exactly the rows NE8,
 #       NE9 in this order, each PASS; p4-wp5d-test.log: stand_wp5d "... ok",
 #       "1 passed", no FAILED; p4-run.txt: "wp5d rc=0"
+#   P16 WP4 patch D10.2: p4-out/p4-box.txt exactly the rows SB1 … SB10 in
+#       this order, each PASS; p4-box-test.log: stand_box "... ok",
+#       "1 passed", no FAILED; p4-run.txt: its stand started in 1 or 2
+#       attempts and "box rc=0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
 #       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
 #       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
@@ -274,6 +278,23 @@ else
   fail "P15:no-p4-wp5d-test.log"
 fi
 grep -q -E '^wp5d rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P15:rc"
+# P16
+if [ -f "$O/p4-box.txt" ]; then
+  rows=$(sed -n -E 's/^WP4 (SB[0-9]+) .*/\1/p' "$O/p4-box.txt" | tr '\n' ' ')
+  [ "$rows" = "SB1 SB2 SB3 SB4 SB5 SB6 SB7 SB8 SB9 SB10 " ] || fail "P16:rows=[$rows]"
+  [ "$(grep -c -E '^WP4 SB[0-9]+ PASS ' "$O/p4-box.txt")" = 10 ] || fail "P16:pass-count"
+else
+  fail "P16:no-p4-box.txt"
+fi
+if [ -f "$O/p4-box-test.log" ]; then
+  grep -q -E '^test stand_box \.\.\. ok$' "$O/p4-box-test.log" || fail "P16:stand_box"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-box-test.log" && fail "P16:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-box-test.log" || fail "P16:count"
+else
+  fail "P16:no-p4-box-test.log"
+fi
+grep -q -E '^box_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P16:stand"
+grep -q -E '^box rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P16:rc"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -297,7 +318,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P15 ok}"
+  echo "validation:${notes:- P1-P16 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -335,6 +356,7 @@ publish_once() {
            els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
            p4-wp3n-test.log p4-wp3n.txt p4-wp5d-test.log p4-wp5d.txt wp5d-logs.tar.gz \
+           box-stand-start.log p4-box-test.log p4-box.txt box-stand-ctl.log box-routers.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
            p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz \
            wp5b-stand-start.log p4-wp5b-test.log p4-wp5b.txt wp5b-logs.tar.gz wp5b-routers.tar.gz \

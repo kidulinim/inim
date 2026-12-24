@@ -245,7 +245,8 @@ kept for today only, or only live, and the app says which. That is also why
   i2pd's own code.
 - On the stand, with the fork's `netdb.put` and `netdb.get` (F-13): the
   records rows TN1 … TN8, from npub to messages through `inimd` rows NE8, NE9
-  (WP3 patch 7); the rows of AC-P4-D10: patch D10.2.
+  (WP3 patch 7); the rows of AC-P4-D10 and AC-T-32, SB1 … SB10 (WP4 patch
+  D10.2; docs/plans/p4-test-matrix.md, "Patch D10.2").
 - On the real network (WP6 b): the time to find a person by npub; the share
   of floodfills that keep a record put days ahead; how many of them are lost
   in a day.
