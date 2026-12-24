@@ -1,0 +1,34 @@
+lsq1: LeaseSet update queued while the client creates one (patch 0017)
+srv_identity=rctupbsa2cwuvtr2rq3s3eho56vtujgs7bgjfdqd4pk56mphz4wq
+  [H] <- RequestVariableLeaseSet #1 (1 leases) at 09:25:00, answer held
+lq_c0=ok first request: 1 leases
+lsq1_hold session=1 1 request=#1 leases=1 queued=no held_s=8.0
+  [H] -> CreateLeaseSet2 for the held request at 09:25:08
+  [H] <- RequestVariableLeaseSet #2 (3 leases) at 09:25:08, answer held
+lsq1_hold session=1 2 request=#2 leases=3 queued=no held_s=8.0
+  [H] -> CreateLeaseSet2 for the held request at 09:25:16
+lsq1_session 1: nothing queued (1 of 3 tunnels at the first request); a new session
+  [H] <- RequestVariableLeaseSet #1 (1 leases) at 09:25:40, answer held
+lsq1_hold session=2 1 request=#1 leases=1 queued=no held_s=8.0
+  [H] -> CreateLeaseSet2 for the held request at 09:25:48
+  [H] <- RequestVariableLeaseSet #2 (3 leases) at 09:25:48, answer held
+lsq1_hold session=2 2 request=#2 leases=3 queued=no held_s=8.0
+  [H] -> CreateLeaseSet2 for the held request at 09:25:56
+lsq1_session 2: nothing queued (1 of 3 tunnels at the first request); a new session
+  [H] <- RequestVariableLeaseSet #1 (1 leases) at 09:26:25, answer held
+lsq1_hold session=3 1 request=#1 leases=1 queued=yes held_s=0.5
+lq_c1=ok 'I2CP: LeaseSet is being created, update queued' x2 in hold 1 of at most 3 of session 3 of at most 4 (request #1, 1 leases, after 0.5 s); holds before it: none
+  [H] -> CreateLeaseSet2 for the held request at 09:26:25
+  [H] <- RequestVariableLeaseSet #2 (3 leases) at 09:26:25, answered
+lq_c2=ok request after the hold's answer 0.0 s later: 3 leases (the held request had 1); 'I2CP: Queued LeaseSet update, requesting a new LeaseSet' x1
+lq_c3=ok 20 s after: further requests=0, new inbound tunnels since the hold's answer=0, statuses=[1], creation timeout line=False
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- patch 0017 criteria (i2cp-ls-update.md) ----
+  OK(lsq1): 0: first request: 1 leases
+  OK(lsq1): 1: 'I2CP: LeaseSet is being created, update queued' x2 in hold 1 of at most 3 of session 3 of at most 4 (request #1, 1 leases, after 0.5 s); holds before it: none
+  OK(lsq1): 2: request after the hold's answer 0.0 s later: 3 leases (the held request had 1); 'I2CP: Queued LeaseSet update, requesting a new LeaseSet' x1
+  OK(lsq1): 3: 20 s after: further requests=0, new inbound tunnels since the hold's answer=0, statuses=[1], creation timeout line=False
+  OK(lsq1): cli.log: update queued x6, requested again x3, no creation timeout
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
