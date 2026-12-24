@@ -1,8 +1,8 @@
-From b4e0bbade3be44f33be8194b160f9c73a712f254 Mon Sep 17 00:00:00 2001
+From 6db6b0d2635d129d6c10e78bc5dfb956a3110a03 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 02:30:20 +0700
-Subject: [PATCH 6/7] F-4: read the allowlist options in LeaseSetDestination
- (I2CP sessions too)
+Subject: [PATCH] F-4: read the allowlist options in LeaseSetDestination (I2CP
+ sessions too)
 
 The inim.allowlist / inim.allowlist.key.nnn options were read only by the
 ClientDestination constructor, so an I2CP session (I2CPDestination, the
@@ -20,10 +20,10 @@ not a ClientDestination and requires the allowlist from its options.
  3 files changed, 42 insertions(+), 4 deletions(-)
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 5072f7ae..411c4f10 100644
+index 87e3df6d..12d92c92 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -96,6 +96,10 @@ namespace client
+@@ -97,6 +97,10 @@ namespace client
  				int streamingProfile = 0;
  				if (params->Get (I2CP_PARAM_STREAMING_PROFILE, streamingProfile))
  					isHighBandwidth = streamingProfile != STREAMING_PROFILE_INTERACTIVE;
@@ -34,7 +34,7 @@ index 5072f7ae..411c4f10 100644
  			}
  		}
  		catch (std::exception & ex)
-@@ -1119,7 +1123,6 @@ namespace client
+@@ -1179,7 +1183,6 @@ namespace client
  						}
  					}
  				}
@@ -42,7 +42,7 @@ index 5072f7ae..411c4f10 100644
  			}
  		}
  		catch (std::exception & ex)
-@@ -1744,7 +1747,7 @@ namespace client
+@@ -1842,7 +1845,7 @@ namespace client
  			}
  	}
  
@@ -52,18 +52,18 @@ index 5072f7ae..411c4f10 100644
  		// INIM fork F-4: inim.allowlist=true enables the inbound allowlist; the
  		// initial keys come from the inim.allowlist.key.nnn group (static public keys,
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 4361176b..152ce20f 100644
+index f6d0a9c1..c6b36db4 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -208,6 +208,7 @@ namespace client
- 			void HandleRequestTimoutTimer (const boost::system::error_code& ecode, const i2p::data::IdentHash& dest);
+@@ -214,6 +214,7 @@ namespace client
+ 			void HandleRequestTimeoutTimer (const boost::system::error_code& ecode, const i2p::data::IdentHash& dest);
  			void HandleCleanupTimer (const boost::system::error_code& ecode);
  			void CleanupRemoteLeaseSets ();
 +			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4: every destination type
  
  		private:
  
-@@ -341,7 +342,6 @@ namespace client
+@@ -363,7 +364,6 @@ namespace client
  			}
  			void PersistTemporaryKeys (std::shared_ptr<i2p::crypto::LocalEncryptionKey> keys);
  			void ReadAuthKey (const std::string& group, const i2p::util::Mapping * params);

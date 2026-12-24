@@ -1,8 +1,8 @@
-From 1ec6465765b6ab355df412db093b23e56fc2b624 Mon Sep 17 00:00:00 2001
+From 4a28d905a6dd023b87a74aab5cdae39ac5d30ad0 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 08:00:44 +0000
-Subject: [PATCH] F-7: strip unused surfaces (proxies, SAM, BOB, web console,
- I2PControl, UPnP, shared destination, address book)
+Subject: [PATCH] F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web
+ console, I2PControl, UPnP, shared destination, address book)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -15,6 +15,9 @@ Not built, in any build:
   BOB, also UDPTunnel and MatchedDestination), the web console and
   I2PControl (daemon/HTTPServer, I2PControl, I2PControlHandlers), UPnP
   (daemon/UPnP; `make USE_UPNP=yes` and CMake WITH_UPNP stop with an error).
+- The torrents client of i2pd 3.0 (libi2pd_client/Torrents*, on by default
+  upstream: a tracker and DHT client with an RPC server over TCP);
+  `make TORRENTS=yes` and CMake WITH_TORRENTS stop with an error.
   filelist.mk and build/CMakeLists.txt leave the sources out; ClientContext
   and Daemon no longer refer to them.
 - The shared local destination. Stock i2pd always starts one (ElGamal keys,
@@ -42,8 +45,8 @@ false it creates no storage, downloads and looks up nothing.
 Also:
 - Makefile/CMake: i2pd links libi2pdclient before libi2pd. Upstream relied on
   the web console pulling Destination and Streaming in first.
-- Log::Run drains its queue after Stop (). Upstream can lose a line appended
-  right before Stop () -- here the reason a router refuses to start.
+- Log::Run draining its queue after Stop () (the reason a router refuses to
+  start was lost) is in the base.
 - tests/test-control.cpp C7: the write after a wrong-uid connect is best
   effort (the server may close first, EPIPE); the check is that the
   connection closes without data (race noted in coders-notes).
@@ -56,31 +59,30 @@ before Logger().Stop() reaches the file); the INIM scripts f7-build-check.sh
 (offline router: listening sockets, I2CP and control answer, no surface in log
 or data dir, no local destination at shutdown, every refusal, tunnels.conf).
 ---
- Makefile                         |   8 +-
- build/CMakeLists.txt             |  18 +-
- daemon/Daemon.cpp                |  75 +---
- filelist.mk                      |  19 +-
+ Makefile                         |  13 +-
+ build/CMakeLists.txt             |  25 +-
+ daemon/Daemon.cpp                |  77 +---
+ filelist.mk                      |  20 +-
  libi2pd/Config.cpp               |  20 +-
- libi2pd/Log.cpp                  |   7 +
- libi2pd_client/ClientContext.cpp | 626 ++-----------------------------
- libi2pd_client/ClientContext.h   |  51 +--
+ libi2pd_client/ClientContext.cpp | 762 ++-----------------------------
+ libi2pd_client/ClientContext.h   |  94 +---
  libi2pd_client/I2CP.cpp          |   3 +-
- libi2pd_client/InimSurfaces.cpp  |  75 ++++
- libi2pd_client/InimSurfaces.h    |  44 +++
+ libi2pd_client/InimSurfaces.cpp  |  75 +++
+ libi2pd_client/InimSurfaces.h    |  44 ++
  tests/.gitignore                 |   1 +
- tests/Makefile                   |  10 +-
+ tests/Makefile                   |   8 +-
  tests/test-control.cpp           |   8 +-
- tests/test-stripped-surfaces.cpp | 211 +++++++++++
- 15 files changed, 466 insertions(+), 710 deletions(-)
+ tests/test-stripped-surfaces.cpp | 211 +++++++++
+ 14 files changed, 468 insertions(+), 893 deletions(-)
  create mode 100644 libi2pd_client/InimSurfaces.cpp
  create mode 100644 libi2pd_client/InimSurfaces.h
  create mode 100644 tests/test-stripped-surfaces.cpp
 
 diff --git a/Makefile b/Makefile
-index 33f3365a..cf7101f1 100644
+index 679dc56e..bfdc59a8 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -31,6 +31,9 @@ include filelist.mk
+@@ -31,8 +31,14 @@ include filelist.mk
  
  USE_STATIC      := $(or $(USE_STATIC),no)
  USE_UPNP        := $(or $(USE_UPNP),no)
@@ -88,9 +90,15 @@ index 33f3365a..cf7101f1 100644
 +  $(error INIM fork F-7: UPnP is not available in this fork)
 +endif
  DEBUG           := $(or $(DEBUG),yes)
+-TORRENTS        := $(or $(TORRENTS),yes)
++ifeq ($(TORRENTS),yes)
++  $(error INIM fork F-7: the torrents client is not available in this fork)
++endif
++TORRENTS        := no
  
  # for debugging purposes only, when commit hash needed in trunk builds in i2pd version string
-@@ -116,7 +119,10 @@ obj/%.o: %.cpp | mk_obj_dir
+ USE_GIT_VERSION := $(or $(USE_GIT_VERSION),no)
+@@ -117,7 +123,10 @@ obj/%.o: %.cpp | mk_obj_dir
  # '-' is 'ignore if missing' on first run
  -include $(DEPS)
  
@@ -103,16 +111,25 @@ index 33f3365a..cf7101f1 100644
  
  $(SHLIB): $(LIB_OBJS)
 diff --git a/build/CMakeLists.txt b/build/CMakeLists.txt
-index bee77316..d0ad03ea 100644
+index 9cc8f8b2..7a1196b8 100644
 --- a/build/CMakeLists.txt
 +++ b/build/CMakeLists.txt
-@@ -80,6 +80,14 @@ endif()
+@@ -37,7 +37,7 @@ option(WITH_LIBRARY         "Build library"                           ON)
+ option(WITH_BINARY          "Build binary"                            ON)
+ option(WITH_STATIC          "Static build"                            OFF)
+ option(WITH_UPNP            "Include support for UPnP client"         OFF)
+-option(WITH_TORRENTS        "Include torrent client"                  ON)
++option(WITH_TORRENTS        "Not available in this fork (INIM F-7)"   OFF)
+ option(WITH_GIT_VERSION     "Use git commit info as version"          OFF)
+ option(WITH_ADDRSANITIZER   "Build with address sanitizer unix only"  OFF)
+ option(WITH_THREADSANITIZER "Build with thread sanitizer unix only"   OFF)
+@@ -83,6 +83,14 @@ endif()
  
  include_directories(${LIBI2PD_CLIENT_SRC_DIR})
  FILE(GLOB CLIENT_SRC ${LIBI2PD_CLIENT_SRC_DIR}/*.cpp)
 +# INIM fork F-7 (spec Appendix A): surfaces the fork does not build; the same list
 +# as filelist.mk. tunnels.conf server tunnels only in test-hook builds.
-+foreach(f HTTPProxy SOCKS SAM BOB UDPTunnel MatchedDestination)
++foreach(f HTTPProxy SOCKS SAM BOB UDPTunnel MatchedDestination Torrents TorrentsDHT TorrentsRPC TorrentsTunnel)
 +  list(REMOVE_ITEM CLIENT_SRC "${LIBI2PD_CLIENT_SRC_DIR}/${f}.cpp")
 +endforeach()
 +if(NOT CMAKE_CXX_FLAGS MATCHES "-DINIM_TEST_HOOKS")
@@ -121,7 +138,7 @@ index bee77316..d0ad03ea 100644
  add_library(libi2pdclient ${CLIENT_SRC})
  set_target_properties(libi2pdclient PROPERTIES PREFIX "")
  
-@@ -106,13 +114,10 @@ endif()
+@@ -119,13 +127,10 @@ endif()
  
  include_directories(${DAEMON_SRC_DIR})
  
@@ -136,7 +153,7 @@ index bee77316..d0ad03ea 100644
  )
  
  if(WIN32)
-@@ -132,7 +137,7 @@ if(WIN32)
+@@ -145,12 +150,13 @@ if(WIN32)
  endif()
  
  if(WITH_UPNP)
@@ -144,8 +161,16 @@ index bee77316..d0ad03ea 100644
 +  message(FATAL_ERROR "INIM fork F-7: UPnP is not available in this fork")
  endif()
  
+-if(NOT WITH_TORRENTS)
+-  add_definitions(-DNO_TORRENTS)
++if(WITH_TORRENTS)
++  message(FATAL_ERROR "INIM fork F-7: the torrents client is not available in this fork")
+ endif()
++add_definitions(-DNO_TORRENTS)
+ 
  if(WITH_GIT_VERSION)
-@@ -406,7 +411,8 @@ if(WITH_BINARY)
+   include(GetGitRevisionDescription)
+@@ -435,7 +441,8 @@ if(WITH_BINARY)
      set(DL_LIB ${CMAKE_DL_LIBS})
    endif()
  
@@ -156,7 +181,7 @@ index bee77316..d0ad03ea 100644
    install(TARGETS "${PROJECT_NAME}" RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Runtime)
    set(APPS "\${CMAKE_INSTALL_PREFIX}/bin/${PROJECT_NAME}${CMAKE_EXECUTABLE_SUFFIX}")
 diff --git a/daemon/Daemon.cpp b/daemon/Daemon.cpp
-index ecb73965..789d389e 100644
+index a5a8c53b..a0eade57 100644
 --- a/daemon/Daemon.cpp
 +++ b/daemon/Daemon.cpp
 @@ -7,6 +7,7 @@
@@ -190,7 +215,7 @@ index ecb73965..789d389e 100644
  		std::unique_ptr<i2p::util::NTPTimeSync> m_NTPSync;
  	};
  
-@@ -401,14 +397,20 @@ namespace util
+@@ -480,14 +476,20 @@ namespace util
  	bool Daemon_Singleton::start()
  	{
  		i2p::log::Logger().Start();
@@ -216,7 +241,7 @@ index ecb73965..789d389e 100644
  
  		bool nettime; i2p::config::GetOption("nettime.enabled", nettime);
  		if (nettime)
-@@ -435,22 +437,7 @@ namespace util
+@@ -514,22 +516,7 @@ namespace util
  			return false;
  		}
  
@@ -240,7 +265,7 @@ index ecb73965..789d389e 100644
  
  		LogPrint(eLogInfo, "Daemon: Starting Tunnels");
  		i2p::tunnel::tunnels.Start();
-@@ -462,22 +449,7 @@ namespace util
+@@ -541,41 +528,13 @@ namespace util
  		i2p::client::context.Start ();
  
  		// I2P Control Protocol
@@ -264,7 +289,26 @@ index ecb73965..789d389e 100644
  		return true;
  	}
  
-@@ -491,12 +463,6 @@ namespace util
+ 	bool Daemon_Singleton::stop()
+ 	{
+ 		LogPrint(eLogInfo, "Daemon: Shutting down");
+-		// these two serve pages from their own threads, they must go before
+-		// anything they read is taken apart
+-		if (d.httpServer) {
+-			LogPrint(eLogInfo, "Daemon: Stopping HTTP Server");
+-			d.httpServer->Stop();
+-			d.httpServer = nullptr;
+-		}
+-		if (d.m_I2PControlService)
+-		{
+-			LogPrint(eLogInfo, "Daemon: Stopping I2PControl");
+-			d.m_I2PControlService->Stop ();
+-			d.m_I2PControlService = nullptr;
+-		}
+ 		LogPrint(eLogInfo, "Daemon: Stopping Client");
+ 		i2p::client::context.Stop();
+ 		LogPrint(eLogInfo, "Daemon: Stopping Router context");
+@@ -583,12 +542,6 @@ namespace util
  		LogPrint(eLogInfo, "Daemon: Stopping Tunnels");
  		i2p::tunnel::tunnels.Stop();
  
@@ -277,35 +321,17 @@ index ecb73965..789d389e 100644
  		if (d.m_NTPSync)
  		{
  			d.m_NTPSync->Stop ();
-@@ -507,17 +473,6 @@ namespace util
- 		i2p::transport::transports.Stop();
- 		LogPrint(eLogInfo, "Daemon: Stopping NetDB");
- 		i2p::data::netdb.Stop();
--		if (d.httpServer) {
--			LogPrint(eLogInfo, "Daemon: Stopping HTTP Server");
--			d.httpServer->Stop();
--			d.httpServer = nullptr;
--		}
--		if (d.m_I2PControlService)
--		{
--			LogPrint(eLogInfo, "Daemon: Stopping I2PControl");
--			d.m_I2PControlService->Stop ();
--			d.m_I2PControlService = nullptr;
--		}
- 		i2p::crypto::TerminateCrypto ();
- 		i2p::log::Logger().Stop();
- 
 diff --git a/filelist.mk b/filelist.mk
-index d8f503e6..0e236178 100644
+index d8f503e6..00ef5435 100644
 --- a/filelist.mk
 +++ b/filelist.mk
-@@ -13,7 +13,22 @@ LIB_SRC = $(wildcard $(LIB_SRC_DIR)/*.cpp)
+@@ -13,7 +13,23 @@ LIB_SRC = $(wildcard $(LIB_SRC_DIR)/*.cpp)
  #	AddressBook.cpp BOB.cpp ClientContext.cpp I2PTunnel.cpp I2PService.cpp MatchedDestination.cpp \
  #	SAM.cpp SOCKS.cpp HTTPProxy.cpp I2CP.cpp
  
 -LIB_CLIENT_SRC = $(wildcard $(LIB_CLIENT_SRC_DIR)/*.cpp)
 +# INIM fork F-7 (spec Appendix A): surfaces the fork does not build. HTTP and
-+# SOCKS proxies, SAM, BOB, the web console and I2PControl are never compiled;
++# SOCKS proxies, SAM, BOB, torrents, the web console and I2PControl are never compiled;
 +# UPnP cannot be enabled (see Makefile). tunnels.conf server tunnels are built
 +# only into test-hook images (NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS"), where the
 +# e1 stand's srv uses them.
@@ -314,7 +340,8 @@ index d8f503e6..0e236178 100644
 +	$(LIB_CLIENT_SRC_DIR)/SAM.cpp $(LIB_CLIENT_SRC_DIR)/BOB.cpp \
 +	$(LIB_CLIENT_SRC_DIR)/UDPTunnel.cpp $(LIB_CLIENT_SRC_DIR)/MatchedDestination.cpp \
 +	$(DAEMON_SRC_DIR)/HTTPServer.cpp $(DAEMON_SRC_DIR)/I2PControl.cpp \
-+	$(DAEMON_SRC_DIR)/I2PControlHandlers.cpp $(DAEMON_SRC_DIR)/UPnP.cpp
++	$(DAEMON_SRC_DIR)/I2PControlHandlers.cpp $(DAEMON_SRC_DIR)/UPnP.cpp \
++	$(wildcard $(LIB_CLIENT_SRC_DIR)/Torrents*.cpp)
 +ifeq ($(filter -DINIM_TEST_HOOKS,$(NEEDED_CXXFLAGS)),)
 +INIM_F7_NOT_BUILT += $(LIB_CLIENT_SRC_DIR)/I2PTunnel.cpp $(LIB_CLIENT_SRC_DIR)/I2PService.cpp
 +endif
@@ -323,17 +350,17 @@ index d8f503e6..0e236178 100644
  
  # also: Daemon{Linux,Win32}.cpp will be added later
  #DAEMON_SRC = \
-@@ -23,4 +38,4 @@ LANG_SRC = $(wildcard $(LANG_SRC_DIR)/*.cpp)
+@@ -23,4 +39,4 @@ LANG_SRC = $(wildcard $(LANG_SRC_DIR)/*.cpp)
  
  WRAP_LIB_SRC = $(wildcard $(WRAP_SRC_DIR)/*.cpp)
  
 -DAEMON_SRC = $(wildcard $(DAEMON_SRC_DIR)/*.cpp)
 +DAEMON_SRC = $(filter-out $(INIM_F7_NOT_BUILT),$(wildcard $(DAEMON_SRC_DIR)/*.cpp))
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index fd52ac40..23a94553 100644
+index 3f52d88e..139453b7 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
-@@ -45,8 +45,8 @@ namespace config {
+@@ -52,8 +52,8 @@ namespace config {
  			("help",                                                          "Show this message")
  			("version",                                                       "Show i2pd version")
  			("conf", value<std::string>()->default_value(""),                 "Path to main i2pd config file (default: try " path_to_file(i2pd.conf) ")")
@@ -344,7 +371,7 @@ index fd52ac40..23a94553 100644
  			("certsdir", value<std::string>()->default_value(""),             "Path to certificates used for verifying .su3, families (default: " path_to_file(certificates))
  			("pidfile", value<std::string>()->default_value(""),              "Path to pidfile (default: " path_to_file(i2pd.pid))
  			("log", value<std::string>()->default_value(""),                  "Logs destination: stdout, file, syslog (stdout if not set)")
-@@ -102,7 +102,7 @@ namespace config {
+@@ -109,7 +109,7 @@ namespace config {
  
  		options_description httpserver("HTTP Server options");
  		httpserver.add_options()
@@ -353,7 +380,7 @@ index fd52ac40..23a94553 100644
  			("http.address", value<std::string>()->default_value("127.0.0.1"),  "Webconsole listen address")
  			("http.port", value<uint16_t>()->default_value(7070),               "Webconsole listen port")
  			("http.auth", value<bool>()->default_value(false),                  "Enable Basic HTTP auth for webconsole")
-@@ -118,7 +118,7 @@ namespace config {
+@@ -125,7 +125,7 @@ namespace config {
  
  		options_description httpproxy("HTTP Proxy options");
  		httpproxy.add_options()
@@ -362,7 +389,7 @@ index fd52ac40..23a94553 100644
  			("httpproxy.address", value<std::string>()->default_value("127.0.0.1"),   "HTTP Proxy listen address")
  			("httpproxy.port", value<uint16_t>()->default_value(4444),                "HTTP Proxy listen port")
  			("httpproxy.keys", value<std::string>()->default_value("transient-proxy"), "File to persist HTTP Proxy keys. Transient by default")
-@@ -152,7 +152,7 @@ namespace config {
+@@ -159,7 +159,7 @@ namespace config {
  
  		options_description socksproxy("SOCKS Proxy options");
  		socksproxy.add_options()
@@ -371,7 +398,7 @@ index fd52ac40..23a94553 100644
  			("socksproxy.address", value<std::string>()->default_value("127.0.0.1"),   "SOCKS Proxy listen address")
  			("socksproxy.port", value<uint16_t>()->default_value(4447),                "SOCKS Proxy listen port")
  			("socksproxy.keys", value<std::string>()->default_value("transient-proxy"), "File to persist SOCKS Proxy keys. Transient by default")
-@@ -201,7 +201,7 @@ namespace config {
+@@ -208,7 +208,7 @@ namespace config {
  
  		options_description sam("SAM bridge options");
  		sam.add_options()
@@ -380,7 +407,7 @@ index fd52ac40..23a94553 100644
  			("sam.address", value<std::string>()->default_value("127.0.0.1"), "SAM listen address")
  			("sam.port", value<uint16_t>()->default_value(7656),              "SAM listen TCP port")
  			("sam.portudp", value<uint16_t>()->default_value(0),              "SAM listen UDP port")
-@@ -210,7 +210,7 @@ namespace config {
+@@ -217,7 +217,7 @@ namespace config {
  
  		options_description bob("BOB options");
  		bob.add_options()
@@ -389,7 +416,7 @@ index fd52ac40..23a94553 100644
  			("bob.address", value<std::string>()->default_value("127.0.0.1"), "BOB listen address")
  			("bob.port", value<uint16_t>()->default_value(2827),              "BOB listen port")
  		;
-@@ -243,7 +243,7 @@ namespace config {
+@@ -250,7 +250,7 @@ namespace config {
  
  		options_description i2pcontrol("I2PControl options");
  		i2pcontrol.add_options()
@@ -398,7 +425,7 @@ index fd52ac40..23a94553 100644
  			("i2pcontrol.address", value<std::string>()->default_value("127.0.0.1"),       "I2PCP listen address")
  			("i2pcontrol.port", value<uint16_t>()->default_value(7650),                    "I2PCP listen port")
  			("i2pcontrol.password", value<std::string>()->default_value("itoopie"),        "I2PCP access password")
-@@ -257,7 +257,7 @@ namespace config {
+@@ -264,7 +264,7 @@ namespace config {
  #endif
  		options_description upnp("UPnP options");
  		upnp.add_options()
@@ -407,38 +434,20 @@ index fd52ac40..23a94553 100644
  			("upnp.name", value<std::string>()->default_value("I2Pd"),   "Name i2pd appears in UPnP forwarding list")
  		;
  
-@@ -308,7 +308,7 @@ namespace config {
+@@ -319,7 +319,7 @@ namespace config {
  
  		options_description addressbook("AddressBook options");
  		addressbook.add_options()
--			("addressbook.enabled", value<bool>()->default_value(true), "Enable address book lookups and subscritions (default: enabled)")
+-			("addressbook.enabled", value<bool>()->default_value(true), "Enable address book lookups and subscriptions (default: enabled)")
 +			("addressbook.enabled", value<bool>()->default_value(false), "INIM fork F-7: not built, must stay false (address book storage, lookups and subscriptions; b32/b33 names work without it)")
  			("addressbook.defaulturl", value<std::string>()->default_value(
  				"http://shx5vqsw7usdaunyzr2qmes2fq37oumybpudrd4jjj4e4vk4uusa.b32.i2p/hosts.txt"
  			),                                                                     "AddressBook subscription URL for initial setup")
-diff --git a/libi2pd/Log.cpp b/libi2pd/Log.cpp
-index eef5d196..622830bd 100644
---- a/libi2pd/Log.cpp
-+++ b/libi2pd/Log.cpp
-@@ -204,6 +204,13 @@ namespace log {
- 			if (m_IsRunning)
- 				m_Queue.Wait ();
- 		}
-+		// INIM fork F-7: write what was queued before Stop (). Without this a line
-+		// appended just before Stop () is lost -- e.g. the reason a router refuses
-+		// to start (Daemon_Singleton::start).
-+		std::shared_ptr<LogMsg> msg;
-+		while ((msg = m_Queue.Get ()))
-+			Process (msg);
-+		if (m_LogStream) m_LogStream->flush();
- 	}
- 
- 	void Log::Append(std::shared_ptr<i2p::log::LogMsg> & msg)
 diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
-index 751d3d03..2174c1e2 100644
+index 4a7d10d8..050a81e4 100644
 --- a/libi2pd_client/ClientContext.cpp
 +++ b/libi2pd_client/ClientContext.cpp
-@@ -16,9 +16,6 @@
+@@ -17,9 +17,6 @@
  #include "Identity.h"
  #include "util.h"
  #include "ClientContext.h"
@@ -448,7 +457,7 @@ index 751d3d03..2174c1e2 100644
  
  namespace i2p
  {
-@@ -26,74 +23,30 @@ namespace client
+@@ -27,74 +24,30 @@ namespace client
  {
  	ClientContext context;
  
@@ -534,33 +543,48 @@ index 751d3d03..2174c1e2 100644
  
  		// I2CP
  		bool i2cp; i2p::config::GetOption("i2cp.enabled", i2cp);
-@@ -162,60 +115,18 @@ namespace client
+@@ -163,75 +116,18 @@ namespace client
  		}
  
  		m_AddressBook.StartResolvers ();
 -
--		// start UDP cleanup
--		if (!m_ServerForwards.empty ())
--		{
--			m_CleanupUDPTimer.reset (new boost::asio::steady_timer(m_SharedLocalDestination->GetService ()));
--			ScheduleCleanupUDP();
--		}
+-#ifndef NO_TORRENTS
+-		// start torrents RPC server
+-		for (auto& it: m_TorrentsRPCServers)
+-			it.second->Start ();
+-#endif
+-	}
+-
+-	std::shared_ptr<I2PService> ClientContext::DetachHttpProxy ()
+-	{
+-		std::lock_guard<std::mutex> l(m_ProxyMutex);
+-		auto proxy = m_HttpProxy;
+-		m_HttpProxy = nullptr;
+-		return proxy;
+-	}
+-
+-	std::shared_ptr<I2PService> ClientContext::DetachSocksProxy ()
+-	{
+-		std::lock_guard<std::mutex> l(m_ProxyMutex);
+-		auto proxy = m_SocksProxy;
+-		m_SocksProxy = nullptr;
+-		return proxy;
  	}
  
  	void ClientContext::Stop ()
  	{
--		if (m_HttpProxy)
+-		auto httpProxy = DetachHttpProxy ();
+-		if (httpProxy)
 -		{
 -			LogPrint(eLogInfo, "Clients: Stopping HTTP Proxy");
--			m_HttpProxy->Stop();
--			m_HttpProxy = nullptr;
+-			httpProxy->Stop();
 -		}
 -
--		if (m_SocksProxy)
+-		auto socksProxy = DetachSocksProxy ();
+-		if (socksProxy)
 -		{
 -			LogPrint(eLogInfo, "Clients: Stopping SOCKS Proxy");
--			m_SocksProxy->Stop();
--			m_SocksProxy = nullptr;
+-			socksProxy->Stop();
 -		}
 -
 -		for (auto& it: m_ClientTunnels)
@@ -597,7 +621,7 @@ index 751d3d03..2174c1e2 100644
  
  		if (m_InimControl)
  		{
-@@ -236,20 +147,6 @@ namespace client
+@@ -252,32 +148,6 @@ namespace client
  		LogPrint(eLogInfo, "Clients: Stopping AddressBook");
  		m_AddressBook.Stop ();
  
@@ -608,17 +632,29 @@ index 751d3d03..2174c1e2 100644
 -			m_ClientForwards.clear();
 -		}
 -
--		LogPrint(eLogInfo, "Clients: Stopping UDP Tunnels timers");
--		if (m_CleanupUDPTimer)
+-#ifndef NO_TORRENTS
+-		// start torrents RPC server
+-		for (auto& it: m_TorrentsRPCServers)
+-			it.second->Stop ();
+-
+-		for (auto& it: m_TorrentsTunnels)
 -		{
--			m_CleanupUDPTimer->cancel ();
--			m_CleanupUDPTimer = nullptr;
+-			LogPrint(eLogInfo, "Clients: Stopping torrents tunnel");
+-			it.second->Stop ();
 -		}
+-		if (!m_TorrentsTunnels.empty ())
+-		{
+-			// let torrent tunnels finish
+-			LogPrint(eLogInfo, "Clients: Waiting for ", STOP_DESTINATIONS_TIMEOUT, "seconds");
+-			std::this_thread::sleep_for (std::chrono::seconds (STOP_DESTINATIONS_TIMEOUT));
+-		}
+-		m_TorrentsTunnels.clear ();
+-#endif
 -
  		{
+ 			// stop destinations
  			LogPrint(eLogInfo, "Clients: Stopping Destinations");
- 			std::lock_guard<std::mutex> lock(m_DestinationsMutex);
-@@ -258,10 +155,6 @@ namespace client
+@@ -287,10 +157,6 @@ namespace client
  			LogPrint(eLogInfo, "Clients: Stopping Destinations - Clear");
  			m_Destinations.clear ();
  		}
@@ -629,36 +665,31 @@ index 751d3d03..2174c1e2 100644
  	}
  
  	void ClientContext::ReloadConfig ()
-@@ -270,26 +163,8 @@ namespace client
+@@ -299,21 +165,8 @@ namespace client
  		/*std::string config; i2p::config::GetOption("conf", config);
  		i2p::config::ParseConfig(config);*/
  
 -		// change shared local destination
 -		m_SharedLocalDestination->Release ();
 -		CreateNewSharedLocalDestination ();
+-		m_AddressBook.ResetTimers (); // its timers are left on a destination about to go
 -
 -		// recreate HTTP proxy
--		if (m_HttpProxy)
--		{
--			m_HttpProxy->Stop ();
--			m_HttpProxy = nullptr;
--		}
+-		auto httpProxy = DetachHttpProxy ();
+-		if (httpProxy) httpProxy->Stop ();
 -		ReadHttpProxy ();
 -
 -		// recreate SOCKS proxy
--		if (m_SocksProxy)
--		{
--			m_SocksProxy->Stop ();
--			m_SocksProxy = nullptr;
--		}
+-		auto socksProxy = DetachSocksProxy ();
+-		if (socksProxy) socksProxy->Stop ();
 -		ReadSocksProxy ();
 -
 +		// INIM fork F-7: no shared local destination and no proxies to recreate
 +#ifdef INIM_TEST_HOOKS
  		// handle tunnels
- 		// reset isUpdated for each tunnel
- 		VisitTunnels (false);
-@@ -297,6 +172,7 @@ namespace client
+ 		// take the acceptors off first, a tunnel still in the config sets its own back
+ 		// while it is read, incoming streams wait in the queue meanwhile
+@@ -325,6 +178,7 @@ namespace client
  		ReadTunnels();
  		// delete not updated tunnels (not in config anymore)
  		VisitTunnels (true);
@@ -666,7 +697,7 @@ index 751d3d03..2174c1e2 100644
  
  		// delete unused destinations
  		std::unique_lock<std::mutex> l(m_DestinationsMutex);
-@@ -362,29 +238,6 @@ namespace client
+@@ -385,29 +239,6 @@ namespace client
  		return success;
  	}
  
@@ -696,7 +727,7 @@ index 751d3d03..2174c1e2 100644
  	std::shared_ptr<ClientDestination> ClientContext::CreateNewLocalDestination (bool isPublic,
  		i2p::data::SigningKeyType sigType, i2p::data::CryptoKeyType cryptoType,
  		const i2p::util::Mapping * params)
-@@ -406,14 +259,6 @@ namespace client
+@@ -429,14 +260,6 @@ namespace client
  		return localDestination;
  	}
  
@@ -711,7 +742,7 @@ index 751d3d03..2174c1e2 100644
  	void ClientContext::AddLocalDestination (std::shared_ptr<ClientDestination> localDestination)
  	{
  		bool added = false;
-@@ -484,17 +329,6 @@ namespace client
+@@ -507,17 +330,6 @@ namespace client
  		return localDestination;
  	}
  
@@ -729,7 +760,7 @@ index 751d3d03..2174c1e2 100644
  	void ClientContext::FindDestinationForControl (const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler)
  	{
  		std::shared_ptr<LeaseSetDestination> dest;
-@@ -503,8 +337,6 @@ namespace client
+@@ -526,8 +338,6 @@ namespace client
  			auto it = m_Destinations.find (ident);
  			if (it != m_Destinations.end ()) dest = it->second;
  		}
@@ -738,7 +769,7 @@ index 751d3d03..2174c1e2 100644
  		if (dest || !m_I2CPServer)
  			handler (dest);
  		else
-@@ -601,42 +433,10 @@ namespace client
+@@ -624,50 +434,10 @@ namespace client
  		if (outboundRandomKey.length () > 0) options.Insert (I2CP_PARAM_OUTBOUND_RANDOM_KEY, outboundRandomKey);
  	}
  
@@ -775,6 +806,14 @@ index 751d3d03..2174c1e2 100644
 -			options.Insert (I2CP_PARAM_STREAMING_MAX_RESENDS, value);
 -	}
 -
+-	static size_t GetUDPTunnelMaxWindow (const boost::property_tree::ptree& section)
+-	{
+-		size_t w = section.get<size_t> (UDP_TUNNEL_MAX_WINDOW, I2P_UDP_DEFAULT_MAX_NUM_UNACKED_DATAGRAMS);
+-		if (w < I2P_UDP_MIN_MAX_NUM_UNACKED_DATAGRAMS) w = I2P_UDP_MIN_MAX_NUM_UNACKED_DATAGRAMS;
+-		if (w > I2P_UDP_MAX_NUM_UNACKED_DATAGRAMS) w = I2P_UDP_MAX_NUM_UNACKED_DATAGRAMS;
+-		return w;
+-	}
+-
 +#ifdef INIM_TEST_HOOKS
  	void ClientContext::ReadTunnels ()
  	{
@@ -783,7 +822,7 @@ index 751d3d03..2174c1e2 100644
  		std::string tunConf; i2p::config::GetOption("tunconf", tunConf);
  		if (tunConf.empty ())
  			tunConf = i2p::fs::DataDirPath ("tunnels.conf");
-@@ -644,7 +444,7 @@ namespace client
+@@ -675,7 +445,7 @@ namespace client
  		if (i2p::fs::Exists (tunConf))
  		{
              LogPrint(eLogDebug, "Clients: Tunnels config file: ", tunConf);
@@ -792,7 +831,7 @@ index 751d3d03..2174c1e2 100644
          }
  
  		std::string tunDir; i2p::config::GetOption("tunnelsdir", tunDir);
-@@ -664,16 +464,15 @@ namespace client
+@@ -695,12 +465,11 @@ namespace client
  					if (it.substr(it.size() - 5) != ".conf") continue; // skip files which not ends with ".conf"
  #endif
  					LogPrint(eLogDebug, "Clients: Tunnels extra config file: ", it);
@@ -806,18 +845,23 @@ index 751d3d03..2174c1e2 100644
  		LogPrint (eLogInfo, "Clients: ", numServerTunnels, " I2P server tunnels created");
  	}
  
+@@ -748,7 +517,7 @@ namespace client
+ 		return numSections;
+ 	}
+ 
 -	void ClientContext::ReadTunnels (const std::string& tunConf, int& numClientTunnels, int& numServerTunnels)
 +	void ClientContext::ReadTunnels (const std::string& tunConf, int& numServerTunnels)
  	{
  		boost::property_tree::ptree pt;
  		try {
-@@ -694,179 +493,17 @@ namespace client
+@@ -772,188 +541,18 @@ namespace client
  					|| type == I2P_TUNNELS_SECTION_TYPE_SOCKS
  					|| type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS
  					|| type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
 -					|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 +					|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT
-+					|| type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER)
++					|| type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER
++					|| type == I2P_TUNNELS_SECTION_TYPE_TORRENTS)
  				{
 -					// mandatory params
 -					std::string dest;
@@ -863,6 +907,14 @@ index 751d3d03..2174c1e2 100644
 -									if (keys != "transient")
 -										destinations[keys] = localDestination;
 -								}
+-								else
+-								{
+-									// destination is already running, the pool takes new parameters
+-									// on the fly, no need to recreate anything
+-									localDestination->Reconfigure (options);
+-									if (keys != "transient")
+-										destinations[keys] = localDestination;
+-								}
 -							}
 -						}
 -					}
@@ -879,6 +931,7 @@ index 751d3d03..2174c1e2 100644
 -						int datagramVersion = (i2p::datagram::DatagramVersion)section.second.get (UDP_CLIENT_TUNNEL_DATAGRAM_VERSION, (int)i2p::datagram::eDatagramV3);
 -						auto clientTunnel = std::make_shared<I2PUDPClientTunnel> (name, dest, end,
 -							localDestination, destinationPort, gzip, (i2p::datagram::DatagramVersion)datagramVersion);
+-						clientTunnel->SetMaxWindow (GetUDPTunnelMaxWindow (section.second));
 -
 -						uint32_t keepAlive = section.second.get<uint32_t>(I2P_CLIENT_TUNNEL_KEEP_ALIVE_INTERVAL, 0);
 -						if (keepAlive)
@@ -998,7 +1051,7 @@ index 751d3d03..2174c1e2 100644
  				{
  					// mandatory params
  					std::string host = section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST);
-@@ -896,7 +533,12 @@ namespace client
+@@ -983,7 +582,12 @@ namespace client
  
  					std::shared_ptr<ClientDestination> localDestination = nullptr;
  					if (keys == "shareddest")
@@ -1012,7 +1065,7 @@ index 751d3d03..2174c1e2 100644
  					else
  					{
  						auto it = destinations.find (keys);
-@@ -920,43 +562,6 @@ namespace client
+@@ -1007,44 +611,6 @@ namespace client
  								localDestination->SetPublic (true);
  						}
  					}
@@ -1030,6 +1083,7 @@ index 751d3d03..2174c1e2 100644
 -						}
 -						auto localAddress = boost::asio::ip::make_address(address);
 -						auto serverTunnel = std::make_shared<I2PUDPServerTunnel>(name, localDestination, localAddress, endpoint, inPort, gzip);
+-						serverTunnel->SetMaxWindow (GetUDPTunnelMaxWindow (section.second));
 -						if(!isUniqueLocal)
 -						{
 -							LogPrint(eLogInfo, "Clients: Disabling loopback address mapping");
@@ -1056,7 +1110,94 @@ index 751d3d03..2174c1e2 100644
  					std::shared_ptr<I2PServerTunnel> serverTunnel;
  					if (type == I2P_TUNNELS_SECTION_TYPE_HTTP)
  					{
-@@ -1030,147 +635,8 @@ namespace client
+@@ -1108,86 +674,6 @@ namespace client
+ 						LogPrint (eLogInfo, "Clients: I2P server tunnel for destination/port ", m_AddressBook.ToAddress(localDestination->GetIdentHash ()), "/", inPort, " already exists");
+ 					}
+ 
+-				}
+-				else if (type == I2P_TUNNELS_SECTION_TYPE_TORRENTS)
+-				{
+-#ifndef NO_TORRENTS
+-					// mandatory params
+-					std::string torrentsDir = section.second.get<std::string> (TORRENTS_TUNNEL_TORRENTS_DIR);
+-					// optional params
+-					std::string keys = section.second.get<std::string> (TORRENTS_TUNNEL_KEYS, "transient");
+-					std::string trackers = section.second.get<std::string> (TORRENTS_TUNNEL_TRACKERS, "");
+-					i2p::data::SigningKeyType sigType = section.second.get (TORRENTS_TUNNEL_SIGNATURE_TYPE, i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+-					if (sigType > i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519) sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
+-					bool dht = section.second.get<bool> (TORRENTS_TUNNEL_DHT, true);
+-					std::string dhtFileName = section.second.get<std::string> (TORRENTS_TUNNEL_DHT_FILE, "");
+-					bool web = section.second.get<bool> (TORRENTS_TUNNEL_WEB, true);
+-					if (dhtFileName.empty () && keys.starts_with ("transient"))
+-					{
+-						// finename with zero in first byte means non persistent
+-						dhtFileName.resize (1); dhtFileName[0] = '\x00';
+-					}
+-
+-					// I2CP
+-					i2p::util::Mapping options;
+-					ReadI2CPOptions (section, true, options);
+-
+-					// Set I2CP name if not set
+-					if (!options.Contains (I2CP_PARAM_INBOUND_NICKNAME))
+-						options.Insert (I2CP_PARAM_INBOUND_NICKNAME, name);
+-
+-					std::shared_ptr<ClientDestination> localDestination = nullptr;
+-					auto it = destinations.find (keys);
+-					if (it != destinations.end ())
+-					{
+-						localDestination = it->second;
+-						localDestination->SetPublic (true);
+-					}
+-					else
+-					{
+-						i2p::data::PrivateKeys k;
+-						if(!LoadPrivateKeys (k, keys, sigType, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL))
+-							continue;
+-						localDestination = FindLocalDestination (k.GetPublic ()->GetIdentHash ());
+-						if (!localDestination)
+-						{
+-							localDestination = CreateNewLocalDestination (k, true, &options);
+-							destinations[keys] = localDestination;
+-						}
+-						else
+-							localDestination->SetPublic (true);
+-					}
+-					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name,
+-						localDestination, torrentsDir, trackers, dht, dhtFileName, web);
+-					auto [iit, inserted] = m_TorrentsTunnels.emplace (localDestination->GetIdentHash (), torrentsTunnel);
+-					if (inserted)
+-					{
+-						torrentsTunnel->Start ();
+-						// try to create optional RPC server
+-						uint16_t port = section.second.get<uint16_t> (TORRENTS_TUNNEL_RPC_PORT, 0);
+-						if (port)
+-						{
+-							auto address = section.second.get<std::string> (TORRENTS_TUNNEL_RPC_ADDRESS, "127.0.0.1");
+-							auto server = CreateTorrentsRPCServer (address, port);
+-							if (server)
+-							{
+-								auto path = section.second.get<std::string> (TORRENTS_TUNNEL_RPC_PATH, "");
+-								auto auth = section.second.get<bool> (TORRENTS_TUNNEL_RPC_AUTH, false);
+-								std::string user, pass;
+-								if (auth)
+-								{
+-									user = section.second.get<std::string> (TORRENTS_TUNNEL_RPC_USER, "");
+-									pass = section.second.get<std::string> (TORRENTS_TUNNEL_RPC_PASS, "");
+-								}
+-								server->AddTunnel (path, torrentsTunnel, auth, user, pass);
+-							}
+-						}
+-					}
+-					else
+-						LogPrint (eLogError, "Clients: Failed to create torrents tunnel ", name, ". Duplicate keys ", keys);
+-#else
+-					LogPrint (eLogError, "Clients: Torrents tunnels are not supported. Compile without NO_TORRENTS");
+-#endif
+ 				}
+ 				else
+ 					LogPrint (eLogError, "Clients: Unknown section type = ", type, " of ", name, " in ", tunConf);
+@@ -1200,137 +686,8 @@ namespace client
  		}
  	}
  
@@ -1094,16 +1235,19 @@ index 751d3d03..2174c1e2 100644
 -			}
 -			try
 -			{
--				m_HttpProxy = std::make_shared<i2p::proxy::HTTPProxy>("HTTP Proxy", httpProxyAddr, httpProxyPort,
+-				// publish only after it is started, so readers never see a half-built proxy
+-				auto proxy = std::make_shared<i2p::proxy::HTTPProxy>("HTTP Proxy", httpProxyAddr, httpProxyPort,
 -					httpOutProxyURL, httpAddresshelper, httpSendUserAgent, localDestination);
 -				uint64_t closeIdleTime; i2p::config::GetOption("httpproxy.i2cp.closeIdleTime", closeIdleTime);
 -				if (closeIdleTime)
 -				{
--					m_HttpProxy->SetCloseIdleTime(closeIdleTime);
+-					proxy->SetCloseIdleTime(closeIdleTime);
 -					bool newDestOnResume; i2p::config::GetOption("httpproxy.i2cp.newDestOnResume", newDestOnResume);
--					m_HttpProxy->SetNewDestOnResume(newDestOnResume);
+-					proxy->SetNewDestOnResume(newDestOnResume);
 -				}
--				m_HttpProxy->Start();
+-				proxy->Start();
+-				std::lock_guard<std::mutex> l(m_ProxyMutex);
+-				m_HttpProxy = proxy;
 -			}
 -			catch (std::exception& e)
 -			{
@@ -1130,10 +1274,15 @@ index 751d3d03..2174c1e2 100644
 -			i2p::data::SigningKeyType sigType; i2p::config::GetOption("socksproxy.signaturetype",    sigType);
 -			if (sigType > i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519) sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
 -			LogPrint(eLogInfo, "Clients: Starting SOCKS Proxy at ", socksProxyAddr, ":", socksProxyPort);
+-			std::shared_ptr<I2PService> httpProxy;
+-			{
+-				std::lock_guard<std::mutex> l(m_ProxyMutex);
+-				httpProxy = m_HttpProxy;
+-			}
 -			if (socksProxyKeys == "shareddest")
 -				localDestination = m_SharedLocalDestination;
--			else if (httpProxyKeys == socksProxyKeys && m_HttpProxy)
--				localDestination = m_HttpProxy->GetLocalDestination ();
+-			else if (httpProxyKeys == socksProxyKeys && httpProxy)
+-				localDestination = httpProxy->GetLocalDestination ();
 -			else if (socksProxyKeys.length () > 0)
 -			{
 -				i2p::data::PrivateKeys keys;
@@ -1149,42 +1298,24 @@ index 751d3d03..2174c1e2 100644
 -			}
 -			try
 -			{
--				m_SocksProxy = std::make_shared<i2p::proxy::SOCKSProxy>("SOCKS", socksProxyAddr, socksProxyPort,
+-				auto proxy = std::make_shared<i2p::proxy::SOCKSProxy>("SOCKS", socksProxyAddr, socksProxyPort,
 -					socksOutProxy, socksOutProxyAddr, socksOutProxyPort, localDestination);
 -				uint64_t closeIdleTime; i2p::config::GetOption("socksproxy.i2cp.closeIdleTime", closeIdleTime);
 -				if (closeIdleTime)
 -				{
--					m_SocksProxy->SetCloseIdleTime(closeIdleTime);
+-					proxy->SetCloseIdleTime(closeIdleTime);
 -					bool newDestOnResume; i2p::config::GetOption("socksproxy.i2cp.newDestOnResume", newDestOnResume);
--					m_SocksProxy->SetNewDestOnResume(newDestOnResume);
+-					proxy->SetNewDestOnResume(newDestOnResume);
 -				}
--				m_SocksProxy->Start();
+-				proxy->Start();
+-				std::lock_guard<std::mutex> l(m_ProxyMutex);
+-				m_SocksProxy = proxy;
 -			}
 -			catch (std::exception& e)
 -			{
 -				LogPrint(eLogCritical, "Clients: Exception in SOCKS Proxy: ", e.what());
 -				ThrowFatal ("Unable to start SOCKS Proxy at ", socksProxyAddr, ":", socksProxyPort, ": ", e.what ());
 -			}
--		}
--	}
--
--	void ClientContext::ScheduleCleanupUDP()
--	{
--		if (m_CleanupUDPTimer)
--		{
--			// schedule cleanup in 17 seconds
--			m_CleanupUDPTimer->expires_after (std::chrono::seconds (17));
--			m_CleanupUDPTimer->async_wait(std::bind(&ClientContext::CleanupUDP, this, std::placeholders::_1));
--		}
--	}
--
--	void ClientContext::CleanupUDP(const boost::system::error_code & ecode)
--	{
--		if(!ecode)
--		{
--			std::lock_guard<std::mutex> lock(m_ForwardsMutex);
--			for (auto & s : m_ServerForwards ) s.second->ExpireStale();
--			ScheduleCleanupUDP();
 -		}
 -	}
 -
@@ -1204,7 +1335,7 @@ index 751d3d03..2174c1e2 100644
  		for (auto it = m_ServerTunnels.begin (); it != m_ServerTunnels.end ();)
  		{
  			if(clean && !it->second->isUpdated) {
-@@ -1181,29 +647,7 @@ namespace client
+@@ -1341,54 +698,7 @@ namespace client
  				it++;
  			}
  		}
@@ -1231,17 +1362,42 @@ index 751d3d03..2174c1e2 100644
 -				it++;
 -			}
 -		}
+-	}
+-
+-#ifndef NO_TORRENTS
+-	std::shared_ptr<i2p::torrents::TorrentsRPCServer> ClientContext::CreateTorrentsRPCServer (
+-		std::string_view address, uint16_t port)
+-	{
+-		std::shared_ptr<i2p::torrents::TorrentsRPCServer> server;
+-		try
+-		{
+-			server = std::make_shared<i2p::torrents::TorrentsRPCServer>(address, port);
+-		}
+-		catch(std::exception& ex)
+-		{
+-			LogPrint (eLogError, "Clients: Can't create torrents RPC server of port: ", port, " :", ex.what());
+-		}
+-		if (server)
+-			return m_TorrentsRPCServers.try_emplace (port, server).first->second;
+-		else
+-		{
+-			auto it = m_TorrentsRPCServers.find (port);
+-			if (it != m_TorrentsRPCServers.end ())
+-				return it->second;
+-		}
+-		return nullptr;
  	}
+-#endif
 +#endif // INIM_TEST_HOOKS
  }
  }
 diff --git a/libi2pd_client/ClientContext.h b/libi2pd_client/ClientContext.h
-index 2e1992ac..19316be0 100644
+index 29ddf69a..c0258428 100644
 --- a/libi2pd_client/ClientContext.h
 +++ b/libi2pd_client/ClientContext.h
-@@ -15,11 +15,9 @@
- #include <string_view>
+@@ -19,16 +19,12 @@
  #include <boost/asio.hpp>
+ #include <boost/property_tree/ptree_fwd.hpp>
  #include "Destination.h"
 -#include "I2PService.h"
 -#include "I2PTunnel.h"
@@ -1254,7 +1410,32 @@ index 2e1992ac..19316be0 100644
  #include "I2CP.h"
  #include "InimControl.h"
  #include "AddressBook.h"
-@@ -80,7 +78,9 @@ namespace client
+-#include "TorrentsTunnel.h"
+-#include "TorrentsRPC.h"
+ #include "I18N_langs.h"
+ 
+ namespace i2p
+@@ -75,19 +71,6 @@ namespace client
+ 	const char I2P_SERVER_TUNNEL_SSL[] = "ssl";
+ 	const char UDP_CLIENT_TUNNEL_DATAGRAM_VERSION[] = "datagramversion";
+ 	const char UDP_TUNNEL_MAX_WINDOW[] = "maxwindow";
+-	const char TORRENTS_TUNNEL_KEYS[] = "keys";
+-	const char TORRENTS_TUNNEL_SIGNATURE_TYPE[] = "signaturetype";
+-	const char TORRENTS_TUNNEL_TORRENTS_DIR[] = "torrentsdir";
+-	const char TORRENTS_TUNNEL_TRACKERS[] = "trackers";
+-	const char TORRENTS_TUNNEL_RPC_PORT[] = "rpcport";
+-	const char TORRENTS_TUNNEL_RPC_PATH[] = "rpcpath";
+-	const char TORRENTS_TUNNEL_RPC_ADDRESS[] = "rpcaddress";
+-	const char TORRENTS_TUNNEL_RPC_AUTH[] = "rpcauth";
+-	const char TORRENTS_TUNNEL_RPC_USER[] = "rpcuser";
+-	const char TORRENTS_TUNNEL_RPC_PASS[] = "rpcpass";
+-	const char TORRENTS_TUNNEL_DHT[] = "dht";
+-	const char TORRENTS_TUNNEL_DHT_FILE[] = "dhtfile";
+-	const char TORRENTS_TUNNEL_WEB[] = "web";
+ 
+ 	constexpr int STOP_DESTINATIONS_TIMEOUT = 8; // in seconds
+ 
+@@ -103,7 +86,9 @@ namespace client
  
  			void ReloadConfig ();
  
@@ -1265,7 +1446,7 @@ index 2e1992ac..19316be0 100644
  			std::shared_ptr<ClientDestination> CreateNewLocalDestination (bool isPublic = false, // transient
  				i2p::data::SigningKeyType sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
  				i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL,
-@@ -94,8 +94,6 @@ namespace client
+@@ -117,8 +102,6 @@ namespace client
  			std::shared_ptr<ClientDestination> CreateNewLocalDestination (boost::asio::io_context& service,
  				const i2p::data::PrivateKeys& keys, bool isPublic = true,
  				const i2p::util::Mapping * params = nullptr); // same as previous but on external io_service
@@ -1274,7 +1455,7 @@ index 2e1992ac..19316be0 100644
  			void DeleteLocalDestination (std::shared_ptr<ClientDestination> destination);
  			bool ReplaceLocalDestinationHash (const i2p::data::IdentHash& oldIdentHash, const i2p::data::IdentHash& newIdentHash);
  			std::shared_ptr<ClientDestination> FindLocalDestination (const i2p::data::IdentHash& destination) const;
-@@ -107,22 +105,19 @@ namespace client
+@@ -130,27 +113,21 @@ namespace client
  				i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL);
  
  			AddressBook& GetAddressBook () { return m_AddressBook; };
@@ -1294,21 +1475,24 @@ index 2e1992ac..19316be0 100644
 +			// INIM fork F-7: tunnels.conf, server tunnels only, test builds only
  			void ReadTunnels ();
 -			void ReadTunnels (const std::string& tunConf, int& numClientTunnels, int& numServerTunnels);
++			void ReadTunnels (const std::string& tunConf, int& numServerTunnels);
+ 			int ReadTunnelsBySection (const std::string& tunConf, boost::property_tree::ptree& pt);
+ 			void AddSection (boost::property_tree::ptree& pt, const std::string& name, const std::string& chunk, int& numSections);
 -			void ReadHttpProxy ();
 -			void ReadSocksProxy ();
-+			void ReadTunnels (const std::string& tunConf, int& numServerTunnels);
+-			// take the proxy out under the lock, so it can be stopped without holding it
+-			std::shared_ptr<I2PService> DetachHttpProxy ();
+-			std::shared_ptr<I2PService> DetachSocksProxy ();
 +#endif
  			template<typename Section, typename Type>
  			std::string GetI2CPOption (const Section& section, const std::string& name, const Type& value) const;
  			template<typename Section>
-@@ -131,39 +126,27 @@ namespace client
+@@ -159,75 +136,34 @@ namespace client
  			void ReadI2CPOptionsGroup (const Section& section, const std::string& group, i2p::util::Mapping& options) const;
  			template<typename Section>
  			void ReadI2CPOptions (const Section& section, bool isServer, i2p::util::Mapping& options) const; // for tunnels
 -			void ReadI2CPOptionsFromConfig (const std::string& prefix, i2p::util::Mapping& options) const; // for HTTP and SOCKS proxy
 -
--			void CleanupUDP(const boost::system::error_code & ecode);
--			void ScheduleCleanupUDP();
  
 +#ifdef INIM_TEST_HOOKS
  			void VisitTunnels (bool clean);
@@ -1317,52 +1501,78 @@ index 2e1992ac..19316be0 100644
 -			void CreateNewSharedLocalDestination ();
  			void AddLocalDestination (std::shared_ptr<ClientDestination> localDestination);
  
+-#ifndef NO_TORRENTS
+-			std::shared_ptr<i2p::torrents::TorrentsRPCServer> CreateTorrentsRPCServer (std::string_view address, uint16_t port);
+-#endif
+-
  		private:
  
- 			std::mutex m_DestinationsMutex;
+ 			mutable std::mutex m_DestinationsMutex;
  			std::map<i2p::data::IdentHash, std::shared_ptr<ClientDestination> > m_Destinations;
 -			std::shared_ptr<ClientDestination>  m_SharedLocalDestination;
  
  			AddressBook m_AddressBook;
  
+-			mutable std::mutex m_ProxyMutex;
 -			std::shared_ptr<I2PService> m_HttpProxy, m_SocksProxy;
 -			std::map<boost::asio::ip::tcp::endpoint, std::shared_ptr<I2PService> > m_ClientTunnels; // local endpoint -> tunnel
 +#ifdef INIM_TEST_HOOKS
  			std::map<std::pair<i2p::data::IdentHash, int>, std::shared_ptr<I2PServerTunnel> > m_ServerTunnels; // <destination,port> -> tunnel
-+#endif
- 
+-
 -			std::mutex m_ForwardsMutex;
 -			std::map<boost::asio::ip::udp::endpoint, std::shared_ptr<I2PUDPClientTunnel> > m_ClientForwards; // local endpoint -> udp tunnel
 -			std::map<std::pair<i2p::data::IdentHash, int>, std::shared_ptr<I2PUDPServerTunnel> > m_ServerForwards; // <destination,port> -> udp tunnel
 -
+-#ifndef NO_TORRENTS
+-			std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::torrents::TorrentsTunnel> > m_TorrentsTunnels; // local destination -> torrents tunnel
+-			std::unordered_map<uint16_t, std::shared_ptr<i2p::torrents::TorrentsRPCServer> > m_TorrentsRPCServers;
+ #endif
+ 
 -			SAMBridge * m_SamBridge;
 -			BOBCommandChannel * m_BOBCommandChannel;
  			I2CPServer * m_I2CPServer;
  			InimControlServer * m_InimControl = nullptr; // INIM fork F-8
  
--			std::unique_ptr<boost::asio::steady_timer> m_CleanupUDPTimer;
 -
  			// i18n
  			std::shared_ptr<const i2p::i18n::Locale> m_Language;
  
-@@ -171,12 +154,6 @@ namespace client
+ 		public:
  
- 			// for HTTP
- 			const decltype(m_Destinations)& GetDestinations () const { return m_Destinations; };
+-			// for HTTP; thread-safe snapshot, safe to iterate without holding any lock
+-			std::vector<std::pair<i2p::data::IdentHash, std::shared_ptr<ClientDestination> > > GetDestinationsList () const
+-			{
+-				std::lock_guard<std::mutex> l(m_DestinationsMutex);
+-				return std::vector<std::pair<i2p::data::IdentHash, std::shared_ptr<ClientDestination> > > (m_Destinations.begin (), m_Destinations.end ());
+-			}
 -			const decltype(m_ClientTunnels)& GetClientTunnels () const { return m_ClientTunnels; };
 -			const decltype(m_ServerTunnels)& GetServerTunnels () const { return m_ServerTunnels; };
 -			const decltype(m_ClientForwards)& GetClientForwards () const { return m_ClientForwards; }
 -			const decltype(m_ServerForwards)& GetServerForwards () const { return m_ServerForwards; }
--			std::shared_ptr<const I2PService> GetHttpProxy () const { return m_HttpProxy; }
--			std::shared_ptr<const I2PService> GetSocksProxy () const { return m_SocksProxy; }
+-#ifndef NO_TORRENTS
+-			const decltype(m_TorrentsTunnels)& GetTorrentsTunnels () const { return m_TorrentsTunnels; }
+-			const decltype(m_TorrentsRPCServers)& GetTorrentsRPCServers () const { return m_TorrentsRPCServers; }
+-#endif
+-			std::shared_ptr<const I2PService> GetHttpProxy () const
+-			{
+-				std::lock_guard<std::mutex> l(m_ProxyMutex);
+-				return m_HttpProxy;
+-			}
+-			std::shared_ptr<const I2PService> GetSocksProxy () const
+-			{
+-				std::lock_guard<std::mutex> l(m_ProxyMutex);
+-				return m_SocksProxy;
+-			}
++			// for HTTP
++			const decltype(m_Destinations)& GetDestinations () const { return m_Destinations; };
  	};
  
  	extern ClientContext context;
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 3c0d4056..a8950c40 100644
+index b126919a..8b899806 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -1159,8 +1159,9 @@ namespace client
+@@ -1228,8 +1228,9 @@ namespace client
  					return;
  			}
  
@@ -1505,39 +1715,30 @@ index 00000000..08ac7874
 +
 +#endif
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 6ccd45df..401191d4 100644
+index 194a87cb..727e8df9 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -21,3 +21,4 @@
+@@ -23,3 +23,4 @@
+ /test-events
  /test-datagram-sender
  /test-leaseset-limits
- /test-ratchet-static-key
 +/test-stripped-surfaces
 diff --git a/tests/Makefile b/tests/Makefile
-index 3f0a44a9..0b7894ed 100644
+index d01566c4..2feb410d 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -11,7 +11,7 @@ TESTS = \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
- 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
--	test-datagram-sender test-ratchet-static-key
-+	test-datagram-sender test-ratchet-static-key test-stripped-surfaces
+@@ -20,7 +20,8 @@ TESTS = \
+ 	test-i2cp-unix \
+ 	test-events \
+ 	test-leaseset-limits \
+-	test-datagram-sender
++	test-datagram-sender \
++	test-stripped-surfaces
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -37,6 +37,9 @@ all: $(TESTS) run
- $(LIBI2PD):
- 	@echo "Building libi2pd.a ..." && cd .. && $(MAKE) libi2pd.a
- 
-+../libi2pdlang.a:
-+	@echo "Building libi2pdlang.a ..." && cd .. && $(MAKE) libi2pdlang.a
-+
- test-http-%: test-http-%.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
- 
-@@ -102,6 +105,11 @@ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -129,6 +130,11 @@ test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
+ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork F-7: options that ask for surfaces the fork does not build, defaults,

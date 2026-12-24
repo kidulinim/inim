@@ -1,7 +1,7 @@
-From 3dd72a6898b887631e4408c92d4ab4228d3b0fbe Mon Sep 17 00:00:00 2001
+From baf3863607e60560c9e7f19cb23a697e23d1a487 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 18:09:13 +0700
-Subject: [PATCH 8/8] F-8: I2CP and the INIM control channel over local sockets
+Subject: [PATCH] F-8: I2CP and the INIM control channel over local sockets
 
 I2CP is reachable only through a local socket unless TCP is explicitly
 enabled:
@@ -47,12 +47,12 @@ Unit tests: test-cbor (K1-K9), test-control (C1-C9), test-i2cp-unix
  libi2pd_client/InimLocalSocket.cpp | 109 ++++++
  libi2pd_client/InimLocalSocket.h   |  39 ++
  tests/.gitignore                   |   3 +
- tests/Makefile                     |  12 +-
+ tests/Makefile                     |  15 +-
  tests/inim-test-sock.h             |  63 ++++
  tests/test-cbor.cpp                | 156 ++++++++
  tests/test-control.cpp             | 347 ++++++++++++++++++
  tests/test-i2cp-unix.cpp           | 126 +++++++
- 17 files changed, 2159 insertions(+), 25 deletions(-)
+ 17 files changed, 2162 insertions(+), 25 deletions(-)
  create mode 100644 libi2pd_client/InimCbor.cpp
  create mode 100644 libi2pd_client/InimCbor.h
  create mode 100644 libi2pd_client/InimControl.cpp
@@ -65,10 +65,10 @@ Unit tests: test-cbor (K1-K9), test-control (C1-C9), test-i2cp-unix
  create mode 100644 tests/test-i2cp-unix.cpp
 
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index e5aa30a0..fd52ac40 100644
+index efd6a165..3f52d88e 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
-@@ -221,6 +221,8 @@ namespace config {
+@@ -228,6 +228,8 @@ namespace config {
  			("i2cp.address", value<std::string>()->default_value("127.0.0.1"), "I2CP listen address")
  			("i2cp.port", value<uint16_t>()->default_value(7654),              "I2CP listen port")
  			("i2cp.singlethread", value<bool>()->default_value(true),          "Destinations run in the I2CP server's thread")
@@ -77,7 +77,7 @@ index e5aa30a0..fd52ac40 100644
  			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  		;
-@@ -234,6 +236,11 @@ namespace config {
+@@ -241,6 +243,11 @@ namespace config {
  		;
  #endif
  
@@ -89,7 +89,7 @@ index e5aa30a0..fd52ac40 100644
  		options_description i2pcontrol("I2PControl options");
  		i2pcontrol.add_options()
  			("i2pcontrol.enabled", value<bool>()->default_value(false),                    "Enable or disable I2P Control Protocol")
-@@ -425,6 +432,7 @@ namespace config {
+@@ -436,6 +443,7 @@ namespace config {
  			.add(sam)
  			.add(bob)
  			.add(i2cp)
@@ -98,10 +98,10 @@ index e5aa30a0..fd52ac40 100644
  			.add(upnp)
  			.add(precomputation)
 diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
-index 0526754d..751d3d03 100644
+index 762dfe37..4a7d10d8 100644
 --- a/libi2pd_client/ClientContext.cpp
 +++ b/libi2pd_client/ClientContext.cpp
-@@ -97,21 +97,67 @@ namespace client
+@@ -98,21 +98,67 @@ namespace client
  
  		// I2CP
  		bool i2cp; i2p::config::GetOption("i2cp.enabled", i2cp);
@@ -177,7 +177,7 @@ index 0526754d..751d3d03 100644
  			}
  		}
  
-@@ -171,6 +217,14 @@ namespace client
+@@ -187,6 +233,14 @@ namespace client
  			m_BOBCommandChannel = nullptr;
  		}
  
@@ -192,7 +192,7 @@ index 0526754d..751d3d03 100644
  		if (m_I2CPServer)
  		{
  			LogPrint(eLogInfo, "Clients: Stopping I2CP");
-@@ -441,6 +495,22 @@ namespace client
+@@ -464,6 +518,22 @@ namespace client
  		m_SharedLocalDestination->Acquire ();
  	}
  
@@ -216,18 +216,18 @@ index 0526754d..751d3d03 100644
  	{
  		auto it = m_Destinations.find (destination);
 diff --git a/libi2pd_client/ClientContext.h b/libi2pd_client/ClientContext.h
-index ed28fe33..2e1992ac 100644
+index 3289711e..29ddf69a 100644
 --- a/libi2pd_client/ClientContext.h
 +++ b/libi2pd_client/ClientContext.h
-@@ -21,6 +21,7 @@
+@@ -25,6 +25,7 @@
  #include "SAM.h"
  #include "BOB.h"
  #include "I2CP.h"
 +#include "InimControl.h"
  #include "AddressBook.h"
- #include "I18N_langs.h"
- 
-@@ -98,6 +99,9 @@ namespace client
+ #include "TorrentsTunnel.h"
+ #include "TorrentsRPC.h"
+@@ -121,6 +122,9 @@ namespace client
  			void DeleteLocalDestination (std::shared_ptr<ClientDestination> destination);
  			bool ReplaceLocalDestinationHash (const i2p::data::IdentHash& oldIdentHash, const i2p::data::IdentHash& newIdentHash);
  			std::shared_ptr<ClientDestination> FindLocalDestination (const i2p::data::IdentHash& destination) const;
@@ -237,19 +237,19 @@ index ed28fe33..2e1992ac 100644
  			bool LoadPrivateKeys (i2p::data::PrivateKeys& keys, std::string_view filename,
  				i2p::data::SigningKeyType sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
  				i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL);
-@@ -156,6 +160,7 @@ namespace client
+@@ -192,6 +196,7 @@ namespace client
  			SAMBridge * m_SamBridge;
  			BOBCommandChannel * m_BOBCommandChannel;
  			I2CPServer * m_I2CPServer;
 +			InimControlServer * m_InimControl = nullptr; // INIM fork F-8
  
- 			std::unique_ptr<boost::asio::steady_timer> m_CleanupUDPTimer;
  
+ 			// i18n
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index f4fdf254..95c19bc1 100644
+index 17d38b4c..a71032a9 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -505,7 +505,7 @@ namespace client
+@@ -539,7 +539,7 @@ namespace client
  		}
  	}
  
@@ -258,7 +258,7 @@ index f4fdf254..95c19bc1 100644
  		m_Owner (owner), m_Socket (socket), m_SessionID (0xFFFF), m_MessageID (0),
  		m_IsSendAccepted (true), m_IsSending (false)
  	{
-@@ -1230,10 +1230,33 @@ namespace client
+@@ -1322,10 +1322,33 @@ namespace client
  		}
  	}
  
@@ -294,7 +294,7 @@ index f4fdf254..95c19bc1 100644
  	{
  		memset (m_MessagesHandlers, 0, sizeof (m_MessagesHandlers));
  		m_MessagesHandlers[I2CP_GET_DATE_MESSAGE] = &I2CPSession::GetDateMessageHandler;
-@@ -1264,6 +1287,12 @@ namespace client
+@@ -1356,6 +1379,12 @@ namespace client
  	void I2CPServer::Stop ()
  	{
  		m_Acceptor.cancel ();
@@ -306,8 +306,8 @@ index f4fdf254..95c19bc1 100644
 +		}
  
  		decltype(m_Sessions) sessions;
- 		m_Sessions.swap (sessions);
-@@ -1275,26 +1304,62 @@ namespace client
+ 		{
+@@ -1370,26 +1399,62 @@ namespace client
  
  	void I2CPServer::Accept ()
  	{
@@ -379,7 +379,7 @@ index f4fdf254..95c19bc1 100644
  		}
  		else
  			LogPrint (eLogError, "I2CP: Accept error: ", ecode.message ());
-@@ -1319,6 +1384,16 @@ namespace client
+@@ -1416,6 +1481,16 @@ namespace client
  		m_Sessions.erase (sessionID);
  	}
  
@@ -395,12 +395,12 @@ index f4fdf254..95c19bc1 100644
 +
  	std::shared_ptr<I2CPSession> I2CPServer::FindSessionByIdentHash (const i2p::data::IdentHash& ident) const
  	{
- 		for (const auto& it: m_Sessions)
+ 		std::lock_guard<std::mutex> l(m_SessionsMutex);
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 48d9e495..94db60fb 100644
+index dec5815b..c5749f99 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -22,6 +22,7 @@
+@@ -25,6 +25,7 @@
  #include "Destination.h"
  #include "Streaming.h"
  #include "CryptoKey.h"
@@ -408,7 +408,7 @@ index 48d9e495..94db60fb 100644
  
  namespace i2p
  {
-@@ -39,6 +40,11 @@ namespace client
+@@ -42,6 +43,11 @@ namespace client
  	// per-client DH auth; any other LeaseSet from the client is refused and never published
  	const char INIM_PARAM_REQUIRE_CLIENT_AUTH_LEASESET[] = "inim.requireClientAuthLeaseSet";
  
@@ -420,7 +420,7 @@ index 48d9e495..94db60fb 100644
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
  	const size_t I2CP_HEADER_SIZE = I2CP_HEADER_TYPE_OFFSET + 1;
-@@ -164,7 +170,7 @@ namespace client
+@@ -171,7 +177,7 @@ namespace client
  	{
  		public:
  
@@ -429,7 +429,7 @@ index 48d9e495..94db60fb 100644
  
  			~I2CPSession ();
  
-@@ -172,6 +178,7 @@ namespace client
+@@ -179,6 +185,7 @@ namespace client
  			void Stop ();
  			uint16_t GetSessionID () const { return m_SessionID; };
  			std::shared_ptr<const I2CPDestination> GetDestination () const { return m_Destination; };
@@ -437,7 +437,7 @@ index 48d9e495..94db60fb 100644
  
  			// called from I2CPDestination
  			void SendI2CPMessage (uint8_t type, const uint8_t * payload, size_t len);
-@@ -211,7 +218,7 @@ namespace client
+@@ -218,7 +225,7 @@ namespace client
  		private:
  
  			I2CPServer& m_Owner;
@@ -446,7 +446,7 @@ index 48d9e495..94db60fb 100644
  			uint8_t m_Header[I2CP_HEADER_SIZE], m_Payload[I2CP_MAX_MESSAGE_LENGTH];
  			size_t m_PayloadLen;
  
-@@ -234,7 +241,16 @@ namespace client
+@@ -241,7 +248,16 @@ namespace client
  		public:
  
  			I2CPServer (const std::string& interface, uint16_t port, bool isSingleThread);
@@ -463,7 +463,7 @@ index 48d9e495..94db60fb 100644
  
  			void Start ();
  			void Stop ();
-@@ -249,7 +265,8 @@ namespace client
+@@ -256,7 +272,8 @@ namespace client
  
  			void Accept ();
  
@@ -473,8 +473,8 @@ index 48d9e495..94db60fb 100644
  
  		private:
  
-@@ -257,7 +274,9 @@ namespace client
- 			I2CPMessageHandler m_MessagesHandlers[256];
+@@ -265,7 +282,9 @@ namespace client
+ 			mutable std::mutex m_SessionsMutex;
  			std::map<uint16_t, std::shared_ptr<I2CPSession> > m_Sessions;
  
 -			boost::asio::ip::tcp::acceptor m_Acceptor;
@@ -1773,10 +1773,10 @@ index 00000000..6fa810f0
 +
 +#endif
 diff --git a/tests/.gitignore b/tests/.gitignore
-index a47a3355..40128e0c 100644
+index ad63338a..a651ae1a 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -14,3 +14,6 @@
+@@ -17,3 +17,6 @@
  /test-keyring-preload
  /test-allowlist
  /test-i2cp-els
@@ -1784,19 +1784,22 @@ index a47a3355..40128e0c 100644
 +/test-control
 +/test-i2cp-unix
 diff --git a/tests/Makefile b/tests/Makefile
-index 65b64aed..9645a2bb 100644
+index 39aaaada..aa3dbf86 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -10,7 +10,7 @@ TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+@@ -14,7 +14,10 @@ TESTS = \
+ 	test-keyring-revocation \
+ 	test-keyring-preload \
+ 	test-allowlist \
 -	test-i2cp-els
-+	test-i2cp-els test-cbor test-control test-i2cp-unix
++	test-i2cp-els \
++	test-cbor \
++	test-control \
++	test-i2cp-unix
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -75,6 +75,16 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
+@@ -101,6 +104,16 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
  test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
  

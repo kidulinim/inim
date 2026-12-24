@@ -1,7 +1,7 @@
-From 82af3a68dd85bc692dd6ff29d76541e36635c262 Mon Sep 17 00:00:00 2001
+From 9c61d74e1a3364a9c58a1e7c887ef20449bc0dd3 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
-Subject: [PATCH 3/3] E-1 test-only hooks (INIM_TEST_HOOKS builds only)
+Subject: [PATCH] E-1 test-only hooks (INIM_TEST_HOOKS builds only)
 
 Compiled only with -DINIM_TEST_HOOKS; absent from regular builds (CI
 asserts the symbols with nm). Never shipped.
@@ -18,26 +18,70 @@ asserts the symbols with nm). Never shipped.
 
 Unit test tests/test-keyring-preload: valid entry, broken base64, wrong
 length, broken peer static key (whole entry rejected).
+
+Makefile.linux: NEEDED_CXXFLAGS given on the command line (the test-hook
+builds) no longer replaces the language standard and -fPIC the makefile adds:
+i2pd 3.0 needs C++20 or later.
 ---
+ Makefile.linux                 |  10 +-
  libi2pd/Config.cpp             |  11 ++
  libi2pd/Destination.cpp        |   6 +
+ libi2pd/Garlic.h               |   1 +
  libi2pd/TestKeyRingPreload.cpp | 204 +++++++++++++++++++++++++++++++++
  libi2pd/TestKeyRingPreload.h   |  75 ++++++++++++
  libi2pd_client/I2CP.cpp        |  16 +++
  libi2pd_client/I2CP.h          |   2 +-
  tests/.gitignore               |   1 +
- tests/Makefile                 |   5 +-
+ tests/Makefile                 |   6 +-
  tests/test-keyring-preload.cpp | 122 ++++++++++++++++++++
- 9 files changed, 440 insertions(+), 2 deletions(-)
+ 11 files changed, 447 insertions(+), 7 deletions(-)
  create mode 100644 libi2pd/TestKeyRingPreload.cpp
  create mode 100644 libi2pd/TestKeyRingPreload.h
  create mode 100644 tests/test-keyring-preload.cpp
 
+diff --git a/Makefile.linux b/Makefile.linux
+index 2c9d7996..00267200 100644
+--- a/Makefile.linux
++++ b/Makefile.linux
+@@ -12,20 +12,20 @@ LDFLAGS ?= ${LD_DEBUG}
+ # detect proper flag for c++20/с++23 support by compilers
+ CXXVER := $(shell $(CXX) -dumpversion)
+ ifneq ($(findstring clang,$(CXX)),)
+-	NEEDED_CXXFLAGS += -std=c++20
++	override NEEDED_CXXFLAGS += -std=c++20
+ ifeq ($(TORRENTS),yes)
+ 	LDLIBS = -lboost_json -lboost_url
+ endif
+ else ifeq ($(shell expr match ${CXXVER} "11"),2) # gcc 11
+-	NEEDED_CXXFLAGS += -std=c++20
++	override NEEDED_CXXFLAGS += -std=c++20
+ else ifeq ($(shell expr match ${CXXVER} "12"),2) # gcc 12
+-	NEEDED_CXXFLAGS += -std=c++20
++	override NEEDED_CXXFLAGS += -std=c++20
+ ifeq ($(TORRENTS),yes)
+ # assume boost >= 1.81
+ 	LDLIBS = -lboost_json -lboost_url
+ endif
+ else ifeq ($(shell expr match ${CXXVER} "1[3-9]"),2) # gcc 13+
+-	NEEDED_CXXFLAGS += -std=c++23
++	override NEEDED_CXXFLAGS += -std=c++23
+ ifeq ($(TORRENTS),yes)
+ # assume boost >= 1.81
+ 	LDLIBS = -lboost_json -lboost_url
+@@ -34,7 +34,7 @@ else # not supported
+ $(error Compiler too old)
+ endif
+ 
+-NEEDED_CXXFLAGS += -fPIC
++override NEEDED_CXXFLAGS += -fPIC
+ 
+ ifeq ($(USE_STATIC),yes)
+ # NOTE: on glibc you will get this warning:
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index fe406b13..77df5db2 100644
+index 46f5a60c..a2c58cc1 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
-@@ -224,6 +224,14 @@ namespace config {
+@@ -231,6 +231,14 @@ namespace config {
  			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  		;
@@ -52,7 +96,7 @@ index fe406b13..77df5db2 100644
  
  		options_description i2pcontrol("I2PControl options");
  		i2pcontrol.add_options()
-@@ -430,6 +438,9 @@ namespace config {
+@@ -441,6 +449,9 @@ namespace config {
  			.add(persist)
  			.add(cpuext)
  			.add(meshnets)
@@ -63,10 +107,10 @@ index fe406b13..77df5db2 100644
  			.add(unix_specific)
  #endif
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index c5a406b3..4d9b8838 100644
+index b12aa5b6..0d3ca15d 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -20,6 +20,7 @@
+@@ -21,6 +21,7 @@
  #include "Timestamp.h"
  #include "NetDb.hpp"
  #include "Destination.h"
@@ -74,7 +118,7 @@ index c5a406b3..4d9b8838 100644
  
  namespace i2p
  {
-@@ -1136,6 +1137,11 @@ namespace client
+@@ -1196,6 +1197,11 @@ namespace client
  		// m_StreamingDestination (orphaning the live one) nor re-arm leaseset/pool.
  		if (m_StreamingDestination) return;
  		LeaseSetDestination::Start ();
@@ -86,6 +130,18 @@ index c5a406b3..4d9b8838 100644
  		m_StreamingDestination = std::make_shared<i2p::stream::StreamingDestination> (GetSharedFromThis ()); // TODO:
  		m_StreamingDestination->Start ();
  		for (auto& it: m_StreamingDestinationsByPorts)
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index 8e2ec4d4..1bf18441 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -358,6 +358,7 @@ namespace garlic
+ 			// for HTTP only
+ 			size_t GetNumIncomingTags () const { return m_Tags.size (); }
+ 			size_t GetNumIncomingECIESx25519Tags () const { return m_ECIESx25519Tags.size (); }
++			const std::unordered_map<i2p::data::Tag<32>, ECIESX25519AEADRatchetSessionPtr>& GetECIESx25519Sessions () const { return m_ECIESx25519Sessions; } // INIM fork: destination thread only
+ 			// thread-safe snapshots, safe to iterate without holding any lock
+ 			std::vector<std::pair<i2p::data::IdentHash, ElGamalAESSessionPtr> > GetSessionsList () const
+ 			{
 diff --git a/libi2pd/TestKeyRingPreload.cpp b/libi2pd/TestKeyRingPreload.cpp
 new file mode 100644
 index 00000000..0743353a
@@ -379,7 +435,7 @@ index 00000000..93a38d9c
 +
 +#endif
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index bcf43255..5ffe86c9 100644
+index 1e680bed..7952cd4d 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -17,6 +17,7 @@
@@ -413,10 +469,10 @@ index bcf43255..5ffe86c9 100644
  	{
  		m_LeaseSetCreationTimer.cancel ();
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index f12fa1b2..ddc04ec3 100644
+index fedaf978..68818d4a 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -90,7 +90,7 @@ namespace client
+@@ -93,7 +93,7 @@ namespace client
  				std::shared_ptr<const i2p::data::IdentityEx> identity, bool isPublic, bool isSameThread,
  			    const i2p::util::Mapping& params);
  			~I2CPDestination () {};
@@ -426,29 +482,30 @@ index f12fa1b2..ddc04ec3 100644
  
  			void SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key);
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 547b435c..e3454707 100644
+index 5d13182e..7e840575 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -11,3 +11,4 @@
- /test-blinding
- /test-elligator
+@@ -14,3 +14,4 @@
+ /test-leaseset-verify
+ /test-log-stop
  /test-keyring-revocation
 +/test-keyring-preload
 diff --git a/tests/Makefile b/tests/Makefile
-index 8afa5434..9c02057c 100644
+index a2913815..42ec8378 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -8,7 +8,7 @@ LIBI2PD = ../libi2pd.a
- TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
+@@ -10,7 +10,8 @@ TESTS = \
  	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
--	test-elligator test-eddsa test-aes test-keyring-revocation
-+	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload
+ 	test-elligator test-eddsa test-aes test-ratchet-static-key test-leaseset-verify test-log-stop \
+ 	test-new-session-replay test-ratchet-sync \
+-	test-keyring-revocation
++	test-keyring-revocation \
++	test-keyring-preload
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -63,6 +63,9 @@ test-aes: test-aes.cpp $(LIBI2PD)
- test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
+@@ -87,6 +88,9 @@ test-new-session-replay: test-new-session-replay.cpp $(LIBI2PD)
+ test-ratchet-sync: test-ratchet-sync.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
@@ -586,3 +643,6 @@ index 00000000..b28d8dbf
 +	return 0;
 +}
 \ No newline at end of file
+-- 
+2.43.0
+

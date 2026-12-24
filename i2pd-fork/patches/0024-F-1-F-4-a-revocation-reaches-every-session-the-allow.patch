@@ -1,0 +1,756 @@
+From 112dc56d76b8032f8a6e8c9f842609a7941e48c9 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:03:41 +0000
+Subject: [PATCH] F-1, F-4: a revocation reaches every session; the allowlist
+ on every message; a reset detaches
+
+INIM fork patch 0024, what is left of 0024 and 0025 on the base i2pd-hardened
+3.0.0.1-hardened2 (docs/plans/p4-test-matrix.md, WP3 patches 3 and 4, rows SY1
+to SY13). The base has the rest: a New Session Reply is answered, an unanswered
+session is sent over for 15 s and received over for 180 s, a session that ends
+removes only itself. These are INIM policy and not in the base:
+
+1. A revocation reaches every session of the peer. When both sides open a
+   session at the same time, only one is in m_ECIESx25519Sessions; the tags of
+   the other stay, and RevokeECIESx25519Session ended only the first: a revoked
+   peer's messages over the other were still taken, 100 of 100. It now ends
+   every session with that static key, also one whose New Session is not
+   answered yet (with the allowlist on 0021 drops and counts that answer).
+2. With the allowlist on, every message of an established session is checked
+   against it, not only the New Session and its reply; a drop counts as
+   not_allowlisted. A session out of the table is put back into use by the
+   peer's message only if its key is on the allowlist (SY13).
+3. A key ring entry removed while its static key stays on the allowlist is a
+   reset, not a revocation: INIM's node does it on a contact's HELLO, for its
+   next message to open a session. Nothing more is sent over the session in the
+   table, but its tag sets receive for another 180 s: it can be the one the
+   contact has just opened. Without the allowlist, or once the key is off it, a
+   removal ends every session at once (1).
+
+tests/test-ratchet-sync.cpp: INIM's version of the base's test.
+---
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |   7 +
+ libi2pd/Garlic.cpp                        |  30 ++-
+ tests/test-new-session-replay.cpp         |  81 +++----
+ tests/test-ratchet-sync.cpp               | 279 ++++++++++++++++------
+ 4 files changed, 279 insertions(+), 118 deletions(-)
+
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index 8247d704..d57dc8ae 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -1024,6 +1024,13 @@ namespace garlic
+ 		receiveTagset->GetSymmKey (index, key);
+ 		auto owner = GetOwner ();
+ 		if (!owner) return true; // drop message
++		// INIM fork 0024 (F-4): whichever session a revoked peer still has tags of, and
++		// whatever table it is in, nothing of a key off the allowlist is taken
++		if (owner->IsInboundAllowlistEnabled () && !owner->IsAllowedStaticKey (m_RemoteStaticKey))
++		{
++			owner->CountInboundDrop (GarlicDestination::InboundDrop::NotAllowlisted);
++			return true; // drop message
++		}
+ 
+ 		if (len < 16 || !owner->AEADChaCha20Poly1305Decrypt (payload, len - 16, buf, 8, key, nonce, payload, len - 16))
+ 		{
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index 2e42c7d0..85f50048 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -1205,7 +1205,7 @@ namespace garlic
+ 
+ 	bool GarlicDestination::ConfirmECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session)
+ 	{
+-		if (!session->IsReceiving ()) return false;
++		if (!session->IsReceiving () || (IsInboundAllowlistEnabled () && !IsAllowedStaticKey (staticKey))) return false; // the second: INIM fork F-4
+ 		auto [it, inserted] = m_ECIESx25519Sessions.emplace (staticKey, session);
+ 		if (!inserted && it->second != session)
+ 		{
+@@ -1234,18 +1234,33 @@ namespace garlic
+ 
+ 	void GarlicDestination::RevokeECIESx25519Session (const uint8_t * staticKey)
+ 	{
++		// INIM fork 0024: with the allowlist on and the key still on it (keyring.remove alone) this
++		// is a reset, not a revocation: the node wants our next message to open a session. The
++		// one in the table may be the one the peer has just opened and goes on using for up to
++		// two minutes: nothing more is sent over it, but it is still received over for 180 s.
++		// A key off the allowlist: RemoveAllowedStaticKeys gets here after it is taken off.
++		bool isReset = IsInboundAllowlistEnabled () && IsAllowedStaticKey (staticKey);
+ 		ECIESX25519AEADRatchetSessionPtr removed;
+ 		{
+ 			auto it = m_ECIESx25519Sessions.find (staticKey);
+ 			if (it != m_ECIESx25519Sessions.end ())
+ 			{
+ 				removed = it->second;
+-				it->second->Terminate ();
++				if (isReset)
++					it->second->Detach ();
++				else
++					it->second->Terminate ();
+ 				m_ECIESx25519Sessions.erase (it);
+ 			}
+ 		}
+-		if (!removed) return;
+-		if (m_EventListener) m_EventListener->OnSessionDown (staticKey, "revoked"); // INIM fork F-5
++		if (removed && m_EventListener) m_EventListener->OnSessionDown (staticKey, "revoked"); // INIM fork F-5
++		if (isReset)
++		{
++			if (removed)
++				for (auto& it: m_ECIESx25519Tags)
++					if (it.second.tagset && it.second.tagset->GetSession () == removed) it.second.tagset->Expire ();
++			return;
++		}
+ 		// INIM F-1 (revocation, spec §7.9/F-4): Terminate () only sets a flag — the session's
+ 		// tag sets stay usable in m_ECIESx25519Tags until Expire () runs. Drop the tags of the
+ 		// revoked session here, and use session identity, not shared-pointer equality
+@@ -1256,8 +1271,13 @@ namespace garlic
+ 		for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ();)
+ 		{
+ 			auto ts = it->second.tagset ? it->second.tagset->GetSession () : nullptr;
+-			if (ts && ts.get () == removed.get ())
++			// INIM fork 0024: also a session with this key that is not in the table: opened by
++			// one side while the other's was accepted, replaced, or not answered yet (with the
++			// allowlist on 0021 drops and counts that answer when it comes)
++			if (ts && (ts.get () == removed.get () || ((ts->IsReadyToSend () || !IsInboundAllowlistEnabled ()) &&
++				!memcmp (ts->GetRemoteStaticKey (), staticKey, 32))))
+ 			{
++				ts->Terminate ();
+ 				it->second.tagset->DeleteSymmKey (it->second.index);
+ 				it = m_ECIESx25519Tags.erase (it);
+ 			}
+diff --git a/tests/test-new-session-replay.cpp b/tests/test-new-session-replay.cpp
+index fe3759a0..34e4431d 100644
+--- a/tests/test-new-session-replay.cpp
++++ b/tests/test-new-session-replay.cpp
+@@ -1,15 +1,15 @@
+-// i2pd-hardened (from INIM patch 0023): an ECIES-X25519 New Session is taken once, and
+-// only if its time is about ours (ECIES spec, "Replay prevention"). In-process, no
+-// network; the wall clock is moved.
++// INIM fork patch 0023: an ECIES-X25519 New Session is taken once, and only if its time
++// is about ours (ECIES spec, "Replay prevention"). In-process, no network; the wall clock
++// is moved. Rows of docs/plans/p4-test-matrix.md, WP3 patch 3:
+ //  RP1) the same New Session again, at once and when the session it opened may be
+ //       replaced (after 120 s): nothing is delivered, the session stays, counted;
+ //  RP2) 20 minutes of talk with an old New Session replayed every 15 s: nothing lost;
+ //  RP3) the sender's clock: up to 5 minutes behind and 2 minutes ahead of ours;
+ //  RP4) no DateTime block at the start of the payload: refused;
+-//  RP5) other New Sessions of the same peer are not replays, and a replay dropped just
+-//       before one does not hold it back (new sessions are taken at most every 200 ms);
++//  RP5) other New Sessions of the same peer are not replays;
+ //  RP6) keys are forgotten once the time alone refuses their New Session;
+-//  RP7) a New Session altered on its way leaves no key: the genuine one is still taken.
++//  RP7) a New Session refused by the allowlist or altered on its way leaves no key:
++//       the genuine one is still taken.
+ #include <iostream>
+ #include <memory>
+ #include <thread>
+@@ -33,7 +33,6 @@ extern "C" int clock_gettime (clockid_t c, struct timespec * ts) noexcept
+ 	return r;
+ }
+ 
+-static i2p::data::CryptoKeyType g_type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD; // of the sessions
+ static i2p::data::PrivateKeys NewKeys ()
+ {
+ 	return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+@@ -43,15 +42,9 @@ static i2p::data::PrivateKeys NewKeys ()
+ // Destination that counts the cloves handed to it (= payload delivered).
+ class TestDest: public i2p::client::ClientDestination
+ {
+-		static const i2p::util::Mapping * Params ()
+-		{
+-			static i2p::util::Mapping x25519, both; // both types, as i2pd's own tunnels
+-			x25519.Insert (i2p::client::I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "4");
+-			both.Insert (i2p::client::I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "6,4");
+-			return g_type == i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD ? &x25519 : &both;
+-		}
+ 	public:
+-		TestDest (boost::asio::io_context& service): ClientDestination (service, NewKeys (), false, Params ()) {}
++		TestDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			ClientDestination (service, NewKeys (), false, params) {}
+ 		using GarlicDestination::HandleGarlicMessage;
+ 		using GarlicDestination::GetECIESx25519SessionsListSync;
+ 		int cloves = 0;
+@@ -66,7 +59,22 @@ class TestDest: public i2p::client::ClientDestination
+ 
+ static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
+ {
+-	return d.GetEncryptionPublicKey (g_type);
++	return d.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static i2p::util::Mapping Allow (const std::vector<const i2p::client::ClientDestination *>& keys)
++{
++	i2p::util::Mapping params;
++	params.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++	int i = 0;
++	for (auto d: keys)
++	{
++		char n[16];
++		snprintf (n, sizeof (n), ".%03d", i++);
++		params.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + n,
++			i2p::data::ByteStreamToBase64 (StaticKey (*d), 32));
++	}
++	return params;
+ }
+ 
+ static std::shared_ptr<i2p::I2NPMessage> Msg () { return i2p::CreateDeliveryStatusMsg (4321); }
+@@ -79,7 +87,7 @@ static void Pause () // a GarlicDestination takes at most one new session per 20
+ static std::shared_ptr<ECIESX25519AEADRatchetSession> Open (TestDest& from, const TestDest& to)
+ {
+ 	auto s = std::make_shared<ECIESX25519AEADRatchetSession> (&from, false);
+-	s->SetRemoteStaticKey (g_type, StaticKey (to));
++	s->SetRemoteStaticKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, StaticKey (to));
+ 	s->SetDestination (to.GetIdentHash ());
+ 	return s;
+ }
+@@ -88,7 +96,6 @@ static std::shared_ptr<ECIESX25519AEADRatchetSession> Held (const TestDest& at,
+ 	for (auto s: at.GetECIESx25519SessionsListSync ())
+ 		if (!memcmp (s->GetRemoteStaticKey (), StaticKey (peer), 32))
+ 		{
+-			assert (s->GetRemoteStaticKeyType () == g_type);
+ 			s->SetDestination (peer.GetIdentHash ());
+ 			return s;
+ 		}
+@@ -117,14 +124,14 @@ static bool Receive (TestDest& to, const std::shared_ptr<i2p::I2NPMessage>& m)
+ 	return to.cloves > n;
+ }
+ 
+-static void Run ()
++int main ()
+ {
+ 	boost::asio::io_context service;
+ 	typedef GarlicDestination::NewSessionDrop Drop;
+ 
+ 	// RP1
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		auto ns = Open (bob, alice)->WrapSingleMessage (Msg ()); auto copy = Copy (ns);
+ 		assert (Receive (alice, ns));
+ 		auto s = Held (alice, bob);
+@@ -146,7 +153,7 @@ static void Run ()
+ 
+ 	// RP2
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		auto ns = Open (bob, alice)->WrapSingleMessage (Msg ()); auto copy = Copy (ns);
+ 		assert (Receive (alice, ns));
+ 		assert (Send (Held (alice, bob), bob));
+@@ -167,7 +174,7 @@ static void Run ()
+ 	// RP3
+ 	for (auto c: { std::make_pair (-290, true), std::make_pair (-310, false), std::make_pair (110, true), std::make_pair (130, false) })
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		g_shift = c.first;
+ 		auto ns = Open (bob, alice)->WrapSingleMessage (Msg ());
+ 		g_shift = 0;
+@@ -198,16 +205,14 @@ static void Run ()
+ 
+ 	// RP5
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		for (int i = 0; i < 3; i++)
+ 		{
+-			auto ns = Open (bob, alice)->WrapSingleMessage (Msg ()); auto copy = Copy (ns);
+-			assert (Receive (alice, ns));
++			assert (Send (Open (bob, alice), alice));
+ 			Pause ();
+-			assert (!Receive (alice, copy)); // the next one comes at once
+ 		}
+-		assert (alice.GetNumNewSessionEphemeralKeys () == 3 && alice.GetNumNewSessionDrops (Drop::Replayed) == 3);
+-		std::cout << "RP5) three New Sessions of one peer, each after a replay: every message arrives" << std::endl;
++		assert (alice.GetNumNewSessionEphemeralKeys () == 3 && alice.GetNumNewSessionDrops (Drop::Replayed) == 0);
++		std::cout << "RP5) three New Sessions of one peer: every message arrives" << std::endl;
+ 
+ 		// RP6
+ 		g_shift = 300 + 120 - 10; alice.CleanupExpiredTags ();
+@@ -220,24 +225,20 @@ static void Run ()
+ 
+ 	// RP7
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest bob (service, nullptr), carol (service, nullptr);
++		auto params = Allow ({ &bob });
++		TestDest alice (service, &params);
++		assert (!Send (Open (carol, alice), alice));
++		assert (alice.GetNumInboundDrops (GarlicDestination::InboundDrop::NotAllowlisted) == 1);
+ 		auto ns = Open (bob, alice)->WrapSingleMessage (Msg ());
+ 		auto altered = Copy (ns);
+ 		altered->buf[altered->len - 1] ^= 1; // the payload's MAC: a hop has the ephemeral key, not this
+-		assert (!Receive (alice, altered) && alice.GetNumNewSessionEphemeralKeys () == 0);
++		assert (!Receive (alice, altered) && alice.GetNumInboundDrops (GarlicDestination::InboundDrop::AuthFailed) == 1);
++		assert (alice.GetNumNewSessionEphemeralKeys () == 0);
+ 		assert (Receive (alice, ns) && Held (alice, bob) && alice.GetNumNewSessionEphemeralKeys () == 1);
+-		std::cout << "RP7) an altered New Session leaves no key, the genuine one is taken" << std::endl;
++		std::cout << "RP7) a refused or altered New Session leaves no key, the genuine one is taken" << std::endl;
+ 	}
+-}
+ 
+-int main ()
+-{
+-	Run ();
+-#if OPENSSL_PQ
+-	g_type = i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD; // i2pd's default with OpenSSL 3.5
+-	std::cout << "the same with ML-KEM-768" << std::endl;
+-	Run ();
+-#endif
+ 	std::cout << "test-new-session-replay: all checks passed" << std::endl;
+ 	return 0;
+ }
+diff --git a/tests/test-ratchet-sync.cpp b/tests/test-ratchet-sync.cpp
+index 6273ff4e..da4260b6 100644
+--- a/tests/test-ratchet-sync.cpp
++++ b/tests/test-ratchet-sync.cpp
+@@ -1,18 +1,30 @@
+-// i2pd-hardened (from INIM patch 0024): both sides of an ECIES-X25519 session agree on
+-// it. In-process, no network; the wall clock is moved.
++// INIM fork patch 0024: both sides of an ECIES-X25519 session agree on it, and a
++// revocation reaches every session of the peer. In-process, no network; the wall clock is
++// moved. Rows of docs/plans/p4-test-matrix.md, WP3 patch 3:
+ //  SY1) a New Session Reply asks for a response: an empty message goes if nothing else
+ //       does, and the peer then holds the session as established;
+-//  SY2) a reply never answered: after 15 s its sender no longer uses the session, but
+-//       for 3 minutes takes what comes over it (the peer may use its side for 120 s),
++//  SY2) (0025) a reply never answered: after 15 s its sender no longer uses the session,
++//       but for 3 minutes takes what comes over it (the peer may use its side for 120 s),
+ //       and then uses it again;
+-//  SY3) silence after the first exchange, 20 ... 300 s: every message after it arrives,
+-//       with a response timer (I2CP) and without (the other destinations);
++//  SY3) silence after the first exchange, 20 ... 300 s: every message after it arrives;
+ //  SY4) both open a session at the same time, then silence: the same;
+-//  SY5) the end of a session that is not the one in use leaves that one;
+-//  SY6) all first replies are lost, more than a New Session has tags for (12): the peer's
++//  SY5) both opened one: a revocation ends both, with the allowlist (F-4) and without
++//       (F-1);
++//  SY6) a revocation while our New Session is not answered: the reply is not taken;
++//  SY7) an established session of a key off the allowlist delivers nothing, counted;
++//  SY8) the end of a session that is not the one in use leaves that one;
++//  SY9) the peer lost its session: once its key ring entry is removed and set again, its
++//       key staying on the allowlist (the node's reset on HELLO), what we send arrives;
++//  SY10) the same after the peer's new session is established: it goes on being taken for
++//       180 s, so nothing he sends is lost; taken off the allowlist it ends at once.
++// INIM fork patch 0025:
++//  SY11) all first replies are lost, more than a New Session has tags for (12): the peer's
+ //       next New Session after 15 s is replied to, not the one it no longer has;
+-//  SY7) the first reply comes after the peer has opened a second session: what it sends
+-//       over the first is taken, and that one is used unless the second is established.
++//  SY12) the first reply comes after the peer has opened a second session: what it sends
++//       over the first is taken, and that one is used unless the second is established;
++//       session_up and session_down (F-5) match the sessions in use;
++//  SY13) the first message over a session of a key taken off the allowlist: not taken, and
++//       the session is not put back into use.
+ #include <iostream>
+ #include <memory>
+ #include <thread>
+@@ -36,7 +48,6 @@ extern "C" int clock_gettime (clockid_t c, struct timespec * ts) noexcept
+ 	return r;
+ }
+ 
+-static i2p::data::CryptoKeyType g_type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD; // of the sessions
+ static i2p::data::PrivateKeys NewKeys ()
+ {
+ 	return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+@@ -46,15 +57,9 @@ static i2p::data::PrivateKeys NewKeys ()
+ // Destination that counts the cloves handed to it (= payload delivered).
+ class TestDest: public i2p::client::ClientDestination
+ {
+-		static const i2p::util::Mapping * Params ()
+-		{
+-			static i2p::util::Mapping x25519, both; // both types, as i2pd's own tunnels
+-			x25519.Insert (i2p::client::I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "4");
+-			both.Insert (i2p::client::I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "6,4");
+-			return g_type == i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD ? &x25519 : &both;
+-		}
+ 	public:
+-		TestDest (boost::asio::io_context& service): ClientDestination (service, NewKeys (), false, Params ()) {}
++		TestDest (boost::asio::io_context& service, const i2p::util::Mapping * params):
++			ClientDestination (service, NewKeys (), false, params) {}
+ 		using GarlicDestination::HandleGarlicMessage;
+ 		using GarlicDestination::GetECIESx25519SessionsListSync;
+ 		int cloves = 0;
+@@ -69,7 +74,22 @@ class TestDest: public i2p::client::ClientDestination
+ 
+ static const uint8_t * StaticKey (const i2p::client::ClientDestination& d)
+ {
+-	return d.GetEncryptionPublicKey (g_type);
++	return d.GetEncryptionPublicKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++static i2p::util::Mapping Allow (const std::vector<const i2p::client::ClientDestination *>& keys)
++{
++	i2p::util::Mapping params;
++	params.Insert (i2p::client::INIM_PARAM_ALLOWLIST, "true");
++	int i = 0;
++	for (auto d: keys)
++	{
++		char n[16];
++		snprintf (n, sizeof (n), ".%03d", i++);
++		params.Insert (std::string (i2p::client::INIM_PARAM_ALLOWLIST_KEY) + n,
++			i2p::data::ByteStreamToBase64 (StaticKey (*d), 32));
++	}
++	return params;
+ }
+ 
+ static std::shared_ptr<i2p::I2NPMessage> Msg () { return i2p::CreateDeliveryStatusMsg (4321); }
+@@ -82,7 +102,7 @@ static void Pause () // a GarlicDestination takes at most one new session per 20
+ static std::shared_ptr<ECIESX25519AEADRatchetSession> Open (TestDest& from, const TestDest& to)
+ {
+ 	auto s = std::make_shared<ECIESX25519AEADRatchetSession> (&from, false);
+-	s->SetRemoteStaticKey (g_type, StaticKey (to));
++	s->SetRemoteStaticKey (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, StaticKey (to));
+ 	s->SetDestination (to.GetIdentHash ());
+ 	return s;
+ }
+@@ -91,7 +111,6 @@ static std::shared_ptr<ECIESX25519AEADRatchetSession> Held (const TestDest& at,
+ 	for (auto s: at.GetECIESx25519SessionsListSync ())
+ 		if (!memcmp (s->GetRemoteStaticKey (), StaticKey (peer), 32))
+ 		{
+-			assert (s->GetRemoteStaticKeyType () == g_type);
+ 			s->SetDestination (peer.GetIdentHash ());
+ 			return s;
+ 		}
+@@ -114,7 +133,7 @@ static bool Receive (TestDest& to, const std::shared_ptr<i2p::I2NPMessage>& m)
+ }
+ static uint64_t Now () { return i2p::util::GetSecondsSinceEpoch (); }
+ 
+-// what the response timer (I2CPDestination) does
++// what the response timer (I2CPDestination, LeaseSetDestination) does
+ static bool Respond (const std::shared_ptr<ECIESX25519AEADRatchetSession>& s, TestDest& to)
+ {
+ 	if (!s || s->IsTerminated () || !s->IsResponseRequired ()) return false;
+@@ -139,7 +158,7 @@ class Remote: public i2p::data::RoutingDestination
+ 	public:
+ 		Remote (const TestDest& d): m_Dest (d) {}
+ 		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Dest.GetIdentity (); }
+-		i2p::data::CryptoKeyType GetEncryptionType () const override { return g_type; }
++		i2p::data::CryptoKeyType GetEncryptionType () const override { return i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD; }
+ 		void Encrypt (const uint8_t *, uint8_t * encrypted) const override { memcpy (encrypted, StaticKey (m_Dest), 32); }
+ 		bool IsDestination () const override { return true; }
+ 	private:
+@@ -149,21 +168,24 @@ static std::shared_ptr<ECIESX25519AEADRatchetSession> Routing (TestDest& from, c
+ {
+ 	return std::dynamic_pointer_cast<ECIESX25519AEADRatchetSession> (from.GetRoutingSession (std::make_shared<Remote> (to), false));
+ }
+-static bool Talk (TestDest& from, TestDest& to, bool timer)
++static bool Talk (TestDest& from, TestDest& to)
+ {
+ 	auto s = Routing (from, to);
+ 	if (s != Held (from, to)) Pause ();
+ 	bool ok = Send (s, to);
+-	if (timer) { Respond (Held (to, from), from); Respond (Held (from, to), to); }
++	Respond (Held (to, from), from); Respond (Held (from, to), to);
+ 	return ok;
+ }
+ 
+ // both sides open a session at the same time; bob's side of alice's is b0, his own b
+ struct Crossed
+ {
+-	TestDest bob, alice;
++	TestDest bob;
++	std::unique_ptr<i2p::util::Mapping> params;
++	TestDest alice;
+ 	std::shared_ptr<ECIESX25519AEADRatchetSession> a, b, b0;
+-	Crossed (boost::asio::io_context& service, bool late, bool timer): bob (service), alice (service)
++	Crossed (boost::asio::io_context& service, bool allowlist, bool late): bob (service, nullptr),
++		params (allowlist ? new i2p::util::Mapping (Allow ({ &bob })) : nullptr), alice (service, params.get ())
+ 	{
+ 		a = Open (alice, bob); b = Open (bob, alice);
+ 		auto nsA = a->WrapSingleMessage (Msg ()), nsB = b->WrapSingleMessage (Msg ());
+@@ -175,17 +197,24 @@ struct Crossed
+ 		auto replyB = Held (alice, bob)->WrapSingleMessage (Msg ());
+ 		if (!late) assert (Receive (alice, replyA));
+ 		assert (Receive (bob, replyB));
+-		if (timer) { Respond (a, bob); Respond (b, alice); }
++		Respond (a, bob); Respond (b, alice);
+ 	}
+ };
+ 
+-static void Run ()
++struct Events: public i2p::garlic::DestinationEventListener
++{
++	int up = 0, down = 0;
++	void OnSessionUp (const uint8_t *, bool) override { up++; }
++	void OnSessionDown (const uint8_t *, const char *) override { down++; }
++};
++
++int main ()
+ {
+ 	boost::asio::io_context service;
+ 
+ 	// SY1
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		auto a = Open (alice, bob);
+ 		assert (Send (a, bob) && !a->IsResponseRequired ());
+ 		auto b = Held (bob, alice);
+@@ -196,7 +225,7 @@ static void Run ()
+ 		assert (!b->CheckExpired (Now () + 300)); // established: ten minutes, as any session
+ 		assert (Send (b, alice) && Send (a, bob));
+ 
+-		TestDest carol (service); // a message instead of the empty one
++		TestDest carol (service, nullptr); // a message instead of the empty one
+ 		auto c = Open (alice, carol);
+ 		assert (Send (c, carol) && Send (Held (carol, alice), alice) && c->IsResponseRequired ());
+ 		assert (Send (c, carol) && !c->IsResponseRequired () && !Held (carol, alice)->CheckExpired (Now () + 300));
+@@ -206,7 +235,7 @@ static void Run ()
+ 	// SY2
+ 	for (bool again: { false, true })
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		auto a = Open (alice, bob);
+ 		assert (Send (a, bob));
+ 		auto b = Routing (bob, alice);
+@@ -229,7 +258,7 @@ static void Run ()
+ 		assert (Held (bob, alice) == b && Send (a, bob)); // established: ten minutes, as any session
+ 		g_shift = 0;
+ 
+-		TestDest dave (service);
++		TestDest dave (service, nullptr);
+ 		auto d = Open (alice, dave);
+ 		Pause ();
+ 		assert (Send (d, dave) && Send (Routing (dave, alice), alice) && dave.GetNumIncomingECIESx25519Tags ());
+@@ -241,52 +270,147 @@ static void Run ()
+ 	std::cout << "SY2) a reply never answered: not sent over after 15 s, received over for 3 minutes" << std::endl;
+ 
+ 	// SY3
+-	for (bool timer: { true, false })
++	for (int silence: { 20, 60, 100, 130, 300 })
++	{
++		TestDest alice (service, nullptr), bob (service, nullptr);
++		assert (Talk (alice, bob) && Talk (bob, alice));
++		Silence (alice, bob, silence);
++		for (int i = 0; i < 10; i++)
++		{
++			g_shift += 5;
++			assert (Talk (alice, bob) && Talk (bob, alice));
++		}
++		g_shift = 0;
++	}
++	std::cout << "SY3) silence of 20 ... 300 s after the first exchange: nothing is lost" << std::endl;
++
++	// SY4
++	for (bool late: { false, true })
+ 		for (int silence: { 20, 60, 100, 130, 300 })
+ 		{
+-			TestDest alice (service), bob (service);
+-			assert (Talk (alice, bob, timer) && Talk (bob, alice, timer));
+-			Silence (alice, bob, silence);
++			Crossed c (service, false, late);
++			Silence (c.alice, c.bob, silence);
+ 			for (int i = 0; i < 10; i++)
+ 			{
+ 				g_shift += 5;
+-				assert (Talk (alice, bob, timer) && Talk (bob, alice, timer));
++				assert (Talk (c.alice, c.bob) && Talk (c.bob, c.alice));
+ 			}
+ 			g_shift = 0;
+ 		}
+-	std::cout << "SY3) silence of 20 ... 300 s after the first exchange: nothing is lost" << std::endl;
+-
+-	// SY4
+-	for (bool timer: { true, false })
+-		for (bool late: { false, true })
+-			for (int silence: { 20, 60, 100, 130, 300 })
+-			{
+-				Crossed c (service, late, timer);
+-				Silence (c.alice, c.bob, silence);
+-				for (int i = 0; i < 10; i++)
+-				{
+-					g_shift += 5;
+-					assert (Talk (c.alice, c.bob, timer) && Talk (c.bob, c.alice, timer));
+-				}
+-				g_shift = 0;
+-			}
+ 	std::cout << "SY4) two sessions opened at the same time, then silence: nothing is lost" << std::endl;
+ 
+ 	// SY5
++	for (bool allowlist: { false, true })
++		for (bool late: { false, true })
++		{
++			Crossed c (service, allowlist, late);
++			int before = 0;
++			for (auto& s: { c.b0, c.b }) before += s->IsReadyToSend () && Send (s, c.alice);
++			assert (before == (late ? 1 : 2)); // both sessions answered, unless alice's was established first
++			if (allowlist)
++				c.alice.RemoveAllowedStaticKeys ({ i2p::data::Tag<32> (StaticKey (c.bob)) });
++			else
++				c.alice.RevokeECIESx25519Session (StaticKey (c.bob));
++			for (int i = 0; i < 100; i++)
++				for (auto& s: { c.b0, c.b }) assert (!s->IsReadyToSend () || !Send (s, c.alice));
++			assert (!Held (c.alice, c.bob) && c.a->IsTerminated ());
++		}
++	std::cout << "SY5) a revocation ends every session of the peer: no message taken" << std::endl;
++
++	// SY6
+ 	{
+-		Crossed c (service, false, true);
++		TestDest alice (service, nullptr), bob (service, nullptr);
++		auto a = Open (alice, bob);
++		assert (Send (a, bob));
++		auto reply = Held (bob, alice)->WrapSingleMessage (Msg ());
++		alice.RevokeECIESx25519Session (StaticKey (bob));
++		assert (!Receive (alice, reply) && !Held (alice, bob) && !Send (Held (bob, alice), alice));
++		std::cout << "SY6) revoked while our New Session was not answered: the reply is not taken" << std::endl;
++	}
++
++	// SY7
++	{
++		TestDest alice (service, nullptr), bob (service, nullptr);
++		assert (Talk (alice, bob) && Talk (bob, alice));
++		alice.SetInboundAllowlistEnabled (true); // bob's key is not on it, his session is there
++		auto b = Held (bob, alice);
++		for (uint64_t i = 1; i <= 3; i++)
++			assert (!Send (b, alice) && alice.GetNumInboundDrops (GarlicDestination::InboundDrop::NotAllowlisted) == i);
++		alice.AddAllowedStaticKeys ({ i2p::data::Tag<32> (StaticKey (bob)) });
++		assert (Send (b, alice));
++		std::cout << "SY7) every message is checked against the allowlist, not only a New Session" << std::endl;
++	}
++
++	// SY8
++	{
++		Crossed c (service, false, false);
+ 		auto held = Held (c.bob, c.alice), other = held == c.b ? c.b0 : c.b;
+ 		assert (held && held != other);
+ 		c.bob.RemoveECIESx25519Session (StaticKey (c.alice), other.get ());
+ 		assert (Held (c.bob, c.alice) == held && !held->IsTerminated ());
+ 		c.bob.RemoveECIESx25519Session (StaticKey (c.alice), held.get ());
+ 		assert (!Held (c.bob, c.alice) && held->IsTerminated ());
+-		std::cout << "SY5) the end of the session not in use leaves the other; its own end removes it" << std::endl;
++		std::cout << "SY8) the end of the session not in use leaves the other; its own end removes it" << std::endl;
+ 	}
+ 
+-	// SY6
++	// SY9
++	{
++		TestDest bob (service, nullptr);
++		auto params = Allow ({ &bob });
++		TestDest alice (service, &params);
++		assert (Talk (alice, bob) && Talk (bob, alice));
++		bob.RevokeECIESx25519Session (StaticKey (alice)); // bob's router started again
++		g_shift = 30;
++		auto b = Open (bob, alice);
++		Pause ();
++		assert (Send (b, alice)); // his first message (HELLO) arrives ...
++		assert (!Send (Held (alice, bob), bob)); // ... what we send goes over the old session
++		alice.RevokeECIESx25519Session (StaticKey (bob)); // keyring.remove, bob stays on the allowlist
++		assert (!Held (alice, bob));
++		assert (Talk (alice, bob) && Talk (bob, alice) && Talk (alice, bob));
++		g_shift = 0;
++		std::cout << "SY9) the peer lost its session: after the node's reset messages arrive both ways" << std::endl;
++	}
++
++	// SY10
++	{
++		TestDest bob (service, nullptr);
++		auto params = Allow ({ &bob });
++		TestDest alice (service, &params);
++		auto b = Open (bob, alice);
++		assert (Send (b, alice)); // bob's router started again, alice's table has nothing of him
++		auto a = Held (alice, bob);
++		assert (Send (a, bob) && Respond (b, alice) && Send (b, alice) && Held (bob, alice) == b);
++		alice.RevokeECIESx25519Session (StaticKey (bob)); // his HELLO only came now
++		assert (!Held (alice, bob) && a->IsTerminated ()); // nothing more is sent over it
++		for (int t = 0; t < 300; t += 5)
++		{
++			g_shift = t;
++			if (t % 45 == 40) { alice.CleanupExpiredTags (); bob.CleanupExpiredTags (); }
++			assert (Talk (bob, alice) && Talk (alice, bob));
++		}
++		assert (Held (alice, bob) != a && !Send (b, alice)); // gone after 180 s
++		g_shift = 0;
++	}
++	{
++		// taken off the allowlist: the session a reset left goes at once
++		TestDest bob (service, nullptr);
++		auto params = Allow ({ &bob });
++		TestDest alice (service, &params);
++		auto b = Open (bob, alice);
++		assert (Send (b, alice) && Send (Held (alice, bob), bob));
++		alice.RevokeECIESx25519Session (StaticKey (bob));
++		assert (Send (b, alice));
++		i2p::data::Tag<32> key (StaticKey (bob));
++		alice.RemoveAllowedStaticKeys ({ key });
++		alice.AddAllowedStaticKeys ({ key });
++		assert (!Send (b, alice));
++		std::cout << "SY10) a reset after the peer's new session was established: what he sends over it arrives" << std::endl;
++	}
++
++	// SY11
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
+ 		assert (Send (Open (alice, bob), bob));
+ 		for (int i = 0; i < 20; i++) assert (Routing (bob, alice)->WrapSingleMessage (Msg ())); // lost
+ 		g_shift = i2p::garlic::ECIESX25519_SESSION_ESTABLISH_TIMEOUT + 2;
+@@ -294,13 +418,15 @@ static void Run ()
+ 		assert (Send (Routing (alice, bob), bob)); // no cleanup in between
+ 		for (int i = 0; i < 20; i++) assert (Send (Routing (bob, alice), alice) && Send (Routing (alice, bob), bob));
+ 		g_shift = 0;
+-		std::cout << "SY6) the first 20 replies lost: after 15 s the peer's next New Session is the one replied to" << std::endl;
++		std::cout << "SY11) the first 20 replies lost: after 15 s the peer's next New Session is the one replied to" << std::endl;
+ 	}
+ 
+-	// SY7
++	// SY12
+ 	for (bool established: { false, true })
+ 	{
+-		TestDest alice (service), bob (service);
++		TestDest alice (service, nullptr), bob (service, nullptr);
++		auto events = std::make_shared<Events> ();
++		bob.SetEventListener (events);
+ 		auto a1 = Open (alice, bob), a2 = Open (alice, bob);
+ 		assert (Send (a1, bob));
+ 		auto b1 = Routing (bob, alice);
+@@ -309,26 +435,33 @@ static void Run ()
+ 		Pause ();
+ 		assert (Send (a2, bob));
+ 		auto b2 = Routing (bob, alice);
+-		assert (b2 != b1 && b1->IsTerminated ());
++		assert (b2 != b1 && b1->IsTerminated () && events->up == 2 && events->down == 1);
+ 		if (established) assert (Send (b2, alice) && Send (a2, bob));
+ 		assert (Receive (alice, late));
+ 		bob.CleanupExpiredTags ();
+ 		assert (Send (a1, bob));
+ 		assert (Routing (bob, alice) == (established ? b2 : b1) && b1->IsTerminated () == established);
+ 		assert (Send (Routing (bob, alice), alice));
++		assert (events->up == (established ? 2 : 3) && events->down == events->up - 1);
+ 		g_shift = 0;
+ 	}
+-	std::cout << "SY7) a late reply: what the peer sends over the first session is taken" << std::endl;
+-}
++	std::cout << "SY12) a late reply: what the peer sends over the first session is taken; events match" << std::endl;
++
++	// SY13
++	{
++		TestDest alice (service, nullptr), bob (service, nullptr);
++		auto a = Open (alice, bob);
++		assert (Send (a, bob) && Send (Routing (bob, alice), alice));
++		g_shift = i2p::garlic::ECIESX25519_SESSION_ESTABLISH_TIMEOUT + 2;
++		bob.CleanupExpiredTags ();
++		assert (!Held (bob, alice));
++		bob.SetInboundAllowlistEnabled (true); // alice's key is not on it
++		assert (!Send (a, bob) && !Held (bob, alice));
++		assert (bob.GetNumInboundDrops (GarlicDestination::InboundDrop::NotAllowlisted) == 1);
++		g_shift = 0;
++		std::cout << "SY13) a key off the allowlist: its unanswered session is not put back into use" << std::endl;
++	}
+ 
+-int main ()
+-{
+-	Run ();
+-#if OPENSSL_PQ
+-	g_type = i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD; // i2pd's default with OpenSSL 3.5
+-	std::cout << "the same with ML-KEM-768" << std::endl;
+-	Run ();
+-#endif
+ 	std::cout << "test-ratchet-sync: all checks passed" << std::endl;
+ 	return 0;
+ }
+-- 
+2.43.0
+

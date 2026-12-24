@@ -1,7 +1,7 @@
-From f58f03aee4bab2febbd5a58c65ccafcfe05a98f5 Mon Sep 17 00:00:00 2001
+From 39fc70e3ad34a42295438051b5956eff5a11baba Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
-Subject: [PATCH 2/3] F-11: I2CP lookup of blinded (b33) destinations; refuse
+Subject: [PATCH] F-11: I2CP lookup of blinded (b33) destinations; refuse
  i2cp.leaseSetPrivKey
 
 - HostLookup by name resolves a blinded (b33) address through
@@ -19,10 +19,10 @@ Subject: [PATCH 2/3] F-11: I2CP lookup of blinded (b33) destinations; refuse
  1 file changed, 43 insertions(+), 4 deletions(-)
 
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 4bd60b19..bcf43255 100644
+index df498c8c..1e680bed 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -695,6 +695,15 @@ namespace client
+@@ -744,6 +744,15 @@ namespace client
  		i2p::util::Mapping params;
  		params.FromBuffer (optionsSize, buf + offset, len - offset);
  		offset += optionsSize; // options
@@ -37,8 +37,8 @@ index 4bd60b19..bcf43255 100644
 +		}
  		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
  
- 		offset += 8; // date
-@@ -973,16 +982,46 @@ namespace client
+ 		if (offset + 8 + identity->GetSignatureLen () > len)
+@@ -1059,16 +1068,46 @@ namespace client
  				{
  					auto name = i2p::util::Mapping::ExtractString (buf + 11, len - 11);
  					auto addr = i2p::client::context.GetAddressBook ().GetAddress (name);
@@ -47,7 +47,7 @@ index 4bd60b19..bcf43255 100644
  					{
 -						// TODO: handle blinded addresses
  						LogPrint (eLogError, "I2CP: Address ", name, " not found");
- 						SendHostReplyMessage (requestID, nullptr);
+ 						SendHostReplyMessage (requestID, sessionID, nullptr);
  						return;
  					}
 -					else
@@ -62,7 +62,7 @@ index 4bd60b19..bcf43255 100644
 +					if (!blinded || !blinded->IsValid ())
 +					{
 +						LogPrint (eLogError, "I2CP: Address ", name, " is not a valid blinded destination");
-+						SendHostReplyMessage (requestID, nullptr);
++						SendHostReplyMessage (requestID, sessionID, nullptr);
 +						return;
 +					}
 +					// Use only the session's own destination —
@@ -70,7 +70,7 @@ index 4bd60b19..bcf43255 100644
 +					if (!m_Destination)
 +					{
 +						LogPrint (eLogError, "I2CP: F-11: no session destination, cannot resolve blinded address");
-+						SendHostReplyMessage (requestID, nullptr);
++						SendHostReplyMessage (requestID, sessionID, nullptr);
 +						return;
 +					}
 +					// The per-remote private auth key comes from the key ring (F-1) during LeaseSet
@@ -81,11 +81,14 @@ index 4bd60b19..bcf43255 100644
 +					// automatically because the ring identity SHA256(stA || A) is date-independent.
 +					auto s = shared_from_this ();
 +					m_Destination->RequestDestinationWithEncryptedLeaseSet (blinded,
-+						[s, requestID](std::shared_ptr<i2p::data::LeaseSet> leaseSet)
++						[s, requestID, sessionID](std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 +						{
-+							s->SendHostReplyMessage (requestID, leaseSet ? leaseSet->GetIdentity () : nullptr);
++							s->SendHostReplyMessage (requestID, sessionID, leaseSet ? leaseSet->GetIdentity () : nullptr);
 +						});
 +					return;
  				}
  				default:
  					LogPrint (eLogError, "I2CP: Request type ", (int)buf[10], " is not supported");
+-- 
+2.43.0
+

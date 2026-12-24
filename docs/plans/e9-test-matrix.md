@@ -18,8 +18,9 @@ mode. The rows are decided by `i2pd-fork/scripts/e9-verdict.py` from the
 probe's facts (`e9_*` lines of `e9.txt`), the audit's classes (`e9_router`,
 `e9_net` lines, `e9-audit.py` over each router's strace of the whole run,
 written after the stand stopped), the routers' logs and srv's and cli's
-configs; a missing fact is a FAIL. ff1 runs stock i2pd 2.61.0 (the pinned
-base, no patch), ff2 stock i2pd 3.0.0.1; srv and cli run the fork.
+configs; a missing fact is a FAIL. ff1 runs stock i2pd 2.61.0 (until
+2026-12-24 the pinned base, no patch), ff2 stock i2pd 3.0.0.1; srv and cli run
+the fork.
 
 | Row | Claim | Criterion |
 |---|---|---|

@@ -1,7 +1,7 @@
-From 74c8269ae71de72e953ccfce020db7239fbfc0c1 Mon Sep 17 00:00:00 2001
+From 36958dcba220841de07d90c13853088d50b9cde5 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 02:37:08 +0700
-Subject: [PATCH 7/7] F-12: I2CP Encrypted LeaseSet2 built by the client with
+Subject: [PATCH] F-12: I2CP Encrypted LeaseSet2 built by the client with
  per-client DH auth
 
 ADR-018: INIM's core builds, encrypts and signs its Encrypted LeaseSet2 and
@@ -29,35 +29,26 @@ floodfills acknowledge a store before checking it. New session option
 inim.requireClientAuthLeaseSet=true refuses every other LeaseSet type and
 type 5 without client auth.
 
-Also: the inner-layer key input is zero-initialised when no client cookie
-matches (it was read uninitialised).
+(The inner-layer key input, read uninitialised when no client cookie
+matches, and the store hash, indeterminate then, are corrected in the base.)
 
 tests/test-i2cp-els: L1-L10 (ingestion) and I1-I5 (I2CPDestination).
 ---
- libi2pd/LeaseSet.cpp    | 100 ++++++++++++++++-
- libi2pd/LeaseSet.h      |  17 ++-
+ libi2pd/LeaseSet.cpp    |  98 +++++++++++++++++
+ libi2pd/LeaseSet.h      |  15 +++
  libi2pd_client/I2CP.cpp |  56 +++++++++-
  libi2pd_client/I2CP.h   |   8 ++
  tests/.gitignore        |   1 +
  tests/Makefile          |   8 +-
  tests/test-i2cp-els.cpp | 232 ++++++++++++++++++++++++++++++++++++++++
- 7 files changed, 415 insertions(+), 7 deletions(-)
+ 7 files changed, 413 insertions(+), 5 deletions(-)
  create mode 100644 tests/test-i2cp-els.cpp
 
 diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
-index 8b064e30..c960bfc4 100644
+index 982cc321..0606066c 100644
 --- a/libi2pd/LeaseSet.cpp
 +++ b/libi2pd/LeaseSet.cpp
-@@ -605,7 +605,7 @@ namespace data
- 			// innerInput = authCookie || subcredential || publishedTimestamp
- 			// innerSalt = innerCiphertext[0:32]
- 			// keys = HKDF(innerSalt, innerInput, "ELS2_L2K", 44)
--			uint8_t innerInput[68];
-+			uint8_t innerInput[68] = {0}; // INIM fork F-12: defined content if no clientCookie_i matches (decrypts to garbage, rejected)
- 			size_t authDataLen = ExtractClientAuthData (outerPlainText.data (), lenOuterPlaintext, secret, subcredential, innerInput);
- 			m_HasClientAuth = (authDataLen > 0); // INIM F-1: remember per-client auth presence for the v0.10 DH requirement
- 			if (authDataLen > 0)
-@@ -1080,6 +1080,104 @@ namespace data
+@@ -1124,6 +1124,104 @@ namespace data
  			LogPrint (eLogError, "LeaseSet2: Couldn't extract inner layer");
  	}
  
@@ -163,10 +154,10 @@ index 8b064e30..c960bfc4 100644
  	{
  		if (authType == ENCRYPTED_LEASESET_AUTH_TYPE_DH)
 diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
-index c6967767..65f8872e 100644
+index 77640443..d680e990 100644
 --- a/libi2pd/LeaseSet.h
 +++ b/libi2pd/LeaseSet.h
-@@ -302,9 +302,22 @@ namespace data
+@@ -307,9 +307,22 @@ namespace data
  			LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls, const i2p::data::PrivateKeys& keys, int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE, std::shared_ptr<std::vector<AuthPublicKey> > authKeys = nullptr);
  
  			LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len); // from I2CP
@@ -189,12 +180,9 @@ index c6967767..65f8872e 100644
  
  		private:
  
-@@ -312,8 +325,10 @@ namespace data
+@@ -319,6 +332,8 @@ namespace data
  
- 		private:
- 
--			IdentHash m_StoreHash;
-+			IdentHash m_StoreHash{}; // INIM fork F-12: zero (not indeterminate) when the inner layer can't be read
+ 			IdentHash m_StoreHash{}; // i2pd-hardened: zero, not indeterminate, when the inner layer cannot be read
  			std::shared_ptr<const LocalLeaseSet2> m_InnerLeaseSet;
 +			bool m_IsAccepted = false; // INIM fork F-12
 +			uint32_t m_OuterPublished = 0; // INIM fork F-12
@@ -202,7 +190,7 @@ index c6967767..65f8872e 100644
  }
  }
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 5ffe86c9..f4fdf254 100644
+index 7952cd4d..17d38b4c 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -32,6 +32,7 @@ namespace client
@@ -213,7 +201,7 @@ index 5ffe86c9..f4fdf254 100644
  	}
  
  	void I2CPDestination::Start () // INIM: own Start so test-only hooks also run for I2CP sessions
-@@ -243,21 +244,68 @@ namespace client
+@@ -252,10 +253,18 @@ namespace client
  
  	void I2CPDestination::LeaseSetCreated (const uint8_t * buf, size_t len)
  	{
@@ -230,7 +218,9 @@ index 5ffe86c9..f4fdf254 100644
  		ls->SetExpirationTime (m_LeaseSetExpirationTime);
 +		m_NumLeaseSetsInstalled++;
  		SetLeaseSet (ls);
+ 		RequestQueuedLeaseSetUpdate ();
  	}
+@@ -273,12 +282,51 @@ namespace client
  
  	void I2CPDestination::LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len)
  	{
@@ -284,13 +274,13 @@ index 5ffe86c9..f4fdf254 100644
 -		ls->SetExpirationTime (m_LeaseSetExpirationTime);
 +		m_NumLeaseSetsInstalled++;
  		SetLeaseSet (ls);
+ 		RequestQueuedLeaseSetUpdate ();
  	}
- 
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index ddc04ec3..48d9e495 100644
+index 68818d4a..dec5815b 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -35,6 +35,9 @@ namespace client
+@@ -38,6 +38,9 @@ namespace client
  	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
  	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
  	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
@@ -300,7 +290,7 @@ index ddc04ec3..48d9e495 100644
  
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
-@@ -105,6 +108,8 @@ namespace client
+@@ -108,6 +111,8 @@ namespace client
  			bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
  			const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override; // for 4 only
  			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
@@ -309,10 +299,10 @@ index ddc04ec3..48d9e495 100644
  
  		protected:
  
-@@ -135,6 +140,9 @@ namespace client
- 			std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey> > m_EncryptionKeys; // last is most preferable
- 			uint64_t m_LeaseSetExpirationTime;
- 			bool m_IsCreatingLeaseSet, m_IsSameThread;
+@@ -142,6 +147,9 @@ namespace client
+ 			// requested again once the client has answered
+ 			std::atomic<bool> m_LeaseSetUpdatePending{false};
+ 			void RequestQueuedLeaseSetUpdate ();
 +			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
 +			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
 +			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
@@ -320,19 +310,19 @@ index ddc04ec3..48d9e495 100644
  			i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE> > m_I2NPMsgsPool;
  	};
 diff --git a/tests/.gitignore b/tests/.gitignore
-index e0ce5a17..a47a3355 100644
+index 7e9e3284..ad63338a 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -13,3 +13,4 @@
+@@ -16,3 +16,4 @@
  /test-keyring-revocation
  /test-keyring-preload
  /test-allowlist
 +/test-i2cp-els
 diff --git a/tests/Makefile b/tests/Makefile
-index fbbec68b..65b64aed 100644
+index cd3a68d9..39aaaada 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -4,11 +4,13 @@ CXXFLAGS += -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++17 -D_G
+@@ -4,6 +4,7 @@ CXXFLAGS += -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_G
  INCFLAGS += -I../libi2pd
  
  LIBI2PD = ../libi2pd.a
@@ -340,14 +330,17 @@ index fbbec68b..65b64aed 100644
  
  TESTS = \
  	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
--	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist
-+	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
+@@ -12,7 +13,8 @@ TESTS = \
+ 	test-new-session-replay test-ratchet-sync \
+ 	test-keyring-revocation \
+ 	test-keyring-preload \
+-	test-allowlist
++	test-allowlist \
 +	test-i2cp-els
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -69,6 +71,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
+@@ -95,6 +97,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
  test-allowlist: test-allowlist.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  

@@ -66,7 +66,7 @@
 | §6.5 ContactCard | ContactCard and Enrollment carry the contact's **ECIES static public key(s)** (all enc types the profile uses) in addition to `dest_b33`. | Required by F-4. |
 | App. A F-5/F-8 | Events and allowlist/policy commands use a **separate control channel** (Unix socket / in-process pipe), length-prefixed **CBOR** commands and events, versioned, access by filesystem permission or token. I2CP remains data plane only. | Avoid ad-hoc I2CP extension types; one schema for events. |
 | App. A F-9 | Datagram2/3 over **I2CP** remains **[TV]**: handlers exist inside i2pd's `DatagramDestination` but `I2CP.cpp` has no protocol-type handling. | Phase 0 note was ambiguous. |
-| Process | Patch series must be a real incremental series (`git format-patch`), CI applies it sequentially on clean 2.61.0 and builds; a patch is "done" only when its behaviour is implemented, built and covered by a test. | First commits had identical 0002/0003 files, header-only declarations. |
+| Process | Patch series must be a real incremental series (`git format-patch`), CI applies it sequentially on the clean pinned base (2.61.0 until 2026-12-24, then i2pd-hardened 3.0.0.1-hardened2) and builds; a patch is "done" only when its behaviour is implemented, built and covered by a test. | First commits had identical 0002/0003 files, header-only declarations. |
 
 ### 0.7 What changed in v0.10 (after review of F-1, F-11 and ADR-019)
 
@@ -1026,7 +1026,7 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | `i2cp.leaseSetClient.dh.nnn` | Owner session | [V] | Not used over I2CP: the core builds the client list (ADR-018) |
 | `i2cp.leaseSetClient.psk.nnn` | Owner session | [V] | Not used |
 | `i2cp.leaseSetPrivKey` | Client side | [V] | One key per session; replaced by F-1; **rejected** by the INIM fork |
-| `i2cp.leaseSetSecret` | Both | absent in 2.61.0 | Blinding secret; out of scope unless the fork adds it |
+| `i2cp.leaseSetSecret` | Both | absent in 2.61.0 and 3.0.0.1 | Blinding secret; out of scope unless the fork adds it |
 | `inim.requireClientAuthLeaseSet` | Owner session (fork) | [M: F-12] | Refuses every LeaseSet that is not a client-built Encrypted LS2 with DH auth |
 | `inim.allowlist`, `inim.allowlist.key.nnn` | Owner session (fork) | [M: F-4, also for I2CP sessions] | Inbound allowlist by ECIES static key; changed at run time over the control channel (F-8) |
 | `inim.requireDatagramSender` | Session (fork) | [M: F-9] | Datagram2/3 only with a router-proven sender |

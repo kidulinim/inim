@@ -5602,7 +5602,7 @@ def run_e7(host, port, b33name, helper, keysfile, srvkeys, params_path):
 
 # ------------------------------------------------------------------ E-9
 # docs/plans/e9-traffic-audit.md, e9-test-matrix.md: traffic audit, part A.
-# The two floodfills are stock i2pd releases (ff1 2.61.0, the pinned base;
+# The two floodfills are stock i2pd releases (ff1 2.61.0,
 # ff2 3.0.0.1); srv and cli are the fork. Every router runs under strace
 # (e1-stand.sh, E1_STRACE_DIR); e9-audit.py classifies the calls after the
 # stand stops. Here: INIM's traffic -- one owner on each fork router, their

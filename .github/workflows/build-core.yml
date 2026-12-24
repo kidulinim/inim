@@ -197,13 +197,13 @@ jobs:
             build-essential libboost-dev libboost-program-options-dev \
             libssl-dev zlib1g-dev netcat-openbsd pkg-config
 
-      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
         id: fetch
         env:
-          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
         run: |
           set -o pipefail
-          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src
           cd i2pd-src
           git checkout -q "$I2PD_COMMIT"
           test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"

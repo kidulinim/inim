@@ -1,8 +1,8 @@
-From 7f1f8cb86220009875bcf9076eb23570b4e58e45 Mon Sep 17 00:00:00 2001
+From 48720834eeefc470fefc3211bea88db830314827 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 18:06:32 +0700
-Subject: [PATCH 5/5] F-4 test-only hook: live allowlist changes
- (INIM_TEST_HOOKS builds only)
+Subject: [PATCH] F-4 test-only hook: live allowlist changes (INIM_TEST_HOOKS
+ builds only)
 
 inim.test.allowlistctl=<path>: for a destination with the inbound allowlist
 enabled, a 1 s trigger-file watcher on the destination's own io_service
@@ -19,10 +19,10 @@ F-8 control channel exists. Absent from regular builds.
  4 files changed, 78 insertions(+)
 
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index 77df5db2..e5aa30a0 100644
+index a2c58cc1..efd6a165 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
-@@ -230,6 +230,7 @@ namespace config {
+@@ -237,6 +237,7 @@ namespace config {
  		inimtest.add_options()
  			("inim.test.keyring", value<std::string>()->default_value(""),     "TEST ONLY: path to a key-ring preload file applied at destination start (E-1)")
  			("inim.test.keyremove", value<std::string>()->default_value(""),  "TEST ONLY: trigger-file path polled by the test-only key-removal watcher (E-1 cases 4/5)")
@@ -31,10 +31,10 @@ index 77df5db2..e5aa30a0 100644
  #endif
  
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index b0d2bcef..5072f7ae 100644
+index 03c56d08..87e3df6d 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -1142,6 +1142,8 @@ namespace client
+@@ -1202,6 +1202,8 @@ namespace client
  		// INIM test-only (INIM_TEST_HOOKS builds only): load a key-ring preload
  		// if `inim.test.keyring=<path>` is set (inside the destination's thread).
  		MaybeLoadTestKeyRing (GetSharedFromThis ());
@@ -140,3 +140,6 @@ index 93a38d9c..1959f0a7 100644
  #endif
  
  }
+-- 
+2.43.0
+

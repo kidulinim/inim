@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # apply-patches.sh — sequentially apply the INIM i2pd-fork patch series with `git am`.
-# Run from the root of a clean i2pd checkout at the pinned base (see ../UPSTREAM.md).
+# Run from the root of a clean checkout of the pinned base, github.com/kidulinim/i2pd-hardened
+# (see ../UPSTREAM.md).
 # Used by CI (.github/workflows/build-i2pd-fork.yml) and for local forking.
 #
 # Exit status: 0 only when every patch applied; any failure aborts (set -e / -o pipefail).
@@ -9,7 +10,7 @@
 set -euo pipefail
 
 PATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)"
-BASE_COMMIT="${BASE_COMMIT:-635b013a612ff47278ef02acf8580a28e10e26c5}"
+BASE_COMMIT="${BASE_COMMIT:-a9e389b932193a6b1a562110e3a554b29f0c2719}"
 shopt -s nullglob
 patches=("$PATCH_DIR"/*.patch)
 if [ ${#patches[@]} -eq 0 ]; then
@@ -17,7 +18,7 @@ if [ ${#patches[@]} -eq 0 ]; then
   exit 1
 fi
 
-# git am needs a committer identity; a fresh upstream clone has none — without
+# git am needs a committer identity; a fresh clone has none — without
 # this every `git am` dies with "Committer identity unknown" (round 6).
 git config user.name "INIM CI"
 git config user.email "ci@inim.local"

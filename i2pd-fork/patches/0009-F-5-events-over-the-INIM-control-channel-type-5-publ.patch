@@ -1,7 +1,7 @@
-From f632da7fd3011210ce175c352b73c81eba17188e Mon Sep 17 00:00:00 2001
+From 2dae0223784c0d64dee7ac901e207654eafca2f3 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 03:49:13 +0700
-Subject: [PATCH 9/9] F-5: events over the INIM control channel; type-5 publish
+Subject: [PATCH] F-5: events over the INIM control channel; type-5 publish
  verification fix
 
 Destination events for the core (spec App. A F-5, ADR-018):
@@ -44,23 +44,23 @@ operations. Design: docs/plans/f5-events.md in the INIM repo.
  libi2pd/Destination.cpp                 | 145 +++++++--
  libi2pd/Destination.h                   |  32 ++
  libi2pd/ECIESX25519AEADRatchetSession.h |   1 +
- libi2pd/Garlic.cpp                      |  14 +
+ libi2pd/Garlic.cpp                      |  18 ++
  libi2pd/Garlic.h                        |  35 +++
  libi2pd/TunnelPool.cpp                  |  37 ++-
  libi2pd_client/InimControl.cpp          | 169 +++++++++-
  libi2pd_client/InimControl.h            |  20 +-
  tests/.gitignore                        |   1 +
- tests/Makefile                          |   6 +-
+ tests/Makefile                          |   7 +-
  tests/test-control.cpp                  |   7 +-
- tests/test-events.cpp                   | 400 ++++++++++++++++++++++++
- 12 files changed, 819 insertions(+), 48 deletions(-)
+ tests/test-events.cpp                   | 401 ++++++++++++++++++++++++
+ 12 files changed, 825 insertions(+), 48 deletions(-)
  create mode 100644 tests/test-events.cpp
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 411c4f10..026c761f 100644
+index 12d92c92..967f5bb4 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -26,6 +26,16 @@ namespace i2p
+@@ -27,6 +27,16 @@ namespace i2p
  {
  namespace client
  {
@@ -77,7 +77,7 @@ index 411c4f10..026c761f 100644
  	LeaseSetDestination::LeaseSetDestination (boost::asio::io_context& service,
  		bool isPublic, const i2p::util::Mapping * params):
  		m_Service (service), m_IsPublic (isPublic), m_PublishReplyToken (0),
-@@ -281,6 +291,41 @@ namespace client
+@@ -283,6 +293,41 @@ namespace client
  				s->Publish ();
  			});
  		}
@@ -96,8 +96,8 @@ index 411c4f10..026c761f 100644
 +		bool ready = m_Pool && IsReady ();
 +		if ((int)ready == m_LastReady) return;
 +		m_LastReady = ready;
-+		listener->OnReady (ready, m_Pool ? m_Pool->GetInboundTunnels ().size () : 0,
-+			m_Pool ? m_Pool->GetOutboundTunnels ().size () : 0);
++		listener->OnReady (ready, m_Pool ? m_Pool->GetInboundTunnelsList ().size () : 0,
++			m_Pool ? m_Pool->GetOutboundTunnelsList ().size () : 0);
 +	}
 +
 +	LeaseSetDestination::EventSnapshot LeaseSetDestination::GetEventSnapshot ()
@@ -105,8 +105,8 @@ index 411c4f10..026c761f 100644
 +		EventSnapshot s;
 +		s.ready = m_Pool && IsReady ();
 +		m_LastReady = s.ready;
-+		s.inbound = m_Pool ? m_Pool->GetInboundTunnels ().size () : 0;
-+		s.outbound = m_Pool ? m_Pool->GetOutboundTunnels ().size () : 0;
++		s.inbound = m_Pool ? m_Pool->GetInboundTunnelsList ().size () : 0;
++		s.outbound = m_Pool ? m_Pool->GetOutboundTunnelsList ().size () : 0;
 +		auto ls = GetLeaseSetMt ();
 +		if (ls)
 +		{
@@ -119,7 +119,7 @@ index 411c4f10..026c761f 100644
  	}
  
  	void LeaseSetDestination::UpdateLeaseSet ()
-@@ -534,18 +579,9 @@ namespace client
+@@ -562,18 +607,9 @@ namespace client
  								(ls2 && ls2->IsValid () && !ls2->IsExpired () && !ls2->HasClientAuth ()) ? ": no per-client auth (spec v0.10: required)" : "");
  					}
  					else
@@ -141,7 +141,7 @@ index 411c4f10..026c761f 100644
  				}
  				else
  					LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
-@@ -622,6 +658,14 @@ namespace client
+@@ -661,6 +697,14 @@ namespace client
  		if (msgID == m_PublishReplyToken)
  		{
  			LogPrint (eLogDebug, "Destination: Publishing LeaseSet confirmed for ", GetIdentHash().ToBase32());
@@ -156,7 +156,7 @@ index 411c4f10..026c761f 100644
  			m_ExcludedFloodfills.clear ();
  			m_PublishReplyToken = 0;
  			// schedule verification
-@@ -715,6 +759,7 @@ namespace client
+@@ -751,6 +795,7 @@ namespace client
  		m_ExcludedFloodfills.insert (floodfill->GetIdentHash ());
  		LogPrint (eLogDebug, "Destination: Publish LeaseSet of ", GetIdentHash ().ToBase32 ());
  		RAND_bytes ((uint8_t *)&m_PublishReplyToken, 4);
@@ -164,7 +164,7 @@ index 411c4f10..026c761f 100644
  		auto msg = WrapMessageForRouter (floodfill, i2p::CreateDatabaseStoreMsg (leaseSet, m_PublishReplyToken, inbound));
  		auto s = shared_from_this ();
  		msg->onDrop = [s]()
-@@ -756,30 +801,71 @@ namespace client
+@@ -807,30 +852,71 @@ namespace client
  				return;
  			}
  			auto s = shared_from_this ();
@@ -176,7 +176,7 @@ index 411c4f10..026c761f 100644
 -					{
 -						if (*ls == *leaseSet)
 -						{
--							// we got latest LeasetSet
+-							// we got latest LeaseSet
 -							LogPrint (eLogDebug, "Destination: Published LeaseSet verified for ", s->GetIdentHash().ToBase32());
 -							s->m_PublishVerificationTimer.expires_after (std::chrono::seconds(PUBLISH_REGULAR_VERIFICATION_INTERNAL));
 -							s->m_PublishVerificationTimer.async_wait (std::bind (&LeaseSetDestination::HandlePublishVerificationTimer, s, std::placeholders::_1));
@@ -253,7 +253,7 @@ index 411c4f10..026c761f 100644
  	void LeaseSetDestination::HandlePublishDelayTimer (const boost::system::error_code& ecode)
  	{
  		if (ecode != boost::asio::error::operation_aborted)
-@@ -982,6 +1068,7 @@ namespace client
+@@ -1040,6 +1126,7 @@ namespace client
  			CleanupExpiredTags ();
  			CleanupRemoteLeaseSets ();
  			CleanupDestination ();
@@ -262,10 +262,10 @@ index 411c4f10..026c761f 100644
  				GetRng ()() % DESTINATION_CLEANUP_TIMEOUT_VARIANCE));
  			m_CleanupTimer.async_wait (std::bind (&LeaseSetDestination::HandleCleanupTimer,
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 152ce20f..f744aa29 100644
+index c6b36db4..652d8862 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -169,6 +169,19 @@ namespace client
+@@ -174,6 +174,19 @@ namespace client
  			void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg) override;
  			void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg) override;
  			void SetLeaseSetUpdated (bool post) override;
@@ -285,7 +285,7 @@ index 152ce20f..f744aa29 100644
  
  			bool IsPublic () const { return m_IsPublic; };
  			void SetPublic (bool pub) { m_IsPublic = pub; };
-@@ -191,6 +204,19 @@ namespace client
+@@ -196,6 +209,19 @@ namespace client
  			virtual void CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >& tunnels) = 0;
  			void UpdateLeaseSet ();
  
@@ -305,7 +305,7 @@ index 152ce20f..f744aa29 100644
  		private:
  
  			std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt ();
-@@ -227,6 +253,12 @@ namespace client
+@@ -233,6 +259,12 @@ namespace client
  			uint32_t m_PublishReplyToken;
  			uint64_t m_LastSubmissionTime; // in seconds
  			std::unordered_set<i2p::data::IdentHash> m_ExcludedFloodfills; // for publishing
@@ -319,30 +319,36 @@ index 152ce20f..f744aa29 100644
  			boost::asio::steady_timer m_PublishConfirmationTimer, m_PublishVerificationTimer,
  				m_PublishDelayTimer, m_CleanupTimer;
 diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
-index 43ea681f..8be7928c 100644
+index 6a159cda..ac24ed51 100644
 --- a/libi2pd/ECIESX25519AEADRatchetSession.h
 +++ b/libi2pd/ECIESX25519AEADRatchetSession.h
-@@ -193,6 +193,7 @@ namespace garlic
- 			bool IsReadyToSend () const override { return m_State != eSessionStateNewSessionSent; };
- 			bool IsTerminated () const override { return m_IsTerminated; }
+@@ -210,6 +210,7 @@ namespace garlic
+ 			bool IsTerminated () const override { return m_IsTerminated || m_IsDetached; }
+ 			bool IsNewSessionDropped () const { return m_IsNewSessionDropped; } // i2pd-hardened: replayed or not recent, counted
  			bool IsDroppedByPolicy () const { return m_IsDroppedByPolicy; } // INIM F-4
 +			bool IsNewSessionReceived () const { return m_State == eSessionStateNewSessionReceived; } // INIM F-5: inbound, just added
  			uint64_t GetLastActivityTimestamp () const override { return m_LastActivityTimestamp; };
  			void SetAckRequestInterval (int interval) override { m_AckRequestInterval = interval; };
- 			bool CleanupUnconfirmedTags () override; // return true if unaswered Ack requests, called from I2CP
+ 			bool CleanupUnconfirmedTags () override; // return true if unanswered Ack requests, called from I2CP
 diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
-index 2be220ce..c03cd0b3 100644
+index 08d8074b..0309b6a3 100644
 --- a/libi2pd/Garlic.cpp
 +++ b/libi2pd/Garlic.cpp
-@@ -858,6 +858,7 @@ namespace garlic
- 			if (it->second->CheckExpired (ts))
- 			{
- 				it->second->Terminate ();
+@@ -890,6 +890,7 @@ namespace garlic
+ 					it->second->Detach ();
+ 				else
+ 					it->second->Terminate ();
 +				if (m_EventListener) m_EventListener->OnSessionDown (it->first, "expired"); // INIM fork F-5
  				it = m_ECIESx25519Sessions.erase (it);
  			}
  			else
-@@ -1091,6 +1092,7 @@ namespace garlic
+@@ -1144,11 +1145,13 @@ namespace garlic
+ 			{
+ 				it->second->Detach ();
+ 				m_ECIESx25519Sessions.erase (it);
++				if (m_EventListener) m_EventListener->OnSessionDown (staticKeyTag, "replaced"); // INIM fork F-5
+ 			}
+ 			else if (it->second->CanBeRestarted (ts))
  			{
  				it->second->Terminate (); // detach
  				m_ECIESx25519Sessions.erase (it);
@@ -350,7 +356,7 @@ index 2be220ce..c03cd0b3 100644
  			}
  			else
  			{
-@@ -1099,6 +1101,11 @@ namespace garlic
+@@ -1157,6 +1160,11 @@ namespace garlic
  			}
  		}
  		m_ECIESx25519Sessions.emplace (staticKeyTag, session);
@@ -361,9 +367,21 @@ index 2be220ce..c03cd0b3 100644
 +				session && session->IsNewSessionReceived ());
  	}
  
- 	void GarlicDestination::RemoveECIESx25519Session (const uint8_t * staticKey)
-@@ -1107,7 +1114,9 @@ namespace garlic
- 		if (it != m_ECIESx25519Sessions.end ())
+ 	bool GarlicDestination::AddNewSessionEphemeralKey (const uint8_t * aepk)
+@@ -1189,8 +1197,11 @@ namespace garlic
+ 			if (it->second->IsEstablished ()) return false;
+ 			it->second->Detach ();
+ 			it->second = session;
++			if (m_EventListener) m_EventListener->OnSessionDown (staticKey, "replaced"); // INIM fork F-5
++			inserted = true;
+ 		}
+ 		session->Attach ();
++		if (inserted && m_EventListener) m_EventListener->OnSessionUp (staticKey, true); // INIM fork F-5
+ 		return true;
+ 	}
+ 
+@@ -1200,7 +1211,9 @@ namespace garlic
+ 		if (it != m_ECIESx25519Sessions.end () && it->second.get () == session)
  		{
  			it->second->Terminate ();
 +			i2p::data::Tag<32> key (it->first);
@@ -372,7 +390,7 @@ index 2be220ce..c03cd0b3 100644
  		}
  	}
  
-@@ -1124,6 +1133,7 @@ namespace garlic
+@@ -1217,6 +1230,7 @@ namespace garlic
  			}
  		}
  		if (!removed) return;
@@ -380,7 +398,7 @@ index 2be220ce..c03cd0b3 100644
  		// INIM F-1 (revocation, spec §7.9/F-4): Terminate () only sets a flag — the session's
  		// tag sets stay usable in m_ECIESx25519Tags until Expire () runs. Drop the tags of the
  		// revoked session here, and use session identity, not shared-pointer equality
-@@ -1195,6 +1205,10 @@ namespace garlic
+@@ -1288,6 +1302,10 @@ namespace garlic
  				" auth_failed=", GetNumInboundDrops (InboundDrop::AuthFailed));
  			m_LastInboundDropReport = ts;
  			m_InboundDropsReported = total;
@@ -392,10 +410,10 @@ index 2be220ce..c03cd0b3 100644
  	}
  
 diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
-index 6edc75a2..e9e86c6e 100644
+index b09a6c5a..e2340fab 100644
 --- a/libi2pd/Garlic.h
 +++ b/libi2pd/Garlic.h
-@@ -246,6 +246,33 @@ namespace garlic
+@@ -250,6 +250,33 @@ namespace garlic
  		ReceiveRatchetTagSetPtr tagset; // null if used
  	};
  
@@ -429,7 +447,7 @@ index 6edc75a2..e9e86c6e 100644
  	class GarlicDestination: public i2p::data::LocalDestination
  	{
  		public:
-@@ -307,6 +334,13 @@ namespace garlic
+@@ -313,6 +340,13 @@ namespace garlic
  			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
  			uint8_t * GetPayloadBuffer ();
  
@@ -443,7 +461,7 @@ index 6edc75a2..e9e86c6e 100644
  			virtual void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
  			virtual void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg);
  			virtual void SetLeaseSetUpdated (bool post = false);
-@@ -367,6 +401,7 @@ namespace garlic
+@@ -386,6 +420,7 @@ namespace garlic
  			std::array<std::atomic<uint64_t>, (size_t)InboundDrop::Count> m_InboundDrops{};
  			uint64_t m_LastInboundDropReport = 0; // seconds; destination thread
  			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
@@ -452,10 +470,10 @@ index 6edc75a2..e9e86c6e 100644
  		public:
  
 diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
-index 3fd50b83..56ba7f6b 100644
+index dbdace68..74d60c51 100644
 --- a/libi2pd/TunnelPool.cpp
 +++ b/libi2pd/TunnelPool.cpp
-@@ -151,7 +151,10 @@ namespace tunnel
+@@ -154,7 +154,10 @@ namespace tunnel
  			m_InboundTunnels.insert (createdTunnel);
  		}
  		if (m_LocalDestination)
@@ -466,7 +484,7 @@ index 3fd50b83..56ba7f6b 100644
  	}
  
  	void TunnelPool::TunnelExpired (std::shared_ptr<InboundTunnel> expiredTunnel)
-@@ -165,8 +168,11 @@ namespace tunnel
+@@ -168,8 +171,11 @@ namespace tunnel
  					if (it.second.second == expiredTunnel) it.second.second = nullptr;
  			}
  
@@ -480,7 +498,7 @@ index 3fd50b83..56ba7f6b 100644
  		}
  	}
  
-@@ -177,6 +183,7 @@ namespace tunnel
+@@ -180,6 +186,7 @@ namespace tunnel
  			std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
  			m_OutboundTunnels.insert (createdTunnel);
  		}
@@ -488,7 +506,7 @@ index 3fd50b83..56ba7f6b 100644
  	}
  
  	void TunnelPool::TunnelExpired (std::shared_ptr<OutboundTunnel> expiredTunnel)
-@@ -190,8 +197,11 @@ namespace tunnel
+@@ -193,8 +200,11 @@ namespace tunnel
  					if (it.second.first == expiredTunnel) it.second.first = nullptr;
  			}
  
@@ -502,7 +520,7 @@ index 3fd50b83..56ba7f6b 100644
  		}
  	}
  
-@@ -354,14 +364,21 @@ namespace tunnel
+@@ -357,14 +367,21 @@ namespace tunnel
  				if (it.second.first->GetState () == eTunnelStateTestFailed)
  				{
  					it.second.first->SetState (eTunnelStateFailed);
@@ -838,28 +856,29 @@ index 405efd49..eb1c1889 100644
  }
  }
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 40128e0c..69494e83 100644
+index a651ae1a..8841e893 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -17,3 +17,4 @@
+@@ -20,3 +20,4 @@
  /test-cbor
  /test-control
  /test-i2cp-unix
 +/test-events
 diff --git a/tests/Makefile b/tests/Makefile
-index 9645a2bb..bc4664df 100644
+index aa3dbf86..2ca9a7af 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -10,7 +10,7 @@ TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
--	test-i2cp-els test-cbor test-control test-i2cp-unix
-+	test-i2cp-els test-cbor test-control test-i2cp-unix test-events
+@@ -17,7 +17,8 @@ TESTS = \
+ 	test-i2cp-els \
+ 	test-cbor \
+ 	test-control \
+-	test-i2cp-unix
++	test-i2cp-unix \
++	test-events
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -85,6 +85,10 @@ test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -114,6 +115,10 @@ test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
@@ -893,10 +912,10 @@ index 858cf436..b6bca1c4 100644
  	{
 diff --git a/tests/test-events.cpp b/tests/test-events.cpp
 new file mode 100644
-index 00000000..7cfea2b7
+index 00000000..77c6b5b3
 --- /dev/null
 +++ b/tests/test-events.cpp
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,401 @@
 +// INIM fork F-5: destination events and their delivery over the control channel
 +// (docs/plans/f5-test-matrix.md).
 +//  E1  session events: up (dir), down "terminated", "revoked" (direct and through
@@ -1114,14 +1133,15 @@ index 00000000..7cfea2b7
 +	// E1
 +	{
 +		auto k1 = RandKey (), k2 = RandKey (), k3 = RandKey ();
-+		dest->AddECIESx25519Session (k1, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
-+		dest->RemoveECIESx25519Session (k1);
++		auto s1 = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false);
++		dest->AddECIESx25519Session (k1, s1);
++		dest->RemoveECIESx25519Session (k1, s1.get ());
 +		dest->AddECIESx25519Session (k2, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
 +		dest->RevokeECIESx25519Session (k2);
 +		dest->AddAllowedStaticKeys ({ k3 });
 +		dest->AddECIESx25519Session (k3, std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (dest.get (), false));
 +		assert (dest->RemoveAllowedStaticKeys ({ k3 }) == 1);
-+		dest->RemoveECIESx25519Session (RandKey ()); // unknown: nothing
++		dest->RemoveECIESx25519Session (RandKey (), s1.get ()); // unknown: nothing
 +		dest->RevokeECIESx25519Session (RandKey ());
 +		std::vector<std::string> want = {
 +			"up " + Recorder::K (k1) + " out", "down " + Recorder::K (k1) + " terminated",

@@ -157,7 +157,9 @@ Session taken once and only if recent) and 0024 (a New Session Reply
 answered, a revocation that reaches every session of the peer), with stand
 row TS23 (CI runs 51283534343, 51283528931; no register row); **4** the fork
 patch 0025, which corrects 0024 (an unanswered session is received over, not
-sent over, after 15 s; no register row).
+sent over, after 15 s; no register row); **5** the fork's base, from i2pd
+2.61.0 to i2pd-hardened 3.0.0.1-hardened2, before F-13 (owner decision
+2026-12-24; [i2pd-base-3.0.0.1.md](i2pd-base-3.0.0.1.md); no register row).
 
 **WP4 — Contact establishment** (`inim-node`).
 First step: the exact CBOR keys of every ADR-005 object frozen in ADR-005

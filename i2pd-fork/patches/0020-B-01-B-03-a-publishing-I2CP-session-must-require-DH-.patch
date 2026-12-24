@@ -1,4 +1,4 @@
-From e0b97dd47a3d3868dc921dbe682c3c0a5a898e8c Mon Sep 17 00:00:00 2001
+From df10afb4ee8df12c6691a1a81086896bff01ca62 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 12:00:00 +0000
 Subject: [PATCH] B-01/B-03: a publishing I2CP session must require DH client
@@ -54,19 +54,19 @@ mode apb.
  libi2pd/LeaseSet.h                  |   2 +
  libi2pd_client/I2CP.cpp             |  54 ++++++-
  libi2pd_client/I2CP.h               |  12 ++
- tests/Makefile                      |   6 +-
+ tests/Makefile                      |  13 +-
  tests/test-i2cp-els.cpp             |  11 ++
  tests/test-i2cp-session-options.cpp | 223 ++++++++++++++++++++++++++++
- 7 files changed, 316 insertions(+), 2 deletions(-)
+ 7 files changed, 323 insertions(+), 2 deletions(-)
  create mode 100644 tests/test-i2cp-session-options.cpp
 
 diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
-index 7898e85d..e9915100 100644
+index 357a974b..1e0124d6 100644
 --- a/libi2pd/LeaseSet.cpp
 +++ b/libi2pd/LeaseSet.cpp
-@@ -631,6 +631,10 @@ namespace data
- 			uint8_t innerInput[68] = {0}; // INIM fork F-12: defined content if no clientCookie_i matches (decrypts to garbage, rejected)
- 			size_t authDataLen = ExtractClientAuthData (outerPlainText.data (), lenOuterPlaintext, secret, subcredential, innerInput);
+@@ -605,6 +605,10 @@ namespace data
+ 				return;
+ 			}
  			m_HasClientAuth = (authDataLen > 0); // INIM F-1: remember per-client auth presence for the v0.10 DH requirement
 +			// INIM fork (patch 0020, B-03): and its scheme. Flag bit 0 is client auth, bits 1-3 the scheme;
 +			// ExtractClientAuthData reads DH when bits 1-3 are zero and PSK otherwise
@@ -75,7 +75,7 @@ index 7898e85d..e9915100 100644
  			if (authDataLen > 0)
  			{
  				memcpy (innerInput + 32, subcredential, 36);
-@@ -1178,6 +1182,12 @@ namespace data
+@@ -1199,6 +1203,12 @@ namespace data
  		{
  			error = "no per-client auth (this session requires DH client auth)"; return;
  		}
@@ -89,7 +89,7 @@ index 7898e85d..e9915100 100644
  		{
  			error = "inner layer is not a standard LeaseSet2"; return;
 diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
-index 9e8bee23..9f5b0cf6 100644
+index 5aacfb0b..714af5e6 100644
 --- a/libi2pd/LeaseSet.h
 +++ b/libi2pd/LeaseSet.h
 @@ -174,6 +174,7 @@ namespace data
@@ -100,7 +100,7 @@ index 9e8bee23..9f5b0cf6 100644
  			std::shared_ptr<const i2p::crypto::Verifier> GetTransientVerifier () const override { return m_TransientVerifier; };
  			void Update (const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest, bool verifySignature) override;
  			bool IsNewer (const uint8_t * buf, size_t len) const override;
-@@ -204,6 +205,7 @@ namespace data
+@@ -203,6 +204,7 @@ namespace data
  			uint32_t m_PublishedTimestamp = 0; // seconds
  			bool m_IsPublic = true, m_IsPublishedEncrypted = false;
  			bool m_HasClientAuth = false; // INIM F-1: set when per-client auth data is present in an encrypted LS2
@@ -109,10 +109,10 @@ index 9e8bee23..9f5b0cf6 100644
  			CryptoKeyType m_EncryptionType;
  			const CryptoKeyType m_PreferredEncryptionType;
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 8dff5690..a0cf3231 100644
+index 7e89e015..85535500 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -851,6 +851,13 @@ namespace client
+@@ -866,6 +866,13 @@ namespace client
  			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
  			return;
  		}
@@ -125,23 +125,23 @@ index 8dff5690..a0cf3231 100644
 +		}
  		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
  
- 		offset += 8; // date
-@@ -922,7 +929,13 @@ namespace client
- 							const uint8_t * sig = buf;
- 							if(ident.Verify(body, len - sizeof(uint16_t) - ident.GetSignatureLen(), sig))
- 							{
--								if(m_Destination->Reconfigure(opts))
-+								// INIM fork (patch 0020, B-01/B-03): no reconfigure makes a session public
-+								// that does not require a client-built Encrypted LeaseSet2 with DH auth
-+								auto optionsError = I2CPReconfigureOptionsError (m_Destination->IsPublic (),
-+									m_Destination->IsClientAuthLeaseSetRequired (), opts);
-+								if (!optionsError.empty ())
-+									LogPrint (eLogCritical, "I2CP: B-01/B-03: reconfigure refused: ", optionsError);
-+								else if(m_Destination->Reconfigure(opts))
+ 		if (offset + 8 + identity->GetSignatureLen () > len)
+@@ -945,7 +952,13 @@ namespace client
+ 								const uint8_t * sig = buf;
+ 								if(ident.Verify(body, len - sizeof(uint16_t) - ident.GetSignatureLen(), sig))
  								{
- 									LogPrint(eLogInfo, "I2CP: Reconfigured destination");
- 									status = eI2CPSessionStatusUpdated; // updated
-@@ -1325,6 +1338,45 @@ namespace client
+-									if(m_Destination->Reconfigure(opts))
++									// INIM fork (patch 0020, B-01/B-03): no reconfigure makes a session public
++									// that does not require a client-built Encrypted LeaseSet2 with DH auth
++									auto optionsError = I2CPReconfigureOptionsError (m_Destination->IsPublic (),
++										m_Destination->IsClientAuthLeaseSetRequired (), opts);
++									if (!optionsError.empty ())
++										LogPrint (eLogCritical, "I2CP: B-01/B-03: reconfigure refused: ", optionsError);
++									else if(m_Destination->Reconfigure(opts))
+ 									{
+ 										LogPrint(eLogInfo, "I2CP: Reconfigured destination");
+ 										status = eI2CPSessionStatusUpdated; // updated
+@@ -1383,6 +1396,45 @@ namespace client
  		return "I2CP is enabled without i2cp.unixsocket; TCP needs i2cp.tcp = true (INIM fork F-8: no TCP listener by default)";
  	}
  
@@ -188,10 +188,10 @@ index 8dff5690..a0cf3231 100644
  		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
  		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 2d96c44d..721be8eb 100644
+index 2b41e6da..c446719d 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -51,6 +51,17 @@ namespace client
+@@ -53,6 +53,17 @@ namespace client
  	// only sockets the embedding app adopts; it excludes a Unix path and TCP.
  	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp, bool embedded = false);
  
@@ -209,7 +209,7 @@ index 2d96c44d..721be8eb 100644
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
  	const size_t I2CP_HEADER_SIZE = I2CP_HEADER_TYPE_OFFSET + 1;
-@@ -124,6 +135,7 @@ namespace client
+@@ -126,6 +137,7 @@ namespace client
  			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
  			// INIM fork F-9: inim.requireDatagramSender; checks per outcome since the session started
  			bool IsDatagramSenderRequired () const { return m_RequireDatagramSender; };
@@ -218,29 +218,47 @@ index 2d96c44d..721be8eb 100644
  			uint64_t GetNumPayloadsToClient () const { return m_NumPayloadsToClient; }; // Data messages passed on (MessagePayload)
  
 diff --git a/tests/Makefile b/tests/Makefile
-index 3daa25bf..dd26aaaf 100644
+index 269f4673..cb6d2dad 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -12,7 +12,7 @@ TESTS = \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
- 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
- 	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
+@@ -23,7 +23,8 @@ TESTS = \
+ 	test-datagram-sender \
+ 	test-stripped-surfaces \
+ 	test-transit \
 -	test-embed
-+	test-embed test-i2cp-session-options
++	test-embed \
++	test-i2cp-session-options
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -105,6 +105,10 @@ test-control: test-control.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -134,6 +135,9 @@ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 
+ # INIM fork F-7: options that ask for surfaces the fork does not build, defaults,
+ # no shared local destination, address book off (libi2pdclient)
++../libi2pdlang.a:
++	@echo "Building libi2pdlang.a ..." && cd .. && $(MAKE) libi2pdlang.a
++
+ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+@@ -143,10 +147,17 @@ test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 
+ # INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
+ # router in the test's process; the libraries in a group (lang and client refer back)
++../libi2pdembed.a:
++	@echo "Building libi2pdembed.a ..." && cd .. && $(MAKE) libi2pdembed.a
++
+ test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
+ 		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a -Wl,--end-group $(LDLIBS)
  
 +# INIM fork (patch 0020, Appendix B B-01/B-03): I2CP session options of a publishing session
 +test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- # INIM fork F-5: destination events and their delivery over the control channel
- test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-i2cp-els.cpp b/tests/test-i2cp-els.cpp
 index ddc01107..5fbd1fdd 100644
 --- a/tests/test-i2cp-els.cpp

@@ -1,37 +1,16 @@
-From 95594dc532c53cd81f3d0c5c12a879349649accf Mon Sep 17 00:00:00 2001
+From 4bef01f44c408f9640f72ca44812f912f1d24a59 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:32:58 +0700
-Subject: [PATCH 11/11] E-6: LeaseSet size limits (DatabaseStore sizing,
- VerifySignature, F-12 cap)
+Subject: [PATCH] E-6: F-12 refuses an Encrypted LeaseSet2 that floodfills do
+ not flood
 
-Found by E-6 (Encrypted LeaseSet capacity), docs/plans/e6-results.md.
+Found by E-6 (Encrypted LeaseSet capacity), docs/plans/e6-results.md. The other
+two corrections of this patch are in the base since i2pd-hardened
+3.0.0.1-hardened2: DatabaseStore messages sized to the LeaseSet (upstream
+117364a0) and LeaseSet2::VerifySignature without writing before the buffer. The
+unit test still covers all three.
 
-1. DatabaseStore messages sized to the LeaseSet (upstream commit
-   117364a0, "size DatabaseStore message to leaseset length", 2026-11-30;
-   in upstream master only, in no release: 2.61.0, 3.0.0 and 3.0.0.1 have
-   the bug). Both CreateDatabaseStoreMsg variants for a LeaseSet
-   wrote into a 4096-byte short I2NP buffer without a size check:
-   - own publish (token + reply tunnel): a LeaseSet over 4005 bytes
-     exceeds maxLen, over 4037 bytes overflows the heap of the publishing
-     router (AddressSanitizer: heap-buffer-overflow WRITE of 4071 bytes in
-     CreateDatabaseStoreMsg <- LeaseSetDestination::Publish at T = 84);
-   - floodfill lookup reply: over 4041 bytes exceeds maxLen, over 4073
-     overflows the heap of the answering floodfill.
-
-2. LeaseSet2::VerifySignature without writing before the buffer.
-   Upstream writes the store type into buf[-1], verifies
-   [buf - 1, signature) and restores the byte, assuming buf lies inside a
-   DatabaseStore message. On the I2CP path it does not: the
-   CreateLeaseSet2 handler passes ls.GetBuffer () (the start of a heap
-   allocation) to LocalEncryptedLeaseSet2, which parses it. Every
-   Encrypted LeaseSet2 from an I2CP client (stock path and F-12) reads and
-   writes one byte before the allocation (AddressSanitizer:
-   heap-buffer-overflow in the existing test-i2cp-els, L1). With a guard
-   page or memory tagging (Arm MTE on Android) this is a crash. Upstream
-   master has the same code. Now the signature is verified over a copy
-   [store type][buf, signatureOffset) (at most 4 KB, once per parse).
-
-3. F-12 refuses an Encrypted LeaseSet2 larger than i2pd floodfills flood.
+F-12 refuses an Encrypted LeaseSet2 larger than i2pd floodfills flood.
    NetDb::HandleDatabaseStoreMsg floods only if 2 + 16 + 37 + LS < 4096,
    i.e. LS <= 4040 (INIM_MAX_FLOODED_LS_SIZE); a larger LeaseSet stays on
    the one floodfill it was sent to ("NetDb: Database store message is too
@@ -45,63 +24,18 @@ a client read of a LeaseSet that starts right after an inaccessible page
 DatabaseStore of a 4071-byte LeaseSet within its I2NP buffer (len > maxLen
 before 1).
 ---
- libi2pd/I2NPProtocol.cpp       |   4 +-
- libi2pd/LeaseSet.cpp           |  22 ++--
+ libi2pd/LeaseSet.cpp           |   7 ++
  libi2pd/LeaseSet.h             |   3 +
- tests/Makefile                 |   6 +-
+ tests/Makefile                 |   7 +-
  tests/test-leaseset-limits.cpp | 180 +++++++++++++++++++++++++++++++++
- 5 files changed, 206 insertions(+), 9 deletions(-)
+ 4 files changed, 196 insertions(+), 1 deletion(-)
  create mode 100644 tests/test-leaseset-limits.cpp
 
-diff --git a/libi2pd/I2NPProtocol.cpp b/libi2pd/I2NPProtocol.cpp
-index 1bfbc03a..f286ec9a 100644
---- a/libi2pd/I2NPProtocol.cpp
-+++ b/libi2pd/I2NPProtocol.cpp
-@@ -315,7 +315,7 @@ namespace i2p
- 	std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (const i2p::data::IdentHash& storeHash, std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
- 	{
- 		if (!leaseSet) return nullptr;
--		auto m = NewI2NPShortMessage ();
-+		auto m = NewI2NPMessage (DATABASE_STORE_HEADER_SIZE + leaseSet->GetBufferLen ());
- 		uint8_t * payload = m->GetPayload ();
- 		memcpy (payload + DATABASE_STORE_KEY_OFFSET, storeHash, 32);
- 		payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // 1 for LeaseSet
-@@ -331,7 +331,7 @@ namespace i2p
- 	std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::data::LocalLeaseSet> leaseSet, uint32_t replyToken, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
- 	{
- 		if (!leaseSet) return nullptr;
--		auto m = NewI2NPShortMessage ();
-+		auto m = NewI2NPMessage (DATABASE_STORE_HEADER_SIZE + (replyToken && replyTunnel ? 4 + 32 : 0) + leaseSet->GetBufferLen ());
- 		uint8_t * payload = m->GetPayload ();
- 		memcpy (payload + DATABASE_STORE_KEY_OFFSET, leaseSet->GetStoreHash (), 32);
- 		payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // LeaseSet or LeaseSet2
 diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
-index c960bfc4..70475227 100644
+index 0606066c..357a974b 100644
 --- a/libi2pd/LeaseSet.cpp
 +++ b/libi2pd/LeaseSet.cpp
-@@ -388,12 +388,15 @@ namespace data
- 	bool LeaseSet2::VerifySignature (Verifier& verifier, const uint8_t * buf, size_t len, size_t signatureOffset)
- 	{
- 		if (signatureOffset + verifier->GetSignatureLen () > len) return false;
--		// we assume buf inside DatabaseStore message, so buf[-1] is valid memory
--		// change it for signature verification, and restore back
--		uint8_t c = buf[-1];
--		const_cast<uint8_t *>(buf)[-1] = m_StoreType;
--		bool verified = verifier->Verify (buf - 1, signatureOffset + 1, buf + signatureOffset);
--		const_cast<uint8_t *>(buf)[-1] = c;
-+		// INIM fork: the signed data is [store type][buf up to the signature]. Upstream writes
-+		// the store type into buf[-1] and restores it afterwards. buf[-1] is outside the
-+		// allocation when buf is the start of a LeaseSet buffer: I2CP CreateLeaseSet2 hands
-+		// ls.GetBuffer () to LocalEncryptedLeaseSet2 (every F-12 publish; AddressSanitizer:
-+		// heap-buffer-overflow, docs/plans/e6-results.md).
-+		std::vector<uint8_t> signedData (signatureOffset + 1);
-+		signedData[0] = m_StoreType;
-+		memcpy (signedData.data () + 1, buf, signatureOffset);
-+		bool verified = verifier->Verify (signedData.data (), signedData.size (), buf + signatureOffset);
- 		if (!verified)
- 			LogPrint (eLogWarning, "LeaseSet2: Verification failed");
- 		return verified;
-@@ -1115,6 +1118,13 @@ namespace data
+@@ -1159,6 +1159,13 @@ namespace data
  		LocalLeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, identity, buf, len)
  	{
  		// INIM fork F-12 (ADR-018). Outer layer: [2 blinded sig type][blinded key][4 published][2 expires][2 flags]...
@@ -116,7 +50,7 @@ index c960bfc4..70475227 100644
  		std::unique_ptr<i2p::crypto::Verifier> blindedVerifier (IdentityEx::CreateVerifier (blindedKey->GetBlindedSigType ()));
  		size_t blindedKeyLen = blindedVerifier ? blindedVerifier->GetPublicKeyLen () : 0;
 diff --git a/libi2pd/LeaseSet.h b/libi2pd/LeaseSet.h
-index 65f8872e..dc5dcdc2 100644
+index d680e990..5aacfb0b 100644
 --- a/libi2pd/LeaseSet.h
 +++ b/libi2pd/LeaseSet.h
 @@ -62,6 +62,9 @@ namespace data
@@ -130,29 +64,30 @@ index 65f8872e..dc5dcdc2 100644
  	const size_t LEASE2_SIZE = 40; // 32 + 4 + 4
  	const uint8_t MAX_NUM_LEASES = 16;
 diff --git a/tests/Makefile b/tests/Makefile
-index bc4664df..3644b86e 100644
+index 2ca9a7af..627325dc 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -10,7 +10,7 @@ TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
--	test-i2cp-els test-cbor test-control test-i2cp-unix test-events
-+	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits
+@@ -18,7 +18,8 @@ TESTS = \
+ 	test-cbor \
+ 	test-control \
+ 	test-i2cp-unix \
+-	test-events
++	test-events \
++	test-leaseset-limits
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -75,6 +75,10 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
- test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -119,6 +120,10 @@ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork E-6: LeaseSet size limits (F-12 cap, VerifySignature, DatabaseStore sizing)
 +test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- # INIM fork F-8: CBOR profile, control channel, I2CP over a Unix socket
- test-cbor: test-cbor.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-leaseset-limits.cpp b/tests/test-leaseset-limits.cpp
 new file mode 100644
 index 00000000..8c7d5299

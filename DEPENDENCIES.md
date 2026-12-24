@@ -50,7 +50,7 @@ INIM's one change to it lives in its fork (ADR-022), not in this repository.
 
 | Item | Pin | Provenance | Status |
 |---|---|---|---|
-| i2pd base for the INIM fork | **2.61.0** (owner decision 2026-11-14) | github.com/PurpleI2P/i2pd (BSD-3-Clause) | PINNED — I2CP option names and Datagram2/3 presence verified against the 2.61.0 sources (docs/verification/i2pd-2.61.0-phase0.md); runtime behavior confirmed only by Phase 1 experiments |
+| i2pd base for the INIM fork | **i2pd-hardened 3.0.0.1-hardened2**, `a9e389b932193a6b1a562110e3a554b29f0c2719` (owner decision 2026-12-24; before: 2.61.0, owner decision 2026-11-14) | github.com/kidulinim/i2pd-hardened = github.com/PurpleI2P/i2pd 3.0.0.1 with later corrections (BSD-3-Clause) | PINNED — I2CP option names and Datagram2/3 presence verified against its sources (docs/verification/i2pd-3.0.0.1-base.md); why and what changed: docs/plans/i2pd-base-3.0.0.1.md |
 | i2pd fork requirements | F-1…F-11 (specification Appendix A) | in this repository (`i2pd-fork/`) | F-1, F-11 implemented (patches 0001–0002), verified by E-1 |
 
 ## Storage / serialization

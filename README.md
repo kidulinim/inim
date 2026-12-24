@@ -44,7 +44,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 ### Done
 
-- **i2pd fork** on the pinned 2.61.0 base, twenty-one patches ([details](i2pd-fork/README.md)):
+- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -89,7 +89,7 @@ Full map, dependencies and rules: [PROJECT-STATUS.md → Parallel work](docs/PRO
 
 | Lane | Can start now (independent of each other) | Must wait |
 |---|---|---|
-| **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); new L1 patches only for what the experiments find | — |
+| **L1 fork** — i2pd patches, serial | F-10 done (patch `0019`, run 49121345409); patch `0020` (Appendix B, B-01/B-03) done (run 49414963486); fork items of Appendix A done, F-3 is the core's (L3); base moved to i2pd-hardened 3.0.0.1-hardened2 on 2026-12-24 ([why](docs/plans/i2pd-base-3.0.0.1.md)); next F-13, the network database slots of ADR-024 | — |
 | **L2 stand** — experiments, parallel | E-4 done (mode `e4`, run 48239812765), E-6 done (mode `e6`, run 48338477670), E-3 done (mode `e3`, run 49144302859, ADR-002 decided A); E-10 done (mode `e10`, run 49229625256, frame size 6571 B); Appendix B done (mode `apb`, patch `0020`, run 49414963486); E-5 done (mode `e5`, patch `0021`: F-4 both ways, run 49534927143); E-7 done (mode `e7`, run 49882418809), E-9 done (mode `e9` with stock floodfills, cold start in the build job, run 49882418809) | E-8 after a device (F-10's run of record done: 49121345409) |
 | **L3 Rust core** — `crates/`, parallel to L1/L2 | Phase 2 done — run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254); Phase 3 (the INIM binding, ADR-021; [results](docs/plans/p3-results.md)) done — run [49467038526](https://github.com/kidulinim/inim/actions/runs/49467038526); AC-P3-D07 COMPLETE — run [49757417238](https://github.com/kidulinim/inim/actions/runs/49757417238) (commit `3f34c5d`; owner decision 2026-12-16): finding 9 was three causes, all fixed — a removed member never told (9c), a stale rejoin offer (9a, frame `OFFER_STATE`), the engine counting witnesses by local history (9b, INIM's MDK fork, now `v0.23.0-inim.2`, ADR-022); E-5's status 5 handled in the binding; V1: 20 consecutive local runs clean (400 seeds) after finding 11 (a removed member's node failing on an ACK) and finding 12 (MDK reusing a returning member's sender-ratchet generations; fork `v0.23.0-inim.2`) were fixed | Phase 3 done (AC-T-17 and AC-T-22 by L2 for L3, run 49811179607); next Phase 4 |
 

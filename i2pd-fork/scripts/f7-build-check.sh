@@ -20,7 +20,7 @@ members=$(ar t libi2pdclient.a)
 nm -C ./i2pd > f7-nm.txt
 
 # N1: client sources that are never built
-for o in HTTPProxy SOCKS SAM BOB UDPTunnel MatchedDestination; do
+for o in HTTPProxy SOCKS SAM BOB UDPTunnel MatchedDestination Torrents TorrentsDHT TorrentsRPC TorrentsTunnel; do
   if echo "$members" | grep -qx "$o.o"; then bad "N1 $o.o in libi2pdclient.a"; else ok "N1 $o.o not in libi2pdclient.a"; fi
 done
 # tunnels.conf server tunnels: test-hook builds only
@@ -43,7 +43,7 @@ if [ -e obj/daemon/Daemon.o ]; then ok "N2 obj/daemon/Daemon.o built (control)";
 for s in 'i2p::client::SAMBridge' 'i2p::client::BOBCommandChannel' 'i2p::proxy::' 'i2p::http::HTTPServer' \
          'i2p::client::I2PControlService' 'i2p::client::I2PUDPClientTunnel' 'i2p::client::I2PUDPServerTunnel' \
          'i2p::client::MatchedTunnelDestination' 'ClientContext::CreateNewSharedLocalDestination' \
-         'i2p::transport::UPnP::'; do
+         'i2p::transport::UPnP::' 'i2p::torrents::'; do
   if grep -qF "$s" f7-nm.txt; then bad "N3 symbol $s in i2pd"; else ok "N3 no symbol $s in i2pd"; fi
 done
 if [ "$build" = regular ]; then
@@ -55,9 +55,11 @@ else
 fi
 if grep -qF 'i2p::client::StrippedSurfacesError' f7-nm.txt; then ok "N3 StrippedSurfacesError linked (control)"; else bad "N3 StrippedSurfacesError missing"; fi
 
-# N4: UPnP cannot be built in
+# N4: UPnP and the torrents client cannot be built in
 out=$(make -n USE_UPNP=yes 2>&1); rc=$?
 if [ $rc -ne 0 ] && echo "$out" | grep -q "INIM fork F-7: UPnP is not available"; then ok "N4 make USE_UPNP=yes refused"; else bad "N4 make USE_UPNP=yes not refused (rc=$rc)"; fi
+out=$(make -n TORRENTS=yes 2>&1); rc=$?
+if [ $rc -ne 0 ] && echo "$out" | grep -q "INIM fork F-7: the torrents client is not available"; then ok "N4 make TORRENTS=yes refused"; else bad "N4 make TORRENTS=yes not refused (rc=$rc)"; fi
 
 rm -f f7-nm.txt
 if [ $fail -ne 0 ]; then echo "FAIL: F-7 build check ($build)"; exit 1; fi

@@ -1,6 +1,6 @@
 name: build-i2pd-fork
 # INIM i2pd fork CI (spec App. A / F-10): applies the
-# patch series sequentially on a clean upstream 2.61.0 (pinned commit) with
+# patch series sequentially on a clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit) with
 # `git am`, builds it and runs the fork unit tests. Every run (pass or fail) is
 # committed to the `ci-evidence` branch under runs/<commit-sha>/ together with a
 # STATUS.md index, so any "compiles clean" /
@@ -15,7 +15,7 @@ name: build-i2pd-fork
 # pipefail off that failure was masked red->green, and `git log --oneline`
 # printed full upstream history instead of just our series. All fixed: pipefail
 # in every step, git identity set before `git am` (in apply-patches.sh),
-# `git log --oneline 635b013a..HEAD` for patch ids, no bare "success" printed
+# `git log --oneline <base>..HEAD` for patch ids, no bare "success" printed
 # without verification (run outcome only signals what the action returned).
 on:
   # Round 15 (review item 1): push/pull_request auto-triggers run both jobs
@@ -57,22 +57,22 @@ jobs:
             make --version | sed -n 1p  # sed reads all input: no SIGPIPE under pipefail
           } | tee build.log
 
-      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
         id: fetch
         env:
-          # Pinned commit of the upstream 2.61.0 release (annotated tag 2.61.0 =
-          # tag object 4fef5596f366be4b174a4d090d118e7679707a38 points at this
-          # commit, verified against the GitHub API on 2026-11-23). Anchoring by
-          # commit is more reliable than an archive SHA-256: GitHub tarballs are
-          # not guaranteed stable.
-          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+          # Pinned commit of the public build i2pd-hardened, tag 3.0.0.1-hardened2
+          # (tag object 26373c53e9547d0bda2a5d9e03ec824b2d86ba8d): upstream 3.0.0.1
+          # (56958857) and 67 commits on it (i2pd-fork/UPSTREAM.md). Anchoring by commit
+          # is more reliable than an archive SHA-256: GitHub tarballs are not
+          # guaranteed stable.
+          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
         run: |
           set -o pipefail
-          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src
           cd i2pd-src
           git checkout -q "$I2PD_COMMIT"
           test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
-          echo "=== upstream base ===" | tee -a ../build.log
+          echo "=== base ===" | tee -a ../build.log
           git log --oneline -1 | tee -a ../build.log
 
       - name: Apply patch series (git am, sequential) and record ids
@@ -82,8 +82,8 @@ jobs:
           cd i2pd-src
           chmod +x ../i2pd-fork/scripts/apply-patches.sh
           bash ../i2pd-fork/scripts/apply-patches.sh | tee -a ../build.log
-          echo "=== applied patch ids (635b013a..HEAD) ===" | tee -a ../build.log
-          git log --oneline 635b013a612ff47278ef02acf8580a28e10e26c5..HEAD | tee -a ../build.log
+          echo "=== applied patch ids (a9e389b9..HEAD) ===" | tee -a ../build.log
+          git log --oneline a9e389b932193a6b1a562110e3a554b29f0c2719..HEAD | tee -a ../build.log
 
       - name: Build
         id: build
@@ -92,14 +92,14 @@ jobs:
           cd i2pd-src
           make -j"$(nproc)" 2>&1 | tee -a ../build.log
           test -x ./i2pd
-          ./i2pd --version | grep -F 'i2pd version 2.61.0'
+          ./i2pd --version | grep -F 'i2pd version 3.0.0 '
 
-      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits, F-9 datagram sender, LeaseSet static key, F-7 stripped surfaces, F-6 transit, log stop, F-10 embedded router, F-4 outbound, 0022 pinned keys, 0023 New Session replay, 0024 sessions agreed)
+      - name: Run fork unit tests (key-ring revoke, preload parser, F-4 allowlist, F-12 I2CP LeaseSet, F-8 CBOR/control/I2CP Unix socket, F-5 events, E-6 LeaseSet limits, F-9 datagram sender, LeaseSet static key, F-7 stripped surfaces, F-6 transit, log stop, F-10 embedded router, F-4 outbound, 0022 pinned keys, New Session replay, sessions agreed, LeaseSet parsing of the base)
         id: unittests
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -120,6 +120,7 @@ jobs:
           ./test-outbound-pinned | tee -a ../../build.log
           ./test-new-session-replay | tee -a ../../build.log
           ./test-ratchet-sync | tee -a ../../build.log
+          ./test-leaseset-verify | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -192,7 +193,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -213,6 +214,7 @@ jobs:
           ./test-outbound-pinned | tee -a ../../build.log
           ./test-new-session-replay | tee -a ../../build.log
           ./test-ratchet-sync | tee -a ../../build.log
+          ./test-leaseset-verify | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks
@@ -288,13 +290,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential libboost-dev libboost-program-options-dev \
             libssl-dev zlib1g-dev netcat-openbsd strace
-      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
         id: fetch
         env:
-          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
         run: |
           set -o pipefail
-          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src
           cd i2pd-src
           git checkout -q "$I2PD_COMMIT"
           test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
@@ -313,8 +315,8 @@ jobs:
           grep -q MaybeStartTestKeyRingRemove ../e1-nm.txt || { echo "watcher symbol missing" | tee -a ../e1-build.log; exit 1; }
           grep -q MaybeStartTestAllowlistCtl ../e1-nm.txt || { echo "allowlist hook symbol missing" | tee -a ../e1-build.log; exit 1; }
       # E-9 part A (docs/plans/e9-test-matrix.md): the stand's floodfills run
-      # stock i2pd -- the pinned base 2.61.0 without a patch, and 3.0.0.1, the
-      # latest upstream release (pinned commit, checked against the tag) --
+      # stock i2pd -- 2.61.0, the release before 3.0, and 3.0.0.1, the release our
+      # base is built on (pinned commits, checked against the tags) --
       # built here from upstream, only in part 5 (mode e9). 3.0.x links
       # Boost.JSON and Boost.URL (Makefile.linux), which the fork does not:
       # their libraries are installed here, for this step only (run
@@ -432,13 +434,13 @@ jobs:
         with:
           path: ~/.cache/inim-android-deps
           key: inim-android-deps-${{ hashFiles('i2pd-fork/scripts/build-android.sh') }}
-      - name: Fetch clean i2pd 2.61.0 (pinned commit)
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
         id: fetch
         env:
-          I2PD_COMMIT: 635b013a612ff47278ef02acf8580a28e10e26c5
+          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
         run: |
           set -o pipefail
-          git clone -q https://github.com/PurpleI2P/i2pd.git i2pd-src
+          git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src
           cd i2pd-src
           git checkout -q "$I2PD_COMMIT"
           test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"

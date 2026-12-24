@@ -229,6 +229,12 @@ address = 127.0.0.1
 port = {ports[3]}
 destination = {B32}
 
+[f7torrents]
+type = torrents
+torrentsdir = /tmp/f7-no-such-dir
+rpcport = {ports[4]}
+rpcaddress = 127.0.0.1
+
 [f7shared]
 type = server
 host = 127.0.0.1
@@ -291,7 +297,7 @@ def check_refused(i2pd, cid, label, extra_conf="", extra_args=(), keep=False, na
 
 
 def check_tunnels(i2pd, build, keep):
-    ports = [free_port() for _ in range(4)]
+    ports = [free_port() for _ in range(5)]
     if build == "regular":
         conf = tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False)
         conf.write(tunnels_conf(ports))
@@ -333,10 +339,10 @@ def check_tunnels(i2pd, build, keep):
             if r.proc.poll() is None:
                 tcp, udp, unix = r.sockets()
                 ok(not (tcp & set(ports)) and not (udp & set(ports)), "C4",
-                   f"no client, SOCKS, HTTP proxy or UDP tunnel port listening (tcp={sorted(tcp)} udp={sorted(udp)})")
+                   f"no client, SOCKS, HTTP proxy, UDP tunnel or torrents RPC port listening (tcp={sorted(tcp)} udp={sorted(udp)})")
             log = r.text()
             ok("Clients: 1 I2P server tunnels created" in log, "C4", "exactly one server tunnel created")
-            for name in ("f7cli", "f7socks", "f7http", "f7udp"):
+            for name in ("f7cli", "f7socks", "f7http", "f7udp", "f7torrents"):
                 ok(f"INIM fork F-7: tunnel {name} of type" in log, "C4", f"tunnel {name} refused with the F-7 line")
             ok("INIM fork F-7: tunnel f7shared in" in log, "C4", "keys = shareddest refused")
             r.stop()

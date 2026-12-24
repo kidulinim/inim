@@ -1,13 +1,12 @@
-From 322b16e25de7d228f185034f630549796afa399d Mon Sep 17 00:00:00 2001
+From eed1a167102596b9e055aecd31def1c2b865802a Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 23:35:19 +0000
-Subject: [PATCH 12/12] F-9: Datagram2/3 sender check for I2CP sessions; I2CP
- payload limit
+Subject: [PATCH] F-9: Datagram2/3 sender check for I2CP sessions
 
 I2CP passes datagrams through: the client writes the datagram and the gzip
 header (ports in MTIME, protocol in OS), the router hands an inbound Data
 message to the client byte for byte. Protocols 19 and 20 therefore work over
-I2CP on 2.61.0 without a router change. What I2CP loses is the ECIES-X25519
+I2CP without a router change. What I2CP loses is the ECIES-X25519
 ratchet session the message came through. i2pd's DatagramDestination uses it
 to bind the claimed sender to the session's static key; an I2CP client
 cannot, so for it a Datagram3 fromhash is an unchecked claim and any
@@ -36,13 +35,9 @@ allowlisted contact can send one with another contact's hash
    drop summary per 60 s (as F-4); test-hook builds log one Debug line per
    checked datagram for the stand.
 
-2. Backport of upstream de22c170 (master only, in no release): SendMsgTo
-   and SendMsg copied the SendMessage payload into a 62708-byte I2NP pool
-   buffer without a check, while I2CP allows 65535 bytes; a payload over
-   62718 bytes wrote past the buffer (AddressSanitizer: heap-buffer-overflow
-   WRITE of size 65000 in SendMsgTo). Now the largest payload is 62686
-   bytes; a larger one gets MessageStatus 5. HandleDataMessage checks
-   len >= 4 (as upstream master).
+2. The payload limit of SendMsgTo and SendMsg and the length check of
+   HandleDataMessage (upstream de22c170) are in the base; S1..S3 still
+   cover them.
 
 Unit test test-datagram-sender: P1, D3-1..D3-9, D2-1..D2-9, G1..G7 (the
 check), I1..I10 (HandleDataMessage with and without the option, what
@@ -52,23 +47,23 @@ killed. tests/.gitignore also lists test-leaseset-limits (missing since
 ---
  libi2pd/Destination.cpp         |  13 +
  libi2pd/Destination.h           |   4 +
- libi2pd_client/I2CP.cpp         |  66 +++++
- libi2pd_client/I2CP.h           |  19 ++
- libi2pd_client/InimDatagram.cpp | 175 +++++++++++++
+ libi2pd_client/I2CP.cpp         |  51 +++-
+ libi2pd_client/I2CP.h           |  18 ++
+ libi2pd_client/InimDatagram.cpp | 158 ++++++++++++
  libi2pd_client/InimDatagram.h   |  73 ++++++
  tests/.gitignore                |   2 +
  tests/Makefile                  |   7 +-
  tests/test-datagram-sender.cpp  | 420 ++++++++++++++++++++++++++++++++
- 9 files changed, 778 insertions(+), 1 deletion(-)
+ 9 files changed, 744 insertions(+), 2 deletions(-)
  create mode 100644 libi2pd_client/InimDatagram.cpp
  create mode 100644 libi2pd_client/InimDatagram.h
  create mode 100644 tests/test-datagram-sender.cpp
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 6e157fd0..787b1ddf 100644
+index 132dbd8e..dae65b55 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -260,6 +260,19 @@ namespace client
+@@ -262,6 +262,19 @@ namespace client
  		return nullptr;
  	}
  
@@ -89,12 +84,12 @@ index 6e157fd0..787b1ddf 100644
  	{
  		if (!m_Pool) return nullptr;
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index f744aa29..7fcd5a85 100644
+index 652d8862..444109c7 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -154,6 +154,10 @@ namespace client
+@@ -159,6 +159,10 @@ namespace client
  			std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
- 			bool IsReady () const { return m_LeaseSet && !m_LeaseSet->IsExpired () && m_Pool->GetOutboundTunnels ().size () > 0; };
+ 			bool IsReady () const { return m_LeaseSet && !m_LeaseSet->IsExpired () && m_Pool->HasOutboundTunnels (); };
  			std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash& ident);
 +			// INIM fork F-9: the cached LeaseSet stored under ident if not expired. Unlike
 +			// FindLeaseSet it never starts a lookup: inbound traffic must not make the
@@ -104,7 +99,7 @@ index f744aa29..7fcd5a85 100644
  			bool RequestDestinationWithEncryptedLeaseSet (std::shared_ptr<const i2p::data::BlindedPublicKey> dest, RequestComplete requestComplete = nullptr);
  			void CancelDestinationRequest (const i2p::data::IdentHash& dest, bool notify = true);
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 95c19bc1..3c0d4056 100644
+index a71032a9..b126919a 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -33,6 +33,9 @@ namespace client
@@ -117,15 +112,8 @@ index 95c19bc1..3c0d4056 100644
  	}
  
  	void I2CPDestination::Start () // INIM: own Start so test-only hooks also run for I2CP sessions
-@@ -180,12 +183,61 @@ namespace client
- 	void I2CPDestination::HandleDataMessage (const uint8_t * buf, size_t len,
- 		i2p::garlic::ECIESX25519AEADRatchetSession * from)
- 	{
-+		if (len < 4) // as upstream master: len - 4 below must not wrap
-+		{
-+			LogPrint (eLogWarning, "I2CP: Data message is too short ", len);
-+			return;
-+		}
+@@ -187,10 +190,54 @@ namespace client
+ 		}
  		uint32_t length = bufbe32toh (buf);
  		if (length > len - 4) length = len - 4;
 +		if (m_RequireDatagramSender && !CheckDatagramSenderAndCount (buf + 4, length, from))
@@ -179,45 +167,28 @@ index 95c19bc1..3c0d4056 100644
  	void I2CPDestination::CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >& tunnels)
  	{
  		boost::asio::post (GetService (), std::bind (&I2CPDestination::PostCreateNewLeaseSet, GetSharedFromThis (), tunnels));
-@@ -312,6 +364,15 @@ namespace client
+@@ -334,8 +381,10 @@ namespace client
  	void I2CPDestination::SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash& ident, uint32_t nonce)
  	{
  		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
+-		if (len + 4 > msg->maxLen - msg->len) // 4 bytes length
 +		if (len + 4 > msg->maxLen - msg->len) // 4 bytes length; backport of upstream de22c170
-+		{
+ 		{
 +			// INIM fork F-9: the I2CP limit (65535) is larger than an I2NP message
 +			// (62708); before this check a larger payload overflowed the pool buffer
-+			LogPrint (eLogError, "I2CP: Message payload of ", len, " bytes exceeds max I2NP message size");
-+			if (m_Owner)
-+				m_Owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusGuaranteedFailure);
-+			return;
-+		}
- 		uint8_t * buf = msg->GetPayload ();
- 		htobe32buf (buf, len);
- 		memcpy (buf + 4, payload, len);
-@@ -453,6 +514,11 @@ namespace client
- 		}
- 		// create Data message
- 		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
-+		if (len + 4 > msg->maxLen - msg->len) // 4 bytes length; backport of upstream de22c170 (INIM fork F-9)
-+		{
-+			LogPrint (eLogError, "I2CP: Message payload of ", len, " bytes exceeds max I2NP message size");
-+			return false; // caller falls back to SendMsgTo, which reports the failure
-+		}
- 		uint8_t * buf = msg->GetPayload ();
- 		htobe32buf (buf, len);
- 		memcpy (buf + 4, payload, len);
+ 			LogPrint (eLogError, "I2CP: Message payload of ", len, " bytes exceeds max I2NP message size");
+ 			if (m_Owner)
+ 				m_Owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusGuaranteedFailure);
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 94db60fb..eba481a0 100644
+index c5749f99..4ed452c3 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -17,12 +17,16 @@
- #include <thread>
- #include <map>
+@@ -20,12 +20,15 @@
  #include <unordered_map>
+ #include <vector>
+ #include <utility>
 +#include <array>
 +#include <atomic>
-+#include <vector>
  #include <boost/asio.hpp>
  #include "util.h"
  #include "Destination.h"
@@ -228,7 +199,7 @@ index 94db60fb..eba481a0 100644
  
  namespace i2p
  {
-@@ -116,6 +120,10 @@ namespace client
+@@ -119,6 +122,10 @@ namespace client
  			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
  			uint32_t GetClientLeaseSetPublished () const { return m_LastClientLeaseSetPublished; }; // INIM fork F-12: current Encrypted LS2 (0: none)
  			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
@@ -239,7 +210,7 @@ index 94db60fb..eba481a0 100644
  
  		protected:
  
-@@ -138,6 +146,10 @@ namespace client
+@@ -141,6 +148,10 @@ namespace client
  				std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel, std::shared_ptr<const i2p::data::Lease> remoteLease);
  
  			void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> > tunnels);
@@ -250,7 +221,7 @@ index 94db60fb..eba481a0 100644
  
  		private:
  
-@@ -149,6 +161,13 @@ namespace client
+@@ -156,6 +167,13 @@ namespace client
  			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
  			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
  			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
@@ -266,10 +237,10 @@ index 94db60fb..eba481a0 100644
  	};
 diff --git a/libi2pd_client/InimDatagram.cpp b/libi2pd_client/InimDatagram.cpp
 new file mode 100644
-index 00000000..5f452a60
+index 00000000..aa66ff48
 --- /dev/null
 +++ b/libi2pd_client/InimDatagram.cpp
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,158 @@
 +/*
 +* INIM fork F-9: sender check of Datagram2 / Datagram3 for I2CP sessions,
 +* see InimDatagram.h and docs/plans/f9-datagrams.md.
@@ -324,23 +295,6 @@ index 00000000..5f452a60
 +		return ok ? produced : 0;
 +	}
 +
-+	// The X25519 static key ratchet sessions to this LeaseSet use (ECIES-X25519 and
-+	// the ML-KEM hybrids); false for any other type, which has no such key.
-+	static bool GetRatchetStaticKey (const i2p::data::LeaseSet& ls, uint8_t * key)
-+	{
-+		switch (ls.GetEncryptionType ())
-+		{
-+			case i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD:
-+			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD:
-+			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD:
-+			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD:
-+				ls.Encrypt (nullptr, key); // copies the public key
-+				return true;
-+			default:
-+				return false;
-+		}
-+	}
-+
 +	// Bound if the cached LeaseSet of 'claimed' lists the session's static key.
 +	// The LeaseSet must be the claimed identity's own: the cache also holds
 +	// decrypted LeaseSets under their daily store hash (F-1).
@@ -351,7 +305,7 @@ index 00000000..5f452a60
 +		if (!ls || ls->IsExpired () || ls->GetIdentHash () != claimed)
 +			return DatagramSenderCheck::NoLeaseSet;
 +		uint8_t key[32];
-+		if (!GetRatchetStaticKey (*ls, key) || memcmp (key, remoteStaticKey, 32))
++		if (!i2p::data::GetRatchetStaticKey (*ls, key) || memcmp (key, remoteStaticKey, 32))
 +			return DatagramSenderCheck::KeyMismatch;
 +		return DatagramSenderCheck::Bound;
 +	}
@@ -525,40 +479,40 @@ index 00000000..7a889526
 +
 +#endif
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 69494e83..227dfdf8 100644
+index 8841e893..194a87cb 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -18,3 +18,5 @@
+@@ -21,3 +21,5 @@
  /test-control
  /test-i2cp-unix
  /test-events
 +/test-datagram-sender
 +/test-leaseset-limits
 diff --git a/tests/Makefile b/tests/Makefile
-index 3644b86e..d37678c5 100644
+index 627325dc..d01566c4 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -10,7 +10,8 @@ TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
--	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits
-+	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
+@@ -19,7 +19,8 @@ TESTS = \
+ 	test-control \
+ 	test-i2cp-unix \
+ 	test-events \
+-	test-leaseset-limits
++	test-leaseset-limits \
 +	test-datagram-sender
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -75,6 +76,10 @@ test-allowlist: test-allowlist.cpp $(LIBI2PD)
- test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -124,6 +125,10 @@ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork F-9: Datagram2/3 sender check and payload limit on I2CP sessions (libi2pdclient)
 +test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- # INIM fork E-6: LeaseSet size limits (F-12 cap, VerifySignature, DatabaseStore sizing)
- test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-datagram-sender.cpp b/tests/test-datagram-sender.cpp
 new file mode 100644
 index 00000000..4d212deb

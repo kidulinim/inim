@@ -1,4 +1,4 @@
-From c90d366a9f4661f7bba6d1da0da700c057c060b3 Mon Sep 17 00:00:00 2001
+From d180ca9df5e4bc4d01bdfdd1de066fade45b6a7a Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 05:35:27 +0000
 Subject: [PATCH] F-6: runtime transit policy over the control channel
@@ -47,23 +47,23 @@ reported within 3 s, unsubscribe, one seq with destination events);
 tests/test-control C1 expects twelve operations.
 ---
  libi2pd/RouterContext.cpp      |  43 ++++
- libi2pd/RouterContext.h        |  27 ++-
- libi2pd/TransitTunnel.cpp      |   9 +
+ libi2pd/RouterContext.h        |  20 ++
+ libi2pd/TransitTunnel.cpp      |   7 +
  libi2pd/TransitTunnel.h        |   9 +-
- libi2pd/Tunnel.h               |   8 +-
+ libi2pd/Tunnel.h               |   6 +-
  libi2pd_client/InimControl.cpp | 180 ++++++++++++++++-
  libi2pd_client/InimControl.h   |  20 ++
- tests/Makefile                 |   6 +-
+ tests/Makefile                 |   7 +-
  tests/test-control.cpp         |  10 +-
  tests/test-transit.cpp         | 358 +++++++++++++++++++++++++++++++++
- 10 files changed, 659 insertions(+), 11 deletions(-)
+ 10 files changed, 652 insertions(+), 8 deletions(-)
  create mode 100644 tests/test-transit.cpp
 
 diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
-index 571bc77f..1e861ab6 100644
+index 40922092..3b0a95dc 100644
 --- a/libi2pd/RouterContext.cpp
 +++ b/libi2pd/RouterContext.cpp
-@@ -754,6 +754,49 @@ namespace i2p
+@@ -756,6 +756,49 @@ namespace i2p
  		m_ShareRatio = percents;
  	}
  
@@ -114,25 +114,24 @@ index 571bc77f..1e861ab6 100644
  	{
  		return m_RouterInfo.GetCaps () & i2p::data::RouterInfo::eUnreachable;
 diff --git a/libi2pd/RouterContext.h b/libi2pd/RouterContext.h
-index ab87e148..4bfe3737 100644
+index 0bd479fe..bac26c22 100644
 --- a/libi2pd/RouterContext.h
 +++ b/libi2pd/RouterContext.h
-@@ -13,6 +13,8 @@
- #include <string>
- #include <memory>
+@@ -15,6 +15,7 @@
  #include <unordered_set>
-+#include <atomic>
+ #include <atomic>
+ #include <utility> // for C++20 with boost < 1.81
 +#include <functional>
  #include <boost/asio.hpp>
  #include "Identity.h"
  #include "RouterInfo.h"
-@@ -168,8 +170,27 @@ namespace garlic
+@@ -170,9 +171,27 @@ namespace garlic
  			void SetBandwidth (int limit); /* in kilobytes */
  			void SetBandwidth (char L); /* by letter */
  			void SetShareRatio (int percents); // 0 - 100
 +			int GetShareRatio () const { return m_ShareRatio; }; // INIM fork F-6
  			bool AcceptsTunnels () const { return m_AcceptsTunnels; };
-+			// lock-free atomic store: the SIGINT handler calls this (graceful shutdown)
+ 			// i2pd-hardened: a lock-free atomic store; the SIGINT handler calls this (graceful shutdown)
  			void SetAcceptsTunnels (bool acceptsTunnels) { m_AcceptsTunnels = acceptsTunnels; };
 +
 +			// INIM fork F-6: transit policy at run time (docs/plans/f6-transit-policy.md).
@@ -154,7 +153,7 @@ index ab87e148..4bfe3737 100644
  			int GetCongestionLevel (bool longTerm) const;
  			bool SupportsV6 () const { return m_RouterInfo.IsV6 (); };
  			bool SupportsV4 () const { return m_RouterInfo.IsV4 (); };
-@@ -239,6 +260,7 @@ namespace garlic
+@@ -243,6 +262,7 @@ namespace garlic
  			void ScheduleCongestionUpdate ();
  			void HandleCongestionUpdateTimer (const boost::system::error_code& ecode);
  			void UpdateCongestion ();
@@ -162,33 +161,19 @@ index ab87e148..4bfe3737 100644
  			void ScheduleCleanupTimer ();
  			void HandleCleanupTimer (const boost::system::error_code& ecode);
  
-@@ -249,10 +271,11 @@ namespace garlic
- 			std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> m_Decryptor, m_TunnelDecryptor;
- 			std::shared_ptr<i2p::garlic::RouterIncomingRatchetSession> m_ECIESSession;
- 			uint64_t m_LastUpdateTime; // in seconds
--			bool m_AcceptsTunnels, m_IsFloodfill;
-+			std::atomic<bool> m_AcceptsTunnels; // INIM fork F-6: read by the transit thread
-+			bool m_IsFloodfill;
- 			uint64_t m_StartupTime; // monotonic seconds
- 			uint64_t m_BandwidthLimit; // allowed bandwidth
--			int m_ShareRatio;
-+			std::atomic<int> m_ShareRatio; // INIM fork F-6
- 			RouterStatus m_Status, m_StatusV6;
- 			RouterError m_Error, m_ErrorV6;
- 			bool m_Testing, m_TestingV6;
 diff --git a/libi2pd/TransitTunnel.cpp b/libi2pd/TransitTunnel.cpp
-index 82548e17..69dfc7d0 100644
+index f6aaf08f..80e05be8 100644
 --- a/libi2pd/TransitTunnel.cpp
 +++ b/libi2pd/TransitTunnel.cpp
-@@ -223,6 +223,7 @@ namespace tunnel
- 			m_Thread = nullptr;
+@@ -224,6 +224,7 @@ namespace tunnel
  		}
+ 		std::lock_guard<std::mutex> l(m_TransitTunnelsMutex);
  		m_TransitTunnels.clear ();
 +		m_NumTransitTunnels = 0; // INIM fork F-6
  	}
  
  	void TransitTunnels::Run ()
-@@ -418,6 +419,8 @@ namespace tunnel
+@@ -419,6 +420,8 @@ namespace tunnel
  						retCode = 30;
  				}
  
@@ -197,7 +182,7 @@ index 82548e17..69dfc7d0 100644
  				// encrypt reply
  				uint8_t nonce[12];
  				memset (nonce, 0, 12);
-@@ -566,6 +569,8 @@ namespace tunnel
+@@ -567,6 +570,8 @@ namespace tunnel
  				else
  					retCode = 30; // always reject with bandwidth reason (30)
  
@@ -206,18 +191,15 @@ index 82548e17..69dfc7d0 100644
  				// replace record to reply
  				memset (record + ECIES_BUILD_RESPONSE_RECORD_OPTIONS_OFFSET, 0, 2); // no options
  				record[ECIES_BUILD_RESPONSE_RECORD_RET_OFFSET] = retCode;
-@@ -636,7 +641,10 @@ namespace tunnel
- 	bool TransitTunnels::AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel)
- 	{
- 		if (tunnels.AddTunnel (tunnel))
-+		{
+@@ -640,6 +645,7 @@ namespace tunnel
+ 		{
+ 			std::lock_guard<std::mutex> l(m_TransitTunnelsMutex);
  			m_TransitTunnels.push_back (tunnel);
 +			m_NumTransitTunnels = m_TransitTunnels.size (); // INIM fork F-6
-+		}
+ 		}
  		else
  		{
- 			LogPrint (eLogError, "TransitTunnel: Tunnel with id ", tunnel->GetTunnelID (), " already exists");
-@@ -664,6 +672,7 @@ namespace tunnel
+@@ -669,6 +675,7 @@ namespace tunnel
  				it++;
  			}
  		}
@@ -226,22 +208,22 @@ index 82548e17..69dfc7d0 100644
  
  	int TransitTunnels::GetTransitTunnelsExpirationTimeout ()
 diff --git a/libi2pd/TransitTunnel.h b/libi2pd/TransitTunnel.h
-index ea0d4cf6..0bfa3d71 100644
+index c424d94d..aa9b947e 100644
 --- a/libi2pd/TransitTunnel.h
 +++ b/libi2pd/TransitTunnel.h
-@@ -13,6 +13,7 @@
- #include <list>
+@@ -14,6 +14,7 @@
+ #include <vector>
  #include <mutex>
  #include <memory>
 +#include <atomic>
  #include "Crypto.h"
  #include "Queue.h"
  #include "I2NPProtocol.h"
-@@ -137,7 +138,11 @@ namespace tunnel
+@@ -138,7 +139,11 @@ namespace tunnel
  			void Stop ();
  			void PostTransitTunnelBuildMsg  (std::shared_ptr<I2NPMessage>&& msg);
  
--			size_t GetNumTransitTunnels () const { return m_TransitTunnels.size (); }
+-			size_t GetNumTransitTunnels () const { std::lock_guard<std::mutex> l(m_TransitTunnelsMutex); return m_TransitTunnels.size (); }
 +			// INIM fork F-6: an atomic copy of the list size (the list belongs to the
 +			// transit thread), and the records answered since start
 +			size_t GetNumTransitTunnels () const { return m_NumTransitTunnels; }
@@ -250,9 +232,9 @@ index ea0d4cf6..0bfa3d71 100644
  			int GetTransitTunnelsExpirationTimeout ();
  
  		private:
-@@ -156,6 +161,8 @@ namespace tunnel
- 			volatile bool m_IsRunning;
+@@ -158,6 +163,8 @@ namespace tunnel
  			std::unique_ptr<std::thread> m_Thread;
+ 			mutable std::mutex m_TransitTunnelsMutex;
  			std::list<std::shared_ptr<TransitTunnel> > m_TransitTunnels;
 +			std::atomic<size_t> m_NumTransitTunnels{0}; // INIM fork F-6
 +			std::atomic<uint64_t> m_NumAccepted{0}, m_NumDeclined{0}; // INIM fork F-6
@@ -260,7 +242,7 @@ index ea0d4cf6..0bfa3d71 100644
  			std::mt19937 m_Rng;
  
 diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
-index cb579279..43590f9d 100644
+index 1c3d655d..19b70cbd 100644
 --- a/libi2pd/Tunnel.h
 +++ b/libi2pd/Tunnel.h
 @@ -18,6 +18,7 @@
@@ -269,13 +251,13 @@ index cb579279..43590f9d 100644
  #include <memory>
 +#include <atomic>
  #include <random>
+ #include <atomic>
  #include "util.h"
- #include "Queue.h"
-@@ -251,7 +252,10 @@ namespace tunnel
+@@ -252,7 +253,10 @@ namespace tunnel
  
  			void SetMaxNumTransitTunnels (uint32_t maxNumTransitTunnels);
  			uint32_t GetMaxNumTransitTunnels () const { return m_MaxNumTransitTunnels; };
--			int GetCongestionLevel() const { return m_MaxNumTransitTunnels ? CONGESTION_LEVEL_FULL * m_TransitTunnels.GetNumTransitTunnels () / m_MaxNumTransitTunnels : CONGESTION_LEVEL_FULL; }
+-			int GetCongestionLevel() const { uint32_t m = m_MaxNumTransitTunnels; return m ? CONGESTION_LEVEL_FULL * m_TransitTunnels.GetNumTransitTunnels () / m : CONGESTION_LEVEL_FULL; } // i2pd-hardened: one load
 +			int GetCongestionLevel() const { uint32_t m = m_MaxNumTransitTunnels; return m ? CONGESTION_LEVEL_FULL * m_TransitTunnels.GetNumTransitTunnels () / m : CONGESTION_LEVEL_FULL; }
 +			// INIM fork F-6: transit build request records answered since start
 +			uint64_t GetNumTransitTunnelsAccepted () const { return m_TransitTunnels.GetNumAccepted (); };
@@ -283,15 +265,6 @@ index cb579279..43590f9d 100644
  			std::mt19937& GetRng () { return m_Rng; }
  
  		private:
-@@ -317,7 +321,7 @@ namespace tunnel
- 			std::list<std::shared_ptr<TunnelPool>> m_Pools;
- 			std::shared_ptr<TunnelPool> m_ExploratoryPool;
- 			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_Queue;
--			uint32_t m_MaxNumTransitTunnels;
-+			std::atomic<uint32_t> m_MaxNumTransitTunnels; // INIM fork F-6: set at run time
- 			// count of tunnels for total TCSR algorithm
- 			int m_TotalNumSuccesiveTunnelCreations, m_TotalNumFailedTunnelCreations;
- 			double m_TunnelCreationSuccessRate;
 diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
 index 220b33a5..fe60e6b0 100644
 --- a/libi2pd_client/InimControl.cpp
@@ -628,19 +601,20 @@ index eb1c1889..01578da7 100644
  		friend class InimControlSession;
  		friend class InimEventSink;
 diff --git a/tests/Makefile b/tests/Makefile
-index 0b7894ed..c0dfa944 100644
+index 2feb410d..d828e065 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -11,7 +11,7 @@ TESTS = \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
- 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
--	test-datagram-sender test-ratchet-static-key test-stripped-surfaces
-+	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit
+@@ -21,7 +21,8 @@ TESTS = \
+ 	test-events \
+ 	test-leaseset-limits \
+ 	test-datagram-sender \
+-	test-stripped-surfaces
++	test-stripped-surfaces \
++	test-transit
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -110,6 +110,10 @@ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -135,6 +136,10 @@ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
  test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
  

@@ -543,6 +543,13 @@ Evidence: `ci-evidence.sh` **V2**: `test-ratchet-sync: all checks passed` in
 both images; V1 and V4 the series `0001` … `0025` applied; every other row of
 that run as before. `p4-evidence.sh` P1–P13 as before.
 
+### Patch 5 — the fork's base: i2pd-hardened 3.0.0.1-hardened2 (workflows `build-i2pd-fork` and `build-core`)
+
+Criteria BU1 … BU5 fixed on 2026-12-24, before the first CI run:
+[i2pd-base-3.0.0.1.md](i2pd-base-3.0.0.1.md). No register row closes with it
+and no row of this file changes: TS1 … TS23, SD1 … SD11, RD1 … RD9 and
+NE1 … NE7 as they are, on the new router.
+
 ### The stand and UTC midnight (2026-12-24)
 
 No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it

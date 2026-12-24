@@ -19,7 +19,7 @@ status other than the expected one.
 
 | # | Check |
 |---|---|
-| E0 | `inim_router_api_version ()` = 1, `inim_router_version ()` = `"2.61.0"` |
+| E0 | `inim_router_api_version ()` = 1, `inim_router_version ()` = the i2pd version of the base: `"3.0.0"` since 2026-12-24 (`"2.61.0"` before) |
 | N7 | Before a start: `is_running` 0; `i2cp_connect` and `control_connect` return -1; `set_online` and `stop` do nothing |
 | N3 | Each of `--i2cp.unixsocket`, `--i2cp.tcp`, `--inim.control.unixsocket`, `--i2cp.enabled`, `--i2cp.embedded`, `--inim.control.embedded`, `--datadir`, `--daemon`, `--service`, `--help`, `-h`, `--version`, `-version` → -1, the message names the option and says "refused"; i2pd state untouched (the process starts a router later) |
 | N4 | datadir absent, empty, or a regular file → -1 "not an existing directory" |

@@ -1,4 +1,4 @@
-From ff79a839adf8ad66c3710d13f4e227f4ab7dd13b Mon Sep 17 00:00:00 2001
+From 7cf130d271f616e4a3a49d7a603b0bc7f210fc23 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-10: embedded router (C API over adopted sockets), no exit
@@ -65,9 +65,9 @@ log names the embedded servers. 73 checks.
  libi2pd_client/InimLocalSocket.cpp |  12 +-
  libi2pd_client/InimLocalSocket.h   |   4 +-
  tests/.gitignore                   |   1 +
- tests/Makefile                     |  12 +-
+ tests/Makefile                     |   9 +-
  tests/test-embed.cpp               | 454 +++++++++++++++++++++++++++++
- 17 files changed, 948 insertions(+), 20 deletions(-)
+ 17 files changed, 945 insertions(+), 20 deletions(-)
  create mode 100644 daemon/InimEmbed.cpp
  create mode 100644 daemon/InimEmbed.h
  create mode 100644 tests/test-embed.cpp
@@ -85,7 +85,7 @@ index 75bd6abb..5cf1a49b 100644
  /libi2pdclient.so
  /libi2pdlang.so
 diff --git a/Makefile b/Makefile
-index cf7101f1..b875fb80 100644
+index bfdc59a8..4e1b9f4b 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -18,6 +18,7 @@ SHLIB_CLIENT := libi2pdclient.$(SHARED_SUFFIX)
@@ -96,7 +96,7 @@ index cf7101f1..b875fb80 100644
  I2PD := i2pd
  
  LIB_SRC_DIR := libi2pd
-@@ -87,10 +88,25 @@ LIB_CLIENT_OBJS += $(patsubst %.cpp,obj/%.o,$(LIB_CLIENT_SRC))
+@@ -91,10 +92,25 @@ LIB_CLIENT_OBJS += $(patsubst %.cpp,obj/%.o,$(LIB_CLIENT_SRC))
  LANG_OBJS       += $(patsubst %.cpp,obj/%.o,$(LANG_SRC))
  DAEMON_OBJS     += $(patsubst %.cpp,obj/%.o,$(DAEMON_SRC))
  WRAP_LIB_OBJS   += $(patsubst %.cpp,obj/%.o,$(WRAP_LIB_SRC))
@@ -123,7 +123,7 @@ index cf7101f1..b875fb80 100644
  
  mk_obj_dir:
  	@mkdir -p obj/$(LIB_SRC_DIR)
-@@ -114,7 +130,7 @@ wrapper: api_client $(SHLIB_WRAP) $(ARLIB_WRAP)
+@@ -118,7 +134,7 @@ wrapper: api_client $(SHLIB_WRAP) $(ARLIB_WRAP)
  ## custom FLAGS to work at build-time.
  
  obj/%.o: %.cpp | mk_obj_dir
@@ -132,7 +132,7 @@ index cf7101f1..b875fb80 100644
  
  # '-' is 'ignore if missing' on first run
  -include $(DEPS)
-@@ -154,13 +170,16 @@ $(ARLIB_CLIENT): $(LIB_CLIENT_OBJS)
+@@ -158,13 +174,16 @@ $(ARLIB_CLIENT): $(LIB_CLIENT_OBJS)
  $(ARLIB_WRAP): $(WRAP_LIB_OBJS)
  	$(AR) -r $@ $^
  
@@ -425,7 +425,7 @@ index 00000000..8c8d5875
 +}
 diff --git a/daemon/InimEmbed.h b/daemon/InimEmbed.h
 new file mode 100644
-index 00000000..5420e6ea
+index 00000000..168c9079
 --- /dev/null
 +++ b/daemon/InimEmbed.h
 @@ -0,0 +1,88 @@
@@ -467,7 +467,7 @@ index 00000000..5420e6ea
 +/* INIM_EMBED_API_VERSION of the library */
 +INIM_EMBED_API int inim_router_api_version (void);
 +
-+/* i2pd version of the router, e.g. "2.61.0" */
++/* i2pd version of the router, e.g. "3.0.0" */
 +INIM_EMBED_API const char * inim_router_version (void);
 +
 +/*
@@ -518,10 +518,10 @@ index 00000000..5420e6ea
 +
 +#endif
 diff --git a/filelist.mk b/filelist.mk
-index 0e236178..15dfe0f3 100644
+index 00ef5435..5043ef31 100644
 --- a/filelist.mk
 +++ b/filelist.mk
-@@ -38,4 +38,6 @@ LANG_SRC = $(wildcard $(LANG_SRC_DIR)/*.cpp)
+@@ -39,4 +39,6 @@ LANG_SRC = $(wildcard $(LANG_SRC_DIR)/*.cpp)
  
  WRAP_LIB_SRC = $(wildcard $(WRAP_SRC_DIR)/*.cpp)
  
@@ -530,7 +530,7 @@ index 0e236178..15dfe0f3 100644
 +# libi2pdembed.a (see Makefile), not into the i2pd binary
 +DAEMON_SRC = $(filter-out $(INIM_F7_NOT_BUILT) $(DAEMON_SRC_DIR)/InimEmbed.cpp,$(wildcard $(DAEMON_SRC_DIR)/*.cpp))
 diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
-index 23a94553..fdc2ced4 100644
+index 139453b7..2ca56635 100644
 --- a/libi2pd/Config.cpp
 +++ b/libi2pd/Config.cpp
 @@ -26,6 +26,10 @@ using namespace boost::program_options;
@@ -544,7 +544,7 @@ index 23a94553..fdc2ced4 100644
  	variables_map m_Options;
  
  #if defined(_WIN32)
-@@ -223,6 +227,7 @@ namespace config {
+@@ -230,6 +234,7 @@ namespace config {
  			("i2cp.singlethread", value<bool>()->default_value(true),          "Destinations run in the I2CP server's thread")
  			("i2cp.unixsocket", value<std::string>()->default_value(""),       "INIM fork F-8: I2CP on this Unix socket path (mode 0600, same uid only); no TCP then")
  			("i2cp.tcp", value<bool>()->default_value(false),                  "INIM fork F-8: allow the TCP listener (i2cp.address:i2cp.port); off by default")
@@ -552,7 +552,7 @@ index 23a94553..fdc2ced4 100644
  			("i2cp.inboundlimit", value<uint32_t>()->default_value(0),         "Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  			("i2cp.outboundlimit", value<uint32_t>()->default_value(0),        "Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth by default")
  		;
-@@ -239,6 +244,7 @@ namespace config {
+@@ -246,6 +251,7 @@ namespace config {
  		options_description inim("INIM options");
  		inim.add_options()
  			("inim.control.unixsocket", value<std::string>()->default_value(""), "INIM fork F-8: control channel on this Unix socket path (mode 0600, same uid only)")
@@ -560,7 +560,7 @@ index 23a94553..fdc2ced4 100644
  			;
  
  		options_description i2pcontrol("I2PControl options");
-@@ -473,11 +479,16 @@ namespace config {
+@@ -484,11 +490,16 @@ namespace config {
  		}
  		catch (boost::program_options::error& e)
  		{
@@ -577,7 +577,7 @@ index 23a94553..fdc2ced4 100644
  		if (!ignoreUnknown && (m_Options.count("help") || m_Options.count("h")))
  		{
  			std::cout << "i2pd version " << I2PD_VERSION << " (" << I2P_VERSION << ")" << std::endl;
-@@ -511,6 +522,8 @@ namespace config {
+@@ -522,6 +533,8 @@ namespace config {
  
  		if (!config.is_open())
  		{
@@ -586,7 +586,7 @@ index 23a94553..fdc2ced4 100644
  			ThrowFatal ("Missing or unreadable config file: ", path);
  			std::cerr << "missing/unreadable config file: " << path << std::endl;
  			exit(EXIT_FAILURE);
-@@ -522,6 +535,8 @@ namespace config {
+@@ -533,6 +546,8 @@ namespace config {
  		}
  		catch (boost::program_options::error& e)
  		{
@@ -596,7 +596,7 @@ index 23a94553..fdc2ced4 100644
  			std::cerr << e.what() << std::endl;
  			exit(EXIT_FAILURE);
 diff --git a/libi2pd/Config.h b/libi2pd/Config.h
-index 79463e65..e018a63f 100644
+index 47f3cdd9..fb344529 100644
 --- a/libi2pd/Config.h
 +++ b/libi2pd/Config.h
 @@ -10,6 +10,7 @@
@@ -607,7 +607,7 @@ index 79463e65..e018a63f 100644
  #include <boost/program_options/options_description.hpp>
  #include <boost/program_options/variables_map.hpp>
  
-@@ -121,6 +122,20 @@ namespace config {
+@@ -124,6 +125,20 @@ namespace config {
  	 * @return true if value set to default, false otherwise
  	 */
  	bool IsDefault(const char *name);
@@ -629,10 +629,10 @@ index 79463e65..e018a63f 100644
  }
  
 diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
-index 5123f5a4..7a41a7e8 100644
+index ae05bb9d..63f9604e 100644
 --- a/libi2pd_client/ClientContext.cpp
 +++ b/libi2pd_client/ClientContext.cpp
-@@ -55,7 +55,8 @@ namespace client
+@@ -56,7 +56,8 @@ namespace client
  		bool i2cp; i2p::config::GetOption("i2cp.enabled", i2cp);
  		std::string i2cpUnix; i2p::config::GetOption("i2cp.unixsocket", i2cpUnix);
  		bool i2cpTcp; i2p::config::GetOption("i2cp.tcp", i2cpTcp);
@@ -642,7 +642,7 @@ index 5123f5a4..7a41a7e8 100644
  		if (!i2cpPolicy.empty ())
  		{
  			LogPrint(eLogCritical, "Clients: ", i2cpPolicy);
-@@ -65,7 +66,14 @@ namespace client
+@@ -66,7 +67,14 @@ namespace client
  		else if (i2cp)
  		{
  			bool singleThread; i2p::config::GetOption("i2cp.singlethread", singleThread);
@@ -658,7 +658,7 @@ index 5123f5a4..7a41a7e8 100644
  			{
  				LogPrint(eLogInfo, "Clients: Starting I2CP on unix socket ", i2cpUnix);
  				try
-@@ -103,7 +111,25 @@ namespace client
+@@ -104,7 +112,25 @@ namespace client
  
  		// INIM fork F-8: control channel (Unix socket only, never TCP)
  		std::string controlUnix; i2p::config::GetOption("inim.control.unixsocket", controlUnix);
@@ -686,10 +686,10 @@ index 5123f5a4..7a41a7e8 100644
  			LogPrint(eLogInfo, "Clients: Starting INIM control channel on unix socket ", controlUnix);
  			try
 diff --git a/libi2pd_client/ClientContext.h b/libi2pd_client/ClientContext.h
-index f94b785f..962370c3 100644
+index 76c68a63..af684b17 100644
 --- a/libi2pd_client/ClientContext.h
 +++ b/libi2pd_client/ClientContext.h
-@@ -106,6 +106,11 @@ namespace client
+@@ -114,6 +114,11 @@ namespace client
  
  			AddressBook& GetAddressBook () { return m_AddressBook; };
  			const I2CPServer * GetI2CPServer () const { return m_I2CPServer; };
@@ -702,10 +702,10 @@ index f94b785f..962370c3 100644
  			// in the last Start (); "" when both started or are not configured.
  			// Daemon_Singleton::start stops the router when it is not empty.
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index d8a751da..8dff5690 100644
+index 8b899806..7e89e015 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -1314,16 +1314,19 @@ namespace client
+@@ -1372,16 +1372,19 @@ namespace client
  		}
  	}
  
@@ -727,7 +727,7 @@ index d8a751da..8dff5690 100644
  		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
  			boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address(interface), port))),
  		m_AllowedUid (geteuid ())
-@@ -1332,7 +1335,7 @@ namespace client
+@@ -1390,7 +1393,7 @@ namespace client
  	}
  
  	I2CPServer::I2CPServer (const std::string& unixPath, bool isSingleThread):
@@ -736,7 +736,7 @@ index d8a751da..8dff5690 100644
  		m_Acceptor (GetIOService ()), m_UnixPath (unixPath), m_AllowedUid (geteuid ())
  	{
  		ListenUnixSocket (m_Acceptor, m_UnixPath); // throws on a non-socket path or a live socket
-@@ -1340,6 +1343,15 @@ namespace client
+@@ -1398,6 +1401,15 @@ namespace client
  		InitHandlers ();
  	}
  
@@ -752,7 +752,7 @@ index d8a751da..8dff5690 100644
  	void I2CPServer::InitHandlers ()
  	{
  		memset (m_MessagesHandlers, 0, sizeof (m_MessagesHandlers));
-@@ -1364,13 +1376,13 @@ namespace client
+@@ -1422,13 +1434,13 @@ namespace client
  
  	void I2CPServer::Start ()
  	{
@@ -769,10 +769,10 @@ index d8a751da..8dff5690 100644
  		{
  			boost::system::error_code ec;
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index cc3c1dfe..2d96c44d 100644
+index 4ed452c3..2b41e6da 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -47,7 +47,9 @@ namespace client
+@@ -49,7 +49,9 @@ namespace client
  	// INIM fork F-8: I2CP is reachable only through a local socket unless TCP
  	// is explicitly enabled. Returns an empty string if the combination is
  	// allowed, otherwise the reason the router refuses to start.
@@ -783,7 +783,7 @@ index cc3c1dfe..2d96c44d 100644
  
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
-@@ -259,12 +261,15 @@ namespace client
+@@ -261,12 +263,15 @@ namespace client
  	};
  	typedef void (I2CPSession::*I2CPMessageHandler)(const uint8_t * buf, size_t len);
  
@@ -800,7 +800,7 @@ index cc3c1dfe..2d96c44d 100644
  			~I2CPServer ();
  			void AdoptSocket (int fd); // INIM fork F-8: connected AF_UNIX stream fd (socketpair end, embedded router)
  			// INIM fork F-8: find the destination of the I2CP session with this ident
-@@ -273,6 +278,7 @@ namespace client
+@@ -275,6 +280,7 @@ namespace client
  			void FindDestinationAsync (const i2p::data::IdentHash& ident,
  				std::function<void (std::shared_ptr<LeaseSetDestination>)> handler);
  			bool IsUnix () const { return !m_UnixPath.empty (); };
@@ -876,51 +876,44 @@ index 5ed5d008..3d00d5e2 100644
  
  	// Remove the socket file created by ListenUnixSocket (only if it is a socket).
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 401191d4..e61713eb 100644
+index 727e8df9..5c3ba00b 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -22,3 +22,4 @@
+@@ -24,3 +24,4 @@
+ /test-datagram-sender
  /test-leaseset-limits
- /test-ratchet-static-key
  /test-stripped-surfaces
 +/test-embed
 diff --git a/tests/Makefile b/tests/Makefile
-index ffeba714..3daa25bf 100644
+index d828e065..269f4673 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -11,7 +11,8 @@ TESTS = \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
- 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
--	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop
-+	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
+@@ -22,7 +22,8 @@ TESTS = \
+ 	test-leaseset-limits \
+ 	test-datagram-sender \
+ 	test-stripped-surfaces \
+-	test-transit
++	test-transit \
 +	test-embed
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -40,6 +41,9 @@ $(LIBI2PD):
- ../libi2pdlang.a:
- 	@echo "Building libi2pdlang.a ..." && cd .. && $(MAKE) libi2pdlang.a
+@@ -140,6 +141,12 @@ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) .
+ test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
-+../libi2pdembed.a:
-+	@echo "Building libi2pdembed.a ..." && cd .. && $(MAKE) libi2pdembed.a
-+
- test-http-%: test-http-%.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
- 
-@@ -123,3 +127,9 @@ run: $(TESTS)
- 
- clean:
- 	rm -f $(TESTS)
-+
 +# INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
 +# router in the test's process; the libraries in a group (lang and client refer back)
 +test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
 +		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a -Wl,--end-group $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-embed.cpp b/tests/test-embed.cpp
 new file mode 100644
-index 00000000..0757fb7d
+index 00000000..521d6286
 --- /dev/null
 +++ b/tests/test-embed.cpp
 @@ -0,0 +1,454 @@
@@ -1159,8 +1152,8 @@ index 00000000..0757fb7d
 +	// E0
 +	{
 +		CHECK (inim_router_api_version () == INIM_EMBED_API_VERSION && INIM_EMBED_API_VERSION == 1);
-+		CHECK (std::string (inim_router_version ()) == "2.61.0");
-+		std::cout << "E0 api version 1, router version 2.61.0" << std::endl;
++		CHECK (std::string (inim_router_version ()) == "3.0.0");
++		std::cout << "E0 api version 1, router version 3.0.0" << std::endl;
 +	}
 +
 +	// N7: nothing runs before a start

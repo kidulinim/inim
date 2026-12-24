@@ -1,4 +1,4 @@
-From 84361acd6949074460ada311a5edea2f66c82d07 Mon Sep 17 00:00:00 2001
+From 081fad7be808503c25f41358aed45ec383ce03bf Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 12:00:00 +0000
 Subject: [PATCH] Pinned remote keys: no outbound session to a key the key ring
@@ -57,16 +57,16 @@ INIM policy, not for i2pd-hardened (as 0020, 0021).
  libi2pd/Garlic.h               |  14 ++
  libi2pd_client/InimControl.cpp |  11 +-
  libi2pd_client/InimControl.h   |   3 +-
- tests/Makefile                 |   7 +-
+ tests/Makefile                 |   8 +-
  tests/test-outbound-pinned.cpp | 413 +++++++++++++++++++++++++++++++++
- 8 files changed, 518 insertions(+), 4 deletions(-)
+ 8 files changed, 519 insertions(+), 4 deletions(-)
  create mode 100644 tests/test-outbound-pinned.cpp
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 1b27ad2d..20246249 100644
+index dae65b55..175eb57d 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -110,6 +110,14 @@ namespace client
+@@ -111,6 +111,14 @@ namespace client
  				// every destination -- I2CP sessions (I2CPDestination, the INIM path,
  				// ADR-018) as well as tunnels.conf destinations (ClientDestination).
  				ReadAllowlist (params);
@@ -81,7 +81,7 @@ index 1b27ad2d..20246249 100644
  			}
  		}
  		catch (std::exception & ex)
-@@ -1855,6 +1863,28 @@ namespace client
+@@ -1953,6 +1961,28 @@ namespace client
  			}
  	}
  
@@ -111,10 +111,10 @@ index 1b27ad2d..20246249 100644
  	{
  		// INIM fork F-4: inim.allowlist=true enables the inbound allowlist; the
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 7fcd5a85..1c6b5e53 100644
+index 444109c7..fb258a42 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -84,6 +84,8 @@ namespace client
+@@ -89,6 +89,8 @@ namespace client
  	// INIM fork F-4: inbound allowlist by the sender's ECIES-X25519 static key
  	const char INIM_PARAM_ALLOWLIST[] = "inim.allowlist"; // true/false, default false
  	const char INIM_PARAM_ALLOWLIST_KEY[] = "inim.allowlist.key"; // group of inim.allowlist.key.nnn = static public key, base64
@@ -123,7 +123,7 @@ index 7fcd5a85..1c6b5e53 100644
  
  	// latency
  	const char I2CP_PARAM_MIN_TUNNEL_LATENCY[] = "latency.min";
-@@ -239,6 +241,7 @@ namespace client
+@@ -245,6 +247,7 @@ namespace client
  			void HandleCleanupTimer (const boost::system::error_code& ecode);
  			void CleanupRemoteLeaseSets ();
  			void ReadAllowlist (const i2p::util::Mapping * params); // INIM fork F-4: every destination type
@@ -131,7 +131,7 @@ index 7fcd5a85..1c6b5e53 100644
  
  		private:
  
-@@ -282,13 +285,15 @@ namespace client
+@@ -288,7 +291,8 @@ namespace client
  			// time. See ADR-008 and ADR-019.
  			std::map<i2p::data::IdentHash, i2p::data::Tag<32> > m_KeyRing; // INIM fork F-1: key ring by blinded ident
  			std::map<i2p::data::IdentHash, std::pair<i2p::data::IdentHash, i2p::data::IdentHash> > m_KeyRingCacheKeys; // blindedIdent -> (real ident, store hash) for cache eviction on revoke
@@ -140,19 +140,20 @@ index 7fcd5a85..1c6b5e53 100644
 +			bool m_PinRemoteKeys = false; // INIM fork patch 0022: inim.pinRemoteKeys, set in the constructor
  		public:
  			// for HTTP only
- 			int GetNumRemoteLeaseSets () const { return m_RemoteLeaseSets.size (); };
- 			const decltype(m_RemoteLeaseSets)& GetLeaseSets () const { return m_RemoteLeaseSets; };
- 			bool IsEncryptedLeaseSet () const { return m_LeaseSetType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2; };
- 			bool IsPerClientAuth () const { return m_AuthType > 0; };
+ 			int GetNumRemoteLeaseSets () const { std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex); return m_RemoteLeaseSets.size (); };
+@@ -309,6 +313,7 @@ namespace client
+ 				return boost::asio::post (GetService (),
+ 					boost::asio::use_future ([this]() { return GetECIESx25519SessionsListSync (); }));
+ 			}
 +			bool IsPinRemoteKeys () const { return m_PinRemoteKeys; }; // INIM fork patch 0022
  			void SetKeyRingKey (const i2p::data::IdentHash& blindedIdent, std::string keyBase64); // INIM fork F-1
  			bool GetKeyRingKey (const i2p::data::IdentHash& blindedIdent, i2p::data::Tag<32> & k) const; // INIM fork F-1/F-11
  			void RemoveKeyRingKey (const i2p::data::IdentHash& blindedIdent); // INIM fork F-1
 diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
-index a6f5da91..06fadfac 100644
+index 49a383e7..2e42c7d0 100644
 --- a/libi2pd/Garlic.cpp
 +++ b/libi2pd/Garlic.cpp
-@@ -760,6 +760,15 @@ namespace garlic
+@@ -783,6 +783,15 @@ namespace garlic
  		{
  			// INIM fork F-4 (0021): no session, new or existing, with a key off the allowlist
  			CountOutboundRefusal ();
@@ -168,7 +169,7 @@ index a6f5da91..06fadfac 100644
  			return nullptr;
  		}
  		if (destination->GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
-@@ -1211,6 +1220,34 @@ namespace garlic
+@@ -1308,6 +1317,34 @@ namespace garlic
  		}
  	}
  
@@ -204,10 +205,10 @@ index a6f5da91..06fadfac 100644
  	{
  		std::lock_guard<std::mutex> lock (m_AllowlistMutex);
 diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
-index f55565c8..ba5a9623 100644
+index 7923c974..11976291 100644
 --- a/libi2pd/Garlic.h
 +++ b/libi2pd/Garlic.h
-@@ -271,6 +271,10 @@ namespace garlic
+@@ -275,6 +275,10 @@ namespace garlic
  			virtual void OnSessionDown (const uint8_t * staticKey, const char * reason) {};
  			// F-4 drop totals, at most once per INBOUND_DROP_REPORT_INTERVAL (with the log line)
  			virtual void OnInboundDrops (uint64_t notAllowlisted, uint64_t anonymous, uint64_t elgamal, uint64_t authFailed) {};
@@ -218,7 +219,7 @@ index f55565c8..ba5a9623 100644
  	};
  
  	class GarlicDestination: public i2p::data::LocalDestination
-@@ -340,6 +344,13 @@ namespace garlic
+@@ -346,6 +350,13 @@ namespace garlic
  			bool IsOutboundAllowed (const i2p::data::RoutingDestination& destination) const;
  			void CountOutboundRefusal ();
  			uint64_t GetNumOutboundRefusals () const { return m_OutboundRefusals; }
@@ -232,7 +233,7 @@ index f55565c8..ba5a9623 100644
  			void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
  			uint8_t * GetPayloadBuffer ();
  
-@@ -378,6 +389,7 @@ namespace garlic
+@@ -392,6 +403,7 @@ namespace garlic
  		private:
  
  			bool SupportsRatchets () const { return GetRatchetsHighestCryptoType () > 0; }
@@ -240,7 +241,7 @@ index f55565c8..ba5a9623 100644
  			void HandleAESBlock (uint8_t * buf, size_t len, std::shared_ptr<AESDecryption> decryption,
  				std::shared_ptr<i2p::tunnel::InboundTunnel> from);
  			void HandleGarlicPayload (uint8_t * buf, size_t len, std::shared_ptr<i2p::tunnel::InboundTunnel> from);
-@@ -412,6 +424,8 @@ namespace garlic
+@@ -431,6 +443,8 @@ namespace garlic
  			uint64_t m_InboundDropsReported = 0; // total at the last report; destination thread
  			std::atomic<uint64_t> m_OutboundRefusals{0}; // INIM fork F-4 (0021)
  			uint64_t m_LastOutboundRefusalReport = 0, m_OutboundRefusalsReported = 0; // destination thread
@@ -293,30 +294,31 @@ index 4ad3685d..ba5a2a9e 100644
  	uint32_t InimEventBitByName (const std::string& name); // 0 if unknown
  
 diff --git a/tests/Makefile b/tests/Makefile
-index 4a58d3ef..f4253b6b 100644
+index d53ed841..012bab22 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -12,7 +12,7 @@ TESTS = \
- 	test-elligator test-eddsa test-aes test-keyring-revocation test-keyring-preload test-allowlist \
- 	test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits \
- 	test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop \
--	test-embed test-i2cp-session-options test-allowlist-outbound
-+	test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned
+@@ -25,7 +25,8 @@ TESTS = \
+ 	test-transit \
+ 	test-embed \
+ 	test-i2cp-session-options \
+-	test-allowlist-outbound
++	test-allowlist-outbound \
++	test-outbound-pinned
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -117,6 +117,11 @@ test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI
- test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -163,6 +164,11 @@ test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI
+ test-allowlist-outbound: test-allowlist-outbound.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork patch 0022: outbound sessions pinned to the key ring's static keys,
 +# F-5 event outbound_refused (also exercises InimControlServer, libi2pdclient)
 +test-outbound-pinned: test-outbound-pinned.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- # INIM fork F-7: options that ask for surfaces the fork does not build, defaults,
- # no shared local destination, address book off (libi2pdclient)
- test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-outbound-pinned.cpp b/tests/test-outbound-pinned.cpp
 new file mode 100644
 index 00000000..f737bcef

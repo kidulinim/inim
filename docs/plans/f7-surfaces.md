@@ -29,6 +29,12 @@ Measured on the `0001–0013` regular image with stock defaults, offline
 None of this is INIM's. INIM talks to the router only over I2CP and the
 control channel (F-8), both on Unix sockets.
 
+i2pd 3.0 (the base since 2026-12-24) adds one more: the torrents client
+(`libi2pd_client/Torrents*`: trackers, DHT, an RPC server on TCP), built by
+default, started by a `torrents` section of `tunnels.conf`. It is not built
+either: `TORRENTS=yes` and CMake `WITH_TORRENTS` are refused, the section type
+is refused like the others.
+
 ## 2. Change (patch `0014`)
 
 ### 2.1 Not built

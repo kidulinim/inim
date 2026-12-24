@@ -778,8 +778,7 @@ EOF
 fi
 
 # E-9 stand mode (docs/plans/e9-test-matrix.md, part A): traffic audit. The
-# floodfills are stock i2pd releases -- ff1 2.61.0 (the pinned base, no
-# patch), ff2 3.0.0.1 -- given as E1_STOCK_FF1 / E1_STOCK_FF2 (the CI job
+# floodfills are stock i2pd releases -- ff1 2.61.0, ff2 3.0.0.1 -- given as E1_STOCK_FF1 / E1_STOCK_FF2 (the CI job
 # builds them); srv and cli are the fork. Every router runs under strace
 # (E1_STRACE_DIR, e1-stand.sh); e9-audit.py classifies the calls after the
 # stand stops. S = srv.keys, owner on srv; C, owner on cli.

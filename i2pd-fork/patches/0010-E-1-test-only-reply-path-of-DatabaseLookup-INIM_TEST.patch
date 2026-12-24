@@ -1,8 +1,8 @@
-From 8bae1916d088b1153961468c61a8e7e616ec0206 Mon Sep 17 00:00:00 2001
+From cf820e6466026b4ea2edc62ab21e293d31ddcc6a Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 03:00:00 +0000
-Subject: [PATCH 10/10] E-1: test-only reply path of DatabaseLookup
- (INIM_TEST_HOOKS builds only)
+Subject: [PATCH] E-1: test-only reply path of DatabaseLookup (INIM_TEST_HOOKS
+ builds only)
 
 In INIM_TEST_HOOKS builds:
 
@@ -25,10 +25,10 @@ upstream line unchanged and log nothing new.
  2 files changed, 19 insertions(+)
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 026c761f..6e157fd0 100644
+index 967f5bb4..132dbd8e 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -1006,6 +1006,14 @@ namespace client
+@@ -1057,6 +1057,14 @@ namespace client
  							s->SendNextLeaseSetRequest (dest, request);
  						});
  				};
@@ -44,10 +44,10 @@ index 026c761f..6e157fd0 100644
  				{
  					i2p::tunnel::TunnelMessageBlock
 diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
-index 48ad68c1..d30d5bfe 100644
+index 998d88a0..aeb4b2f5 100644
 --- a/libi2pd/NetDb.cpp
 +++ b/libi2pd/NetDb.cpp
-@@ -957,7 +957,9 @@ namespace data
+@@ -1001,7 +1001,9 @@ namespace data
  		IdentHash replyIdent(buf + 32);
  		uint8_t flag = buf[64];
  
@@ -55,9 +55,9 @@ index 48ad68c1..d30d5bfe 100644
  		LogPrint (eLogDebug, "NetDb: DatabaseLookup for ", key, " received flags=", (int)flag);
 +#endif
  		uint8_t lookupType = flag & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
- 		const uint8_t * excluded = buf + 65;
- 		uint32_t replyTunnelID = 0;
-@@ -966,6 +968,15 @@ namespace data
+ 		size_t minLen = 65 + ((flag & DATABASE_LOOKUP_DELIVERY_FLAG) ? 4 : 0) + 2;
+ 		if (msg->GetPayloadLength () < minLen)
+@@ -1016,6 +1018,15 @@ namespace data
  			replyTunnelID = bufbe32toh (excluded);
  			excluded += 4;
  		}

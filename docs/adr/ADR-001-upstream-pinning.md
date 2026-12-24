@@ -31,9 +31,12 @@ Upstream moves under us.
   implements; INIM reads the spec at `487afcd1a8e32a7a256a3f701fba23275f381f5f`
   (the last commit before the tag) and diffs it on every tag move. Not a
   conformance claim.
-- **i2pd fork base: 2.61.0** (owner decision, unchanged). The I2CP option
-  names and Datagram2/3 (proto 19/20) handlers were verified present in the
-  2.61.0 sources (docs/verification/i2pd-2.61.0-phase0.md).
+- **i2pd fork base: i2pd-hardened 3.0.0.1-hardened2** (owner decision
+  2026-12-24; before: 2.61.0, owner decision 2026-11-14): the project's public
+  build of i2pd, upstream's release 3.0.0.1 with later corrections, pinned by
+  commit. The I2CP option names and Datagram2/3 (proto 19/20) handlers were
+  verified present in its sources (docs/verification/i2pd-3.0.0.1-base.md); why
+  and what changed: docs/plans/i2pd-base-3.0.0.1.md.
 
 ### Why Path 2 (history)
 The 2026-11-14 pins (`mdk-core` 0.8.0, OpenMLS 0.8.x, Marmot commit

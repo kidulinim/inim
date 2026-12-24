@@ -82,7 +82,7 @@ app embeds, and builds that come out byte-identical.
 | Function | Behaviour |
 |---|---|
 | `inim_router_api_version ()` | `INIM_EMBED_API_VERSION` (1) |
-| `inim_router_version ()` | i2pd version, `"2.61.0"` |
+| `inim_router_version ()` | i2pd version, `"3.0.0"` (3.0.0.1 names itself so) |
 | `inim_router_start (datadir, argc, argv, err, errlen)` | 0 when the router runs; -1 and a reason in `err`. `datadir` must exist (router state, `certificates/` unless `--certsdir`; an `i2pd.conf` in it is read). `argv` are options as on the command line, without a program name. Sets `i2cp.enabled`, `i2cp.embedded`, `inim.control.embedded`; refuses those and `--datadir`, `--daemon`, `--service`, `--i2cp.unixsocket`, `--i2cp.tcp`, `--inim.control.unixsocket`, `--help`, `-h`, `--version` |
 | `inim_router_i2cp_connect ()` / `inim_router_control_connect ()` | `socketpair (AF_UNIX, SOCK_STREAM \| SOCK_CLOEXEC)`; one end to `AdoptSocket`, the other returned (the caller closes it to end the connection); -1 when not running |
 | `inim_router_set_online (online)` | `Transports::SetOnline` (Android: the ConnectivityManager's view) |
