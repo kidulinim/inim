@@ -69,9 +69,23 @@ pub struct DeliveryRow {
 /// An own row the engine has yet to get.
 #[derive(Debug, Clone)]
 pub struct PendingRow {
+    /// Its place among the rows of `messages`.
+    pub seq: i64,
     pub app_event_id: String,
     pub payload: Vec<u8>,
     pub kind: u64,
+    /// When it was written (seconds).
+    pub stored_at: u64,
+}
+
+fn pending(r: &rusqlite::Row<'_>) -> rusqlite::Result<PendingRow> {
+    Ok(PendingRow {
+        app_event_id: r.get(0)?,
+        payload: r.get(1)?,
+        kind: r.get::<_, i64>(2)? as u64,
+        seq: r.get(3)?,
+        stored_at: r.get::<_, i64>(4)? as u64,
+    })
 }
 
 /// What [`Db::store_received`] did.
@@ -123,16 +137,23 @@ impl Db {
         Ok(self
             .c()
             .query_row(
-                "SELECT app_event_id, payload, kind FROM messages
+                "SELECT app_event_id, payload, kind, seq, stored_at FROM messages
                  WHERE group_id = ?1 AND pending = 1 ORDER BY seq LIMIT 1",
                 params![group],
-                |r| {
-                    Ok(PendingRow {
-                        app_event_id: r.get(0)?,
-                        payload: r.get(1)?,
-                        kind: r.get::<_, i64>(2)? as u64,
-                    })
-                },
+                pending,
+            )
+            .optional()?)
+    }
+
+    /// This one, if the engine has yet to get it.
+    pub fn pending_row(&self, group: &[u8], app_event_id: &str) -> Result<Option<PendingRow>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT app_event_id, payload, kind, seq, stored_at FROM messages
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND pending = 1",
+                params![group, app_event_id],
+                pending,
             )
             .optional()?)
     }
@@ -344,12 +365,12 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Forgets the places of what was made before `before` (seconds) and is
+    /// Forgets the places of messages made before `before` (seconds) and
     /// owed to nobody; the last place of each group stays, so that the count
     /// goes on.
     pub fn prune_own_events(&self, before: u64) -> Result<usize> {
         Ok(self.c().execute(
-            "DELETE FROM own_events WHERE made_at < ?1
+            "DELETE FROM own_events WHERE made_at < ?1 AND app_event_id IS NOT NULL
                AND no < (SELECT max(no) FROM own_events o WHERE o.group_id = own_events.group_id)
                AND NOT EXISTS (SELECT 1 FROM delivery d
                    WHERE d.group_id = own_events.group_id
@@ -357,6 +378,228 @@ impl Db {
                      AND d.state IN ('waiting', 'received', 'again'))",
             params![before as i64],
         )?)
+    }
+
+    /// How many messages this device made in `epoch` of `group`, and when the
+    /// first (seconds).
+    pub fn own_in_epoch(&self, group: &[u8], epoch: u64) -> Result<(u64, Option<u64>)> {
+        Ok(self.c().query_row(
+            "SELECT count(*), min(made_at) FROM own_events
+             WHERE group_id = ?1 AND epoch = ?2 AND app_event_id IS NOT NULL",
+            params![group, epoch as i64],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    r.get::<_, Option<i64>>(1)?.map(|t| t as u64),
+                ))
+            },
+        )?)
+    }
+
+    /// The commits and proposals made before `before` (seconds).
+    pub fn old_commits(&self, before: u64) -> Result<Vec<[u8; 32]>> {
+        let mut st = self.c().prepare(
+            "SELECT wire_id FROM own_events WHERE app_event_id IS NULL AND made_at < ?1
+             ORDER BY group_id, no",
+        )?;
+        let rows = st.query_map(params![before as i64], |r| arr32(r.get(0)?))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Forgets the place of a commit nobody is owed any more.
+    pub fn forget_commit(&self, wire_id: &[u8; 32]) -> Result<()> {
+        self.c().execute(
+            "DELETE FROM own_events WHERE wire_id = ?1
+               AND no < (SELECT max(no) FROM own_events o WHERE o.group_id = own_events.group_id)",
+            params![&wire_id[..]],
+        )?;
+        Ok(())
+    }
+
+    /// Whether an own message waits for the engine, or with it, and when it
+    /// was written (seconds); `None`: there is no such message.
+    pub fn own_waits(&self, group: &[u8], app_event_id: &str) -> Result<Option<(bool, u64)>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT wire_id IS NULL, stored_at FROM messages
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+                params![group, app_event_id],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+            )
+            .optional()?)
+    }
+
+    /// The entry of the engine's queue an own message waits as.
+    pub fn own_intent(&self, group: &[u8], app_event_id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT queued_intent FROM messages
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+                params![group, app_event_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The engine has an own message no more, and it goes nowhere.
+    pub fn stop_own(&self, group: &[u8], app_event_id: &str) -> Result<()> {
+        self.c().execute(
+            "UPDATE messages SET queued_intent = NULL, pending = 0
+             WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+            params![group, app_event_id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether `npub` has, or is still to get, a message other than `app` that
+    /// this device made in `epoch` of `group` (and only there: one encrypted
+    /// again may have reached it in another epoch).
+    pub fn has_another(&self, group: &[u8], epoch: u64, app: &str, npub: &Npub) -> Result<bool> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT 1 FROM own_events o
+                     JOIN delivery d ON d.group_id = o.group_id
+                         AND d.app_event_id = o.app_event_id AND d.npub = ?4
+                     JOIN messages m ON m.group_id = o.group_id
+                         AND m.app_event_id = o.app_event_id AND m.direction = 'out'
+                 WHERE o.group_id = ?1 AND o.epoch = ?2 AND o.app_event_id <> ?3
+                   AND d.state IN ('waiting', 'received', 'delivered')
+                   AND m.state <> 'invalidated'
+                   AND NOT EXISTS (SELECT 1 FROM own_events c
+                       WHERE c.group_id = o.group_id AND c.app_event_id = o.app_event_id
+                         AND c.wire_id <> o.wire_id)
+                 LIMIT 1",
+                params![group, epoch as i64, app, &npub[..]],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Forgets an own message nobody has, or will have.
+    pub fn delete_own(&self, group: &[u8], app_event_id: &str) -> Result<()> {
+        let tx = self.c().unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM delivery WHERE group_id = ?1 AND app_event_id = ?2",
+            params![group, app_event_id],
+        )?;
+        tx.execute(
+            "DELETE FROM messages WHERE group_id = ?1 AND app_event_id = ?2
+               AND direction = 'out'",
+            params![group, app_event_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ---- own messages of a branch that lost ----
+
+    pub fn lost_groups(&self) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.c().prepare(
+            "SELECT DISTINCT group_id FROM messages
+             WHERE direction = 'out' AND state = 'invalidated'",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The own messages of `group`, stored since `since` (seconds), that were
+    /// sent on a branch that lost and are not on their way again; not those
+    /// that failed for another reason.
+    pub fn lost_own(&self, group: &[u8], since: u64) -> Result<Vec<PendingRow>> {
+        let mut st = self.c().prepare(
+            "SELECT app_event_id, payload, kind, seq, stored_at FROM messages m
+             WHERE group_id = ?1 AND direction = 'out' AND state = 'invalidated'
+               AND pending = 0 AND queued_intent IS NULL AND stored_at >= ?2
+               AND NOT EXISTS (SELECT 1 FROM delivery d
+                   WHERE d.group_id = m.group_id AND d.app_event_id = m.app_event_id
+                     AND d.state = 'failed' AND d.reason NOT IN ('superseded', 'left'))
+             ORDER BY seq",
+        )?;
+        let rows = st.query_map(params![group, since as i64], pending)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// A message of a branch that lost goes to all its recipients again,
+    /// those that had it lost it with the branch: but for those it was
+    /// encrypted for `max` times. How many get it.
+    pub fn again_after_loss(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        max: u32,
+        now_secs: u64,
+    ) -> Result<usize> {
+        let tx = self.c().unchecked_transaction()?;
+        let n = tx.execute(
+            "UPDATE delivery SET state = 'again', reason = NULL, again = again + 1,
+                 updated_at = ?3
+             WHERE group_id = ?1 AND app_event_id = ?2 AND again + 1 < ?4",
+            params![group, app_event_id, now_secs as i64, max],
+        )?;
+        if n > 0 {
+            tx.execute(
+                "UPDATE messages SET pending = 1
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'",
+                params![group, app_event_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    // ---- what is owed ----
+
+    /// The recipients messages of `group` are still owed to.
+    pub fn open_recipients(&self, group: &[u8]) -> Result<Vec<Npub>> {
+        let mut st = self.c().prepare(
+            "SELECT DISTINCT npub FROM delivery
+             WHERE group_id = ?1 AND state IN ('waiting', 'received', 'again')",
+        )?;
+        let rows = st.query_map(params![group], |r| arr32(r.get(0)?))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The messages of `group` still owed to `npub`.
+    pub fn open_at(&self, group: &[u8], npub: &Npub) -> Result<Vec<String>> {
+        let mut st = self.c().prepare(
+            "SELECT app_event_id FROM delivery
+             WHERE group_id = ?1 AND npub = ?2 AND state IN ('waiting', 'received', 'again')",
+        )?;
+        let rows = st.query_map(params![group, &npub[..]], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The groups anything is owed in.
+    pub fn open_groups(&self) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.c().prepare(
+            "SELECT DISTINCT group_id FROM delivery
+             WHERE state IN ('waiting', 'received', 'again')",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// What is still owed of messages that somebody has, and whose newest
+    /// copy was made before `before` (seconds).
+    pub fn expired(&self, before: u64) -> Result<Vec<(Vec<u8>, String, Npub)>> {
+        let mut st = self.c().prepare(
+            "SELECT group_id, app_event_id, npub FROM delivery d
+             WHERE state IN ('waiting', 'received')
+               AND (SELECT max(made_at) FROM own_events e
+                    WHERE e.group_id = d.group_id AND e.app_event_id = d.app_event_id) < ?1
+               AND EXISTS (SELECT 1 FROM delivery o
+                    WHERE o.group_id = d.group_id AND o.app_event_id = d.app_event_id
+                      AND o.state = 'delivered')",
+        )?;
+        let rows = st.query_map(params![before as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, arr32(r.get(2)?)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // ---- deliveries ----

@@ -116,8 +116,9 @@ fn k2_per_peer() {
     let alice = net.npub("alice");
     let unconsumed = net.n("bob").db().kp_unconsumed(&alice).expect("db");
     assert_eq!(unconsumed.len(), 2, "at most two unconsumed per peer");
-    assert_eq!(k(&resp[2]), unconsumed[0].kp);
-    assert_eq!(k(&resp[3]), unconsumed[0].kp);
+    // the one given out longest ago (Phase 5 patch 2; before, the newest)
+    assert_eq!(k(&resp[2]), kp_a);
+    assert_eq!(k(&resp[3]), k(&resp[0]));
 
     // KeyPackage bytes travel only to the peer they were issued to.
     let mut issued: BTreeMap<Npub, BTreeSet<[u8; 32]>> = BTreeMap::new();
@@ -147,7 +148,7 @@ fn k2_per_peer() {
         checked += 1;
     }
     report(&format!(
-        "K2 two peers got different KeyPackages; a repeated request id got the same; requests 3 and 4 got the newest unconsumed (2 per peer); {checked} KP_RESP each to its issuing peer only"
+        "K2 two peers got different KeyPackages; a repeated request id got the same; requests 3 and 4 got the two unconsumed ones in turn (2 per peer); {checked} KP_RESP each to its issuing peer only"
     ));
     g0(&net, "k2");
 }

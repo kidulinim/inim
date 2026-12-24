@@ -12,7 +12,7 @@
 //! A seed stands for its slot: the model has no blinding and no outer layer,
 //! which are the transport's (ADR-025 A8, A9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use inim_transport_api::{FloodfillKind, NetdbAction, NetdbCopy, NetdbEvent};
 use sha2::{Digest, Sha256};
@@ -67,6 +67,10 @@ pub struct SimNetdb {
     pub i2pd_max_term_s: Option<u64>,
     /// No floodfill can be reached.
     pub down: bool,
+    /// Nodes whose router can reach none (it has no tunnels yet).
+    pub cut_off: BTreeSet<usize>,
+    /// Floodfills are asked and say nothing.
+    pub silent: bool,
     /// Until an action is answered; it takes effect then.
     pub delay_ms: u64,
     pub jitter_ms: u64,
@@ -88,6 +92,8 @@ impl SimNetdb {
             i2pd_max_ahead_s: None,
             i2pd_max_term_s: None,
             down: false,
+            cut_off: BTreeSet::new(),
+            silent: false,
             delay_ms: 3_000,
             jitter_ms: 4_000,
             log: Vec::new(),
@@ -224,6 +230,7 @@ impl SimNetdb {
 
     /// Carries out an action of node `node` and gives its answers.
     pub fn carry_out(&mut self, node: usize, a: &NetdbAction, now_ms: u64) -> Vec<NetdbEvent> {
+        let down = self.down || self.cut_off.contains(&node);
         match a {
             NetdbAction::Publish {
                 token,
@@ -245,7 +252,7 @@ impl SimNetdb {
                     floodfills: *floodfills,
                 });
                 let mut sent = 0;
-                if !self.down {
+                if !down {
                     let r = Record {
                         published: *published,
                         expires: *expires,
@@ -280,7 +287,7 @@ impl SimNetdb {
                     .iter()
                     .enumerate()
                     .map(|(i, s)| {
-                        let (copies, answered_none) = if self.down {
+                        let (copies, answered_none) = if down || self.silent {
                             (Vec::new(), 0)
                         } else {
                             self.read(*kind, usize::from(*floodfills), s, *day, now_ms)
@@ -290,7 +297,7 @@ impl SimNetdb {
                             slot: i as u8,
                             day: *day,
                             copies,
-                            asked: if self.down { 0 } else { *floodfills },
+                            asked: if down { 0 } else { *floodfills },
                             answered_none,
                         }
                     })

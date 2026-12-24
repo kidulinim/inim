@@ -119,6 +119,23 @@ fn build() -> J {
         ),
         json!({"a": [{"i": h(&[0x31; 16]), "l": 0, "f": [0, 2, 5]}]}),
     ));
+    let ack0 = AckBody {
+        entries: vec![AckEntry {
+            id: [0x35; 16],
+            level: AckLevel::Received,
+            frags: Some(vec![]),
+        }],
+        diag: None,
+    };
+    valid.push(frame_json(
+        "ack_nothing_held",
+        &Frame::new(
+            FrameType::Ack,
+            [0x36; 16],
+            ack0.encode().expect("test data"),
+        ),
+        json!({"a": [{"i": h(&[0x35; 16]), "l": 0, "f": []}]}),
+    ));
     let ack2 = AckBody {
         entries: vec![
             AckEntry {

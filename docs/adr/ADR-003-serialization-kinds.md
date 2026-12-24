@@ -60,7 +60,7 @@ per value.
 |---|---|---|
 | 1 | `HELLO` | defined; body `{vs, fs, mf}` |
 | 2 | `EVENT` | defined; body `{k, g?, m}` |
-| 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}`; `l` = 0 RECEIVED (the only one that may carry `f`), 1 DELIVERED, 2 UNREADABLE (added 2026-12-24, ADR-021 item 11); another level is refused |
+| 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}`; `l` = 0 RECEIVED (the only one that may carry `f`; an empty `f`, allowed since 2026-12-24, says that nothing is held and the sender is to try again, ADR-021 item 12), 1 DELIVERED, 2 UNREADABLE (added 2026-12-24, ADR-021 item 11; of a Welcome: it can never be joined, item 12); another level is refused |
 | 4 | `KP_FETCH` | defined; empty body |
 | 5 | `KP_RESP` | defined; body `{q, k}` or `{q, e}` |
 | 6, 7 | `SYNC_REQ`, `SYNC_RESP` | codes fixed; bodies Phase 8 |
@@ -79,7 +79,9 @@ INIM's own application payloads are Marmot app events of **kind 30078**
 (NIP-78 application data) told apart by their `d` tag: `inim.profile.v1`
 (content = the signed kind-0 event JSON, spec §5.4), later
 `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`,
-`inim.read.v1`. One kind for all of them, so no collision with the kinds
+`inim.read.v1`; since 2026-12-24 `inim.blank.v1`, a message that says nothing
+(content = the epoch it is made in, decimal; readers ignore it), which stands
+where a withdrawn one was (ADR-021 item 12). One kind for all of them, so no collision with the kinds
 Marmot allocates (its registry is not an allowlist); this table is the
 registry of the `d` tags. The three transport payloads (frozen 2026-12-18,
 ADR-005) carry as content base64url without padding of a CBOR map in this

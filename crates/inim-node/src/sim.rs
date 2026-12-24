@@ -398,6 +398,9 @@ pub struct SimNet {
     pub ns_dropped: u64,
     /// The floodfills of the request boxes (patch D10).
     pub netdb: SimNetdb,
+    /// By node: actions on the network database under way, and the most there
+    /// were (Phase 5 patch 2).
+    pub netdb_load: BTreeMap<usize, (usize, usize)>,
     /// Every datagram handed to a node on a resolved session: (time, from,
     /// to) (patch D3: when a node first heard from another).
     pub delivered: Vec<(u64, usize, usize)>,
@@ -548,6 +551,7 @@ impl SimNet {
             ns_limit: false,
             ns_dropped: 0,
             netdb: SimNetdb::default(),
+            netdb_load: BTreeMap::new(),
             delivered: Vec::new(),
             epochs: 0,
         };
@@ -1318,6 +1322,9 @@ impl SimNet {
         let netdb = node.take_netdb_actions();
         self.nodes[i].events.extend(evs);
         for action in netdb {
+            let load = self.netdb_load.entry(i).or_default();
+            load.0 += 1;
+            load.1 = load.1.max(load.0);
             let at = self.now + self.netdb.delay_ms + self.rng.below(self.netdb.jitter_ms + 1);
             let run = self.nodes[i].crashes;
             self.schedule(
@@ -1538,6 +1545,8 @@ impl SimNet {
                     None => continue,
                 },
                 Timer::Netdb { node, run, action } => {
+                    let load = self.netdb_load.entry(node).or_default();
+                    load.0 = load.0.saturating_sub(1);
                     for ev in self.netdb.carry_out(node, &action, self.now) {
                         if self.nodes[node].node.is_none() || self.nodes[node].crashes != run {
                             break;

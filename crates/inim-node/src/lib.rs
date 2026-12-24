@@ -22,16 +22,18 @@ pub mod sim;
 #[cfg(feature = "sim")]
 pub mod sim_netdb;
 
+pub use db::ChangeKind;
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
-    ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, CrashPoint, Delivery,
-    DeliveryState, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView, GroupStatus, InvitationView,
-    InviteOptions, KP_RENEW_S, LINK_RATE_PER_HOUR, LINK_REQUEST_S, LIVE_SEARCH_MS, LinkOptions,
-    LinkView, MAX_BOX_QUEUE, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_QUEUE, MAX_LINKS,
-    MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S,
-    OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, READ_FLOODFILLS, READ_FLOODFILLS_JAVA,
-    RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus, SearchOptions, SearchStart,
-    SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
+    ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, Change, ChangeState,
+    CrashPoint, Delivery, DeliveryState, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
+    GroupStatus, InvitationView, InviteOptions, KP_RENEW_S, LINK_RATE_PER_HOUR, LINK_REQUEST_S,
+    LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS,
+    MAX_LINK_QUEUE, MAX_LINKS, MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions,
+    OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, READ_FLOODFILLS,
+    READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus,
+    SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
+    Withdrawn,
 };
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
@@ -105,6 +107,20 @@ pub const PAST_EPOCHS: u64 = 5;
 /// by chance, over 13 minutes; the peer then may not read it, and it is
 /// encrypted again.
 pub const IGNORED_ATTEMPTS: u32 = 8;
+/// After this many attempts in a row of one frame without a sign of its peer
+/// (some 45 s) the peer is taken to be away (Phase 5 patch 2): one unit of
+/// the oldest frame goes on asking, everything else waits until the peer is
+/// heard. At 30 % loss either way one lone frame in 15 meets this by chance,
+/// and then only waits for the next answer.
+pub const AWAY_ATTEMPTS: u32 = 4;
+/// Something new for a peer that is away: it is asked at once, but no more
+/// often than this.
+pub const AWAY_PROBE_MS: u64 = 30_000;
+/// A peer away for this long is asked [`AWAY_LONG_FACTOR`] times more seldom,
+/// once an hour at the end: a contact that comes back says so itself (its
+/// `HELLO`), so does this device when its own lane was down.
+pub const AWAY_LONG_MS: u64 = 24 * 3_600_000;
+pub const AWAY_LONG_FACTOR: u64 = 6;
 /// A frame the peer holds unopened is asked about no sooner than this.
 pub const HELD_PROBE_MS: u64 = 30_000;
 /// How long a member on my own branch and epoch may say it holds a message
@@ -118,8 +134,30 @@ pub const MAX_ENCRYPTIONS: u32 = 5;
 /// Secondary targets are retried this long after the first ACK, then
 /// abandoned (`sync_window`, §6.8).
 pub const SYNC_WINDOW_MS: u64 = 14 * 24 * 3_600 * 1_000;
-/// `KP_FETCH` gives up after this many attempts (`kp_unavailable`).
+/// `KP_FETCH` gives up after this many attempts (`kp_unavailable`); one for an
+/// invitation or a new group goes on until the member is heard (Phase 5
+/// patch 2).
 pub const KP_FETCH_ATTEMPTS: u32 = 6;
+/// KeyPackages of a member asked for in a row because none was of use; then
+/// it is not invited.
+pub const KP_TRIES: u32 = 6;
+/// Once the first of several KeyPackages is here, the others are waited for
+/// this long; who has not answered then is invited later.
+pub const GATHER_MS: u64 = 60_000;
+/// Messages of mine in one epoch after which my leaf gets new keys (a new
+/// epoch). Half of what a member may miss of them and still read the next
+/// (the engine's `DEFAULT_MAXIMUM_FORWARD_DISTANCE`, 1000).
+pub const REFRESH_MESSAGES: u64 = 500;
+/// Or this long after the first of them, in seconds (MDK's own app renews
+/// after 24 to 36 days).
+pub const REFRESH_AGE_S: u64 = 30 * 86_400;
+/// My messages of a branch of the group that lost are sent again this long
+/// after it did, if it has not come back.
+pub const RESEND_LOST_MS: u64 = 30_000;
+/// What waited too long is looked for this often.
+pub const SWEEP_MS: u64 = 600_000;
+/// How long a change that ended is remembered, in seconds.
+pub const CHANGE_MEMORY_S: u64 = 14 * 86_400;
 /// Attempts of a relayed offer (patch C2); after them the sender's own
 /// resend of the offer covers the target's silence.
 pub const RELAY_ATTEMPTS: u32 = 8;

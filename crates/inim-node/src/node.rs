@@ -21,7 +21,6 @@ use inim_mls::cgka_traits::transport::{
     Timestamp, TransportEnvelope, TransportMessage, TransportSource,
 };
 use inim_mls::cgka_traits::types::{GroupId, MemberId, MessageId};
-use inim_mls::cgka_traits::{FanoutTargetStatus, OutboundFanout};
 use inim_mls::host::{Acked, Host, Refusal, Wire, endpoint_for, member_of};
 use inim_transport_api::{Action, Kind, LocalId, Version};
 use inim_wire::frag::{Insert, Reassembler, ReassemblyLimits};
@@ -33,12 +32,12 @@ use k256::schnorr::SigningKey;
 use sha2::{Digest, Sha256};
 
 use crate::db::{
-    Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow, MessageRow, MessageState,
-    SeenOffer, Stored,
+    ChangeKind, ChangeMember, Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow,
+    MessageRow, MessageState, SeenOffer, Stored,
 };
 use crate::link::{Answer, Link, Unit, What};
 use crate::profile::{
-    self, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
+    self, BLANK_D_TAG, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
 };
 use crate::{
     DONE_MEMORY_MS, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
@@ -46,6 +45,7 @@ use crate::{
 };
 
 mod card;
+mod changes;
 mod delivery;
 mod dests;
 mod enroll;
@@ -59,7 +59,8 @@ mod rotation;
 mod search;
 mod standing;
 
-pub use delivery::{Delivery, DeliveryState};
+pub use changes::{Change, ChangeState};
+pub use delivery::{Delivery, DeliveryState, Withdrawn};
 pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
 
 /// The `RemoteRef` a card names (the simulator's `card_hash`).
@@ -169,7 +170,24 @@ pub enum CrashPoint {
     /// A member cannot read a message of mine: stored as to be encrypted
     /// again, its old copy not given up yet.
     MessageAfterUnreadable,
+    /// A change of a group is stored, the engine has not got it (Phase 5
+    /// patch 2).
+    ChangeAfterStored,
+    /// The engine founded a group, the node has not noted which.
+    FoundedBeforeStored,
 }
+
+/// Times in a row the engine is asked at its own pace for what it did not
+/// settle (20 s, or as many of its slices); then twice as seldom each time,
+/// up to [`POLL_CAP_MS`].
+const PATIENT_POLLS: u32 = 100;
+const POLL_CAP_MS: u64 = 600_000;
+/// Times the engine may fail at a frame before its sender is answered.
+const INGEST_TRIES: u32 = 3;
+
+/// Epochs back from the present one in which a row may still change branch
+/// (the engine rewinds 6).
+const CHECK_EPOCHS: u64 = 16;
 
 /// What happened, for the application (the daemon / agent API later).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +249,47 @@ pub enum NodeEvent {
         npub: Npub,
         state: DeliveryState,
         reason: Option<String>,
+    },
+    /// One of my changes got further ([`Node::changes`]). `reason`: why, for
+    /// `Failed`; `superseded` for one that is `Queued` again because its
+    /// branch of the group lost.
+    Change {
+        change: OpId,
+        /// `None`: the group is not founded yet.
+        group: Option<Vec<u8>>,
+        kind: ChangeKind,
+        state: ChangeState,
+        reason: Option<String>,
+    },
+    /// `to` can never join from the invitation it got (it lost the keys for
+    /// it). The node removes it and invites it anew by itself, once.
+    WelcomeFailed {
+        group: Vec<u8>,
+        to: Npub,
+    },
+    /// `from` invited me to a group, and this device cannot join from the
+    /// invitation; `from` is told.
+    WelcomeUnusable {
+        from: Npub,
+        reason: String,
+    },
+    /// I am not in the group any more: removed, or gone by myself. What was
+    /// said stays.
+    GroupEnded {
+        group: Vec<u8>,
+    },
+    /// The change that had put me out of the group lost to another branch: I
+    /// am in it.
+    GroupReturned {
+        group: Vec<u8>,
+    },
+    /// The engine fails at something another member sent (`message`), or at
+    /// its own work for the group (`group`), time after time. Once per group
+    /// and run.
+    EngineTrouble {
+        group: Vec<u8>,
+        what: &'static str,
+        reason: String,
     },
     ProfileUpdated {
         npub: Npub,
@@ -484,15 +543,6 @@ impl Wire for Collect {
 }
 
 enum OpKind {
-    Create {
-        name: String,
-        admins: Vec<Npub>,
-        extra: Vec<KeyPackage>,
-    },
-    Invite {
-        group: Vec<u8>,
-        extra: Vec<KeyPackage>,
-    },
     /// Fresh KeyPackages for an own invite that lost to another branch.
     Reinvite {
         group: Vec<u8>,
@@ -649,6 +699,21 @@ pub struct Node {
     hello: hello::Hello,
     /// What became of messages (Phase 5 patch 1).
     deliveries: delivery::Deliveries,
+    /// Own changes of groups (Phase 5 patch 2).
+    changes: changes::Changes,
+    /// Frames the engine failed at, and how often.
+    untaken: BTreeMap<[u8; 16], u32>,
+    /// For a test: the engine fails at the next so many frames.
+    #[cfg(feature = "sim")]
+    fail_ingest: u32,
+    /// Groups whose engine has something left that it does not settle, and
+    /// how often in a row it was asked.
+    unsettled: BTreeMap<Vec<u8>, u32>,
+    /// For a test: the engine never settles.
+    #[cfg(feature = "sim")]
+    never_settles: bool,
+    /// Groups the user was told the engine has trouble with.
+    troubled: BTreeSet<(Vec<u8>, &'static str)>,
     stats: BTreeMap<&'static str, u64>,
     last_maintain: u64,
     crash: Option<CrashPoint>,
@@ -670,13 +735,14 @@ impl Node {
     /// resumed with all their fragments.
     pub fn open(opts: &NodeOptions, now: u64) -> Result<Node> {
         let db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
-        let host = Host::open_with(
+        let mut host = Host::open_with(
             &opts.engine_db,
             &opts.root,
             &opts.nostr_secret,
             opts.clock.clone(),
             opts.monotonic.clone(),
         )?;
+        host.wire_notes_attempts();
         let signer = SigningKey::from_slice(opts.nostr_secret.expose())
             .map_err(|_| NodeError::Refused("nostr_key"))?;
         let npub: Npub = signer.verifying_key().to_bytes().into();
@@ -695,7 +761,7 @@ impl Node {
             done: BTreeMap::new(),
             fetches: BTreeMap::new(),
             ops: BTreeMap::new(),
-            next_op: 1,
+            next_op: changes::MEMORY_OPS,
             wakes: BTreeMap::new(),
             by_dest: BTreeMap::new(),
             dest_of: BTreeMap::new(),
@@ -736,6 +802,14 @@ impl Node {
             recovery_cooldown: BTreeMap::new(),
             hello: hello::Hello::default(),
             deliveries: delivery::Deliveries::default(),
+            changes: changes::Changes::default(),
+            untaken: BTreeMap::new(),
+            #[cfg(feature = "sim")]
+            fail_ingest: 0,
+            unsettled: BTreeMap::new(),
+            #[cfg(feature = "sim")]
+            never_settles: false,
+            troubled: BTreeSet::new(),
             stats: BTreeMap::new(),
             last_maintain: now,
             crash: None,
@@ -764,9 +838,12 @@ impl Node {
         node.drain_events()?;
         node.project(now)?;
         node.delivery_resume(now)?;
+        node.changes_resume(now)?;
         let mut w = Collect::default();
         node.host.resume(now, &mut w)?;
         node.dispatch(w, now)?;
+        // nobody was heard yet: the first frame to each peer asks for all
+        node.link.ask_first(now);
         for g in node.host.storage.list_groups()? {
             node.wakes.insert(g.as_slice().to_vec(), now);
         }
@@ -850,7 +927,10 @@ impl Node {
             && self.elink.is_idle()
             && self.fetches.is_empty()
             && self.ops.is_empty()
-            && self.wakes.is_empty()
+            && self
+                .wakes
+                .keys()
+                .all(|g| self.unsettled.get(g).is_some_and(|n| *n > PATIENT_POLLS))
             && self.out.is_empty()
             && self.offer_queries.is_empty()
             && !self.recovery_busy()
@@ -888,6 +968,12 @@ impl Node {
             arm(t);
         }
         if let Some(t) = self.boxes.wake() {
+            arm(t);
+        }
+        if let Some(t) = self.changes.wake() {
+            arm(t);
+        }
+        if let Some(t) = self.deliveries.wake() {
             arm(t);
         }
         if self.link.has_frames()
@@ -943,7 +1029,7 @@ impl Node {
         if new {
             // What waited for this peer's Destination goes out now.
             let mut w = Collect::default();
-            self.host.resume(now, &mut w)?;
+            self.host.resume_to(Some(&member(&npub)), now, &mut w)?;
             self.dispatch(w, now)?;
             self.pump(now)?;
         }
@@ -960,7 +1046,7 @@ impl Node {
         self.by_dest.insert(dest, npub);
         self.lane_of.insert(npub, lane);
         let mut w = Collect::default();
-        self.host.resume(now, &mut w)?;
+        self.host.resume_to(Some(&member(&npub)), now, &mut w)?;
         self.dispatch(w, now)?;
         if self.refused.contains(&npub) {
             // A revoked contact enrolled again is allowed again (§7.9 B,
@@ -1026,18 +1112,12 @@ impl Node {
 
     /// The frames on their way to `peer` go no further.
     fn drop_frames_to(&mut self, peer: &Npub) {
-        let frames: Vec<([u8; 16], What)> = self
-            .link
-            .outbound()
-            .filter(|((p, _), _)| p == peer)
-            .map(|((_, f), o)| (*f, o.what.clone()))
-            .collect();
-        for (frame, what) in frames {
+        for (frame, what) in self.link.frames_to(peer) {
             self.link.remove(peer, &frame);
             if let What::KpFetch = what
                 && let Some(f) = self.fetches.remove(&frame)
             {
-                self.fail_op(f.op, "access_revoked");
+                self.fetch_lost(&f, "access_revoked");
             }
         }
     }
@@ -1167,7 +1247,14 @@ impl Node {
 
     fn pump(&mut self, now: u64) -> Result<()> {
         self.record_frozen(now)?;
+        // what the engine makes again of my changes that lost comes before
+        // the messages written after them
+        if !self.superseded_due.is_empty() || self.reinvite_due {
+            self.reissue_superseded(now, false)?;
+        }
+        self.changes_pump(now)?;
         self.delivery_pump(now)?;
+        self.supply_wanted()?;
         self.record_sent_welcomes(now)?;
         self.start_due_recoveries(now)?;
         for g in std::mem::take(&mut self.branch_changed) {
@@ -1192,12 +1279,18 @@ impl Node {
         self.link.pump(now, limit, &mut units);
         let handed = !units.is_empty();
         for u in units {
+            if let Some(id) = u.begins {
+                // H1: noted before it leaves
+                self.host
+                    .note_attempt(&MessageId::new(id.to_vec()), &member(&u.peer), now)?;
+            }
             self.emit(&u.peer, u.kind, u.bytes);
         }
         if crash_between && handed {
             self.hit(CrashPoint::BetweenFragments)?;
         }
         self.pump_pairs(now);
+        self.boxes.hand_out(now);
         Ok(())
     }
 
@@ -1278,7 +1371,15 @@ impl Node {
                 }
             };
             let order = match &what {
+                What::Group { group, .. } if self.has_no_copy(group, &peer) => {
+                    self.no_copy_there(&group.clone(), peer, &id, now)?;
+                    continue;
+                }
                 What::Group { .. } => self.order_of(&id)?,
+                What::Welcome { group, .. } => {
+                    self.gets_copy(&group.clone(), &peer)?;
+                    None
+                }
                 _ => None,
             };
             if let Err(e) = self.link.enqueue_in(
@@ -1295,45 +1396,54 @@ impl Node {
         Ok(())
     }
 
+    /// Messages that waited for older ones leave: their bytes come from the
+    /// engine's record.
+    fn supply_wanted(&mut self) -> Result<()> {
+        for (peer, frame, what) in self.link.take_wanted() {
+            let msg = match &what {
+                What::Group { id, .. } => self.host.frozen_message(&MessageId::new(id.to_vec()))?,
+                _ => None,
+            };
+            let Some(msg) = msg else {
+                // nobody is owed it any more
+                self.link.remove(&peer, &frame);
+                continue;
+            };
+            let TransportEnvelope::GroupMessage { transport_group_id } = msg.envelope else {
+                continue;
+            };
+            let body = EventBody {
+                kind: EventKind::Group {
+                    g: transport_group_id,
+                },
+                m: msg.payload,
+            };
+            if let Err(e) = body
+                .encode()
+                .and_then(|b| self.link.supply(&peer, FrameType::Event, frame, &b))
+            {
+                self.bump_wire(&e);
+                self.link.remove(&peer, &frame);
+            }
+        }
+        Ok(())
+    }
+
     fn wake(&mut self, group: &[u8], now: u64) {
+        self.unsettled.remove(group);
         let t = self.wakes.entry(group.to_vec()).or_insert(now);
         *t = (*t).min(now);
     }
 
-    /// One change of the group through the engine: stage (H1: freeze before
-    /// anything leaves), then transmit. Messages: [`Self::submit`].
-    fn commit_intent(&mut self, group: &[u8], intent: SendIntent, now: u64) -> Result<()> {
-        let gid = GroupId::new(group.to_vec());
-        // `FORKED`: nothing is staged or sent until the copy is repaired
-        // (spec §6.7; the engine refuses too, ADR-021 item 10).
-        if self.group_status(group)? == GroupStatus::Forked {
-            self.bump("send_refused_forked");
-            return Err(NodeError::Refused("group_forked"));
-        }
-        if self.every_other_member_refused(&gid)? {
-            self.bump("access_revoked_refused");
-            return Err(NodeError::AccessRevoked);
-        }
-        let result = self.host.engine.send(intent)?;
-        self.hit(CrashPoint::AfterSendBeforeFreeze)?;
-        let fanout = self.host.freeze_result(&gid, result, now)?;
-        self.hit(CrashPoint::AfterFreezeBeforeTransmit)?;
-        self.record_frozen(now)?;
-        let mut w = Collect::default();
-        if let Some(mut f) = fanout {
-            self.host.transmit(&mut f, now, &mut w)?;
-        }
-        self.dispatch(w, now)?;
-        self.drain_events()?;
-        self.wake(group, now);
-        self.pump(now)
-    }
-
     // ---------------------------------------------------- user operations
 
-    fn new_op(&mut self, kind: OpKind, members: &[Npub]) -> OpId {
-        let op = self.next_op;
+    fn new_op_id(&mut self) -> OpId {
         self.next_op += 1;
+        self.next_op
+    }
+
+    fn new_op(&mut self, kind: OpKind, members: &[Npub]) -> OpId {
+        let op = self.new_op_id();
         self.ops.insert(
             op,
             Op {
@@ -1351,6 +1461,10 @@ impl Node {
     /// Creates a group with `members` (1:1 = one member): fetches a
     /// KeyPackage from each over `KP_FETCH`, then founds the group and
     /// sends the Welcomes. Completes with [`NodeEvent::GroupCreated`].
+    ///
+    /// It is founded when all of them have answered, or a minute after the
+    /// first did ([`crate::GATHER_MS`]); the others are invited when they are
+    /// heard ([`NodeEvent::Change`]). A restart in between changes nothing.
     pub fn create_group(
         &mut self,
         name: &str,
@@ -1363,7 +1477,8 @@ impl Node {
 
     /// [`Self::create_group`] with KeyPackages already in hand for further
     /// members (Phase 4: the KeyPackage an `ENROLL_REQ` carries). Each is
-    /// checked as a fetched one is, against the account it names.
+    /// checked as a fetched one is, against the account it names. With
+    /// nobody to ask the group is founded at once.
     pub fn create_group_with(
         &mut self,
         name: &str,
@@ -1374,23 +1489,101 @@ impl Node {
     ) -> Result<OpId> {
         self.alive()?;
         let extra = self.check_supplied(key_packages, now)?;
-        let op = self.new_op(
-            OpKind::Create {
-                name: name.to_owned(),
-                admins: admins.to_vec(),
-                extra,
-            },
-            members,
-        );
         if members.is_empty() {
-            self.execute_if_ready(op, now)?;
+            let op = self.new_op_id();
+            self.found_at_once(op, name, extra, admins, now)?;
+            self.pump(now)?;
+            return Ok(op);
         }
-        self.pump(now)?;
-        Ok(op)
+        let who = self.change_members(members, &extra, admins);
+        self.propose_members(None, Some(name), &who, now)
     }
 
-    /// Adds `members` to a group (KeyPackages first). Completes with
-    /// [`NodeEvent::Invited`].
+    /// Those a change is about: `members`, to be asked for their
+    /// KeyPackages, and the owners of `extra`.
+    fn change_members(
+        &self,
+        members: &[Npub],
+        extra: &[KeyPackage],
+        admins: &[Npub],
+    ) -> Vec<ChangeMember> {
+        let mut who: Vec<ChangeMember> = members
+            .iter()
+            .map(|n| ChangeMember {
+                npub: *n,
+                admin: admins.contains(n),
+                kp: None,
+            })
+            .collect();
+        for kp in extra {
+            if let Some(npub) = inim_mls::cgka_engine::key_package_member_id(kp)
+                .ok()
+                .and_then(|m| npub_of(&m))
+            {
+                who.retain(|m| m.npub != npub);
+                who.push(ChangeMember {
+                    npub,
+                    admin: admins.contains(&npub),
+                    kp: Some(kp.bytes.clone()),
+                });
+            }
+        }
+        who
+    }
+
+    fn found_group(
+        &mut self,
+        name: &str,
+        members: Vec<KeyPackage>,
+        admins: &[Npub],
+    ) -> Result<(GroupId, Collect)> {
+        let mut w = Collect::default();
+        let req = CreateGroupRequest {
+            name: name.to_owned(),
+            description: String::new(),
+            members,
+            required_features: vec![],
+            app_components: vec![],
+            initial_admins: admins.iter().map(member).collect(),
+        };
+        let gid = self.host.create_group(req, &mut w)?;
+        Ok((gid, w))
+    }
+
+    fn found_at_once(
+        &mut self,
+        op: OpId,
+        name: &str,
+        members: Vec<KeyPackage>,
+        admins: &[Npub],
+        now: u64,
+    ) -> Result<()> {
+        match self.found_group(name, members, admins) {
+            Ok((gid, w)) => {
+                self.dispatch(w, now)?;
+                let g = gid.as_slice().to_vec();
+                self.wake(&g, now);
+                self.events.push(NodeEvent::GroupCreated {
+                    op,
+                    group: g.clone(),
+                });
+                if let Some(k) = self.enroll_create.take() {
+                    self.enroll_group_created(k, &g, now)?;
+                }
+            }
+            Err(_) => {
+                self.bump("create_refused");
+                self.events.push(NodeEvent::OpFailed {
+                    op,
+                    reason: "engine_refused",
+                });
+            }
+        }
+        self.drain_events()
+    }
+
+    /// Adds `members` to a group (KeyPackages first; one that is away is
+    /// invited when it is heard). Completes with [`NodeEvent::Invited`].
     pub fn invite(&mut self, group: &[u8], members: &[Npub], now: u64) -> Result<OpId> {
         self.invite_with(group, members, Vec::new(), now)
     }
@@ -1405,18 +1598,8 @@ impl Node {
     ) -> Result<OpId> {
         self.alive()?;
         let extra = self.check_supplied(key_packages, now)?;
-        let op = self.new_op(
-            OpKind::Invite {
-                group: group.to_vec(),
-                extra,
-            },
-            members,
-        );
-        if members.is_empty() {
-            self.execute_if_ready(op, now)?;
-        }
-        self.pump(now)?;
-        Ok(op)
+        let who = self.change_members(members, &extra, &[]);
+        self.propose_members(Some(group), None, &who, now)
     }
 
     /// Checks KeyPackages supplied by the caller as a fetched one is
@@ -1447,23 +1630,16 @@ impl Node {
         Ok(op)
     }
 
-    pub fn remove(&mut self, group: &[u8], members: &[Npub], now: u64) -> Result<()> {
-        self.alive()?;
-        let intent = SendIntent::RemoveMembers {
-            group_id: GroupId::new(group.to_vec()),
-            members: members.iter().map(member).collect(),
-        };
-        self.commit_intent(group, intent, now)
+    /// Removes `members` from a group. A message sent after this returned is
+    /// never encrypted for them, also when the change has to wait for its
+    /// turn (Phase 5 patch 2).
+    pub fn remove(&mut self, group: &[u8], members: &[Npub], now: u64) -> Result<OpId> {
+        let who = self.change_members(members, &[], &[]);
+        self.propose(group, ChangeKind::Remove, None, &who, now)
     }
 
-    pub fn rename(&mut self, group: &[u8], name: &str, now: u64) -> Result<()> {
-        self.alive()?;
-        let intent = SendIntent::UpdateGroupData {
-            group_id: GroupId::new(group.to_vec()),
-            name: Some(name.to_owned()),
-            description: None,
-        };
-        self.commit_intent(group, intent, now)
+    pub fn rename(&mut self, group: &[u8], name: &str, now: u64) -> Result<OpId> {
+        self.propose(group, ChangeKind::Rename, Some(name), &[], now)
     }
 
     /// Sends a chat message (kind 9). `created_at` (seconds) is fixed by the
@@ -1668,7 +1844,7 @@ impl Node {
 
     fn start_fetch(&mut self, op: OpId, peer: Npub, tries: u32) {
         if self.refused.contains(&peer) {
-            self.fail_op(op, "access_revoked");
+            self.fetch_lost(&Fetch { op, peer, tries }, "access_revoked");
             return;
         }
         let req = random16();
@@ -1679,6 +1855,15 @@ impl Node {
             .enqueue(peer, FrameType::KpFetch, req, &body, What::KpFetch)
         {
             self.bump_wire(&e);
+        }
+    }
+
+    /// Nobody answers `f` any more.
+    fn fetch_lost(&mut self, f: &Fetch, reason: &'static str) {
+        if f.op >= changes::MEMORY_OPS {
+            self.fail_op(f.op, reason);
+        } else {
+            self.member_lost(f.op, f.peer, reason);
         }
     }
 
@@ -1705,7 +1890,7 @@ impl Node {
     }
 
     /// Responder (p3-binding §5): a fresh KeyPackage per peer, idempotent by
-    /// request id, at most two unconsumed per peer.
+    /// request id, at most two unused per peer, given out in turn.
     fn on_kp_fetch(&mut self, peer: Npub, req: [u8; 16], body: &[u8], now: u64) -> Result<()> {
         if let Err(e) = inim_wire::body::decode_empty(body) {
             self.bump_wire(&e);
@@ -1807,19 +1992,22 @@ impl Node {
                 Ok(kp) => self.kp_arrived(f.op, peer, kp, now)?,
                 Err(why) => {
                     self.bump(why);
-                    if f.tries >= KP_FETCH_ATTEMPTS {
-                        self.fail_op(f.op, why);
-                    } else {
-                        self.start_fetch(f.op, peer, f.tries + 1);
-                    }
+                    self.fetch_again(&f, why);
                 }
             },
-            KpResult::Error(_) => self.fail_op(f.op, "kp_unavailable"),
+            KpResult::Error(_) if f.op >= changes::MEMORY_OPS => {
+                self.fail_op(f.op, "kp_unavailable");
+            }
+            // it has none just now: it is asked again in a minute
+            KpResult::Error(_) => self.bump("kp_unavailable"),
         }
         Ok(())
     }
 
     fn kp_arrived(&mut self, op: OpId, peer: Npub, kp: KeyPackage, now: u64) -> Result<()> {
+        if op < changes::MEMORY_OPS {
+            return self.member_ready(op, peer, &kp, now);
+        }
         let Some(o) = self.ops.get_mut(&op) else {
             return Ok(());
         };
@@ -1845,75 +2033,19 @@ impl Node {
         let Some(o) = self.ops.remove(&op) else {
             return Ok(());
         };
-        let mut kps: Vec<KeyPackage> = o
+        let kps: Vec<KeyPackage> = o
             .members
             .iter()
             .filter_map(|m| o.kps.get(m).cloned())
             .collect();
         match o.kind {
-            OpKind::Create {
-                name,
-                admins,
-                extra,
-            } => {
-                kps.extend(extra);
-                let mut w = Collect::default();
-                let req = CreateGroupRequest {
-                    name,
-                    description: String::new(),
-                    members: kps,
-                    required_features: vec![],
-                    app_components: vec![],
-                    initial_admins: admins.iter().map(member).collect(),
-                };
-                match self.host.create_group(req, &mut w) {
-                    Ok(gid) => {
-                        self.dispatch(w, now)?;
-                        let g = gid.as_slice().to_vec();
-                        self.wake(&g, now);
-                        self.events.push(NodeEvent::GroupCreated {
-                            op,
-                            group: g.clone(),
-                        });
-                        if let Some(k) = self.enroll_create.take() {
-                            self.enroll_group_created(k, &g, now)?;
-                        }
-                    }
-                    Err(_) => {
-                        self.bump("create_refused");
-                        self.events.push(NodeEvent::OpFailed {
-                            op,
-                            reason: "engine_refused",
-                        });
-                    }
-                }
-            }
-            OpKind::Invite { group, extra } => {
-                kps.extend(extra);
-                let intent = SendIntent::Invite {
-                    group_id: GroupId::new(group.clone()),
-                    key_packages: kps,
-                    initial_admins: vec![],
-                };
-                match self.commit_intent(&group, intent, now) {
-                    Ok(()) => self.events.push(NodeEvent::Invited { op, group }),
-                    Err(NodeError::Crashed(p)) => return Err(NodeError::Crashed(p)),
-                    Err(_) => {
-                        self.bump("invite_refused");
-                        self.events.push(NodeEvent::OpFailed {
-                            op,
-                            reason: "engine_refused",
-                        });
-                    }
-                }
-            }
             OpKind::Reinvite { group, commit } => {
                 match self
                     .host
                     .engine
                     .reissue_invite_with_key_packages(&commit, kps)
                 {
-                    Ok(Some(report)) => self.on_superseded(report, now),
+                    Ok(Some(report)) => self.on_superseded(report, now)?,
                     Ok(None) => {}
                     Err(_) => self.bump("reinvite_refused"),
                 }
@@ -1931,6 +2063,32 @@ impl Node {
     /// after a join, so INIM deletes the private material itself: each one
     /// was issued to one peer for one use (p3-binding §5).
     fn consume_used_kp(&mut self, welcome: &[u8], now: u64) -> Result<()> {
+        for (k, kp) in self.kps_of_welcome(welcome)? {
+            if self.host.engine.delete_key_package(&kp).is_err() {
+                self.bump("kp_delete_failed");
+            }
+            self.db.kp_mark_consumed(&k.kp_ref, now / 1000)?;
+            self.bump("kp_consumed");
+        }
+        Ok(())
+    }
+
+    /// A Welcome this device did not join by, an offer to join anew or one of
+    /// no use: whoever made it asks for another KeyPackage if it invites
+    /// again, and the engine there takes none twice (Phase 5 patch 2: before,
+    /// it got the same one until it gave up).
+    fn spend_kp(&mut self, welcome: &[u8], now: u64) -> Result<()> {
+        for (k, _) in self.kps_of_welcome(welcome)? {
+            if self.db.kp_mark_offered(&k.kp_ref, now / 1000)? {
+                self.bump("kp_spent");
+            }
+        }
+        Ok(())
+    }
+
+    /// The issued KeyPackages, not consumed yet, that `welcome` names.
+    fn kps_of_welcome(&self, welcome: &[u8]) -> Result<Vec<(IssuedKp, KeyPackage)>> {
+        let mut out = Vec::new();
         for k in self.db.kp_unconsumed_all()? {
             let kp = KeyPackage::new(k.kp.clone()).with_protocol_profile(ProtocolProfile::Current);
             let Some(kref) = key_package_metadata(&kp)
@@ -1940,14 +2098,10 @@ impl Node {
                 continue;
             };
             if !kref.is_empty() && welcome.windows(kref.len()).any(|w| w == kref.as_slice()) {
-                if self.host.engine.delete_key_package(&kp).is_err() {
-                    self.bump("kp_delete_failed");
-                }
-                self.db.kp_mark_consumed(&k.kp_ref, now / 1000)?;
-                self.bump("kp_consumed");
+                out.push((k, kp));
             }
         }
-        Ok(())
+        Ok(out)
     }
 
     // ------------------------------------------------------------ inbound
@@ -2120,13 +2274,21 @@ impl Node {
         if let EventKind::Group { .. } = &ev.kind {
             self.remember_event(tid, id, body, Some(peer), now);
         }
+        #[cfg(feature = "sim")]
+        if self.fail_ingest > 0 {
+            self.fail_ingest -= 1;
+            self.bump("ingest_error");
+            let e = inim_mls::host::HostError::Contract("a test".into());
+            return self.not_taken(peer, id, &tid, &ev, &e, now);
+        }
         let received = match self.host.receive(msg) {
             Ok(r) => r,
-            Err(_) => {
+            Err(e) => {
                 self.bump("ingest_error");
-                return Ok(());
+                return self.not_taken(peer, id, &tid, &ev, &e, now);
             }
         };
+        self.untaken.remove(&id);
         self.bump(ingest_name(&received));
         self.hit(CrashPoint::AfterIngestBeforeStored)?;
         self.drain_events()?;
@@ -2137,6 +2299,7 @@ impl Node {
             self.recovered(gid.as_slice());
         }
         if let inim_mls::host::Received::RejoinOffered(gid) = &received {
+            self.spend_kp(&ev.m, now)?;
             let welcome_id = tid.to_vec();
             if let Some(offer) = self
                 .rejoin_offers(gid.as_slice())?
@@ -2173,12 +2336,14 @@ impl Node {
         }
         if !received.ackable() {
             self.bump("not_ackable");
+            self.not_yet(&peer, id);
             return Ok(());
         }
         if before_join(&received) {
             // The Welcome for this group is still on its way (reordering):
-            // no ACK, so the sender retries until the join has happened.
+            // not taken, so the sender retries until the join has happened.
             self.bump("before_join");
+            self.not_yet(&peer, id);
             return Ok(());
         }
         self.hit(CrashPoint::AfterIngestBeforeAck)?;
@@ -2191,6 +2356,89 @@ impl Node {
             }
         }
         Ok(())
+    }
+
+    /// Tells `peer` that this device is here and has nothing of its frame yet
+    /// (RECEIVED, with no fragment): it tries again, and sends the others,
+    /// which it would keep from a peer that is away (Phase 5 patch 2).
+    fn not_yet(&mut self, peer: &Npub, id: [u8; 16]) {
+        let nothing = AckEntry {
+            id,
+            level: AckLevel::Received,
+            frags: Some(Vec::new()),
+        };
+        self.send_ack(peer, vec![nothing], None);
+    }
+
+    /// The engine fails at what `peer` sent. For a moment that is the
+    /// device's trouble and the sender tries again; after
+    /// [`INGEST_TRIES`] times the sender is told that it is of no use, or
+    /// what the engine's record says of it.
+    fn not_taken(
+        &mut self,
+        peer: Npub,
+        id: [u8; 16],
+        tid: &[u8; 32],
+        ev: &EventBody,
+        e: &inim_mls::host::HostError,
+        now: u64,
+    ) -> Result<()> {
+        if self.untaken.len() >= 4_096 {
+            self.untaken.clear();
+        }
+        let n = self.untaken.entry(id).or_default();
+        *n += 1;
+        if *n < INGEST_TRIES || matches!(e, inim_mls::host::HostError::Storage(_)) {
+            self.not_yet(&peer, id);
+            return Ok(());
+        }
+        self.untaken.remove(&id);
+        let reason = match e {
+            inim_mls::host::HostError::Engine(e) => e.privacy_safe_kind().to_owned(),
+            _ => "contract".to_owned(),
+        };
+        match &ev.kind {
+            EventKind::Welcome => {
+                self.bump("welcome_unusable");
+                self.spend_kp(&ev.m, now)?;
+                self.remember_done(peer, id, AckLevel::Unreadable, None, now);
+                self.send_ack(
+                    &peer,
+                    vec![delivery::ack_of(id, AckLevel::Unreadable)],
+                    None,
+                );
+                self.events
+                    .push(NodeEvent::WelcomeUnusable { from: peer, reason });
+            }
+            EventKind::Group { g } => {
+                self.trouble(g, "message", reason);
+                self.answer_untaken(peer, id, *tid, g, now)?;
+            }
+        }
+        self.pump(now)
+    }
+
+    /// For a test: the engine fails at the next `n` frames.
+    #[cfg(feature = "sim")]
+    pub fn fail_ingest_for_test(&mut self, n: u32) {
+        self.fail_ingest = n;
+    }
+
+    /// For a test: the engine always has something left to settle.
+    #[cfg(feature = "sim")]
+    pub fn never_settles_for_test(&mut self, on: bool) {
+        self.never_settles = on;
+    }
+
+    /// The engine has trouble with `group`: said once per run.
+    fn trouble(&mut self, group: &[u8], what: &'static str, reason: String) {
+        if self.troubled.insert((group.to_vec(), what)) {
+            self.events.push(NodeEvent::EngineTrouble {
+                group: group.to_vec(),
+                what,
+                reason,
+            });
+        }
     }
 
     fn remember_done(
@@ -2269,6 +2517,7 @@ impl Node {
                         .ack_target(&MessageId::new(id.to_vec()), &member(&peer))?;
                     if acked == Acked::Confirmed {
                         self.bump("confirmed");
+                        self.change_applied(&id, now)?;
                         self.hit(CrashPoint::AfterConfirmBeforeWelcome)?;
                         let mut w = Collect::default();
                         self.host.deliver_owed_welcomes(&mut w)?;
@@ -2287,12 +2536,16 @@ impl Node {
                 }
                 // nobody holds a Welcome unopened: it goes on being sent
                 What::Welcome { .. } if level == AckLevel::Received => {}
+                What::Welcome { id, group } if level == AckLevel::Unreadable => {
+                    self.cannot_join(&group, peer, &id, now)?;
+                }
                 What::Welcome { id, group } => {
                     if !self.host.on_welcome_ack(&MessageId::new(id.to_vec()))? {
                         // Its invite lost to another branch: not owed now.
                         self.bump("welcome_ack_not_owed");
                         continue;
                     }
+                    self.has_joined(&group, &peer, now)?;
                     self.events.push(NodeEvent::WelcomeDelivered {
                         group: group.clone(),
                         to: peer,
@@ -2325,9 +2578,14 @@ impl Node {
     fn drain_events(&mut self) -> Result<()> {
         for ev in self.host.engine.drain_events() {
             match ev {
-                GroupEvent::AppMessageInvalidated { message_id, .. } => {
+                GroupEvent::AppMessageInvalidated {
+                    group_id,
+                    message_id,
+                    ..
+                } => {
                     if self.db.mark_invalidated(message_id.as_slice())? {
                         self.bump("invalidated");
+                        self.messages_lost(group_id.as_slice());
                         self.events.push(NodeEvent::MessageInvalidated {
                             message_id: message_id.as_slice().to_vec(),
                         });
@@ -2367,6 +2625,18 @@ impl Node {
                     intent_id,
                     ..
                 } => self.given_back(group_id.as_slice(), intent_id.as_slice())?,
+                GroupEvent::LocalGroupCopyTerminated { group_id, .. } => {
+                    self.group_moved(group_id.as_slice());
+                    self.events.push(NodeEvent::GroupEnded {
+                        group: group_id.as_slice().to_vec(),
+                    });
+                }
+                GroupEvent::LocalGroupCopyRestored { group_id, .. } => {
+                    self.group_moved(group_id.as_slice());
+                    self.events.push(NodeEvent::GroupReturned {
+                        group: group_id.as_slice().to_vec(),
+                    });
+                }
                 _ => {}
             }
         }
@@ -2375,9 +2645,10 @@ impl Node {
 
     /// An own change superseded by branch selection: tell the user what the
     /// engine decided, and do what it needs (p3-binding §12).
-    fn on_superseded(&mut self, report: SupersededIntentReport, now: u64) {
+    fn on_superseded(&mut self, report: SupersededIntentReport, now: u64) -> Result<()> {
         let group = report.group_id.as_slice().to_vec();
         self.bump("change_superseded");
+        self.change_superseded(&report, now)?;
         match report.outcome {
             SupersededIntentOutcome::Reissued => self.wake(&group, now),
             SupersededIntentOutcome::ReinviteRequired => self.reinvite_due = true,
@@ -2388,6 +2659,7 @@ impl Node {
             kind: format!("{:?}", report.kind),
             outcome: format!("{:?}", report.outcome),
         });
+        Ok(())
     }
 
     /// Own changes whose supersession arrived as events, and, from stored
@@ -2395,7 +2667,7 @@ impl Node {
     fn reissue_superseded(&mut self, now: u64, from_state: bool) -> Result<()> {
         for id in std::mem::take(&mut self.superseded_due) {
             if let Some(report) = self.host.engine.reissue_superseded_own_commit(&id)? {
-                self.on_superseded(report, now);
+                self.on_superseded(report, now)?;
             }
         }
         if from_state {
@@ -2404,11 +2676,20 @@ impl Node {
                 .engine
                 .reissue_superseded_own_commits_from_state()?
             {
-                self.on_superseded(report, now);
+                self.on_superseded(report, now)?;
             }
         }
         if std::mem::take(&mut self.reinvite_due) || from_state {
             self.recover_reinvites(now)?;
+            // nothing else may wake this node until then
+            let next = self
+                .host
+                .engine
+                .pending_reinvites()?
+                .iter()
+                .filter_map(|r| r.reinvite.as_ref().map(|x| x.next_attempt_at_ms))
+                .min();
+            self.reinvite_at(next.map(|t| t.max(now + 1_000)));
         }
         Ok(())
     }
@@ -2446,6 +2727,7 @@ impl Node {
                     .as_ref()
                     .is_some_and(|r| r.lookup_attempts >= 8)
                 {
+                    self.change_abandoned(record.commit_id.as_slice(), now)?;
                     self.events.push(NodeEvent::ChangeSuperseded {
                         group,
                         kind: "Invite".into(),
@@ -2484,7 +2766,7 @@ impl Node {
                     .engine
                     .reissue_invite_with_key_packages(&record.commit_id, Vec::new())?
                 {
-                    self.on_superseded(report, now);
+                    self.on_superseded(report, now)?;
                 }
                 continue;
             }
@@ -2510,7 +2792,7 @@ impl Node {
             return Ok(());
         };
         // Past the rewind horizon (6) nothing changes branch any more.
-        let min = epoch.0.saturating_sub(16);
+        let min = epoch.0.saturating_sub(CHECK_EPOCHS);
         for (wire, invalidated) in self.db.own_rows_since(group, min)? {
             let Ok(rec) = self.host.storage.get_message(&MessageId::new(wire.clone())) else {
                 continue;
@@ -2522,6 +2804,7 @@ impl Node {
             if off_branch && !invalidated {
                 if self.db.mark_invalidated(&wire)? {
                     self.bump("invalidated");
+                    self.messages_lost(group);
                     self.events
                         .push(NodeEvent::MessageInvalidated { message_id: wire });
                 }
@@ -2911,8 +3194,13 @@ impl Node {
     /// engine record lost its epoch (an AppMessageInvalidated not projected
     /// before a crash).
     fn check_invalidated(&mut self) -> Result<()> {
-        let mut ids = self.db.delivered_ids()?;
-        ids.extend(self.db.own_sent_wire_ids()?);
+        let mut ids = Vec::new();
+        for g in self.host.storage.list_groups()? {
+            // past the rewind horizon nothing changes branch any more
+            let epoch = self.host.engine.epoch(&g).map_or(0, |e| e.0);
+            let min = epoch.saturating_sub(CHECK_EPOCHS);
+            ids.extend(self.db.valid_since(g.as_slice(), min)?);
+        }
         for id in ids {
             if let Ok(rec) = self.host.storage.get_message(&MessageId::new(id.clone()))
                 && matches!(
@@ -3100,22 +3388,22 @@ impl Node {
             self.sync_lanes(now)?;
         }
         for (peer, frame) in self.link.due(now) {
-            let (what, attempt) = match self.link.outbound().find(|(k, _)| **k == (peer, frame)) {
-                Some((_, o)) => (o.what.clone(), o.attempt),
-                None => continue,
+            let Some((what, attempt)) = self.link.frame(&peer, &frame) else {
+                continue;
             };
+            let what = what.clone();
             let keep = match &what {
-                What::KpFetch => {
-                    if attempt >= KP_FETCH_ATTEMPTS {
-                        self.link.remove(&peer, &frame);
-                        if let Some(f) = self.fetches.remove(&frame) {
-                            self.fail_op(f.op, "kp_unavailable");
-                        }
+                // an invitation waits as long as it takes (Phase 5 patch 2)
+                What::KpFetch => match self.fetches.get(&frame).map(|f| f.op) {
+                    Some(op) if op < changes::MEMORY_OPS => true,
+                    Some(op) if attempt >= KP_FETCH_ATTEMPTS => {
+                        self.fetches.remove(&frame);
+                        self.fail_op(op, "kp_unavailable");
                         false
-                    } else {
-                        true
                     }
-                }
+                    Some(_) => true,
+                    None => false,
+                },
                 What::Group { id, .. } => {
                     self.host
                         .note_attempt(&MessageId::new(id.to_vec()), &member(&peer), now)?
@@ -3134,19 +3422,19 @@ impl Node {
             };
             if keep {
                 self.bump("retry");
-                self.link.retry(&peer, &frame);
+                self.link.retry(&peer, &frame, now);
             } else {
                 self.link.remove(&peer, &frame);
             }
         }
         for (pk, frame) in self.elink.due(now) {
-            let (what, attempt) = match self.elink.outbound().find(|(k, _)| **k == (pk, frame)) {
-                Some((_, o)) => (o.what.clone(), o.attempt),
-                None => continue,
+            let Some((what, attempt)) = self.elink.frame(&pk, &frame) else {
+                continue;
             };
+            let what = what.clone();
             if self.enroll_keep(&what, attempt, now)? {
                 self.bump("enroll_retry");
-                self.elink.retry(&pk, &frame);
+                self.elink.retry(&pk, &frame, now);
             } else {
                 self.elink.remove(&pk, &frame);
             }
@@ -3167,12 +3455,39 @@ impl Node {
                 continue;
             }
             let mut w = Collect::default();
-            match self.host.advance(&gid, now, &mut w) {
+            let turn = self.host.advance(&gid, now, &mut w);
+            let polls = self.host.only_polls();
+            #[cfg(feature = "sim")]
+            let (turn, polls) = if self.never_settles {
+                (turn.map(|_| Some(inim_mls::host::QUEUE_POLL_MS)), true)
+            } else {
+                (turn, polls)
+            };
+            match turn {
+                Ok(Some(d)) if polls && w.0.is_empty() => {
+                    // Something is left that the engine cannot settle: by
+                    // and by it is asked more seldom, until something new
+                    // comes ([`Self::wake`]).
+                    let n = self.unsettled.entry(g.clone()).or_default();
+                    *n += 1;
+                    let more = n.saturating_sub(PATIENT_POLLS).min(12);
+                    let d = (d.max(1) << more).min(POLL_CAP_MS);
+                    self.wakes.insert(g, now + d);
+                }
                 Ok(Some(d)) => {
                     self.wakes.insert(g, now + d.max(1));
                 }
-                Ok(None) => {}
-                Err(_) => self.bump("advance_error"),
+                Ok(None) => {
+                    self.unsettled.remove(&g);
+                }
+                Err(e) => {
+                    self.bump("advance_error");
+                    let reason = match e {
+                        inim_mls::host::HostError::Engine(e) => e.privacy_safe_kind().to_owned(),
+                        _ => "storage".to_owned(),
+                    };
+                    self.trouble(gid.as_slice(), "group", reason);
+                }
             }
             self.dispatch(w, now)?;
             for other in self.host.take_pending_groups() {
@@ -3182,6 +3497,7 @@ impl Node {
             self.look_at_outbox(gid.as_slice());
         }
         self.expire_offer_queries(now);
+        self.changes_tick(now)?;
         self.drain_events()?;
         self.project(now)?;
         self.recovery_tick(now)?;
@@ -3195,54 +3511,13 @@ impl Node {
         self.pump(now)
     }
 
-    /// Secondary targets of a commit past `sync_window` are abandoned (an
-    /// application message's: [`Self::maintain_app_targets`]); expired issued
+    /// Once a minute: the engine's own changes that lost, what waited too
+    /// long ([`Self::sweep`]), KeyPackages asked for in vain; expired issued
     /// KeyPackages are deleted.
     fn maintain(&mut self, now: u64) -> Result<()> {
         self.reissue_superseded(now, true)?;
-        self.maintain_app_targets(now)?;
-        let fanouts: Vec<OutboundFanout> = self.host.engine.outbound_fanouts()?;
-        for f in fanouts {
-            let accepted = f
-                .target_statuses()
-                .iter()
-                .any(|s| matches!(s, FanoutTargetStatus::Accepted));
-            // A commit keeps the targets of members who left until
-            // `sync_window` (D07 finding 9c): a member removed on our branch
-            // while it sat on a rival one learns of it only from our commits.
-            if !accepted
-                || f.application_message().is_some()
-                || !f
-                    .first_attempt_at_ms()
-                    .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS))
-            {
-                continue;
-            }
-            let mut gone = Vec::new();
-            for i in f.outstanding_target_indexes() {
-                let Some(m) = f.target_endpoint(i).and_then(|e| member_of(e).ok()) else {
-                    continue;
-                };
-                gone.push(m);
-            }
-            if gone.is_empty() {
-                continue;
-            }
-            let id = f.message_id().clone();
-            let n = self.host.abandon_targets(&id, &gone)?;
-            if n > 0 {
-                self.bump("abandoned_targets");
-                let frame = match <[u8; 32]>::try_from(id.as_slice()) {
-                    Ok(x) => frame_id_of(&x),
-                    Err(_) => continue,
-                };
-                for m in &gone {
-                    if let Some(p) = npub_of(m) {
-                        self.link.remove(&p, &frame);
-                    }
-                }
-            }
-        }
+        self.sweep(now)?;
+        self.maintain_changes(now)?;
         for k in self.db.kp_unconsumed_all()? {
             if k.not_after.saturating_mul(1000) <= now {
                 let kp =

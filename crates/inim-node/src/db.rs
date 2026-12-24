@@ -8,7 +8,8 @@
 //! `rotate`); transport offers, owed card updates and lane migration
 //! (migration 0007, module `offer`); the request box (migration 0010, module
 //! `request_box`); what became of every own message (migration 0011, module
-//! `delivery`). Opened through
+//! `delivery`); own changes of groups (migration 0012, module `changes`).
+//! Opened through
 //! `inim-core` (SQLCipher, key derived from the profile root key with
 //! `INIM/db/core/v1`, migrations).
 
@@ -21,6 +22,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Dest, NodeError, Npub, Result};
 
+mod changes;
 mod delivery;
 mod enroll;
 mod links;
@@ -29,6 +31,7 @@ mod request_box;
 mod rotate;
 mod standing;
 
+pub use changes::{ChangeKind, ChangeMember, ChangeRow, Stage};
 pub use delivery::{DeliveryRow, Fate, OwnEvent, PendingRow, Stored};
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
 pub use links::{LinkOutRow, RevocationRow};
@@ -202,11 +205,13 @@ impl Db {
             .optional()?)
     }
 
-    /// Distinct unconsumed KeyPackages issued to `peer`, newest first.
+    /// Distinct KeyPackages issued to `peer` that no Welcome has come for, the
+    /// one given out longest ago first.
     pub fn kp_unconsumed(&self, peer: &Npub) -> Result<Vec<IssuedKp>> {
         let mut st = self.c().prepare(
-            "SELECT kp_ref, kp, not_after, max(issued_at) AS t FROM kp_issued
-             WHERE peer = ?1 AND consumed_at IS NULL GROUP BY kp_ref ORDER BY t DESC",
+            "SELECT kp_ref, kp, not_after, max(rowid) AS t FROM kp_issued
+             WHERE peer = ?1 AND consumed_at IS NULL AND offered_at IS NULL
+             GROUP BY kp_ref ORDER BY t",
         )?;
         let rows = st.query_map(params![&peer[..]], |r| {
             Ok(IssuedKp {
@@ -261,6 +266,16 @@ impl Db {
             params![&kp_ref[..], now_secs as i64],
         )?;
         Ok(())
+    }
+
+    /// A Welcome came for it that this device did not join by: it is given
+    /// out no more.
+    pub fn kp_mark_offered(&self, kp_ref: &[u8; 32], now_secs: u64) -> Result<bool> {
+        Ok(self.c().execute(
+            "UPDATE kp_issued SET offered_at = ?2
+             WHERE kp_ref = ?1 AND consumed_at IS NULL AND offered_at IS NULL",
+            params![&kp_ref[..], now_secs as i64],
+        )? > 0)
     }
 
     pub fn kp_delete(&self, kp_ref: &[u8; 32]) -> Result<()> {
@@ -394,23 +409,16 @@ impl Db {
         Ok(n == 1)
     }
 
-    /// Transport ids of own rows not marked invalidated (restart check
-    /// against the engine).
-    pub fn own_sent_wire_ids(&self) -> Result<Vec<Vec<u8>>> {
+    /// The ids the engine knows rows of `group` by, of `min_epoch` or later
+    /// and not marked invalidated (restart check against the engine): what
+    /// came by its message id, own ones by their transport id.
+    pub fn valid_since(&self, group: &[u8], min_epoch: u64) -> Result<Vec<Vec<u8>>> {
         let mut st = self.c().prepare(
-            "SELECT wire_id FROM messages
-             WHERE direction = 'out' AND state = 'sent' AND wire_id IS NOT NULL",
+            "SELECT CASE direction WHEN 'in' THEN message_id ELSE wire_id END AS id
+             FROM messages WHERE group_id = ?1 AND epoch >= ?2
+               AND state IN ('delivered', 'sent') AND id IS NOT NULL",
         )?;
-        let rows = st.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
-    /// Message ids of delivered rows (restart check against the engine).
-    pub fn delivered_ids(&self) -> Result<Vec<Vec<u8>>> {
-        let mut st = self.c().prepare(
-            "SELECT message_id FROM messages WHERE state = 'delivered' AND message_id IS NOT NULL",
-        )?;
-        let rows = st.query_map([], |r| r.get(0))?;
+        let rows = st.query_map(params![group, min_epoch as i64], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 

@@ -30,6 +30,15 @@ Measured with a probe on the simulated network, optimised build.
 | R-5 | The first retry comes after 3 s, whatever the network. Typical I2P round trips are seconds, so most messages would go out two or three times. | 20 texts took 20, 21, 40, 56, 67 datagrams at one-way delays of 0.25, 1, 2, 4, 8 s |
 | R-6 | A message the engine queued and refused later (its author was removed meanwhile) vanished: the engine's `QueuedIntentRefused` was not read. | — |
 | R-7 | While a message waits behind an own change that an absent contact has not taken, the node wakes **five times a second**, for days if need be (`QUEUE_POLL_MS` = 200): a phone's battery. Found while P5.1 was tested, and fixed in it. | 18 000 wakes an hour; now 70 to 120 |
+| R-8 | A contact that does not answer gets everything that waits for it, over and over. | in a day: 1 message 150 datagrams, 20 messages 2 100, 64 or more 5 400 (2.4 MB); 20 messages of 10 kB 3 700 (18 MB) |
+| R-9 | Thousands of messages that wait make the node slow: each one written is the dearer the more there are, and once a minute all are read. | 7, 19, 28 ms a message with 1 000, 2 000, 3 000 waiting; also when all arrive: 10 ms at 500 messages of an epoch, 52 ms at 3 000 (the engine reads through an epoch's messages at every step) |
+| R-10 | An invitation to somebody who is away fails after three minutes, a founding with one of three away fails for all, and a restart forgets both without a word. | 175 s; 285 s |
+| R-11 | A Welcome the invitee cannot join from (its keys are gone) is sent for ever; neither side is told. | 146 errors a day |
+| R-12 | A member that lost more than 1 000 messages of one author in a row never reads another one of that epoch (`DEFAULT_MAXIMUM_FORWARD_DISTANCE` of OpenMLS). It happens when they expired while it was away. | 990 lost: the next is read; 1 010: none ever |
+| R-13 | A group with nobody else in it (founded alone, or the last member removed): its next change is never confirmed, since nobody can take it, and every later one is refused. | — |
+| R-14 | A change the engine had kept in its queue is made twice when the node starts again before somebody took it (latent since Phase 3: the fanout did not name the queue entry). | — |
+
+R-8 … R-14 were found by the research for P5.2, on `30c21ea`.
 
 Smaller gaps: message states are only sent, delivered, invalidated, for the
 whole message, not per recipient; no read receipts; `SYNC_REQ`/`SYNC_RESP`
@@ -52,9 +61,9 @@ timeout of 9 s and adapts it (RFC 6298).
 | Patch | What | Register rows |
 |---|---|---|
 | **P5.1 "Delivered means stored"** — **complete** (CI run 51563252396) | receivers answer truthfully (stored, held, unreadable); what a member could not read is encrypted again; the order window; a message is stored before the engine gets it and waits there if the engine cannot take it; the state of every message at every recipient, with a reason when it failed (R-1, R-2, R-3, R-6) | part of AC-P5-D04 (READ is P5.5's); closes no row |
-| P5.2 outbox | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown | AC-P5-D03, D05 |
+| **P5.2 outbox** | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown (R-8 … R-14) | AC-P5-D03, D05 |
 | P5.3 pace | timeout from the measured round trip (RFC 6298), start value for I2P, window, early retransmit; the reset limiter (R-5) | AC-P5-D06 |
-| P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10) | AC-P5-D07 |
+| P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 6 changes further while they were apart (P5.2, finding 1) | AC-P5-D07 |
 | P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon | AC-P5-D04, AC-T-24, AC-T-28 |
 | P5.6 on the stand | two real routers: rows of §15.1 for Phase 5, the MVP gate | AC-P5-D01, D02, D08, AC-T-11 … 15, AC-MVP-01 … 08, 10 |
 
@@ -116,10 +125,104 @@ up the others: their queues are their own.
 would go on retrying; all nodes of a conversation have to be updated
 together. INIM is not released.
 
-## 5. Risks
+## 5. P5.2 — design
+
+**One queue per group, of messages and changes.** MLS lets a member have one
+change of a group under way, and that one counts when another member has it.
+A second one was refused, also "remove Bob". Now each change is a row
+(`changes`, migration 0012) before anything else happens, and takes its turn
+among the messages in the order the user wrote them, over restarts. A
+change is `gathering` (KeyPackages), `queued`, `sent`, `applied`, or `failed`
+with a reason; `Node::changes`, `Node::cancel_change`, event `Change`. The
+engine's own fanout names the row, so that a crash at any point is made good
+without doing the change twice.
+
+**"Remove Bob" holds from the moment it is said.** What is written after it is
+encrypted only for the others: the engine gets the list of readers
+(`only_to_members`) with every first encryption. If the removal lost to
+another branch it is made again there, before the messages. If it fails for
+good (I am no admin any more), what was written after it goes to nobody: it
+has failed with `not_removed`, and the user decides.
+
+**An invitation waits for the invited.** The KeyPackage is asked for as long as
+it takes, by the pace for absent contacts. Of several, those whose
+KeyPackages are there are invited a minute after the first; the others get an
+invitation of their own when they are heard. A KeyPackage is given out for
+one Welcome only: one that a Welcome came for, joined or not, is not given
+out again.
+
+**A contact that is away is asked, not flooded.** After 4 attempts without any
+sign of it, one unit of the oldest frame and one unit of another, each in its
+turn, are all it gets: 10 minutes apart at most, an hour after the first day;
+something new makes the node ask at once, if it did not in the last 30 s. When
+it is heard, everything leaves in order. A device that gets something it can
+do nothing with yet says so (`RECEIVED` with an empty list), so that it is
+not taken for one that is away.
+
+**Waiting costs nothing.** While every member this device reaches has its
+window of 64 full, a message is not encrypted: it is a row. It can be
+withdrawn without a trace, and is encrypted for the group of the day it
+leaves. The bytes of frames that wait stay in the engine's record; what is
+owed is looked up in the database, not by reading every fanout.
+
+**New keys.** After 500 own messages in an epoch, or 30 days in it, the node
+gives its leaf new keys by itself (a self-update): a new epoch, so a gap
+never reaches the 1 000 of R-12, and an attacker that once read the keys is
+out again. It waits until nothing else is under way.
+
+**A message costs what the first one did.** The engine keeps an own message
+as `Sent` for ever, takes that for something that may have to be settled, and
+reads through all of the last six epochs at every step. As soon as it is
+frozen the host now puts it down as one of another member that was read: it
+weighs as much between two branches, and its place in the sender ratchet
+stays used.
+
+**A branch that lost.** Its messages go again after 30 s, for those they were
+written for, behind what the engine makes again of the changes. Who had
+them has them back; the same Marmot event, so nobody has them twice.
+
+**Withdrawing.** `Node::cancel_message` says what it could do: `gone` (it never
+left: it is forgotten), or who may have it and who has it. That a unit is
+about to leave is noted before it does, so the answer is true after a crash
+too. `Node::cancel_change`: until it is made.
+
+Members choose between two branches of a group by the messages on them, too
+(ADR-022): a message that some have and others never get can keep the group
+split for good. So whoever is not to get a message that has left gets another
+one of the same author and epoch: one that is on its way anyway, or an empty
+one (`inim.blank.v1`), sent then. If the group has moved on to another epoch
+and there is none, the message cannot be withdrawn (`already_sent`).
+
+**A second look.** A member that comes back after several changes and finds
+two branches weighs them all at once, and the engine then counts messages of
+the past they have in common for the shorter one alone (p5-results, finding
+13): it went another way than everybody else, and stayed there until the next
+change of the group. When a branch the engine has parked goes further than
+the one it is on, the host has it weigh them once more, from where it is now.
+
+**What cannot work is said.** A Welcome that cannot be joined is answered
+`UNREADABLE`; the inviter removes the member and invites it anew, once, by
+itself, and tells the user (`WelcomeFailed`; there: `WelcomeUnusable`). A
+message the engine fails at three times is answered by what its record says.
+`EngineTrouble`, `GroupEnded`, `GroupReturned`. A commit nobody is owed counts
+at once (R-13). A commit stays owed to everybody who is still a member, also
+after 14 days: without it the member cannot go on.
+
+**The router's netdb.** At most 8 actions are under way at a time, as many as
+the router takes; the reading of my own request box goes first. When nobody
+could be asked, because the router has no tunnels yet, and somebody waits at
+the screen, the request box is tried again after 30 s and not after 5 min
+(proposed by the first expert, p4-box-transport.md §5).
+
+**Not here.** What to show and when to notify is the client's. Priorities
+between groups: P5.3, with the pace.
+
+## 6. Risks
 
 | Risk | Handling |
 |---|---|
 | Encrypting again wears the ratchet and doubles traffic in a large group | bounded per recipient; only messages older than 5 epochs, or lost out of order, which the window prevents |
 | A held message is never read (the missing commit never comes) | the state says `received`, not `delivered`; after 14 days `expired`; P5.4 lets it be fetched from anyone |
+| New keys while two members change the group at once | the self-update waits until no other change is under way; one that is refused is not tried again for a day |
+| A contact that is there and whose answers are lost is taken to be away | it is asked with two units at a time; the first answer that arrives ends it |
 | The window slows a contact that catches up | 64 messages in flight; P5.3 sets the pace |

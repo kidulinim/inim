@@ -1423,6 +1423,8 @@ fn dl14_sent_again_after_its_branch_lost() {
         &["bob", "carol", "dave"],
         &["alice", "carol"],
     );
+    // the node would do it by itself (patch 2)
+    net.n("alice").keep_lost_for_test();
     let side: BTreeSet<usize> = [net.idx("alice"), net.idx("bob")].into_iter().collect();
     let t0 = net.now;
     net.partitions.push(Partition {
@@ -1499,6 +1501,8 @@ fn dl14_a_branch_that_came_back() {
     }));
     let mut ids = BTreeMap::new();
     for (who, to) in [("alice", "bob"), ("bob", "alice")] {
+        // the node would send it again by itself (patch 2)
+        net.n(who).keep_lost_for_test();
         let id = say_now(&mut net, who, &g, &format!("from {who}"));
         let to = net.npub(to);
         let db = net.n(who).db();
@@ -1569,20 +1573,19 @@ fn dl21_a_waiting_node_sleeps() {
     net.crash(b);
     say_now(&mut net, "alice", &g, "one");
     let sent = wakes(&mut net);
-    let since = net.log.len();
     net.call("alice", |n, now| n.rename(&g, "while away", now))
         .expect("rename");
     let ids = write(&mut net, "alice", &g, 3, "m", 1_000);
     let behind = wakes(&mut net);
     // Bob took the change, and is gone again before the messages came
-    let commit = frames(&net, "alice", "bob", since)
-        .into_iter()
-        .map(|(_, f)| f.id)
-        .find(|id| {
-            let e = net.n("alice").db().own_event_of_frame(id).expect("db");
-            e.is_some_and(|e| e.app_event_id.is_none())
-        })
+    let commit = *net
+        .n("alice")
+        .db()
+        .old_commits(u64::MAX >> 1)
+        .expect("db")
+        .last()
         .expect("the change");
+    let commit = inim_wire::frame_id_of(&commit);
     let confirmed = net.n("alice").stat("confirmed");
     forge_ack(&mut net, "bob", "alice", commit, AckLevel::Received, None);
     let released = wakes(&mut net);

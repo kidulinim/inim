@@ -256,6 +256,19 @@ fn w1_codec() {
         ack_bad(V::map([("a", V::Array(vec![entry(2, Some(vec![0]))]))])),
         "shape"
     );
+    // an empty list: nothing is held; it too belongs to RECEIVED only
+    let nothing = enc(&V::map([("a", V::Array(vec![entry(0, Some(vec![]))]))]));
+    let nothing = AckBody::decode(&nothing).expect("an empty list");
+    assert_eq!(nothing.entries[0].frags, Some(vec![]));
+    assert_eq!(
+        ack_bad(V::map([("a", V::Array(vec![entry(1, Some(vec![]))]))])),
+        "shape"
+    );
+    let long: Vec<u64> = (0..65).collect();
+    assert_eq!(
+        ack_bad(V::map([("a", V::Array(vec![entry(0, Some(long))]))])),
+        "shape"
+    );
     assert_eq!(
         ack_bad(V::map([("a", V::Array(vec![entry(0, Some(vec![2, 1]))]))])),
         "shape"

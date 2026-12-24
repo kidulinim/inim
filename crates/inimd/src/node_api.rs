@@ -19,8 +19,9 @@ use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::{BoxReading, Direction, MessageState, OfferPolicy};
 use inim_node::{
-    Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent, OfferCheck,
-    RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState, SearchView,
+    ChangeState, Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent,
+    OfferCheck, RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState,
+    SearchView,
 };
 use inim_transport_api::{LocalId, Role};
 use serde_json::value::RawValue;
@@ -40,6 +41,18 @@ fn delivery_str(s: DeliveryState) -> &'static str {
         DeliveryState::Received => "received",
         DeliveryState::Delivered => "delivered",
         DeliveryState::Failed => "failed",
+    }
+}
+
+/// How far a change of mine got (Phase 5 patch 2).
+fn change_str(s: ChangeState) -> &'static str {
+    match s {
+        ChangeState::Gathering => "gathering",
+        ChangeState::Queued => "queued",
+        ChangeState::Sent => "sent",
+        ChangeState::Applied => "applied",
+        ChangeState::Failed => "failed",
+        ChangeState::Cancelled => "cancelled",
     }
 }
 
@@ -227,6 +240,33 @@ pub fn event_json(e: &NodeEvent) -> Value {
         } => json!({
             "type": "message.delivery", "group": h(group), "app_event_id": app_event_id,
             "npub": n(npub), "state": delivery_str(*state), "reason": reason,
+        }),
+        NodeEvent::Change {
+            change,
+            group,
+            kind,
+            state,
+            reason,
+        } => json!({
+            "type": "group.change", "change": change, "group": group.as_deref().map(h),
+            "kind": kind.as_str(), "state": change_str(*state), "reason": reason,
+        }),
+        NodeEvent::WelcomeFailed { group, to } => {
+            json!({ "type": "welcome.failed", "group": h(group), "to": n(to) })
+        }
+        NodeEvent::WelcomeUnusable { from, reason } => {
+            json!({ "type": "welcome.unusable", "from": n(from), "reason": reason })
+        }
+        NodeEvent::GroupEnded { group } => json!({ "type": "group.ended", "group": h(group) }),
+        NodeEvent::GroupReturned { group } => {
+            json!({ "type": "group.returned", "group": h(group) })
+        }
+        NodeEvent::EngineTrouble {
+            group,
+            what,
+            reason,
+        } => json!({
+            "type": "engine.trouble", "group": h(group), "what": what, "reason": reason,
         }),
         NodeEvent::ProfileUpdated { npub } => json!({ "type": "profile.updated", "npub": n(npub) }),
         NodeEvent::ChangeSuperseded {

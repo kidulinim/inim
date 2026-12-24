@@ -408,7 +408,7 @@ fn c1_restart_boundaries() {
         &mut net,
         "alice",
         CrashPoint::AfterSendBeforeFreeze,
-        |net| net.call("alice", |n, now| n.rename(&group, "r1", now)),
+        |net| net.call("alice", |n, now| n.rename(&group, "r1", now).map(|_| ())),
     );
     assert!(net.settle(600_000).expect("settle"));
     // 2. After freezing, before the first fragment.
@@ -448,7 +448,7 @@ fn c1_restart_boundaries() {
         &mut net,
         "alice",
         CrashPoint::AfterDeliveredBeforeConfirm,
-        |net| net.call("alice", |n, now| n.rename(&group, "r5", now)),
+        |net| net.call("alice", |n, now| n.rename(&group, "r5", now).map(|_| ())),
     );
     assert!(net.settle(600_000).expect("settle"));
     assert_eq!(snapshot(&mut net, "bob", &group).group_name, "r5");
@@ -567,6 +567,8 @@ fn p3_own_message_on_losing_branch() {
     net.call("alice", |n, now| n.rename(&group, "from alice 2", now))
         .expect("rename");
     net.run_for(20_000).expect("run");
+    // Dave's node would send it again by itself (Phase 5 patch 2)
+    net.n("dave").keep_lost_for_test();
     let lost = say_now(&mut net, "dave", &group, "dave on the losing branch");
     net.run_for(20_000).expect("run");
     let lost_wire = net

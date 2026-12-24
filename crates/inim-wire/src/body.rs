@@ -106,7 +106,9 @@ impl EventBody {
 /// ACK levels (§8.2; ADR-021 item 3, corrected in Phase 5 patch 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AckLevel {
-    /// With `frags`: the receiver holds these fragments. Without: it holds
+    /// With `frags`: the receiver holds these fragments, or, with an empty
+    /// list, nothing: the frame came, and it can do nothing with it yet
+    /// (Phase 5 patch 2). Without: it holds
     /// the whole frame durably but has not opened it (yet), or it took a
     /// `PING` or a `HELLO`.
     Received = 0,
@@ -125,7 +127,8 @@ pub enum AckLevel {
 pub struct AckEntry {
     pub id: [u8; 16],
     pub level: AckLevel,
-    /// Fragment indices held, for a RECEIVED of a fragmented frame.
+    /// Fragment indices held, for a RECEIVED of a fragmented frame; empty:
+    /// nothing is held, the sender is to try again.
     pub frags: Option<Vec<u16>>,
 }
 
@@ -203,8 +206,8 @@ impl AckBody {
                 None => None,
                 Some(f) => {
                     let f = f.as_array().ok_or(WireError::Shape("f is not an array"))?;
-                    if f.is_empty() || f.len() > crate::MAX_FRAGMENTS {
-                        return Err(WireError::Shape("f needs 1..=64 indices"));
+                    if f.len() > crate::MAX_FRAGMENTS {
+                        return Err(WireError::Shape("f takes 64 indices at most"));
                     }
                     let mut out = Vec::with_capacity(f.len());
                     for i in f {

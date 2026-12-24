@@ -447,7 +447,9 @@ impl Node {
         if !actions.is_empty() {
             self.boxes.others_at = Some(now);
         }
-        self.boxes.out.append(&mut actions);
+        for a in actions {
+            self.boxes.ask(a, false, now);
+        }
         if wiped {
             self.boxes.keepers.remove(id);
             self.bump("search_wiped");

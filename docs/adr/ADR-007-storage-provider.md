@@ -147,6 +147,11 @@ on Android (mlock budget). Kept.
   (rows DL11, DL12). The order of what a device made for a group
   (`own_events`) and the state of each message at each recipient
   (`delivery`) are INIM's; they hold no ciphertext and no MLS state.
+  *Phase 5 patch 2 (migration 0012):* so are the user's changes of groups
+  (`changes`, `change_members`): the engine makes one at a time, and has no
+  place for a second. A KeyPackage gathered for an invitation is kept there
+  until the invitation is made; it is public material of somebody else's.
+  The engine's queue is used only for what the engine queues by itself.
 
 ## Verification
 E-0 rows E0-2…E0-4 (contract, crash at every boundary, SIGKILL stress);

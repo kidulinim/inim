@@ -35,7 +35,8 @@
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
-#       LN1 … LN4 of WP3 patch 2)
+#       LN1 … LN4 of WP3 patch 2; the DL and OB lines of
+#       p5-test-matrix.md)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
@@ -359,6 +360,35 @@ commits_wait_for_old_messages
 a_frame_passed_over_steps_aside
 a_change_does_not_wait_for_what_is_held
 dl21_a_waiting_node_sleeps
+ob1_changes_wait_their_turn
+ob2_crashes
+ob3_kept_by_the_engine
+ob4_an_invitation_waits_for_the_invited
+ob5_founded_once
+ob6_a_change_withdrawn
+ob7_refused_and_lost_changes
+ob8_a_removal_that_lost
+ob9_a_lost_branch_goes_again
+ob10_a_message_withdrawn
+ob11_after_a_thousand_lost
+ob12_thousands
+ob13_an_absent_contact_is_asked
+ob14_an_invitation_of_no_use
+ob15_alone
+ob16_the_engine_fails
+ob17_duplicates
+ob18_the_removal_failed
+ob19_random
+ob20_never_settled
+ob23_a_key_package_is_offered_once
+ob24_not_yet
+ob25_a_withdrawn_message_and_the_branches
+ob26_looked_at_again
+ob26_lost_for_a_good_reason
+bx17_the_first_seconds
+ob21_eight_operations_at_a_time
+a_peer_that_is_away
+withdrawn_while_the_peer_is_away
 "
 
 overall="$OVERALL"
@@ -419,7 +449,8 @@ if [ -f p3-report.txt ]; then
            '^BX1 ' '^BX2 ' '^BX3 ' '^BX4 ' '^BX5 ' '^BX6 ' '^BX7 ' '^BX8 ' \
            '^BX9 ' '^BX10 ' '^BX11 ' '^BX12 ' '^BX13 ' '^BX14 ' '^BX15 ' '^BX16 ' \
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
-           '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 '; do
+           '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 ' \
+           '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^BX17 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

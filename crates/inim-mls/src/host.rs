@@ -24,10 +24,11 @@ use cgka_traits::engine_state::PendingStateRef;
 use cgka_traits::error::EngineError;
 use cgka_traits::ingest::IngestOutcome;
 use cgka_traits::storage::{
-    CommittedRosterStorage, MessageStorage, OutboundFanoutStorage, OutboundIntentStorage,
+    CommittedRosterStorage, MessageStorage, OpenMlsContentFilter, OutboundFanoutStorage,
+    OutboundIntentStorage,
 };
 use cgka_traits::transport::{TransportEnvelope, TransportMessage};
-use cgka_traits::types::{GroupId, MemberId, MessageId};
+use cgka_traits::types::{EpochId, GroupId, MemberId, MessageId};
 use cgka_traits::{
     FanoutMlsState, FanoutTargetStatus, OutboundApplicationMessage, OutboundFanout,
     TransportEndpoint, TransportPublishRequest, TransportPublishTarget,
@@ -143,6 +144,14 @@ pub struct Host {
     frozen_intents: HashSet<MessageId>,
     opened: crate::OpenedLog,
     sent_welcomes: Vec<SentWelcome>,
+    /// The change of the host's being frozen ([`Host::freeze_change`]).
+    change: Option<u64>,
+    /// See [`Host::wire_notes_attempts`].
+    wire_notes: bool,
+    /// See [`Host::only_polls`].
+    only_polls: bool,
+    /// What [`Self::weigh_again`] had weighed again already.
+    weighed: HashSet<[u8; 32]>,
 }
 
 /// A Welcome of an own invite, frozen with its commit (ADR-021 item 9: the
@@ -170,7 +179,14 @@ pub struct Frozen {
     /// The Marmot app event it carries; `None`: a commit or a proposal.
     pub app_event_id: Option<String>,
     pub recipients: Vec<MemberId>,
+    /// The entry of the engine's queue it was made from, if it waited there.
+    pub intent: Option<MessageId>,
+    /// The change of the host's it carries ([`Host::freeze_change`]).
+    pub change: Option<u64>,
 }
+
+/// Names a change of the host's in the fanout of its commit.
+const CHANGE_PREFIX: &str = "inim-change/";
 
 /// What an ACK did ([`Host::ack_target`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,7 +284,19 @@ impl Host {
             frozen_intents,
             opened,
             sent_welcomes: Vec::new(),
+            change: None,
+            wire_notes: false,
+            only_polls: false,
+            weighed: HashSet::new(),
         })
+    }
+
+    /// The wire queues what it is handed, perhaps for days, and notes each
+    /// attempt itself when it is made, before a unit leaves
+    /// ([`Self::note_attempt`]): a target without one certainly has nothing
+    /// (Phase 5 patch 2; H1 holds as before).
+    pub fn wire_notes_attempts(&mut self) {
+        self.wire_notes = true;
     }
 
     /// Founds a group (production profile: `FoundingGroupCreated`, no commit
@@ -317,7 +345,15 @@ impl Host {
                 return Err(HostError::Contract("Welcome is not a group message".into()));
             }
         };
-        let endpoints = self.recipients(gid)?.iter().map(endpoint_for).collect();
+        let mut endpoints: Vec<TransportEndpoint> =
+            self.recipients(gid)?.iter().map(endpoint_for).collect();
+        if endpoints.is_empty() {
+            // Nobody else is in the group: this device stands in, and has it
+            // ([`Self::settle_unowed`]). The engine confirms no commit without
+            // an accepted target; without one it stayed pending for ever, and
+            // every later change was refused (Phase 5 patch 2).
+            endpoints.push(endpoint_for(&self.id));
+        }
         Ok(TransportPublishRequest {
             account_id: self.id.clone(),
             message: msg,
@@ -345,10 +381,46 @@ impl Host {
         if let Some(app) = app {
             fanout.set_application_message(app)?;
         }
+        self.name_origin(&mut fanout, pending)?;
         self.engine.put_outbound_fanout(&fanout)?;
         let frozen = self.describe(&fanout)?;
         self.frozen.extend(frozen);
         Ok(fanout)
+    }
+
+    /// Writes into the fanout of a commit where it came from: the entry of
+    /// the engine's queue it was made from, which its confirmation retires
+    /// after a restart too (as MDK's own session does, mdk#2332; without it
+    /// the same change was made a second time), and the host's change.
+    fn name_origin(
+        &mut self,
+        fanout: &mut OutboundFanout,
+        pending: Option<PendingStateRef>,
+    ) -> Result<()> {
+        let Some(pending) = pending else {
+            return Ok(());
+        };
+        if let Some(intent) = self.engine.drained_queued_intent_id(pending) {
+            fanout.set_queued_intent(intent)?;
+        } else if let Some(change) = self.change {
+            fanout.set_host_change(&format!("{CHANGE_PREFIX}{change}"))?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::freeze_result`] for the host's change `change`: the commit's
+    /// fanout names it, so it is known after a crash too.
+    pub fn freeze_change(
+        &mut self,
+        gid: &GroupId,
+        change: u64,
+        result: SendResult,
+        now_ms: u64,
+    ) -> Result<Option<OutboundFanout>> {
+        self.change = Some(change);
+        let r = self.freeze_result(gid, result, now_ms);
+        self.change = None;
+        r
     }
 
     /// What `fanout` is, for [`Self::take_frozen`]; `None` for one of no
@@ -373,7 +445,10 @@ impl Host {
         };
         let mut recipients = Vec::new();
         for e in fanout.request().target.endpoints() {
-            recipients.push(member_of(e)?);
+            let to = member_of(e)?;
+            if to != self.id {
+                recipients.push(to);
+            }
         }
         Ok(Some(Frozen {
             group_id,
@@ -381,6 +456,11 @@ impl Host {
             epoch,
             app_event_id: app.map(|a| a.app_event_id.clone()),
             recipients,
+            intent: fanout.queued_intent_id().cloned(),
+            change: fanout
+                .host_change_kind()
+                .and_then(|k| k.strip_prefix(CHANGE_PREFIX))
+                .and_then(|n| n.parse().ok()),
         }))
     }
 
@@ -417,7 +497,8 @@ impl Host {
     ) -> Result<OutboundFanout> {
         let commit_id = msg.id.clone();
         let request = self.group_request(gid, msg)?;
-        let fanout = OutboundFanout::stage(request, Some(pending), Some(gid.clone()), now_ms)?;
+        let mut fanout = OutboundFanout::stage(request, Some(pending), Some(gid.clone()), now_ms)?;
+        self.name_origin(&mut fanout, Some(pending))?;
         let sealed: Vec<_> = welcomes.iter().map(crate::seal_welcome).collect();
         self.engine.bind_sealed_welcomes(&sealed, Some(&fanout))?;
         for (welcome, sealed) in welcomes.iter().zip(&sealed) {
@@ -435,7 +516,8 @@ impl Host {
 
     /// Sends the frozen bytes to every outstanding target, persisting
     /// `Attempting` before each send (a restart then knows the target may
-    /// hold the event).
+    /// hold the event), or leaving that to the wire
+    /// ([`Self::wire_notes_attempts`]).
     pub fn transmit(
         &mut self,
         fanout: &mut OutboundFanout,
@@ -449,12 +531,50 @@ impl Host {
                 .cloned()
                 .ok_or_else(|| HostError::Contract("target index".into()))?;
             let to = member_of(&endpoint)?;
-            fanout.mark_attempt_started_at(index, now_ms)?;
-            self.engine.put_outbound_fanout(fanout)?;
+            if !self.wire_notes {
+                fanout.mark_attempt_started_at(index, now_ms)?;
+                self.engine.put_outbound_fanout(fanout)?;
+            }
+            if to == self.id {
+                continue;
+            }
             wire.send(&self.id, &to, &fanout.request().message);
             sent += 1;
         }
         Ok(sent)
+    }
+
+    /// The group message `id` is owed to nobody who could take it: it counts
+    /// as taken. For a commit that means it is confirmed: there is nobody who
+    /// could have chosen another branch.
+    pub fn settle_unowed(&mut self, id: &MessageId, now_ms: u64) -> Result<Acked> {
+        let Some(fanout) = self.storage.outbound_fanout(id)? else {
+            return Ok(Acked::Unknown);
+        };
+        let Some(to) = fanout
+            .outstanding_target_indexes()
+            .first()
+            .and_then(|i| fanout.target_endpoint(*i))
+            .cloned()
+        else {
+            return Ok(Acked::Unknown);
+        };
+        let to = member_of(&to)?;
+        // the engine accepts no target that was never attempted
+        self.note_attempt(id, &to, now_ms)?;
+        self.ack_target(id, &to)
+    }
+
+    /// The group messages only this device itself stands in for.
+    pub fn unowed(&self) -> Result<Vec<MessageId>> {
+        let me = endpoint_for(&self.id);
+        Ok(self
+            .engine
+            .outbound_fanouts()?
+            .iter()
+            .filter(|f| f.target_index_of(&me).is_some())
+            .map(|f| f.message_id().clone())
+            .collect())
     }
 
     /// H2: `from` ACKed the frame `id`. The first ACK of a commit confirms
@@ -551,8 +671,10 @@ impl Host {
         if !fanout.outstanding_target_indexes().contains(&index) {
             return Ok(false);
         }
-        fanout.mark_attempt_started_at(index, now_ms)?;
-        self.engine.put_outbound_fanout(fanout)?;
+        if !self.wire_notes {
+            fanout.mark_attempt_started_at(index, now_ms)?;
+            self.engine.put_outbound_fanout(fanout)?;
+        }
         wire.send(&self.id, to, &fanout.request().message);
         Ok(true)
     }
@@ -606,6 +728,18 @@ impl Host {
         self.retire_intent_if_resolved(&fanout)?;
         self.finish_if_done(&fanout)?;
         Ok(true)
+    }
+
+    /// The own application message `id` left for nobody and never will: the
+    /// engine counts it no more when it compares branches of the group, as no
+    /// other member can (Phase 5 patch 2). Its place in this device's sender
+    /// ratchet stays used.
+    pub fn forget_unsent(&mut self, id: &MessageId) -> Result<()> {
+        if self.storage.get_message(id).is_ok() {
+            self.storage
+                .update_message_state(id, cgka_traits::message::MessageState::Failed)?;
+        }
+        Ok(())
     }
 
     /// Persists one more attempt to `to` (a retry; the first attempt is
@@ -743,15 +877,95 @@ impl Host {
     }
 
     /// H4, second half: re-send every frozen fanout's outstanding targets
-    /// with its frozen bytes, then the owed Welcomes.
+    /// with its frozen bytes, then the owed Welcomes. A target that was
+    /// attempted before is not marked again: the attempt is noted when it is
+    /// made ([`Self::note_attempt`]).
     pub fn resume(&mut self, now_ms: u64, wire: &mut dyn Wire) -> Result<usize> {
+        self.resume_to(None, now_ms, wire)
+    }
+
+    /// [`Self::resume`] for what `only` waits for, or everybody.
+    pub fn resume_to(
+        &mut self,
+        only: Option<&MemberId>,
+        now_ms: u64,
+        wire: &mut dyn Wire,
+    ) -> Result<usize> {
         let mut sent = 0;
         for mut fanout in self.engine.outbound_fanouts()? {
-            self.retire_intent_if_resolved(&fanout)?;
-            sent += self.transmit(&mut fanout, now_ms, wire)?;
+            if only.is_none() {
+                self.retire_intent_if_resolved(&fanout)?;
+            }
+            let mut marked = false;
+            for index in fanout.outstanding_target_indexes() {
+                let Some(endpoint) = fanout.target_endpoint(index).cloned() else {
+                    continue;
+                };
+                let to = member_of(&endpoint)?;
+                if only.is_some_and(|m| m != &to) {
+                    continue;
+                }
+                if !self.wire_notes && fanout.target_attempt_count(index) == 0 {
+                    fanout.mark_attempt_started_at(index, now_ms)?;
+                    marked = true;
+                }
+            }
+            if marked {
+                self.engine.put_outbound_fanout(&fanout)?;
+            }
+            for index in fanout.outstanding_target_indexes() {
+                let Some(endpoint) = fanout.target_endpoint(index) else {
+                    continue;
+                };
+                let to = member_of(endpoint)?;
+                if to != self.id && only.is_none_or(|m| m == &to) {
+                    wire.send(&self.id, &to, &fanout.request().message);
+                    sent += 1;
+                }
+            }
         }
-        sent += self.deliver_owed_welcomes(wire)?;
+        for (_, msg) in self.engine.outstanding_sent_welcomes()? {
+            let TransportEnvelope::Welcome { recipient } = &msg.envelope else {
+                return Err(HostError::Contract("owed Welcome without recipient".into()));
+            };
+            if only.is_none_or(|m| m == recipient) {
+                wire.send(&self.id, recipient, &msg);
+                sent += 1;
+            }
+        }
         Ok(sent)
+    }
+
+    /// The frozen bytes of the group message `id`, while somebody is owed it.
+    pub fn frozen_message(&self, id: &MessageId) -> Result<Option<TransportMessage>> {
+        Ok(self
+            .storage
+            .outbound_fanout(id)?
+            .map(|f| f.request().message.clone()))
+    }
+
+    /// Takes the entry `intent` out of the engine's queue: nothing was made
+    /// of it. `false`: something was, or it is not there.
+    pub fn withdraw_intent(&mut self, gid: &GroupId, intent: &MessageId) -> Result<bool> {
+        if self.frozen_intents.contains(intent)
+            || !self.engine.is_queued_outbound_intent(gid, intent)?
+            || self
+                .engine
+                .outbound_fanouts_for_group(gid)?
+                .iter()
+                .any(|f| f.queued_intent_id() == Some(intent))
+        {
+            return Ok(false);
+        }
+        self.engine.retire_drained_queued_intent(gid, intent)?;
+        Ok(true)
+    }
+
+    /// The invitee will never join from the Welcome `id`: it is not owed any
+    /// more.
+    pub fn withdraw_welcome(&mut self, id: &MessageId) -> Result<()> {
+        self.engine.withdraw_sent_welcome(id)?;
+        Ok(())
     }
 
     /// Prepares and freezes an app message (H1) without sending it.
@@ -882,6 +1096,7 @@ impl Host {
                     fanout.set_queued_intent(intent)?;
                 }
                 self.engine.put_outbound_fanout(&fanout)?;
+                self.settle_own(fanout.message_id())?;
                 self.frozen_intents.extend(intent);
                 let frozen = self.describe(&fanout)?;
                 self.frozen.extend(frozen);
@@ -892,6 +1107,22 @@ impl Host {
                 "unexpected send result {other:?}"
             ))),
         }
+    }
+
+    /// An own application message is done with as soon as it is frozen: the
+    /// engine keeps it as it keeps one of another member that was read. It
+    /// weighs as much when branches are compared, and its place in the sender
+    /// ratchet stays used. As `Sent`, the state it is made in, it makes the
+    /// engine read through every own message of the last epochs at each step
+    /// ("something may have to be settled"), so a long conversation gets
+    /// slower with each message (Phase 5 patch 2).
+    fn settle_own(&mut self, id: &MessageId) -> Result<()> {
+        use cgka_traits::message::MessageState;
+        if self.storage.get_message(id)?.state == MessageState::Sent {
+            self.storage
+                .update_message_state(id, MessageState::Processed)?;
+        }
+        Ok(())
     }
 
     /// Commit = stage (H1) + transmit.
@@ -939,12 +1170,77 @@ impl Host {
         // Drained before the call, the engine's pending set may hold `gid`
         // again now: left there, nothing would wake it.
         let again = self.collect_pending_groups(gid);
-        let wake = self.next_wake(gid)?;
+        let mut wake = self.next_wake(gid)?;
+        if (wake.is_none() || self.only_polls) && !again && self.weigh_again(gid)? {
+            wake = self.next_wake(gid)?;
+        }
+        // a slice that ran out of its budget gets on
+        self.only_polls &= !again;
         Ok(if again {
             Some(wake.map_or(QUEUE_POLL_MS, |w| w.min(QUEUE_POLL_MS)))
         } else {
             wake
         })
+    }
+
+    /// Has the engine weigh the branches of `gid` once more, if one it parked
+    /// goes further than the one it is on. Returns whether it is to.
+    ///
+    /// A device that is some changes behind weighs them all in one go, from
+    /// the oldest rival it still keeps on: messages of the past the branches
+    /// have in common count too, but only while they are within five epochs
+    /// of a branch's tip. So the shorter branch can win by messages both
+    /// have, while everybody who weighs from nearby is on the longer; and
+    /// nothing opens the question again until somebody changes the group.
+    /// From the tip it is on now there are no such messages: each fork is
+    /// decided by what came after it (p5-results, finding 13 of patch 2).
+    ///
+    /// Once for each state of affairs: a branch that is longer and lost for a
+    /// good reason stays lost.
+    fn weigh_again(&mut self, gid: &GroupId) -> Result<bool> {
+        use cgka_engine::convergence::V1_MAX_REWIND_COMMITS;
+        use cgka_traits::message::{MessageState, StoredMessagePayload};
+        use sha2::{Digest, Sha256};
+        let Ok(tip) = self.engine.epoch(gid) else {
+            return Ok(false);
+        };
+        let parked = self.storage.list_openmls_messages_in_states(
+            gid,
+            &[MessageState::ConvergenceDeferred],
+            EpochId(tip.0.saturating_sub(V1_MAX_REWIND_COMMITS)),
+            OpenMlsContentFilter::Commits,
+        )?;
+        if !parked.iter().any(|r| r.epoch >= tip) {
+            return Ok(false);
+        }
+        let mut state = Sha256::new();
+        state.update(gid.as_slice());
+        state.update(tip.0.to_be_bytes());
+        for r in &parked {
+            state.update(Sha256::digest(r.id.as_slice()));
+        }
+        if !self.weighed.insert(state.finalize().into()) {
+            return Ok(false);
+        }
+        // One commit that is to be tried again opens the question; the engine
+        // takes the others in by itself. Not one of my own: the engine knows
+        // those by the state it put them in.
+        for r in parked.iter().rev() {
+            let own = StoredMessagePayload::decode(&r.payload)
+                .map_or(true, |p| p.own_commit_stamp().is_some());
+            if !own {
+                self.storage
+                    .update_message_state(&r.id, MessageState::Retryable)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// How often the branches of a group were weighed once more, since the
+    /// host was opened ([`Self::advance`] does it by itself).
+    pub fn weighed_again(&self) -> usize {
+        self.weighed.len()
     }
 
     /// Moves the engine's pending groups into [`Self::take_pending_groups`],
@@ -989,7 +1285,6 @@ impl Host {
             .engine
             .prepare_convergence_cutoff_delay_ms(gid)
             .map_err(|e| HostError::Contract(format!("convergence: {e}")))?;
-        let mut arm = |ms: u64| wake = Some(wake.map_or(ms, |w| w.min(ms)));
         // The engine drains its queue only while the group is stable; a
         // change of mine that nobody took yet ends with an `ACK`, and the
         // node wakes the group then (Phase 5 patch 1: before, a node whose
@@ -1003,7 +1298,10 @@ impl Host {
                 .list_queued_outbound_intents(gid)?
                 .iter()
                 .any(|q| !self.frozen_intents.contains(&q.id));
-        if to_drain || self.engine.has_pending_convergence_inputs(gid)? {
+        let polls = to_drain || self.engine.has_pending_convergence_inputs(gid)?;
+        let before = wake;
+        let mut arm = |ms: u64| wake = Some(wake.map_or(ms, |w| w.min(ms)));
+        if polls {
             arm(QUEUE_POLL_MS);
         }
         if let Some(ms) = self
@@ -1015,7 +1313,15 @@ impl Host {
         if self.engine.leave_redrive_owed(gid)? {
             arm(0);
         }
+        self.only_polls = polls && before.is_none() && wake == Some(QUEUE_POLL_MS);
         Ok(wake)
+    }
+
+    /// Whether the last [`Self::advance`] asked for the next one for no other
+    /// reason than that something is left which the engine did not settle: it
+    /// may never, without something that is still to come (Phase 5 patch 2).
+    pub fn only_polls(&self) -> bool {
+        self.only_polls
     }
 
     /// Welcomes of own invites frozen since the last call.

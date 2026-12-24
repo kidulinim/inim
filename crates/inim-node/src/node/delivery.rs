@@ -14,7 +14,11 @@
 //! failed, and the user is told why.
 //!
 //! **A message is stored before the engine gets it.** One the engine cannot
-//! take yet waits in its row (`messages.pending`) and goes in order.
+//! take yet waits in its row (`messages.pending`) and goes in order, among
+//! the changes of its group (patch 2, `changes.rs`). So does one that could
+//! not leave for anybody now: it is not encrypted yet, and can be withdrawn.
+//!
+//! **A message of a branch that lost** goes again by itself (patch 2).
 
 use inim_mls::cgka_traits::engine::{SendIntent, SendResult};
 use inim_mls::cgka_traits::error::EngineError;
@@ -31,7 +35,7 @@ use inim_wire::{AckEntry, AckLevel, frame_id_of};
 use super::*;
 use crate::db::{Fate, OwnEvent, PendingRow};
 use crate::link::Order;
-use crate::{HELD_GRACE_MS, MAX_ENCRYPTIONS, PAST_EPOCHS};
+use crate::{HELD_GRACE_MS, MAX_ENCRYPTIONS, PAST_EPOCHS, RESEND_LOST_MS, SWEEP_MS};
 
 /// Frames of peers held unopened that this node keeps in mind; beyond them
 /// a peer's next question is answered from the engine's record.
@@ -65,10 +69,24 @@ pub struct Delivery {
     /// `access_revoked` (I revoked the contact), `superseded` (it was sent on
     /// a branch of the group that lost), `new_members` (it was to be
     /// encrypted again, and the group has members it was not written for),
-    /// `engine_refused`.
+    /// `not_joined` (the recipient could not join from its invitation),
+    /// `not_removed` (I wrote it after I asked to remove somebody who is
+    /// still in the group: the removal failed),
+    /// `cancelled` (I withdrew it), `engine_refused`.
     pub reason: Option<String>,
     /// When it got there, in seconds.
     pub at: u64,
+}
+
+/// What [`Node::cancel_message`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Withdrawn {
+    /// Nobody has it, and nobody will: it is forgotten.
+    pub gone: bool,
+    /// It had left for them: they may have it.
+    pub maybe: Vec<Npub>,
+    /// They have it.
+    pub has: Vec<Npub>,
 }
 
 /// A peer's frame held unopened.
@@ -99,10 +117,27 @@ pub(super) struct Deliveries {
     /// A recipient on my branch and epoch holds a message of mine: the epoch
     /// and since when.
     holding: BTreeMap<(Npub, [u8; 32]), (u64, u64)>,
+    /// Groups with own messages of a branch that lost, just marked so.
+    lost: BTreeSet<Vec<u8>>,
+    /// When they go again.
+    lost_at: BTreeMap<Vec<u8>, u64>,
+    /// Groups whose members may have changed: whom nothing is owed any more.
+    left_due: BTreeSet<Vec<u8>>,
+    /// The next look for what waited too long.
+    sweep_at: u64,
+    /// For a test: messages of a lost branch stay where they are.
+    #[cfg(feature = "sim")]
+    keep_lost: bool,
 }
 
-/// What became of handing a stored message to the engine.
-enum Handed {
+impl Deliveries {
+    pub(super) fn wake(&self) -> Option<u64> {
+        self.lost_at.values().min().copied()
+    }
+}
+
+/// What became of handing a stored message or change to the engine.
+pub(super) enum Handed {
     /// The engine has it.
     Over,
     /// Not now: it stays stored, in its place, and so do those behind it.
@@ -190,6 +225,21 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         let level = self.verdict(&wire, Some(received))?;
+        let diag = self.diag(group);
+        self.answered(peer, id, wire, group, level, diag, now);
+        Ok(())
+    }
+
+    /// Answers a frame the engine fails at, by what it has on record.
+    pub(super) fn answer_untaken(
+        &mut self,
+        peer: Npub,
+        id: [u8; 16],
+        wire: [u8; 32],
+        group: &[u8],
+        now: u64,
+    ) -> Result<()> {
+        let level = self.verdict(&wire, None)?;
         let diag = self.diag(group);
         self.answered(peer, id, wire, group, level, diag, now);
         Ok(())
@@ -315,6 +365,15 @@ impl Node {
                 &to,
                 now / 1000,
             )?;
+            let group = f.group_id.as_slice();
+            if f.app_event_id.is_some() {
+                self.group_used(group);
+            } else {
+                self.change_made(f.change, f.intent.as_ref(), group, &wire, now)?;
+            }
+            if f.recipients.is_empty() {
+                self.owed_to_nobody(f.wire_id.clone());
+            }
         }
         Ok(())
     }
@@ -323,7 +382,8 @@ impl Node {
     /// database does not know of, and the messages the engine never got.
     pub(super) fn delivery_resume(&mut self, now: u64) -> Result<()> {
         for f in self.host.engine.outbound_fanouts()? {
-            if self.db.own_event(f.message_id().as_slice())?.is_some() {
+            let known = self.db.own_event(f.message_id().as_slice())?.is_some();
+            if known && f.application_message().is_some() {
                 continue;
             }
             let Some(d) = self.host.describe(&f)? else {
@@ -332,6 +392,18 @@ impl Node {
             let Ok(wire) = <[u8; 32]>::try_from(d.wire_id.as_slice()) else {
                 continue;
             };
+            if d.app_event_id.is_none() {
+                self.change_made(
+                    d.change,
+                    d.intent.as_ref(),
+                    d.group_id.as_slice(),
+                    &wire,
+                    now,
+                )?;
+            }
+            if known {
+                continue;
+            }
             let to: Vec<(Npub, bool)> = d
                 .recipients
                 .iter()
@@ -373,6 +445,8 @@ impl Node {
         for g in self.db.pending_groups()? {
             self.outbox_add(&g);
         }
+        self.deliveries.lost = self.db.lost_groups()?.into_iter().collect();
+        self.deliveries.left_due = self.db.open_groups()?.into_iter().collect();
         Ok(())
     }
 
@@ -383,12 +457,13 @@ impl Node {
             .list_queued_outbound_intents(&GroupId::new(group.to_vec()))?)
     }
 
-    /// Messages of `group` the engine queued and has no more, without a word
+    /// What of `group` the engine queued and has no more, without a word
     /// (it drops the queue of a member that is removed and of a group copy
     /// that is replaced, and what it does say a crash can lose): they are
     /// handed over again.
     fn reconcile_queue(&mut self, group: &[u8]) -> Result<()> {
-        let said = self.db.own_queued(group)?;
+        let mut said = self.db.own_queued(group)?;
+        said.extend(self.db.change_intents(group)?);
         if said.is_empty() {
             return Ok(());
         }
@@ -401,21 +476,55 @@ impl Node {
         Ok(())
     }
 
-    /// The engine dropped the queued `intent`: if it was a message, it is
-    /// handed over again, and the engine then says what is wrong with it.
+    /// The engine dropped the queued `intent`: if it was a message or a
+    /// change of mine, it is handed over again, and the engine then says what
+    /// is wrong with it.
     pub(super) fn given_back(&mut self, group: &[u8], intent: &[u8]) -> Result<()> {
         if self.db.give_back(group, intent)? {
             self.bump("message_given_back");
             self.outbox_add(group);
-        } else {
+        } else if !self.change_given_back(group, intent)? {
             self.bump("queued_change_refused");
         }
         Ok(())
     }
 
-    fn outbox_add(&mut self, group: &[u8]) {
+    /// Something of `group` is stored for the engine: it is looked at now.
+    pub(super) fn outbox_add(&mut self, group: &[u8]) {
         self.deliveries.outbox.insert(group.to_vec());
         self.deliveries.outbox_go.insert(group.to_vec());
+    }
+
+    /// Something of `group` waits until the group changes.
+    pub(super) fn wait_in_outbox(&mut self, group: &[u8]) {
+        self.deliveries.outbox.insert(group.to_vec());
+    }
+
+    /// Whether anything of `group` waits for the engine.
+    pub(super) fn outbox_waits(&self, group: &[u8]) -> bool {
+        self.deliveries.outbox.contains(group)
+    }
+
+    /// Whether a message of `group` could not leave for anybody now: every
+    /// member this device reaches has yet to take [`crate::ORDER_WINDOW`]
+    /// others. It is not encrypted then: it costs nothing while it waits,
+    /// however many there are, and the epoch it goes in is that of the day.
+    fn held_back(&self, group: &[u8]) -> Result<bool> {
+        let gid = GroupId::new(group.to_vec());
+        let mut any = false;
+        for n in self.host.recipients(&gid)?.iter().filter_map(npub_of) {
+            if !self.dest_of.contains_key(&n)
+                || self.refused.contains(&n)
+                || self.has_no_copy(group, &n)
+            {
+                continue;
+            }
+            if self.link.has_room(&n, group) {
+                return Ok(false);
+            }
+            any = true;
+        }
+        Ok(any)
     }
 
     /// The place of an own group message, for the frame layer.
@@ -448,11 +557,15 @@ impl Node {
             self.bump("message_waits");
             return Ok(());
         }
-        let row = PendingRow {
-            app_event_id: own.app_event_id.clone(),
-            payload: own.payload.clone(),
-            kind: own.kind,
-        };
+        if self.held_back(&group)? {
+            self.bump("message_waits");
+            self.deliveries.outbox.insert(group);
+            return Ok(());
+        }
+        let row = self
+            .db
+            .pending_row(&group, &own.app_event_id)?
+            .ok_or(NodeError::Refused("no_such_message"))?;
         match self.hand_over(&group, &row, now)? {
             Handed::Over => Ok(()),
             Handed::Later => {
@@ -506,16 +619,32 @@ impl Node {
             );
             self.bump("encrypted_again");
         }
-        let intent = SendIntent::AppMessage {
-            group_id: gid.clone(),
-            payload: row.payload.clone(),
-            expected_epoch: None,
-            only_to_members: only,
-        };
-        let result = match self.host.engine.send(intent) {
-            Ok(r) => r,
-            Err(EngineError::QueuedOutboundAtCapacity { .. }) => return Ok(Handed::Later),
-            Err(e) => return Ok(Handed::Refused(e.into())),
+        // Written for the first time: for who is in the group, and nobody I
+        // have asked to remove before I wrote it.
+        let first = only.is_none() && row.kind != INIM_APP_KIND;
+        let mut tries = 0;
+        let result = loop {
+            if first {
+                let (to, unwanted) = self.readers(group, row)?;
+                if unwanted {
+                    self.bump("not_removed");
+                    return Ok(Handed::Refused(NodeError::Refused("not_removed")));
+                }
+                only = Some(to);
+            }
+            let intent = SendIntent::AppMessage {
+                group_id: gid.clone(),
+                payload: row.payload.clone(),
+                expected_epoch: None,
+                only_to_members: only.clone(),
+            };
+            match self.host.engine.send(intent) {
+                Ok(r) => break r,
+                Err(EngineError::QueuedOutboundAtCapacity { .. }) => return Ok(Handed::Later),
+                // the group changed while the engine settled it
+                Err(EngineError::AppMessageNewMembers) if first && tries < 3 => tries += 1,
+                Err(e) => return Ok(Handed::Refused(e.into())),
+            }
         };
         let queued = match &result {
             SendResult::Queued { intent_id, .. } => Some(intent_id.clone()),
@@ -538,33 +667,94 @@ impl Node {
         Ok(Handed::Over)
     }
 
+    /// Whom a message of mine that was never encrypted may reach: the members
+    /// of the group and those I am just inviting, but nobody I asked to
+    /// remove before I wrote it. The engine holds it to that, also when it
+    /// keeps the message for a while and the removal is lost or refused in
+    /// between. `true`: a removal failed, and that member is still in the
+    /// group.
+    fn readers(&self, group: &[u8], row: &PendingRow) -> Result<(Vec<MemberId>, bool)> {
+        let mut to = self.host.recipients(&GroupId::new(group.to_vec()))?;
+        to.push(self.me.clone());
+        for n in self.db.members_under_way(group)? {
+            let m = member(&n);
+            if !to.contains(&m) {
+                to.push(m);
+            }
+        }
+        let mut unwanted = false;
+        for (n, failed) in self.db.removed_before(group, row.seq, row.stored_at)? {
+            let before = to.len();
+            to.retain(|m| *m != member(&n));
+            unwanted |= failed && to.len() < before;
+        }
+        Ok((to, unwanted))
+    }
+
     /// Something changed for `group`: what waits for its engine, or was
     /// queued by it, is looked at.
     pub(super) fn look_at_outbox(&mut self, group: &[u8]) {
         self.deliveries.outbox_go.insert(group.to_vec());
     }
 
-    /// Hands over what waits, oldest first, until the engine takes no more.
+    /// Hands over what waits, messages and changes in the order they were
+    /// written, until the engine takes no more.
     fn drain_outbox(&mut self, now: u64) -> Result<()> {
         for group in std::mem::take(&mut self.deliveries.outbox_go) {
             self.reconcile_queue(&group)?;
             while self.deliveries.outbox.contains(&group) {
-                let Some(row) = self.db.next_pending(&group)? else {
-                    self.deliveries.outbox.remove(&group);
-                    break;
+                let message = self.db.next_pending(&group)?;
+                let change = self.db.next_change(&group)?;
+                let more = match (message, change) {
+                    (None, None) => {
+                        self.deliveries.outbox.remove(&group);
+                        false
+                    }
+                    (Some(m), c) if c.as_ref().is_none_or(|c| c.after_seq >= Some(m.seq)) => {
+                        if self.held_back(&group)? {
+                            break;
+                        }
+                        let handed = self.hand_over(&group, &m, now)?;
+                        self.goes_on(&handed)
+                            && match handed {
+                                Handed::Refused(e) => {
+                                    self.refused_later(&group, &m, &e, now)?;
+                                    true
+                                }
+                                _ => true,
+                            }
+                    }
+                    (_, Some(c)) => {
+                        let handed = self.hand_change(&group, &c, now)?;
+                        self.goes_on(&handed)
+                            && match handed {
+                                Handed::Refused(e) => {
+                                    self.change_refused(&c, &e, now)?;
+                                    true
+                                }
+                                _ => true,
+                            }
+                    }
+                    (Some(_), None) => false,
                 };
-                match self.hand_over(&group, &row, now)? {
-                    Handed::Over => {}
-                    Handed::Later => break,
-                    // repaired by an admin, or left: the recovery wakes it
-                    Handed::Refused(NodeError::Refused("group_forked")) => break,
-                    // the engine is in the middle of something
-                    Handed::Refused(e) if passing(&e) => break,
-                    Handed::Refused(e) => self.refused_later(&group, &row, &e, now)?,
+                if !more {
+                    break;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether what stands behind the one just handed over has its turn.
+    fn goes_on(&self, handed: &Handed) -> bool {
+        match handed {
+            Handed::Over => true,
+            Handed::Later => false,
+            // repaired by an admin, or left: the recovery wakes it
+            Handed::Refused(NodeError::Refused("group_forked")) => false,
+            // the engine is in the middle of something
+            Handed::Refused(e) => !passing(e),
+        }
     }
 
     /// The engine refused for good a message the user was told is accepted:
@@ -578,6 +768,7 @@ impl Node {
     ) -> Result<()> {
         let reason = match e {
             NodeError::AccessRevoked => "access_revoked",
+            NodeError::Refused(why @ "not_removed") => why,
             NodeError::Host(HostError::Engine(EngineError::AppMessageNewMembers)) => "new_members",
             NodeError::Host(HostError::Engine(e)) if out_of_group(e) => "not_a_member",
             _ => "engine_refused",
@@ -609,7 +800,82 @@ impl Node {
             self.link.unpark(None, &g, now);
         }
         self.deliveries.bad.clear();
+        for g in std::mem::take(&mut self.deliveries.lost) {
+            self.deliveries
+                .lost_at
+                .entry(g)
+                .or_insert(now + RESEND_LOST_MS);
+        }
+        self.owe_who_left_nothing(now)?;
+        self.resend_lost(now)?;
         self.drain_outbox(now)
+    }
+
+    /// Own messages of `group` were marked as sent on a branch that lost.
+    pub(super) fn messages_lost(&mut self, group: &[u8]) {
+        self.deliveries.lost.insert(group.to_vec());
+    }
+
+    /// Messages of a branch that lost are encrypted again on the one that
+    /// won, for those they were written for: once the group has settled, and
+    /// behind what the engine makes again of my changes.
+    fn resend_lost(&mut self, now: u64) -> Result<()> {
+        #[cfg(feature = "sim")]
+        if self.deliveries.keep_lost {
+            self.deliveries.lost_at.clear();
+        }
+        let due: Vec<Vec<u8>> = self
+            .deliveries
+            .lost_at
+            .iter()
+            .filter(|(_, t)| **t <= now)
+            .map(|(g, _)| g.clone())
+            .collect();
+        for group in due {
+            self.deliveries.lost_at.remove(&group);
+            let gid = GroupId::new(group.clone());
+            if self.out_of(&group) {
+                continue;
+            }
+            if self.group_status(&group)? != GroupStatus::Ok
+                || self.host.engine.has_pending_convergence_inputs(&gid)?
+            {
+                self.deliveries.lost_at.insert(group, now + RESEND_LOST_MS);
+                continue;
+            }
+            let since = (now / 1000).saturating_sub(SYNC_WINDOW_MS / 1000);
+            for m in self.db.lost_own(&group, since)? {
+                let again = if m.kind == INIM_APP_KIND {
+                    // of INIM's own payloads only a profile has nobody else
+                    // who sends it again
+                    let profile = MarmotAppEvent::decode(&m.payload)
+                        .is_ok_and(|e| e.first_tag_value("d") == Some(PROFILE_D_TAG));
+                    if profile {
+                        self.db.set_pending(&group, &m.app_event_id, true)?;
+                    }
+                    profile
+                } else {
+                    self.db.again_after_loss(
+                        &group,
+                        &m.app_event_id,
+                        MAX_ENCRYPTIONS,
+                        now / 1000,
+                    )? > 0
+                };
+                if again {
+                    self.bump("lost_sent_again");
+                    self.outbox_add(&group);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// For a test: messages of a branch that lost stay where they are, for
+    /// the user to send again.
+    #[cfg(feature = "sim")]
+    pub fn keep_lost_for_test(&mut self) {
+        self.deliveries.keep_lost = true;
     }
 
     /// Whether anything waits for the engine or for a member to read it.
@@ -633,6 +899,7 @@ impl Node {
         self.look_at_held(group);
         self.look_at_outbox(group);
         self.deliveries.moved.insert(group.to_vec());
+        self.deliveries.left_due.insert(group.to_vec());
     }
 
     /// The branch an own message was sent on lost and is selected again:
@@ -843,52 +1110,67 @@ impl Node {
         Ok(())
     }
 
-    /// The members an application message of mine will not reach any more:
-    /// they left, or [`crate::SYNC_WINDOW_MS`] passed since the first member
-    /// had it.
-    pub(super) fn maintain_app_targets(&mut self, now: u64) -> Result<()> {
-        let mut rosters: BTreeMap<Vec<u8>, Option<Vec<MemberId>>> = BTreeMap::new();
-        for f in self.host.engine.outbound_fanouts()? {
-            let (Some(a), Some(gid)) = (f.application_message(), f.group_id()) else {
+    /// Members that left are owed nothing any more (but for one that is being
+    /// invited anew).
+    fn owe_who_left_nothing(&mut self, now: u64) -> Result<()> {
+        for group in std::mem::take(&mut self.deliveries.left_due) {
+            let open = self.db.open_recipients(&group)?;
+            if open.is_empty() {
+                continue;
+            }
+            let gid = GroupId::new(group.clone());
+            let Some(roster) = self.host.storage.committed_roster(&gid)? else {
                 continue;
             };
-            let (app, gid) = (a.app_event_id.clone(), gid.clone());
-            let accepted = f
-                .target_statuses()
-                .iter()
-                .any(|s| matches!(s, FanoutTargetStatus::Accepted));
-            let old = accepted
-                && f.first_attempt_at_ms()
-                    .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS));
-            if !rosters.contains_key(gid.as_slice()) {
-                let r = self.host.storage.committed_roster(&gid)?;
-                rosters.insert(gid.as_slice().to_vec(), r.map(|r| r.members.ids().to_vec()));
-            }
-            let roster = rosters.get(gid.as_slice()).and_then(Option::as_ref);
-            for i in f.outstanding_target_indexes() {
-                let Some(m) = f.target_endpoint(i).and_then(|e| member_of(e).ok()) else {
-                    continue;
-                };
-                let left = roster.is_some_and(|r| !r.contains(&m));
-                let reason = match (left, old) {
-                    (true, _) => "left",
-                    (false, true) => "expired",
-                    _ => continue,
-                };
-                let Some(peer) = npub_of(&m) else { continue };
-                self.bump("abandoned_targets");
-                self.failed(gid.as_slice(), &app, &peer, reason, now)?;
-                self.host.fail_target(f.message_id(), &m)?;
-                if let Ok(w) = <[u8; 32]>::try_from(f.message_id().as_slice()) {
-                    self.link.remove(&peer, &frame_id_of(&w));
+            for peer in open {
+                if !roster.members.ids().contains(&member(&peer))
+                    && !self.db.being_invited(&group, &peer)?
+                {
+                    self.fail_open(&group, &peer, "left", now)?;
                 }
             }
         }
-        // To be encrypted again, and it never came to that (the group is not
-        // to be repaired, or this device lags behind for good).
-        let long_ago = (now / 1000).saturating_sub(SYNC_WINDOW_MS / 1000);
-        for (group, app, npub) in self.db.stale_again(long_ago)? {
-            self.failed(&group, &app, &npub, "expired", now)?;
+        Ok(())
+    }
+
+    /// Nothing more of `group` goes to `peer`, for `reason`.
+    pub(super) fn fail_open(
+        &mut self,
+        group: &[u8],
+        peer: &Npub,
+        reason: &'static str,
+        now: u64,
+    ) -> Result<()> {
+        for app in self.db.open_at(group, peer)? {
+            self.bump("abandoned_targets");
+            self.give_up(group, &app, peer, reason, now)?;
+        }
+        Ok(())
+    }
+
+    /// The message `app` does not go to `peer` any more.
+    fn give_up(
+        &mut self,
+        group: &[u8],
+        app: &str,
+        peer: &Npub,
+        reason: &'static str,
+        now: u64,
+    ) -> Result<()> {
+        self.failed(group, app, peer, reason, now)?;
+        for w in self.db.own_wires(group, app)? {
+            self.host
+                .fail_target(&MessageId::new(w.to_vec()), &member(peer))?;
+            self.link.remove(peer, &frame_id_of(&w));
+        }
+        Ok(())
+    }
+
+    /// Now and then: what waited for [`crate::SYNC_WINDOW_MS`]. The engine's
+    /// record of what is owed is not read through for it: it can be long.
+    pub(super) fn sweep(&mut self, now: u64) -> Result<()> {
+        for (peer, frame) in self.link.vain_relays() {
+            self.link.remove(&peer, &frame);
         }
         let link = &self.link;
         self.deliveries
@@ -896,22 +1178,113 @@ impl Node {
             .retain(|(p, w), _| link.has_frame(p, &frame_id_of(w)));
         self.deliveries.outbox_go = self.deliveries.outbox.clone();
         self.deliveries.outbox_go.extend(self.db.queued_groups()?);
+        if now < self.deliveries.sweep_at {
+            return Ok(());
+        }
+        self.deliveries.sweep_at = now + SWEEP_MS;
+        let long_ago = (now / 1000).saturating_sub(SYNC_WINDOW_MS / 1000);
+        for (group, app, npub) in self.db.expired(long_ago)? {
+            self.bump("abandoned_targets");
+            self.give_up(&group, &app, &npub, "expired", now)?;
+        }
+        // To be encrypted again, and it never came to that (the group is not
+        // to be repaired, or this device lags behind for good).
+        for (group, app, npub) in self.db.stale_again(long_ago)? {
+            self.failed(&group, &app, &npub, "expired", now)?;
+        }
+        for wire in self.db.old_commits(long_ago)? {
+            self.abandon_commit(&wire, now)?;
+        }
         // places older than anything that is still retried
         let before = (now / 1000).saturating_sub(4 * SYNC_WINDOW_MS / 1000);
         self.db.prune_own_events(before)?;
+        for wire in self.db.old_commits(before)? {
+            if self
+                .host
+                .storage
+                .outbound_fanout(&MessageId::new(wire.to_vec()))?
+                .is_none()
+            {
+                self.db.forget_commit(&wire)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The secondary targets of a commit past `sync_window` are given up: for
+    /// members that left, and those my own policy refuses. Whoever is still
+    /// in the group cannot go on without it, however long it was away
+    /// (patch 2).
+    fn abandon_commit(&mut self, wire: &[u8; 32], now: u64) -> Result<()> {
+        let id = MessageId::new(wire.to_vec());
+        let Some(f) = self.host.storage.outbound_fanout(&id)? else {
+            return Ok(());
+        };
+        // A commit keeps the targets of members who left until `sync_window`
+        // (D07 finding 9c): a member removed on our branch while it sat on a
+        // rival one learns of it only from our commits.
+        let accepted = f
+            .target_statuses()
+            .iter()
+            .any(|s| matches!(s, FanoutTargetStatus::Accepted));
+        if !accepted
+            || !f
+                .first_attempt_at_ms()
+                .is_some_and(|t| now >= t.saturating_add(SYNC_WINDOW_MS))
+        {
+            return Ok(());
+        }
+        let roster = match f.group_id() {
+            Some(g) if !self.out_of(g.as_slice()) => self.host.recipients(g)?,
+            _ => Vec::new(),
+        };
+        let gone: Vec<MemberId> = f
+            .outstanding_target_indexes()
+            .into_iter()
+            .filter_map(|i| f.target_endpoint(i).and_then(|e| member_of(e).ok()))
+            .filter(|m| !roster.contains(m) || npub_of(m).is_none_or(|n| self.refused.contains(&n)))
+            .collect();
+        if !gone.is_empty() && self.host.abandon_targets(&id, &gone)? > 0 {
+            self.bump("abandoned_targets");
+            for p in gone.iter().filter_map(npub_of) {
+                self.link.remove(&p, &frame_id_of(wire));
+            }
+        }
         Ok(())
     }
 
     // ------------------------------------------------- for the application
 
     /// How far my message `app_event_id` in `group` got at each recipient.
-    /// Empty while it waits for the engine: its recipients are those of the
-    /// epoch it is encrypted in.
+    /// One that waits for older ones to get there is `Queued` at the members
+    /// of the day. Empty while it waits behind a change of the group: its
+    /// recipients are those of the epoch it is encrypted in.
     pub fn deliveries(&self, group: &[u8], app_event_id: &str) -> Result<Vec<Delivery>> {
+        let rows = self.db.deliveries(group, app_event_id)?;
+        if rows.is_empty() {
+            let Some((true, at)) = self.db.own_waits(group, app_event_id)? else {
+                return Ok(Vec::new());
+            };
+            if self.db.open_change(group)? || !self.stable(&GroupId::new(group.to_vec())) {
+                return Ok(Vec::new());
+            }
+            let to = self
+                .host
+                .recipients(&GroupId::new(group.to_vec()))
+                .unwrap_or_default();
+            return Ok(to
+                .iter()
+                .filter_map(npub_of)
+                .map(|npub| Delivery {
+                    npub,
+                    state: DeliveryState::Queued,
+                    reason: None,
+                    at,
+                })
+                .collect());
+        }
         let wires = self.db.own_wires(group, app_event_id)?;
-        Ok(self
-            .db
-            .deliveries(group, app_event_id)?
+        Ok(rows
             .into_iter()
             .map(|d| Delivery {
                 npub: d.npub,
@@ -948,6 +1321,201 @@ impl Node {
         }
         self.outbox_add(group);
         self.pump(now)
+    }
+
+    /// Withdraws a message of mine: it goes to nobody any more. Whoever has
+    /// it keeps it, and what has left cannot be called back: the answer says
+    /// who may have it, and their delivery is `cancelled` (or, should they
+    /// say so later, `delivered`). A message that never left is forgotten.
+    ///
+    /// Refused (`already_sent`) when it cannot be done without harm to the
+    /// group: see [`Self::stand_in`].
+    pub fn cancel_message(
+        &mut self,
+        group: &[u8],
+        app_event_id: &str,
+        now: u64,
+    ) -> Result<Withdrawn> {
+        self.alive()?;
+        if self
+            .db
+            .own_kind(group, app_event_id)?
+            .is_none_or(|k| k == INIM_APP_KIND)
+        {
+            return Err(NodeError::Refused("no_such_message"));
+        }
+        let wires = self.db.own_wires(group, app_event_id)?;
+        let mut unsent = Vec::new();
+        for w in &wires {
+            if !self.stand_in(group, app_event_id, w, now)? {
+                unsent.push(MessageId::new(w.to_vec()));
+            }
+        }
+        if let Some(i) = self.db.own_intent(group, app_event_id)? {
+            // the engine keeps it for later; if it made a message of it
+            // already, it is one of those below
+            self.host
+                .withdraw_intent(&GroupId::new(group.to_vec()), &MessageId::new(i))?;
+        }
+        self.db.stop_own(group, app_event_id)?;
+        let mut out = Withdrawn::default();
+        for d in self.db.deliveries(group, app_event_id)? {
+            if d.fate == Fate::Delivered {
+                out.has.push(d.npub);
+                continue;
+            }
+            // one it failed at may have got it all the same
+            let mut left = matches!(d.fate, Fate::Received | Fate::Again);
+            for w in &wires {
+                left |= self.may_have_left(w, &d.npub)?;
+            }
+            if left {
+                out.maybe.push(d.npub);
+            }
+            if d.fate != Fate::Failed {
+                self.give_up(group, app_event_id, &d.npub, "cancelled", now)?;
+            }
+        }
+        for id in &unsent {
+            self.host.forget_unsent(id)?;
+        }
+        self.bump("message_cancelled");
+        out.gone = out.has.is_empty() && out.maybe.is_empty();
+        if out.gone {
+            self.db.delete_own(group, app_event_id)?;
+        }
+        self.look_at_outbox(group);
+        self.pump(now)?;
+        Ok(out)
+    }
+
+    /// The copy `wire` of my message `app` is to be withdrawn. `false`: it
+    /// left for nobody.
+    ///
+    /// Members choose between two branches of a group by the messages on
+    /// them, too: a branch weighs more when two members wrote in one epoch of
+    /// it (ADR-022). If some have a message of mine and others never get it,
+    /// they may choose differently, and the group stays split. So whoever is
+    /// not to get this one has to get another message of mine of the same
+    /// epoch: there is one on its way, or an empty one is sent now. When the
+    /// group has moved on, that is not possible any more, and neither is the
+    /// withdrawal.
+    fn stand_in(&mut self, group: &[u8], app: &str, wire: &[u8; 32], now: u64) -> Result<bool> {
+        let id = MessageId::new(wire.to_vec());
+        let Some(f) = self.host.storage.outbound_fanout(&id)? else {
+            // it is with everybody it was for, or given up there
+            return Ok(true);
+        };
+        let open = f.outstanding_target_indexes();
+        let left = f.target_statuses().iter().enumerate().any(|(i, s)| {
+            matches!(s, FanoutTargetStatus::Accepted) || f.target_attempt_count(i) > 0
+        });
+        if !left {
+            return Ok(false);
+        }
+        let Some(e) = self.db.own_event(wire)? else {
+            return Ok(true);
+        };
+        for i in open {
+            let Some(peer) = f
+                .target_endpoint(i)
+                .and_then(|t| member_of(t).ok())
+                .and_then(|m| npub_of(&m))
+            else {
+                continue;
+            };
+            let has = self
+                .db
+                .delivery(group, app, &peer)?
+                .is_some_and(|d| !matches!(d.fate, Fate::Waiting | Fate::Failed));
+            if has || self.db.has_another(group, e.epoch, app, &peer)? {
+                continue;
+            }
+            // one is for everybody
+            if self.send_blank(group, app, e.epoch, now)? {
+                break;
+            }
+            return Err(NodeError::Refused("already_sent"));
+        }
+        Ok(true)
+    }
+
+    /// Sends a message that says nothing in `epoch`, where `app` was made.
+    /// `false`: the group is not there any more, or in the middle of
+    /// something.
+    fn send_blank(&mut self, group: &[u8], app: &str, epoch: u64, now: u64) -> Result<bool> {
+        let gid = GroupId::new(group.to_vec());
+        if self.host.engine.epoch(&gid).map_or(0, |e| e.0) != epoch
+            || self.db.own_invalidated(group, app)? == Some(true)
+            || self.group_status(group)? != GroupStatus::Ok
+            || !self.stable(&gid)
+            || self.host.engine.has_pending_convergence_inputs(&gid)?
+        {
+            return Ok(false);
+        }
+        let blank = MarmotAppEvent::new(
+            hex::encode(self.npub),
+            now / 1000,
+            INIM_APP_KIND,
+            vec![vec!["d".into(), BLANK_D_TAG.into()]],
+            epoch.to_string(),
+        );
+        let row = MessageRow {
+            message_id: None,
+            group_id: group.to_vec(),
+            app_event_id: blank.id.clone(),
+            author: self.npub,
+            direction: Direction::Out,
+            kind: INIM_APP_KIND,
+            created_at: blank.created_at,
+            epoch: None,
+            payload: blank
+                .encode()
+                .map_err(|_| NodeError::Refused("app_event_encode"))?,
+            state: MessageState::Sent,
+        };
+        if !self.db.insert_own_pending(&row, now / 1000)? {
+            return Ok(false);
+        }
+        // not behind what waits: it belongs to this epoch
+        let made = match self.db.pending_row(group, &blank.id)? {
+            Some(p) => self.hand_over(group, &p, now)?,
+            None => return Ok(false),
+        };
+        let there = matches!(made, Handed::Over)
+            && self
+                .db
+                .own_wires(group, &blank.id)?
+                .first()
+                .map(|w| self.db.own_event(w))
+                .transpose()?
+                .flatten()
+                .is_some_and(|e| e.epoch == epoch);
+        if there {
+            self.bump("blank");
+        } else {
+            if let Some(i) = self.db.own_intent(group, &blank.id)? {
+                self.host.withdraw_intent(&gid, &MessageId::new(i))?;
+            }
+            self.db.stop_own(group, &blank.id)?;
+            if self.db.own_wires(group, &blank.id)?.is_empty() {
+                self.db.delete_own(group, &blank.id)?;
+            }
+        }
+        Ok(there)
+    }
+
+    /// Whether the copy `wire` of a message may have left for `peer`, in this
+    /// run or an earlier one.
+    fn may_have_left(&self, wire: &[u8; 32], peer: &Npub) -> Result<bool> {
+        let f = self
+            .host
+            .storage
+            .outbound_fanout(&MessageId::new(wire.to_vec()))?;
+        Ok(f.is_none_or(|f| {
+            f.target_index_of(&endpoint_for(&member(peer)))
+                .is_some_and(|i| f.target_attempt_count(i) > 0)
+        }))
     }
 
     /// What keeps this node from being idle, for a test that says so.
@@ -998,12 +1566,22 @@ impl Node {
     /// Messages to `peer` that wait, unsent, for older ones to get there.
     #[cfg(feature = "sim")]
     pub fn waiting_for_test(&self, peer: &Npub) -> usize {
-        self.link.waiting(peer)
+        let mut n = self.link.waiting(peer);
+        for g in &self.deliveries.outbox {
+            let to = self
+                .host
+                .recipients(&GroupId::new(g.clone()))
+                .unwrap_or_default();
+            if to.contains(&member(peer)) {
+                n += self.db.all_pending(g).map_or(0, |p| p.len());
+            }
+        }
+        n
     }
 }
 
 /// The engine's word that this device is not in the group.
-fn out_of_group(e: &EngineError) -> bool {
+pub(super) fn out_of_group(e: &EngineError) -> bool {
     matches!(e, EngineError::NotAMember { .. })
         || matches!(e, EngineError::InvalidTransition(t) if t.from == "Removed")
 }

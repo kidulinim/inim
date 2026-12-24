@@ -225,7 +225,7 @@ fn campaign_traced(seed: u64, both_sides_commit: bool, tr: &mut Trace) -> Outcom
                 let name = format!("r{step}{who}");
                 tr.note(&net, &format!("{who} renames {name}"));
                 committed(&mut net, |net| {
-                    net.call(who, |n, now| n.rename(&group, &name, now))
+                    net.call(who, |n, now| n.rename(&group, &name, now).map(|_| ()))
                 });
                 renamed += 1;
             }
@@ -254,7 +254,7 @@ fn campaign_traced(seed: u64, both_sides_commit: bool, tr: &mut Trace) -> Outcom
                 tr.note(&net, "a removes d");
                 let d: Npub = net.npub("d");
                 committed(&mut net, |net| {
-                    net.call("a", |n, now| n.remove(&group, &[d], now))
+                    net.call("a", |n, now| n.remove(&group, &[d], now).map(|_| ()))
                 });
                 removed = true;
             }
@@ -591,6 +591,9 @@ fn v3_partition_fork_deeper_branch_merges() {
     for seed in 1..=runs {
         let mut net = SimNet::new(&names, 3000 + seed).expect("net");
         let group = found(&mut net, "alice", &["bob", "carol", "dave"], &["bob"]);
+        // Since Phase 5 patch 2 Alice's node sends what she wrote on the
+        // branch that lost again: here the loss itself is looked at.
+        net.n("alice").keep_lost_for_test();
         let side: BTreeSet<usize> = [net.idx("alice"), net.idx("carol")].into_iter().collect();
         let now = net.now;
         net.partitions.push(Partition {
@@ -846,7 +849,7 @@ fn v6_policy_refusal_pauses_commits_and_ends_messages() {
     assert!(
         paused
             .iter()
-            .all(|(commit, s, n)| *commit && s.is_outstanding() && *n == 1),
+            .all(|(commit, s, n)| *commit && s.is_outstanding() && *n == 0),
         "{paused:?}"
     );
     assert_eq!(paused, paused_later, "no attempt spent while paused");

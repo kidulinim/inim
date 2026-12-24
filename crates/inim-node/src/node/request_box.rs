@@ -12,7 +12,7 @@
 //! of people I look for are read minutes apart, so that one floodfill does
 //! not learn who looks for whom.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use inim_transport_api::{FloodfillKind, NetdbAction, NetdbCopy, NetdbEvent};
 use inim_wire::contact::EXPIRY_SKEW_S;
@@ -25,7 +25,7 @@ use super::search::below;
 use super::standing::Standing;
 use super::{CrashPoint, Node, NodeEvent};
 use crate::db::{BoxReading, BoxRequestRow, Db};
-use crate::keeper::{ANSWER_MS, DAY_S, Keeper, day_of};
+use crate::keeper::{ANSWER_MS, DAY_S, Keeper, UNASKED_MS, day_of};
 use crate::{NodeError, Npub, Result};
 
 /// New requests my box's queue takes per hour, as a link's.
@@ -63,6 +63,11 @@ const PENDING: &str = "pending";
 const REJECTED: &str = "rejected";
 const USED: &str = "used";
 
+/// Actions at a time: the router runs eight, whatever the number of slots in
+/// each, and the transport hands over no more. The rest waits here, where the
+/// readings of my own box go first (Phase 5 patch 2).
+pub const MAX_NETDB: usize = 8;
+
 /// A reading of my box in progress.
 #[derive(Debug)]
 struct Reading {
@@ -70,14 +75,21 @@ struct Reading {
     left: BTreeMap<u64, usize>,
     until: u64,
     answered: bool,
+    /// Somebody could be asked.
+    asked: bool,
     by_itself: bool,
 }
 
 /// What the node keeps of both sides in memory.
 #[derive(Debug, Default)]
 pub(super) struct Boxes {
-    /// What the transport must do (ADR-025 A8, A9).
-    pub(super) out: Vec<NetdbAction>,
+    /// What the transport must do (ADR-025 A8, A9), and until when an answer
+    /// is of use: at most [`MAX_NETDB`] are handed out at a time.
+    out: VecDeque<(NetdbAction, u64)>,
+    /// Those there is room for.
+    go: Vec<NetdbAction>,
+    /// Handed out and not answered whole: token → slots left, and until when.
+    asked: BTreeMap<u64, (usize, u64)>,
     pub(super) token: u64,
     /// The searches that are open or still to be wiped.
     pub(super) keepers: BTreeMap<[u8; 16], Keeper>,
@@ -121,12 +133,61 @@ impl Boxes {
         for k in self.keepers.values() {
             arm(k.wake());
         }
+        if !self.out.is_empty() {
+            // an answer that never comes makes room too
+            arm(self.asked.values().map(|(_, t)| *t).min());
+        }
         t
+    }
+
+    /// Something for the transport to do; `first`: before all others (the
+    /// readings of my own box, which nobody else can do for me).
+    pub(super) fn ask(&mut self, a: NetdbAction, first: bool, now: u64) {
+        let a = (a, now + ANSWER_MS);
+        if first {
+            let at = self.out.iter().take_while(|(b, _)| self.is_own(b)).count();
+            self.out.insert(at, a);
+        } else {
+            self.out.push_back(a);
+        }
+        self.hand_out(now);
+    }
+
+    fn is_own(&self, a: &NetdbAction) -> bool {
+        self.reading
+            .as_ref()
+            .is_some_and(|r| r.left.contains_key(&token_of(a)))
+    }
+
+    /// The next actions there is room for go to the transport.
+    pub(super) fn hand_out(&mut self, now: u64) {
+        self.asked.retain(|_, (n, until)| *n > 0 && now < *until);
+        while self.asked.len() < MAX_NETDB
+            && let Some((a, until)) = self.out.pop_front()
+        {
+            if now >= until {
+                // whoever asked has given it up, and asks again later
+                continue;
+            }
+            self.asked
+                .insert(token_of(&a), (answers_of(&a), now + ANSWER_MS));
+            self.go.push(a);
+        }
+    }
+
+    /// One of the answers to the action `token`.
+    fn answered(&mut self, token: u64) {
+        if let Some((n, _)) = self.asked.get_mut(&token) {
+            *n = n.saturating_sub(1);
+        }
     }
 
     /// Nothing asked and unanswered.
     pub(super) fn idle(&self) -> bool {
-        self.out.is_empty() && self.reading.is_none() && !self.keepers.values().any(Keeper::busy)
+        self.out.is_empty()
+            && self.go.is_empty()
+            && self.reading.is_none()
+            && !self.keepers.values().any(Keeper::busy)
     }
 }
 
@@ -138,6 +199,20 @@ impl Boxes {
             token: u64::from_be_bytes([0, b[0], b[1], b[2], b[3], 0, 0, 0]),
             ..Boxes::default()
         }
+    }
+}
+
+fn token_of(a: &NetdbAction) -> u64 {
+    match a {
+        NetdbAction::Publish { token, .. } | NetdbAction::Fetch { token, .. } => *token,
+    }
+}
+
+/// How many answers an action gets: a reading one for every slot.
+fn answers_of(a: &NetdbAction) -> usize {
+    match a {
+        NetdbAction::Publish { .. } => 1,
+        NetdbAction::Fetch { seeds, .. } => seeds.len(),
     }
 }
 
@@ -170,7 +245,7 @@ impl Node {
             self.boxes.copied_until = 0;
             let mine = slot_seeds(&self.npub);
             self.boxes.out.retain(
-                |a| !matches!(a, NetdbAction::Fetch { seeds, .. } if seeds.contains(&mine[0])),
+                |(a, _)| !matches!(a, NetdbAction::Fetch { seeds, .. } if seeds.contains(&mine[0])),
             );
         } else if before == BoxReading::Off {
             self.read_box(now, false);
@@ -223,11 +298,12 @@ impl Node {
                 (FloodfillKind::Java, READ_FLOODFILLS_JAVA),
             ]
         };
+        let mut ask = Vec::new();
         for (kind, floodfills) in kinds {
             self.boxes.token += 1;
             let token = self.boxes.token;
             left.insert(token, usize::from(BOX_SLOTS));
-            self.boxes.out.push(NetdbAction::Fetch {
+            ask.push(NetdbAction::Fetch {
                 token,
                 seeds: seeds.clone(),
                 day: day_of(now),
@@ -239,8 +315,12 @@ impl Node {
             left,
             until: now + ANSWER_MS,
             answered: false,
+            asked: false,
             by_itself,
         });
+        for a in ask {
+            self.boxes.ask(a, true, now);
+        }
         self.boxes.own_at = Some(now);
         self.bump(if by_itself {
             "box_read_by_itself"
@@ -253,6 +333,7 @@ impl Node {
     pub fn on_netdb_event(&mut self, ev: NetdbEvent, now: u64) -> Result<()> {
         self.alive()?;
         let token = ev.token();
+        self.boxes.answered(token);
         let mine = self
             .boxes
             .reading
@@ -261,10 +342,14 @@ impl Node {
         if mine {
             if let NetdbEvent::Fetched {
                 copies,
+                asked,
                 answered_none,
                 ..
             } = &ev
             {
+                if let Some(r) = self.boxes.reading.as_mut() {
+                    r.asked |= *asked > 0;
+                }
                 self.box_answer(token, copies, *answered_none, now)?;
             }
             return self.pump(now);
@@ -325,10 +410,19 @@ impl Node {
                 self.boxes.read_at = Some(now + REPEAT_MS);
                 return Ok(());
             }
+            if !r.asked {
+                // no floodfill knows of it: not given up for the day
+                self.boxes.read_at = Some(now + HOUR_MS);
+                return Ok(());
+            }
             self.boxes.tries = 0;
             // Not before tomorrow.
             self.boxes.read_at = Some(midnight(now) + u64::from(below(MIDNIGHT_MS as u32)));
             return Ok(());
+        }
+        if !r.answered && !r.asked && self.boxes.watch_at.is_some() {
+            // somebody sits at the screen, and the router has no tunnels yet
+            self.boxes.watch_at = Some(now + UNASKED_MS);
         }
         self.plan_reading(now)
     }
@@ -673,7 +767,7 @@ impl Node {
     /// What the transport must ask or put in the network database (ADR-025
     /// A8, A9), in order.
     pub fn take_netdb_actions(&mut self) -> Vec<NetdbAction> {
-        std::mem::take(&mut self.boxes.out)
+        std::mem::take(&mut self.boxes.go)
     }
 
     /// The router's tunnels are ready (the first E5 of the run): what is due

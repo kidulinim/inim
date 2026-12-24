@@ -196,7 +196,7 @@ def ack(b):
         r = {"i": i.hex(), "l": lvl}
         if "f" in e:
             f = e["f"]
-            if not isinstance(f, list) or not 1 <= len(f) <= 64 or not all(uint(x) and x < 64 for x in f):
+            if not isinstance(f, list) or len(f) > 64 or not all(uint(x) and x < 64 for x in f):
                 raise Refused("shape", "f")
             if any(x >= y for x, y in zip(f, f[1:])) or lvl != 0:
                 raise Refused("shape", "f order/level")

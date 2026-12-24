@@ -129,3 +129,146 @@ What its rows measured:
 | DL8 | a member that reads nothing: the others have each of 12 messages within 1 s |
 | DL15, DL16 | 10 random histories, 2 713 messages, each stored at every recipient or reported as failed there (203 `superseded`, 13 `left`) |
 | DL21 | 72 to 115 wakes in an hour for an absent contact |
+
+## P5.2 — the outbox
+
+**Status:** implemented 2026-12-24 (second expert), on the close-out of P5.1;
+CI run pending. It is to close AC-P5-D03 and AC-P5-D05.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0012_changes.sql`: `changes`, `change_members`, `without_copy`, `kp_issued.offered_at`; indexes for what is owed |
+| `inim-mls` (host) | the fanout of a commit names the engine's queue entry or the host's change; what is owed to nobody is settled; the frozen bytes of one message; a queued intent and a Welcome withdrawn; attempts noted by the wire |
+| `inim-node` `node/changes.rs`, `db/changes.rs` (new) | own changes: gathering, queue, what became of them; new keys; a member that cannot join |
+| `inim-node` `node/delivery.rs` | messages and changes in one order; readers; what is not encrypted yet; a lost branch goes again; withdrawal; what is owed is read from the database |
+| `inim-node` `link.rs` | a peer that is away; waiting frames hold no bytes; an attempt is noted when a unit leaves |
+| `inim-node` `node/request_box.rs`, `keeper.rs` | at most 8 actions on the network database at a time; the first seconds of a search, when the router has no tunnels yet |
+| `inim-wire` | an empty fragment list in a RECEIVED |
+| `inimd` (`node_api.rs`; first expert's file) | events `group.change`, `welcome.failed`, `welcome.unusable`, `group.ended`, `group.returned`, `engine.trouble` |
+
+### Before and after (probe of the research, optimised build, one machine)
+
+"Before" is `30c21ea` (patch 1), the same programs on both.
+
+| What | Before | Now |
+|---|---|---|
+| a second rename, removal or invitation while the first waits for an answer | refused at once | queued, made in turn |
+| an invitation of a contact that is away | fails after 175 s | waits for it, for days and over restarts |
+| a group of three founded with one of them away | fails for all after 285 s | founded after 1 min; the third is invited when it comes |
+| a change in a group with nobody else in it | never counts, and every later one is refused | counts at once |
+| a contact away for a day, 1 message waiting | 150 datagrams | 138 (hours 2 to 24) |
+| … 20 messages | 2 100 | 276, 124 kB |
+| … 64 and more | 5 400, 2.4 MB | 276, 124 kB |
+| … 20 messages of 10 000 characters | 3 700, 18 MB | 276, 1.8 MB |
+| one message, a contact away for 60 days | 8 646 datagrams | 1 566 |
+| one more message to a contact that is away, with 1 000, 2 000, 3 000 waiting | 7, 19, 28 ms | under 1 ms |
+| ten idle minutes with as many waiting | 0.6, 1.1, 1.6 s of CPU | 3, 3, 4 ms |
+| a restart with as many | 0.5, 0.9, 1.2 s | 0.1 s |
+| a message in a conversation where all is delivered at once, after 1 000, 2 000, 3 000 (both nodes) | 12, 37, 52 ms | 16 ms throughout |
+| a member that missed more than 1 000 messages of an epoch | reads none of that epoch any more | reads the next, once it was encrypted again |
+| a message of a branch that lost | lost unless the user sends it again | sent again by itself |
+| an invitation that cannot be used | 146 failed attempts a day, nobody is told | both are told; one new invitation by itself |
+
+### Findings while building it
+
+1. **Two sides that both go more than 6 changes further while they are apart
+   never meet again.** The engine rewinds 6 changes. Two admins who are cut
+   off from each other, each with a member that confirms, and who both change
+   the group more often than that, stay on two branches for good; both sides
+   say `Ok`, and only the counter `epoch_mismatch` knows. Not new, and not a
+   matter of the outbox: it is P5.4's (sync), at the latest P8's. The random
+   histories keep each admin to three changes past the last state both had.
+   (An admin who comes back after days into a divided network, histories 54
+   and 1340, is the likely case.)
+2. **A change made twice** (R-14, since Phase 3): the fanout of a commit the
+   engine drained from its queue did not name the queue entry, so a restart
+   before the first answer left the entry there. Found by reading; row OB3.
+3. **One frame that asks is not enough.** The first version asked an absent
+   peer with its oldest frame only. If that one is a message the peer cannot
+   answer yet, everything stops for good. Now another frame goes with it,
+   each in its turn, and a peer that can do nothing with a frame yet says so.
+4. **"Not yet" was sent and not understood** for a day of tests: the decoder
+   refused an empty list. The peer was heard all the same, so nothing failed;
+   found while the document was written. OB19 and OB24 now ask every node
+   whether it got anything it could not decode.
+5. **A message written after "remove Carol" reached Carol** if the removal
+   failed later, or if the engine drained the message from its queue before
+   the removal it made again. Found by thinking about OB8. Now the engine is
+   held to the list of readers from the first encryption on; row OB18.
+6. **A KeyPackage for two invitations.** A device gives a peer two KeyPackages
+   and then repeats one. A third invitation at the same time got a used one,
+   and the Welcome was of no use. The node now sees that it has it already
+   and asks again. The device repeated also one that an offer to join anew
+   had been made of: the inviter's engine refused it 8 times and gave up
+   (history 56). It is now given out once.
+7. **A commit given up after 14 days left its member behind** for good: with
+   keys renewed by themselves an absent member needs every one of them. A
+   commit stays owed to whoever is still in the group; only members that left
+   or are refused are given up. Found by OB11.
+8. **`gone` was said of a message somebody had** (history 109): the delivery
+   there had failed before (`left`), but not the frame. Who it failed at
+   counts as `maybe`.
+9. **An invitation that lost was forgotten by a node that slept**: the
+   engine's schedule for it (5 s to a day) did not wake the node.
+10. **An engine that never settles** (a member removed on a branch it does not
+   follow) kept its node awake five times a second for ever (since Phase 3).
+   After 100 looks without anything new it is looked at more and more seldom,
+   down to every 10 minutes; row OB20.
+11. **A withdrawn message split a group for good** (histories 1045 and 1119):
+   Dave had it, Alice and Carol never got it, and since two members had
+   written in that epoch only for Bob and Dave, the two sides weighed the
+   branches differently: four changes in all, everybody online, and no way
+   back. What the engine's rule needs is that everybody has some message of
+   each author of an epoch, not each message; so an empty one takes the
+   place. Row OB25, which without it ends split.
+12. **The first seconds of a search** (the first expert's finding on the
+   stand): the router has no tunnels yet, the answers are zeros, and the
+   request was tried again after five minutes: seen after 425 s. The keeper
+   now tells "nobody could be asked" from "nobody answered"; row BX17, 124 s.
+13. **A member far behind took the shorter branch and stayed there**
+   (history 1944, about one run in fifty of it: keys differ from run to
+   run). Alice's branch had three changes, Bob's two. Carol, three changes
+   behind the fork, got it all at once. Her engine weighed both from the
+   oldest rival it still kept, five changes back, so messages of their common
+   past counted; but a message counts only up to five epochs below a branch's
+   tip, and so the last talk they had all had counted for the shorter branch
+   and no longer for the longer one: one point more, a tie, and the shorter
+   one won. Everybody else had weighed from nearby. All messages were there,
+   everybody online, and she read nothing more until somebody would change
+   the group. ADR-022 promises the same branch for the same messages. The
+   host now has a parked branch that goes further than its own weighed once
+   more from the tip reached, where the rule has no such gap; row OB26 meets
+   the case in two histories of three. In the engine itself it is a matter for
+   the next patch of the fork (P5.4).
+14. **Each message made the next one dearer**, also when everything was
+   delivered at once: the engine's own messages stay `Sent`, a state in which
+   it looks at each of them at every step. New keys every 500 messages did
+   not help, as first thought: it goes back six epochs. See "Waiting costs
+   nothing" and "A message costs what the first one did" in the plan; the
+   numbers are in the table above, the row is OB11.
+
+### Mutations
+
+58, each in a copy of the tree with a build directory of its own, run against
+the rows named for it: 57 killed. Nine of them lived at first and got a row,
+or a sharper one: the order of messages and changes (two), a KeyPackage for two
+invitations, the readers the engine is held to, a longer branch weighed again
+and again, and others. The one that lives:
+
+| Mutation | Why it lives |
+|---|---|
+| a change that is withdrawn holds up the rest | what stands behind it is looked at when the pending change ends, and every minute anyway |
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| every test of the workspace, debug build | 384 pass (CI runs one more, of root's file permissions), 28 min with a campaign beside it; clippy and formatting clean |
+| random histories (OB19), fresh seeds | 351 on the final library: none red; nor any of 40 repetitions of history 2003 and 94 of history 1944, which had been red. The campaigns before, about 1 150 histories, found findings 6, 8, 11 and 13 and two limits of the generator |
+| the stand of Phase 4 (`crates/ci/p4-stand.sh`) with this node and the router of the present fork | exit 0, every stand up at its first attempt, 68 min (a run before it got no tunnels: the router had been built here over older object files): S1 … S11, the `els` modes, TS1 … TS23, TN1 … TN8, SD1 … SD11, RD1 … RD9, NE1 … NE9 PASS |
+
+One criterion of OB19 was wrong and was corrected before any CI run: what an
+author wrote after it had been told that Dave could not be removed is for him
+too (history 2003).

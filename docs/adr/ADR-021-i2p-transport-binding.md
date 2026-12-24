@@ -81,7 +81,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    npub, Current profile, current capabilities, unexpired, no `0x8004`). The
    engine's KeyPackages are last-resort ones that OpenMLS keeps after a
    join, so the issuer deletes the one a joined Welcome names (its
-   KeyPackageRef is in the Welcome's group secrets).
+   KeyPackageRef is in the Welcome's group secrets). *Since 2026-12-24
+   (item 12):* one that a Welcome came for, joined or not, is not given out
+   again; of two that none came for, the one given out longest ago is.
 5. **Retry**: first after 3 s, ×2, ±20 % deterministic jitter, cap 10 min;
    Datagram3 first, Datagram2 on the first retry, alternating; a cold peer
    gets one unit, then the next on its ACK or after 200 ms; window 8;
@@ -91,7 +93,10 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    `sync_window` (added 2026-12-16: p3-results.md finding 9c — a member
    removed on our branch while it sat on a rival one learns of it only
    from our commits); `KP_FETCH` gives up after 6 attempts
-   (`kp_unavailable`).
+   (`kp_unavailable`). *Since 2026-12-24 (item 12):* a commit stays owed to
+   whoever is still a member, also after 14 days; a `KP_FETCH` for an
+   invitation or a founding does not give up; a silent peer is asked with two
+   units, not with everything.
    To a silent peer (nothing heard since its oldest waiting frame's last
    attempt) retries keep send order, and when it is heard again every
    waiting frame is resent at once in send order (added 2026-12-15:
@@ -219,6 +224,58 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      failed. A message sent on a branch that lost has failed where it was not
      stored before (`superseded`); if that branch is selected again, it goes
      again. Rows DL1 … DL21.
+12. **The outbox** (added 2026-12-24, Phase 5 patch 2;
+   [p5-plan.md](../plans/p5-plan.md) §5).
+   - **Own changes wait their turn.** A member has one change of a group
+     under way at a time (H2); a further one is stored (`changes`) and made
+     when the one before it is confirmed, in the order the user wrote changes
+     and messages. The fanout of its commit names it
+     (`set_host_change("inim-change/<id>")`), and that of a commit drained
+     from the engine's queue names the queue entry (`set_queued_intent`, as
+     MDK's session does; without it the change was made twice after a
+     restart). A commit with nobody to take it is confirmed at once: this
+     device stands in as its only endpoint.
+   - **Readers.** Every first encryption carries `only_to_members`: the
+     members of the moment and those being invited by a change ahead of it,
+     without those a change ahead of it removes, also when that change failed
+     after the message was written (`not_removed`).
+   - **A message is encrypted when it can leave**: not while every reachable
+     member has 64 of the group outstanding.
+   - **A silent peer** (4 attempts without any datagram from it) is *away*:
+     one unit of its oldest frame and one of another frame, each in its turn,
+     by the pace of item 5; after a day 6 times as far apart (1 h at most). A
+     new frame makes it asked within 30 s of the last time. Any datagram from
+     it ends that: every frame is due, in send order, with its attempts begun
+     anew. After a start every peer counts as away until it is heard.
+   - **An attempt is noted when a unit leaves** (H1: before it does), not
+     when it is queued: a target without one certainly has nothing, and a
+     message withdrawn then is `gone`.
+   - **"Not yet".** A frame the receiver can do nothing with yet (a group
+     message ahead of its Welcome, a passing error of the engine,
+     `ResourceRefused`) is answered `RECEIVED` with an **empty** fragment
+     list: nothing is held, the sender tries again as before, and knows that
+     the peer is there. Until now it got no answer (item 3).
+   - **What the engine fails at** three times is answered by what its record
+     says of it (UNREADABLE for a message it never read, which is then
+     encrypted again). A Welcome it cannot join from is answered UNREADABLE:
+     the inviter owes it no more, removes the member and invites it anew,
+     once, by itself.
+   - **A withdrawn message** goes to nobody any more. If a copy of it has left,
+     every recipient that has not taken it gets another application message
+     of this device from the same epoch: one on its way, or an empty one (kind
+     30078, `d` = `inim.blank.v1`, the epoch as content) encrypted before the
+     withdrawal. The witness quorum of branch selection counts, per epoch,
+     who wrote in it (ADR-022), so members that hold different messages of
+     one author and epoch still choose alike. When that epoch is over and no
+     such message exists, the withdrawal is refused. A copy that never left
+     is marked `Failed` in the engine's record: it is no witness for its
+     author either.
+   - **A branch that lost.** Application messages of it are encrypted again
+     by item 11's rule 30 s later, behind the changes the engine makes again.
+   - **New keys.** After 500 own messages in an epoch, or 30 days in it, a
+     self-update. OpenMLS reads no message more than 1 000 places past the
+     last one it read of a sender in an epoch.
+   - Rows OB1 … OB25.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

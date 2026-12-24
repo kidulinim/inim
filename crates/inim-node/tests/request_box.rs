@@ -2166,3 +2166,161 @@ fn bx16_random() {
         "BX16 random: every run ends with one contact; {what:?}"
     ));
 }
+
+/// BX17 (Phase 5 patch 2): somebody opens the app and looks for a person at
+/// once; the router has no tunnels yet, so nobody can be asked. It is tried
+/// again every half minute while somebody waits, not after five minutes (the
+/// short record: ten); the same for the reading of my own box. Floodfills
+/// that were asked and said nothing are asked as seldom as before. (Found by
+/// the first expert: the request was seen after 425 s.)
+#[test]
+fn bx17_the_first_seconds() {
+    let mut worst = (0, 0, 0);
+    for seed in 0..6u64 {
+        let mut net = strangers(&["alice", "bob"], 1_700 + seed);
+        reads(&mut net, "bob", BoxReading::Daily);
+        net.run_for(10 * MIN).expect("run");
+        // the seeker is cut off for her first 20 s; Bob sits at the screen
+        let alice = net.idx("alice");
+        net.netdb.cut_off.insert(alice);
+        let t = net.now;
+        screen(&mut net, "bob", true);
+        let id = search(&mut net, "alice", "bob");
+        net.run_for(20 * SEC).expect("run");
+        assert_eq!(state(&mut net, "alice", &id), SearchState::Placing);
+        net.netdb.cut_off.clear();
+        assert!(seen(&mut net, 10 * MIN, "bob", "alice"));
+        let took = net.now - t;
+        assert!(took <= 3 * MIN, "seed {seed}: {took} ms");
+        worst.0 = worst.0.max(took);
+        screen(&mut net, "bob", false);
+        assert!(run_until(&mut net, 10 * MIN, |n| {
+            state(n, "alice", &id) == SearchState::Kept
+        }));
+
+        // the owner is: the request lies there
+        let mut net = strangers(&["alice", "bob"], 1_710 + seed);
+        search(&mut net, "alice", "bob");
+        net.run_for(20 * MIN).expect("run");
+        let bob = net.idx("bob");
+        net.netdb.cut_off.insert(bob);
+        reads(&mut net, "bob", BoxReading::Daily);
+        let t = net.now;
+        screen(&mut net, "bob", true);
+        net.run_for(20 * SEC).expect("run");
+        net.netdb.cut_off.clear();
+        assert!(seen(&mut net, 10 * MIN, "bob", "alice"));
+        let took = net.now - t;
+        assert!(took <= 75 * SEC, "seed {seed}: {took} ms");
+        worst.1 = worst.1.max(took);
+
+        // the seeker is, and only the short record is kept at all
+        let mut net = strangers(&["alice", "bob"], 1_730 + seed);
+        net.netdb.i2pd_max_term_s = Some(11 * 60);
+        reads(&mut net, "bob", BoxReading::Daily);
+        net.run_for(10 * MIN).expect("run");
+        let alice = net.idx("alice");
+        net.netdb.cut_off.insert(alice);
+        let t = net.now;
+        screen(&mut net, "bob", true);
+        search(&mut net, "alice", "bob");
+        net.run_for(20 * SEC).expect("run");
+        net.netdb.cut_off.clear();
+        assert!(seen(&mut net, 10 * MIN, "bob", "alice"));
+        let took = net.now - t;
+        assert!(took <= 4 * MIN, "seed {seed}: {took} ms");
+        worst.2 = worst.2.max(took);
+    }
+
+    // Alice's looks for a place today, in half an hour at the screen and in
+    // the hour after it
+    let looks = |net: &SimNet, from: u64| {
+        let today = day_of(net.now);
+        net.netdb
+            .log
+            .iter()
+            .filter(|r| {
+                r.at >= from && !r.publish && r.day == today && r.kind == FloodfillKind::I2pd
+            })
+            .count()
+    };
+    let mut counts = Vec::new();
+    for silent in [false, true] {
+        let mut net = strangers(&["alice", "bob"], 1_720);
+        net.run_for(10 * MIN).expect("run");
+        net.netdb.down = !silent;
+        net.netdb.silent = silent;
+        let t = net.now;
+        let id = search(&mut net, "alice", "bob");
+        net.run_for(30 * MIN).expect("run");
+        let live = looks(&net, t);
+        let t = net.now;
+        net.run_for(HOUR).expect("run");
+        let later = looks(&net, t);
+        assert_eq!(state(&mut net, "alice", &id), SearchState::Placing);
+        assert!(later <= 13, "{silent}: {later}");
+        if silent {
+            assert!(live <= 7, "{live}");
+        } else {
+            assert!((30..=60).contains(&live), "{live}");
+        }
+        counts.push((live, later));
+    }
+    report(&format!(
+        "BX17 cut off for the first 20 s: seen {} s after the search began ({} s by the short record alone), {} s after the owner's screen was opened; looks in half an hour and in the next hour with nobody to ask {:?}, with floodfills that say nothing {:?}",
+        worst.0 / SEC,
+        worst.2 / SEC,
+        worst.1 / SEC,
+        counts[0],
+        counts[1]
+    ));
+}
+
+/// OB21 (Phase 5 patch 2): however many searches are open, the router has no
+/// more than eight actions to do at a time, all of them get their turn, and
+/// the readings of my own box go first. (Before, everything went
+/// out at once, and the router answers `busy` to what is too much.)
+#[test]
+fn ob21_eight_operations_at_a_time() {
+    let names: Vec<String> = (0..13).map(|k| format!("p{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut net = strangers(&names, 52_210);
+    // as slow as the router lets an operation be
+    net.netdb.delay_ms = 20 * SEC;
+    net.netdb.jitter_ms = 10 * SEC;
+    reads(&mut net, names[0], BoxReading::Off);
+    net.run_for(5 * MIN).expect("run");
+    let ids: Vec<[u8; 16]> = names[1..]
+        .iter()
+        .map(|whom| search(&mut net, names[0], whom))
+        .collect();
+    // in the thick of it Alice shows her npub to somebody
+    net.run_for(30 * SEC).expect("run");
+    reads(&mut net, names[0], BoxReading::Daily);
+    let t = net.now;
+    let mine = slot_seeds(&net.npub(names[0]));
+    screen(&mut net, names[0], true);
+    let read = run_until(&mut net, 5 * MIN, |n| {
+        n.netdb
+            .log
+            .iter()
+            .any(|r| r.node == 0 && r.at >= t && r.seeds.contains(&mine[0]))
+    });
+    assert!(read, "her own box is read");
+    let own = net.now - t;
+    screen(&mut net, names[0], false);
+    assert!(own <= 65 * SEC, "before the others: {own} ms");
+    let kept = run_until(&mut net, 3 * HOUR, |n| {
+        ids.iter()
+            .all(|id| state(n, names[0], id) == SearchState::Kept)
+    });
+    assert!(kept, "every request lies in its box");
+    let took = net.now - t;
+    let (_, most) = net.netdb_load[&0];
+    report(&format!(
+        "OB21 12 searches at once, 20 to 30 s an operation: at most {most} under way, all placed within {} min, the own box read after {} s",
+        took / MIN,
+        own / SEC
+    ));
+    assert_eq!(most, 8);
+}

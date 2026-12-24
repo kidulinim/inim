@@ -57,7 +57,11 @@ pub const SETTLE_MS: u64 = 15_000;
 /// An answer that has not come by then never will.
 pub const ANSWER_MS: u64 = 90_000;
 /// Where no floodfill answered, the run is repeated after this long.
-const UNREACHED_MS: u64 = 5 * 60_000;
+pub const UNREACHED_MS: u64 = 5 * 60_000;
+/// The same while somebody waits at the screen and nobody could even be
+/// asked: the router has no tunnels yet (an app just opened), or no network.
+/// No floodfill learns anything from it.
+pub const UNASKED_MS: u64 = 30_000;
 /// A record that cannot be put in advance is renewed this often while the
 /// node runs (its term is 18.2 h).
 const RENEW_MS: u64 = 8 * 3_600_000;
@@ -161,6 +165,8 @@ impl Task {
 /// One slot as the floodfills answered.
 #[derive(Debug, Clone, Default)]
 struct Seen {
+    /// A floodfill was asked.
+    asked: bool,
     answered: bool,
     /// A floodfill holds no record.
     none: bool,
@@ -168,14 +174,32 @@ struct Seen {
 }
 
 impl Seen {
-    fn of(copies: &[NetdbCopy], answered_none: u8) -> Seen {
+    fn of(copies: &[NetdbCopy], asked: u8, answered_none: u8) -> Seen {
         Seen {
+            asked: asked > 0,
             answered: answered_none > 0 || !copies.is_empty(),
             none: answered_none > 0,
             copies: copies
                 .iter()
                 .filter_map(|c| Some((c.published, BoxRecord::decode(&c.payload).ok()?)))
                 .collect(),
+        }
+    }
+
+    /// The answer never came: whether anybody was asked is not known.
+    fn lost() -> Seen {
+        Seen {
+            asked: true,
+            ..Seen::default()
+        }
+    }
+
+    /// Of slots none of which was answered.
+    fn unreached(seen: &[Seen]) -> Outcome {
+        if seen.iter().any(|s| s.asked) {
+            Outcome::Unreached
+        } else {
+            Outcome::Unasked
         }
     }
 
@@ -232,6 +256,12 @@ struct Job {
     phase: Phase,
 }
 
+fn answers(seen: Vec<Option<Seen>>) -> Vec<Seen> {
+    seen.into_iter()
+        .map(|s| s.unwrap_or_else(Seen::lost))
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Kept,
@@ -239,6 +269,8 @@ enum Outcome {
     Refused,
     /// No floodfill answered.
     Unreached,
+    /// None could even be asked.
+    Unasked,
 }
 
 /// What a run has learnt.
@@ -249,6 +281,8 @@ struct Run {
     ahead_refused: bool,
     /// Some slot was not reached: the run is repeated soon.
     unreached: bool,
+    /// Nobody could be asked: sooner, if somebody waits.
+    unasked: bool,
 }
 
 /// Keeps one request in one box.
@@ -530,12 +564,13 @@ impl Keeper {
                 NetdbEvent::Fetched {
                     slot,
                     copies,
+                    asked,
                     answered_none,
                     ..
                 },
             ) => {
                 if let Some(s) = seen.get_mut(usize::from(*slot)) {
-                    *s = Some(Seen::of(copies, *answered_none));
+                    *s = Some(Seen::of(copies, *asked, *answered_none));
                 }
                 seen.iter().all(Option::is_some)
             }
@@ -612,7 +647,8 @@ impl Keeper {
             env.out(KeeperOut::Checked { day: today });
         }
         if run.unreached {
-            self.again_at = Some(now + UNREACHED_MS);
+            let soon = run.unasked && now < self.live_until;
+            self.again_at = Some(now + if soon { UNASKED_MS } else { UNREACHED_MS });
         }
         if let Some(h) = health
             && h != self.health
@@ -623,10 +659,20 @@ impl Keeper {
     }
 
     fn job_over(&mut self, j: &Job, o: Outcome, now: u64) {
+        if j.task == Task::Live && o == Outcome::Unasked && now < self.live_until {
+            // not in ten minutes: somebody sits at the screen
+            self.live_at = Some(now + UNASKED_MS);
+        }
         let Some(run) = self.run.as_mut() else { return };
         let today = day_of(now);
         match j.task {
             Task::Live | Task::Wipe => {}
+            _ if o == Outcome::Unasked => {
+                run.unreached = true;
+                run.unasked = true;
+                // nor could anybody be asked for the other days
+                self.queue.retain(|(_, t)| *t == Task::Live);
+            }
             _ if o == Outcome::Unreached => run.unreached = true,
             _ if j.day > today => {
                 run.ahead_kept |= o == Outcome::Kept;
@@ -643,8 +689,11 @@ impl Keeper {
             }
             _ => run.today = Some(o),
         }
-        if o == Outcome::Unreached && j.day <= today && j.task != Task::Live {
-            run.today = Some(o);
+        if matches!(o, Outcome::Unreached | Outcome::Unasked)
+            && j.day <= today
+            && j.task != Task::Live
+        {
+            run.today = Some(Outcome::Unreached);
         }
     }
 
@@ -816,16 +865,20 @@ impl Keeper {
         let phase = std::mem::replace(&mut j.phase, Phase::Settle { until: now });
         let end = match phase {
             Phase::Look { slots, seen, .. } => {
-                let seen: Vec<Seen> = seen.into_iter().map(Option::unwrap_or_default).collect();
+                let seen = answers(seen);
                 if j.task == Task::Wipe {
                     self.wipe_slots(&mut j, &slots, &seen, now, env)
                 } else {
                     self.place(&mut j, &slots, &seen, now, env)
                 }
             }
-            Phase::Put { sent, .. } => {
+            Phase::Put { sent, waiting, .. } => {
                 if sent == 0 {
-                    Some(Outcome::Unreached)
+                    Some(if waiting.is_empty() {
+                        Outcome::Unasked
+                    } else {
+                        Outcome::Unreached
+                    })
                 } else if j.task == Task::Live {
                     // Refreshed in ten minutes whatever becomes of it.
                     Some(Outcome::Kept)
@@ -849,7 +902,7 @@ impl Keeper {
                 None
             }
             Phase::Check { slots, seen, .. } => {
-                let seen: Vec<Seen> = seen.into_iter().map(Option::unwrap_or_default).collect();
+                let seen = answers(seen);
                 self.checked(&mut j, &slots, &seen, now, env)
             }
         };
@@ -880,7 +933,7 @@ impl Keeper {
         env: &mut dyn KeeperEnv,
     ) -> Option<Outcome> {
         if !seen.iter().any(|s| s.answered) {
-            return Some(Outcome::Unreached);
+            return Some(Seen::unreached(seen));
         }
         let mut open: Vec<(u8, Open)> = slots
             .iter()
@@ -1025,7 +1078,7 @@ impl Keeper {
         env: &mut dyn KeeperEnv,
     ) -> Option<Outcome> {
         if !seen.iter().any(|s| s.answered) {
-            return Some(Outcome::Unreached);
+            return Some(Seen::unreached(seen));
         }
         let mut again = false;
         // Every slot that answered holds nothing at all: floodfills that do
@@ -1077,7 +1130,7 @@ impl Keeper {
     ) -> Option<Outcome> {
         if !seen.iter().any(|s| s.answered) {
             // The cells stay on record: wiped at the next start.
-            return Some(Outcome::Unreached);
+            return Some(Seen::unreached(seen));
         }
         let own: Vec<Cell> = j
             .task

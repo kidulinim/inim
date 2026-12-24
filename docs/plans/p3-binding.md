@@ -147,7 +147,9 @@ and an optional diagnostic `d: [epoch, 8 bytes]`.
   records `(peer, request id, KeyPackage hash, bytes)` in `kp_issued`. The same
   request id gets the same KeyPackage (idempotent retry); at most **2**
   unconsumed KeyPackages per peer — a further request gets the newest
-  unconsumed one again. A peer never sees a KeyPackage issued to another.
+  unconsumed one again (since 2026-12-24, ADR-021 item 12: the one given out
+  longest ago, and none that a Welcome came for). A peer never sees a
+  KeyPackage issued to another.
 - The requester accepts a KeyPackage only if its credential identity equals
   the peer's npub, it is a Current-profile KeyPackage advertising the
   current capabilities, and it is unexpired; otherwise `kp_invalid` and it
@@ -189,6 +191,12 @@ Added 2026-12-24 (ADR-021 item 11): the order window over a group's messages
 to one peer; a retry of an older frame goes ahead of a newer frame's first
 attempt; a frame the peer holds unopened is asked about with one unit every
 30 s to 10 min.
+
+The same day, item 12 (Phase 5 patch 2): a silent peer is asked with two units
+at a time instead of everything that waits (rows "Silent peer", "Backoff"); a
+`KP_FETCH` for an invitation or a founding goes on until it is answered or
+withdrawn; a commit's secondary targets are abandoned after 14 days only for
+members that left or are refused; an attempt is noted when a unit leaves.
 
 Retry is required even without loss: E-10's run of record lost one `ACK`
 (169/170) with every unit delivered.
