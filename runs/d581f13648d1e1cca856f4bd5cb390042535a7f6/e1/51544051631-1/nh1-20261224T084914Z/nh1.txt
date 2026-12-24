@@ -1,0 +1,27 @@
+nh1: S=hflpb76p7ga7punbyaxxelpivc6dnmvi7u34fdcrrzgia74lmukq on srv, its LeaseSets live 45 s; C=5ybm7qpzob3d5wc7pwikjrbyuqmjvlj3ntiosu7uwklvfsmrh5yq on cli
+srv_identity=hflpb76p7ga7punbyaxxelpivc6dnmvi7u34fdcrrzgia74lmukq
+  [C] -> CreateLeaseSet2 (2 leases)
+  [C] -> CreateLeaseSet2 (2 leases)
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (2 leases)
+nh_c0=ok S and C ready=True keyring=True resolved=0 identity=True
+nh_c1=ok 219 of 219 messages in 110 s, longest gap 0.5 s; 5 new LeaseSets, each for 45 s
+nh_c2=ok lookups by S's identity hash at the floodfills 0; cli's by its hash of the day 11 (without a HostLookup)
+nh_c3=ok 150 messages after S had ended, 37 s past its last LeaseSet: lookups by S's identity hash 0, cli's by its hash of the day 240
+nh_c4=ok 10 messages to an unknown destination: 0 lookups, 1 line in cli's log
+  [D] -> CreateLeaseSet2 (2 leases)
+  [D] -> CreateLeaseSet2 (3 leases)
+  [D] -> CreateLeaseSet2 (5 leases)
+nh_c5=ok an ordinary session, 5 messages to an unknown destination: 10 lookups
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- patch 0026 criteria (f13-netdb.md, H0-H5) ----
+srv_store_hash=lzrt64mnc6xqgb4xuo7ftwhn5rqk4bu6b3ed4jeo7i3z73cakvta
+  OK(nh1): 0: S and C ready=True keyring=True resolved=0 identity=True
+  OK(nh1): 1: 219 of 219 messages in 110 s, longest gap 0.5 s; 5 new LeaseSets, each for 45 s
+  OK(nh1): 2: lookups by S's identity hash at the floodfills 0; cli's by its hash of the day 11 (without a HostLookup)
+  OK(nh1): 3: 150 messages after S had ended, 37 s past its last LeaseSet: lookups by S's identity hash 0, cli's by its hash of the day 240
+  OK(nh1): 4: 10 messages to an unknown destination: 0 lookups, 1 line in cli's log
+  OK(nh1): 5: an ordinary session, 5 messages to an unknown destination: 10 lookups
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
