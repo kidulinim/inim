@@ -641,6 +641,10 @@ FAILED; `wp3n rc=0`. **P15**: `p4-wp5d.txt` exactly NE8, NE9, each PASS;
 `stand_wp5d ... ok`, `1 passed`, no FAILED; `wp5d rc=0` (`validation: P1-P15
 ok`).
 
+**Met** in CI run [51602249037](https://github.com/kidulinim/inim/actions/runs/51602249037)
+(`build-core`) on `a624338`: C1 … C9 (356 tests), P1 … P15 ok, every stand at
+its first attempt; no criterion changed after its first CI run.
+
 ### The stand and UTC midnight (2026-12-24)
 
 No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it

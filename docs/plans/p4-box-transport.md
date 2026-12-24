@@ -124,7 +124,14 @@ no register row.
 
 ## 6. Status
 
-Implemented 2026-12-24 (L1) on `30c21ea`; the CI run `build-core` is pending.
+**Complete.** Implemented 2026-12-24 (L1) on `30c21ea`; CI run of record
+[51602249037](https://github.com/kidulinim/inim/actions/runs/51602249037)
+(`build-core`) on `a624338`, read by L1 in `ci-evidence`: `core` (C1–C9 ok,
+356 tests) and `p4-stand` (P1–P15 ok, every stand at its first attempt)
+success. TN1 … TN7 took 1 … 8 s each, TN8 53 s; NE8: the request at its owner
+121 s after `search.start`, contacts 11.5 s after her yes, a text each way
+within 0.6 s; NE9: wiped 49 s later. No criterion changed.
+
 Local results of the same day, on the final code:
 
 - Job `core`: fmt, clippy, 356 tests, the MLS vectors, the release build, the
