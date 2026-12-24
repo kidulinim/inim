@@ -550,6 +550,12 @@ Criteria BU1 … BU5 fixed on 2026-12-24, before the first CI run:
 and no row of this file changes: TS1 … TS23, SD1 … SD11, RD1 … RD9 and
 NE1 … NE7 as they are, on the new router.
 
+**Met** in CI runs [51476346084](https://github.com/kidulinim/inim/actions/runs/51476346084)
+(`build-i2pd-fork`) and
+[51476331883](https://github.com/kidulinim/inim/actions/runs/51476331883)
+(`build-core`), both on `d9a89d4`; no criterion changed after its first CI
+run.
+
 ### The stand and UTC midnight (2026-12-24)
 
 No criterion changes. A local run of `p4-stand.sh` had SD4 FAIL because it

@@ -110,8 +110,15 @@ BU2 of [f7-test-matrix.md](f7-test-matrix.md).
 
 ## Results
 
-**Status:** implemented 2026-12-24 (L1, first expert); CI runs
-`build-i2pd-fork` and `build-core` pending.
+**Status: BU1 … BU5 met.** Implemented 2026-12-24 (L1, first expert); CI runs
+of record [51476346084](https://github.com/kidulinim/inim/actions/runs/51476346084)
+(`build-i2pd-fork`) and
+[51476331883](https://github.com/kidulinim/inim/actions/runs/51476331883)
+(`build-core`), both on `d9a89d4`, read by L1 in `ci-evidence`: every job
+success at the first attempt; `build` V1 … V6 ok; `e1` in five parts, 33 modes
+PASS, none on a retry (`e7` at its first attempt, delivery again after 26 …
+63 s); `f10` V9, V10 ok; `core` C1–C9 ok; `p4-stand` P1–P13 ok, every stand
+started at its first attempt. No criterion changed.
 
 Local, Ubuntu 24.04, gcc 13.3, the pinned commit cloned from GitHub and the
 20 patches applied by `apply-patches.sh` (tree `a0ad9ca7`):
