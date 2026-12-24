@@ -38,8 +38,16 @@
 #        crates/inimd/tests/e2e_box.rs (rows NE8, NE9, WP3 patch 7: found by
 #        npub) on the same stand, each with fresh profiles
 #
+# The parts share nothing: each has its own stand (or none), sockets, keys and
+# profiles. CI runs them in three jobs side by side (P4_PARTS in
+# build-core.yml, docs/plans/ci-p4-parts.md) and puts their output together
+# (p4-collect.sh) before p4-evidence.sh reads it.
+#
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
+#       P4_PARTS  the parts to run, of: wp1 els wp3 wp4 box wp5 wp5b (WP5b,
+#                 5c and WP3 patch 7 through inimd), in this order whatever
+#                 the order given; default all
 #       OUT       output directory (default ./p4-out)
 #       WDIR, E1MAT  stand directories (default /tmp/p4-stand, /tmp/p4-mat)
 # Out:  $OUT/p4-run.txt (start attempts, times, rc of every part), stand-start.log,
@@ -65,7 +73,8 @@
 #       wp5b-routers.tar.gz (router logs, only when one of these tests failed)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
 # (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
-# Exit: 0 only when the stand started and every test and mode passed.
+# Exit: 0 only when every stand started and every test and mode of the parts
+#       asked for passed; 2 for an unknown part.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -74,6 +83,12 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${OUT:-$PWD/p4-out}
 WDIR=${WDIR:-/tmp/p4-stand}
 E1MAT=${E1MAT:-/tmp/p4-mat}
+export WDIR E1MAT I2PD
+ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b"
+P4_PARTS=${P4_PARTS:-$ALL_PARTS}
+for p in $P4_PARTS; do
+  case " $ALL_PARTS " in *" $p "*) ;; *) echo "p4-stand.sh: no part $p" >&2; exit 2 ;; esac
+done
 STAND="$ROOT/i2pd-fork/scripts/e1-stand.sh"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -82,6 +97,7 @@ run="$OUT/p4-run.txt"
 log() { echo "$*" | tee -a "$run"; }
 
 log "p4_start_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+log "p4_parts $P4_PARTS"
 
 # UTC-midnight guard, as the e1 modes have (i2pd-fork/scripts/e1-lib.sh,
 # midnight_guard_wait; ADR-018, fact 8): an Encrypted LeaseSet ends with its UTC
@@ -116,283 +132,303 @@ cp "$ROOT/crates/target/debug/examples/stand-build-els" "$BUILDER" 2>/dev/null \
   || { log "test_build FAIL: no stand-build-els"; exit 1; }
 log "test_build ok"
 
-SOCK=$(mktemp -d /tmp/inim-p4-XXXXXX)
-rm -rf "$E1MAT"
-mkdir -p "$E1MAT"
-echo "$SOCK" > "$E1MAT/ctl.enable"
-touch "$E1MAT/srv-i2cp.enable"
-export WDIR E1MAT I2PD
+part_wp1() {
+  SOCK=$(mktemp -d /tmp/inim-p4-XXXXXX)
+  rm -rf "$E1MAT"
+  mkdir -p "$E1MAT"
+  echo "$SOCK" > "$E1MAT/ctl.enable"
+  touch "$E1MAT/srv-i2cp.enable"
 
-midnight_guard wp1 600
-# A stand start that fails is retried once (infrastructure, named in the
-# results); the tests themselves are never retried.
-started=0
-: > "$OUT/stand-start.log"
-for attempt in 1 2; do
-  log "stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
-  bash "$STAND" start 2>&1 | tee -a "$OUT/stand-start.log"
-  if grep -q '^E1_STAND_READY' "$OUT/stand-start.log" && [ -S "$SOCK/srv-i2cp.sock" ] && [ -S "$SOCK/cli-ctl.sock" ]; then
-    started=$attempt
-    break
+  midnight_guard wp1 600
+  # A stand start that fails is retried once (infrastructure, named in the
+  # results); the tests themselves are never retried.
+  started=0
+  : > "$OUT/stand-start.log"
+  for attempt in 1 2; do
+    log "stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    bash "$STAND" start 2>&1 | tee -a "$OUT/stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/stand-start.log" && [ -S "$SOCK/srv-i2cp.sock" ] && [ -S "$SOCK/cli-ctl.sock" ]; then
+      started=$attempt
+      break
+    fi
+    bash "$STAND" stop >> "$OUT/stand-start.log" 2>&1
+    sleep 5
+  done
+  log "stand_started attempts=$started"
+  if [ "$started" = 0 ]; then
+    rm -rf "$SOCK"
+    rc=1
+    return
   fi
-  bash "$STAND" stop >> "$OUT/stand-start.log" 2>&1
-  sleep 5
-done
-log "stand_started attempts=$started"
-if [ "$started" = 0 ]; then
+
+  # Without --nocapture each test result is one "test <name> ... ok" line (P2);
+  # the rows go to p4-wp1.txt, and a failing test's output is printed by cargo.
+  t0=$(date +%s)
+  ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK" INIM_KEYHELPER="$OUT/e1-keyhelper" INIM_STAND_OUT="$OUT" \
+      cargo test -p inim-i2cp --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-test.log"
+  rc=${PIPESTATUS[0]}
+  log "tests rc=$rc seconds=$(( $(date +%s) - t0 ))"
+
+  bash "$STAND" stop > "$OUT/stand-stop.log" 2>&1
+  if [ "$rc" != 0 ]; then
+    tar -czf "$OUT/routers.tar.gz" -C "$WDIR" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+  fi
   rm -rf "$SOCK"
-  exit 1
-fi
-
-# Without --nocapture each test result is one "test <name> ... ok" line (P2);
-# the rows go to p4-wp1.txt, and a failing test's output is printed by cargo.
-t0=$(date +%s)
-( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK" INIM_KEYHELPER="$OUT/e1-keyhelper" INIM_STAND_OUT="$OUT" \
-    cargo test -p inim-i2cp --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-test.log"
-rc=${PIPESTATUS[0]}
-log "tests rc=$rc seconds=$(( $(date +%s) - t0 ))"
-
-bash "$STAND" stop > "$OUT/stand-stop.log" 2>&1
-if [ "$rc" != 0 ]; then
-  tar -czf "$OUT/routers.tar.gz" -C "$WDIR" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
-fi
-rm -rf "$SOCK"
+}
 
 # WP2 W6/W7: inim-els against i2pd's own code, fresh keys (no stand needed)
-t0=$(date +%s)
-( cd "$ROOT/crates" && ELS_CHECK="$OUT/els-check" E1_KEYHELPER="$OUT/e1-keyhelper" \
-    cargo test -p inim-els --test live --locked -- --ignored ) > "$OUT/p4-els-live.log" 2>&1
-rc_live=$?
-log "els_live rc=$rc_live seconds=$(( $(date +%s) - t0 ))"
-
-# WP2 W8: the ADR-018 stand modes with the Rust builder, one stand per mode,
-# never two at once; separate materials, e1-run.sh makes its own stand dir
-EMAT="$E1MAT-els"
-rm -rf "$EMAT"
-mkdir -p "$EMAT" "$OUT/els"
-: > "$OUT/els-builder.log"
-rc_els=0
-for m in els1 els2 elsdeny elsrevoke; do
+part_els() {
   t0=$(date +%s)
-  env -u WDIR E1MAT="$EMAT" I2PD="$I2PD" I2PD_SRC="$I2PD_SRC" \
-      E1_ELS_BUILDER="$BUILDER" INIM_ELS_LOG="$OUT/els-builder.log" \
-      bash "$ROOT/i2pd-fork/scripts/e1-run.sh" "$m" > "$OUT/els/$m.out" 2>&1
-  r=$?
-  cl=$(ls -1t "$EMAT"/e1-logs/"$m"-*/"$m".txt 2>/dev/null | head -1)
-  [ -n "$cl" ] && cp "$cl" "$OUT/els/$m.txt"
-  log "els_mode $m rc=$r seconds=$(( $(date +%s) - t0 ))"
-  [ "$r" = 0 ] || rc_els=1
-done
-if [ "$rc_els" != 0 ]; then
-  tar -czf "$OUT/els-logs.tar.gz" -C "$EMAT" e1-logs 2>/dev/null
-fi
-rm -rf "$EMAT"
+  ( cd "$ROOT/crates" && ELS_CHECK="$OUT/els-check" E1_KEYHELPER="$OUT/e1-keyhelper" \
+      cargo test -p inim-els --test live --locked -- --ignored ) > "$OUT/p4-els-live.log" 2>&1
+  rc_live=$?
+  log "els_live rc=$rc_live seconds=$(( $(date +%s) - t0 ))"
+
+  # WP2 W8: the ADR-018 stand modes with the Rust builder, one stand per mode,
+  # never two at once; separate materials, e1-run.sh makes its own stand dir
+  EMAT="$E1MAT-els"
+  rm -rf "$EMAT"
+  mkdir -p "$EMAT" "$OUT/els"
+  : > "$OUT/els-builder.log"
+  rc_els=0
+  for m in els1 els2 elsdeny elsrevoke; do
+    t0=$(date +%s)
+    env -u WDIR E1MAT="$EMAT" I2PD="$I2PD" I2PD_SRC="$I2PD_SRC" \
+        E1_ELS_BUILDER="$BUILDER" INIM_ELS_LOG="$OUT/els-builder.log" \
+        bash "$ROOT/i2pd-fork/scripts/e1-run.sh" "$m" > "$OUT/els/$m.out" 2>&1
+    r=$?
+    cl=$(ls -1t "$EMAT"/e1-logs/"$m"-*/"$m".txt 2>/dev/null | head -1)
+    [ -n "$cl" ] && cp "$cl" "$OUT/els/$m.txt"
+    log "els_mode $m rc=$r seconds=$(( $(date +%s) - t0 ))"
+    [ "$r" = 0 ] || rc_els=1
+  done
+  if [ "$rc_els" != 0 ]; then
+    tar -czf "$OUT/els-logs.tar.gz" -C "$EMAT" e1-logs 2>/dev/null
+  fi
+  rm -rf "$EMAT"
+}
 
 # WP3 patches 1b, 1c and 2: the transport with real nodes on a fresh stand of its own
 # (it restarts srv and cli; a stand start that fails is retried once)
-WDIR3="$WDIR-wp3"
-E1MAT3="$E1MAT-wp3"
-SOCK3=$(mktemp -d /tmp/inim-p4w3-XXXXXX)
-rm -rf "$WDIR3" "$E1MAT3"
-mkdir -p "$E1MAT3"
-echo "$SOCK3" > "$E1MAT3/ctl.enable"
-touch "$E1MAT3/srv-i2cp.enable"
-midnight_guard wp3 2400
-started3=0
-: > "$OUT/wp3-stand-start.log"
-for attempt in 1 2; do
-  log "wp3_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
-  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" start 2>&1 | tee -a "$OUT/wp3-stand-start.log"
-  if grep -q '^E1_STAND_READY' "$OUT/wp3-stand-start.log" && [ -S "$SOCK3/srv-i2cp.sock" ] && [ -S "$SOCK3/cli-ctl.sock" ]; then
-    started3=$attempt
-    break
+part_wp3() {
+  WDIR3="$WDIR-wp3"
+  E1MAT3="$E1MAT-wp3"
+  SOCK3=$(mktemp -d /tmp/inim-p4w3-XXXXXX)
+  rm -rf "$WDIR3" "$E1MAT3"
+  mkdir -p "$E1MAT3"
+  echo "$SOCK3" > "$E1MAT3/ctl.enable"
+  touch "$E1MAT3/srv-i2cp.enable"
+  midnight_guard wp3 2400
+  started3=0
+  : > "$OUT/wp3-stand-start.log"
+  for attempt in 1 2; do
+    log "wp3_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" start 2>&1 | tee -a "$OUT/wp3-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/wp3-stand-start.log" && [ -S "$SOCK3/srv-i2cp.sock" ] && [ -S "$SOCK3/cli-ctl.sock" ]; then
+      started3=$attempt
+      break
+    fi
+    WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop >> "$OUT/wp3-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "wp3_stand_started attempts=$started3"
+  rc_wp3=1
+  rc_wp3n=1
+  if [ "$started3" != 0 ]; then
+    t0=$(date +%s)
+    : > "$OUT/wp3-stand-ctl.log"
+    ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
+        INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+        cargo test -p inim-transport --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3-test.log"
+    rc_wp3=${PIPESTATUS[0]}
+    log "wp3 rc=$rc_wp3 seconds=$(( $(date +%s) - t0 ))"
+    # patch 7: A8, A9 (rows TN1 … TN8), on the same stand
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
+        INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+        cargo test -p inim-transport --test stand_netdb --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3n-test.log"
+    rc_wp3n=${PIPESTATUS[0]}
+    log "wp3n rc=$rc_wp3n seconds=$(( $(date +%s) - t0 ))"
+    WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop > "$OUT/wp3-stand-stop.log" 2>&1
+    if [ "$rc_wp3" != 0 ] || [ "$rc_wp3n" != 0 ]; then
+      tar -czf "$OUT/wp3-routers.tar.gz" -C "$WDIR3" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+    fi
   fi
-  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop >> "$OUT/wp3-stand-start.log" 2>&1
-  sleep 5
-done
-log "wp3_stand_started attempts=$started3"
-rc_wp3=1
-rc_wp3n=1
-if [ "$started3" != 0 ]; then
-  t0=$(date +%s)
-  : > "$OUT/wp3-stand-ctl.log"
-  ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
-      INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
-      cargo test -p inim-transport --test stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3-test.log"
-  rc_wp3=${PIPESTATUS[0]}
-  log "wp3 rc=$rc_wp3 seconds=$(( $(date +%s) - t0 ))"
-  # patch 7: A8, A9 (rows TN1 … TN8), on the same stand
-  t0=$(date +%s)
-  ( cd "$ROOT/crates" && WDIR="$WDIR3" E1MAT="$E1MAT3" INIM_STAND_SOCKDIR="$SOCK3" INIM_STAND_WDIR="$WDIR3" \
-      INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
-      cargo test -p inim-transport --test stand_netdb --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp3n-test.log"
-  rc_wp3n=${PIPESTATUS[0]}
-  log "wp3n rc=$rc_wp3n seconds=$(( $(date +%s) - t0 ))"
-  WDIR="$WDIR3" E1MAT="$E1MAT3" bash "$STAND" stop > "$OUT/wp3-stand-stop.log" 2>&1
-  if [ "$rc_wp3" != 0 ] || [ "$rc_wp3n" != 0 ]; then
-    tar -czf "$OUT/wp3-routers.tar.gz" -C "$WDIR3" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
-  fi
-fi
-rm -rf "$SOCK3"
+  rm -rf "$SOCK3"
+}
 
 # WP4 patch D2: the second expert's stand rows on a fresh stand of their own,
 # started as WP3's (two attempts); the rows are listed in the test file's
 # "//! rows:" line (p4-evidence.sh P11)
-WP4_TEST="$ROOT/crates/inim-transport/tests/stand_wp4.rs"
-rc_wp4=0
-if [ -f "$WP4_TEST" ]; then
-  WDIR4="$WDIR-wp4"
-  E1MAT4="$E1MAT-wp4"
-  SOCK4=$(mktemp -d /tmp/inim-p4w4-XXXXXX)
-  rm -rf "$WDIR4" "$E1MAT4"
-  mkdir -p "$E1MAT4"
-  echo "$SOCK4" > "$E1MAT4/ctl.enable"
-  touch "$E1MAT4/srv-i2cp.enable"
-  midnight_guard wp4 1800
-  started4=0
-  : > "$OUT/wp4-stand-start.log"
-  for attempt in 1 2; do
-    log "wp4_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
-    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" start 2>&1 | tee -a "$OUT/wp4-stand-start.log"
-    if grep -q '^E1_STAND_READY' "$OUT/wp4-stand-start.log" && [ -S "$SOCK4/srv-i2cp.sock" ] && [ -S "$SOCK4/cli-ctl.sock" ]; then
-      started4=$attempt
-      break
+part_wp4() {
+  WP4_TEST="$ROOT/crates/inim-transport/tests/stand_wp4.rs"
+  rc_wp4=0
+  if [ -f "$WP4_TEST" ]; then
+    WDIR4="$WDIR-wp4"
+    E1MAT4="$E1MAT-wp4"
+    SOCK4=$(mktemp -d /tmp/inim-p4w4-XXXXXX)
+    rm -rf "$WDIR4" "$E1MAT4"
+    mkdir -p "$E1MAT4"
+    echo "$SOCK4" > "$E1MAT4/ctl.enable"
+    touch "$E1MAT4/srv-i2cp.enable"
+    midnight_guard wp4 1800
+    started4=0
+    : > "$OUT/wp4-stand-start.log"
+    for attempt in 1 2; do
+      log "wp4_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+      WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" start 2>&1 | tee -a "$OUT/wp4-stand-start.log"
+      if grep -q '^E1_STAND_READY' "$OUT/wp4-stand-start.log" && [ -S "$SOCK4/srv-i2cp.sock" ] && [ -S "$SOCK4/cli-ctl.sock" ]; then
+        started4=$attempt
+        break
+      fi
+      WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop >> "$OUT/wp4-stand-start.log" 2>&1
+      sleep 5
+    done
+    log "wp4_stand_started attempts=$started4"
+    rc_wp4=1
+    if [ "$started4" != 0 ]; then
+      t0=$(date +%s)
+      : > "$OUT/wp4-stand-ctl.log"
+      ( cd "$ROOT/crates" && WDIR="$WDIR4" E1MAT="$E1MAT4" INIM_STAND_SOCKDIR="$SOCK4" INIM_STAND_WDIR="$WDIR4" \
+          INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+          cargo test -p inim-transport --test stand_wp4 --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp4-test.log"
+      rc_wp4=${PIPESTATUS[0]}
+      log "wp4 rc=$rc_wp4 seconds=$(( $(date +%s) - t0 ))"
+      WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop > "$OUT/wp4-stand-stop.log" 2>&1
+      if [ "$rc_wp4" != 0 ]; then
+        tar -czf "$OUT/wp4-routers.tar.gz" -C "$WDIR4" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+      fi
     fi
-    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop >> "$OUT/wp4-stand-start.log" 2>&1
-    sleep 5
-  done
-  log "wp4_stand_started attempts=$started4"
-  rc_wp4=1
-  if [ "$started4" != 0 ]; then
-    t0=$(date +%s)
-    : > "$OUT/wp4-stand-ctl.log"
-    ( cd "$ROOT/crates" && WDIR="$WDIR4" E1MAT="$E1MAT4" INIM_STAND_SOCKDIR="$SOCK4" INIM_STAND_WDIR="$WDIR4" \
-        INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
-        cargo test -p inim-transport --test stand_wp4 --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp4-test.log"
-    rc_wp4=${PIPESTATUS[0]}
-    log "wp4 rc=$rc_wp4 seconds=$(( $(date +%s) - t0 ))"
-    WDIR="$WDIR4" E1MAT="$E1MAT4" bash "$STAND" stop > "$OUT/wp4-stand-stop.log" 2>&1
-    if [ "$rc_wp4" != 0 ]; then
-      tar -czf "$OUT/wp4-routers.tar.gz" -C "$WDIR4" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
-    fi
+    rm -rf "$SOCK4"
+  else
+    log "wp4 skipped: no stand_wp4.rs"
   fi
-  rm -rf "$SOCK4"
-else
-  log "wp4 skipped: no stand_wp4.rs"
-fi
+}
 
 # WP4 patch D10.2: discovery by npub (rows SB1 … SB10) on a fresh stand of its
 # own, started as WP3's (two attempts)
-WDIRB="$WDIR-box"
-E1MATB="$E1MAT-box"
-SOCKB=$(mktemp -d /tmp/inim-p4bx-XXXXXX)
-rm -rf "$WDIRB" "$E1MATB"
-mkdir -p "$E1MATB"
-echo "$SOCKB" > "$E1MATB/ctl.enable"
-touch "$E1MATB/srv-i2cp.enable"
-midnight_guard box 4200
-startedb=0
-: > "$OUT/box-stand-start.log"
-for attempt in 1 2; do
-  log "box_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
-  WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" start 2>&1 | tee -a "$OUT/box-stand-start.log"
-  if grep -q '^E1_STAND_READY' "$OUT/box-stand-start.log" && [ -S "$SOCKB/srv-i2cp.sock" ] && [ -S "$SOCKB/cli-ctl.sock" ]; then
-    startedb=$attempt
-    break
+part_box() {
+  WDIRB="$WDIR-box"
+  E1MATB="$E1MAT-box"
+  SOCKB=$(mktemp -d /tmp/inim-p4bx-XXXXXX)
+  rm -rf "$WDIRB" "$E1MATB"
+  mkdir -p "$E1MATB"
+  echo "$SOCKB" > "$E1MATB/ctl.enable"
+  touch "$E1MATB/srv-i2cp.enable"
+  midnight_guard box 4200
+  startedb=0
+  : > "$OUT/box-stand-start.log"
+  for attempt in 1 2; do
+    log "box_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" start 2>&1 | tee -a "$OUT/box-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/box-stand-start.log" && [ -S "$SOCKB/srv-i2cp.sock" ] && [ -S "$SOCKB/cli-ctl.sock" ]; then
+      startedb=$attempt
+      break
+    fi
+    WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" stop >> "$OUT/box-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "box_stand_started attempts=$startedb"
+  rc_box=1
+  if [ "$startedb" != 0 ]; then
+    t0=$(date +%s)
+    : > "$OUT/box-stand-ctl.log"
+    ( cd "$ROOT/crates" && WDIR="$WDIRB" E1MAT="$E1MATB" INIM_STAND_SOCKDIR="$SOCKB" INIM_STAND_WDIR="$WDIRB" \
+        INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
+        cargo test -p inim-transport --test stand_box --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-box-test.log"
+    rc_box=${PIPESTATUS[0]}
+    log "box rc=$rc_box seconds=$(( $(date +%s) - t0 ))"
+    WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" stop > "$OUT/box-stand-stop.log" 2>&1
+    if [ "$rc_box" != 0 ]; then
+      tar -czf "$OUT/box-routers.tar.gz" -C "$WDIRB" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+    fi
   fi
-  WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" stop >> "$OUT/box-stand-start.log" 2>&1
-  sleep 5
-done
-log "box_stand_started attempts=$startedb"
-rc_box=1
-if [ "$startedb" != 0 ]; then
-  t0=$(date +%s)
-  : > "$OUT/box-stand-ctl.log"
-  ( cd "$ROOT/crates" && WDIR="$WDIRB" E1MAT="$E1MATB" INIM_STAND_SOCKDIR="$SOCKB" INIM_STAND_WDIR="$WDIRB" \
-      INIM_STAND_SCRIPT="$STAND" INIM_STAND_OUT="$OUT" \
-      cargo test -p inim-transport --test stand_box --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-box-test.log"
-  rc_box=${PIPESTATUS[0]}
-  log "box rc=$rc_box seconds=$(( $(date +%s) - t0 ))"
-  WDIR="$WDIRB" E1MAT="$E1MATB" bash "$STAND" stop > "$OUT/box-stand-stop.log" 2>&1
-  if [ "$rc_box" != 0 ]; then
-    tar -czf "$OUT/box-routers.tar.gz" -C "$WDIRB" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
-  fi
-fi
-rm -rf "$SOCKB"
+  rm -rf "$SOCKB"
+}
 
-# WP5 patch 5a: inimd runs the router (no stand; the WP3 stand has stopped)
-t0=$(date +%s)
-: > "$OUT/p4-wp5.txt"
-rm -rf "$OUT/wp5"
-( cd "$ROOT/crates" && INIM_TEST_ROUTER="$I2PD" INIM_TEST_ROUTER_CERTS="$I2PD_SRC/contrib/certificates" \
-    INIM_STAND_OUT="$OUT" cargo test -p inimd --test router --locked -- --ignored --test-threads=1 ) 2>&1 \
-  | tee "$OUT/p4-wp5-test.log"
-rc_wp5=${PIPESTATUS[0]}
-log "wp5 rc=$rc_wp5 seconds=$(( $(date +%s) - t0 ))"
-# a row that failed after killing its inimd could leave that inimd's router:
-# count (P10 wants 0) and stop only routers of these tests' profiles
-left=$(pgrep -fc -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' || true)
-log "wp5_leftover_routers ${left:-0}"
-pkill -f -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' 2>/dev/null || true
-[ -d "$OUT/wp5" ] && tar -czf "$OUT/wp5-logs.tar.gz" -C "$OUT" wp5 && rm -rf "$OUT/wp5"
+# WP5 patch 5a: inimd runs the router (no stand)
+part_wp5() {
+  t0=$(date +%s)
+  : > "$OUT/p4-wp5.txt"
+  rm -rf "$OUT/wp5"
+  ( cd "$ROOT/crates" && INIM_TEST_ROUTER="$I2PD" INIM_TEST_ROUTER_CERTS="$I2PD_SRC/contrib/certificates" \
+      INIM_STAND_OUT="$OUT" cargo test -p inimd --test router --locked -- --ignored --test-threads=1 ) 2>&1 \
+    | tee "$OUT/p4-wp5-test.log"
+  rc_wp5=${PIPESTATUS[0]}
+  log "wp5 rc=$rc_wp5 seconds=$(( $(date +%s) - t0 ))"
+  # a row that failed after killing its inimd could leave that inimd's router:
+  # count (P10 wants 0) and stop only routers of these tests' profiles
+  left=$(pgrep -fc -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' || true)
+  log "wp5_leftover_routers ${left:-0}"
+  pkill -f -- '--conf=/tmp/rd[^ ]*/p/router/i2pd\.conf' 2>/dev/null || true
+  [ -d "$OUT/wp5" ] && tar -czf "$OUT/wp5-logs.tar.gz" -C "$OUT" wp5 && rm -rf "$OUT/wp5"
+}
 
 # WP5 patch 5b: two inimd with their nodes on a fresh stand of their own,
 # started as WP3's (two attempts); inimd is attached to srv and cli
-WDIR5="$WDIR-wp5b"
-E1MAT5="$E1MAT-wp5b"
-SOCK5=$(mktemp -d /tmp/inim-p4w5-XXXXXX)
-rm -rf "$WDIR5" "$E1MAT5" "$OUT/wp5b" "$OUT/wp5c" "$OUT/wp5d"
-mkdir -p "$E1MAT5"
-echo "$SOCK5" > "$E1MAT5/ctl.enable"
-touch "$E1MAT5/srv-i2cp.enable"
-: > "$OUT/p4-wp5b.txt"
-: > "$OUT/p4-wp5c.txt"
-: > "$OUT/p4-wp5d.txt"
-midnight_guard wp5b 2100
-started5=0
-: > "$OUT/wp5b-stand-start.log"
-for attempt in 1 2; do
-  log "wp5b_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
-  WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" start 2>&1 | tee -a "$OUT/wp5b-stand-start.log"
-  if grep -q '^E1_STAND_READY' "$OUT/wp5b-stand-start.log" && [ -S "$SOCK5/srv-i2cp.sock" ] && [ -S "$SOCK5/cli-ctl.sock" ]; then
-    started5=$attempt
-    break
+part_wp5b() {
+  WDIR5="$WDIR-wp5b"
+  E1MAT5="$E1MAT-wp5b"
+  SOCK5=$(mktemp -d /tmp/inim-p4w5-XXXXXX)
+  rm -rf "$WDIR5" "$E1MAT5" "$OUT/wp5b" "$OUT/wp5c" "$OUT/wp5d"
+  mkdir -p "$E1MAT5"
+  echo "$SOCK5" > "$E1MAT5/ctl.enable"
+  touch "$E1MAT5/srv-i2cp.enable"
+  : > "$OUT/p4-wp5b.txt"
+  : > "$OUT/p4-wp5c.txt"
+  : > "$OUT/p4-wp5d.txt"
+  midnight_guard wp5b 2100
+  started5=0
+  : > "$OUT/wp5b-stand-start.log"
+  for attempt in 1 2; do
+    log "wp5b_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" start 2>&1 | tee -a "$OUT/wp5b-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/wp5b-stand-start.log" && [ -S "$SOCK5/srv-i2cp.sock" ] && [ -S "$SOCK5/cli-ctl.sock" ]; then
+      started5=$attempt
+      break
+    fi
+    WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" stop >> "$OUT/wp5b-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "wp5b_stand_started attempts=$started5"
+  rc_wp5b=1
+  rc_wp5c=1
+  rc_wp5d=1
+  if [ "$started5" != 0 ]; then
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
+        cargo test -p inimd --test e2e_stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5b-test.log"
+    rc_wp5b=${PIPESTATUS[0]}
+    log "wp5b rc=$rc_wp5b seconds=$(( $(date +%s) - t0 ))"
+    # patch 5c: a text after an unlock or a restart, with WP4 D3's HELLO (rows
+    # NE6, NE7), on the same stand with fresh profiles
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
+        cargo test -p inimd --test e2e_hello --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5c-test.log"
+    rc_wp5c=${PIPESTATUS[0]}
+    log "wp5c rc=$rc_wp5c seconds=$(( $(date +%s) - t0 ))"
+    # WP3 patch 7: a person found by npub (rows NE8, NE9), fresh profiles again
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
+        cargo test -p inimd --test e2e_box --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5d-test.log"
+    rc_wp5d=${PIPESTATUS[0]}
+    log "wp5d rc=$rc_wp5d seconds=$(( $(date +%s) - t0 ))"
+    WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" stop > "$OUT/wp5b-stand-stop.log" 2>&1
+    if [ "$rc_wp5b" != 0 ] || [ "$rc_wp5c" != 0 ] || [ "$rc_wp5d" != 0 ]; then
+      tar -czf "$OUT/wp5b-routers.tar.gz" -C "$WDIR5" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+    fi
   fi
-  WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" stop >> "$OUT/wp5b-stand-start.log" 2>&1
-  sleep 5
+  rm -rf "$SOCK5"
+  [ -d "$OUT/wp5b" ] && tar -czf "$OUT/wp5b-logs.tar.gz" -C "$OUT" wp5b && rm -rf "$OUT/wp5b"
+  [ -d "$OUT/wp5c" ] && tar -czf "$OUT/wp5c-logs.tar.gz" -C "$OUT" wp5c && rm -rf "$OUT/wp5c"
+  [ -d "$OUT/wp5d" ] && tar -czf "$OUT/wp5d-logs.tar.gz" -C "$OUT" wp5d && rm -rf "$OUT/wp5d"
+}
+
+# a part that is not asked for does not count; one that is sets its own
+rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0
+for p in $ALL_PARTS; do
+  case " $P4_PARTS " in *" $p "*) "part_$p" ;; esac
 done
-log "wp5b_stand_started attempts=$started5"
-rc_wp5b=1
-rc_wp5c=1
-rc_wp5d=1
-if [ "$started5" != 0 ]; then
-  t0=$(date +%s)
-  ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
-      cargo test -p inimd --test e2e_stand --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5b-test.log"
-  rc_wp5b=${PIPESTATUS[0]}
-  log "wp5b rc=$rc_wp5b seconds=$(( $(date +%s) - t0 ))"
-  # patch 5c: a text after an unlock or a restart, with WP4 D3's HELLO (rows
-  # NE6, NE7), on the same stand with fresh profiles
-  t0=$(date +%s)
-  ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
-      cargo test -p inimd --test e2e_hello --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5c-test.log"
-  rc_wp5c=${PIPESTATUS[0]}
-  log "wp5c rc=$rc_wp5c seconds=$(( $(date +%s) - t0 ))"
-  # WP3 patch 7: a person found by npub (rows NE8, NE9), fresh profiles again
-  t0=$(date +%s)
-  ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK5" INIM_STAND_WDIR="$WDIR5" INIM_STAND_OUT="$OUT" \
-      cargo test -p inimd --test e2e_box --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp5d-test.log"
-  rc_wp5d=${PIPESTATUS[0]}
-  log "wp5d rc=$rc_wp5d seconds=$(( $(date +%s) - t0 ))"
-  WDIR="$WDIR5" E1MAT="$E1MAT5" bash "$STAND" stop > "$OUT/wp5b-stand-stop.log" 2>&1
-  if [ "$rc_wp5b" != 0 ] || [ "$rc_wp5c" != 0 ] || [ "$rc_wp5d" != 0 ]; then
-    tar -czf "$OUT/wp5b-routers.tar.gz" -C "$WDIR5" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
-  fi
-fi
-rm -rf "$SOCK5"
-[ -d "$OUT/wp5b" ] && tar -czf "$OUT/wp5b-logs.tar.gz" -C "$OUT" wp5b && rm -rf "$OUT/wp5b"
-[ -d "$OUT/wp5c" ] && tar -czf "$OUT/wp5c-logs.tar.gz" -C "$OUT" wp5c && rm -rf "$OUT/wp5c"
-[ -d "$OUT/wp5d" ] && tar -czf "$OUT/wp5d-logs.tar.gz" -C "$OUT" wp5d && rm -rf "$OUT/wp5d"
 
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp3n" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] \

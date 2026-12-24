@@ -22,7 +22,8 @@
 #   C3  clippy.log and fmt.log: no "error" / "warning:" lines
 #   C4  msrv job result is success (Rust 1.90 build --locked of the crates
 #       without the engine; the workspace itself builds on the MDK tag's 1.97.1)
-#   C5  release.log: both binaries carry 0 test-support markers
+#   C5  release.log: both binaries carry 0 test-support markers, and
+#       inim-node is linked without its feature sim
 #   C6  test.log: the K8 skip line is present exactly when the runner is not
 #       root (toolchain.txt last line = uid), so the skip is never silent
 #   C7  e0-report.txt: the E-0 measurements were written (E0-1a, E0-1b,
@@ -418,6 +419,7 @@ done
 # C5
 if [ -f release.log ]; then
   [ "$(grep -c 'test-support markers: 0$' release.log)" = 2 ] || fail "C5:markers"
+  grep -q '^release inim-node with feature sim: 0$' release.log || fail "C5:sim"
 else
   fail "C5:no-release.log"
 fi

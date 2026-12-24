@@ -3,14 +3,19 @@
 # docs/plans/p4-test-matrix.md) on the ci-evidence branch under
 # runs/<sha>/p4/<run id>-<attempt>/. Runs from the repository root, also on
 # red runs. Never touches main or i2pd-fork/.
+# In CI the stand runs in jobs side by side; p4-collect.sh has put their output
+# together, and every check below is over the whole: a part that did not run, or
+# whose output is lost, fails each of its checks.
 #
 # "success" only when the logs prove it (the job status alone is not trusted):
 #   P1  p4-out/p4-wp1.txt: exactly the rows S1 … S11, each PASS
 #   P2  p4-out/p4-test.log: keyhelper_live and stand_wp1 "... ok", no FAILED,
 #       the stand binary reports "2 passed"
 #   P3  p4-out/p4-run.txt: the stand started in 1 or 2 attempts; tests rc=0
-#   P4  p4-router.log: every patch of i2pd-fork/patches/ applied and the
-#       hook symbol present (test-hook router)
+#   P4  p4-router.log, or p4-router-part<N>.log of every part that ran
+#       (there are as many as p4-run.txt has parts): every patch of
+#       i2pd-fork/patches/ applied and the hook symbol present (test-hook
+#       router)
 #   P5  p4-out/p4-els-live.log: live_against_i2pd "... ok", "1 passed", no
 #       FAILED; p4-run.txt "els_live rc=0" (WP2 W6, W7)
 #   P6  p4-out/els/<mode>.txt for els1 els2 elsdeny elsrevoke (WP2 W8):
@@ -100,14 +105,18 @@ else
   fail "P3:no-p4-run.txt"
 fi
 # P4
-if [ -f p4-router.log ]; then
-  n_patch=$(ls i2pd-fork/patches/*.patch | wc -l)
-  n_applied=$(grep -c '^Applying: ' p4-router.log || true)
-  [ "$n_applied" = "$n_patch" ] || fail "P4:applied=$n_applied/$n_patch"
-  grep -q '^hook symbol present$' p4-router.log || fail "P4:hook"
-else
-  fail "P4:no-p4-router.log"
-fi
+n_patch=$(ls i2pd-fork/patches/*.patch | wc -l)
+n_router=0
+for f in p4-router.log p4-router-part*.log; do
+  [ -f "$f" ] || continue
+  n_router=$((n_router + 1))
+  n_applied=$(grep -c '^Applying: ' "$f" || true)
+  [ "$n_applied" = "$n_patch" ] || fail "P4:$f:applied=$n_applied/$n_patch"
+  grep -q '^hook symbol present$' "$f" || fail "P4:$f:hook"
+done
+n_run=$(grep -c '^p4_start_utc ' "$O/p4-run.txt" 2>/dev/null || true)
+[ "$n_router" -ge 1 ] || fail "P4:no-p4-router.log"
+[ "$n_router" = "${n_run:-0}" ] || fail "P4:routers=$n_router/parts=${n_run:-0}"
 
 # P5
 if [ -f "$O/p4-els-live.log" ]; then
@@ -315,7 +324,11 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   echo "workflow: build-core (job p4-stand)"
   echo "run: $RUN_URL"
   echo "overall: $overall"
-  echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
+  if [ -s p4-steps.txt ]; then
+    sed 's/^/steps: /' p4-steps.txt
+  else
+    echo "steps: deps=${S_DEPS:-not_run} fetch=${S_FETCH:-not_run} router=${S_ROUTER:-not_run} stand=${S_STAND:-not_run}"
+  fi
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
   echo "validation:${notes:- P1-P16 ok}"
@@ -350,10 +363,15 @@ publish_once() {
   fi
   mkdir -p "$DEST"
   cp ../p4-result.txt "$DEST/result.txt"
-  [ -f ../p4-router.log ] && gzip -c ../p4-router.log > "$DEST/p4-router.log.gz"
+  for f in ../p4-router.log ../p4-router-part*.log; do
+    [ -f "$f" ] && gzip -c "$f" > "$DEST/${f##*/}.gz"
+  done
+  for f in "../$O"/keyhelper-build*.log "../$O"/els-check-build*.log; do
+    [ -f "$f" ] && cp "$f" "$DEST/"
+  done
   [ -f ../p4-toolchain.txt ] && cp ../p4-toolchain.txt "$DEST/toolchain.txt"
-  for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt keyhelper-build.log routers.tar.gz \
-           els-check-build.log p4-els-live.log els-builder.log els-logs.tar.gz \
+  for f in p4-run.txt stand-start.log p4-test.log p4-wp1.txt routers.tar.gz \
+           p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
            p4-wp3n-test.log p4-wp3n.txt p4-wp5d-test.log p4-wp5d.txt wp5d-logs.tar.gz \
            box-stand-start.log p4-box-test.log p4-box.txt box-stand-ctl.log box-routers.tar.gz \

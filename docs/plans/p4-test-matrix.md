@@ -60,7 +60,7 @@ results). The tests are not retried.
 | P1 | `p4-wp1.txt`: exactly the rows S1 … S11, each `PASS` |
 | P2 | `p4-test.log`: `keyhelper_live ... ok` and `stand_wp1 ... ok`; no `FAILED`; the stand binary reports `2 passed` |
 | P3 | `p4-run.txt`: `stand_started attempts=1` or `=2`; `tests rc=0` |
-| P4 | `p4-router.log`: every patch of `i2pd-fork/patches/` applied (`Applying:` count = number of patch files) and the hook symbol present |
+| P4 | `p4-router.log`: every patch of `i2pd-fork/patches/` applied (`Applying:` count = number of patch files) and the hook symbol present; since 2026-12-24 of every part ([ci-p4-parts.md](ci-p4-parts.md)) |
 
 ## WP2 — Encrypted LeaseSet builder (`crates/inim-els`)
 

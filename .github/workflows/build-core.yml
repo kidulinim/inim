@@ -28,11 +28,16 @@ name: build-core
 #           own stand (crates/inim-transport/tests/stand_wp4.rs, once it is
 #           in the tree); inimd running the router as its child (WP5a,
 #           crates/inimd/tests/router.rs, no stand)
-#           (crates/ci/p4-stand.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P11
+#           (crates/ci/p4-stand.sh); discovery by npub on its own stand
+#           (WP4 D10.2, stand_box.rs). Three parts side by side.
+#   p4-evidence — puts the output of the three parts together
+#           (crates/ci/p4-collect.sh); record under
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P16
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
-# workflow_dispatch only, like build-i2pd-fork: one run per SHA.
+# A patch runs on a branch l3/<name> before it comes to main
+# (docs/plans/ci-p4-parts.md): the push of that branch starts this workflow.
+# Anywhere else workflow_dispatch only, like build-i2pd-fork: one run per SHA.
 on:
   workflow_dispatch:
   push:
@@ -150,6 +155,11 @@ jobs:
             echo "release $b test-support markers: $n" | tee -a ../release.log
             test "$n" = 0
           done
+          # inim-node's simulated network and crash points (feature sim) are
+          # for tests: the shipped programs are built without it
+          n=$(cargo tree --locked -p inimd -p inim-cli -e normal,build --prefix none -f '{p} [{f}]' | grep '^inim-node ' | grep -c 'sim' || true)
+          echo "release inim-node with feature sim: $n" | tee -a ../release.log
+          test "$n" = 0
           sha256sum target/release/inimd target/release/inim | tee -a ../release.log
 
       # the msrv job's log goes into the evidence with the rest (it is
@@ -179,12 +189,24 @@ jobs:
           set -o pipefail
           sh crates/ci/core-evidence.sh
 
+  # Three parts side by side (docs/plans/ci-p4-parts.md): each builds the
+  # router and the tests itself and runs its parts of crates/ci/p4-stand.sh on
+  # stands of its own; p4-evidence puts their output together and checks it as
+  # one. fail-fast is off: a red part does not cancel the others.
   p4-stand:
+    name: p4-stand (part ${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 240  # router build ~10 min; WP1 stand ~2-4 min start (one retry) + ~2 min tests; WP2 four stand modes ~5 min each; WP3 its own stand ~3 min start + ~30 min test (1b, 1c and 2 rows); WP4 D2 its own stand ~3 min start + ~22 min rows; WP5a ~8 min (RD5 hang ~2.5 min, RD9 reseed give-up ~3.5 min); WP5b its own stand ~3 min start + its rows (up to ~35 min); WP4 D10.2 its own stand ~3 min start + ~40 min rows. In all ~80 min before D10.2, plus the midnight guards (at most 70 min once a day)
-    # contents: write only for the final evidence step (ci-evidence branch, never main).
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            run: wp1 els wp4
+          - part: 2
+            run: wp3 wp5 wp5b
+          - part: 3
+            run: box
+    timeout-minutes: 180  # the router and the tests ~12 min; the stands ~35, ~34, ~30 min (run 51602249037; box: local); a slow runner twice that; the midnight guards at most 70 min once a day
     steps:
       - uses: actions/checkout@v4
 
@@ -227,23 +249,63 @@ jobs:
           rustup show active-toolchain
           { rustc --version; cargo --version; cc --version | head -1; } | tee ../p4-toolchain.txt
 
-      - name: Phase 4 stand tests (crates/ci/p4-stand.sh)
+      - name: Phase 4 stand tests, ${{ matrix.run }} (crates/ci/p4-stand.sh)
         id: stand
+        env:
+          P4_PARTS: ${{ matrix.run }}
         run: |
           set -o pipefail
           I2PD="$PWD/i2pd-src/i2pd" I2PD_SRC="$PWD/i2pd-src" OUT="$PWD/p4-out" \
             bash crates/ci/p4-stand.sh 2>&1 | tee p4-stand.log
+
+      - name: Note the steps, leave the built binaries out
+        if: always()
+        run: |
+          echo "part ${{ matrix.part }} (${{ matrix.run }}): deps=${{ steps.deps.outcome }} fetch=${{ steps.fetch.outcome }} router=${{ steps.router.outcome }} stand=${{ steps.stand.outcome }}" | tee p4-steps.txt
+          rm -f p4-out/e1-keyhelper p4-out/els-check p4-out/stand-build-els
+
+      - name: Hand the output to p4-evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p4-part-${{ matrix.part }}
+          path: |
+            p4-steps.txt
+            p4-router.log
+            p4-toolchain.txt
+            p4-out/
+          if-no-files-found: error
+          retention-days: 14
+
+  p4-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: p4-stand
+    if: always()
+    # contents: write only for the evidence step (ci-evidence branch, never main).
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # a part whose output is not there fails its checks below
+      - name: Fetch the output of the parts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: p4-part-*
+          path: p4-parts
+
+      - name: Put it together (crates/ci/p4-collect.sh)
+        id: collect
+        run: sh crates/ci/p4-collect.sh
 
       - name: Record evidence to ci-evidence branch
         if: always()
         env:
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          OVERALL: ${{ job.status }}
-          S_DEPS: ${{ steps.deps.outcome }}
-          S_FETCH: ${{ steps.fetch.outcome }}
-          S_ROUTER: ${{ steps.router.outcome }}
-          S_STAND: ${{ steps.stand.outcome }}
+          OVERALL: ${{ steps.collect.outcome == 'success' && needs.p4-stand.result || 'failure' }}
           CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
         run: |
           set -o pipefail
