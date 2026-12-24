@@ -1,0 +1,25 @@
+p4_start_utc 2026-12-24T10:15:40Z
+keyhelper_build ok
+els_check_build ok
+test_build ok
+stand_start attempt=1 utc=10:22:23
+stand_started attempts=1
+tests rc=0 seconds=108
+els_live rc=0 seconds=1
+els_mode els1 rc=0 seconds=171
+els_mode els2 rc=0 seconds=167
+els_mode elsdeny rc=0 seconds=194
+els_mode elsrevoke rc=0 seconds=196
+wp3_stand_start attempt=1 utc=10:38:45
+wp3_stand_started attempts=1
+wp3 rc=0 seconds=874
+wp4_stand_start attempt=1 utc=10:55:44
+wp4_stand_started attempts=1
+wp4 rc=0 seconds=987
+wp5 rc=0 seconds=381
+wp5_leftover_routers 0
+wp5b_stand_start attempt=1 utc=11:20:57
+wp5b_stand_started attempts=1
+wp5b rc=0 seconds=98
+wp5c rc=0 seconds=99
+p4_end_utc 2026-12-24T11:26:40Z
