@@ -1825,7 +1825,16 @@ fn dl15_random() {
 /// DL16: the same with an invite and a removal under way.
 #[test]
 fn dl16_random_with_members_coming_and_going() {
-    let (runs, messages, why) = histories(1_000, seeds(4), true);
+    let (mut runs, mut messages, mut why) = histories(1_000, seeds(4), true);
+    if std::env::var_os("DELIVERY_SEED").is_none() {
+        // one removed on a branch that lost: what it wrote there is held by
+        // somebody who went on by another (Phase 5 patch 3)
+        let (m, w) = history(71_007, true);
+        (runs, messages) = (runs + 1, messages + m);
+        for (k, n) in w {
+            *why.entry(k).or_default() += n;
+        }
+    }
     report(&format!(
         "DL16 {runs} random histories with members coming and going: {messages} messages, each stored at every recipient or reported as failed there: {why:?}"
     ));

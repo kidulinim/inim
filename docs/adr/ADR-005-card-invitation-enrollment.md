@@ -789,6 +789,21 @@ Sessions).
    unlock, a restart of the router — more precisely than the lane's new
    LeaseSet, which those same contacts read, already does; nobody else
    learns it.
+   *Added 2026-12-25 (Phase 5 patch 3, the first expert's finding 1 with
+   WP6):* **the two ends of an enrollment under way** say `HELLO` to each
+   other too, by the same rules, over the enrollment's frame layer: the
+   asker's lane that opened to the enrollment or link Destination its request
+   went to, that Destination to the lanes whose requests have their answer,
+   the yes or the refusal, and not its `ACK`. Without it a yes given just before a
+   crash was known to have arrived only after two to four minutes. A `HELLO`
+   counts there only from a Destination this device still holds the
+   credential of an open request for; anyone else gets no word and causes no
+   reset. **Who still waits for the user's decision is told nothing** when
+   this device starts: that `HELLO` leaves only just ahead of the answer. A
+   link is public, and whoever asked by one could else watch when its owner's
+   device starts for as long as the owner does not answer. A sender's five
+   attempts are given up only after the time they took at the old pace (93 s
+   less the jitter; ADR-021 item 13).
 2. **The reset a `HELLO` brings.** On a `HELLO` from a contact of the lane
    it came to, for which it holds a credential, the node hands, for that
    lane, A6 for the contact's lane
@@ -818,6 +833,11 @@ Sessions).
    answers by `remote_hash`); a refused reset A5 goes out again by D1 note
    3. A contact that did not restart loses its live session, and its next
    send starts a new one: harmless.
+   *Added 2026-12-25 (Phase 5 patch 3; p4-results D3 findings 9 and 12):* the
+   5 s double with every reset that follows, to 5 minutes at most
+   (`HELLO_RESET_MAX_MS`), and are 5 s again after an hour without one. A
+   contact, or a faulty copy of INIM, that says `HELLO` without end took a
+   new session and a new lookup every 5 s before.
 3. **`revoke_invitation(id)`** for a one-time invitation of mine. Only an
    `outstanding` one (`not_outstanding` otherwise: an accepted request
    consumed it; `unknown_invitation` for an id I never made). It ends as an

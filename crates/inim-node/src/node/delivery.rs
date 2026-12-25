@@ -30,6 +30,7 @@ use inim_mls::cgka_traits::storage::{
 use inim_mls::cgka_traits::types::{GroupId, MessageId};
 use inim_mls::cgka_traits::{FanoutTargetStatus, app_event::MarmotAppEvent};
 use inim_mls::host::{HostError, Received};
+use inim_wire::contact::{D_TAG_CARD_UPDATE, D_TAG_ROTATE};
 use inim_wire::{AckEntry, AckLevel, frame_id_of};
 
 use super::*;
@@ -283,7 +284,7 @@ impl Node {
                 self.remember_done(peer, id, level, diag, now);
             }
         }
-        self.send_ack(&peer, vec![ack_of(id, level)], diag);
+        self.send_ack(&peer, ack_of(id, level), diag);
     }
 
     /// A unit of a frame this node holds unopened came again: its sender
@@ -298,7 +299,7 @@ impl Node {
         let level = self.verdict(&wire, None)?;
         if level == AckLevel::Received {
             let diag = self.diag(&group);
-            self.send_ack(&peer, vec![ack_of(id, level)], diag);
+            self.send_ack(&peer, ack_of(id, level), diag);
         } else {
             self.settle_one(id, level, now);
         }
@@ -532,11 +533,20 @@ impl Node {
 
     /// The place of an own group message, for the frame layer.
     pub(super) fn order_of(&self, wire: &[u8; 32]) -> Result<Option<Order>> {
-        Ok(self.db.own_event(wire)?.map(|e| Order {
+        let Some(e) = self.db.own_event(wire)? else {
+            return Ok(None);
+        };
+        let way = match &e.app_event_id {
+            Some(app) => (self.db.own_payload(&e.group_id, app, INIM_APP_KIND)?)
+                .is_some_and(|p| of_the_way(&p)),
+            None => false,
+        };
+        Ok(Some(Order {
             group: e.group_id,
             no: e.no,
             epoch: e.epoch,
             app: e.app_event_id.is_some(),
+            way,
         }))
     }
 
@@ -555,12 +565,15 @@ impl Node {
             self.db.set_pending(&group, &own.app_event_id, true)?;
         }
         self.hit(CrashPoint::MessageAfterStored)?;
-        if self.deliveries.outbox.contains(&group) {
+        // One that says how to reach a device waits behind nobody: the
+        // others may wait for the answers it makes possible.
+        let way = own.kind == INIM_APP_KIND && of_the_way(&own.payload);
+        if !way && self.deliveries.outbox.contains(&group) {
             // others wait before it
             self.bump("message_waits");
             return Ok(());
         }
-        if self.held_back(&group)? {
+        if !way && self.held_back(&group)? {
             self.bump("message_waits");
             self.deliveries.outbox.insert(group);
             return Ok(());
@@ -889,6 +902,17 @@ impl Node {
         self.deliveries.outbox.is_empty()
     }
 
+    /// Whether messages of a branch that lost are about to be sent again: in
+    /// half a minute, if their group is one where they can be.
+    pub(super) fn lost_waits(&self) -> bool {
+        (self.deliveries.lost.iter())
+            .chain(self.deliveries.lost_at.keys())
+            .any(|g| {
+                self.group_status(g).is_ok_and(|s| s == GroupStatus::Ok)
+                    && (self.unsettled.get(g)).is_none_or(|n| *n <= PATIENT_POLLS)
+            })
+    }
+
     // -------------------------------------------- what the recipients say
 
     /// `peer` named its epoch and branch of `group` in an `ACK`: what it held
@@ -980,13 +1004,19 @@ impl Node {
             return Ok(());
         };
         let key = (peer, e.wire_id);
+        // I was removed, and it is further on than I ever was: on my branch
+        // it would have the keys of that epoch still. It went there by
+        // another, and nothing of mine will bring it back.
+        let out = self.out_of(&e.group_id);
+        let gone_on = out
+            && (self.host.engine.epoch(&GroupId::new(e.group_id.clone())))
+                .is_ok_and(|m| epoch > m.0);
         let never = if epoch > e.epoch.saturating_add(PAST_EPOCHS) {
             // It threw the keys of that epoch away. While this device lags as
             // far behind, it could not read a new copy either.
             self.deliveries.holding.remove(&key);
-            self.out_of(&e.group_id)
-                || mine.is_some_and(|(m, _)| epoch <= m.saturating_add(PAST_EPOCHS))
-        } else if diag == mine {
+            out || mine.is_some_and(|(m, _)| epoch <= m.saturating_add(PAST_EPOCHS))
+        } else if diag == mine || gone_on {
             // On my branch, in my epoch: it lacks nothing, whatever epoch the
             // message is of (I may have gone back since). Its engine has
             // tried, or is about to.
@@ -999,7 +1029,7 @@ impl Node {
             self.deliveries.holding.remove(&key);
             // It lacks a change of the group, or chose another branch: wait.
             // Not when I am out of the group and my branch of it lost.
-            self.out_of(&e.group_id) && self.db.own_invalidated(&e.group_id, app)? == Some(true)
+            out && self.db.own_invalidated(&e.group_id, app)? == Some(true)
         };
         if never {
             self.bump("held_for_good");
@@ -1638,4 +1668,13 @@ pub(super) fn ack_of(id: [u8; 16], level: AckLevel) -> AckEntry {
         level,
         frags: None,
     }
+}
+
+/// Whether an own payload says how to reach a device: a key for a lane's
+/// client list or that it is in use (credential rotation), or a new card.
+fn of_the_way(payload: &[u8]) -> bool {
+    MarmotAppEvent::decode(payload).is_ok_and(|e| {
+        e.first_tag_value("d")
+            .is_some_and(|d| d == D_TAG_ROTATE || d == D_TAG_CARD_UPDATE)
+    })
 }

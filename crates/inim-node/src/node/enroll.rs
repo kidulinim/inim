@@ -39,7 +39,7 @@ use super::dests::{Placement, card_remote, hash_of, invitation_remote, new_dest_
 use super::standing::{Standing, Waiting};
 use super::{CrashPoint, Node, NodeEvent, delivered, random16, random32};
 use crate::db::{ClaimRow, Db, InviteInRow, InviteOutRow, PeerLaneRow};
-use crate::link::{Answer, What};
+use crate::link::{Answer, Tries, What};
 use crate::{Dest, NodeError, Npub, Result};
 
 /// One-time invitations outstanding at once (ADR-005 step 1).
@@ -224,6 +224,12 @@ fn renew_at(r: &InviteInRow) -> Option<u64> {
     let kp = KeyPackage::new(r.kp.clone()).with_protocol_profile(ProtocolProfile::Current);
     let ends = key_package_metadata(&kp).ok()?.not_after;
     (ends < r.until).then(|| ends.saturating_sub(KP_RENEW_S).max(r.updated_at + 86_400))
+}
+
+/// The enrollment Destination of the invitation my request `r` answers.
+pub(super) fn enroll_dest_of(r: &InviteInRow) -> Option<Dest> {
+    let inv = Invitation::decode(&r.invitation).ok()?;
+    Some(invitation_remote(&inv).hash())
 }
 
 impl Node {
@@ -1062,6 +1068,7 @@ impl Node {
         };
         let to = card_remote(&req.card).hash();
         let pk = self.pair(eid, to);
+        self.hello_before_answer(eid, to);
         if let Err(e) = self.elink.enqueue(
             pk,
             FrameType::EnrollResp,
@@ -1805,12 +1812,11 @@ impl Node {
     /// Whether `from` is the enrollment Destination of a request sent from
     /// lane `id` (it may answer there before it is a contact).
     pub(super) fn is_counterpart(&self, id: LocalId, from: &Dest) -> Result<bool> {
-        Ok(self.db.invite_ins()?.iter().any(|r| {
-            r.local_id == id
-                && r.enroll_open
-                && Invitation::decode(&r.invitation)
-                    .is_ok_and(|inv| invitation_remote(&inv).hash() == *from)
-        }))
+        Ok(self
+            .db
+            .invite_ins()?
+            .iter()
+            .any(|r| r.local_id == id && r.enroll_open && enroll_dest_of(r) == Some(*from)))
     }
 
     /// The inviter's answer at my lane (ADR-005 step 6).
@@ -1838,10 +1844,7 @@ impl Node {
             self.bump("enroll_resp_unknown");
             return Ok(());
         };
-        let enroll_hash = Invitation::decode(&r.invitation)
-            .map(|inv| invitation_remote(&inv).hash())
-            .ok();
-        if r.local_id != lane || enroll_hash != Some(from) {
+        if r.local_id != lane || enroll_dest_of(&r) != Some(from) {
             self.bump("enroll_resp_unknown");
             return Ok(());
         }
@@ -2018,7 +2021,7 @@ impl Node {
         }
     }
 
-    fn pair_ack_entries(&mut self, id: LocalId, to: Dest, entries: Vec<AckEntry>) {
+    pub(super) fn pair_ack_entries(&mut self, id: LocalId, to: Dest, entries: Vec<AckEntry>) {
         match (AckBody {
             entries,
             diag: None,
@@ -2058,8 +2061,9 @@ impl Node {
     /// A datagram at the enrollment Destination (`owner`) or from an
     /// enrollment counterpart at a lane. At the enrollment Destination only
     /// `ENROLL_REQ` and the `ACK`s of its own responses are taken; at a lane
-    /// only `ENROLL_RESP` and the `ACK` of the request; everything else is
-    /// dropped and counted (ADR-005, ADR-025).
+    /// only `ENROLL_RESP` and the `ACK` of the request; at both a `HELLO` of
+    /// the other end of an enrollment under way (Phase 5 patch 3);
+    /// everything else is dropped and counted (ADR-005, ADR-025).
     pub(super) fn on_enroll_datagram(
         &mut self,
         id: LocalId,
@@ -2070,6 +2074,7 @@ impl Node {
     ) -> Result<()> {
         let pk = self.pair(id, from);
         self.elink.heard(&pk, now);
+        self.hello_enrolling_heard(id, from);
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
             Err(e) => {
@@ -2104,6 +2109,7 @@ impl Node {
             (true, FrameType::EnrollReq) => self.on_enroll_req(id, from, frame.id, &body, now),
             (false, FrameType::EnrollResp) => self.on_enroll_resp(id, from, frame.id, &body, now),
             (_, FrameType::Ack) if self.elink.has_peer(&pk) => self.on_enroll_ack(&pk, &body, now),
+            (_, FrameType::Hello) => self.on_enroll_hello(id, from, frame.id, &body, now),
             _ => {
                 self.bump("enroll_dropped");
                 Ok(())
@@ -2119,14 +2125,15 @@ impl Node {
                 return Ok(());
             }
         };
-        for e in &ack.entries {
-            let what = match self.elink.on_ack(pk, e, now) {
+        for (i, e) in ack.entries.iter().enumerate() {
+            let what = match self.elink.on_ack(pk, e, i == 0, now) {
                 Some(Answer::Delivered(w) | Answer::Unreadable(w)) => w,
                 Some(Answer::Held(_)) | None => continue,
             };
             match what {
                 What::EnrollReq { id, inviter } => self.request_acknowledged(&id, &inviter, now)?,
                 What::EnrollResp { id, claimant } => self.resp_delivered(&id, &claimant, now)?,
+                What::Hello { .. } => self.bump("hello_answered"),
                 _ => {}
             }
         }
@@ -2134,7 +2141,7 @@ impl Node {
     }
 
     /// Whether an enrollment frame due for a retry is still wanted.
-    pub(super) fn enroll_keep(&mut self, what: &What, attempt: u32, now: u64) -> Result<bool> {
+    pub(super) fn enroll_keep(&mut self, what: &What, tries: Tries, now: u64) -> Result<bool> {
         let now_s = now / 1000;
         match what {
             What::EnrollReq { id, inviter } => Ok(self
@@ -2148,7 +2155,7 @@ impl Node {
                 if c.state == CLAIM_ACCEPTED {
                     return Ok(true);
                 }
-                if c.state == CLAIM_ANSWERED && attempt < ANSWER_ATTEMPTS {
+                if c.state == CLAIM_ANSWERED && !tries.enough(ANSWER_ATTEMPTS, now) {
                     return Ok(true);
                 }
                 if c.state == CLAIM_ANSWERED {
@@ -2378,9 +2385,7 @@ impl Node {
     ) -> Result<()> {
         let now_s = now / 1000;
         let lane = r.local_id;
-        let enroll = Invitation::decode(&r.invitation)
-            .map(|inv| invitation_remote(&inv).hash())
-            .ok();
+        let enroll = enroll_dest_of(r);
         self.db.tx(|c| {
             let state = if reason.is_some() {
                 IN_REJECTED

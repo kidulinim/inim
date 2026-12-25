@@ -430,6 +430,10 @@ fn hl2_reset_on_hello() {
         .expect("Alice's A5 for Bob's lane");
 
     // (a) Bob away; Alice's text; Bob back
+    // (what Alice's router sends him before the reset is lost: it holds the
+    // session of before. Her attempts follow the round trip since Phase 5
+    // patch 3, and one of them would else arrive just before the reset.)
+    net.stale_sessions = true;
     let g = one_to_one(&mut net, "alice", "bob");
     net.crash(bi);
     say_now(&mut net, "alice", &g, "HL2 while away");

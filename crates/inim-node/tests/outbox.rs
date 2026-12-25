@@ -1706,6 +1706,74 @@ fn ob23_a_key_package_is_offered_once() {
     g0(&net, "ob23");
 }
 
+/// OB27: an invitation that lost is to be made again while whoever was
+/// invited is away. Her KeyPackage is asked for as anything else is (before,
+/// the node woke once a second for as long), and again on the engine's own
+/// schedule; also after both started again at the same time and nothing else
+/// happens (before, never).
+#[test]
+fn ob27_an_invitation_to_make_again() {
+    let (mut woke, mut after) = (Vec::new(), Vec::new());
+    for restart in [false, true] {
+        let who = ["alice", "bob", "carol", "erin"];
+        let mut net = SimNet::new(&who, 52_270 + u64::from(restart)).expect("net");
+        let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
+        let (a, e, erin) = (net.idx("alice"), net.idx("erin"), net.npub("erin"));
+        net.partitions.push(Partition {
+            from_ms: net.now,
+            until_ms: net.now + 2 * MIN,
+            side: [a, e].into_iter().collect(),
+        });
+        net.call("alice", |n, now| n.invite(&g, &[erin], now))
+            .expect("invite");
+        for k in 0..3 {
+            net.run_for(20 * SEC).expect("run");
+            rename(&mut net, "bob", &g, &format!("bob {k}"));
+        }
+        net.crash(e);
+        net.run_for(5 * MIN).expect("run");
+        let left = net.n("alice").host().engine.pending_reinvites();
+        assert_eq!(left.expect("engine").len(), 1, "it lost");
+        let until = net.now + 30 * MIN;
+        let mut n = 0;
+        while net.next_event().is_some_and(|t| t <= until) {
+            net.step().expect("step");
+            n += 1;
+        }
+        net.run_until(until).expect("run");
+        assert!(n <= 200, "{n} wakes in half an hour");
+        woke.push(n);
+        if restart {
+            net.crash(a);
+            net.run_for(SEC).expect("run");
+            net.start(a).expect("start");
+        }
+        net.start(e).expect("start");
+        let t = net.now;
+        while !groups_of(&mut net, "erin").contains(&"bob 2".to_owned()) {
+            net.run_for(MIN).expect("run");
+            assert!(net.now < t + 7 * HOUR, "restart {restart}: never made");
+            for o in net.n("erin").rejoin_offers(&g).expect("offers") {
+                let gg = g.clone();
+                net.call("erin", move |n, now| {
+                    n.confirm_rejoin(&gg, &o.welcome_id, now)
+                })
+                .expect("she agrees");
+            }
+        }
+        after.push((net.now - t) / MIN);
+        assert!(net.settle(HOUR).expect("settle"));
+        let one = snapshot(&mut net, "bob", &g);
+        for w in who {
+            assert_eq!(snapshot(&mut net, w, &g), one, "{w}");
+        }
+        g0(&net, "ob27");
+    }
+    report(&format!(
+        "OB27 an invitation to make again, she is away: {woke:?} wakes in half an hour; made {after:?} min after she is back (the second time both had started again)"
+    ));
+}
+
 /// OB24: a group message that comes before the invitation it needs is
 /// answered: "nothing of it yet". Whoever sent it knows that the member is
 /// there, goes on at the usual pace, and what else it has for it is not held

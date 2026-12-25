@@ -96,7 +96,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    (`kp_unavailable`). *Since 2026-12-24 (item 12):* a commit stays owed to
    whoever is still a member, also after 14 days; a `KP_FETCH` for an
    invitation or a founding does not give up; a silent peer is asked with two
-   units, not with everything.
+   units, not with everything. *Since 2026-12-25 (item 13):* 3 s, ×2 and the
+   window of 8 are for a way that nothing is known of; then both follow the
+   round trip, and what gives up needs the time as well as the attempts.
    To a silent peer (nothing heard since its oldest waiting frame's last
    attempt) retries keep send order, and when it is heard again every
    waiting frame is resent at once in send order (added 2026-12-15:
@@ -244,9 +246,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    - **A silent peer** (4 attempts without any datagram from it) is *away*:
      one unit of its oldest frame and one of another frame, each in its turn,
      by the pace of item 5; after a day 6 times as far apart (1 h at most). A
-     new frame makes it asked within 30 s of the last time. Any datagram from
-     it ends that: every frame is due, in send order, with its attempts begun
-     anew. After a start every peer counts as away until it is heard.
+     new frame makes it asked within 30 s of the last time (item 13: 8 s).
+     Any datagram from it ends that: every frame is due, in send order, with
+     its attempts begun anew. After a start every peer counts as away until it is heard.
    - **An attempt is noted when a unit leaves** (H1: before it does), not
      when it is queued: a target without one certainly has nothing, and a
      message withdrawn then is `gone`.
@@ -276,6 +278,50 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      self-update. OpenMLS reads no message more than 1 000 places past the
      last one it read of a sender in an epoch.
    - Rows OB1 … OB25.
+13. **The pace** (added 2026-12-25, Phase 5 patch 3, R-5;
+   [p5-plan.md](../plans/p5-plan.md) §7). Nothing of it is seen on the wire
+   but in when datagrams leave: an older node talks to a newer one as before.
+   - **The wait for an answer** follows the round trip to that peer (RFC 6298:
+     smoothed value `s`, spread `v`): `s + max(v, s/4)`, 1 s to 60 s, plus 0
+     to 25 % by chance, doubled with every further attempt the peer says
+     nothing after. While nothing is measured it is item 5's. A unit that left
+     more than once is measured only when its answer comes sooner than any
+     can and it had left again because its wait was over (it answers the unit
+     before), or when a second answer comes: the frame was there twice, so it
+     had not been lost, and two of the times it left are as far apart as the
+     answers. If none are, nothing is measured.
+   - **What was overtaken** goes again at once: a unit that left before one
+     that was answered counts as lost after `max(s, last) + max(s/8, v)`
+     (RFC 9002 §6.1.2); of a fragmented frame only that fragment.
+   - **The window** is 12 units and grows to 64 while it is full and answered.
+     It is halved at most once in a round trip, never below 12, and only if
+     the round trip has more than doubled within one to two minutes: on I2P
+     datagrams are lost without a queue being the reason.
+   - **A peer that was there just now** and falls silent is asked at least
+     every 15 s for 2.5 minutes (a tunnel that broke is replaced within one),
+     then at least once a minute until an hour after it went (a device goes
+     from one network to another, and no node learns that the way is back; a
+     peer not heard since this node's start is asked as before);
+     then item 12's rule for one that is away. All that are away together are
+     asked no more often than one in 4 s by this. Something new asks 8 s after
+     the last question, not 30 s (1 s for each peer that is away, up to 30 s).
+   - **Giving up** (a `KP_FETCH`, a relay, a refusal of an enrollment, a
+     `HELLO`, a frame that steps aside for those behind it) needs the number
+     of attempts **and** the time they took at item 5's pace.
+   - **`ACK`s are put together.** The first after 200 ms without one leaves at
+     once; what is owed after that leaves in one `ACK` 200 ms after the last.
+     It names the newest frame first, by which the round trip is measured, and
+     while it has fewer than 16 entries it says again what was said
+     `DELIVERED` in the last two minutes: a lost `ACK` costs no copy if
+     another follows. Entries with different diagnostics (item 3) leave in
+     `ACK`s of their own.
+   - **What the way needs goes first.** The messages that replace a contact's
+     client key or its address (`d` = `inim.transport.rotate.v1`,
+     `inim.card.update.v1`) stand behind nothing: not in the queue of item
+     12, not behind other frames, up to 16 places past the order window of
+     item 11, and a peer that is away is asked with them. The peer may be
+     unable to answer until it has them (found by the first expert, row RT6).
+   - Rows PC1 … PC10, RT6.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

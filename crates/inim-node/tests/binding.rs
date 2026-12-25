@@ -338,6 +338,10 @@ fn b5_retry_policy() {
     let group = found(&mut net, "alice", &["bob"], &[]);
     let (ai, bi) = (net.idx("alice"), net.idx("bob"));
     // 1. Ten attempts lost: identical bytes, kinds alternate, delays grow.
+    // (Alice has just started: she has not measured a round trip yet, Phase
+    // 5 patch 3.)
+    net.restart(ai).expect("restart");
+    assert!(net.settle(600_000).expect("settle"));
     let drops = Rc::new(Cell::new(0u32));
     let d2 = drops.clone();
     net.drop_filter = Some(Box::new(move |s| {

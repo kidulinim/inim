@@ -12,15 +12,18 @@
 //! it from the simulated network in [`sim`] (feature `sim`), which
 //! implements the same contract.
 
+mod answers;
 pub mod db;
 pub mod keeper;
 mod link;
 mod node;
+mod pace;
 pub mod profile;
 #[cfg(feature = "sim")]
 pub mod sim;
 #[cfg(feature = "sim")]
 pub mod sim_netdb;
+mod ways;
 
 pub use db::{ChangeKind, EventRow, MakeRow, Told};
 pub use link::{kind_of_attempt, retry_delay_ms};
@@ -35,6 +38,7 @@ pub use node::{
     SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
     Withdrawn,
 };
+pub use ways::{WayView, WaysReader};
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
 pub type Npub = [u8; 32];
@@ -79,15 +83,52 @@ pub const HELLO_GAP_MS: u64 = COLD_GAP_MS;
 /// restart's `HELLO` is never held back (the stand's TS6, TS7, TS11 restart
 /// Alice's core three times within a few minutes).
 pub const HELLO_RESET_MIN_MS: u64 = 5_000;
+/// While one reset follows another the time between them doubles, up to this
+/// (Phase 5 patch 3): a contact that says `HELLO` over and over does not
+/// make this device look up its LeaseSet every five seconds.
+pub const HELLO_RESET_MAX_MS: u64 = 300_000;
+/// After this long without a reset it begins with [`HELLO_RESET_MIN_MS`]
+/// again.
+pub const HELLO_RESET_REST_MS: u64 = 3_600_000;
 /// The protocol version a `HELLO` names (spec §6.3, p3-binding §2).
 pub const HELLO_VERSION: u64 = 1;
 /// Attempts of a `HELLO` that its contact does not acknowledge (patch D3):
 /// the frame layer's delays, 3, 6, 12, 24 s (± 20 %).
 pub const HELLO_ATTEMPTS: u32 = 5;
-/// Units in flight to a warm peer (E-3 window).
-pub const WINDOW: usize = 8;
-/// A unit not acknowledged after this long no longer counts as in flight.
-pub const INFLIGHT_TIMEOUT_MS: u64 = 3_000;
+/// Units in flight to a warm peer (E-3 window), to begin with and at least.
+pub const WINDOW: usize = 12;
+/// At most, once the way has shown that it carries them.
+pub const WINDOW_MAX: usize = 64;
+/// How long the first answer of a peer is waited for (Phase 5 patch 3).
+pub const START_TIMEOUT_MS: u64 = FIRST_RETRY_MS;
+/// So many of the times a unit left are kept, to tell which of them the
+/// answers belong to.
+pub const TIMES_KEPT: usize = 8;
+/// Bounds of the wait once the round trip is known.
+pub const TIMEOUT_MIN_MS: u64 = 1_000;
+pub const TIMEOUT_MAX_MS: u64 = 60_000;
+/// The shortest round trip is forgotten after one to two of these: another
+/// tunnel may be much longer than the one before it.
+pub const PATH_MEMORY_MS: u64 = 60_000;
+/// While an enrollment is young somebody looks at the screen: its frames are
+/// repeated at least once in [`TIMEOUT_MAX_MS`], for this long after the first
+/// attempt; then as seldom as everything else.
+pub const ENROLL_EAGER_MS: u64 = 30 * 60_000;
+/// Attempts of one frame without a word on it, from which on the wait doubles
+/// with each, even if the peer is there and answers others.
+pub const PATIENCE: u32 = 8;
+/// A peer that was there just now and falls silent is asked at least this
+/// often for [`LOST_WAY_MS`], at most [`LOST_PROBES`] times more than
+/// [`PATIENCE`]: a tunnel that broke is replaced within a minute or so.
+pub const LOST_PROBE_MS: u64 = 15_000;
+pub const LOST_WAY_MS: u64 = 180_000;
+pub const LOST_PROBES: u32 = 8;
+/// `ACK`s to one peer leave at most this often, with all there is to say.
+pub const ACK_GAP_MS: u64 = 200;
+/// An `ACK` with fewer entries than this says again what was said last.
+pub const ACK_AGAIN: usize = 16;
+/// For this long: later its sender has asked again itself.
+pub const ACK_AGAIN_MS: u64 = 120_000;
 /// MLS reads a message as long as fewer than this many later ones of its
 /// sender in its epoch were read before it (the engine's
 /// `DEFAULT_OUT_OF_ORDER_TOLERANCE`; row DL1 checks it): the key of an older
@@ -98,6 +139,10 @@ pub const OUT_OF_ORDER: u64 = 100;
 /// [`OUT_OF_ORDER`] is for places that never left (a crash between the
 /// encryption and its record).
 pub const ORDER_WINDOW: u64 = 64;
+/// Places past [`ORDER_WINDOW`] for a message that says how to reach a device
+/// (Phase 5 patch 3): without it the peer may not be able to say that it took
+/// the others.
+pub const WAY_PLACES: u64 = 16;
 /// Epochs behind its own in which a member still reads a message (the
 /// engine's `V1_APP_MESSAGE_PAST_EPOCH_LIMIT`; row DL1).
 pub const PAST_EPOCHS: u64 = 5;
@@ -113,14 +158,31 @@ pub const IGNORED_ATTEMPTS: u32 = 8;
 /// heard. At 30 % loss either way one lone frame in 15 meets this by chance,
 /// and then only waits for the next answer.
 pub const AWAY_ATTEMPTS: u32 = 4;
-/// Something new for a peer that is away: it is asked at once, but no more
-/// often than this.
+/// A question to a peer that is away: not answered for this long, it does not
+/// count for the round trip of a later one, and another frame may ask.
 pub const AWAY_PROBE_MS: u64 = 30_000;
+/// Something new for a peer that is away: it is asked at once, but this long
+/// after the last question (Phase 5 patch 3; 30 s until then: now that the
+/// questions are a minute apart, a text would meet that wait every other
+/// time).
+pub const AWAY_NEW_MS: u64 = 8_000;
+/// But for each peer that is away this long, up to [`AWAY_PROBE_MS`]: a busy
+/// group with many absent members.
+pub const AWAY_NEW_SHARE_MS: u64 = 1_000;
 /// A peer away for this long is asked [`AWAY_LONG_FACTOR`] times more seldom,
 /// once an hour at the end: a contact that comes back says so itself (its
 /// `HELLO`), so does this device when its own lane was down.
 pub const AWAY_LONG_MS: u64 = 24 * 3_600_000;
 pub const AWAY_LONG_FACTOR: u64 = 6;
+/// A peer that was heard since the start and went away less than
+/// [`AWAY_SOON_MS`] ago is asked at least this often (0 to 20 % sooner): a
+/// phone goes from one network to another, a laptop is opened again, and
+/// neither node knows that the way is back (Phase 5 patch 3).
+pub const AWAY_SOON_GAP_MS: u64 = 60_000;
+pub const AWAY_SOON_MS: u64 = 3_600_000;
+/// But for each peer that is away and asked at least this long: many of them
+/// together cost no more than one question in this time.
+pub const AWAY_SHARE_MS: u64 = 4_000;
 /// A frame the peer holds unopened is asked about no sooner than this.
 pub const HELD_PROBE_MS: u64 = 30_000;
 /// How long a member on my own branch and epoch may say it holds a message

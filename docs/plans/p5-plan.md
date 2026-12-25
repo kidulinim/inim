@@ -63,10 +63,10 @@ timeout of 9 s and adapts it (RFC 6298).
 | **P5.1 "Delivered means stored"** — **complete** (CI run 51563252396) | receivers answer truthfully (stored, held, unreadable); what a member could not read is encrypted again; the order window; a message is stored before the engine gets it and waits there if the engine cannot take it; the state of every message at every recipient, with a reason when it failed (R-1, R-2, R-3, R-6) | part of AC-P5-D04 (READ is P5.5's); closes no row |
 | **P5.2 outbox** — **complete** (CI run 51668638441) | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown (R-8 … R-14) | AC-P5-D03, D05 |
 | **P5.2b conversations, events** — **complete** (CI run 51725210865) | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
-| P5.3 pace | timeout from the measured round trip (RFC 6298), start value for I2P, window, early retransmit; the reset limiter (R-5) | AC-P5-D06 |
+| **P5.3 pace** | the wait for an answer from the measured round trip, a window that grows, what was overtaken goes again at once (R-5); one `ACK` for many frames; a limit for resets by `HELLO` that grows; an enrollment goes on at once after a restart; what says how to reach a device goes ahead of all texts | AC-P5-D06, AC-MVP-05 |
 | P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 6 changes further while they were apart (P5.2, finding 1) | AC-P5-D07 |
-| P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon | AC-P5-D04, AC-T-24, AC-T-28 |
-| P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-05, 08, 10; AC-P5-D02 closes with F-14's row HD1 |
+| P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17) | AC-P5-D04, AC-T-24, AC-T-28 |
+| P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, 10; AC-P5-D02 closes with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
 nothing gets stuck, then it is fast. A patch that changes this list says so
@@ -155,7 +155,8 @@ out again.
 **A contact that is away is asked, not flooded.** After 4 attempts without any
 sign of it, one unit of the oldest frame and one unit of another, each in its
 turn, are all it gets: 10 minutes apart at most, an hour after the first day;
-something new makes the node ask at once, if it did not in the last 30 s. When
+something new makes the node ask at once, if it did not in the last 30 s
+(P5.3: 8 s; 1 s for each contact that is away, up to 30 s). When
 it is heard, everything leaves in order. A device that gets something it can
 do nothing with yet says so (`RECEIVED` with an empty list), so that it is
 not taken for one that is away.
@@ -273,7 +274,112 @@ payloads (cards, keys, profiles) are no `Message` any more.
 then nothing is; `resolve` of `inimd` asks `conversation_with` from P6.2 on
 (p6-plan §5); pages of messages by place are for P6.4.
 
-## 7. Risks
+## 7. P5.3 — design
+
+Until now the first retry left after 3 s, whatever the way, the wait doubled
+with each, and 8 units were under way at most, which counted as lost after 3 s.
+On a way of 3 s and more nearly everything went out two to four times; on one
+that loses datagrams a single lost message held up the 64 behind it for
+minutes. The research is in [p5-results.md](p5-results.md), "P5.3".
+
+**What is measured** (`src/pace.rs`, one for each contact, in memory): the
+time from a unit that left once to the `ACK` made for it (RFC 6298: the
+smoothed round trip `s` and its spread `v`). A unit that left more often says
+nothing, because it is not known which one was answered (Karn), but for two
+cases. An answer that comes sooner than any can is that to the unit before, if
+the unit left again because its wait was over (and not because the peer was
+back). And when a **second** answer to the same frame arrives, the peer got it
+twice: it had not been lost, the wait was too short. Which two units these
+were is seen from the time between the answers: two of the times the frame
+left are as far apart (the waits double, so mostly only one pair is). If none
+are, nothing is measured. Without this a link whose way became several times
+as long would send everything twice or more for ever; and were the first unit
+always taken for the one answered, a contact back from 40 s of absence would
+seem to be 40 s away, and the next text that is lost would wait that long
+(found by row HD2 of F-14).
+
+| | Value |
+|---|---|
+| Wait for an answer | nothing measured: 3 s, ×2 with each attempt, ± 20 %, as before; the first wait 6 s once an answer came only after the second attempt. Then `s + max(v, s/4)`, 1 s to 60 s, plus 0 to 25 % by chance; twice that after the second attempt in a row that the peer says nothing after, and so on |
+| A unit that left before one that was answered | `max(s, last) + max(s/8, v)`: it was overtaken, so it is likely lost (RFC 9002 §6.1.2). Of a fragmented frame only that fragment goes again |
+| Units under way | 12 to begin with, one more for each that is answered while the window is full, 64 at most; one more in a round trip once it was cut |
+| Cut | half, at least 12, at most once in a round trip, and only if the round trip has more than doubled against the shortest of the last one to two minutes: on I2P datagrams are lost without a queue |
+| Forgotten | with a new session; when a contact comes back that was not heard for three minutes |
+
+RFC 6298 waits for four times the spread. Here a retry that comes too early
+costs one datagram, and one that comes too late costs the reader the wait; in
+the model the short wait costs 0.02 datagrams a message more and brings a lost
+message a third sooner.
+
+**A peer that does not answer.** One that was there just now is asked at least
+every 15 s for two and a half minutes: a tunnel that broke is replaced within
+one. After 4 attempts without a word it is taken to be away as before
+(P5.2), now after four waits, not after 45 s. For the first hour it is asked
+at least once a minute: a phone goes from one network to another, a laptop is
+opened again, and neither node learns that the way is back. Before, and with
+the waits doubling as they did, a text written during five minutes without a
+network came up to eight minutes after its return. Many that are away together
+are asked no more often than one in 4 s, and one not heard since this node's
+start as before (row B5). One retry of the oldest frame no
+longer holds up all the others, if the peer was heard since the one before.
+A frame that is not answered while the peer answers others: the wait doubles
+from the 8th attempt on. An answer "I have nothing of it yet" is no reason to
+ask often: 3 s, ×2.
+
+**Nothing is given up sooner.** What gave up after a number of attempts (a
+`KP_FETCH`, a relay, a refusal of an enrollment, a `HELLO`, the order window
+that lets one pass) now needs the attempts **and** the time they took at the
+old pace: 3 s · (2ⁿ − 1), less the 20 %.
+
+**One `ACK` for all there is to say** (`src/answers.rs`). The first answer
+after a quiet time leaves at once, so a talk is as fast as before; others wait
+until 200 ms after the last `ACK` to that contact. The newest comes first, the
+round trip is measured by it. An `ACK` with fewer than 16 entries says again
+what was said `DELIVERED` in the last two minutes: `ACK`s are not acknowledged,
+and one that is lost costs nothing if another follows. Entries that were given
+at different epochs leave in `ACK`s of their own, because the diagnostic is one
+for a whole `ACK`. The format is unchanged, an older node reads it.
+
+**What the way itself needs goes first.** After a contact's client key was
+replaced, or an address changed, the other side cannot answer until it has the
+message that says so (`rotate`, `card_update`). Such a message is no longer a
+text among texts: it stands in no queue, leaves before everything else, is the
+one a peer taken to be away is asked with, goes along with every other question
+to it, and has 16 places past the order window. Before, a device that started
+again with the new key in use and not yet published wrote its texts, heard
+nothing, took the contact to be away and left the message that would have ended
+the silence behind the texts: 11 to 18 minutes (found by the first expert, who
+wrote the row RT6).
+
+**`HELLO`.** The time between two resets for one contact is 5 s, and doubles
+while they follow each other, to 5 min; after an hour without one it is 5 s
+again (p4-results D3, findings 9 and 12). And the two ends of an enrollment under way say
+`HELLO` to each other as contacts do, when the Destination of one opened: the
+other's router may hold the session of before, and the yes or its `ACK` went
+there for two to four minutes (the first expert's finding with WP6). At an
+enrollment or link Destination a `HELLO` counts only from somebody whose request
+is under way there; nobody else gets a word (ADR-005). Who waits for a decision
+is not told that this device started: the `HELLO` goes out just ahead of the
+answer.
+
+**A young enrollment** has somebody looking at the screen. Its frames are
+repeated at least once a minute for half an hour, then as seldom as everything
+else. Before, the wait had grown to 6.4 minutes after nine attempts, and on the
+real network a request that had been lost for a while was there after 14 minutes
+(RN8; why it was lost is the first expert's question).
+
+**Left as it was:** the first unit to a contact without a session, one at a
+time, 250 ms apart; the order window for messages; the kinds of datagram; how
+often a peer that is away is asked.
+
+**The real network.** The first run of the job `real-net` (WP6b, `99a5009`)
+measured texts one way: half within 0.5 to 0.6 s, nine in ten within 0.8 to
+1.5 s, the longest 21 s. So a round trip takes about a second, and the 3 s to
+begin with are enough for nearly all and not much too long. The model of the way
+that the window was chosen by is ours (`src/link_model.rs`); losses and a long
+catch-up on the real network have not been measured yet.
+
+## 8. Risks
 
 | Risk | Handling |
 |---|---|
@@ -281,4 +387,6 @@ then nothing is; `resolve` of `inimd` asks `conversation_with` from P6.2 on
 | A held message is never read (the missing commit never comes) | the state says `received`, not `delivered`; after 14 days `expired`; P5.4 lets it be fetched from anyone |
 | New keys while two members change the group at once | the self-update waits until no other change is under way; one that is refused is not tried again for a day |
 | A contact that is there and whose answers are lost is taken to be away | it is asked with two units at a time; the first answer that arrives ends it |
-| The window slows a contact that catches up | 64 messages in flight; P5.3 sets the pace |
+| The window slows a contact that catches up | 64 messages in flight; P5.3 set the pace |
+| A contact answers to frames it did not get, or never, to change this device's pace | it changes only the way to itself: 1 s to 60 s between attempts, 64 units |
+| The short wait sends more than a slow tunnel carries | a second answer lengthens the wait at once; a queue on the way halves the window |

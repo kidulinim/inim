@@ -1203,3 +1203,78 @@ fn rt5_rotation_rules() {
         "RT5 rotation rules: a NewKey in a group of three counted by nobody (rotate_not_one_to_one at Bob and Carol); in the 1:1 group dropped and counted, with no A3, A5 or stored change: another contact's key (rotate_key_in_use), the owner's own LeaseSet key (rotate_bad_key), an older seq or the same seq with another key (rotate_stale), not a rotation payload (rotate_invalid), an Applied for no rotation (rotate_applied_unexpected); the same NewKey again answered with Applied, ignored by the holder (rotate_duplicate on both); a Phase 3 peer that is not a contact (rotate_not_contact); E8 0, E2 0, E6 0",
     );
 }
+
+/// RT6 (found by the first expert): the invitee stops with the new key taken
+/// and its list not published, starts again, and both write at once, 10 texts
+/// each or the invitee 100; the list is published `delay` after the start.
+/// Until the inviter hears `Applied` it can answer nothing: so `Applied` goes
+/// ahead of all that waits, and at once: a quarter of a minute after E3 the
+/// contact is whole again, each text there once.
+#[test]
+fn rt6_restart_and_write_before_e3() {
+    let mut line = Vec::new();
+    for (k, (delay, n)) in [
+        (5u64, 10),
+        (20, 10),
+        (45, 10),
+        (60, 10),
+        (90, 10),
+        (120, 10),
+        (5, 100),
+        (60, 100),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut net = SimNet::unpaired(&["alice", "bob"], 260 + k as u64).expect("net");
+        enroll(&mut net, "alice", "bob");
+        net.publish_delay_ms = 60_000;
+        assert!(run_until(&mut net, 60_000, |n| in_state_is(
+            n, "bob", "alice", "waiting"
+        )));
+        let g = one_to_one(&mut net, "alice", "bob");
+        let bi = net.idx("bob");
+        net.crash(bi);
+        net.run_for(1_000).expect("run");
+        net.publish_delay_ms = delay * 1_000;
+        net.start(bi).expect("restart");
+        let at = net.now;
+        for i in 0..n {
+            if i < 10 {
+                say_now(&mut net, "alice", &g, &format!("a{i}"));
+            }
+            say_now(&mut net, "bob", &g, &format!("b{i}"));
+        }
+        let all = |net: &mut SimNet| {
+            let once = |net: &mut SimNet, who: &str, tag: &str, n: usize| {
+                let have = texts(net, who, &g);
+                (0..n).all(|i| {
+                    have.iter()
+                        .filter(|(_, t)| *t == format!("{tag}{i}"))
+                        .count()
+                        == 1
+                })
+            };
+            once(net, "bob", "a", 10) && once(net, "alice", "b", n)
+        };
+        let mut ok = false;
+        while !ok && net.now < at + (delay + 15) * 1_000 {
+            net.run_for(500).expect("run");
+            ok = all(&mut net);
+        }
+        assert!(
+            ok,
+            "E3 {delay} s after the start, {n} texts: not whole 15 s later"
+        );
+        let took = (net.now - at) / 1_000;
+        assert!(run_until(&mut net, 60_000, |n| {
+            out_row(n, "alice", "bob").is_some_and(|r| r.state == "done")
+                && in_row(n, "bob", "alice").is_some_and(|r| r.state == "confirmed")
+        }));
+        line.push(format!("{delay} s, {n} texts: {took} s"));
+    }
+    report(&format!(
+        "RT6 a restart with the key replaced and not published, both write at once; from the start to E3 and until all is there: {}",
+        line.join("; ")
+    ));
+}

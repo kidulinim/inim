@@ -371,7 +371,14 @@ async fn run(
         a.get(&seeds, now / DAY_S, JAVA),
     ];
     let e = a.all(acts).await;
-    let n = a.t.stats().get("netdb_no_floodfills").copied().unwrap_or(0);
+    // (the last slot of an E11 is there before the router has said how the
+    // reading ended, so before that is counted)
+    let ends = |a: &Side| a.t.stats().get("netdb_no_floodfills").copied().unwrap_or(0);
+    let limit = Instant::now() + Duration::from_secs(5);
+    while ends(a) < 2 && Instant::now() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let n = ends(a);
     rows.row(
         "TN6",
         e[0].sent() == Some(0) && e[1].events.len() == 8 && e[1].zeros() && n == 2,

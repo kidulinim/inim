@@ -9,7 +9,7 @@
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
-#       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       RT1 … RT6, CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
@@ -32,8 +32,9 @@
 #       and V8 and V10, whose engine-level harness reports here)
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
-#       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT5,
-#       CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT6,
+#       CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       PC4 … PC12 (RT6, CU6 and PC: p5-test-matrix.md),
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
@@ -392,6 +393,7 @@ ob24_not_yet
 ob25_a_withdrawn_message_and_the_branches
 ob26_looked_at_again
 ob26_lost_for_a_good_reason
+ob27_an_invitation_to_make_again
 bx17_the_first_seconds
 ob21_eight_operations_at_a_time
 a_peer_that_is_away
@@ -404,6 +406,34 @@ ev2_as_the_state_after_any_crash
 ev4_refused_leaves_nothing
 ev5_kept_only_as_asked
 ev6_own_payloads_are_silent
+pc1_the_wait_follows_the_round_trip
+pc1_answers_to_a_unit_sent_twice
+pc1_two_answers_of_many
+pc1_the_window
+pc1_overtaken
+pc1_overtaken_fragments
+pc1_a_way_that_broke
+pc1_units_of_before_an_absence
+pc1_the_wait_after_an_absence
+pc1_what_the_way_needs
+pc2_the_pace_over_a_model_of_i2p
+pc3_one_ack_for_all
+pc3_no_more_than_fit
+pc4_no_copies_on_a_slow_way
+pc5_catching_up
+pc6_nothing_given_up_sooner
+pc7_enrollment_over_restarts
+pc8_resets_ever_more_seldom
+pc9_random_ways
+pc10_enrollment_over_a_broken_way
+pc11_the_numbers
+pc11_the_ways_as_they_were
+pc11_info_shows_the_ways
+pc12_the_way_is_back
+pc12_the_absent_share
+pc12_something_new
+rt6_restart_and_write_before_e3
+cu6_a_new_address_behind_a_queue
 ag1_tokens
 ag1_token_in_the_database
 ag1_rights_over_a_restart
@@ -517,8 +547,8 @@ if [ -f p3-report.txt ]; then
            '^N6 sizes: ' \
            '^EN1 ' '^EN2 ' '^EN3 ' '^EN4 ' '^EN5 ' '^EN6 ' '^EN7 ' '^EN8 ' '^EN9 ' \
            '^LK1 ' '^LK2 ' '^LK3 ' '^LK4 ' '^LK5 ' '^LK6 ' \
-           '^RT1 ' '^RT2 ' '^RT3 ' '^RT4 ' '^RT5 ' \
-           '^CU1 ' '^CU2 ' '^CU3 ' '^CU4 ' '^CU5 ' \
+           '^RT1 ' '^RT2 ' '^RT3 ' '^RT4 ' '^RT5 ' '^RT6 ' \
+           '^CU1 ' '^CU2 ' '^CU3 ' '^CU4 ' '^CU5 ' '^CU6 ' \
            '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' '^OF7 ' \
            '^RQ1 ' '^RF1 ' \
            '^HL1 ' '^HL2 ' '^HL3 ' '^HL4 ' '^IR1 ' '^MG1 ' '^MG2 ' \
@@ -529,7 +559,8 @@ if [ -f p3-report.txt ]; then
            '^BX9 ' '^BX10 ' '^BX11 ' '^BX12 ' '^BX13 ' '^BX14 ' '^BX15 ' '^BX16 ' \
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
            '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 ' \
-           '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^BX17 ' \
+           '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^OB27 ' '^BX17 ' \
+           '^PC4 ' '^PC5 ' '^PC6 ' '^PC7 ' '^PC8 ' '^PC9 ' '^PC10 ' '^PC11 ' '^PC12 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
            '^ON3 ' '^ON8 '; do

@@ -123,3 +123,50 @@ conversation both name. BX16 also asks for texts both ways two days later, and
 that every group of before is a former one. AG9 of Phase 6 wants a `message`
 of kind 30078 among the events that its filter gets: the node says nothing of
 those any more, so the row puts one there itself.
+
+## P5.3 — the pace of delivery
+
+`crates/inim-node/tests/pace.rs`; PC1, PC2 and PC3 are unit rows of the crate
+(`src/pace.rs`, `src/link.rs`, `src/link_model.rs`, `src/answers.rs`;
+`src/ways.rs` for PC11), RT6 is in `tests/rotation.rs`, CU6 in
+`tests/migration.rs`. "Round trip": twice the time one way, each datagram up
+to a quarter longer. Rows PC4 … PC12 have at the end the G0 of every suite.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| PC1 (R-5) | `pc1_the_wait_follows_the_round_trip`, `pc1_answers_to_a_unit_sent_twice`, `pc1_two_answers_of_many`, `pc1_the_window`, `pc1_overtaken`, `pc1_overtaken_fragments`, `pc1_a_way_that_broke`, `pc1_units_of_before_an_absence`, `pc1_the_wait_after_an_absence`, `pc1_what_the_way_needs` | the wait is 3 s and doubles while nothing is measured, then follows the round trip and its spread, 1 s to 60 s; an answer to a unit that left twice is measured only if it can be nobody's but the first one's, or is the second answer, then by the two times it left that are as far apart as the answers (round trips of 0.1 to 12 s, up to three units lost before: within 200 ms); the window begins at 12, grows to 64 only when full, is halved at most once in a round trip and only if there is a queue; a unit that later ones have overtaken goes again, alone, before the others' time, of a fragmented frame only that fragment; a peer there just now and silent is asked every 15 s for 2.5 min, once a minute for an hour, then ever more seldom; what left before an absence is measured by nothing, and after one of 2 to 70 s (318 runs) the wait is 1.5 s at most, as before it, 6 s if nothing had been measured (3 s if the peer had been taken to be away); a new client key or address goes to a peer that is away at once and with each question |
+| PC2 (R-5) | `pc2_the_pace_over_a_model_of_i2p` | on a model of an I2P path, round trips of 0.5, 1.5, 3, 6 and 12 s (R), without loss and with 10 %: a text a minute costs at most 1.2 datagrams (1.45), half are there within 0.75 R, 95 of 100 within 1 s + 2 R (2 s + 4 R); 1 000 that waited cost at most 1.3 datagrams (1.35) and 0.7 `ACK`s each and are all known to be there within 30 s + 40 R (30 s + 80 R); a message of 200 kB within 8 s + 3 R (12 s + 5 R) |
+| PC3 | `pc3_one_ack_for_all`, `pc3_no_more_than_fit` | the first answer after a quiet time leaves at once, others together 200 ms after the last `ACK`; each entry owed is said once, the newest first; what was `DELIVERED` within two minutes is said again while the `ACK` has fewer than 16 entries, never more than 64; entries of different epochs never in one `ACK` |
+| PC4 (R-5) | `pc4_no_copies_on_a_slow_way` | 20 texts 10 s apart, 0.25, 1, 2, 4 and 8 s one way: at most 24 datagrams, no more `ACK`s than datagrams, each text once |
+| PC5 | `pc5_catching_up` | 300 texts to a contact that comes back, round trip 3 s: known to be there within 90 s with at most 330 datagrams; with 10 % loss within 240 s with at most 420; at most 200 `ACK`s; each text once |
+| PC6 | `pc6_nothing_given_up_sooner` | a contact that is there, answers within 0.2 s and never a request for a KeyPackage: `kp_unavailable` no sooner than after 151 s, after 6 to 20 attempts |
+| PC7 (WP6 finding 1) | `pc7_enrollment_over_restarts` | either node, both, or either's router start again before the yes or right after it, the other's router still holds the session of before, NS limit on: the contact is there within 45 s in all ten cases, texts go both ways, no refusal. Who waits for a decision hears nothing of a start. A `HELLO` from a stranger at an enrollment Destination: no datagram, no reset; from the one whose request waits there: one of each |
+| PC8 (p4-results D3, findings 9 and 12) | `pc8_resets_ever_more_seldom` | a contact says `HELLO` every second for 40 min: 8 to 14 resets, 5 s apart, then twice as long each time, 5 min at most; texts pass both ways; after an hour of rest the first is taken at once |
+| PC9 | `pc9_random_ways` | three members, 6 random histories: time one way (50 ms to 6 s), its spread, loss (to 30 %) and copies drawn anew every few minutes, restarts, texts to 30 kB, 30 at a time: each text stored once at each of the others |
+| PC10 (RN8) | `pc10_enrollment_over_a_broken_way` | the request, or the answer after the yes, is lost for 2, 7, 14 or 28 min: 65 s after the way is back the enrollment has gone on; at most 6 datagrams more than minutes. Nobody there for a day: at most 36 requests in the first half hour, then no two closer than 7.5 min |
+| PC11 (asked for by the first expert) | `pc11_the_numbers`, `pc11_the_ways_as_they_were`, `pc11_info_shows_the_ways` (`inimd`) | `info.node.ways` agrees with the way: 400 texts, 600 to 750 ms one way: half and 95 of 100 between 1.2 and 1.7 s, every datagram counted, none lost without loss, 6 to 25 % with 10 % lost each way; five hours without the contact change neither round trip nor loss; a removed contact is not in the list, and nobody is once the node has stopped |
+| PC12 (row HD2 of F-14) | `pc12_the_way_is_back`, `pc12_the_absent_share`, `pc12_something_new` (`src/link.rs`) | the way between two nodes is gone for 5, 10 and 30 min (36 runs), both run on and are not told when it is back: a text each way, written meanwhile, is there 62 s later, once. From the third minute to the end of the first hour one absent contact is asked at most 75 times, 10 together 750, 100 together 1 100 times. A new text asks at once, or 8 s after the last question; with 20 away 20 s, with 100 away 30 s |
+| RT6 (D-05; found and written by the first expert) | `rt6_restart_and_write_before_e3` | the invitee stops with the new client key taken and its list not published, starts again, the list is published 5 to 120 s after that; both write 10 texts at once, or the invitee 100: within 15 s of the publication all are there, each once, and the rotation is complete |
+| CU6 (§6.5) | `cu6_a_new_address_behind_a_queue` (`tests/migration.rs`) | Alice wrote 10 texts, or 100, to Bob, who is away, and then moved her lane to a new Destination: within 90 s of his return he has her card and all her texts, and she has the 10 he wrote at once, each once |
+| OB27 (found by seed 91007 of OB19) | `ob27_an_invitation_to_make_again` (`tests/outbox.rs`) | Alice's invitation of Erin lost to Bob's changes and Erin is away, so her new KeyPackage is not to be had: Alice's node wakes at most 200 times in half an hour; once Erin is back she is in the group within the engine's schedule (7 h at most), also if Alice's node started again at the same moment and nothing else happens |
+
+**Rows whose set-up changed, with the same criteria.** They counted on the
+attempts of a frame leaving at 3, 6, 12 … s:
+
+- B5 (`binding.rs`) wants the schedule of the attempts: that is now the one of
+  a link that has not measured a round trip yet, so Alice starts again first.
+- HL2 (a) (`hello.rs`): what the other's router sends before the reset is lost,
+  as on a real router (`stale_sessions`); one of the more frequent attempts
+  would else have come just before the reset.
+- OF3 (`offers.rs`): the relay of an offer is tried for 10.5 min now, so its
+  copies are dropped for that long and not for 9 min.
+- DL16 (`delivery.rs`) runs a fifth history (71007): a member was removed on a
+  branch that lost, and what it wrote there was `received` for ever.
+- SD8 to SD10 on the stand (`stand_wp4.rs`): the made-up requesters look for
+  a link for up to a minute, not three times in a row (p5-results, "P5.3",
+  finding 13).
+- the unit row `withdrawn_while_the_peer_is_away` (`link.rs`, OB22): two hours
+  after the contact went, not ten minutes, because in the first one it is
+  asked once a minute.
+- the unit row `a_frame_passed_over_steps_aside` (`link.rs`): a frame steps
+  aside after the attempts and the time they took before.

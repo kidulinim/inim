@@ -198,6 +198,12 @@ at a time instead of everything that waits (rows "Silent peer", "Backoff"); a
 withdrawn; a commit's secondary targets are abandoned after 14 days only for
 members that left or are refused; an attempt is noted when a unit leaves.
 
+Since 2026-12-25 (ADR-021 item 13, Phase 5 patch 3) the first six rows of the
+table hold for a peer whose round trip is not known yet. Then the wait follows
+the round trip, the window goes from 12 to 64 units, a unit that later ones
+have overtaken goes again at once, `ACK`s are put together (§4), and giving up
+takes the attempts and the time they took by this table.
+
 Retry is required even without loss: E-10's run of record lost one `ACK`
 (169/170) with every unit delivered.
 

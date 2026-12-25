@@ -13,10 +13,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use inim_wire::{AckEntry, AckLevel, FrameType, split};
 use sha2::{Digest, Sha256};
 
+use crate::answers::{Answers, Diag};
+use crate::pace::Pace;
+use crate::ways::WaysReader;
 use crate::{
-    AWAY_ATTEMPTS, AWAY_LONG_FACTOR, AWAY_LONG_MS, AWAY_PROBE_MS, COLD_GAP_MS, DatagramKind,
-    FIRST_RETRY_MS, HELD_PROBE_MS, IGNORED_ATTEMPTS, INFLIGHT_TIMEOUT_MS, Npub, ORDER_WINDOW,
-    PAST_EPOCHS, RETRY_CAP_MS, WINDOW,
+    AWAY_ATTEMPTS, AWAY_LONG_FACTOR, AWAY_LONG_MS, AWAY_NEW_MS, AWAY_NEW_SHARE_MS, AWAY_PROBE_MS,
+    AWAY_SHARE_MS, AWAY_SOON_GAP_MS, AWAY_SOON_MS, COLD_GAP_MS, DatagramKind, ENROLL_EAGER_MS,
+    FIRST_RETRY_MS, HELD_PROBE_MS, IGNORED_ATTEMPTS, LOST_PROBE_MS, LOST_PROBES, LOST_WAY_MS, Npub,
+    ORDER_WINDOW, PAST_EPOCHS, PATIENCE, RETRY_CAP_MS, TIMEOUT_MAX_MS, TIMES_KEPT, WAY_PLACES,
 };
 
 /// What an outbound frame carries, for the node to act on its ACK.
@@ -63,6 +67,10 @@ pub(crate) struct Order {
     pub epoch: u64,
     /// An application message (a commit or a proposal otherwise).
     pub app: bool,
+    /// It says how to reach this device or this device its peer (a key of a
+    /// lane, a card): the peer may not be able to answer anything before it
+    /// has it. It goes ahead of all others.
+    pub way: bool,
 }
 
 /// The messages of one group on their way to one peer, by their place.
@@ -121,8 +129,57 @@ pub(crate) enum Answer {
     Held(What),
 }
 
+/// The attempts of a frame so far, and when the first of them left.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Tries {
+    attempts: u32,
+    since: Option<u64>,
+}
+
+impl Tries {
+    /// Whether these are `n` attempts, and as long as `n` take at the pace a
+    /// link begins with ([`retry_delay_ms`]): a way that answers within a
+    /// second has not been tried enough after ten.
+    pub fn enough(self, n: u32, now: u64) -> bool {
+        let least = FIRST_RETRY_MS * 4 / 5 * ((1u64 << n.min(20)) - 1);
+        self.attempts >= n && self.since.is_some_and(|t| now >= t + least)
+    }
+}
+
 /// Outbound frames, all or one peer's.
 type Frames<'a> = Box<dyn Iterator<Item = (&'a (Npub, [u8; 16]), &'a Outbound)> + 'a>;
+
+/// When a unit left, the last [`TIMES_KEPT`] times, and how often. One that
+/// left longer ago than any answer takes ([`crate::TIMEOUT_MAX_MS`]) counts no
+/// more: the peer was away.
+#[derive(Debug, Clone, Default)]
+struct Gone {
+    at: VecDeque<u64>,
+    times: u32,
+}
+
+impl Gone {
+    /// It leaves; `old`: how long an earlier time counts.
+    fn leaves(&mut self, now: u64, old: u64) {
+        if self.last().is_none_or(|t| t.saturating_add(old) < now) {
+            *self = Gone::default();
+        }
+        if self.at.len() == TIMES_KEPT {
+            self.at.pop_front();
+        }
+        self.at.push_back(now);
+        self.times += 1;
+    }
+
+    fn last(&self) -> Option<u64> {
+        self.at.back().copied()
+    }
+
+    /// The time before the last.
+    fn before(&self) -> Option<u64> {
+        self.at.iter().rev().nth(1).copied()
+    }
+}
 
 /// One frame to one peer.
 #[derive(Debug)]
@@ -130,11 +187,15 @@ pub(crate) struct Outbound {
     pub what: What,
     /// Encoded datagrams; index = fragment index (one entry if unfragmented).
     units: Vec<Vec<u8>>,
+    /// When each left.
+    gone: Vec<Gone>,
     fragmented: bool,
     /// Fragments the peer reported RECEIVED (its latest report).
     received: BTreeSet<u16>,
     /// Attempts started (1 = the first send).
     pub attempt: u32,
+    /// When the first of them left.
+    since: Option<u64>,
     /// Units of the current attempt not yet handed out.
     units_left: usize,
     /// When the next attempt is due; `None` while the current one is still
@@ -144,7 +205,8 @@ pub(crate) struct Outbound {
     seq: u64,
     /// When the current attempt's last unit left.
     sent_at: Option<u64>,
-    /// Its units go first in the peer's queue (a `HELLO`, patch D3).
+    /// Its units go first in the peer's queue (a `HELLO`, patch D3, or
+    /// [`Order::way`]).
     first: bool,
     /// Its place among its group's messages, if it is one.
     order: Option<Order>,
@@ -156,9 +218,22 @@ pub(crate) struct Outbound {
     parked: bool,
     /// Attempts in a row after which the peer was heard, but of this frame
     /// nothing.
-    ignored: u32,
+    ignored: Tries,
+    /// Those behind it wait for it no longer.
+    passed: bool,
     /// Attempts in a row after which nothing at all came from the peer.
     silent: u32,
+    /// How often the wait after an attempt has doubled for silence. While it
+    /// is 0, the frame goes again as soon as later ones have overtaken it.
+    grown: u32,
+    /// Attempts since the peer last said something of this frame, more than
+    /// that it is of no use yet: from [`crate::PATIENCE`] on the wait doubles
+    /// with each, whatever else the peer says. A peer that comes back leaves
+    /// that many.
+    tried: u32,
+    /// When the peer last said that it has the frame and can do nothing with
+    /// it yet: that one goes out again was not lost.
+    word: Option<u64>,
     /// The peer is away: this frame goes when it is heard.
     deferred: bool,
     /// A unit of it has left in this run.
@@ -171,9 +246,11 @@ impl Outbound {
         Outbound {
             what,
             units: Vec::new(),
+            gone: Vec::new(),
             fragmented: false,
             received: BTreeSet::new(),
             attempt: 0,
+            since: None,
             units_left: 0,
             next_due: None,
             seq,
@@ -182,8 +259,12 @@ impl Outbound {
             order,
             held: false,
             parked: false,
-            ignored: 0,
+            ignored: Tries::default(),
+            passed: false,
             silent: 0,
+            grown: 0,
+            tried: 0,
+            word: None,
             deferred: false,
             left: false,
         }
@@ -199,6 +280,7 @@ impl Outbound {
             .iter()
             .map(|f| f.encode())
             .collect::<Result<Vec<_>, _>>()?;
+        self.gone = vec![Gone::default(); self.units.len()];
         self.fragmented = self.units.len() > 1;
         Ok(())
     }
@@ -227,8 +309,12 @@ struct PeerLink {
     /// frame): sent before its frame units and, to a cold peer, under the
     /// same gap (patch D3: a router takes one New Session per 200 ms).
     ctl: VecDeque<(DatagramKind, Vec<u8>)>,
+    /// What it is owed as answers.
+    answers: Answers,
     /// (frame id, fragment index) → when it left.
     in_flight: BTreeMap<([u8; 16], u16), u64>,
+    /// The way to it and back.
+    pace: Pace,
     last_unit_ms: Option<u64>,
     /// Units by their frame's place ([`Outbound::rank`]) and index: a retry
     /// of an older frame goes ahead of a newer frame's first attempt.
@@ -246,6 +332,13 @@ struct PeerLink {
     prober: Option<[u8; 16]>,
     /// Whose turn it is to go with it.
     turn: usize,
+}
+
+impl PeerLink {
+    /// It was there a little while ago, and is not heard any more.
+    fn lost_way(&self, now: u64) -> bool {
+        self.away && self.heard_ms.is_some_and(|t| now < t + LOST_WAY_MS)
+    }
 }
 
 /// A message of a group that has to wait for older ones: its bytes stay with
@@ -280,6 +373,10 @@ pub(crate) struct Link {
     /// ([`Link::take_wanted`], [`Link::supply`]).
     wanted: Vec<(Npub, [u8; 16])>,
     next_seq: u64,
+    /// Peers that are away and asked, when units left last.
+    absent: u64,
+    /// What the application may read of the ways.
+    ways: WaysReader,
     /// Every attempt as Datagram2: the enrollment link, whose first unit
     /// goes to a peer that may not hold the sender's LeaseSet (§7.4).
     d2_only: bool,
@@ -300,14 +397,33 @@ pub fn kind_of_attempt(attempt: u32) -> DatagramKind {
 /// rerun of the same frame keeps its schedule), capped at 10 min.
 pub fn retry_delay_ms(frame: &[u8; 16], peer: &Npub, attempt: u32) -> u64 {
     let base = FIRST_RETRY_MS.saturating_mul(1u64 << attempt.saturating_sub(1).min(20));
+    // factor in [0.8, 1.2]: 800 + r·400/255 per mille
+    let per_mille = 800 + spread(frame, peer, attempt) * 400 / 255;
+    (base.saturating_mul(per_mille) / 1000).min(RETRY_CAP_MS)
+}
+
+/// 0..=255, the same for the same attempt of the same frame.
+fn spread(frame: &[u8; 16], peer: &Npub, attempt: u32) -> u64 {
     let mut h = Sha256::new();
     h.update(b"INIM/retry-jitter/v1");
     h.update(frame);
     h.update(peer);
     h.update(attempt.to_be_bytes());
-    let r = u64::from(h.finalize()[0]); // 0..=255
-    // factor in [0.8, 1.2]: 800 + r·400/255 per mille
-    let per_mille = 800 + r * 400 / 255;
+    u64::from(h.finalize()[0])
+}
+
+/// How long after attempt `attempt` its answer is waited for: the peer's
+/// timeout, doubled `grown` times. While no round trip has been measured,
+/// [`retry_delay_ms`]'s spread of ± 20 %; then none is shorter than the
+/// timeout (0 to 25 % longer).
+fn wait_ms(frame: &[u8; 16], peer: &Npub, attempt: u32, grown: u32, pace: &Pace) -> u64 {
+    let base = pace.timeout().saturating_mul(1u64 << grown.min(20));
+    let r = spread(frame, peer, attempt);
+    let per_mille = if pace.measured() {
+        1000 + r * 250 / 255
+    } else {
+        800 + r * 400 / 255
+    };
     (base.saturating_mul(per_mille) / 1000).min(RETRY_CAP_MS)
 }
 
@@ -332,7 +448,7 @@ impl Link {
             && self
                 .peers
                 .values()
-                .all(|p| p.queue.is_empty() && p.ctl.is_empty())
+                .all(|p| p.queue.is_empty() && p.ctl.is_empty() && p.answers.due().is_none())
     }
 
     /// Whether what waits in `l` cannot get further before something that is
@@ -413,6 +529,25 @@ impl Link {
             .push_back((kind, bytes));
     }
 
+    /// `e` is this device's answer to a frame of `peer`: it leaves with the
+    /// next `ACK` to it ([`Self::take_answers`]).
+    pub fn answer(&mut self, peer: Npub, e: AckEntry, diag: Diag) {
+        self.peers.entry(peer).or_default().answers.owe(e, diag);
+    }
+
+    /// The `ACK`s that are due. None is while another control frame to the
+    /// peer has not left yet (a cold peer gets one unit per
+    /// [`COLD_GAP_MS`]).
+    pub fn take_answers(&mut self, now: u64) -> Vec<(Npub, Vec<AckEntry>, Diag)> {
+        let mut out = Vec::new();
+        for (peer, pl) in &mut self.peers {
+            if pl.ctl.is_empty() {
+                out.extend((pl.answers.take(now).into_iter()).map(|(es, diag)| (*peer, es, diag)));
+            }
+        }
+        out
+    }
+
     /// The peer's session is new (its `HELLO` reset it here, or our lane
     /// opened again, patch D3): it is cold again (one unit per
     /// [`COLD_GAP_MS`] until it is heard), nothing is in flight, and every
@@ -422,14 +557,18 @@ impl Link {
         let pl = self.peers.entry(*peer).or_default();
         pl.warm = false;
         pl.in_flight.clear();
+        pl.pace = Pace::default();
         for (_, o) in self
             .out
             .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
         {
             if !matches!(o.what, What::Hello { .. }) {
                 o.attempt = 0;
-                o.ignored = 0;
+                o.since = None;
+                o.ignored = Tries::default();
                 o.silent = 0;
+                o.grown = 0;
+                o.tried = 0;
             }
         }
     }
@@ -456,7 +595,7 @@ impl Link {
         let old: Vec<[u8; 16]> = self
             .out
             .range((peer, [0u8; 16])..=(peer, [0xffu8; 16]))
-            .filter(|(_, o)| o.first)
+            .filter(|(_, o)| matches!(o.what, What::Hello { .. }))
             .map(|((_, f), _)| *f)
             .collect();
         for f in old {
@@ -466,17 +605,7 @@ impl Link {
         o.first = true;
         o.set_units(t, frame, body)?;
         self.out.insert((peer, frame), o);
-        // to a peer that is away it asks for all the others
-        let pl = self.peers.entry(peer).or_default();
-        if pl.away {
-            let before = pl.prober.replace(frame);
-            if let Some(o) = before.and_then(|b| self.out.get_mut(&(peer, b))) {
-                o.next_due = None;
-                o.units_left = 0;
-                o.deferred = true;
-            }
-            pl.queue.clear();
-        }
+        self.asks_now(&peer, &frame);
         self.start_attempt(&peer, &frame);
         Ok(())
     }
@@ -487,8 +616,14 @@ impl Link {
     }
 
     /// What `frame` to `peer` carries, and its attempts so far.
-    pub fn frame(&self, peer: &Npub, frame: &[u8; 16]) -> Option<(&What, u32)> {
-        self.out.get(&(*peer, *frame)).map(|o| (&o.what, o.attempt))
+    pub fn frame(&self, peer: &Npub, frame: &[u8; 16]) -> Option<(&What, Tries)> {
+        self.out.get(&(*peer, *frame)).map(|o| {
+            let tries = Tries {
+                attempts: o.attempt,
+                since: o.since,
+            };
+            (&o.what, tries)
+        })
     }
 
     /// Every frame to `peer`, those that have to wait among them.
@@ -506,15 +641,21 @@ impl Link {
     }
 
     /// A datagram from `peer` arrived: the peer is warm and not silent. If
-    /// it was silent, every frame to it whose last attempt left at least
-    /// [`FIRST_RETRY_MS`] ago is due now, so the next tick resends them all
-    /// at once in send order (frames sent more recently may still be on
-    /// their way and keep their timers).
+    /// it was silent, every frame to it whose last attempt left longer ago
+    /// than an answer takes ([`Pace::timeout`]) is due now, so the next tick
+    /// resends them all at once in send order (frames sent more recently may
+    /// still be on their way and keep their timers).
     pub fn heard(&mut self, peer: &Npub, now: u64) {
         let was_silent = self.silent_heads_of(Some(peer)).contains_key(peer);
         let pl = self.peers.entry(*peer).or_default();
         pl.warm = true;
+        if pl.away && !pl.lost_way(now) {
+            // the way of before says nothing of this one
+            pl.pace = Pace::default();
+        }
         pl.heard_ms = Some(pl.heard_ms.map_or(now, |h| h.max(now)));
+        self.ways.heard(peer);
+        let wait = pl.pace.timeout();
         if pl.away {
             self.back(peer, now);
         } else if was_silent {
@@ -522,9 +663,7 @@ impl Link {
                 .out
                 .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
             {
-                let old = o
-                    .sent_at
-                    .is_some_and(|t| t.saturating_add(FIRST_RETRY_MS) <= now);
+                let old = o.sent_at.is_some_and(|t| t.saturating_add(wait) <= now);
                 if let Some(d) = o.next_due.as_mut()
                     && old
                 {
@@ -542,10 +681,12 @@ impl Link {
         if pl.away || self.d2_only {
             return;
         }
+        self.ways.away(peer);
         pl.away = true;
         pl.away_since = Some(now);
         pl.queue.clear();
         pl.in_flight.clear();
+        pl.pace.rest();
         for (_, o) in self
             .out
             .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
@@ -560,7 +701,7 @@ impl Link {
     /// The first of the frames to a peer that is away asks for them all: one
     /// that it holds unopened only if there is no other. `asked`: when, and
     /// how often, the one before it did, which is not on its way any more.
-    fn pick_prober(&mut self, peer: &Npub, asked: Option<(u64, u32)>) {
+    fn pick_prober(&mut self, peer: &Npub, asked: Option<(u64, u32, u32)>) {
         let first = self
             .out
             .range((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
@@ -571,9 +712,10 @@ impl Link {
             return;
         };
         match (asked, self.out.get_mut(&(*peer, f))) {
-            (Some((t, n)), Some(o)) => {
+            (Some((t, n, g)), Some(o)) => {
                 o.deferred = false;
                 o.attempt = o.attempt.max(n);
+                o.grown = o.grown.max(g);
                 o.next_due = Some(t.saturating_add(AWAY_PROBE_MS));
             }
             _ => self.start_attempt(peer, &f),
@@ -604,17 +746,20 @@ impl Link {
         pl.away_since = None;
         pl.prober = None;
         pl.turn = 0;
+        let wait = pl.pace.timeout();
         for (_, o) in self
             .out
             .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
         {
             o.silent = 0;
+            o.grown = 0;
+            o.tried = o.tried.min(PATIENCE);
             if std::mem::take(&mut o.deferred) {
                 o.next_due = Some(if o.held { now + HELD_PROBE_MS } else { now });
             } else if let Some(d) = o.next_due.as_mut() {
                 // the one that asked: this may be its answer, and it left
                 // with one unit only
-                let left = o.sent_at.unwrap_or(0).saturating_add(FIRST_RETRY_MS);
+                let left = o.sent_at.unwrap_or(0).saturating_add(wait);
                 let soon = if o.units.len() > 1 {
                     now
                 } else {
@@ -624,6 +769,7 @@ impl Link {
             }
             if !matches!(o.what, What::Hello { .. }) {
                 o.attempt = 0;
+                o.since = None;
             }
         }
     }
@@ -649,6 +795,11 @@ impl Link {
     /// only with this frame's, in send order (p3-binding §6): fewer retries
     /// while the peer is away, and when it is back it gets the frames in the
     /// order they were sent.
+    ///
+    /// Once its round trip is known, a peer that was heard after the oldest
+    /// frame's last attempt but one is not silent yet, only because that
+    /// frame has just left again: the others keep their time (Phase 5
+    /// patch 3).
     fn silent_heads(&self) -> BTreeMap<Npub, u64> {
         self.silent_heads_of(None)
     }
@@ -659,25 +810,28 @@ impl Link {
             Some(p) => Box::new(self.out.range((*p, [0u8; 16])..=(*p, [0xffu8; 16]))),
             None => Box::new(self.out.iter()),
         };
-        let mut heads: BTreeMap<Npub, ((bool, u64), u64, u64)> = BTreeMap::new();
+        // the rank, when it is due, when it left, whether an answer came
+        // before it left again
+        type Head = ((bool, u64), u64, u64, bool);
+        let mut heads: BTreeMap<Npub, Head> = BTreeMap::new();
         for ((peer, _), o) in frames {
             let (Some(due), Some(sent), false) = (o.next_due, o.sent_at, o.held) else {
                 continue;
             };
-            let e = heads.entry(*peer).or_insert((o.rank(), due, sent));
-            if o.rank() < e.0 {
-                *e = (o.rank(), due, sent);
+            let head = (o.rank(), due, sent, o.attempt > 1 && o.silent == 0);
+            let e = heads.entry(*peer).or_insert(head);
+            if head.0 < e.0 {
+                *e = head;
             }
         }
         heads
             .into_iter()
-            .filter(|(peer, (_, _, sent))| {
-                self.peers
-                    .get(peer)
-                    .and_then(|p| p.heard_ms)
-                    .is_none_or(|h| h < *sent)
+            .filter(|(peer, (_, _, sent, answered))| {
+                self.peers.get(peer).is_none_or(|p| {
+                    p.heard_ms.is_none_or(|h| h < *sent) && !(*answered && p.pace.measured())
+                })
             })
-            .map(|(peer, (_, due, _))| (peer, due))
+            .map(|(peer, (_, due, _, _))| (peer, due))
             .collect()
     }
 
@@ -709,14 +863,17 @@ impl Link {
         if self.has_frame(&peer, &frame) {
             return Ok(());
         }
-        let seq = self.next_seq;
+        // (0 is a `HELLO`'s: before all that go first)
+        let seq = self.next_seq + 1;
         let mut out = Outbound::new(what, seq, order.clone());
+        out.first = order.as_ref().is_some_and(|o| o.way);
         out.set_units(t, frame, body)?;
         self.next_seq += 1;
         if let Some(o) = order {
             let l = self.lineups.entry((peer, o.group.clone())).or_default();
             l.on_way.insert(o.no, (frame, o.epoch, o.app));
-            if !l.may_leave(o.no, o.epoch, o.app) {
+            let ahead = if o.way { WAY_PLACES } else { 0 };
+            if !l.may_leave(o.no.saturating_sub(ahead), o.epoch, o.app) {
                 if o.app {
                     l.waiting.insert(o.no);
                 } else {
@@ -733,22 +890,44 @@ impl Link {
                 return Ok(());
             }
         }
-        self.out.insert((peer, frame), out);
-        self.hasten(&peer);
+        if out.first {
+            self.out.insert((peer, frame), out);
+            self.asks_now(&peer, &frame);
+        } else {
+            self.out.insert((peer, frame), out);
+            self.hasten(&peer);
+        }
         self.start_attempt(&peer, &frame);
         Ok(())
+    }
+
+    /// `frame` goes first: to a peer that is away it asks for all the others,
+    /// at once, whatever asked until now.
+    fn asks_now(&mut self, peer: &Npub, frame: &[u8; 16]) {
+        let pl = self.peers.entry(*peer).or_default();
+        if !pl.away {
+            return;
+        }
+        let before = pl.prober.replace(*frame);
+        pl.queue.clear();
+        if let Some(o) = before.and_then(|b| self.out.get_mut(&(*peer, b))) {
+            o.next_due = None;
+            o.units_left = 0;
+            o.deferred = true;
+        }
     }
 
     /// Something new for a peer that is away: it is asked soon, if it was
     /// not just now.
     fn hasten(&mut self, peer: &Npub) {
+        let gap = (self.absent * AWAY_NEW_SHARE_MS).clamp(AWAY_NEW_MS, AWAY_PROBE_MS);
         let Some(f) = self.peers.get(peer).and_then(|p| p.prober) else {
             return;
         };
         if let Some(o) = self.out.get_mut(&(*peer, f))
             && let (Some(d), Some(sent)) = (o.next_due.as_mut(), o.sent_at)
         {
-            *d = (*d).min(sent.saturating_add(AWAY_PROBE_MS));
+            *d = (*d).min(sent.saturating_add(gap));
         }
     }
 
@@ -805,8 +984,9 @@ impl Link {
             .collect();
         for frame in frames {
             if let Some(w) = self.waits.remove(&(*peer, frame)) {
-                self.out
-                    .insert((*peer, frame), Outbound::new(w.what, w.seq, Some(w.order)));
+                let mut o = Outbound::new(w.what, w.seq, Some(w.order));
+                o.first = o.order.as_ref().is_some_and(|o| o.way);
+                self.out.insert((*peer, frame), o);
                 self.wanted.push((*peer, frame));
             }
         }
@@ -856,7 +1036,7 @@ impl Link {
                     o.order.as_ref().map(|x| (x.no, x.epoch, x.app)),
                     o.attempt,
                     o.held,
-                    o.ignored,
+                    o.ignored.attempts,
                     o.deferred
                 )
             })
@@ -907,6 +1087,7 @@ impl Link {
         }
         let rank = ob.rank();
         ob.attempt += 1;
+        ob.tried += 1;
         let kind = if self.d2_only {
             DatagramKind::D2
         } else {
@@ -959,15 +1140,20 @@ impl Link {
             .collect();
         others.sort_unstable();
         let pl = self.peers.entry(*peer).or_default();
-        if others.is_empty() {
-            return;
-        }
-        let (rank, frame) = others[pl.turn % others.len()];
-        pl.turn = pl.turn.wrapping_add(1);
+        // one that goes first goes along each time
+        let (rank, frame) = match others.first() {
+            None => return,
+            Some(o) if !o.0.0 => *o,
+            _ => {
+                pl.turn = pl.turn.wrapping_add(1);
+                others[(pl.turn - 1) % others.len()]
+            }
+        };
         let Some(o) = self.out.get_mut(&(*peer, frame)) else {
             return;
         };
         o.attempt += 1;
+        o.tried += 1;
         let index = (0..o.units.len() as u16)
             .find(|i| !o.received.contains(i))
             .unwrap_or(0);
@@ -984,7 +1170,12 @@ impl Link {
     pub fn pump(&mut self, now: u64, limit: usize, out: &mut Vec<Unit>) {
         let mut handed = 0;
         let peers: Vec<Npub> = self.peers.keys().copied().collect();
+        let away = (self.peers.values()).filter(|p| p.away && p.prober.is_some());
+        self.absent = away.clone().count() as u64;
+        let heard = away.filter(|p| p.heard_ms.is_some()).count() as u64;
+        let soon = AWAY_SOON_GAP_MS.max(heard * AWAY_SHARE_MS);
         for peer in peers {
+            self.again(&peer, now);
             loop {
                 if handed >= limit {
                     return;
@@ -992,8 +1183,11 @@ impl Link {
                 let Some(pl) = self.peers.get_mut(&peer) else {
                     break;
                 };
-                pl.in_flight
-                    .retain(|_, at| now.saturating_sub(*at) < INFLIGHT_TIMEOUT_MS);
+                let wait = pl.pace.timeout();
+                pl.in_flight.retain(|_, at| now.saturating_sub(*at) < wait);
+                if pl.in_flight.is_empty() && pl.last_unit_ms.is_none_or(|t| t + wait <= now) {
+                    pl.pace.rest();
+                }
                 // To a cold peer one unit per gap, whatever it carries
                 // (patch D3: the peer's router takes one New Session per
                 // 200 ms, `INCOMING_SESSIONS_MINIMAL_INTERVAL`).
@@ -1023,7 +1217,7 @@ impl Link {
                     break;
                 };
                 let may = if pl.warm {
-                    pl.in_flight.len() < WINDOW
+                    pl.in_flight.len() < pl.pace.window()
                 } else {
                     gap_ok
                 };
@@ -1039,6 +1233,18 @@ impl Link {
                 };
                 pl.in_flight.insert((q.frame, index), now);
                 pl.last_unit_ms = Some(now);
+                let g = &mut ob.gone[usize::from(index)];
+                // (to a peer that is away the questions are up to a minute
+                // apart: the last one was not answered)
+                let old = if pl.away {
+                    AWAY_PROBE_MS
+                } else {
+                    TIMEOUT_MAX_MS
+                };
+                g.leaves(now, old);
+                let unheard = !ob.held && g.before().is_some_and(|b| ob.word.is_none_or(|w| w < b));
+                self.ways.left(&peer, pl.away, unheard);
+                ob.since.get_or_insert(now);
                 ob.units_left = ob.units_left.saturating_sub(1);
                 let begins = match &ob.what {
                     What::Group { id, .. } if !std::mem::replace(&mut ob.left, true) => Some(*id),
@@ -1048,9 +1254,22 @@ impl Link {
                     // it went along with the one that asks
                     ob.sent_at = Some(now);
                 } else if ob.units_left == 0 {
-                    let mut delay = retry_delay_ms(&q.frame, &peer, ob.attempt);
+                    let grown = ob.grown.max(ob.tried.saturating_sub(PATIENCE));
+                    let mut delay = wait_ms(&q.frame, &peer, ob.attempt, grown, &pl.pace);
+                    if pl.lost_way(now) && ob.tried <= PATIENCE + LOST_PROBES {
+                        delay = delay.min(LOST_PROBE_MS.max(pl.pace.timeout()));
+                    }
+                    if pl.heard_ms.is_some()
+                        && pl.away_since.is_some_and(|t| now < t + AWAY_SOON_MS)
+                    {
+                        let less = spread(&q.frame, &peer, ob.attempt) * soon / (5 * 255);
+                        delay = delay.min(soon - less);
+                    }
                     if pl.away_since.is_some_and(|t| now >= t + AWAY_LONG_MS) {
                         delay = delay.saturating_mul(AWAY_LONG_FACTOR);
+                    }
+                    if self.d2_only && ob.since.is_some_and(|t| now < t + ENROLL_EAGER_MS) {
+                        delay = delay.min(TIMEOUT_MAX_MS);
                     }
                     ob.next_due = Some(now + delay);
                     ob.sent_at = Some(now);
@@ -1099,11 +1318,21 @@ impl Link {
         let mut passed_over = None;
         if let Some(ob) = self.out.get_mut(&(*peer, *frame)) {
             let answered = heard.zip(ob.sent_at).is_some_and(|(h, s)| h >= s);
-            ob.silent = if answered || ob.sent_at.is_none() {
-                0
+            if answered || ob.sent_at.is_none() {
+                ob.silent = 0;
+                ob.grown = if ob.held { ob.grown + 1 } else { 0 };
+                if let Some(pl) = self.peers.get_mut(peer) {
+                    pl.pace.lost(now);
+                }
             } else {
-                ob.silent + 1
-            };
+                ob.silent += 1;
+                // one that was there just now: the way may be broken
+                let known = self.peers.get(peer).is_some_and(|p| p.pace.measured());
+                let lost_way = self.peers.get(peer).is_some_and(|p| p.lost_way(now));
+                if !(known && ob.silent == 1 || lost_way) {
+                    ob.grown += 1;
+                }
+            }
             if ob.silent >= AWAY_ATTEMPTS && !self.d2_only && !self.is_away(peer) {
                 self.leave_alone(peer, now);
                 return;
@@ -1114,12 +1343,14 @@ impl Link {
             // time: the ones behind it wait no longer (it goes on being
             // retried).
             if !ob.held && heard.zip(ob.sent_at).is_some_and(|(h, s)| h > s) {
-                ob.ignored += 1;
-                if ob.ignored == IGNORED_ATTEMPTS {
+                ob.ignored.attempts += 1;
+                ob.ignored.since = ob.ignored.since.or(ob.sent_at);
+                if !ob.passed && ob.ignored.enough(IGNORED_ATTEMPTS, now) {
+                    ob.passed = true;
                     passed_over = ob.order.clone();
                 }
             } else {
-                ob.ignored = 0;
+                ob.ignored = Tries::default();
             }
         }
         self.start_attempt(peer, frame);
@@ -1146,6 +1377,25 @@ impl Link {
             .collect()
     }
 
+    /// The numbers of the way to each peer, as they are when somebody asks.
+    pub fn ways(&self) -> &WaysReader {
+        &self.ways
+    }
+
+    /// Forgets a `HELLO` to `peer`: there is nobody to say it to any more.
+    pub fn forget_hello(&mut self, peer: &Npub) {
+        let all = (*peer, [0u8; 16])..=(*peer, [0xffu8; 16]);
+        let hellos: Vec<[u8; 16]> = self
+            .out
+            .range(all)
+            .filter(|(_, o)| matches!(o.what, What::Hello { .. }))
+            .map(|((_, f), _)| *f)
+            .collect();
+        for f in hellos {
+            self.remove(peer, &f);
+        }
+    }
+
     /// Forgets a frame; what it carried, if there was one.
     pub fn remove(&mut self, peer: &Npub, frame: &[u8; 16]) -> Option<What> {
         if let Some(w) = self.waits.remove(&(*peer, *frame)) {
@@ -1161,7 +1411,7 @@ impl Link {
         let ob = self.out.remove(&(*peer, *frame))?;
         if asked {
             // the next one asks
-            self.pick_prober(peer, ob.sent_at.map(|t| (t, ob.attempt)));
+            self.pick_prober(peer, ob.sent_at.map(|t| (t, ob.attempt, ob.grown)));
         }
         if let Some(o) = &ob.order {
             self.step_aside(peer, o);
@@ -1172,8 +1422,17 @@ impl Link {
     /// One ACK entry from `peer` at `now`: what it says of a frame of this
     /// link; `None` when nothing is to be done (a fragment's `RECEIVED`, a
     /// frame that is not outbound any more).
-    pub fn on_ack(&mut self, peer: &Npub, e: &AckEntry, now: u64) -> Option<Answer> {
+    ///
+    /// `fresh`: the entry is what the `ACK` was made for, the first in it.
+    pub fn on_ack(&mut self, peer: &Npub, e: &AckEntry, fresh: bool, now: u64) -> Option<Answer> {
         self.peers.entry(*peer).or_default().warm = true;
+        self.measure(peer, e, fresh, now);
+        if e.level == AckLevel::Received
+            && e.frags.as_ref().is_none_or(Vec::is_empty)
+            && let Some(o) = self.out.get_mut(&(*peer, e.id))
+        {
+            o.word = Some(now);
+        }
         let what = self.out.get(&(*peer, e.id)).map(|o| o.what.clone())?;
         match (e.level, &e.frags) {
             (AckLevel::Delivered, _) => {
@@ -1192,15 +1451,25 @@ impl Link {
             (AckLevel::Received, Some(f)) => {
                 let ob = self.out.get_mut(&(*peer, e.id))?;
                 ob.received = f.iter().copied().collect();
-                if !f.is_empty() {
-                    ob.ignored = 0;
+                if f.is_empty() {
+                    // it is there and can do nothing with it yet: no use in
+                    // asking as often as the way allows
+                    let again = retry_delay_ms(&e.id, peer, ob.tried.max(1));
+                    if let (Some(d), Some(t)) = (ob.next_due.as_mut(), ob.sent_at) {
+                        *d = (*d).max(t + again);
+                    }
+                    ob.grown = ob.grown.max(1);
+                } else {
+                    ob.ignored = Tries::default();
+                    ob.tried = 0;
                 }
                 if ob.held {
                     // it lost what it held (it started again): all of it goes
                     // out again
                     ob.held = false;
                     ob.parked = false;
-                    ob.next_due = ob.next_due.map(|d| d.min(now + FIRST_RETRY_MS));
+                    let wait = self.peers.entry(*peer).or_default().pace.timeout();
+                    ob.next_due = ob.next_due.map(|d| d.min(now + wait));
                     if let Some(o) = &ob.order
                         && let Some(l) = self.lineups.get_mut(&(*peer, o.group.clone()))
                     {
@@ -1209,7 +1478,7 @@ impl Link {
                 }
                 if let Some(pl) = self.peers.get_mut(peer) {
                     pl.in_flight
-                        .retain(|(fr, i), _| !(fr == &e.id && f.contains(i)));
+                        .retain(|(fr, i), _| !(fr == &e.id && (f.is_empty() || f.contains(i))));
                 }
                 None
             }
@@ -1221,7 +1490,9 @@ impl Link {
                 let ob = self.out.get_mut(&(*peer, e.id))?;
                 ob.held = true;
                 ob.parked = false;
-                ob.ignored = 0;
+                ob.ignored = Tries::default();
+                ob.grown = 0;
+                ob.tried = 0;
                 ob.units_left = 0;
                 ob.sent_at.get_or_insert(now);
                 let again = retry_delay_ms(&e.id, peer, ob.attempt.max(1));
@@ -1240,6 +1511,117 @@ impl Link {
         }
     }
 
+    /// What the entry says of the way: how long the answer took, how many
+    /// units are no longer on it, which ones they have overtaken.
+    fn measure(&mut self, peer: &Npub, e: &AckEntry, fresh: bool, now: u64) {
+        let Some(ob) = self.out.get(&(*peer, e.id)) else {
+            if fresh
+                && let Some(pl) = self.peers.get_mut(peer)
+                && pl.pace.answered_twice(&e.id, now)
+            {
+                self.ways.twice(peer);
+            }
+            return;
+        };
+        let new = |i: &u16| match (e.level, &e.frags) {
+            (AckLevel::Received, Some(f)) if f.is_empty() => true,
+            (AckLevel::Received, Some(f)) => f.contains(i) && !ob.received.contains(i),
+            _ => !ob.received.contains(i),
+        };
+        let last = (0..ob.gone.len() as u16)
+            .filter(new)
+            .map(|i| &ob.gone[usize::from(i)])
+            .filter_map(|g| g.last().map(|t| (t, g)))
+            .max_by_key(|(t, _)| *t);
+        let Some(pl) = self.peers.get_mut(peer) else {
+            return;
+        };
+        let full = pl.in_flight.len() >= pl.pace.window();
+        let n = pl
+            .in_flight
+            .keys()
+            .filter(|(f, i)| *f == e.id && new(i))
+            .count();
+        let Some((left, g)) = last else { return };
+        if fresh {
+            let after = now.saturating_sub(left);
+            if g.times == 1 {
+                pl.pace.sample(after, now);
+                self.ways.took(peer, after);
+            } else {
+                let before = g.before().map(|b| now.saturating_sub(b));
+                if e.level != AckLevel::Received && !ob.held {
+                    pl.pace
+                        .answered_once(e.id, now, g.at.iter().copied().collect());
+                }
+                pl.pace
+                    .ambiguous(after, before, g.times, ob.attempt > 1, now);
+            }
+        }
+        pl.pace.answered(if g.times == 1 {
+            left
+        } else {
+            g.before().unwrap_or(0)
+        });
+        if full {
+            pl.pace.grow(n);
+        }
+        // Those that left before it and are not answered wait only a little
+        // longer.
+        let soon = pl.pace.overtaken();
+        for (_, o) in self
+            .out
+            .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+        {
+            if let (Some(d), Some(t), false) = (o.next_due.as_mut(), o.sent_at, o.held)
+                && !o.deferred
+                && !o.fragmented
+                && pl.pace.passed(t)
+                && o.grown == 0
+            {
+                *d = (*d).min((t + soon).max(now));
+            }
+        }
+    }
+
+    /// Units of a frame still being handed out that later ones have
+    /// overtaken go again with it.
+    fn again(&mut self, peer: &Npub, now: u64) {
+        let Some(pl) = self.peers.get_mut(peer) else {
+            return;
+        };
+        let soon = pl.pace.overtaken();
+        let gone: Vec<([u8; 16], u16)> = pl
+            .in_flight
+            .iter()
+            .filter(|(_, t)| pl.pace.passed(**t) && **t + soon <= now)
+            .map(|(k, _)| *k)
+            .collect();
+        for (f, i) in gone {
+            let Some(o) = self.out.get_mut(&(*peer, f)) else {
+                continue;
+            };
+            if !o.fragmented || o.held || o.deferred || o.received.contains(&i) {
+                continue;
+            }
+            pl.in_flight.remove(&(f, i));
+            pl.pace.lost(now);
+            let times = o.gone[usize::from(i)].times;
+            let q = Queued {
+                frame: f,
+                kind: if self.d2_only {
+                    DatagramKind::D2
+                } else {
+                    kind_of_attempt(times + 1)
+                },
+            };
+            if pl.queue.insert((o.rank(), i), q).is_none() {
+                o.units_left += 1;
+                o.next_due = None;
+            }
+        }
+    }
+
     /// When the link next needs a tick.
     pub fn next_wake(&self) -> Option<u64> {
         let mut wake: Option<u64> = None;
@@ -1253,13 +1635,28 @@ impl Link {
         }
         // When each peer's window next lets a unit go: the same conditions
         // as `pump`, so a wake always makes progress.
-        for pl in self.peers.values() {
+        for (peer, pl) in &self.peers {
+            let soon = pl.pace.overtaken();
+            for ((f, i), t) in &pl.in_flight {
+                // (as in `again`)
+                if pl.pace.passed(*t)
+                    && self.out.get(&(*peer, *f)).is_some_and(|o| {
+                        o.fragmented && !o.held && !o.deferred && !o.received.contains(i)
+                    })
+                {
+                    arm(t + soon);
+                }
+            }
+            if let Some(t) = pl.answers.due().filter(|_| pl.ctl.is_empty()) {
+                arm(t);
+            }
             if pl.queue.is_empty() && pl.ctl.is_empty() {
                 continue;
             }
-            let expiry = pl.in_flight.values().min().map(|t| t + INFLIGHT_TIMEOUT_MS);
+            let wait = pl.pace.timeout();
+            let expiry = pl.in_flight.values().min().map(|t| t + wait);
             let t = if pl.warm {
-                if !pl.ctl.is_empty() || pl.in_flight.len() < WINDOW {
+                if !pl.ctl.is_empty() || pl.in_flight.len() < pl.pace.window() {
                     0
                 } else {
                     expiry.unwrap_or(0)
@@ -1272,6 +1669,10 @@ impl Link {
         wake
     }
 }
+
+#[cfg(test)]
+#[path = "link_model.rs"]
+mod model;
 
 #[cfg(test)]
 mod tests {
@@ -1370,6 +1771,7 @@ mod tests {
             no,
             epoch,
             app,
+            way: false,
         })
     }
 
@@ -1451,7 +1853,7 @@ mod tests {
                     }
                     if !lost() {
                         l.heard(&peer, t);
-                        l.on_ack(&peer, &word(no, AckLevel::Delivered), t);
+                        l.on_ack(&peer, &word(no, AckLevel::Delivered), true, t);
                     }
                 }
             }
@@ -1484,7 +1886,7 @@ mod tests {
             for (_, f) in sent.clone() {
                 let k = u64::from_be_bytes(f[..8].try_into().expect("8"));
                 if k != 1 {
-                    l.on_ack(&peer, &word(k, AckLevel::Delivered), 1_000 + 10 * t);
+                    l.on_ack(&peer, &word(k, AckLevel::Delivered), true, 1_000 + 10 * t);
                 }
             }
         }
@@ -1496,7 +1898,7 @@ mod tests {
         // messages behind the other two go ahead (the peer holds them)
         assert_eq!(went, (1..=15).filter(|n| ![12, 14].contains(n)).collect());
         assert_eq!(l.waiting(&peer), 2);
-        l.on_ack(&peer, &word(1, AckLevel::Delivered), 2_000);
+        l.on_ack(&peer, &word(1, AckLevel::Delivered), true, 2_000);
         assert_eq!(l.waiting(&peer), 0, "the rest goes");
         // another peer and another group are not held up
         let other = [2u8; 32];
@@ -1534,7 +1936,7 @@ mod tests {
                 } else {
                     AckLevel::Delivered
                 };
-                l.on_ack(&peer, &word(k, level), 1_000 + 10 * t);
+                l.on_ack(&peer, &word(k, level), true, 1_000 + 10 * t);
             }
         }
         let went = |sent: &[(u64, [u8; 16])]| -> BTreeSet<u64> {
@@ -1550,9 +1952,9 @@ mod tests {
         // it read the first: the next goes, and is held like the others; it
         // started again and lost the second: a change waits for that one
         // once more
-        l.on_ack(&peer, &word(1, AckLevel::Delivered), 5_000);
+        l.on_ack(&peer, &word(1, AckLevel::Delivered), true, 5_000);
         assert_eq!(l.waiting(&peer), 100 - 2 - ORDER_WINDOW as usize + 8);
-        l.on_ack(&peer, &word(66, AckLevel::Received), 5_000);
+        l.on_ack(&peer, &word(66, AckLevel::Received), true, 5_000);
         put(&mut l, peer, 199, 11, false);
         assert_eq!(
             l.waiting(&peer),
@@ -1564,7 +1966,7 @@ mod tests {
             level: AckLevel::Received,
             frags: Some(vec![]),
         };
-        l.on_ack(&peer, &part, 5_000);
+        l.on_ack(&peer, &part, true, 5_000);
         let before = l.waiting(&peer);
         put(&mut l, peer, 200, 11, false);
         assert_eq!(l.waiting(&peer), before + 1);
@@ -1575,7 +1977,7 @@ mod tests {
         put(&mut l, peer, 1, 3, true);
         put(&mut l, peer, 2, 9, false);
         assert_eq!(l.waiting(&peer), 1);
-        l.on_ack(&peer, &word(1, AckLevel::Received), 1_000);
+        l.on_ack(&peer, &word(1, AckLevel::Received), true, 1_000);
         assert_eq!(l.waiting(&peer), 0);
     }
 
@@ -1603,13 +2005,16 @@ mod tests {
                 l.heard(&peer, t + 1);
                 if f != frame_of(1) {
                     let k = u64::from_be_bytes(f[..8].try_into().expect("8"));
-                    l.on_ack(&peer, &word(k, AckLevel::Delivered), t + 1);
+                    l.on_ack(&peer, &word(k, AckLevel::Delivered), true, t + 1);
                 }
             }
             l.heard(&peer, t + 2);
         }
-        let tries = sent.iter().filter(|(_, f)| *f == frame_of(1)).count();
-        assert_eq!(tries as u32, IGNORED_ATTEMPTS + 1);
+        let tries = sent.iter().filter(|(_, f)| *f == frame_of(1)).count() as u32;
+        // the peer answers at once, so the attempts follow each other fast;
+        // the frame is given as long as at the pace a link begins with
+        assert!((IGNORED_ATTEMPTS + 1..=20).contains(&tries), "{tries}");
+        assert!((612_000..1_400_000).contains(&t), "{t}");
         assert!(l.out.contains_key(&(peer, frame_of(1))), "it goes on");
 
         // held: the window stays where it is
@@ -1631,9 +2036,9 @@ mod tests {
         for t in 0..200u64 {
             tick(&mut l, 1_000 + 100 * t, &mut sent);
             for k in 2..=1 + ORDER_WINDOW {
-                l.on_ack(&peer, &word(k, AckLevel::Delivered), 1_000 + 100 * t);
+                l.on_ack(&peer, &word(k, AckLevel::Delivered), true, 1_000 + 100 * t);
             }
-            l.on_ack(&peer, &word(1, AckLevel::Received), 1_000 + 100 * t);
+            l.on_ack(&peer, &word(1, AckLevel::Received), true, 1_000 + 100 * t);
         }
         assert!(!l.is_idle(), "it may be read any moment");
         l.park(&peer, &frame_of(1));
@@ -1643,7 +2048,7 @@ mod tests {
             tick(&mut l, t, &mut sent);
             if sent.len() > before {
                 l.heard(&peer, t);
-                l.on_ack(&peer, &word(1, AckLevel::Received), t);
+                l.on_ack(&peer, &word(1, AckLevel::Received), true, t);
             }
         }
         let asked = sent.len() - n0;
@@ -1655,13 +2060,13 @@ mod tests {
             level: AckLevel::Received,
             frags: Some(vec![0]),
         };
-        assert_eq!(l.on_ack(&peer, &part, 3_600_000), None);
+        assert_eq!(l.on_ack(&peer, &part, true, 3_600_000), None);
         let n1 = sent.len();
         for t in (3_600_000..3_700_000).step_by(100) {
             tick(&mut l, t, &mut sent);
         }
         assert!(sent.len() - n1 > 1);
-        l.on_ack(&peer, &word(1, AckLevel::Unreadable), 3_700_000);
+        l.on_ack(&peer, &word(1, AckLevel::Unreadable), true, 3_700_000);
         assert_eq!(l.waiting(&peer), 0, "done, whatever became of it");
     }
 
@@ -1731,7 +2136,7 @@ mod tests {
             tick(&mut l, now, &mut sent);
             if sent[from..].iter().any(|(_, f)| *f == frame_of(4)) {
                 l.heard(&peer, now);
-                l.on_ack(&peer, &word(4, AckLevel::Delivered), now);
+                l.on_ack(&peer, &word(4, AckLevel::Delivered), true, now);
                 heard = Some((now, sent.len()));
                 break;
             }
@@ -1747,7 +2152,7 @@ mod tests {
                 l.heard(&peer, at);
                 let no = u64::from_be_bytes(f[..8].try_into().expect("8"));
                 if no > 5 {
-                    l.on_ack(&peer, &word(no, AckLevel::Delivered), at);
+                    l.on_ack(&peer, &word(no, AckLevel::Delivered), true, at);
                 }
             }
         }
@@ -1786,7 +2191,8 @@ mod tests {
             .expect("frame");
         }
         let mut sent = Vec::new();
-        for t in (1_000..600_000).step_by(100) {
+        // (two hours: the first of them it is asked once a minute)
+        for t in (1_000..7_200_000).step_by(100) {
             tick(&mut l, t, &mut sent);
         }
         assert!(l.is_away(&peer));
@@ -1794,17 +2200,338 @@ mod tests {
         for no in 1..=30u64 {
             l.remove(&peer, &frame_of(no));
         }
-        for t in (600_000..600_000 + 10 * AWAY_PROBE_MS).step_by(100) {
+        for t in (7_200_000..7_200_000 + 10 * AWAY_PROBE_MS).step_by(100) {
             tick(&mut l, t, &mut sent);
         }
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert_eq!(sent[0].1, frame_of(31));
-        l.heard(&peer, 1_000_000);
+        l.heard(&peer, 7_600_000);
         let n = sent.len();
-        for t in (1_000_000..1_010_000).step_by(100) {
+        for t in (7_600_000..7_610_000).step_by(100) {
             tick(&mut l, t, &mut sent);
         }
         let all: BTreeSet<[u8; 16]> = sent[n..].iter().map(|(_, f)| *f).collect();
         assert_eq!(all.len(), 10);
+    }
+
+    /// A link that knows its peer's round trip: `rtt`, twenty answers.
+    fn known_way(rtt: u64) -> (Link, Npub, u64) {
+        let peer = [1u8; 32];
+        let mut l = Link::default();
+        l.heard(&peer, 0);
+        let mut t = 1_000;
+        for no in 1..=20 {
+            put(&mut l, peer, no, 1, true);
+            let mut sent = Vec::new();
+            tick(&mut l, t, &mut sent);
+            assert_eq!(sent.len(), 1);
+            t += rtt;
+            l.heard(&peer, t);
+            l.on_ack(&peer, &word(no, AckLevel::Delivered), true, t);
+        }
+        (l, peer, t)
+    }
+
+    /// PC1: a message that says how to reach this device goes to a peer that
+    /// is away at once, before all that waits, and is what it is asked with
+    /// from then on.
+    #[test]
+    fn pc1_what_the_way_needs() {
+        let (mut l, peer, t) = known_way(1_000);
+        for no in 21..=40 {
+            put(&mut l, peer, no, 1, true);
+        }
+        let mut sent = Vec::new();
+        for at in (t..t + 1_800_000).step_by(100) {
+            tick(&mut l, at, &mut sent);
+        }
+        assert!(l.is_away(&peer));
+        let order = place(41, 1, true).map(|o| Order { way: true, ..o });
+        let t = t + 1_800_000;
+        l.enqueue_in(
+            peer,
+            FrameType::Event,
+            frame_of(41),
+            &[1; 100],
+            What::KpFetch,
+            order,
+        )
+        .expect("enqueue");
+        let mut sent = Vec::new();
+        for at in (t..t + 1_800_000).step_by(100) {
+            tick(&mut l, at, &mut sent);
+        }
+        assert_eq!(sent[0], (t, frame_of(41)), "{sent:?}");
+        let mut asked: BTreeMap<u64, Vec<[u8; 16]>> = BTreeMap::new();
+        for (at, f) in sent {
+            asked.entry(at).or_default().push(f);
+        }
+        assert!(asked.len() >= 3, "{asked:?}");
+        for (at, fs) in asked {
+            assert!(fs.contains(&frame_of(41)), "{at}: {fs:?}");
+        }
+    }
+
+    /// PC12: many that are away together are asked no more often than one in
+    /// [`AWAY_SHARE_MS`], one alone about once a minute for an hour.
+    #[test]
+    fn pc12_the_absent_share() {
+        for (peers, most) in [(1u8, 75), (10, 750), (100, 1_100)] {
+            let mut l = Link::default();
+            let mut n = 0;
+            for p in 1..=peers {
+                l.heard(&[p; 32], 0);
+                put(&mut l, [p; 32], 1, 1, true);
+            }
+            for t in (0..3_600_000).step_by(100) {
+                let mut sent = Vec::new();
+                tick(&mut l, t, &mut sent);
+                n += if t >= 180_000 { sent.len() } else { 0 };
+            }
+            assert!((most / 2..=most).contains(&n), "{peers}: {n}");
+        }
+    }
+
+    /// PC12: something new for a peer that is away asks at once, or
+    /// [`AWAY_NEW_MS`] after the last question; the more are away, the later,
+    /// up to [`AWAY_PROBE_MS`].
+    #[test]
+    fn pc12_something_new() {
+        for (peers, gap) in [(1u8, 8_000), (20, 20_000), (100, 30_000)] {
+            let mut l = Link::default();
+            for p in 1..=peers {
+                l.heard(&[p; 32], 0);
+                put(&mut l, [p; 32], u64::from(p), 1, true);
+            }
+            // when the first of them is asked next, from `t` on
+            let next = |l: &mut Link, t: u64| {
+                (t..).step_by(100).find(|t| {
+                    let mut sent = Vec::new();
+                    tick(l, *t, &mut sent);
+                    sent.iter().any(|(_, f)| *f == frame_of(1))
+                })
+            };
+            let mut asked = 0;
+            while asked < 1_200_000 {
+                asked = next(&mut l, asked + 100).expect("asked");
+            }
+            assert!(l.is_away(&[1; 32]));
+            for (no, after, wait) in [(31, 3_000, gap), (32, 35_000, 35_000)] {
+                for t in (asked + 100..asked + after).step_by(100) {
+                    tick(&mut l, t, &mut Vec::new());
+                }
+                put(&mut l, [1; 32], no, 1, true);
+                let t = next(&mut l, asked + after).expect("asked");
+                assert_eq!(t - asked, wait, "{peers}: {no}");
+                asked = t;
+            }
+        }
+    }
+
+    /// PC1: what left before an absence says nothing of the way: two answers
+    /// to the question that found the peer back are those to it, not to the
+    /// first unit an hour earlier.
+    #[test]
+    fn pc1_units_of_before_an_absence() {
+        let (mut l, peer, t) = known_way(1_000);
+        put(&mut l, peer, 21, 1, true);
+        let mut sent = Vec::new();
+        for at in (t..t + 3_600_000).step_by(100) {
+            tick(&mut l, at, &mut sent);
+        }
+        assert!(l.is_away(&peer));
+        let n = sent.len();
+        let mut at = t + 3_600_000;
+        while sent.len() == n {
+            tick(&mut l, at, &mut sent);
+            at += 100;
+        }
+        let back = at + 1_000;
+        for _ in 0..2 {
+            l.heard(&peer, back);
+            l.on_ack(&peer, &word(21, AckLevel::Delivered), true, back);
+        }
+        let wait = l.peers[&peer].pace.timeout();
+        assert!((1_000..=3_000).contains(&wait), "{wait}");
+    }
+
+    /// PC1 (row HD2 of F-14): the way is gone for 2 to 70 s and comes back a
+    /// little shorter; the peer says so itself (a `HELLO`) or not; how long
+    /// it is was known before or not. What waited is answered, some of it
+    /// twice: the wait for an answer then is as short as before, not as long
+    /// as the absence.
+    #[test]
+    fn pc1_the_wait_after_an_absence() {
+        let mut n = 0;
+        for gone in (2_000..70_000).step_by(1_300) {
+            for hello in [None, Some(20), Some(400)] {
+                for (known, most) in [(true, 1_500), (false, 6_000)] {
+                    let (mut l, peer, t) = known_way(140);
+                    if !known {
+                        l.peers.entry(peer).or_default().pace = Pace::default();
+                    }
+                    let (away, wait) = after_an_absence(&mut l, peer, t, gone, hello);
+                    assert!(wait <= most, "{gone} {hello:?} {known}: {wait}");
+                    if away && hello.is_some() {
+                        n += 1;
+                        assert!(wait <= 3_000, "{gone} {hello:?} {known}: {wait}");
+                    }
+                }
+            }
+        }
+        assert!(n > 50, "{n}");
+    }
+
+    /// Ten frames wait while the way is gone for `gone` ms; whether the peer
+    /// was taken to be away when it said `hello`, and the wait for an answer
+    /// a minute after all of them were answered, 90 ms after they left.
+    fn after_an_absence(
+        l: &mut Link,
+        peer: Npub,
+        t: u64,
+        gone: u64,
+        hello: Option<u64>,
+    ) -> (bool, u64) {
+        for no in 21..=30 {
+            put(l, peer, no, 1, true);
+        }
+        let (back, mut away) = (t + gone, false);
+        let mut sent = Vec::new();
+        let mut answers: Vec<(u64, [u8; 16])> = Vec::new();
+        for at in (t..back + 70_000).step_by(10) {
+            if hello.is_some_and(|h| at == back + h) {
+                away = l.is_away(&peer);
+                l.heard(&peer, at);
+            }
+            for (_, id) in answers.extract_if(.., |(due, _)| *due <= at) {
+                l.heard(&peer, at);
+                let (level, frags) = (AckLevel::Delivered, None);
+                l.on_ack(&peer, &AckEntry { id, level, frags }, true, at);
+            }
+            let from = sent.len();
+            tick(l, at, &mut sent);
+            let left = sent[from..].iter().filter(|(at, _)| *at >= back);
+            answers.extend(left.map(|(at, f)| (at + 90, *f)));
+        }
+        assert!(l.out.is_empty(), "{gone}: all there");
+        (away, l.peers[&peer].pace.timeout())
+    }
+
+    /// PC1: a unit that later ones have overtaken goes again as soon as its
+    /// own answer is due, the others wait their time.
+    #[test]
+    fn pc1_overtaken() {
+        let (mut l, peer, t) = known_way(4_000);
+        for no in 21..=30 {
+            put(&mut l, peer, no, 1, true);
+        }
+        let mut sent = Vec::new();
+        tick(&mut l, t, &mut sent);
+        assert_eq!(sent.len(), 10);
+        // 21 and 30 are lost; the answers to the others come one by one
+        for no in 22..=29 {
+            l.heard(&peer, t + 4_000 + no);
+            l.on_ack(&peer, &word(no, AckLevel::Delivered), true, t + 4_000 + no);
+        }
+        let mut again = BTreeMap::new();
+        for at in (t + 4_050..t + 12_000).step_by(50) {
+            let mut sent = Vec::new();
+            tick(&mut l, at, &mut sent);
+            for (_, f) in sent {
+                again.entry(f).or_insert(at - t);
+            }
+        }
+        // (they left at the same moment, so none has overtaken another)
+        let first = again[&frame_of(21)];
+        assert!((5_000..=6_300).contains(&first), "{first}");
+
+        // the same with 21 a little older than the others
+        let (mut l, peer, t) = known_way(4_000);
+        put(&mut l, peer, 21, 1, true);
+        tick(&mut l, t, &mut Vec::new());
+        for no in 22..=30 {
+            put(&mut l, peer, no, 1, true);
+        }
+        tick(&mut l, t + 100, &mut Vec::new());
+        l.heard(&peer, t + 4_100);
+        l.on_ack(&peer, &word(22, AckLevel::Delivered), true, t + 4_100);
+        let mut again = BTreeMap::new();
+        for at in (t + 4_100..t + 12_000).step_by(50) {
+            let mut sent = Vec::new();
+            tick(&mut l, at, &mut sent);
+            for (_, f) in sent {
+                again.entry(f).or_insert(at - t);
+            }
+        }
+        let (first, next) = (again[&frame_of(21)], again[&frame_of(23)]);
+        assert!((4_500..=4_600).contains(&first), "{first}");
+        assert!((5_100..=6_400).contains(&next), "{next}");
+    }
+
+    /// PC1: fragments that later ones have overtaken go again before the
+    /// others are through, and only they.
+    #[test]
+    fn pc1_overtaken_fragments() {
+        let (mut l, peer, t) = known_way(4_000);
+        l.enqueue(
+            peer,
+            FrameType::Event,
+            frame_of(99),
+            &[1; 60_000],
+            What::KpFetch,
+        )
+        .expect("enqueue");
+        let of = |units: &[Unit]| -> Vec<u16> {
+            units
+                .iter()
+                .map(|u| inim_wire::Frame::decode(&u.bytes).expect("frame"))
+                .map(|f| f.frag.expect("a fragment").0)
+                .collect()
+        };
+        let mut units = Vec::new();
+        l.pump(t, 1, &mut units);
+        l.pump(t + 50, usize::MAX, &mut units);
+        assert_eq!(of(&units), (0..10).collect::<Vec<_>>());
+        // 0 is lost, 1 … 9 are there
+        l.heard(&peer, t + 4_050);
+        let part = AckEntry {
+            id: frame_of(99),
+            level: AckLevel::Received,
+            frags: Some((1..10).collect()),
+        };
+        l.on_ack(&peer, &part, true, t + 4_050);
+        let mut units = Vec::new();
+        l.pump(t + 4_400, usize::MAX, &mut units);
+        assert!(units.is_empty());
+        assert!(l.next_wake().is_some_and(|w| w <= t + 4_600));
+        l.pump(t + 4_600, usize::MAX, &mut units);
+        assert_eq!(of(&units), [0]);
+    }
+
+    /// PC1: a peer that was there just now and falls silent is asked every
+    /// quarter of a minute for two minutes and a half (a tunnel that broke is
+    /// replaced within one), then once a minute for an hour, then ever more
+    /// seldom.
+    #[test]
+    fn pc1_a_way_that_broke() {
+        let (mut l, peer, t) = known_way(1_000);
+        put(&mut l, peer, 21, 1, true);
+        let mut sent = Vec::new();
+        for at in (t..t + 3 * 3_600_000).step_by(100) {
+            tick(&mut l, at, &mut sent);
+        }
+        let at: Vec<u64> = sent.iter().map(|(a, _)| a - t).collect();
+        let gaps: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(l.is_away(&peer));
+        assert!(at[3] < 10_000, "{at:?}");
+        for (a, g) in at.iter().zip(&gaps) {
+            if *a < 140_000 {
+                assert!(*g <= 19_000, "{gaps:?}");
+            } else if *a < 3_600_000 {
+                assert!(*g <= 60_000, "{gaps:?}");
+            }
+        }
+        assert!(gaps.last().is_some_and(|g| *g >= 480_000), "{gaps:?}");
+        assert!((70..=110).contains(&at.len()), "{at:?}");
     }
 }

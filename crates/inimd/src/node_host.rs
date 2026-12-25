@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use inim_core::{NodeKeys, ProfilePaths};
 use inim_ipc::RpcError;
-use inim_node::{LANE_IDLE_S, Node, NodeError, NodeOptions};
+use inim_node::{LANE_IDLE_S, Node, NodeError, NodeOptions, WayView, WaysReader};
 use inim_transport::{Config, Output, StatsReader, Transport};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -189,6 +189,9 @@ struct Status {
     stats: Option<StatsReader>,
     /// The node's own counters (counts only, as the transport's).
     counters: BTreeMap<&'static str, u64>,
+    /// The way to each contact, as it is when somebody asks. Contacts are
+    /// named, so it goes with the node.
+    ways: Option<WaysReader>,
 }
 
 #[derive(Debug)]
@@ -202,6 +205,7 @@ impl Shared {
         if let Ok(mut s) = self.status.lock() {
             s.state = state;
             s.detail = detail;
+            s.ways = None;
         }
     }
 }
@@ -242,6 +246,7 @@ impl NodeHost {
                     step_errors: 0,
                     stats: None,
                     counters: BTreeMap::new(),
+                    ways: None,
                 }),
                 events,
             }),
@@ -285,6 +290,7 @@ impl NodeHost {
             "events": { "run": self.shared.events.run, "last": self.shared.events.last() },
             "transport": s.stats.as_ref().map(StatsReader::read).unwrap_or_default(),
             "counters": s.counters,
+            "ways": ways_json(&s.ways.as_ref().map(WaysReader::read).unwrap_or_default()),
         })
     }
 
@@ -307,6 +313,7 @@ impl NodeHost {
             // the counts of this run of the node, not of the one before
             s.stats = None;
             s.counters.clear();
+            s.ways = None;
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let opts = NodeOptions {
@@ -400,6 +407,27 @@ impl NodeHost {
     }
 }
 
+/// The way to each contact (`info.node.ways`): the names of
+/// [`inim_node::WayView`]. `lost`: what had to go again less what turned out
+/// to have arrived.
+fn ways_json(ways: &[WayView]) -> Value {
+    ways.iter()
+        .map(|w| {
+            json!({
+                "npub": crate::node_api::npub_str(&w.npub),
+                "answers": w.answers,
+                "half_ms": w.half_ms,
+                "most_ms": w.most_ms,
+                "longest_ms": w.longest_ms,
+                "sent": w.sent,
+                "again": w.again,
+                "lost": w.again.saturating_sub(w.twice),
+                "asked": w.asked,
+            })
+        })
+        .collect()
+}
+
 /// Clears `running` state on any exit of the node thread; a panic leaves it
 /// `failed`.
 struct ExitGuard {
@@ -467,6 +495,7 @@ fn node_thread(
         s.npub = Some(npub.clone());
         s.started_at = Some(now_ms());
         s.stats = Some(tr.stats_reader());
+        s.ways = Some(node.ways_reader());
     }
     shared
         .events
@@ -581,6 +610,50 @@ fn step_failed(r: Result<(), NodeError>, shared: &Shared) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PC11: what `info` shows of the way to a contact, and that nobody is
+    /// named in it once the node has stopped (the profile is locked).
+    #[test]
+    fn pc11_info_shows_the_ways() {
+        let v = ways_json(&[WayView {
+            npub: [7; 32],
+            answers: 40,
+            half_ms: Some(900),
+            most_ms: Some(1_500),
+            longest_ms: Some(21_000),
+            sent: 50,
+            again: 6,
+            twice: 2,
+            asked: 3,
+        }]);
+        assert_eq!(
+            v,
+            json!([{
+                "npub": crate::node_api::npub_str(&[7; 32]),
+                "answers": 40, "half_ms": 900, "most_ms": 1_500, "longest_ms": 21_000,
+                "sent": 50, "again": 6, "lost": 4, "asked": 3,
+            }])
+        );
+        assert_eq!(ways_json(&[]), json!([]));
+        for end in [NodeState::Stopped, NodeState::Failed] {
+            let shared = Shared {
+                status: Mutex::new(Status {
+                    state: NodeState::Running,
+                    detail: None,
+                    npub: None,
+                    started_at: None,
+                    starts: 1,
+                    step_errors: 0,
+                    stats: None,
+                    counters: BTreeMap::new(),
+                    ways: Some(WaysReader::default()),
+                }),
+                events: Arc::new(EventLog::new()),
+            };
+            shared.set(end, None);
+            assert!(shared.status.lock().expect("status").ways.is_none());
+        }
+    }
 
     /// NU4: ids from 1, `since`, `limit`, the window of EVENT_LOG_CAP and
     /// `gap` once older events were dropped.

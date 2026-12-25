@@ -31,6 +31,7 @@ use inim_wire::{
 use k256::schnorr::SigningKey;
 use sha2::{Digest, Sha256};
 
+use crate::answers::Diag;
 use crate::db::{
     ChangeKind, ChangeMember, Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow,
     MakeRow, MessageRow, MessageState, SeenOffer, Stored, Told,
@@ -39,6 +40,7 @@ use crate::link::{Answer, Link, Unit, What};
 use crate::profile::{
     self, BLANK_D_TAG, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
 };
+use crate::ways::WaysReader;
 use crate::{
     DONE_MEMORY_MS, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
     MAX_UNCONSUMED_KP_PER_PEER, NodeError, Npub, RELAY_ATTEMPTS, Result, SYNC_WINDOW_MS,
@@ -77,7 +79,7 @@ pub use enroll::{
     InvitationView, InviteOptions, KP_RENEW_S, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS,
     MAX_OUTSTANDING_INVITES,
 };
-use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACK, IN_REQUESTED};
+use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACCEPTED, IN_ACK, IN_REQUESTED};
 pub use links::{
     LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, LinkView, MAX_LINK_QUEUE, MAX_LINKS,
 };
@@ -850,7 +852,7 @@ impl Node {
             if node.wants_open(id)? {
                 node.emit_full(id)?;
                 // a lane opened: its first E3 sends `HELLO`s (patch D3)
-                node.hello_lane_opened(id);
+                node.hello_opened(id);
             }
         }
         node.former = node.former_groups()?;
@@ -879,6 +881,9 @@ impl Node {
         node.rotation_resume(now)?;
         node.card_resume(now)?;
         node.offers_resume(now)?;
+        // an own change that lost just before, and an invitation that was
+        // being made again: nothing else may wake this node for them
+        node.reissue_superseded(now, true)?;
         node.pump(now)?;
         Ok(node)
     }
@@ -907,6 +912,13 @@ impl Node {
 
     pub fn stats(&self) -> &BTreeMap<&'static str, u64> {
         &self.stats
+    }
+
+    /// Reads the numbers of the way to each contact while the node runs
+    /// elsewhere: how long its answers take, what had to go again (Phase 5
+    /// patch 3).
+    pub fn ways_reader(&self) -> WaysReader {
+        self.link.ways().clone()
     }
 
     pub fn stat(&self, name: &str) -> u64 {
@@ -971,6 +983,7 @@ impl Node {
             && self.hello.idle()
             && self.boxes.idle()
             && self.deliveries_idle()
+            && !self.lost_waits()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -1181,6 +1194,7 @@ impl Node {
         }
         self.bump("access_refused");
         self.drop_frames_to(&peer);
+        self.link.ways().forget(&peer);
         // Every frozen fanout, not only frames in flight: a target that is
         // not in the link (no Destination yet) must not go out later.
         let to = endpoint_for(&member(&peer));
@@ -1291,10 +1305,19 @@ impl Node {
         }
     }
 
-    fn send_ack(&mut self, peer: &Npub, entries: Vec<AckEntry>, diag: Option<(u64, [u8; 8])>) {
-        match (AckBody { entries, diag }).encode() {
-            Ok(body) => self.send_control(peer, FrameType::Ack, body),
-            Err(e) => self.bump_wire(&e),
+    /// `entry` is the answer to a frame of `peer`: it goes with the next
+    /// `ACK` ([`Self::send_answers`]).
+    fn send_ack(&mut self, peer: &Npub, entry: AckEntry, diag: Diag) {
+        self.link.answer(*peer, entry, diag);
+    }
+
+    /// The `ACK`s that are due (Phase 5 patch 3).
+    fn send_answers(&mut self, now: u64) {
+        for (peer, entries, diag) in self.link.take_answers(now) {
+            match (AckBody { entries, diag }).encode() {
+                Ok(body) => self.send_control(&peer, FrameType::Ack, body),
+                Err(e) => self.bump_wire(&e),
+            }
         }
     }
 
@@ -1324,7 +1347,8 @@ impl Node {
             self.reissue_superseded(now, false)?;
         }
         // a `HELLO` due goes first in its contact's queue (patch D3)
-        self.send_hellos(now);
+        self.send_hellos(now)?;
+        self.send_answers(now);
         let crash_between =
             self.crash == Some(CrashPoint::BetweenFragments) && self.link.fragmented_queued();
         let limit = if crash_between { 1 } else { usize::MAX };
@@ -1944,6 +1968,7 @@ impl Node {
             if matches!(o.kind, OpKind::Reinvite { .. }) {
                 // The engine's own schedule retries the lookup.
                 self.bump("reinvite_lookup_failed");
+                self.reinvite_due = true;
                 return;
             }
             self.tell(NodeEvent::OpFailed { op, reason });
@@ -2110,6 +2135,7 @@ impl Node {
                     Ok(None) => {}
                     Err(_) => self.bump("reinvite_refused"),
                 }
+                self.reinvite_due = true;
                 self.wake(&group, now);
             }
             OpKind::Fetch => {}
@@ -2218,7 +2244,7 @@ impl Node {
             if let Some(d) = self.done.get(&(peer, frame.id)) {
                 let (level, diag) = (d.level, d.diag);
                 self.bump("late_fragment");
-                self.send_ack(&peer, vec![delivery::ack_of(frame.id, level)], diag);
+                self.send_ack(&peer, delivery::ack_of(frame.id, level), diag);
                 return self.pump(now);
             }
             if frame.t == FrameType::Event && self.held_again(peer, frame.id, now)? {
@@ -2231,7 +2257,7 @@ impl Node {
                         level: AckLevel::Received,
                         frags: Some(have),
                     };
-                    self.send_ack(&peer, vec![e], None);
+                    self.send_ack(&peer, e, None);
                 }
                 Insert::Complete(body) => self.handle_frame(peer, frame.t, frame.id, &body, now)?,
                 Insert::Refused(_) => self.bump("reassembly_refused"),
@@ -2263,7 +2289,7 @@ impl Node {
                     level: AckLevel::Received,
                     frags: None,
                 };
-                self.send_ack(&peer, vec![e], None);
+                self.send_ack(&peer, e, None);
                 Ok(())
             }
             FrameType::Hello => self.on_hello(peer, id, body, now),
@@ -2300,7 +2326,7 @@ impl Node {
         if let Some(d) = self.done.get(&(peer, id)) {
             let (level, diag) = (d.level, d.diag);
             self.bump("duplicate_event");
-            self.send_ack(&peer, vec![delivery::ack_of(id, level)], diag);
+            self.send_ack(&peer, delivery::ack_of(id, level), diag);
             return Ok(());
         }
         if self.held_again(peer, id, now)? {
@@ -2413,7 +2439,7 @@ impl Node {
             EventKind::Welcome => {
                 self.remember_done(peer, id, AckLevel::Delivered, None, now);
                 self.bump("delivered");
-                self.send_ack(&peer, vec![delivered(id)], None);
+                self.send_ack(&peer, delivered(id), None);
             }
         }
         Ok(())
@@ -2428,7 +2454,7 @@ impl Node {
             level: AckLevel::Received,
             frags: Some(Vec::new()),
         };
-        self.send_ack(peer, vec![nothing], None);
+        self.send_ack(peer, nothing, None);
     }
 
     /// The engine fails at what `peer` sent. For a moment that is the
@@ -2463,11 +2489,7 @@ impl Node {
                 self.bump("welcome_unusable");
                 self.spend_kp(&ev.m, now)?;
                 self.remember_done(peer, id, AckLevel::Unreadable, None, now);
-                self.send_ack(
-                    &peer,
-                    vec![delivery::ack_of(id, AckLevel::Unreadable)],
-                    None,
-                );
+                self.send_ack(&peer, delivery::ack_of(id, AckLevel::Unreadable), None);
                 self.tell(NodeEvent::WelcomeUnusable { from: peer, reason });
             }
             EventKind::Group { g } => {
@@ -2532,8 +2554,8 @@ impl Node {
                 return Ok(());
             }
         };
-        for e in &ack.entries {
-            let Some(answer) = self.link.on_ack(&peer, e, now) else {
+        for (i, e) in ack.entries.iter().enumerate() {
+            let Some(answer) = self.link.on_ack(&peer, e, i == 0, now) else {
                 if e.level == AckLevel::Delivered {
                     self.late_word(peer, &e.id, now)?;
                 }
@@ -2731,12 +2753,15 @@ impl Node {
         }
         if std::mem::take(&mut self.reinvite_due) || from_state {
             self.recover_reinvites(now)?;
-            // nothing else may wake this node until then
+            // nothing else may wake this node until then (one whose
+            // KeyPackages are being asked for is looked at when that ends)
+            let busy = self.reinvites_under_way();
             let next = self
                 .host
                 .engine
                 .pending_reinvites()?
                 .iter()
+                .filter(|r| !busy.contains(r.commit_id.as_slice()))
                 .filter_map(|r| r.reinvite.as_ref().map(|x| x.next_attempt_at_ms))
                 .min();
             self.reinvite_at(next.map(|t| t.max(now + 1_000)));
@@ -2749,14 +2774,7 @@ impl Node {
     /// attempts), over `KP_FETCH` to the recipients not on the canonical
     /// roster; the engine re-queues the invite with them.
     fn recover_reinvites(&mut self, now: u64) -> Result<()> {
-        let busy: BTreeSet<Vec<u8>> = self
-            .ops
-            .values()
-            .filter_map(|o| match &o.kind {
-                OpKind::Reinvite { commit, .. } => Some(commit.as_slice().to_vec()),
-                _ => None,
-            })
-            .collect();
+        let busy = self.reinvites_under_way();
         for record in self.host.engine.pending_reinvites()? {
             if busy.contains(record.commit_id.as_slice())
                 || record
@@ -2829,6 +2847,17 @@ impl Node {
             );
         }
         Ok(())
+    }
+
+    /// The invitations KeyPackages are being asked for, by their commit.
+    fn reinvites_under_way(&self) -> BTreeSet<Vec<u8>> {
+        self.ops
+            .values()
+            .filter_map(|o| match &o.kind {
+                OpKind::Reinvite { commit, .. } => Some(commit.as_slice().to_vec()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The message the engine calls `id` is on a branch that lost.
@@ -3016,7 +3045,7 @@ impl Node {
                 return Ok(());
             }
         };
-        self.send_ack(&peer, vec![delivered(id)], None);
+        self.send_ack(&peer, delivered(id), None);
         let Some((seq, state)) = b.state else {
             match self.db.issued_offer(&b.welcome)? {
                 Some(o) if o.invitee == peer => {
@@ -3439,7 +3468,7 @@ impl Node {
             self.sync_lanes(now)?;
         }
         for (peer, frame) in self.link.due(now) {
-            let Some((what, attempt)) = self.link.frame(&peer, &frame) else {
+            let Some((what, tries)) = self.link.frame(&peer, &frame) else {
                 continue;
             };
             let what = what.clone();
@@ -3447,7 +3476,7 @@ impl Node {
                 // an invitation waits as long as it takes (Phase 5 patch 2)
                 What::KpFetch => match self.fetches.get(&frame).map(|f| f.op) {
                     Some(op) if op < changes::MEMORY_OPS => true,
-                    Some(op) if attempt >= KP_FETCH_ATTEMPTS => {
+                    Some(op) if tries.enough(KP_FETCH_ATTEMPTS, now) => {
                         self.fetches.remove(&frame);
                         self.fail_op(op, "kp_unavailable");
                         false
@@ -3467,9 +3496,12 @@ impl Node {
                 What::EnrollReq { .. } | What::EnrollResp { .. } => false,
                 // A relay is tried a while; the sender's own resend covers
                 // a longer silence (patch C2).
-                What::Relay { .. } => attempt < RELAY_ATTEMPTS,
+                What::Relay { .. } => !tries.enough(RELAY_ATTEMPTS, now),
                 // A `HELLO` until its contact takes it or is heard (patch D3).
-                What::Hello { since } => self.hello_keep(&peer, *since, attempt),
+                What::Hello { since } => {
+                    let heard = self.link.heard_after(&peer, *since);
+                    self.hello_keep(heard, tries, now)
+                }
             };
             if keep {
                 self.bump("retry");
@@ -3479,11 +3511,18 @@ impl Node {
             }
         }
         for (pk, frame) in self.elink.due(now) {
-            let Some((what, attempt)) = self.elink.frame(&pk, &frame) else {
+            let Some((what, tries)) = self.elink.frame(&pk, &frame) else {
                 continue;
             };
             let what = what.clone();
-            if self.enroll_keep(&what, attempt, now)? {
+            let keep = match what {
+                What::Hello { since } => {
+                    let heard = self.elink.heard_after(&pk, since);
+                    self.hello_keep(heard, tries, now)
+                }
+                _ => self.enroll_keep(&what, tries, now)?,
+            };
+            if keep {
                 self.bump("enroll_retry");
                 self.elink.retry(&pk, &frame, now);
             } else {

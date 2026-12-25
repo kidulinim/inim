@@ -143,6 +143,24 @@ impl Db {
             .is_some())
     }
 
+    /// The payload of an own message, if it is of this kind.
+    pub fn own_payload(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        kind: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT payload FROM messages WHERE group_id = ?1 AND app_event_id = ?2
+                     AND direction = 'out' AND kind = ?3",
+                params![group, app_event_id, kind as i64],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Whether an own message with this app event id is stored in `group`.
     pub fn has_own_message(&self, group: &[u8], app_event_id: &str) -> Result<bool> {
         Ok(self

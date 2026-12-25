@@ -611,7 +611,12 @@ impl Forged {
         cc.keyring_set(&h, &r.keyring_id(), &inv.key, &[])
             .await
             .map_err(err("keyring"))?;
-        for _ in 0..3 {
+        // A LeaseSet whose tunnels are of one age is missing for some 30 s
+        // in ten minutes: a floodfill drops it 549 s after they were built
+        // (51 s before the leases end), and the router builds the next ones
+        // after 570 s or up to 15 s later. Ask until that is over.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
             m.reply = None;
             let req = c.next_req();
             if lookup(&mut m, &mut c.ps, &r.b33(), req).await == Some(0)
@@ -620,8 +625,11 @@ impl Forged {
                 self.to.insert(r.hash(), d);
                 return Ok(());
             }
+            if std::time::Instant::now() >= until {
+                return Err("the link did not resolve".into());
+            }
+            m.pump(1_000).await;
         }
-        Err("the link did not resolve".into())
     }
 
     /// Sends `frame` to the link `inv`'s Destination.

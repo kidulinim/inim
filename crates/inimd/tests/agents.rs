@@ -758,7 +758,15 @@ fn ag10_info() {
     }
 
     let kept = d.agent(&token);
-    let v = o.ok("info", json!({}));
+    // (the connection of before counts until the daemon has seen it end)
+    let t0 = Instant::now();
+    let v = loop {
+        let v = o.ok("info", json!({}));
+        if v["agents"]["connections"] == 1 || t0.elapsed() > 5 * S {
+            break v;
+        }
+        std::thread::sleep(S / 20);
+    };
     for section in [
         "app",
         "profile",

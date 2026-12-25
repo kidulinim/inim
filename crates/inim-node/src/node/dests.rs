@@ -401,6 +401,8 @@ impl Node {
             return;
         }
         self.out.push(Action::ClearCredential { id, remote_hash });
+        let pk = self.pair_key(id, remote_hash);
+        self.elink.forget_hello(&pk);
     }
 
     /// The complete desired state of `id` (ADR-025 decision 3: after every
@@ -672,7 +674,7 @@ impl Node {
             *v = version;
         }
         self.bump("leaseset_verified");
-        self.hello_on_verified(id, now);
+        self.hello_on_verified(id, now)?;
         self.revocation_answer(id, super::revoke::Answer::Republished(version), now)?;
         self.send_ready_responses(now)?;
         self.send_ready_requests()?;
@@ -729,7 +731,7 @@ impl Node {
         self.up.insert(id, up);
         if !up {
             // the lane opens again: its next E3 sends `HELLO`s (patch D3)
-            self.hello_lane_opened(id);
+            self.hello_opened(id);
         }
         self.bump(if up {
             "destination_up"

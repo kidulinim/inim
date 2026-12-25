@@ -431,9 +431,10 @@ fn of2_ask_never_refuse() {
 // ------------------------------------------------------------------ OF3
 
 /// OF3: the relay of Bob's offer to Carol is lost (Alice's copies dropped
-/// for 9 minutes). Bob meets Carol's offer and completes; Carol's resend
-/// after 10 minutes reaches Bob, who answers with his offer again, and they
-/// meet.
+/// for as long as she tries: ten minutes and a half; nine until Phase 5
+/// patch 3, when her attempts fell at other times). Bob meets Carol's offer
+/// and completes; Carol's resend after 10 minutes reaches Bob, who answers
+/// with his offer again, and they meet.
 #[test]
 fn of3_lost_relay_and_resend() {
     use std::cell::RefCell;
@@ -444,7 +445,7 @@ fn of3_lost_relay_and_resend() {
         enroll(&mut net, "alice", o);
     }
     let (ai, bi, ci) = (net.idx("alice"), net.idx("bob"), net.idx("carol"));
-    let until = net.now + 540_000;
+    let until = net.now + 630_000;
     let bobs: Rc<RefCell<BTreeSet<Vec<u8>>>> = Rc::default();
     let seen = bobs.clone();
     let dropped = Rc::new(RefCell::new(0u32));
@@ -483,7 +484,7 @@ fn of3_lost_relay_and_resend() {
     talk(&mut net, &g, &["alice", "bob", "carol"], "OF3");
     quiet(&net, "OF3");
     report(&format!(
-        "OF3 the relay of Bob's offer to Carol lost ({lost} copies dropped for 9 min): Bob completed on Carol's offer; Carol resent after {OFFER_RETRY_S} s ({resent}), Bob answered with his offer again ({answered}); they met after {took} ms; messages delivered once; E8 0"
+        "OF3 the relay of Bob's offer to Carol lost ({lost} copies dropped for 10.5 min): Bob completed on Carol's offer; Carol resent after {OFFER_RETRY_S} s ({resent}), Bob answered with his offer again ({answered}); they met after {took} ms; messages delivered once; E8 0"
     ));
 }
 

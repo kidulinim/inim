@@ -56,7 +56,15 @@ itself — so the node can start before the router is ready.
 paths, the names of the session options, the event log's `run` and last id,
 and the transport's counters (counts only; read live since WP3 patch 7,
 before it as of the node's last wake). Both sets of counters are the
-current run of the node's: a start clears them.
+current run of the node's: a start clears them. Since Phase 5 patch 3 also
+`ways`, one entry for each contact that was sent something, in memory only,
+gone with the node when the profile is locked: `npub`; `answers`, how many
+round trips were measured; `half_ms` and `most_ms`, what half and 95 of 100 of
+the last 256 took at most (the contact may hold an answer back for 200 ms),
+`longest_ms` of all; `sent`, the datagrams with messages that left while it was
+there; `again`, how many of these were a further copy; `lost`, those of them
+whose first copy, or its answer, did not arrive; `asked`, what left while it
+was away. `inim info` prints `ways` only with `--format json`.
 
 ## 3. When it runs
 

@@ -371,3 +371,207 @@ one that lives:
 | random histories of contacts (BX16), 200 seeds, each looked at again two days later | none red |
 | random histories of the outbox (OB19), 121 fresh seeds, with the check of the kept events at the end | none red |
 | parts `wp4`, `box`, `wp5b` of the stand with this node and the router of the present fork | exit 0, every stand up at its first attempt, 75 min with the build: SD1 … SD11, SB1 … SB10 (SB8: a contact removed on one side and added again), NE1 … NE9 PASS |
+
+## P5.3 — the pace of delivery
+
+**Status:** implemented 2026-12-25 (second expert), on P6.2a and F-14; CI run
+pending.
+It is to close AC-P5-D06 and with it AC-MVP-05.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-node` `pace.rs` (new) | the round trip to a contact, the wait for an answer, the window |
+| `inim-node` `answers.rs` (new) | what is owed as `ACK`s; one for all there is to say |
+| `inim-node` `link.rs` | waits, window and early repetition from `pace.rs`; the ways a frame is given up count time as well as attempts; messages that say how to reach a device go first |
+| `inim-node` `link_model.rs` (new, tests only) | a model of an I2P path without engine and database |
+| `inim-node` `ways.rs` (new), `inimd` `node_host.rs` | `info.node.ways`: round trip, copies and losses of the way to each contact, for the job `real-net` (row PC11) |
+| `inim-node` `node/hello.rs`, `node/enroll.rs` | `HELLO` between the two ends of an enrollment; a limit for resets that grows |
+| `inim-node` `node/delivery.rs`, `db/rotate.rs` | a new client key and a new address wait in no queue; finding 12 |
+| `inim-node` `node.rs` | an invitation that lost is looked at in the start (finding 18) |
+| `inim-transport` `tests/stand_wp4.rs`, `stand_netdb.rs` | the made-up requesters of SD8 to SD10 look for a link for up to a minute (finding 13); TN6 waits up to 5 s for the counter it reads |
+
+No migration, no change of a format: a node of before talks to a new one.
+
+### Before and after
+
+The frame layer alone, on the model of a path (`src/link_model.rs`; its
+parameters are at the top of that file), both of the same day on one machine.
+R: round trip.
+
+| | R | before | after |
+|---|---|---|---|
+| a text a minute: datagrams for each | 0.5 / 1.5 / 3 / 6 / 12 s | 1.06 / 1.11 / 1.74 / 2.23 / 3.02 | 1.12 / 1.10 / 1.10 / 1.11 / 1.10 |
+| the same, 10 % lost: 95 of 100 are there after | 0.5 / 1.5 / 3 / 6 / 12 s | 3.6 / 4.1 / 5.2 / 8.7 / 15 s | 1.6 / 4.3 / 7.8 / 15 / 35 s |
+| 1 000 that waited, all known to be there | 0.5 / 1.5 / 3 / 6 / 12 s | 102 / 263 / 477 / 719 / 1 035 s | 43 / 51 / 102 / 167 / 307 s |
+| the same, 10 % lost | 0.5 / 1.5 / 3 / 6 / 12 s | 247 / 413 / 466 / 740 / 1 097 s | 48 / 83 / 157 / 331 / 625 s |
+| 200 kB, 10 % lost | 0.5 / 1.5 / 3 / 6 / 12 s | 10 / 13 / 17 / 24 / 35 s | 10 / 15 / 24 / 23 / 35 s |
+
+Two things did not get better. On a way of 3 s and more a text that was lost
+comes later than before, because everything was sent again after 3 s whether
+lost or not: that is what the two to three datagrams for each text bought. And
+a long message takes as long as it did: what limits it is the way.
+
+Whole nodes on the simulated network (rows PC4 … PC9, the same tests run with
+the old pace):
+
+| | before | after |
+|---|---|---|
+| 20 texts, 0.25 / 1 / 2 / 4 / 8 s one way: datagrams | 20 / 20 / 40 / 52 / 61 | 20 each |
+| 300 texts to one who comes back, R 3 s | 126 s, 504 datagrams, 504 `ACK`s | 36 s, 313, 78 |
+| the same, 10 % lost | 164 s, 520, 489 | 49 s, 335, 86 |
+| six random histories, 1 045 messages to two others each | 4 710 datagrams, 4 218 `ACK`s | 3 014, 2 047 |
+| a text written during 5 min without a network, there after its return | half 119 s, 95 of 100 472 s | half 18 s, all 43 s |
+
+And on real routers (WE11 of the stand's part `wp6`): the inviter says yes and
+its `inimd` is killed at once; the new conversation is there 200 s after the
+start before (run of record of WP6), 34 s now (local run).
+
+### Findings while building it
+
+1. **One lost message stopped a whole conversation for minutes.** The rule for
+   a silent peer (p3-binding §6) holds everything back while the peer has said
+   nothing since the oldest frame left last. Each time the oldest frame was
+   sent again the peer counted as silent, for as long as that frame's wait,
+   which doubled. With one datagram in three lost, 1 000 messages took an hour
+   and 40 minutes on the model; now 5. A peer heard since the attempt before is
+   not silent.
+2. **A device that started again with a new key was cut off by its own texts**
+   (found by the first expert, who wrote the row; on `main` since WP4). The
+   invitee had taken the new client key, had not published it, and stopped.
+   After its start the inviter can answer nothing until it hears "the new key
+   is in use". The invitee wrote texts, heard nothing, took the inviter to be
+   away, and that message stood behind the texts: 11 to 18 minutes. What says
+   how to reach a device goes ahead of everything now. Row RT6.
+3. **The same with a new address, and worse.** Texts for somebody who is away,
+   then the lane moves: a contact takes nothing but the new card from an
+   address it does not know, and the card stood behind the texts. A peer that
+   is away is asked every ten minutes with the oldest message and one other in
+   turn, so the card was the last to be tried: 70 minutes after the contact's
+   return with 10 texts waiting, more than a day with 100. Now the first
+   question carries it. Row CU6.
+4. **An enrollment stood still after a restart** (the first expert's finding 1
+   with WP6; on `main` since WP4). A contact's router holds a session with a
+   device that has started again for two to four minutes, and what it sends
+   goes there. Contacts have said `HELLO` for that since patch D3; the two
+   ends of an enrollment were none yet. Row PC7.
+5. **A request on the real network was there after 14 minutes** (his row RN8):
+   whatever lost its first datagrams, the next left ever later, the ninth
+   after 6.4 minutes. While an enrollment is young it is asked at least once a
+   minute. Row PC10. Why they were lost is not known yet; finding 13 is one way.
+6. **A pace that only follows clean answers never learns that a way has become
+   longer:** every unit leaves twice, none can be measured (Karn's rule), the
+   wait stays too short. On the model a way that went from 1 s to 8 s kept
+   sending everything four times for good. A second answer to the same frame
+   says that it had not been lost, and is measured.
+7. **Counting attempts is no measure of patience once they follow the way.**
+   Six attempts were three minutes, and became seven seconds. Everything that
+   gave up by them takes the time as well. Row PC6.
+8. **"I have nothing of it yet" was asked again as fast as the way allowed:** a
+   message ahead of its Welcome brought 36 answers in four minutes. Rows OB24,
+   OB26.
+9. **An `ACK` that says again what was said before kept saying what had been
+   said weeks ago,** to a contact that wrote once a week. Two minutes now.
+   Row PC3, OB17.
+10. **A `HELLO` was still on its way to somebody whose access had just been
+    taken**, and the router refused it (E8 in the random histories CR7, CR10).
+    It is forgotten with the access.
+11. **The first message to a contact and a `HELLO` had the same place in the
+    queue,** which nobody noticed until a message could go first as well: then
+    one waited for the other without end after a crash (row RT4). Each has its
+    own.
+12. **What a removed member wrote could be `received` for ever** (random
+    history 71007; not new, the node of before does the same). It had been
+    removed on a branch that lost; somebody who held its texts went on by the
+    other branch, three changes further, and could never read them, but said so
+    only after more than five. In a quiet group that never came. Now the
+    author, who is out and sees the other further on than it ever was, waits a
+    minute and reports them as not delivered (`not_a_member`). That it learns
+    of a removal at all when nobody kept its branch is still P5.4's. Row DL16.
+13. **A Destination is not to be found for half a minute in ten** (the stand,
+    run 51747309543 of patch P6.2a: SD9 "the link did not resolve"; nothing in
+    that patch had to do with it). In the routers' logs the link's tunnels
+    were built at 07:59:40. Its LeaseSet ends ten minutes later; a floodfill
+    drops it 51 s earlier (i2pd's `LEASE_ENDDATE_THRESHOLD`), both did at
+    08:08:53 and 08:08:55. The router builds the next tunnels 570 s after the
+    old ones or up to 15 s later (`TUNNEL_RECREATION_THRESHOLD` 90 s of 660),
+    so not before 08:09:10, and only then there is a new LeaseSet. The row
+    looked at 08:09:10 to 08:09:13. On the stand the link had one inbound
+    tunnel. Tunnels that were built together are replaced together, so an
+    enrollment or link Destination, which has two, will mostly do the same on
+    the real network, and a lane until its tunnels are of different ages.
+    Whoever has the LeaseSet already notices nothing; a stranger with a fresh
+    link, or a contact that has just started, finds nobody and tries again.
+    The row now asks for up to a minute. The gap itself is the router's; the
+    first expert found it in the same logs and closes it with fork patch
+    `0033`.
+14. **The simulator took a node for idle that had something left to do.** What
+    was written on a branch that lost goes again 30 s after the group settled;
+    a node in those 30 s, with nothing on its way, said it was idle, and a row
+    that asks right then found the message only `received` (OB8, 4 times in
+    about 400 runs; half a minute later it was there). The node says so now
+    (`Node::is_idle`, used by the simulator only).
+15. **A text written while there was no network came up to eight minutes after
+    it was back** (row HD2 of F-14: 36 s to three minutes there). Neither
+    node is told that the way is back; each asks ever more seldom. After five
+    minutes without a network half of the texts were there 119 s after its
+    return, 95 of 100 after 472 s. A contact that went away less than an hour
+    ago is asked once a minute now: 62 s at most, row PC12. It costs one
+    datagram a minute for each such contact, for many together one in 4 s.
+    With questions a minute apart something new for the contact met the old
+    rule "not again within 30 s" every other time (row DL4: 17 to 32 s instead
+    of 15 at most), so that is 8 s now.
+16. **After an absence the next text that was lost waited 48 s** (row HD2 on
+    the local stand; found before the first CI run). What had waited was sent
+    many times by the time the contact is back and answers it. After a new
+    session nothing is measured yet, and an answer that came only after
+    several attempts doubled the first wait for each of them. On a way
+    already measured such an answer could count as one that took as long as
+    the absence. What the contact missed while it was away says nothing now,
+    the first wait is doubled once at most, and two of the times a frame left
+    have to be as far apart as its two answers. HD2: 3 to 6 s. Rows
+    `pc1_the_wait_after_an_absence`, `pc1_two_answers_of_many`.
+17. **After a restart what others write arrives a minute later than what one
+    writes oneself** (row HD1 of F-14; as in P4, not changed here). Bob
+    starts again: his texts reach Alice after 25 s, hers reach him after 61 s.
+    Her router goes on with the session of before until his `HELLO` makes it
+    forget it, and the `HELLO` waits for the lane's first E3: the router has
+    read the published list back from a floodfill, 36 s of the 61. His texts
+    already carry the list. For P5.5, together with what is handed over
+    before the lane is open.
+18. **An invitation that had lost was forgotten by a start** (seed 91007 of
+    OB19, one run in six; older than this patch, the seed never met it with
+    the pace of before). The engine wants a new KeyPackage of the person
+    invited; the node was asking for it, stopped, and after its start looked
+    at such invitations only in its first upkeep, a minute later, and for
+    that alone it did not wake. In a quiet group the person was never in, and
+    the change said "waiting" for ever. It is looked at in the start itself
+    now. And while such a KeyPackage was asked for, the node woke once a
+    second, for as long as the person was away: 1 866 times in half an hour,
+    96 now. Row OB27.
+19. **Open: one message in one history stays `received` for ever** (seed
+    92019 of DL16, every time; none of the other 1 054). A member holds it and
+    neither reads it nor says that it never will, as in finding 12, but on
+    another way there. Nobody loses anything it could still get; the author
+    is not told the end. Not looked into yet, for P5.4.
+
+### Mutations
+
+56, each in a copy of the tree, run against the rows named for it: all
+killed. Four lived at first. A new client key that went along with the next
+question to somebody who is away, and not at once, passed: in RT6 a `HELLO`
+leaves at that moment anyway and takes it along. Nothing noticed when a unit
+from before an absence was measured as if it had been on its way for an hour,
+nor which of several times a frame left was taken for the one answered. The
+unit rows `pc1_what_the_way_needs`, `pc1_units_of_before_an_absence` and
+`pc1_two_answers_of_many` do; RT6 wants the contact whole 15 s after the key is
+published now, not 60.
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| every test of the workspace, optimised build, the code of this patch | 486 pass, none fails (CI runs one more, of root's file permissions), 45 min; every name of C1 and every line of C8 there; clippy and formatting clean |
+| random histories, a seed at a time: the outbox (OB19), deliveries (DL15, DL16), contacts (CR7, CR10, BX16), ways that change (PC9), faults (V1) | 1 055 of them, three red: findings 12 and 18, mended, and 19, open. Seed 91007 24 times since: none red |
+| the stand with the router of F-14 and this node: parts `wp3`, `wp4`, `wp5b`, `wp6`, `hidden`; `box` with the router before it | exit 0, every stand up at its first attempt: TS1 … TS23, TN1 … TN8, SD1 … SD11, SB1 … SB10, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD3 PASS. HD2: a text 3 to 6 s after all connections ended, 48 s after five minutes without a network |

@@ -714,3 +714,58 @@ fn cu5_busy_lane_and_two_migrations() {
         net.n("alice").stat("card_updated")
     ));
 }
+
+/// CU6 (Phase 5 patch 3): Alice wrote `n` texts to Bob, who is away, before
+/// she moved the lane. Her card goes ahead of them: he takes nothing else
+/// from an address he does not know, and what he sends goes to the old one.
+/// The first time she asks after his return (once a minute in the hour since
+/// he went) it is with the card, and then the texts of both are there, each
+/// once.
+#[test]
+fn cu6_a_new_address_behind_a_queue() {
+    let mut line = Vec::new();
+    for (k, n) in [10usize, 100].into_iter().enumerate() {
+        let mut net = SimNet::unpaired(&["alice", "bob"], 460 + k as u64).expect("net");
+        enroll(&mut net, "alice", "bob");
+        let g = one_to_one(&mut net, "alice", "bob");
+        let bi = net.idx("bob");
+        net.crash(bi);
+        for i in 0..n {
+            say_now(&mut net, "alice", &g, &format!("a{i}"));
+        }
+        net.run_for(120_000).expect("run");
+        net.call("alice", |n, now| n.migrate_lane(1, now))
+            .expect("migrate_lane");
+        net.run_for(600_000).expect("run");
+        net.start(bi).expect("start");
+        let at = net.now;
+        for i in 0..10 {
+            say_now(&mut net, "bob", &g, &format!("b{i}"));
+        }
+        let once = |net: &mut SimNet, who: &str, tag: &str, n: usize| {
+            let have = texts(net, who, &g);
+            (0..n).all(|i| {
+                have.iter()
+                    .filter(|(_, t)| *t == format!("{tag}{i}"))
+                    .count()
+                    == 1
+            })
+        };
+        assert!(
+            run_until(&mut net, 24 * 3_600_000, |net| once(net, "bob", "a", n)
+                && once(net, "alice", "b", 10)),
+            "{n} texts: not all there"
+        );
+        let took = (net.now - at) / 1_000;
+        println!("CU6 {n} texts: {took} s");
+        assert!(took <= 90, "{n} texts: {took} s after his return");
+        let (_, s) = lane1(&net, "alice");
+        assert_eq!(hash_of_card(&card_of(&mut net, "bob", "alice")), s.hash);
+        line.push(format!("{n} texts: {took} s"));
+        quiet(&net, "CU6");
+    }
+    report(&format!(
+        "CU6 the lane moved while texts waited for a contact that was away; from its return until all is there: {}",
+        line.join("; ")
+    ));
+}

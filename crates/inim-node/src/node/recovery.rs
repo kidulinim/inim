@@ -382,7 +382,7 @@ impl Node {
                 return Ok(());
             }
         };
-        self.send_ack(&peer, vec![delivered(id)], None);
+        self.send_ack(&peer, delivered(id), None);
         let now_s = now / 1000;
         if b.expires_at <= now_s || b.expires_at > now_s + RECOVERY_REQUEST_S + RECOVERY_SKEW_S {
             self.bump("recovery_expired_in");

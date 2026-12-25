@@ -622,7 +622,7 @@ floodfills (at most 300 s; not a row).
 | TN3 | a later record takes its place on both floodfills, an earlier one does not |
 | TN4 | a record for the day in seven days is read under that day, not under today |
 | TN5 | a record of another length put by somebody else is passed on as it is; one with a wrong signature is no copy |
-| TN6 | kind `java`, of which the stand has none: E10 0, eight E11 of zeros, both ends `no_floodfills` |
+| TN6 | kind `java`, of which the stand has none: E10 0, eight E11 of zeros, both ends `no_floodfills` (the end of an E11 is counted after its last slot was told, so the row waits for the counter, 5 s at most; found by the third expert) |
 | TN7 | four A8 and eight A9 handed over at once: each answered once within 90 s, none `busy`, the four records then on both floodfills |
 | TN8 | `cli` killed: an A9 is answered with zeros within 26 s; `cli` started again: the record is read within 300 s |
 
