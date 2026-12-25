@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 28e5de97aeb679e11a1dc05f6b6702f5a46caec0 | 2026-12-25T12:38:22Z | invalid | core:success | job=core C1:c11_init_rules_and_orphan_quarantine | https://github.com/kidulinim/inim/actions/runs/51775505452 |
 | 28e5de97aeb679e11a1dc05f6b6702f5a46caec0 | 2026-12-25T12:06:45Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51775505452 |
 | d861048c5a00c092f1424ccbe7e80687c5e8ccf4 | 2026-12-25T08:36:22Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/51747309543 |
 | d861048c5a00c092f1424ccbe7e80687c5e8ccf4 | 2026-12-25T08:23:55Z | invalid | p4:failure | job=p4-stand P11:pass-count P11:stand_wp4 P11:failed P11:count P11:rc | https://github.com/kidulinim/inim/actions/runs/51747309543 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 30c21ea67c2b1db11efaea5b4e94c39bff4d9845 | 2026-12-24T11:33:48Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/51563252396 |
 | 30c21ea67c2b1db11efaea5b4e94c39bff4d9845 | 2026-12-24T11:26:40Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51563252396 |
 | d581f13648d1e1cca856f4bd5cb390042535a7f6 | 2026-12-24T09:36:16Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51544035948 |
-| d581f13648d1e1cca856f4bd5cb390042535a7f6 | 2026-12-24T09:26:50Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51544051631 |
