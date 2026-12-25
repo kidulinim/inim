@@ -1,0 +1,50 @@
+F-13 nd1: netdb.put and netdb.get
+srv_identity=ijsi2ks4o5ftduncxkwv53md5yfkneyt2zqmyp3gftelm7vzvkwq
+nd_c0=ok ops: cli=14 srv=14, netdb.put and netdb.get in both
+nd_op cli netdb.put kind=i2pd floodfills=2 -> ok=True end=done sent=2 err=None  in 1.0 s, 2 lookups at the floodfills
+nd_c1=ok sent=2 of 3991 bytes in 1.0 s
+nd_op srv netdb.get kind=i2pd floodfills=2 -> ok=True end=done sent=None err=None A:copies=1,asked=2,none=0 in 0.8 s, 4 lookups at the floodfills
+nd_c2=ok copies=1 identical=True asked=2 none=0 in 0.8 s
+nd_op srv netdb.put kind=i2pd floodfills=2 -> ok=True end=done sent=2 err=None  in 1.0 s, 2 lookups at the floodfills
+nd_op cli netdb.get kind=i2pd floodfills=2 -> ok=True end=done sent=None err=None A:copies=1,asked=2,none=0 B:copies=1,asked=2,none=0 absent:copies=0,asked=2,none=2 absent:copies=0,asked=2,none=2 absent:copies=0,asked=2,none=2 absent:copies=0,asked=2,none=2 absent:copies=0,asked=2,none=2 absent:copies=0,asked=2,none=2 in 1.5 s, 32 lookups at the floodfills
+nd_c3=ok parts=8 A=1 B=1 absent none=[2, 2, 2, 2, 2, 2] in 1.5 s
+nd_op srv netdb.put kind=i2pd floodfills=1 -> ok=True end=done sent=1 err=None  in 0.6 s, 11 lookups at the floodfills
+nd_op cli netdb.get kind=i2pd floodfills=2 -> ok=True end=done sent=None err=None A:copies=2,asked=2,none=0 in 0.6 s, 4 lookups at the floodfills
+nd_c4=ok sent=1; copies=2, both versions=True
+nd_op cli netdb.put kind=i2pd floodfills=2 -> ok=True end=done sent=2 err=None  in 1.0 s, 2 lookups at the floodfills
+nd_op srv netdb.get kind=i2pd floodfills=2 -> ok=True end=done sent=None err=None E:copies=1,asked=2,none=0 in 0.6 s, 4 lookups at the floodfills
+nd_c5=ok published 3 days ahead: sent=2; copies=1 identical=True none=0
+nd_op cli netdb.put kind=i2pd floodfills=2 -> ok=True end=done sent=2 err=None  in 0.4 s, 2 lookups at the floodfills
+nd_op srv netdb.get kind=i2pd floodfills=2 -> ok=True end=done sent=None err=None C:copies=0,asked=2,none=2 in 0.8 s, 4 lookups at the floodfills
+nd_c6=ok sent=2; copies=0 none=2
+nd_op cli netdb.put kind=java floodfills=2 -> ok=True end=no_floodfills sent=0 err=None  in 1.2 s, 2 lookups at the floodfills
+nd_op cli netdb.get kind=java floodfills=2 -> ok=True end=no_floodfills sent=None err=None A:copies=0,asked=0,none=0 in 1.2 s, 2 lookups at the floodfills
+nd_c7=ok put sent=0 end=no_floodfills; get asked=0 end=no_floodfills
+nd_c8=ok errors=['bad_args', 'bad_args', 'bad_args', 'bad_args']
+nd_c9=ok reads=5, reply tunnels=5, a slot's hash through another tunnel: 0; near hashes through them: 24
+nd_log cli: InimNetDb: put (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 1003 ms | InimNetDb: get (i2pd, 8x2) -> done, 32 messages, 1 pairs of tunnels, 1455 ms | InimNetDb: get (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 609 ms | InimNetDb: put (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 1002 ms | InimNetDb: put (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 407 ms | InimNetDb: put (java, 1x2) -> no_floodfills, 2 messages, 1 pairs of tunnels, 1212 ms | InimNetDb: get (java, 1x2) -> no_floodfills, 2 messages, 1 pairs of tunnels, 1205 ms
+nd_log srv: InimNetDb: get (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 804 ms | InimNetDb: put (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 1003 ms | InimNetDb: put (i2pd, 1x1) -> done, 3 messages, 1 pairs of tunnels, 615 ms | InimNetDb: get (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 602 ms | InimNetDb: get (i2pd, 1x2) -> done, 4 messages, 1 pairs of tunnels, 803 ms
+nd_c10=ok 10 hashes in 3 forms: found cli=0 srv=0
+nd_op cli netdb.get kind=i2pd floodfills=2 -> ok=True end=no_tunnels sent=None err=None A:copies=0,asked=0,none=0 in 25.0 s, 9 lookups at the floodfills
+nd_op cli netdb.put kind=i2pd floodfills=2 -> ok=True end=no_tunnels sent=0 err=None  in 25.0 s, 18 lookups at the floodfills
+nd_op srv netdb.get kind=i2pd floodfills=2 -> ok=True end=no_tunnels sent=None err=None A:copies=0,asked=0,none=0 in 25.0 s, 9 lookups at the floodfills
+nd_op srv netdb.put kind=i2pd floodfills=2 -> ok=True end=no_tunnels sent=0 err=None  in 25.0 s, 9 lookups at the floodfills
+nd_c11=ok halted=True; cli: get copies=0 asked=0 none=0 end=no_tunnels in 25.0 s, put sent=0 end=no_tunnels in 25.0 s; srv: get copies=0 asked=0 none=0 end=no_tunnels in 25.0 s, put sent=0 end=no_tunnels in 25.0 s
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-13 criteria (f13-netdb.md, S0-S11) ----
+  OK(nd1): 0: ops: cli=14 srv=14, netdb.put and netdb.get in both
+  OK(nd1): 1: sent=2 of 3991 bytes in 1.0 s
+  OK(nd1): 2: copies=1 identical=True asked=2 none=0 in 0.8 s
+  OK(nd1): 3: parts=8 A=1 B=1 absent none=[2, 2, 2, 2, 2, 2] in 1.5 s
+  OK(nd1): 4: sent=1; copies=2, both versions=True
+  OK(nd1): 5: published 3 days ahead: sent=2; copies=1 identical=True none=0
+  OK(nd1): 6: sent=2; copies=0 none=2
+  OK(nd1): 7: put sent=0 end=no_floodfills; get asked=0 end=no_floodfills
+  OK(nd1): 8: errors=['bad_args', 'bad_args', 'bad_args', 'bad_args']
+  OK(nd1): 9: reads=5, reply tunnels=5, a slot's hash through another tunnel: 0; near hashes through them: 24
+  OK(nd1): 10: 10 hashes in 3 forms: found cli=0 srv=0
+  OK(nd1): 11: halted=True; cli: get copies=0 asked=0 none=0 end=no_tunnels in 25.0 s, put sent=0 end=no_tunnels in 25.0 s; srv: get copies=0 asked=0 none=0 end=no_tunnels in 25.0 s, put sent=0 end=no_tunnels in 25.0 s
+  OK(nd1): logs: 16 operations, 9 on cli and 7 on srv
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

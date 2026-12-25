@@ -1,0 +1,13 @@
+hr1: stock i2pd 1: i2pd version 2.61.0 (0.9.70)
+hr1: stock i2pd 2: i2pd version 3.0.0 (0.9.71)
+hr1: the network stands; hidden router started 16:51:55Z
+  OK(hr1): 0: a router that is not hidden: known to ['ff0', 'ff1', 'ff2'], the same after a restart: True; routers that ended early: []
+hr1: identities nobody of the network had before: 2
+  OK(hr1): 1: tunnels: the first tested after 27 s, 144 tests answered, minutes without one: []; built in 7, out 9
+  OK(hr1): 2: floodfills: lines naming it {'ff0': 0, 'ff1': 0, 'ff2': 0}, RouterInfo held by [], sessions it asked for 0
+  OK(hr1): 3: it is known to ['r4', 'r5', 'r7'] of its neighbours ['r4', 'r5', 'r7']; after the restart to ['r0', 'r2', 'r3', 'r7'] of its neighbours ['r0', 'r2', 'r3', 'r7']
+  OK(hr1): 4: what they hold: 3 copies, caps XUG, addresses [('NTCP2', ['caps', 's', 'v']), ('SSU2', ['caps', 'i', 's', 'v'])]; 4 copies, caps XUG, addresses [('SSU2', ['caps', 'i', 's', 'v'])]
+  OK(hr1): 5: started with ['ff0', 'ff1', 'ff2', 'r4', 'r5', 'r6', 'r7'], knew at the end also ['pub', 'r0', 'r1', 'r2', 'r3']
+  OK(hr1): 6: two starts, 2 identities; 9 needles in 12 files of its data directory: none found
+  OK(hr1): 7: a destination of the fork: 3 times a new LeaseSet at the floodfills, at most 465 s apart; they keep one 549 s. One of a stock router, for comparison: 2 times, up to 575 s apart
+PASS (scenario expectations hold)
