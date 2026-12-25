@@ -1,0 +1,105 @@
+name: real-net
+# INIM on the real I2P network, measured (Phase 4 WP6 patch 6b,
+# docs/plans/p4-end-to-end.md). Three inimd, two routers of their own (the
+# fork's regular image, first peers from I2P's reseed servers), about two
+# hours; every evening it also covers 00:00 UTC. What a public network does is
+# no criterion of a patch: this workflow is not part of build-core's verdict.
+#
+# The routers take no transit tunnels. Their logs, which name other people's
+# machines, stay on the runner and are deleted there; the record holds times,
+# counts and kinds of messages, and is refused if an address is in it
+# (crates/ci/real-net.sh, log-words.py).
+#
+# Record: ci-evidence, runs/<sha>/real-net/<run id>-<attempt>/.
+on:
+  workflow_dispatch:
+    inputs:
+      midnight:
+        description: Also the hour around 00:00 UTC (start it less than 4 h before)
+        type: boolean
+        default: false
+  push:
+    branches: ['l3/p4-wp6*']
+  schedule:
+    # the measurements take about two hours, midnight's part begins 23:50 UTC
+    - cron: '17 20 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-net-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  real-net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write   # the evidence step (ci-evidence branch, never main)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libboost-dev libboost-program-options-dev \
+            libssl-dev zlib1g-dev pkg-config
+
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
+        env:
+          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
+        run: |
+          set -o pipefail
+          git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src
+          cd i2pd-src
+          git checkout -q "$I2PD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$I2PD_COMMIT"
+
+      - name: Apply the patch series and build the router, regular image (i2pd-fork/ read only)
+        run: |
+          set -o pipefail
+          cd i2pd-src
+          bash ../i2pd-fork/scripts/apply-patches.sh
+          make -j"$(nproc)" > ../router-build.log 2>&1 || { tail -40 ../router-build.log; exit 1; }
+          ./i2pd --version
+
+      - name: Build inimd and the test
+        working-directory: crates
+        run: cargo test -p inimd --test real_net --no-run --locked
+
+      - name: The records of the last run
+        id: before
+        run: |
+          git fetch -q --depth=1 origin ci-evidence
+          last=$(git ls-tree -r --name-only FETCH_HEAD | grep -E '^runs/[0-9a-f]+/real-net/[0-9]+-[0-9]+/records\.txt$' \
+            | awk -F/ '{ split($4, a, "-"); print a[1], a[2], $0 }' | sort -n -k1,1 -k2,2 | tail -1 | cut -d' ' -f3)
+          if [ -n "$last" ]; then
+            git show "FETCH_HEAD:$last" > before.txt
+            echo "file=$PWD/before.txt" >> "$GITHUB_OUTPUT"
+          fi
+          echo "last records: ${last:-none}"
+
+      - name: Measure (crates/ci/real-net.sh)
+        id: measure
+        env:
+          INIM_REAL_BEFORE: ${{ steps.before.outputs.file }}
+          INIM_REAL_MIDNIGHT: ${{ (github.event_name == 'schedule' || inputs.midnight) && '1' || '' }}
+        run: |
+          I2PD="$PWD/i2pd-src/i2pd" I2PD_SRC="$PWD/i2pd-src" OUT="$PWD/real-out" bash crates/ci/real-net.sh
+          cat real-out/real-net.txt
+
+      - name: Record evidence to ci-evidence branch
+        if: always() && steps.measure.outcome != 'skipped'
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          mkdir -p real-out
+          sh crates/ci/publish-evidence.sh real-net real-out "${{ steps.measure.outcome }}" "job=real-net (${{ github.event_name }})"
