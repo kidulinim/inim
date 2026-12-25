@@ -4,7 +4,7 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 
 **Technical specification (single source of truth):** [v0.12](docs/spec/I2P-Messenger-Technical-Specification-v0.12.md).
 
-> **Current state (2026-12-25):** the core works end to end without a user interface. Two people, each with `inimd` and a router of its own, meet by an invitation, a public link or an npub alone and write to each other; nothing is lost or doubled when a program or a router is killed. Shown between routers on a test network and on the real I2P network ([numbers](docs/plans/p4-results.md)). Under way: reliability for everyday use (Phase 5) and the API for programs and AI agents (Phase 6). Not there yet: the Android app, files, voice, calls. Not released, not audited by outsiders; no production-ready messenger is claimed.
+> **Current state (2026-12-26):** the core works end to end without a user interface. Two people, each with `inimd` and a router of its own, meet by an invitation, a public link or an npub alone and write to each other; nothing is lost or doubled when a program or a router is killed, or when the network is gone for a while. Shown between routers on a test network and on the real I2P network ([numbers](docs/plans/p4-results.md)). Under way: reliability for everyday use (Phase 5) and the API for programs and AI agents (Phase 6). Not there yet: the Android app, files, voice, calls. Not released, not audited by outsiders; no production-ready messenger is claimed.
 
 ## Project dashboard
 
@@ -12,21 +12,21 @@ Privacy-focused, **fully anonymous**, end-to-end encrypted messenger for humans 
 |---|---|
 | Specification baseline | v0.12 |
 | Current phase | **Phase 5 — messaging reliability** ([plan](docs/plans/p5-plan.md)) and, beside it, **Phase 6 — Agent API and MCP** ([plan](docs/plans/p6-plan.md)), both since 2026-12-24 |
-| Last milestone | **Phase 4 done** (2026-12-25, 23 of 23): enrollment and the real I2P transport, CI runs of record [51731325096](https://github.com/kidulinim/inim/actions/runs/51731325096) (two routers end to end) and [51731325288](https://github.com/kidulinim/inim/actions/runs/51731325288) (the real I2P network: a first LeaseSet in a minute, an invitation in under three, a text in half a second). Before: Phase 3 done (2026-12-16), Phase 2 done (2026-12-14) |
-| Next | P5.3 (pace) and P5.4 (sync); P6.2a (a text once and only once), P6.2b (events that last over a restart); F-14 (a phone's router tells the network nothing about itself), then Phase 7, Android. Who does what: [Under way and next](docs/PROJECT-STATUS.md#under-way-and-next) |
+| Last milestone | 2026-12-26: messages at the pace of the network (P5.3); for programs, a text once and only once (P6.2a) and events that outlive a restart (P6.2b); a phone's router tells the network nothing about itself (F-14); CI runs of record [51812659886](https://github.com/kidulinim/inim/actions/runs/51812659886), [51812707375](https://github.com/kidulinim/inim/actions/runs/51812707375), [51832974688](https://github.com/kidulinim/inim/actions/runs/51832974688). Before: **Phase 4 done** (2026-12-25): enrollment and the real I2P transport |
+| Next | P5.4 (sync), P6.3 (approvals); a phone's router in another network: a new identity, six neighbours; then Phase 7, Android. Who does what: [Under way and next](docs/PROJECT-STATUS.md#under-way-and-next) |
 | Phase 0 exit gate | open — everything done but the owner's sign-off (AC-P0-06) |
 | Phase 1 exit gate | open — E-8 (resource use on Android) waits for the owner's tablet, the gate review for E-8 |
-| **Completion** | **≈ 44 %** of the project (effort estimate); criteria register: **98 of 160 (61 %)** |
-| Latest status audit | 2026-12-25 ([register](docs/PROJECT-STATUS.md)) |
+| **Completion** | **≈ 46 %** of the project (effort estimate); criteria register: **103 of 160 (64 %)** |
+| Latest status audit | 2026-12-26 ([register](docs/PROJECT-STATUS.md)) |
 
 **How the figure is made.** [`docs/PROJECT-STATUS.md`](docs/PROJECT-STATUS.md) lists every finite requirement of spec v0.12 through Phase 12 once (160 criteria) with its status and evidence; only COMPLETE counts. A criterion count treats a one-line deliverable like a whole experiment, so the register also weighs each phase by its size:
 
 | Phase | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Weight (of 107) | 2 | 12 | 6 | 10 | 11 | 8 | 6 | 12 | 8 | 6 | 8 | 8 | 10 |
-| Done | 80 % | 92 % | 100 % | 100 % | 100 % | 55 % | 20 % | 0 | 20 % | 0 | 0 | 0 | 0 |
+| Done | 80 % | 92 % | 100 % | 100 % | 100 % | 70 % | 40 % | 3 % | 20 % | 0 | 0 | 0 | 0 |
 
-Phases 7 and 9 … 12, not begun, are 44 of the 107 units: until the Android app starts, the figure can only creep. `tools/status-check.py` compares every figure with the register.
+Phases 7 and 9 … 12, hardly begun, are 44 of the 107 units: until the Android app starts, the figure can only creep. `tools/status-check.py` compares every figure with the register.
 
 ## What INIM is intended to provide
 
@@ -54,13 +54,13 @@ Phases 7 and 9 … 12, not begun, are 44 of the 107 units: until the Android app
 - **Phase 2** — `inimd` and the `inim` command line: identity, encrypted storage (SQLCipher), lock and unlock, migrations ([design](docs/plans/p2-core-skeleton.md)).
 - **Phase 3** — Marmot/MLS groups (MDK on OpenMLS) over INIM's own binding to I2P: frames, acknowledgements, crash safety, two branches of a group that come together again ([ADR-021](docs/adr/ADR-021-i2p-transport-binding.md), [results](docs/plans/p3-results.md)).
 - **Phase 4** — the transport over the fork, the Encrypted LeaseSets the core builds itself, invitations, the public link, being found by npub alone, revocation, lanes; `inimd` starts and watches its own router ([plan](docs/plans/p4-plan.md), [results](docs/plans/p4-results.md)).
-- **Phase 5, under way** — "delivered" means stored at the recipient; an outbox that keeps thousands of messages for a contact who is away ([results](docs/plans/p5-results.md)).
-- **Phase 6, under way** — programs with a token and rights of their own, limits, an audit ([results](docs/plans/p6-results.md)).
+- **Phase 5, under way** — "delivered" means stored at the recipient; an outbox that keeps thousands of messages for a contact who is away; waits and repeats that follow the round trip to each contact ([results](docs/plans/p5-results.md)).
+- **Phase 6, under way** — programs with a token and rights of their own, limits, an audit; a text sent once and only once; events that outlive a restart ([results](docs/plans/p6-results.md)).
 - **CI** (`build-core`): the workspace's tests, the independent decoders, and the stand with real routers in three parts, one of them two `inimd` with their own routers under strace; `real-net` measures on the real I2P network.
 
 ### The router (`i2pd-fork/`, Phase 1)
 
-- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty-five patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
+- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty-eight patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;
@@ -82,8 +82,9 @@ Phases 7 and 9 … 12, not begun, are 44 of the 107 units: until the Android app
   - `0020` Appendix B (B-01, B-03) — an I2CP session that can publish its LeaseSet must require a client-built Encrypted LeaseSet2 with DH auth (refused at creation otherwise; a reconfigure cannot make it public), and F-12 refuses PSK client auth; unit test `test-i2cp-session-options`, stand mode `apb` ([design](docs/plans/appendix-b.md), [results](docs/plans/appendix-b-results.md));
   - `0021` F-4 both ways (E-5) — with the allowlist on, a destination neither opens nor uses a session to a key that is not on it; a send to a revoked contact gets `MessageStatus` 5; unit test `test-allowlist-outbound`, stand mode `e5` ([design](docs/plans/e5-revoke.md), [results](docs/plans/e5-results.md));
   - `0022` pinned remote keys, `0024` revocation of every session of a contact ([details](i2pd-fork/README.md));
-  - `0026` no lookup of a contact by its constant identity hash; `0027` a lane's first tunnels are not built through another lane's; `0028` a message does not lie in the router until the next one comes; `0029` F-13 — `netdb.put` and `netdb.get`, the core's own LeaseSets in I2P's network database, on which finding a person by npub stands; `0030` a router that knows one floodfill and has no tunnels no longer crashes on a LeaseSet request; stand modes `nd1`, `nh1` ([design, criteria](docs/plans/f13-netdb.md)).
-- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`, E-5 `e5`, E-7 `e7`, E-9 `e9`, F-13 `nd1`, `0026` `nh1`: 35 modes) in five parallel parts, under an hour per run; E-9's cold start runs in the build job ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
+  - `0026` no lookup of a contact by its constant identity hash; `0027` a lane's first tunnels are not built through another lane's; `0028` a message does not lie in the router until the next one comes; `0029` F-13 — `netdb.put` and `netdb.get`, the core's own LeaseSets in I2P's network database, on which finding a person by npub stands; `0030` a router that knows one floodfill and has no tunnels no longer crashes on a LeaseSet request; stand modes `nd1`, `nh1` ([design, criteria](docs/plans/f13-netdb.md));
+  - `0031` F-14 — a phone's router: its RouterInfo goes to no floodfill and has no address, it connects only to routers that are none, a new identity at every start; `0032` a RouterInfo of now after hours of sleep; `0033` a Destination's next LeaseSet is there before floodfills drop the one before; stand mode `hr1` ([design, criteria](docs/plans/f14-hidden-router.md)).
+- **CI** (`build-i2pd-fork`, manual dispatch): applies the series on the pinned commit, builds regular and test-hook images, runs unit tests and the stand suite (10 E-1 modes, 3 F-4 modes, 4 ADR-018 modes, 2 F-8 modes, 2 F-5 modes, E-2 `e2`, E-4 `e4`, E-6 `e6`, F-9 `dg1`, E-3 `e3`, E-10 `e10`, F-6 `tr1`, `0017` `lsq1`, Appendix B `apb`, E-5 `e5`, E-7 `e7`, E-9 `e9`, F-13 `nd1`, `0026` `nh1`, F-14 `hr1`: 36 modes) in five parallel parts, under an hour per run; E-9's cold start runs in the build job ([ci-e1-parts.md](docs/plans/ci-e1-parts.md)); every run is recorded in the `ci-evidence` branch and checked by validators V1–V8.
 - **E-1 passed** — [results](docs/plans/e1-results.md), [criteria](docs/plans/e1-test-matrix.md):
 
 | Case | Mode(s) | Result |
@@ -107,7 +108,7 @@ way, what waits for what, and the rules for shared files:
 - [x] ADR-002 decided from E-3 (A, datagram-first; CI run 49144302859)
 - [x] Appendix B filled with verified behaviour (two-router test and non-secret logs per row) — CI run 49414963486
 - [ ] All Phase 1 experiments complete (E-1 ✔, E-2 ✔, E-3 ✔, E-4 ✔, E-5 ✔, E-6 ✔, E-7 ✔, E-9 ✔, E-10 ✔; E-8 open)
-- [x] Fork requirements built and tested with CI evidence (F-1 … F-12; F-13 with Phase 4; F-14 comes before Phase 7)
+- [x] Fork requirements built and tested with CI evidence (F-1 … F-12; F-13 with Phase 4; F-14 for Phase 7)
 - [ ] Gate review signed off
 
 ## Full roadmap — specification §13
@@ -121,9 +122,9 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | 2 | Core skeleton, identity, storage, daemon and minimal CLI: `inimd`, `inim info`, identity import/export, SQLCipher, Keystore, migrations, lock/unlock | DONE — 7/7, verified by `build-core` run [49204527254](https://github.com/kidulinim/inim/actions/runs/49204527254) |
 | 3 | Marmot engine (MDK) over a simulated transport: the INIM I2P binding (ADR-021), KeyPackages, 1:1/groups, Welcome/commit/application messages, profiles, persistence with the store-of-record split, convergence and crash-injection tests, engine conformance vectors | DONE — 13/13 criteria (D01…D09, AC-T-16, AC-T-17, AC-T-22, AC-T-23; run of record 49811179607) |
 | 4 | Enrollment and real I2P transport; ContactCard, Invitation and public contact link, discovery by npub, Enrollment, credential rotation, allowlist, `transport.offer`, lanes, two real routers | DONE — 23/23, verified by CI runs [51731325096](https://github.com/kidulinim/inim/actions/runs/51731325096) and [51731325288](https://github.com/kidulinim/inim/actions/runs/51731325288) ([results](docs/plans/p4-results.md)) |
-| 5 | Reliability: Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart/offline/lost-ACK/duplicate tests; MVP gate §15.3 | IN PROGRESS — 14/24 criteria; patches P5.1, P5.2, P5.2b complete ([plan](docs/plans/p5-plan.md)) |
-| 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | IN PROGRESS — 2/12 criteria; patch P6.1 complete ([plan](docs/plans/p6-plan.md)) |
-| 7 | Android MVP: onboarding, Invitation QR, contacts with petnames and profiles, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED — 1/11 criteria (AC-T-21, with Phase 4); F-14 before it |
+| 5 | Reliability: Frames, fragmentation, outbox/inbox, ACK levels, dedup, retry, sync; restart/offline/lost-ACK/duplicate tests; MVP gate §15.3 | IN PROGRESS — 17/24 criteria; patches P5.1, P5.2, P5.2b, P5.3 complete ([plan](docs/plans/p5-plan.md)) |
+| 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | IN PROGRESS — 4/12 criteria; patches P6.1, P6.2a, P6.2b complete ([plan](docs/plans/p6-plan.md)) |
+| 7 | Android MVP: onboarding, Invitation QR, contacts with petnames and profiles, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED — 1/11 criteria (AC-T-21, with Phase 4); what it needs from the router is under way (F-14 done) |
 | 8 | Private-group hardening: mesh enrollment, gossip, member sync, admin commits, removal/isolation tests, divergence recovery | NOT STARTED — 1/9 criteria (AC-T-19, with Phase 3); groups themselves are built |
 | 9 | Files and voice messages (ADR-010); profile avatars | NOT STARTED |
 | 10 | Real-time calls; feasibility experiment first, then ADR-011 | NOT STARTED |
@@ -161,7 +162,7 @@ docs/spec/       Technical specification (v0.12)
 docs/adr/        Architecture Decision Records
 docs/plans/      Experiment matrices, results, design notes
 docs/            Status register, verification notes, MDK patches
-i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (35 stand modes)
+i2pd-fork/       INIM i2pd fork: patch series, CI and stand scripts (36 stand modes)
 tools/           Repository tooling (release keys, check of the status figures)
 crates/          Rust core, transport, `inimd`, `inim`
 android/         Android app (from Phase 7)

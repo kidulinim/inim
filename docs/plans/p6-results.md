@@ -93,8 +93,9 @@ made better by it:
 
 ## P6.2a — a text once and only once, a text taken back
 
-**Status:** implemented 2026-12-25 on Phase 4 WP6 (`99a5009`), which stands on
-P5.2b; CI run pending. It is to close AC-P6-D04; its part of AC-T-25
+**Status:** **complete** 2026-12-26, on Phase 4 WP6 (`99a5009`), which stands on
+P5.2b; CI run of record [51812659886](https://github.com/kidulinim/inim/actions/runs/51812659886)
+on `a5f3fb6`, which contains it. It closes AC-P6-D04; its part of AC-T-25
 ("idempotent send") passes with it.
 
 ### What a program can do now
@@ -198,8 +199,9 @@ did before this patch.
 
 ## P6.2b — events that last
 
-**Status:** implemented 2026-12-25 on P5.3 (`a5f3fb6`), which stands on P6.2a
-and F-14; CI run pending. It is to close AC-P6-D03. NE4 and NU4 of Phase 4 are
+**Status:** **complete** 2026-12-26, on P5.3 (`a5f3fb6`), which stands on P6.2a
+and F-14; CI run of record [51832974688](https://github.com/kidulinim/inim/actions/runs/51832974688)
+on `eb80e48`. It closes AC-P6-D03. NE4 and NU4 of Phase 4 are
 amended with it (owner decision 2026-12-25,
 [p4-test-matrix.md](p4-test-matrix.md)).
 

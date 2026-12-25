@@ -4,18 +4,19 @@ Short handoff for a new working session. Keep only the current state here; the
 register (`docs/PROJECT-STATUS.md`) and the reports in `docs/plans/` are the
 record.
 
-## State (2026-12-25)
+## State (2026-12-26)
 
 - **Where things stand:** [README](README.md) for the overview,
   [PROJECT-STATUS](docs/PROJECT-STATUS.md) for every criterion, who does what
   and the audit log. What was in this section before is in the audit log.
-- **Fork:** i2pd-hardened 3.0.0.1-hardened2 with 25 patches, `0001` … `0030`
+- **Fork:** i2pd-hardened 3.0.0.1-hardened2 with 28 patches, `0001` … `0033`
   without the five that are in the base ([UPSTREAM.md](i2pd-fork/UPSTREAM.md)).
-- **A patch** goes to a new branch `l3/<name>`. Its push starts `build-core`,
-  `build-i2pd-fork` when it touches `i2pd-fork/`, and `real-net` on the
-  branches named there. Green: `main` moves to the same commit
+- **A patch** goes to a new branch `l3/<name>`. Its push starts `build-core`, and
+  `real-net` on the branches named there. `build-i2pd-fork`, for a patch that
+  touches `i2pd-fork/`, is started by hand on that branch. Green: `main` moves to the same commit
   (`git merge --ff-only`) and the branch is deleted. Red: `main` stays, a new
   patch comes on a new branch. No amend, rebase, squash or "Re-run".
+- **Which patch comes when**: the first expert says (PROJECT-STATUS, "the queue").
 - **A commit with documents only** goes to `main` without a run.
 - **Apply** with `git am`, never with `--whitespace=fix`; compare
   `git rev-parse HEAD^{tree}` with the tree in the message.

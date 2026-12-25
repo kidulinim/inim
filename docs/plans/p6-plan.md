@@ -2,7 +2,7 @@
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
-run 51695187946), **P6.2a and P6.2b implemented**.
+run 51695187946), **P6.2a** (51812659886) **and P6.2b** (51832974688) **complete**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
@@ -59,8 +59,8 @@ found by the expert named, and measured again here.
 | Patch | What | Needs | Register rows |
 |---|---|---|---|
 | **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
-| **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
-| **P6.2b events that last** | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
+| **P6.2a one text, once** (**complete**) | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
+| **P6.2b events that last** (**complete**) | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
 | **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
 | **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |

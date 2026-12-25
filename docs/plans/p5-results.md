@@ -374,9 +374,10 @@ one that lives:
 
 ## P5.3 — the pace of delivery
 
-**Status:** implemented 2026-12-25 (second expert), on P6.2a and F-14; CI run
-pending.
-It is to close AC-P5-D06 and with it AC-MVP-05.
+**Status:** **complete** 2026-12-26 (second expert), on P6.2a and F-14; CI run of
+record [51812659886](https://github.com/kidulinim/inim/actions/runs/51812659886)
+on `a5f3fb6`. No criterion changed after it. It closes AC-P5-D06 and with it
+AC-MVP-05.
 
 ### What changed
 

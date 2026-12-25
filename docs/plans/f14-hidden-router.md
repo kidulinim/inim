@@ -254,3 +254,24 @@ would act on it asks for itself.
 One crash was found and removed on the way: a tunnel gives up its configuration when it is
 built, and with it the names of its routers were looked for in the wrong place (H10). The unit
 row did not see it, HD1 did, 17 s after a start.
+
+## 11. CI and the real network
+
+**Complete** 2026-12-26. HR1 … HR11 in both images and `hr1`: CI run of record
+[51812707375](https://github.com/kidulinim/inim/actions/runs/51812707375); HD1 … HD3:
+[51812659886](https://github.com/kidulinim/inim/actions/runs/51812659886), both on `a5f3fb6`.
+The real network (`real-net`, both jobs side by side, on `901c0f5`):
+[51779817495](https://github.com/kidulinim/inim/actions/runs/51779817495).
+
+| | Not hidden, Alice and Bob | Hidden, Alice and Bob |
+|---|---|---|
+| RH1 | ok | ok: met by invitation, ten texts each way, none lost, none twice; a text 10.6 s (9 of 10), 46 s at most |
+| RH2, first LeaseSet | 66 and 105 s | 32 and 84 s |
+| RH3, routers known after 5, 30, 60 min | — | 301, 1 074, 1 570 and 422, 1 125, 1 676 |
+| RH4, neighbours in an hour | 614 and 699 | 55 and 83 |
+| RH5, of the routers it came to know | — | 564 and 661 cannot be reached; 46 and 54 of them relay nothing too; 1 and 0 have no introducer either |
+
+RH5: "one of many" in §3 is true for a router that cannot be reached, and nearly
+wrong for one without an introducer: a router its neighbours look at closely is
+recognised as a hidden one, not as INIM's. Only its neighbours get to look, and
+fork patch `0035` makes them six. RH4 is the number that patch is for.
