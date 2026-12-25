@@ -1,7 +1,8 @@
 # Phase 6 plan — Agent API, rights, approvals, MCP
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
-second expert (2026-12-25, their corrections worked in); **P6.1 implemented**.
+second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
+run 51695187946).
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
@@ -54,7 +55,7 @@ found by the expert named, and measured again here.
 
 | Patch | What | Needs | Register rows |
 |---|---|---|---|
-| **P6.1 access** (first with code) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
+| **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
 | **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key) | P6.1 | AC-P6-D04; its part of AC-T-25 |
 | **P6.2b events that last** | the event log in the database, cursors over restarts, `resync` | P6.1; the event rows of the second expert (§5) | AC-P6-D03 |
 | **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |

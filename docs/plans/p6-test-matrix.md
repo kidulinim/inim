@@ -15,6 +15,10 @@ run**, after the reviews of the first and the second expert and with the code:
 rows AG1, AG3 … AG5, AG7 … AG9, AG11, AG13, AG14, AG16 … AG18, AG21, the new
 row AG23 and the faults M23 … M38.
 
+**Every row was met in the first CI run**
+([51695187946](https://github.com/kidulinim/inim/actions/runs/51695187946),
+`96ff569`, 2026-12-25); none has changed since.
+
 **Where the tests are**
 
 | Tests | What they run |

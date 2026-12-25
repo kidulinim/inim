@@ -6,8 +6,11 @@ Criteria: [p6-test-matrix.md](p6-test-matrix.md). Plan:
 
 ## P6.1 — access: tokens, rights, agent socket, limits, audit
 
-**Status:** implemented 2026-12-25 on `47a629b` (WP4 patch D10.2, after P5.2),
-CI run pending. It is to close AC-P6-D05 and AC-P6-D07.
+**Status: complete.** Implemented 2026-12-25 on `47a629b` (WP4 patch D10.2,
+after P5.2); CI run of record
+[51695187946](https://github.com/kidulinim/inim/actions/runs/51695187946)
+on `96ff569`: `core` (C1–C9 ok, 425 tests, AG1 … AG23 ok) and `p4-stand` (P1–P16
+ok). It closes AC-P6-D05 and AC-P6-D07.
 
 ### What a program can do now
 
