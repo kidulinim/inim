@@ -2,11 +2,11 @@
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
-run 51695187946), **P6.2a implemented**.
+run 51695187946), **P6.2a and P6.2b implemented**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
-first CI run (those of P6.1 and P6.2a are there); results into
+first CI run (those of P6.1 … P6.2b are there); results into
 `p6-results.md`.
 
 Phase 4 gave `inimd` the methods of the node; the CLI uses them with the
@@ -60,7 +60,7 @@ found by the expert named, and measured again here.
 |---|---|---|---|
 | **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
 | **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
-| **P6.2b events that last** | the event log in the database, cursors over restarts, `resync` | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
+| **P6.2b events that last** | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
 | **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
 | **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
@@ -238,6 +238,8 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | second expert | **the events in the node's transactions** (ADR §10), the table `events` with them; the conversation and `app_event_id` in `MessageInvalidated` and `MessageRestored`; no `Message` for kind 30078. Done with P5.2b | P6.2b |
 | second expert | the node stores a message of its own before anything else happens to it (rows DL12, DL15), and can be asked whether it has it; one withdrawn before it left it forgets: his remark, ADR §11 is built on both | P6.2a |
 | second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
+| second expert | the events of a text of one's own, in the transaction that stores it or takes it back: `message.queued` and `message.withdrawn` with `group` and `app_event_id`, the second with `gone`; none for the messages of the nodes. With P5.5 | P6.4 (ADR §10) |
+| second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget` is called there | when it comes (ADR §10, §11) |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
 | first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
@@ -384,3 +386,97 @@ the text and does not send it twice.
 - One thing has two names for now: the owner hears `conversation_closed` from
   the node, an agent `former_conversation` (row AG7). P6.4 proposes one of
   them before the API is frozen.
+
+## 9. P6.2b — design
+
+Decision and reasons: ADR-015 §10. Rows EL1 … EL14.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-core/migrations/0016_event_log.sql` | new | the table below; the events themselves are in `events` (migration `0014`, second expert) |
+| `inim-core/src/events.rs` | new | the log's id and end, reading after and before a number, `inimd`'s own events, the begin and the end of a run, what is dropped |
+| `inimd/src/events.rs` | new | the rows the node writes; `wait_events` for the owner and for agents; what is told while the profile is locked; when `resync` is owed |
+| `inimd/src/node_host.rs` | changed | hands the node its rows; the log in memory is gone; the begin and the end of a run, `resync`, dropping every hour |
+| `inimd/src/agent_gate.rs`, `agents.rs`, `server.rs` | changed | `resync` in the filter; one `wait_events`; `info` says where the log ends |
+| `inim-ipc` | changed | `last` in `wait_events` |
+| `inim-cli/src/main.rs` | changed | `inim events`: `--last`, `--run`, `--wait`; `--follow` over a lock and a restart |
+| `inimd/src/world.rs` | changed | for the tests: Alice's node lives in the profile of her `inimd`, as in reality |
+| `inimd/tests/alice/` | new | for the tests: the profile with a conversation that P6.2a made for its rows, now for `events.rs` as well |
+
+No new dependency.
+
+### Table
+
+```sql
+CREATE TABLE event_log (
+    one      INTEGER PRIMARY KEY CHECK (one = 1),
+    id       BLOB    NOT NULL CHECK (length(id) = 8),  -- `run` in an answer
+    dropped  INTEGER NOT NULL DEFAULT 0,   -- the last number dropped for its age
+    running  INTEGER NOT NULL DEFAULT 0 CHECK (running IN (0, 1, 2))
+) STRICT;
+```
+
+### A run of the node
+
+1. Before the node opens: was `running` still 1, the last run ended without a
+   word: `resync`, and `running` is 2, else 1. One transaction. With 2 nothing
+   more is said, however often it is tried.
+2. The node opens and writes its events; `node.started`, and `running` is 1.
+3. While it runs: what it tells wakes those that wait. A step that failed, an
+   event without a row: `resync`, no more than one a minute, tried again when
+   it cannot be written. Every hour what is older than 30 days, or more than
+   100 000, is dropped, 1000 at a time.
+4. After it stopped: `node.stopped` with its reason, and `running` is 0. One
+   transaction, and one hold of the core's lock with the lock of the profile:
+   whoever hears of it finds the profile locked. A node that failed writes
+   `node.failed`, unless the last event says just that, and `running` stays.
+
+All of these are written on the node's thread, or when it has ended: never
+beside a transaction of the node.
+
+### `wait_events`
+
+| Parameter | |
+|---|---|
+| `since`, `run` | `next` and `run` of the last answer |
+| `last` | instead of the two: the last so many (0 … 1000) the caller may see, at once |
+| `timeout_ms`, `limit` | as before: at most 60 000; 1 … 1000 (500) |
+
+```json
+{"run": "9d2c41f07be6a853", "reset": false, "gap": false, "next": 4713,
+ "events": [{"id": 4712, "at": 1798185148503, "type": "message.delivery", "group": "5f0c…",
+             "app_event_id": "8c1f…", "npub": "npub1…", "state": "delivered", "reason": null}]}
+```
+
+What a program does:
+
+1. The first time: `last: 0`; read the lists; keep `run` and `next`.
+2. `wait_events` with them, 60 s at a time. Handle the events, then keep the
+   new `run` and `next`.
+3. With `reset`, `gap` or an event `resync`: read the lists again.
+4. `locked`, or no connection: wait a few seconds, and go on with 2.
+
+```text
+inim events [--last 50 | --since N [--run ID]] [--wait SECONDS] [--follow]
+```
+
+### Traps
+
+- The number an insert gets is given while the database is locked for
+  writing, so what is seen has nothing before it that is still to come. This
+  holds as long as there is one database file and SQLite.
+- `next` is where the reading ended, not where the log ends: what came in
+  between is for the next call.
+- The rights are looked at for every piece that is read, not once a call.
+- A gap in the numbers says nothing: a rejected request takes its event along.
+  What was dropped for its age has a number of its own (`dropped`).
+- `node.stopped` is the one event that is known while the profile is locked.
+  It is shown only to who has everything before it.
+- The daemon must not wait for the core's lock while it holds it: who writes
+  an event with the lock in hand uses the connection it has.
+- Whatever deletes a conversation one day has to delete its events. The hole
+  it leaves is no `gap` (row EL6): that looks at `dropped` alone.
+- Where the log ends is known from memory while the profile is locked, and
+  only if the last event of the run was written.

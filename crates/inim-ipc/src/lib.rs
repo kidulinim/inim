@@ -476,7 +476,7 @@ pub const METHODS: &[MethodSpec] = &[
     m(
         "wait_events",
         false,
-        "events after a cursor; long-polls up to timeout_ms",
+        "events after a cursor, which outlives inimd; long-polls up to timeout_ms; last: where to begin",
     ),
     m(
         "offers.policy",

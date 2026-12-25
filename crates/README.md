@@ -81,7 +81,7 @@ inim send --to npub1… --text "hello"    # or --stdin; prints the message's id
 inim send --to … --text … --idempotency-key K   # the same again sends nothing
 inim withdraw npub1… MESSAGE            # it goes to nobody any more
 inim messages npub1… [--ids]            # JSON marks others' texts untrusted
-inim events --follow                    # this run's events, one per line
+inim events [--last N] | --follow       # what happened; each as it comes
 ```
 
 `--format json` on any command gives machine output; errors then carry

@@ -23,7 +23,7 @@ the same socket). The node and the transport are WP3/WP4's, unchanged:
 | a router `inimd` runs (`--router`, 5a) or one it is attached to (`--router-i2cp`, `--router-control`) | Android's service host (Phase 5/7) |
 | the methods of plan §4 and spec §10.2: invitations, requests, links, block, contacts, revoke, send, messages, events, SAS, transport offers | idempotency keys, capabilities per agent token, approvals, durable event cursors, JSON Schema in `describe`, the frozen API reference (Phase 6, AC-P6-D01 … D09) |
 | `inim` commands for each method | group commands, profile commands (later phases) |
-| an in-memory event log with long-poll (`wait_events`) | events kept across restarts (Phase 6) |
+| an event log with long-poll (`wait_events`), in memory | events that outlive `inimd`, in the profile's database (Phase 6 patch P6.2b) |
 | revoking a one-time invitation: `invite.revoke`, `inim invite revoke` (patch 5c, over WP4 D3's `revoke_invitation`) | — |
 | discovery by npub: `search.*`, `box.*` and the commands `inim search`, `inim box` (WP3 patch 7, over the node's methods of WP4 patch D10.1; [p4-box-transport.md](p4-box-transport.md)). `requests.list` shows `by_npub`, `again` and `expires_at` | the question at the first start of a person's app (Phase 7) |
 
@@ -35,8 +35,8 @@ the core's, `server.rs`). The thread's loop is ADR-025's driver, the same as
 the stand tests' (`stand_support::Profile`):
 
 1. hand the node's actions to the transport (`take_actions` → `apply`,
-   `take_netdb_actions` → `apply_netdb`) and its events to the event log
-   (`take_events`);
+   `take_netdb_actions` → `apply_netdb`) and wake who waits for its events
+   (`take_numbered_events`): the node has written them down itself;
 2. wait for the first of: an owner request, a transport event, the node's
    next wake time (`next_wake`);
 3. run it (`call`, `on_transport_event`, `on_netdb_event`, `on_tick` when
@@ -160,7 +160,7 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `send_message` {to, text, idempotency_key} | to an npub (the contact's conversation as the node keeps it: not one from before it was last added, nor another group of just the two, ADR-015 §4) or a group id; with a key the same call again sends nothing for seven days (ADR-015 §11) | app_event_id, group, state `queued`, repeated `false`, delivery; again: the same id, repeated `true`, the present state (`queued`, `sent`, `received`, `delivered`, `failed`, `withdrawn`) and delivery (npub, state, reason, at) |
 | `messages.withdraw` {conv, app_event_id} | takes back a text of mine: it goes to nobody any more (ADR-021 item 12) | app_event_id, group, state as in `send_message` (one that had failed stays `failed`), gone (nobody has it, and nobody will), maybe, has (npubs) |
 | `messages.list` {conv, limit=50, service} | the last messages, oldest first; never consumed; `service: false` leaves out what INIM's nodes write each other (kind 30078) | app_event_id, author, direction, kind, created_at, state, text, untrusted (incoming) |
-| `wait_events` {since, timeout_ms ≤ 60 000, limit, run} | events after `since`; long-poll | run, reset, gap, events, next |
+| `wait_events` {since, run, timeout_ms ≤ 60 000, limit; or last} | events after `since`; long-poll. `last` instead: the last so many (0 … 1000), at once ([Events](#events)) | run, reset, gap, events, next |
 | `offers.policy` {policy} / `offers.list` / `offers.accept` / `offers.refuse` {npub} | transport offers (C2) | policy, npub, state |
 
 Errors keep the core's codes (`locked`, `not_initialized`, `no_identity`,
@@ -184,16 +184,29 @@ default `ask` (agents' default `auto` is Phase 8, spec line 412).
 
 ### Events
 
-`wait_events` reads an in-memory log of this `inimd` run: ids 1, 2, 3 … with
-`at` (unix ms) and `type` — the node's events (`enrollment.established`,
-`message`, `revocation.changed`, … one name per `NodeEvent` variant; a new
-variant does not compile until it is named) and the host's (`node.started`,
-`node.stopped` with its reason, `node.failed`). What an event is about names
-its own id `invitation_id`, `search_id` or `link_id` (until Phase 6 patch P6.1
-the number `id` was written over it). The last 10 000 are kept;
-`gap` says older ones were dropped. `run` names the run: a client that passes
-the `run` of an earlier answer gets `reset: true` and the events from the
-start when `inimd` restarted. Durable cursors are Phase 6.
+Each event has a number `id`, `at` (unix ms) and `type` — the node's
+(`enrollment.established`, `message`, `revocation.changed`, … one name per
+`NodeEvent` variant; a new variant does not compile until it is named) and the
+host's (`node.started`, `node.stopped` with its reason, `node.failed`,
+`resync`). What an event is about names its own id `invitation_id`,
+`search_id` or `link_id` (until Phase 6 patch P6.1 the number `id` was written
+over it).
+
+Until Phase 6 patch P6.2b the last 10 000 lay in memory, and the numbers began
+again with each `inimd`. Now they lie in the profile's database, and the
+numbers grow for its life ([ADR-015](../adr/ADR-015-agent-api.md) §10): the
+node writes its events with what they report, the host its own on the node's
+thread or when that has ended. A program goes on with `run` and `next` of its
+last answer, whatever happened in between. Three things tell it to read the
+lists again: `reset` (its place was in another log; the answer begins with the
+first event), `gap` (events after its place are gone: 30 days are kept, and no
+more than 100 000), and the event `resync` (something may have changed that no
+event tells of: `inimd` was killed, a step of the node failed, an event could
+not be written). It begins with `last: 0`, which says where the log ends.
+
+While the profile is locked its database is closed. The owner's program that
+has heard everything gets `node.stopped`, then nothing until the node starts;
+one that is behind, and every agent, hears `locked`.
 
 The events of messages (`message`, `message.delivery`, `message.invalidated`,
 `message.restored`, `message.not_delivered`) name `group` and `app_event_id`;
@@ -210,9 +223,10 @@ withdraw ID`, `inim box reading [off|daily|hourly] | watch [--stop]`,
 `inim contacts list | rename NPUB PETNAME | revoke NPUB | revocation NPUB |
 sas NPUB | block NPUB | unblock NPUB | blocked`,
 `inim send --to NPUB|GROUP (--text T | --stdin)`, `inim messages CONV [--limit N]`,
-`inim events [--since N] [--follow]`, `inim offers policy [auto|ask|never] |
-list | accept NPUB | refuse NPUB`; `--format json` for all. `inim daemon
-start` passes `--router-i2cp`, `--router-control` and `--agent-socket` on.
+`inim events [--last N | --since N [--run ID]] [--wait SECONDS] [--follow]`,
+`inim offers policy [auto|ask|never] | list | accept NPUB | refuse NPUB`;
+`--format json` for all. `inim daemon start` passes `--router-i2cp`,
+`--router-control` and `--agent-socket` on.
 `inim agents` and `inim --token-file`: [p6-plan.md](p6-plan.md) §4.
 
 ## 8. Finding: a text to a node that has just started again waits for the other router

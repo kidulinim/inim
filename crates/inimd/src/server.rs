@@ -13,8 +13,8 @@ use inim_core::{
 };
 use inim_ipc::{
     AuditParams, ERROR_CODES, ExportIdentityParams, HelloParams, ImportIdentityParams,
-    IncomingRequest, InitializeParams, MAX_LINE, MAX_WAIT_MS, NoParams, RpcError, UnlockParams,
-    WaitEventsParams, parse_params, response_line, token_eq,
+    IncomingRequest, InitializeParams, MAX_LINE, NoParams, RpcError, UnlockParams, parse_params,
+    response_line, token_eq,
 };
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -26,7 +26,8 @@ use zeroize::Zeroizing;
 
 use crate::agent_gate::{self, Gate};
 use crate::agents::{self, AgentConn, Agents};
-use crate::node_host::{EventLog, NodeHost};
+use crate::events::{self, EventLog, Stop};
+use crate::node_host::NodeHost;
 
 /// Concurrent connections of the owner's clients; agents have their own
 /// ([`agents::MAX_CONNECTIONS`]).
@@ -49,7 +50,7 @@ pub struct Daemon {
     pub router_go: watch::Sender<bool>,
     /// The node, when inimd has a router (its own or an attached one).
     pub node: Option<Arc<NodeHost>>,
-    /// The events of this run (`wait_events`).
+    /// The log of events (`wait_events`).
     pub events: Arc<EventLog>,
     /// Held while the node starts or stops together with a core change, so
     /// the node never runs while the profile is locked.
@@ -98,19 +99,30 @@ impl Daemon {
         }
     }
 
+    /// Stops the node, if there is one and it runs; to be told with the core
+    /// in hand. Under `life`.
+    pub async fn stop_node(&self, reason: &'static str) -> Option<Stop> {
+        match &self.node {
+            Some(node) => node.stop(reason).await,
+            None => None,
+        }
+    }
+
     /// Stops the node, then locks the core (`reason`), both under `life`.
     pub async fn lock_with_node(self: &Arc<Self>, reason: LockReason) -> Result<Value, RpcError> {
         let _life = self.life.lock().await;
-        if let Some(node) = &self.node {
-            node.stop(match reason {
+        let stop = self
+            .stop_node(match reason {
                 LockReason::Explicit => "lock",
                 LockReason::Idle => "idle_lock",
                 LockReason::Shutdown => "shutdown",
             })
             .await;
-        }
-        let agents = self.agents.clone();
+        let (agents, events) = (self.agents.clone(), self.events.clone());
         let r = with_core(self, move |c| {
+            if let Some(stop) = stop {
+                events.stopped(c, &stop);
+            }
             agents.clear();
             c.lock(reason)
         })
@@ -198,16 +210,16 @@ fn transport_info(d: &Daemon, v: &mut Value) {
     }
 }
 
-/// The `node` section of `info`.
-fn node_info(d: &Daemon, v: &mut Value) {
+/// The `node` section of `info`; `events`: where the log ends.
+fn node_info(d: &Daemon, events: Value, v: &mut Value) {
     v["node"] = match &d.node {
         Some(n) => n.info_json(),
         None => json!({
             "state": "not_configured",
             "detail": "no router: start inimd with --router (or --router-i2cp/--router-control)",
-            "events": { "run": d.events.run, "last": d.events.last() },
         }),
     };
+    v["node"]["events"] = events;
 }
 
 pub fn no_router() -> RpcError {
@@ -263,35 +275,6 @@ async fn touch(d: &Arc<Daemon>) -> Result<(), RpcError> {
         Ok(())
     })
     .await
-}
-
-/// `wait_events`: events after `since`, long-polling up to `timeout_ms`.
-/// Not owner activity: an agent that only follows events does not keep the
-/// profile unlocked.
-async fn wait_events(d: &Arc<Daemon>, p: WaitEventsParams) -> Result<Value, RpcError> {
-    let timeout = Duration::from_millis(p.timeout_ms.unwrap_or(0).min(MAX_WAIT_MS));
-    let limit = p.limit.unwrap_or(500).clamp(1, 1000) as usize;
-    let reset = p.run.as_deref().is_some_and(|r| r != d.events.run);
-    let since = if reset { 0 } else { p.since };
-    let deadline = Instant::now() + timeout;
-    loop {
-        let notified = d.events.notify.notified();
-        let (events, gap) = d.events.since(since, limit);
-        if !events.is_empty() || Instant::now() >= deadline {
-            let next = events
-                .last()
-                .and_then(|e| e["id"].as_u64())
-                .unwrap_or(since);
-            return Ok(json!({
-                "run": d.events.run,
-                "reset": reset,
-                "gap": gap,
-                "events": events,
-                "next": next,
-            }));
-        }
-        let _ = tokio::time::timeout_at(deadline.into(), notified).await;
-    }
 }
 
 fn hello_result(d: &Daemon, core: &Core) -> Value {
@@ -361,19 +344,21 @@ async fn dispatch(
         "describe" => describe(raw),
         "info" => {
             let _: NoParams = parse_params(raw)?;
-            let reg = d.agents.clone();
-            let mut v = with_core(d, move |c| {
+            let (reg, log) = (d.agents.clone(), d.events.clone());
+            let (info, events) = with_core_t(d, move |c| {
                 if !reg.is_loaded()
                     && c.state() == StateName::Unlocked
                     && let Err(e) = reg.load(c)
                 {
                     tracing::error!(error = %e, "the agents cannot be read");
                 }
-                Ok(c.info())
+                Ok((c.info(), log.place(c)))
             })
             .await?;
+            let mut v =
+                serde_json::to_value(info).map_err(|e| RpcError::app("internal", e.to_string()))?;
             transport_info(d, &mut v);
-            node_info(d, &mut v);
+            node_info(d, events, &mut v);
             v["agents"] = d.agents.info_json();
             Ok(v)
         }
@@ -453,10 +438,7 @@ async fn dispatch(
             d.reconcile_node().await;
             Ok(v)
         }
-        "wait_events" => {
-            let p: WaitEventsParams = parse_params(raw)?;
-            wait_events(d, p).await
-        }
+        "wait_events" => events::wait(d, None, parse_params(raw)?).await,
         "export_identity" => {
             let p: ExportIdentityParams = parse_params(raw)?;
             with_core(d, move |c| {
@@ -792,11 +774,12 @@ pub async fn idle_lock_loop(d: Arc<Daemon>, mut shutdown: watch::Receiver<bool>)
                     continue;
                 }
                 let life = d.life.lock().await;
-                if let Some(node) = &d.node {
-                    node.stop("idle_lock").await;
-                }
-                let agents = d.agents.clone();
+                let stop = d.stop_node("idle_lock").await;
+                let (agents, events) = (d.agents.clone(), d.events.clone());
                 let r = with_core_t(&d, move |c| {
+                    if let Some(stop) = stop {
+                        events.stopped(c, &stop);
+                    }
                     let now = Instant::now();
                     if c.idle_lock_in(now).is_some_and(|left| left.is_zero()) {
                         agents.clear();
@@ -831,17 +814,25 @@ impl Daemon {
         let dir = tmp.join("p");
         inim_core::profile::ensure_private_dir(&dir).expect("dir");
         let paths = inim_core::ProfilePaths::new(&dir);
-        let mut core = Core::open(paths.clone(), inim_core::CoreConfig::default()).expect("open");
+        let mut core = Core::open(paths, inim_core::CoreConfig::default()).expect("open");
         core.initialize(InitRequest {
             unlock: InitUnlock::KeyFile(tmp.join("p.kek")),
             lock_timeout_s,
         })
         .expect("initialize");
-        let events = Arc::new(EventLog::new());
+        Self::with_core(core, attached)
+    }
+
+    /// The same around the unlocked `core`.
+    pub fn with_core(core: Core, attached: bool) -> Arc<Daemon> {
+        let paths = core.paths().clone();
+        let dir = paths.dir.clone();
+        let core = Arc::new(Mutex::new(core));
+        let events = Arc::new(EventLog::new(core.clone()));
         let node = attached.then(|| {
             let net = crate::node_host::NetConfig {
-                i2cp: tmp.join("none-i2cp.sock"),
-                control: tmp.join("none-ctl.sock"),
+                i2cp: dir.join("none-i2cp.sock"),
+                control: dir.join("none-ctl.sock"),
                 session_options: Default::default(),
                 lane_keys: inim_node::LANE_KEYS,
                 mode: "attached",
@@ -849,7 +840,7 @@ impl Daemon {
             Arc::new(NodeHost::new(net, paths, events.clone()))
         });
         Arc::new(Daemon {
-            core: Arc::new(Mutex::new(core)),
+            core,
             token: Zeroizing::new(String::new()),
             profile_dir: dir,
             shutdown_tx: watch::channel(false).0,

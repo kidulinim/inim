@@ -1,13 +1,16 @@
 //! Agents in the profile's database (Phase 6 patch P6.1, ADR-015): rows AG1
 //! (the token), AG14 (how much of an agent's log is kept) and AG22 (a profile
-//! from before) of docs/plans/p6-test-matrix.md. The daemon's part of AG1:
-//! `crates/inimd/tests/agents.rs`.
+//! from before; with it ON13 and EL13) of docs/plans/p6-test-matrix.md. The
+//! daemon's part of AG1: `crates/inimd/tests/agents.rs`.
+
+use std::collections::BTreeSet;
 
 use inim_core::agents::{
     self, AgentId, DEFAULT_LIFE_S, MAX_AGENTS, MAX_RIGHTS, Made, NewAgent, NewRight, Scope,
     TokenCheck,
 };
 use inim_core::audit::{self, AGENT_ROWS, Outcome};
+use inim_core::events;
 use inim_core::storage::{MIGRATIONS, migrations};
 use inim_core::{Core, CoreConfig, CoreError, InitRequest, InitUnlock, ProfilePaths};
 use rusqlite::Connection;
@@ -310,29 +313,61 @@ const HISTORY: &str = "schema_migrations";
 /// loses nothing.
 #[test]
 fn ag22_existing_profile() {
-    adds(
-        "agents",
-        &["agent_made", "agent_permissions", "agent_tokens"],
-    );
+    opens("agents", |c| {
+        for t in ["agent_made", "agent_permissions", "agent_tokens"] {
+            assert_eq!(count(c, t), 0, "{t}");
+        }
+    });
 }
 
 /// ON13: and so it does one that remembers what was sent.
 #[test]
 fn on13_existing_profile() {
-    adds("texts", &["agent_texts", "text_keys"]);
+    opens("texts", |c| {
+        for t in ["agent_texts", "text_keys"] {
+            assert_eq!(count(c, t), 0, "{t}");
+        }
+    });
 }
 
-/// The migration `name` adds the tables `new`, empty, to a profile of each
-/// earlier version, and every other table keeps its rows.
-fn adds(name: &str, new: &[&str]) {
+/// EL13: one with a log of events: that has an id, and goes on where it was.
+#[test]
+fn el13_existing_profile() {
+    let mut ids = BTreeSet::new();
+    opens("event_log", |c| {
+        let log = events::log(c).expect("log");
+        // `fill` gives the only event the number 77
+        let there = events::after(c, 0, 10).expect("events");
+        let last = there.last().map_or(0, |e| e.seq);
+        assert_eq!((there.len() as u64 * 77, last), (last, log.last));
+        assert_eq!(log.dropped, 0);
+        let running = "SELECT running FROM event_log";
+        assert_eq!(c.query_row(running, [], |r| r.get(0)), Ok(0));
+        ids.insert(log.id);
+    });
+    let versions = MIGRATIONS.iter().position(|m| m.name == "event_log");
+    assert_eq!(
+        Some(ids.len()),
+        versions,
+        "one for each profile, and it stays"
+    );
+}
+
+fn count(c: &Connection, table: &str) -> i64 {
+    c.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
+        r.get(0)
+    })
+    .expect("count")
+}
+
+/// The migration `name` leaves every row of a profile of each earlier version
+/// where it is, and what it adds is as `new` has it; so it is when the
+/// profile is opened once more.
+fn opens(name: &str, mut new: impl FnMut(&Connection)) {
     let at = MIGRATIONS
         .iter()
         .position(|m| m.name == name)
         .expect("the migration");
-    let count = |c: &Connection, t: &str| -> i64 {
-        c.query_row(&format!("SELECT count(*) FROM \"{t}\""), [], |r| r.get(0))
-            .expect("count")
-    };
     for from in 1..=at {
         let mut c = Connection::open_in_memory().expect("open");
         migrations::migrate(&mut c, &MIGRATIONS[..from], NOW).expect("the old profile");
@@ -348,9 +383,7 @@ fn adds(name: &str, new: &[&str]) {
         assert!(old.iter().all(|(t, n)| *n > 0 || panic!("{t} is empty")));
         for _ in 0..2 {
             migrations::migrate(&mut c, &MIGRATIONS[..=at], NOW).expect("the new one");
-            for t in new {
-                assert_eq!(count(&c, t), 0, "{t} from version {from}");
-            }
+            new(&c);
             for (t, n) in &old {
                 assert_eq!(count(&c, t), *n, "{t} from version {from}");
             }

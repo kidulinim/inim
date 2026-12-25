@@ -654,11 +654,9 @@ fn ag8_rights_end_at_once() {
     let (_, short) = d.token_for("short", &["search"], json!(5));
     let mut b = d.agent(&short);
     b.ok("search.list", json!({}));
+    let end = b.ok("wait_events", json!({"last": 0}))["next"].clone();
     let mut waiting = d.agent(&short);
-    waiting.send(
-        "wait_events",
-        &json!({"since": 1_000_000, "timeout_ms": 60_000}),
-    );
+    waiting.send("wait_events", &json!({"since": end, "timeout_ms": 60_000}));
     let t0 = Instant::now();
     assert_eq!(
         waiting.line().expect("answer")["error"]["data"]["code"],
@@ -672,14 +670,11 @@ fn ag8_rights_end_at_once() {
 
     // a token that is taken: its connections end, nobody else's
     let (_, other) = d.token("other", &[]);
-    let wait = json!({"since": 1_000_000, "timeout_ms": 8_000});
+    let wait = json!({"since": end, "timeout_ms": 8_000});
     let mut others = d.agent(&other);
     others.send("wait_events", &wait);
     let (mut idle, mut waiting, mut deaf) = (d.agent(&token), d.agent(&token), d.agent(&token));
-    waiting.send(
-        "wait_events",
-        &json!({"since": 1_000_000, "timeout_ms": 60_000}),
-    );
+    waiting.send("wait_events", &json!({"since": end, "timeout_ms": 60_000}));
     // one that asks and never reads
     for _ in 0..90 {
         deaf.send("describe", &json!({}));
@@ -842,10 +837,8 @@ fn ag16_idle_lock() {
     let (_, other) = d.token("waiting", &[]);
     let t0 = Instant::now();
     let (mut a, mut b) = (d.agent(&token), d.agent(&other));
-    b.send(
-        "wait_events",
-        &json!({"since": 1_000_000, "timeout_ms": 60_000}),
-    );
+    let end = b.ok("wait_events", json!({"last": 0}))["next"].clone();
+    b.send("wait_events", &json!({"since": end, "timeout_ms": 60_000}));
     while a.call("contacts.list", json!({})).is_ok() {
         assert!(t0.elapsed() < 20 * S, "an agent keeps the profile open");
         std::thread::sleep(S / 5);

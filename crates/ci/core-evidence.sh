@@ -14,7 +14,7 @@
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
-#       AG23, ON1 … ON14), is listed as "... ok"
+#       AG23, ON1 … ON14, EL1 … EL14), is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -39,9 +39,9 @@
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
-#       p5-test-matrix.md; the AG and ON lines of p6-test-matrix.md, among
-#       them "AG18 another user: ok", so that this row is never skipped in
-#       silence)
+#       p5-test-matrix.md; the AG, ON and EL lines of p6-test-matrix.md,
+#       among them "AG18 another user: ok", so that this row is never skipped
+#       in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
@@ -53,7 +53,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=440
+MIN_TESTS=455
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -489,6 +489,25 @@ on13_existing_profile
 on14_added_again
 on14_met_in_a_group
 on14_contacts_list
+el1_the_numbers_go_on
+el2_killed
+el2_how_a_run_ended
+el3_after_any_crash
+el4_as_it_was_told
+el5_thirty_days
+el5_gap
+el6_a_refused_request
+el6_a_deleted_conversation
+el7_another_log
+el8_while_locked
+el8_locked_when_it_is_told
+el9_the_last
+el10_read_the_lists_again
+el10_once_a_minute
+el11_a_long_way_back
+el12_cli
+el13_existing_profile
+el14_a_node_that_cannot_run
 "
 
 overall="$OVERALL"
@@ -563,7 +582,7 @@ if [ -f p3-report.txt ]; then
            '^PC4 ' '^PC5 ' '^PC6 ' '^PC7 ' '^PC8 ' '^PC9 ' '^PC10 ' '^PC11 ' '^PC12 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
-           '^ON3 ' '^ON8 '; do
+           '^ON3 ' '^ON8 ' '^EL2 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

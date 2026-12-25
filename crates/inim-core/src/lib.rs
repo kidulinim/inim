@@ -13,6 +13,7 @@ pub mod agents;
 pub mod audit;
 pub mod core;
 pub mod error;
+pub mod events;
 pub mod identity;
 pub mod info;
 pub mod keystore;

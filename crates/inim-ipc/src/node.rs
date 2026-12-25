@@ -180,10 +180,11 @@ pub struct MessagesParams {
     pub service: Option<bool>,
 }
 
-/// `wait_events`: events with an id above `since`, waiting up to
-/// `timeout_ms` (at most 60 000) for the first one. `run` is the `run` of an
-/// earlier answer: when inimd restarted since, the answer starts over
-/// (`reset: true`).
+/// `wait_events`: events with a number above `since`, waiting up to
+/// `timeout_ms` (at most 60 000) for the first one. `since` and `run` are
+/// `next` and `run` of the last answer, whenever that was; of another log the
+/// answer starts over (`reset: true`). `last` instead of them: the last so
+/// many events, at once; 0: only where the log ends.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitEventsParams {
@@ -195,6 +196,8 @@ pub struct WaitEventsParams {
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<u32>,
 }
 
 /// `offers.policy`: without `policy` it only reads.
@@ -208,3 +211,5 @@ pub struct OfferPolicyParams {
 
 /// The longest wait `wait_events` allows.
 pub const MAX_WAIT_MS: u64 = 60_000;
+/// The most events in one answer.
+pub const MAX_EVENTS: u32 = 1000;

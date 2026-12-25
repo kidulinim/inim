@@ -25,9 +25,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use inim_ipc::{
     AuditParams, BoxReadingParams, BoxScreenParams, Client, ClientError, EnrollmentParams,
     ExportIdentityParams, IdParams, ImportIdentityParams, InitializeParams, InviteAcceptParams,
-    InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
-    RejectParams, RenameParams, RequestParams, SearchStartParams, SendParams, UnlockParams,
-    UriParams, WaitEventsParams, WithdrawParams,
+    InviteCreateParams, LinkCreateParams, MAX_EVENTS, MAX_WAIT_MS, MessagesParams, NoParams,
+    NpubParams, OfferPolicyParams, RejectParams, RenameParams, RequestParams, SearchStartParams,
+    SendParams, UnlockParams, UriParams, WaitEventsParams, WithdrawParams,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -189,13 +189,26 @@ enum Cmd {
         #[arg(long)]
         ids: bool,
     },
-    /// Events of this inimd run; --follow keeps printing them.
+    /// What happened: the last events, those after a number, or each as it
+    /// comes.
     Events {
-        /// Only events after this id.
-        #[arg(long, default_value_t = 0)]
-        since: u64,
-        /// Keep waiting for new events (one per line) until interrupted.
-        #[arg(long)]
+        /// The last so many: 0 … 1000 (default 50).
+        #[arg(long, value_name = "N", conflicts_with = "since",
+              value_parser = clap::value_parser!(u32).range(..=i64::from(MAX_EVENTS)))]
+        last: Option<u32>,
+        /// Those after this number.
+        #[arg(long, value_name = "N")]
+        since: Option<u64>,
+        /// Which log the number is from: `run` in the JSON output.
+        #[arg(long, value_name = "ID", requires = "since")]
+        run: Option<String>,
+        /// When there is none, wait so long for one; without --since for the
+        /// next one that comes.
+        #[arg(long, value_name = "SECONDS", conflicts_with = "last")]
+        wait: Option<u64>,
+        /// Print each as it comes, one per line, until interrupted; goes on
+        /// after the profile was locked or inimd started again.
+        #[arg(long, conflicts_with = "wait")]
         follow: bool,
     },
     /// Transport offers (Destination migration): policy, list, accept, refuse.
@@ -459,6 +472,8 @@ enum Fail {
     NotRunning(String),
     Rpc(inim_ipc::RpcError),
     NotConfirmed,
+    /// The connection ended before the answer.
+    Lost(String),
     Other(String),
 }
 
@@ -467,7 +482,7 @@ impl From<ClientError> for Fail {
         match e {
             ClientError::Connect(e) => Fail::NotRunning(e.to_string()),
             ClientError::Rpc(r) => Fail::Rpc(r),
-            other => Fail::Other(other.to_string()),
+            other => Fail::Lost(other.to_string()),
         }
     }
 }
@@ -1017,19 +1032,37 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 service: None,
             },
         )?),
-        Cmd::Events { since, follow } => {
+        Cmd::Events {
+            last,
+            since,
+            run,
+            wait,
+            follow,
+        } => {
             let mut c = access.connect()?;
+            let shown = wait.map_or(50, |_| 0);
+            let from = WaitEventsParams {
+                since: since.unwrap_or(0),
+                run: run.clone(),
+                last: since.map_or(Some(last.unwrap_or(shown)), |_| None),
+                limit: since.map(|_| MAX_EVENTS),
+                ..Default::default()
+            };
             if *follow {
-                follow_events(&mut c, *since, cli.format)?;
-                return Ok(Value::Null);
+                return follow_events(&access, c, from, cli.format);
             }
-            Ok(c.call(
-                "wait_events",
-                &WaitEventsParams {
-                    since: *since,
-                    ..Default::default()
-                },
-            )?)
+            let v = match wait {
+                None => c.call("wait_events", &from)?,
+                Some(s) => wait_for_events(&mut c, from, Duration::from_secs(*s))?,
+            };
+            if cli.format == Format::Text {
+                say_missed(&v);
+                let n = v["events"].as_array().map_or(0, Vec::len);
+                if since.is_some() && n == MAX_EVENTS as usize {
+                    eprintln!("inim: there may be more: --since {}", v["next"]);
+                }
+            }
+            Ok(v)
         }
         Cmd::Offers { action } => {
             let mut c = access.connect()?;
@@ -1113,29 +1146,80 @@ fn may_have_gone(e: &ClientError) -> bool {
     }
 }
 
-/// `inim events --follow`: long-polls and prints each event as it comes,
-/// until interrupted. A restarted inimd starts its numbering over: the
-/// client follows (`reset`).
-fn follow_events(c: &mut Client, since: u64, format: Format) -> Result<(), Fail> {
-    let mut since = since;
-    let mut run: Option<String> = None;
+/// Where the answer `v` ends, to go on from there for up to `wait`.
+fn after(v: &Value, wait: Duration) -> WaitEventsParams {
+    WaitEventsParams {
+        since: v["next"].as_u64().unwrap_or(0),
+        run: v["run"].as_str().map(str::to_owned),
+        timeout_ms: Some((wait.as_millis() as u64).min(MAX_WAIT_MS)),
+        ..Default::default()
+    }
+}
+
+/// The first events after `from`, or what is to be said of the place, for up
+/// to `wait`.
+fn wait_for_events(c: &mut Client, from: WaitEventsParams, wait: Duration) -> Result<Value, Fail> {
+    let deadline = Instant::now() + wait;
+    let mut v = c.call("wait_events", &from)?;
     loop {
-        let v = c.call(
-            "wait_events",
-            &WaitEventsParams {
-                since,
-                timeout_ms: Some(inim_ipc::MAX_WAIT_MS),
-                limit: None,
-                run: run.clone(),
-            },
-        )?;
-        if v["reset"].as_bool() == Some(true) {
-            eprintln!("inim: inimd restarted; events start over");
+        let left = deadline.saturating_duration_since(Instant::now());
+        let none = v["events"].as_array().is_none_or(Vec::is_empty);
+        if !none || v["reset"] == true || v["gap"] == true || left.is_zero() {
+            return Ok(v);
         }
-        if v["gap"].as_bool() == Some(true) {
-            eprintln!("inim: some events were dropped from memory");
-        }
-        run = v["run"].as_str().map(str::to_owned);
+        v = c.call("wait_events", &after(&v, left))?;
+    }
+}
+
+/// `inim events --follow`: prints each event as it comes, until interrupted.
+/// It keeps its place while the profile is locked and while no inimd runs.
+fn follow_events(
+    access: &Access,
+    c: Client,
+    mut from: WaitEventsParams,
+    format: Format,
+) -> Result<Value, Fail> {
+    let mut client = Some(c);
+    let (mut said, mut tries) = ("", 0);
+    loop {
+        let r = match &mut client {
+            Some(c) => c.call("wait_events", &from).map_err(Fail::from),
+            None => access.connect().map(|c| {
+                client = Some(c);
+                Value::Null
+            }),
+        };
+        let v = match r {
+            Ok(Value::Null) => continue,
+            Ok(v) => v,
+            Err(e) => {
+                let code = match &e {
+                    Fail::Rpc(r) => r.app_code(),
+                    _ => None,
+                };
+                // the owner's token was read just before a new inimd wrote its own
+                let old = matches!(access, Access::Owner(_)) && tries < 3;
+                let what = match (&e, code) {
+                    (_, Some("locked")) => "the profile is locked",
+                    (_, Some("rate_limited")) => "too many calls",
+                    (Fail::NotRunning(_) | Fail::Lost(_), _) => "no inimd runs",
+                    (_, Some("unauthorized")) if old => "no inimd runs",
+                    _ => return Err(e),
+                };
+                if code.is_none() || code == Some("unauthorized") {
+                    client = None;
+                }
+                if said != what {
+                    eprintln!("inim: {what}: waiting");
+                    said = what;
+                }
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(tries.min(5)));
+                continue;
+            }
+        };
+        (said, tries) = ("", 0);
+        say_missed(&v);
         for e in v["events"].as_array().into_iter().flatten() {
             match format {
                 Format::Json => println!("{e}"),
@@ -1143,7 +1227,17 @@ fn follow_events(c: &mut Client, since: u64, format: Format) -> Result<(), Fail>
             }
         }
         let _ = std::io::stdout().flush();
-        since = v["next"].as_u64().unwrap_or(since);
+        from = after(&v, Duration::from_millis(MAX_WAIT_MS));
+    }
+}
+
+/// What an answer of `wait_events` says of the place it was asked for.
+fn say_missed(v: &Value) {
+    if v["reset"] == true {
+        eprintln!("inim: this is another log: its events from the beginning");
+    }
+    if v["gap"] == true {
+        eprintln!("inim: events before these are gone (they are kept for 30 days)");
     }
 }
 
@@ -1182,8 +1276,9 @@ fn event_line(e: &Value) -> String {
         }
     }
     format!(
-        "{:>6} {:<24} {}",
+        "{:>6} {} {:<24} {}",
         s(&e["id"]),
+        e["at"].as_u64().unwrap_or(0) / 1000,
         s(&e["type"]),
         rest.join(" ")
     )
@@ -1472,10 +1567,10 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         Cmd::Contacts {
             action: ContactsCmd::Sas { .. },
         } => s(&v["sas"]),
-        Cmd::Events { .. } => v["events"]
-            .as_array()
-            .map(|a| a.iter().map(event_line).collect::<Vec<_>>().join("\n"))
-            .unwrap_or_default(),
+        Cmd::Events { .. } => match v["events"].as_array() {
+            Some(a) if !a.is_empty() => a.iter().map(event_line).collect::<Vec<_>>().join("\n"),
+            _ => "no events".into(),
+        },
         Cmd::Identity {
             action: IdentityCmd::Export { .. },
         } => s(&v["nsec"]),
@@ -1522,7 +1617,6 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(&cli) {
-        Ok(Value::Null) if matches!(cli.cmd, Cmd::Events { follow: true, .. }) => ExitCode::SUCCESS,
         Ok(v) => {
             let text = match cli.format {
                 Format::Json => serde_json::to_string_pretty(&v).unwrap_or_default(),
@@ -1551,7 +1645,9 @@ fn main() -> ExitCode {
                     let m = r.to_string();
                     (1, serde_json::to_value(&r).unwrap_or(Value::Null), m)
                 }
-                Fail::Other(m) => (1, serde_json::json!({ "code": "client", "message": m }), m),
+                Fail::Lost(m) | Fail::Other(m) => {
+                    (1, serde_json::json!({ "code": "client", "message": m }), m)
+                }
             };
             if cli.format == Format::Json {
                 println!("{}", serde_json::json!({ "error": json }));

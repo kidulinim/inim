@@ -739,7 +739,7 @@ inim contacts list | show <npub> | revoke <npub>
 inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
 inim withdraw <conv> <message>             # goes to nobody any more; says who has it or may have it
 inim messages <conv> [--ids] [--since CURSOR]
-inim events --follow [--since CURSOR]
+inim events [--last N | --since CURSOR] [--wait SECONDS] [--follow]
 inim group create|add|remove|leave …
 inim transit show|set --enabled --share 20
 inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow <capability>]… [--ttl 90d] [--token-file <file>]
@@ -754,7 +754,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 
 - **Protocol:** JSON-RPC 2.0, newline-delimited, over stdio (`inim agent`) or a local Unix socket/named pipe with a strong local token. No network listener by default. A second socket (`inimd --agent-socket`, off by default) is for agents under another user or in a container; it never takes the owner token (added 2026-12-25, ADR-015).
 - **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`.
-- **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively.
+- **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively. An event is written with what it reports; where that cannot be promised, after the daemon was killed or a step failed, the event `resync` says that the lists have to be read again. Events are kept for 30 days (added 2026-12-25, ADR-015 §10).
 - **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state. So a program that got no answer calls again with the same key, for seven days, also when the daemon was killed meanwhile; the key of a message that was withdrawn sends nothing any more (added 2026-12-25, ADR-015 §11).
 - **Typed outcomes:** every mutating call returns what happened (`queued`, `delivered`, `pending_router_confirmation`, `needs_approval`), never a bare "ok".
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.

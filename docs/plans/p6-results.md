@@ -195,3 +195,109 @@ did before this patch.
 - For a text into a former conversation the owner hears `conversation_closed`,
   an agent `former_conversation`. One of the two names goes before the API is
   frozen (P6.4).
+
+## P6.2b — events that last
+
+**Status:** implemented 2026-12-25 on P5.3 (`a5f3fb6`), which stands on P6.2a
+and F-14; CI run pending. It is to close AC-P6-D03. NE4 and NU4 of Phase 4 are
+amended with it (owner decision 2026-12-25,
+[p4-test-matrix.md](p4-test-matrix.md)).
+
+### What a program can do now
+
+It keeps two values of its last answer, `run` and `next`, and goes on with
+them, whatever happened in between: the profile was locked, `inimd` was
+stopped or killed and started again, or the program itself was. It hears of
+every event it may see, in order, and of none twice. Where something may have
+changed that no event tells of, it is told to read the lists again
+(`resync`). `last: 0` says where to begin.
+
+For the owner: `inim events` shows the last 50 with their time, `--last` and
+`--since` others, `--wait` the next one. `--follow` goes on over a lock and a
+restart of `inimd` and says what it waits for; until now it ended with
+`inimd`.
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0016_event_log.sql`; `events.rs`: the log's id and end, reading, how a run of the node ended, what is dropped |
+| `inim-ipc` | `last` in `wait_events` |
+| `inimd` | `events.rs`: the rows the node writes, `wait_events` for the owner and for agents, `resync`; the log in memory is gone from `node_host.rs` |
+| `inim-cli` | `inim events` with `--last`, `--run`, `--wait`; `--follow` keeps its place |
+
+The table of the events and the writing of the rows are the second expert's
+(P5.2b); nothing in the node changes.
+
+### Findings while building it
+
+1. **The number of an event is its place in time.** SQLite gives it while the
+   database is locked for writing, so whoever sees number 7 has everything up
+   to 6 that will ever be there. No second counter is needed, and no waiting
+   for a number that was skipped. This holds for one database file only.
+2. **An empty answer can lie.** While the profile is locked the events cannot
+   be read, and "nothing new" to a program that is behind would be wrong. It
+   hears `locked`; only one that has heard everything is told, from memory,
+   that the node stopped.
+3. **A gap in the numbers means nothing.** A refused request takes its event
+   along (AC-T-30), and the numbers show that something was there. `gap` tells
+   of what was dropped for its age alone, and says nothing of the other.
+4. **Two failures of the node were no event:** when its transport ended, and
+   when it reached a point it could not go on from. `info` said `failed`, who
+   waited for events heard nothing. Both are `node.failed` now.
+5. **A text of one's own can come and go without an event:** another program of
+   the owner's sends it, or takes it back before it has gone to anybody. Known
+   since the log of Phase 4, noticed when the rows were written. It belongs
+   into the node's transaction; the second expert adds it with P5.5.
+6. **`inim events --follow` could have met an old token.** Each `inimd` writes
+   one for its owner; a client that reads it a moment too early is turned
+   away. It tries again.
+7. **A program could hear that the node stopped while the profile was still
+   open.** The event was written first and the profile locked then, as in Phase
+   4; with the write into the database the moment between the two became long
+   enough for NU5 to fall into it once in four local runs. Both are one step now
+   (EL8, M104).
+8. **The end that `inimd` remembers could be older than the log.** When
+   `node.stopped` cannot be written, on a full disk for instance, a program
+   that had not heard everything would have been told nothing while the profile
+   is locked. Everybody hears `locked` then (EL10, M106), and so does a program
+   whose place lies beyond the end (EL8, M105). Found while the first expert's
+   question about a place beyond the end was answered; with the profile open
+   it had its `reset` already (EL7, M87).
+
+### Tests that are nearer to the real thing
+
+On the simulated network Alice's node now lives in the very profile of her
+`inimd` (`crates/inimd/src/world.rs`), so the rows of P6.1 and P6.2a run on one
+database with two connections, too, as `inimd` does. A new profile takes two
+seconds to make; it is made once in a test process and copied.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| `inimd` killed 32 times while it took texts back and gave up searches | 24 calls without an answer, 15 of them had been carried out; the owner's program has each of the 94 events once, the agent's each of the 81 it may see; one `resync` for every kill |
+| Alice's node crashed at nine points while she received and sent | 17 messages, 45 events; the owner and the agent have each once |
+| what the node tells in the course of AG9 | 14 types, each read back as it was told |
+| 100 000 events after an agent's place that it may not see | passed in 0.55 s; the core was free for others 200 times meanwhile |
+| the new tests | 19, and `event_log_window` written anew; about a minute and a half of job `core` |
+| all tests as root, those of `inimd` also as a user with `sudo`, as on the runner | passed |
+| the stand's rows through `inimd`, locally with the router of F-14, on the tree before P5.3: WE1 … WE13 with the audit WA1 … WA5, NE1 … NE9, RD1 … RD9, HD1 … HD3 | PASS; NE4: a program goes on from its place before the stop and hears `node.stopped`, then `node.started` |
+
+### Broken on purpose
+
+Each of the 31 faults M76 … M106 in a copy of the tree, one at a time, five of
+them in two ways: **with the tests as delivered the row named failed every
+time.** One row was made better by it: M98 (what is owed when the node stops is
+forgotten) passed EL10 at first, because the test looked at the last two events
+of the log and found the `resync` of an earlier step there. It reads what comes
+after its own place now. On the stand NE4 as amended fails with M76 in the code;
+NE1 … NE3 and NE5 pass with it.
+
+### What it does not do yet
+
+- The events of finding 5.
+- A profile that is restored from a copy has the log's id of the original: a
+  program that went on after the copy was made could miss what is new. Whoever
+  restores one has to give the log a new id (ADR-015, "Later"; AC-P11-D04,
+  AC-T-29).
+- Two names for one thing (`conversation_closed`, `former_conversation`), and
+  sizes instead of numbers in the limits: P6.4.

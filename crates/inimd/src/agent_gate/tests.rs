@@ -7,8 +7,8 @@ use inim_ipc::WaitEventsParams;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 
 use super::*;
-use crate::agents::{former, list_json, wait_events};
-use crate::node_api::event_json;
+use crate::agents::{former, list_json};
+use crate::events;
 use crate::world::*;
 
 fn ids(list: &Value) -> Vec<String> {
@@ -398,7 +398,7 @@ fn ag7_two_present_conversations() {
 // ---- events ----------------------------------------------------------------------
 
 /// ADR-015 §4 once more: what may be seen with which capability.
-const ANYONE: &[&str] = &["node.started", "node.stopped", "node.failed"];
+const ANYONE: &[&str] = &["node.started", "node.stopped", "node.failed", "resync"];
 const READ: &[&str] = &[
     "message",
     "message.invalidated",
@@ -580,90 +580,26 @@ fn ag9_every_type_of_event() {
 /// waiting or not.
 #[tokio::test]
 async fn ag9_events() {
-    let mut w = World::new(&["bob", "carol", "dave", "erin", "frank"], 19);
-    w.enroll("bob");
-    w.enroll("carol");
+    let mut w = World::before_much(19);
     let gb = w.conversations("alice", "bob")[0].clone();
     let gc = w.conversations("alice", "carol")[0].clone();
     let agents = one_each(&mut w, "bob");
     let by = |who: &str| agents.iter().find(|a| a.0 == who).expect("agent").1;
-    w.net.events("alice");
+    let before = w.last_event();
 
-    let three = w.group(&["bob", "carol"]);
-    let alice = w.npub("alice");
-    for (who, to) in [
-        ("alice", &gb),
-        ("alice", &gc),
-        ("bob", &alice),
-        ("carol", &alice),
-    ] {
-        w.of(who, "send_message", json!({"to": to, "text": "hello"}))
-            .expect("send");
-    }
-    w.of(
-        "bob",
-        "send_message",
-        json!({"to": three, "text": "hello, you two"}),
-    )
-    .expect("send");
-    // an agent's invitation, used by Dave; the owner lets him in
-    let its = w
-        .agent(&by("invites"), "invite.create", json!({}))
-        .expect("invitation");
-    w.of("dave", "invite.accept", json!({"uri": its["uri"]}))
-        .expect("request");
-    w.run(2 * MIN);
-    let dave = w.npub("dave");
-    w.owner("requests.accept", json!({"id": its["id"], "npub": dave}))
-        .expect("accept");
-    // Erin's invitation, used by an agent
-    let erins = w
-        .of("erin", "invite.create", json!({"auto_accept": true}))
-        .expect("invitation");
-    w.agent(
-        &by("accepts"),
-        "invite.accept",
-        json!({"uri": erins["uri"]}),
-    )
-    .expect("request");
-    let search = w
-        .agent(
-            &by("searches"),
-            "search.start",
-            json!({"npub": stranger(1)}),
-        )
-        .expect("search");
-    w.owner("search.start", json!({"npub": stranger(2)}))
-        .expect("the owner's");
-    let ends = w
-        .agent(&by("invites"), "invite.create", json!({}))
-        .expect("nobody uses it");
-    w.owner("invite.create", json!({})).expect("nor this one");
-    let link = w.owner("link.create", json!({})).expect("link");
-    w.of("frank", "invite.accept", json!({"uri": link["uri"]}))
-        .expect("request");
-    w.run(20 * MIN);
-    let carol = w.npub("carol");
-    w.owner("contacts.revoke", json!({"npub": carol}))
-        .expect("removed");
-    w.agent(
-        &by("searches"),
-        "search.withdraw",
-        json!({"id": search["id"]}),
-    )
-    .expect("withdrawn");
-    w.run(2 * MIN);
-
+    let Much {
+        its,
+        ends,
+        erins,
+        search,
+    } = w.much([by("invites"), by("accepts"), by("searches")]);
     let d = w.d.clone();
-    for e in w.net.events("alice") {
-        d.events.push(event_json(&e));
-    }
     d.events.push(json!({"type": "something.new", "group": gb}));
     // The node says nothing of these any more (Phase 5 patch 2b); should it
     // ever again, the filter is there.
     d.events
         .push(json!({"type": "message", "group": gb, "kind": INIM_APP_KIND}));
-    let (all, _) = d.events.since(0, 1000);
+    let all = w.events_after(before);
     let own = |who: &str, e: &Value| match who {
         "invites" => e["invitation_id"] == its["id"] || e["invitation_id"] == ends["id"],
         "accepts" => e["invitation_id"] == erins["id"],
@@ -679,19 +615,21 @@ async fn ag9_events() {
     assert!(all.iter().any(founding), "no group was being founded");
     let page = |since: u64, limit: u32, timeout_ms: u64| WaitEventsParams {
         since,
-        run: None,
         timeout_ms: Some(timeout_ms),
         limit: Some(limit),
+        ..WaitEventsParams::default()
     };
     for (who, a) in &agents {
-        let got = wait_events(&d, a, page(0, 1000, 0)).await.expect("events");
+        let got = events::wait(&d, Some(a), page(before, 1000, 0))
+            .await
+            .expect("events");
         let want: Vec<&Value> = all
             .iter()
             .filter(|e| may_see(who, e, &gb, own(who, e)))
             .collect();
         let got_events = got["events"].as_array().expect("list");
         assert_eq!(got_events.iter().collect::<Vec<_>>(), want, "{who}");
-        assert_eq!(got["next"], d.events.last(), "{who}: beyond what is hidden");
+        assert_eq!(got["next"], w.last_event(), "{who}: beyond what is hidden");
         println!("AG9: {who}: {} of {} events", want.len(), all.len());
         // what is its own is known by the id the event carries
         let types: BTreeSet<&str> = want.iter().filter_map(|e| e["type"].as_str()).collect();
@@ -719,11 +657,11 @@ async fn ag9_events() {
         let (d, p) = (d.clone(), page(since, limit, ms));
         tokio::spawn(async move {
             let t = Instant::now();
-            let v = wait_events(&d, &reader, p).await.expect("events");
+            let v = events::wait(&d, Some(&reader), p).await.expect("events");
             (v, t.elapsed())
         })
     };
-    let last = d.events.last();
+    let last = w.last_event();
     let waiting = wait(last, 10, 3000);
     for k in 0..500 {
         d.events.push(json!({"type": "message", "group": gc}));
@@ -748,11 +686,11 @@ async fn ag9_events() {
     );
 
     // `limit` counts what is shown
-    let last = d.events.last();
+    let last = w.last_event();
     for g in [&gc, &gb, &gc, &gb, &gb] {
         d.events.push(json!({"type": "message", "group": g}));
     }
-    let v = wait_events(&d, &reader, page(last, 2, 0))
+    let v = events::wait(&d, Some(&reader), page(last, 2, 0))
         .await
         .expect("events");
     let ids: Vec<u64> = v["events"]
@@ -767,7 +705,7 @@ async fn ag9_events() {
     );
 
     // a right that is taken while the agent waits
-    let waiting = wait(d.events.last(), 10, 3000);
+    let waiting = wait(w.last_event(), 10, 3000);
     tokio::time::sleep(Duration::from_millis(300)).await;
     {
         let mut c = d.core.lock().expect("core");
@@ -852,19 +790,14 @@ fn ag11_its_own() {
     }
 
     // Bob uses the first one's invitation
-    w.net.events("alice");
     w.of("bob", "invite.accept", json!({"uri": first.0["uri"]}))
         .expect("request");
     w.run(2 * MIN);
-    let e = w
-        .net
-        .events("alice")
+    let all = w.events_after(0);
+    let e = all
         .iter()
-        .map(event_json)
         .find(|e| e["type"] == "enrollment.request")
         .expect("Bob asks");
-    w.d.events.push(e);
-    let e = &w.d.events.since(0, 1).0[0];
     let sees = |a: &AgentId| {
         let v = w.d.agents.view(a, 1).expect("view");
         shown(e, &v, |k, o| w.d.agents.made_by(a, k, o)).is_some()

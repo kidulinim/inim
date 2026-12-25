@@ -44,19 +44,6 @@ impl World {
         self.conversations("alice", who).remove(0)
     }
 
-    /// `n` rows of SQL's first column, from the database of Alice's inimd.
-    fn number(&self, sql: &str) -> i64 {
-        let c = self.d.core.lock().expect("core");
-        let conn = c.for_agents().expect("db");
-        conn.query_row(sql, [], |r| r.get(0)).expect("query")
-    }
-
-    fn change(&self, sql: &str) {
-        let c = self.d.core.lock().expect("core");
-        let conn = c.for_agents().expect("db");
-        conn.execute_batch(sql).expect("change");
-    }
-
     /// Rows about texts: of keys, and of who wrote them.
     fn kept(&self) -> (i64, i64) {
         (

@@ -710,6 +710,21 @@ fn nu4_events() {
             .and_then(|v| v["id"].as_u64())
     );
 
+    // another run's cursor starts over; limit
+    let e = d.ok(
+        "wait_events",
+        json!({ "since": 99, "run": "0000000000000000" }),
+    );
+    assert_eq!(e["reset"], true);
+    assert_eq!(e["events"][0]["id"], 1);
+    let e = d.ok("wait_events", json!({ "since": 0, "limit": 1 }));
+    assert_eq!(e["events"].as_array().map(Vec::len), Some(1));
+    assert_eq!(e["next"], 1);
+    assert_eq!(
+        d.code("wait_events", json!({ "since": -1 })),
+        "invalid_params"
+    );
+
     // nothing new: waits the whole timeout
     let t0 = Instant::now();
     let e = d.ok("wait_events", json!({ "since": next, "timeout_ms": 1500 }));
@@ -740,21 +755,6 @@ fn nu4_events() {
     assert!(took < Duration::from_secs(10), "{took:?}");
     assert_eq!(v["events"][0]["type"], "node.stopped");
     assert_eq!(v["events"][0]["id"], next + 1);
-
-    // another run's cursor starts over; limit
-    let e = d.ok(
-        "wait_events",
-        json!({ "since": 99, "run": "0000000000000000" }),
-    );
-    assert_eq!(e["reset"], true);
-    assert_eq!(e["events"][0]["id"], 1);
-    let e = d.ok("wait_events", json!({ "since": 0, "limit": 1 }));
-    assert_eq!(e["events"].as_array().map(Vec::len), Some(1));
-    assert_eq!(e["next"], 1);
-    assert_eq!(
-        d.code("wait_events", json!({ "since": -1 })),
-        "invalid_params"
-    );
     assert_eq!(d.stop().code(), Some(0));
     println!("NU4 PASS woke after {} ms", took.as_millis());
 }

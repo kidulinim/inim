@@ -172,7 +172,7 @@ impl Daemon {
         wait(secs, || self.node()["state"] == "running")
     }
 
-    /// All events of this run so far.
+    /// All events of the profile, the oldest first.
     fn events(&self) -> Vec<Value> {
         let mut all = Vec::new();
         let mut since = 0;
@@ -185,6 +185,41 @@ impl Daemon {
             since = v["next"].as_u64().unwrap_or(since);
             all.extend(evs);
         }
+    }
+
+    /// A program that had `place` as its last answer goes on until the node
+    /// has started again: whether it is in the same log, without `reset` or
+    /// `gap`, and hears exactly what came after its place, each event once;
+    /// and what it heard.
+    fn goes_on(&self, place: &Value) -> (bool, Vec<String>) {
+        let mut at = place.clone();
+        let (mut ok, mut heard) = (true, Vec::new());
+        let until = Instant::now() + Duration::from_secs(60);
+        while heard
+            .last()
+            .is_none_or(|e: &Value| e["type"] != "node.started")
+            && Instant::now() < until
+        {
+            at = self.ok(
+                "wait_events",
+                json!({ "since": at["next"], "run": at["run"], "limit": 1, "timeout_ms": 5000 }),
+            );
+            ok &= at["run"] == place["run"] && at["reset"] == false && at["gap"] == false;
+            heard.extend(at["events"].as_array().cloned().unwrap_or_default());
+        }
+        // the same, read from the beginning
+        let number = |v: &Value| v.as_u64().expect("a number");
+        let between = number(&place["next"]) + 1..=number(&at["next"]);
+        let mut all = self.events();
+        all.retain(|e| between.contains(&number(&e["id"])));
+        let kinds: Vec<String> = heard
+            .iter()
+            .map(|e| e["type"].as_str().unwrap_or("-").to_owned())
+            .collect();
+        let of = |k: &str| kinds.iter().position(|x| x == k);
+        let stopped = of("node.stopped");
+        ok &= heard == all && stopped.is_some() && stopped < of("node.started");
+        (ok, kinds)
     }
 
     fn has_event(&self, ty: &str, key: &str, val: &str) -> bool {
@@ -458,23 +493,25 @@ fn stand_wp5b() {
     }
 
     // NE4: Bob's inimd restarts (key file: unlocked at start), the node
-    // starts by itself; a message each way
-    let old_run = bob.ok("wait_events", json!({}))["run"].clone();
+    // starts by itself; a program that follows his events goes on from its
+    // place; a message each way
+    let place = bob.ok("wait_events", json!({ "last": 0 }));
     let code = bob.stop();
     bob.restart();
     let started = bob.wait_node_running(60);
-    let reset = bob.ok("wait_events", json!({ "since": 5, "run": old_run }))["reset"] == true;
+    let (goes_on, heard) = bob.goes_on(&place);
     let r = both_ways(&alice, &bob, "ne4", RESTART_MESSAGE_S);
     let errors = (
         alice.node()["step_errors"].as_u64(),
         bob.node()["step_errors"].as_u64(),
     );
-    let ok = code == Some(0) && started && reset && r.is_ok();
+    let ok = code == Some(0) && started && goes_on && r.is_ok();
     report(
         "NE4",
         ok,
         &format!(
-            "stopped with {code:?}; node running at start={started}; reset={reset}; {r:?}; step_errors {errors:?}"
+            "stopped with {code:?}; node running at start={started}; events go on from {}={goes_on} {heard:?}; {r:?}; step_errors {errors:?}",
+            place["next"]
         ),
     );
     if !ok {

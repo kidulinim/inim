@@ -3,8 +3,8 @@
 **Status: accepted** (Phase 6 author, 2026-12-24; first and second expert,
 2026-12-25, with corrections that are worked in): the access model (§1 … §8),
 implemented by patch P6.1, and the event rows of §10. §11 is implemented by
-patch P6.2a and was amended with it (2026-12-25). §9, §12 and §13 say where the
-later patches go.
+patch P6.2a, §10 by P6.2b; both were amended with their patch (2026-12-25).
+§9, §12 and §13 say where the later patches go.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -64,7 +64,7 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
    message at both ends.
 7. **An event can be lost.** The node stores a received message, then puts
    its event into memory; `inimd` killed in between has the message after its
-   restart and never reports it.
+   restart and never reports it. (As it was before P6.2b.)
 8. **MCP 2026-07-28** has no `initialize`, no sessions and no requests from
    the server; every request carries its version
    ([versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)).
@@ -196,7 +196,7 @@ is revoked by itself. No capability includes another.
 
 | Capability | For | Methods | Events |
 |---|---|---|---|
-| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered) | `node.started`, `node.stopped`, `node.failed` (no detail) |
+| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync` |
 | `read` | a conversation or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
 | `send` | a conversation or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
@@ -305,7 +305,7 @@ which does not lock by itself.
 | connections of all agents, of one token | 32, 8; apart from the owner's 32 |
 | time until `hello`, on both sockets | 10 s |
 | calls of a token | 600 a minute, 100 at once |
-| time of a token on the node's thread | 15 s a minute, 5 s at once |
+| time of a token on the node's thread and with the event log | 15 s a minute, 5 s at once |
 | texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600; as many taken back, counted apart (P6.2a) |
 | people a token approaches: `invite.accept` and `search.start` together | 10 an hour |
 | open invitations of all agents together | 6 of the node's 8 |
@@ -385,38 +385,84 @@ own invitations and searches.
 
 ### 10. Events over restarts (P6.2b; agreed with the second expert)
 
-An event has a number that grows for the life of the profile. `wait_events`
-keeps its form: `run` becomes the id of the log instead of the process,
-`reset` says that the cursor belongs to another log, `gap` that events before
-it are gone: 30 days are kept, and no more than 100 000 events.
+*Amended 2026-12-25, with the patch: where a program begins (`last`), what is
+told while the profile is locked, `resync` after a step that failed as well.*
+
+Events lie in the profile's database, with numbers that grow for the life of
+the profile. A program keeps two things of its last answer, `run` and `next`,
+and goes on with them whatever happened in between: a lock, a restart, a crash
+of either side. **It hears of every event it may see, in order, and of none
+twice.** (One that ends after it has handled an event and before it has kept
+`next` hears of it again; the number tells.) `wait_events` keeps its form:
+`run` is the id of the log instead of the process, `reset` says that the
+cursor belongs to another log (or is a number this one never gave) and that
+the answer starts at the beginning, `gap` that events after the cursor are
+gone: 30 days are kept, and no more than 100 000 events.
 
 **The event is written in the transaction of what it reports.** That is the
 only way without a loss: written later, it falls into the gap of fact 7;
 written before, it reports what may not be. The transactions are the node's,
 so the second expert wrote the table and the rows (Phase 5 patch 2b, migration
-`0014`; until P6.2b `inimd` gives no function, and nothing is kept):
+`0014`):
 
 - `inimd` hands the node a function that turns a `NodeEvent` into a row (type,
   conversation, JSON); the form of the events stays in `inimd`. It is pure: no
-  database, no lock, no waiting. `None`: this one is not kept. The node adds
-  the time and the subject.
+  database, no lock, no waiting. The node adds the time and the subject.
 - For the events of messages (`Message`, `Delivery`, `MessageInvalidated`,
   `MessageRestored`, `NotDelivered`) in the same transaction as the row of the
   message or the delivery. For the others right after their state. After a
   crash the engine hands out again what it had: an event is written only with
   a row that is new, so none comes twice.
 - The number of the row is the cursor and never given again; `inimd` writes
-  its own events (`node.started`, `resync`) into the same table and drops the
-  old ones.
+  its own events (`node.started`, `node.stopped`, `node.failed`, `resync`)
+  into the same table and drops the old ones.
 - `MessageInvalidated` and `MessageRestored` name their conversation and the
   message's `app_event_id`; `Message` comes no more for kind 30078.
 - **A rejected request leaves no trace** (AC-T-30), not here either: the
   subject of an event names the request, and the node deletes its events in
   the transaction that rejects it. The subject is the id *and* the npub:
   several people may wait on one invitation, and rejecting one of them must
-  not touch the others.
-- After an unclean stop `inimd` adds the event `resync`: what is no message
-  may have changed without an event; read the lists again.
+  not touch the others. Nor does its place show: `gap` tells of what was
+  dropped for its age or number alone.
+- **So it will be with a conversation that is deleted**, when that comes: the
+  node takes its events along in the transaction that deletes the messages,
+  and leaves one event that says so.
+
+**What may have changed without an event** is what is told right after its
+state, when something goes wrong between the two. Then `inimd` adds the event
+`resync`: at the next start when it was not stopped but killed or crashed
+(once, however many starts it takes until the node runs again); at once, no
+more than one a minute, when a step of the node failed or an event could not
+be written. It names nothing, so every agent gets it. `reset`, `gap` and
+`resync` ask for the same: read the lists again. The first two are told at
+once, also when there is no event to go with them.
+
+**What no event tells yet:** a text of one's own that another program sent
+(until it has arrived somewhere), or took back before it had gone to anybody.
+Only the node can write that with the text itself. The second expert adds it
+with P5.5, before the API is frozen (P6.4): `message.queued` and
+`message.withdrawn`.
+
+**Where a program begins.** `last: 0` answers at once with the end of the log:
+first this, then the lists, then `wait_events` from there, and nothing falls
+in between. `last: 20` gives the last twenty events the caller may see.
+
+**What was hidden stays behind.** The cursor passes events an agent may not
+see; a right given later does not bring them back. What was said before is in
+`messages.list`.
+
+**While the profile is locked** the log is closed with the database, and
+nothing of it stays in memory but where it ends and that the node stopped. The
+owner's program that had heard everything is told that, with the reason, and
+goes on waiting until the node starts again. When it hears of it the profile
+is locked, unless its owner came back in that very moment (then `node.started`
+follows). To one that is behind, to one whose place is not of this log, and to
+every agent, the answer is `locked`: an empty one would say that there was
+nothing. So it is for everybody when the end of the run could not be written.
+
+**What reading costs.** The rows are read in pieces, and between two the core
+is free for others. The time counts for an agent's time on the node's thread
+(§7): to pass all 100 000 takes half a second in a debug build.
 
 ### 11. A text once and only once (P6.2a)
 
@@ -544,7 +590,15 @@ server cannot do either.
 ## Later
 
 - **Backup (Phase 11):** a restored profile revokes all agent tokens and gets
-  a new event log id; else an old copy would revive a revoked token (§9.5).
+  a new event log id; else an old copy would revive a revoked token (§9.5),
+  and a program that went on after the copy was made would miss what is new.
+  - What was sent with a key after the copy was made is not known in it, and
+    neither is the key: the same call would send the text a second time. Agents
+    cannot make it, their tokens are revoked; the owner's programs can. The
+    restore says so, and the guide does.
+  - A profile can come back without our command, with a snapshot of the disk.
+    The check for a rollback of §9.5 finds that, and gives the log its new id
+    as well.
 - **Android (Phase 7):** no agent socket; agents there are apps, and need a
   way of their own.
 
@@ -570,6 +624,11 @@ server cannot do either.
   events:** the engine commits its own database apart, so a step rolled back
   would lose a message; triggers hide the rule and are lost when a table is
   rebuilt.
+- **Events in memory with a copy in the database, or numbers for each run:**
+  two truths; and a program would have to find its place anew after every
+  restart.
+- **An empty answer while the profile is locked** to a program that is behind:
+  it would take silence for peace.
 - **Recognizing a repeated text by the text:** saying "ok" twice is allowed.
 - **Writing the key down after the text was sent**, as MDK's connector does:
   fact 13. **Keeping the event itself** to hand it over again: the text would
@@ -584,7 +643,7 @@ server cannot do either.
 
 P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
 in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
-ON14, `inimd` killed while it works among them. Register rows: AC-P6-D05 and
-D07 close with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and
-AC-T-25 with P6.3, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26
-with P6.5, AC-MVP-09 on the stand with P6.6.
+ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, killed
+too. Register rows: AC-P6-D05 and D07 close with P6.1, AC-P6-D04 with P6.2a,
+AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25 with P6.3, AC-P6-D01, D02 and D08
+with P6.4, AC-P6-D09 and AC-T-26 with P6.5, AC-MVP-09 on the stand with P6.6.

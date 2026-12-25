@@ -9,8 +9,8 @@
 //! What a call of a node method may touch is checked on the node's thread
 //! ([`crate::agent_gate`]).
 //!
-//! Locks: the core's before [`Agents`]' own, the event log's before it as
-//! well; [`Agents`] takes none while it holds its own.
+//! Locks: the core's before [`Agents`]' own; [`Agents`] takes none while it
+//! holds its own.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -25,12 +25,13 @@ use inim_ipc::agents::{
     AgentCreateParams, AgentGrantParams, AgentRenewParams, AgentRevokeParams, CAPABILITIES_LATER,
     Capability, GiveCapability, Need, need,
 };
-use inim_ipc::{AuditParams, MAX_WAIT_MS, NoParams, RpcError, WaitEventsParams, parse_params};
+use inim_ipc::{AuditParams, NoParams, RpcError, WaitEventsParams, parse_params};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::agent_gate::{self, Gate};
+use crate::events;
 use crate::server::{Daemon, core_err, ensure_node, node_call, with_core, with_core_t};
 
 /// Connections of all agents together, apart from the owner's.
@@ -481,9 +482,10 @@ impl Agents {
         .map_err(|s| too_much("too many calls", s))
     }
 
-    /// Whether the agent has time left on the node's thread. What it used is
-    /// counted afterwards ([`Self::used_node`]), so the last call may take
-    /// longer than was left; the next then waits longer.
+    /// Whether the agent has time left, on the node's thread and with the log
+    /// of events. What it used is counted afterwards ([`Self::used_node`]), so
+    /// the last call may take longer than was left; the next then waits
+    /// longer.
     pub fn has_node_time(&self, id: &AgentId, now: Duration) -> Result<(), RpcError> {
         self.meter(id, now, |m| m.node.has(NODE_TIME, 0.001, now))
             .map_err(|s| too_much("too much of the node's time", s))
@@ -626,7 +628,7 @@ async fn loaded(d: &Arc<Daemon>) -> Result<(), RpcError> {
 }
 
 /// What `id` may do now.
-async fn view_now(d: &Arc<Daemon>, id: &AgentId) -> Result<View, RpcError> {
+pub async fn view_now(d: &Arc<Daemon>, id: &AgentId) -> Result<View, RpcError> {
     loaded(d).await.map_err(for_an_agent)?;
     d.agents.view(id, now_unix()).map_err(Gone::error)
 }
@@ -635,7 +637,7 @@ async fn view_now(d: &Arc<Daemon>, id: &AgentId) -> Result<View, RpcError> {
 /// a profile that is not open; nothing of agents in one that was never
 /// initialized; and of a node that failed not the detail, which may name
 /// files.
-fn for_an_agent(e: RpcError) -> RpcError {
+pub fn for_an_agent(e: RpcError) -> RpcError {
     match e.app_code() {
         Some("locked") => locked(),
         Some("not_initialized") => RpcError::unauthorized(),
@@ -752,7 +754,10 @@ async fn call_inner(
     }
     match method {
         "info" => info(d, params.as_deref(), &view).await,
-        "wait_events" => wait_events(d, &id, parse_params(params.as_deref())?).await,
+        "wait_events" => {
+            let p: WaitEventsParams = parse_params(params.as_deref())?;
+            events::wait(d, Some(&id), p).await
+        }
         "list_audit_log" => {
             let p: AuditParams = parse_params(params.as_deref())?;
             with_core(d, move |c| {
@@ -800,44 +805,6 @@ async fn info(d: &Arc<Daemon>, raw: Option<&RawValue>, v: &View) -> Result<Value
         "node": d.node.as_ref().map_or("not_configured", |n| n.state().as_str()),
         "agent": v.json,
     }))
-}
-
-/// `wait_events` for an agent: what it may see. Events it may not see are
-/// passed over, and a waiting call goes on waiting.
-pub async fn wait_events(
-    d: &Arc<Daemon>,
-    id: &AgentId,
-    p: WaitEventsParams,
-) -> Result<Value, RpcError> {
-    let timeout = Duration::from_millis(p.timeout_ms.unwrap_or(0).min(MAX_WAIT_MS));
-    let limit = p.limit.unwrap_or(500).clamp(1, 1000) as usize;
-    let reset = p.run.as_deref().is_some_and(|r| r != d.events.run);
-    let mut since = if reset { 0 } else { p.since };
-    let mut gap = false;
-    let deadline = Instant::now() + timeout;
-    loop {
-        let notified = d.events.notify.notified();
-        // the rights of this moment, not of the one the wait began at
-        let view = view_now(d, id).await?;
-        let (events, g, next) = d.events.since_shown(since, limit, |e| {
-            agent_gate::shown(e, &view, |kind, object| d.agents.made_by(id, kind, object))
-        });
-        gap |= g;
-        if !events.is_empty() || Instant::now() >= deadline {
-            return Ok(json!({
-                "run": d.events.run,
-                "reset": reset,
-                "gap": gap,
-                "events": events,
-                "next": next,
-            }));
-        }
-        since = next;
-        // not beyond the end of the token
-        let left = Duration::from_secs(view.ends.saturating_sub(now_unix()));
-        let until = deadline.min(Instant::now() + left);
-        let _ = tokio::time::timeout_at(until.into(), notified).await;
-    }
 }
 
 /// A node method: checked and run on the node's thread. No activity, and it
@@ -1271,6 +1238,6 @@ mod tests {
             .expect("the owner");
         *d.agents.ahead.lock().expect("clock") += Duration::from_secs(wait);
         list(one).await.expect("after that time");
-        d.node.clone().expect("node").stop("test").await;
+        d.stop_node("test").await.expect("it ran");
     }
 }

@@ -648,7 +648,7 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
             })
     };
     let see = match e["type"].as_str()? {
-        "node.started" | "node.stopped" => true,
+        "node.started" | "node.stopped" | "resync" => true,
         "node.failed" => {
             // the detail may name files
             let mut e = e.clone();

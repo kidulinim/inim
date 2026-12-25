@@ -3,20 +3,27 @@
 //! inimd, from the node's thread on.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use inim_core::agents::{AgentId, NewAgent};
-use inim_core::audit;
+use inim_core::keystore::read_kek_file;
+use inim_core::profile::ensure_private_dir;
+use inim_core::{Core, CoreConfig, InitRequest, InitUnlock, Key32, ProfilePaths, UnlockSecret};
+use inim_core::{audit, events as kept};
 use inim_ipc::RpcError;
 use inim_ipc::agents::GiveCapability;
+use inim_mls::host::Host;
 use inim_node::NodeEvent;
-use inim_node::sim::SimNet;
+use inim_node::sim::{SimNet, key_of};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::agent_gate::{Gate, for_owner};
 use crate::agents::{Found, make_rights, named};
+use crate::events::{self, whole};
 use crate::node_api::npub_str;
 use crate::server::Daemon;
 
@@ -43,7 +50,45 @@ pub fn line(r: Answer) -> Vec<u8> {
     inim_ipc::response_line(&json!(1), r)
 }
 
-/// Alice's inimd, its node on a simulated network with other people's.
+/// A new profile in `dir`, unlocked, with an identity and the database of an
+/// engine whose key is Alice's. Making one takes longer than most of what is
+/// tested: it is made once in a process, and copied.
+fn new_profile(dir: &Path) -> Core {
+    type Files = Vec<(OsString, Vec<u8>)>;
+    static MADE: OnceLock<(Files, Key32)> = OnceLock::new();
+    let (files, kek) = MADE.get_or_init(|| {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (dir, kek) = (tmp.path().join("p"), tmp.path().join("kek"));
+        ensure_private_dir(&dir).expect("dir");
+        let paths = ProfilePaths::new(&dir);
+        let mut core = Core::open(paths.clone(), CoreConfig::default()).expect("open");
+        core.initialize(InitRequest {
+            unlock: InitUnlock::KeyFile(kek.clone()),
+            lock_timeout_s: None,
+        })
+        .expect("initialize");
+        core.generate_identity().expect("identity");
+        let root = core.node_keys().expect("keys").root;
+        drop(core);
+        let engine = paths.engine_db();
+        drop(Host::open_with(&engine, &root, &key_of("nostr/alice"), None, None).expect("engine"));
+        let files = std::fs::read_dir(&dir).expect("list").map(|f| {
+            let f = f.expect("file");
+            (f.file_name(), std::fs::read(f.path()).expect("read"))
+        });
+        (files.collect(), read_kek_file(&kek).expect("key"))
+    });
+    ensure_private_dir(dir).expect("dir");
+    for (name, bytes) in files {
+        std::fs::write(dir.join(name), bytes).expect("write");
+    }
+    let mut core = Core::open(ProfilePaths::new(dir), CoreConfig::default()).expect("open");
+    core.unlock(UnlockSecret::Kek(kek.clone())).expect("unlock");
+    core
+}
+
+/// Alice's inimd, its node on a simulated network with other people's. The
+/// node lives in the profile of inimd, as it does when inimd runs it.
 pub struct World {
     pub net: SimNet,
     pub d: Arc<Daemon>,
@@ -58,10 +103,17 @@ impl World {
         let tmp = tempfile::tempdir().expect("tmp");
         let names: Vec<&str> = ["alice"].iter().chain(others).copied().collect();
         let mut net = SimNet::unpaired(&names, seed).expect("net");
+        net.crash(0);
+        let mut core = new_profile(&tmp.path().join("alice"));
+        let (o, p) = (&mut net.nodes[0].opts, core.paths().clone());
+        (o.inim_db, o.engine_db) = (p.db(), p.engine_db());
+        o.root = core.node_keys().expect("keys").root;
+        o.event_row = Some(events::rows());
+        net.start(0).expect("alice");
         net.run_for(MIN).expect("run");
         World {
             net,
-            d: Daemon::for_tests(tmp.path(), None, false),
+            d: Daemon::with_core(core, false),
             others: BTreeMap::new(),
             tmp,
         }
@@ -88,14 +140,38 @@ impl World {
         if who == "alice" {
             return self.d.clone();
         }
-        let tmp = self.tmp.path().join(who);
+        let dir = self.tmp.path().join(who);
         self.others
             .entry(who.to_owned())
-            .or_insert_with(|| {
-                std::fs::create_dir(&tmp).expect("dir");
-                Daemon::for_tests(&tmp, None, false)
-            })
+            .or_insert_with(|| Daemon::with_core(new_profile(&dir), false))
             .clone()
+    }
+
+    /// What SQL says of the database of Alice's inimd.
+    pub fn number(&self, sql: &str) -> i64 {
+        let c = self.d.core.lock().expect("core");
+        let conn = c.for_agents().expect("db");
+        conn.query_row(sql, [], |r| r.get(0)).expect("query")
+    }
+
+    pub fn change(&self, sql: &str) {
+        let c = self.d.core.lock().expect("core");
+        let conn = c.for_agents().expect("db");
+        conn.execute_batch(sql).expect("change");
+    }
+
+    /// The last number of Alice's log.
+    pub fn last_event(&self) -> u64 {
+        let c = self.d.core.lock().expect("core");
+        kept::log(c.for_agents().expect("db")).expect("log").last
+    }
+
+    /// All events of Alice's log after the number `since`.
+    pub fn events_after(&self, since: u64) -> Vec<Value> {
+        let c = self.d.core.lock().expect("core");
+        let rows = kept::after(c.for_agents().expect("db"), since, usize::MAX >> 1);
+        let rows = rows.expect("events");
+        rows.iter().map(|e| whole(e).expect("event")).collect()
     }
 
     /// Somebody at their own inimd, with the owner token.
@@ -192,10 +268,16 @@ impl World {
 
     /// A group of Alice's with `members`.
     pub fn group(&mut self, members: &[&str]) -> String {
-        let m: Vec<_> = members.iter().map(|w| self.net.npub(w)).collect();
+        self.group_run_by(members, &[])
+    }
+
+    /// The same; some of its members may change it.
+    pub fn group_run_by(&mut self, members: &[&str], admins: &[&str]) -> String {
+        let [m, a] =
+            [members, admins].map(|l| l.iter().map(|w| self.net.npub(w)).collect::<Vec<_>>());
         let from = self.net.nodes[0].events.len();
         self.net
-            .call("alice", |n, now| n.create_group("some", &m, &[], now))
+            .call("alice", |n, now| n.create_group("some", &m, &a, now))
             .expect("group");
         self.run(5 * MIN);
         self.net.nodes[0].events[from..]
@@ -205,6 +287,86 @@ impl World {
                 _ => None,
             })
             .expect("group.created")
+    }
+}
+
+/// What was made in [`World::much`].
+pub struct Much {
+    /// An agent's invitation, which Dave used.
+    pub its: Value,
+    /// Another of that agent's, which nobody used.
+    pub ends: Value,
+    /// Erin's, which an agent used.
+    pub erins: Value,
+    /// An agent's search.
+    pub search: Value,
+}
+
+impl World {
+    /// Alice and five others; Bob and Carol are her contacts.
+    pub fn before_much(seed: u64) -> World {
+        let mut w = World::new(&["bob", "carol", "dave", "erin", "frank"], seed);
+        w.enroll("bob");
+        w.enroll("carol");
+        w
+    }
+
+    /// Much happens at Alice's. The agents: one that invites, one that
+    /// accepts invitations, one that searches.
+    pub fn much(&mut self, [invites, accepts, searches]: [AgentId; 3]) -> Much {
+        let three = self.group(&["bob", "carol"]);
+        let (alice, bob, carol) = (self.npub("alice"), self.npub("bob"), self.npub("carol"));
+        for (who, to, text) in [
+            ("alice", &bob, "hello"),
+            ("alice", &carol, "hello"),
+            ("bob", &alice, "hello"),
+            ("carol", &alice, "hello"),
+            ("bob", &three, "hello, you two"),
+        ] {
+            self.of(who, "send_message", json!({"to": to, "text": text}))
+                .expect("send");
+        }
+        // an agent's invitation, used by Dave; the owner lets him in
+        let its = self
+            .agent(&invites, "invite.create", json!({}))
+            .expect("invitation");
+        self.of("dave", "invite.accept", json!({"uri": its["uri"]}))
+            .expect("request");
+        self.run(2 * MIN);
+        let dave = self.npub("dave");
+        self.owner("requests.accept", json!({"id": its["id"], "npub": dave}))
+            .expect("accept");
+        // Erin's invitation, used by an agent
+        let erins = self
+            .of("erin", "invite.create", json!({"auto_accept": true}))
+            .expect("invitation");
+        self.agent(&accepts, "invite.accept", json!({"uri": erins["uri"]}))
+            .expect("request");
+        let search = self
+            .agent(&searches, "search.start", json!({"npub": stranger(1)}))
+            .expect("search");
+        self.owner("search.start", json!({"npub": stranger(2)}))
+            .expect("the owner's");
+        let ends = self
+            .agent(&invites, "invite.create", json!({}))
+            .expect("nobody uses it");
+        self.owner("invite.create", json!({}))
+            .expect("nor this one");
+        let link = self.owner("link.create", json!({})).expect("link");
+        self.of("frank", "invite.accept", json!({"uri": link["uri"]}))
+            .expect("request");
+        self.run(20 * MIN);
+        self.owner("contacts.revoke", json!({"npub": carol}))
+            .expect("removed");
+        self.agent(&searches, "search.withdraw", json!({"id": search["id"]}))
+            .expect("withdrawn");
+        self.run(2 * MIN);
+        Much {
+            its,
+            ends,
+            erins,
+            search,
+        }
     }
 }
 

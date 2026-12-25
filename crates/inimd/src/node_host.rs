@@ -4,33 +4,37 @@
 //! One thread owns the [`Node`] (synchronous SQLCipher work never runs on
 //! the async workers) and its [`Transport`]. It waits for the next owner
 //! request, transport event or node timer, runs it, then hands the node's
-//! actions to the transport (those of the request box, A8 and A9, too) and
-//! its events to the [`EventLog`]: the driver of ADR-025, the same as the
-//! stand tests' (`stand_support::Profile`).
+//! actions to the transport (those of the request box, A8 and A9, too): the
+//! driver of ADR-025, the same as the stand tests'
+//! (`stand_support::Profile`). The node writes its events into the
+//! [`EventLog`] itself; what else is written there is written here.
 //!
 //! The node runs while the profile is unlocked and has an identity, and only
 //! when inimd has a router (its own, `--router`, or one it is attached to).
 //! It is stopped before the profile locks: the keys it holds leave memory
 //! with it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use inim_core::{NodeKeys, ProfilePaths};
 use inim_ipc::RpcError;
 use inim_node::{LANE_IDLE_S, Node, NodeError, NodeOptions, WayView, WaysReader};
 use inim_transport::{Config, Output, StatsReader, Transport};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
-use crate::node_api::event_json;
+use crate::events::{self, EventLog, Owed, Stop};
 
-/// Events kept in memory for `wait_events` (persistence: Phase 6).
-pub const EVENT_LOG_CAP: usize = 10_000;
 /// How long a stop waits for the node thread to finish its current step.
 pub const STOP_WAIT: Duration = Duration::from_secs(30);
+/// How often old events are dropped.
+const DROP_EVERY: Duration = Duration::from_secs(3600);
+/// Until the next lot, when there is more of them.
+const DROP_ON: Duration = Duration::from_secs(1);
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -50,102 +54,6 @@ pub struct NetConfig {
     pub lane_keys: usize,
     /// `supervised` (inimd's own router) or `attached`.
     pub mode: &'static str,
-}
-
-// ---- events ------------------------------------------------------------------
-
-/// The events of this inimd run, numbered 1, 2, 3 …; `run` names the run so
-/// a client can tell a restarted inimd (its numbers start over).
-#[derive(Debug)]
-pub struct EventLog {
-    pub run: String,
-    inner: Mutex<LogInner>,
-    pub notify: Notify,
-}
-
-#[derive(Debug, Default)]
-struct LogInner {
-    next: u64,
-    buf: VecDeque<Value>,
-}
-
-impl EventLog {
-    pub fn new() -> EventLog {
-        let mut b = [0u8; 8];
-        // a run name, not a secret: on failure the time is unique enough
-        if getrandom::fill(&mut b).is_err() {
-            b = now_ms().to_be_bytes();
-        }
-        EventLog {
-            run: hex::encode(b),
-            inner: Mutex::new(LogInner {
-                next: 1,
-                buf: VecDeque::new(),
-            }),
-            notify: Notify::new(),
-        }
-    }
-
-    /// Appends `body` (an object with `type`) with its id and time.
-    pub fn push(&self, mut body: Value) {
-        debug_assert!(body.get("id").is_none(), "`id` is the event's number");
-        if let Ok(mut g) = self.inner.lock() {
-            let id = g.next;
-            g.next += 1;
-            body["id"] = json!(id);
-            body["at"] = json!(now_ms());
-            g.buf.push_back(body);
-            while g.buf.len() > EVENT_LOG_CAP {
-                g.buf.pop_front();
-            }
-        }
-        self.notify.notify_waiters();
-    }
-
-    /// The last id given (0: none yet).
-    pub fn last(&self) -> u64 {
-        self.inner.lock().map(|g| g.next - 1).unwrap_or(0)
-    }
-
-    /// Events with an id above `since`, at most `limit`; and whether older
-    /// events than the first returned were dropped from memory (`gap`).
-    pub fn since(&self, since: u64, limit: usize) -> (Vec<Value>, bool) {
-        let (events, gap, _) = self.since_shown(since, limit, |e| Some(e.clone()));
-        (events, gap)
-    }
-
-    /// [`Self::since`] for a caller that may not see everything: `show` gives
-    /// an event as it may be seen, or `None`. What is hidden is passed over
-    /// and does not count for `limit`; the last part is the id to go on from.
-    pub fn since_shown(
-        &self,
-        since: u64,
-        limit: usize,
-        show: impl Fn(&Value) -> Option<Value>,
-    ) -> (Vec<Value>, bool, u64) {
-        let Ok(g) = self.inner.lock() else {
-            return (vec![], false, since);
-        };
-        let id_of = |v: &Value| v["id"].as_u64().unwrap_or(0);
-        let first = g.buf.front().map_or(g.next, id_of);
-        let gap = since + 1 < first && since < g.next - 1;
-        let mut out = Vec::new();
-        let mut next = since;
-        for e in g.buf.iter().filter(|e| id_of(e) > since) {
-            if out.len() == limit {
-                break;
-            }
-            next = id_of(e);
-            out.extend(show(e));
-        }
-        (out, gap, next)
-    }
-}
-
-impl Default for EventLog {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 // ---- host --------------------------------------------------------------------
@@ -198,6 +106,8 @@ struct Status {
 struct Shared {
     status: Mutex<Status>,
     events: Arc<EventLog>,
+    /// Everything the last run did has its event, or a `resync` stands for it.
+    told: AtomicBool,
 }
 
 impl Shared {
@@ -207,6 +117,12 @@ impl Shared {
             s.detail = detail;
             s.ways = None;
         }
+    }
+
+    /// The node failed: whoever looks and whoever waits hears of it.
+    fn failed(&self, detail: String) {
+        self.set(NodeState::Failed, Some(detail.clone()));
+        self.events.failed(&detail);
     }
 }
 
@@ -249,6 +165,7 @@ impl NodeHost {
                     ways: None,
                 }),
                 events,
+                told: AtomicBool::new(true),
             }),
             running: Mutex::new(None),
         }
@@ -287,7 +204,6 @@ impl NodeHost {
             "i2cp": self.net.i2cp,
             "control": self.net.control,
             "session_options": self.net.session_options.keys().collect::<Vec<_>>(),
-            "events": { "run": self.shared.events.run, "last": self.shared.events.last() },
             "transport": s.stats.as_ref().map(StatsReader::read).unwrap_or_default(),
             "counters": s.counters,
             "ways": ways_json(&s.ways.as_ref().map(WaysReader::read).unwrap_or_default()),
@@ -325,7 +241,7 @@ impl NodeHost {
             monotonic: None,
             lane_keys: self.net.lane_keys,
             lane_idle_s: LANE_IDLE_S,
-            event_row: None,
+            event_row: Some(events::rows()),
         };
         drop(keys);
         let cfg = Config {
@@ -347,30 +263,30 @@ impl NodeHost {
 
     /// Stops the node (if up) and waits until its thread ended: the node and
     /// the transport are dropped (their Destinations close, the databases
-    /// close, the keys are zeroized).
-    pub async fn stop(&self, reason: &str) {
-        let r = self.running.lock().ok().and_then(|mut g| g.take());
-        let Some(r) = r else {
-            return;
-        };
+    /// close, the keys are zeroized). The caller tells it
+    /// ([`EventLog::stopped`]).
+    pub async fn stop(&self, reason: &'static str) -> Option<Stop> {
+        let r = self.running.lock().ok().and_then(|mut g| g.take())?;
         let _ = r.tx.send(Cmd::Stop);
         drop(r.tx);
         let joined = tokio::task::spawn_blocking(move || r.thread.join());
         match tokio::time::timeout(STOP_WAIT, joined).await {
             Ok(_) => {
-                let was = self.state();
-                if was != NodeState::Failed {
+                let failed = self.state() == NodeState::Failed;
+                if !failed {
                     self.shared.set(NodeState::Stopped, None);
                 }
-                self.shared
-                    .events
-                    .push(json!({ "type": "node.stopped", "reason": reason }));
                 tracing::info!(reason, "node stopped");
+                Some(Stop {
+                    reason,
+                    clean: !failed && self.shared.told.load(Ordering::SeqCst),
+                })
             }
             Err(_) => {
                 tracing::error!("node thread did not stop in {} s", STOP_WAIT.as_secs());
                 self.shared
                     .set(NodeState::Failed, Some("did not stop".into()));
+                None
             }
         }
     }
@@ -438,11 +354,7 @@ struct ExitGuard {
 impl Drop for ExitGuard {
     fn drop(&mut self) {
         if !self.clean {
-            self.shared
-                .set(NodeState::Failed, Some("the node thread panicked".into()));
-            self.shared
-                .events
-                .push(json!({ "type": "node.failed", "detail": "panic" }));
+            self.shared.failed("the node thread panicked".into());
         }
     }
 }
@@ -464,6 +376,7 @@ fn node_thread(
         shared: shared.clone(),
         clean: false,
     };
+    shared.events.run_begins();
     let opened = Node::open(&opts, now_ms());
     drop(opts);
     let mut node = match opened {
@@ -471,10 +384,7 @@ fn node_thread(
         Err(e) => {
             let detail = format!("open: {e}");
             tracing::error!(error = %e, "node did not open");
-            shared.set(NodeState::Failed, Some(detail.clone()));
-            shared
-                .events
-                .push(json!({ "type": "node.failed", "detail": detail }));
+            shared.failed(detail.clone());
             rx.close();
             while let Ok(c) = rx.try_recv() {
                 if let Cmd::Job(_, reply) = c {
@@ -497,13 +407,19 @@ fn node_thread(
         s.stats = Some(tr.stats_reader());
         s.ways = Some(node.ways_reader());
     }
-    shared
-        .events
-        .push(json!({ "type": "node.started", "npub": npub }));
+    shared.events.started(&npub);
     tracing::info!("node running");
 
+    let mut owed = Owed::default();
+    let mut drop_at = Instant::now();
     'run: loop {
-        flush(&mut node, &tr, &shared);
+        flush(&mut node, &tr, &shared, &mut owed);
+        let now = Instant::now();
+        owed.pay(now, |why| shared.events.read_again(why));
+        if drop_at <= now {
+            let more = shared.events.drop_old();
+            drop_at = now + if more { DROP_ON } else { DROP_EVERY };
+        }
         // the node's counters as of this pass (a small map; `info.node`
         // reads them without waking the node)
         if let Ok(mut s) = shared.status.lock()
@@ -511,10 +427,11 @@ fn node_thread(
         {
             s.counters = node.stats().clone();
         }
+        let own = owed.when(now).map_or(drop_at, |t| t.min(drop_at));
         let wait = node
             .next_wake()
             .map(|t| Duration::from_millis(t.saturating_sub(now_ms())))
-            .unwrap_or(Duration::from_secs(3600));
+            .map_or(own - now, |w| w.min(own - now));
         let w = rt.block_on(async {
             tokio::select! {
                 biased;
@@ -527,35 +444,39 @@ fn node_thread(
             Wake::Cmd(None) | Wake::Cmd(Some(Cmd::Stop)) => break 'run,
             Wake::Cmd(Some(Cmd::Job(job, reply))) => {
                 let r = job(&mut node, now_ms());
+                let code = r.as_ref().err().and_then(|e| e.app_code());
+                if matches!(code, Some("storage" | "engine" | "node_failed")) {
+                    owed.note(NODE_ERROR);
+                }
                 let _ = reply.send(r);
             }
             Wake::Output(Some(o)) => {
-                if step_failed(on_output(&mut node, o), &shared) {
+                if step_failed(on_output(&mut node, o), &shared, &mut owed) {
                     break 'run;
                 }
             }
             Wake::Output(None) => {
-                shared.set(NodeState::Failed, Some("the transport stopped".into()));
+                shared.failed("the transport stopped".into());
                 break 'run;
             }
             Wake::Timer => {}
         }
         while let Some(o) = tr.try_output() {
-            if step_failed(on_output(&mut node, o), &shared) {
+            if step_failed(on_output(&mut node, o), &shared, &mut owed) {
                 break 'run;
             }
         }
         if node.next_wake().is_some_and(|t| t <= now_ms())
-            && step_failed(node.on_tick(now_ms()), &shared)
+            && step_failed(node.on_tick(now_ms()), &shared, &mut owed)
         {
             break 'run;
         }
     }
     // Nothing more is handed to the transport: dropping it closes every
     // Destination's session; dropping the node closes its databases.
-    for e in node.take_events() {
-        shared.events.push(event_json(&e));
-    }
+    let told = owed.settle(|why| shared.events.read_again(why));
+    shared.told.store(told, Ordering::SeqCst);
+    shared.events.notify.notify_waiters();
     rx.close();
     while let Ok(c) = rx.try_recv() {
         if let Cmd::Job(_, reply) = c {
@@ -577,27 +498,41 @@ fn on_output(node: &mut Node, o: Output) -> Result<(), NodeError> {
     }
 }
 
-/// One round's output: actions to the transport, events to the log.
-fn flush(node: &mut Node, tr: &Transport, shared: &Shared) {
+/// One round's output: actions to the transport; its events are in the log
+/// already, and who waits for them is woken.
+fn flush(node: &mut Node, tr: &Transport, shared: &Shared, owed: &mut Owed) {
     tr.apply(node.take_actions());
     tr.apply_netdb(node.take_netdb_actions());
-    for e in node.take_events() {
-        shared.events.push(event_json(&e));
+    let told = node.take_numbered_events();
+    let lost = told.iter().filter(|t| t.seq.is_none()).count();
+    if lost > 0 {
+        tracing::error!(lost, "events of the node are not written");
+        owed.note(NOT_WRITTEN);
+    }
+    if !told.is_empty() {
+        shared.events.notify.notify_waiters();
     }
 }
 
+/// Why `resync` may be owed: a step of the node ended in the middle, or an
+/// event was not written.
+const NODE_ERROR: &str = "node_error";
+const NOT_WRITTEN: &str = "not_written";
+
 /// Logs a failed step; true when the node must stop (`Crashed`).
-fn step_failed(r: Result<(), NodeError>, shared: &Shared) -> bool {
+fn step_failed(r: Result<(), NodeError>, shared: &Shared, owed: &mut Owed) -> bool {
     let Err(e) = r else {
         return false;
     };
+    // what it wrote before it failed was not told
+    owed.note(NODE_ERROR);
     if let Ok(mut s) = shared.status.lock() {
         s.step_errors += 1;
     }
     match e {
         NodeError::Crashed(p) => {
             tracing::error!(?p, "node crashed");
-            shared.set(NodeState::Failed, Some(format!("crashed at {p:?}")));
+            shared.failed(format!("crashed at {p:?}"));
             true
         }
         e => {
@@ -635,6 +570,8 @@ mod tests {
             }])
         );
         assert_eq!(ways_json(&[]), json!([]));
+        let t = tempfile::tempdir().expect("tmp");
+        let events = &crate::server::Daemon::for_tests(t.path(), None, false).events;
         for end in [NodeState::Stopped, NodeState::Failed] {
             let shared = Shared {
                 status: Mutex::new(Status {
@@ -648,50 +585,11 @@ mod tests {
                     counters: BTreeMap::new(),
                     ways: Some(WaysReader::default()),
                 }),
-                events: Arc::new(EventLog::new()),
+                events: events.clone(),
+                told: AtomicBool::new(true),
             };
             shared.set(end, None);
             assert!(shared.status.lock().expect("status").ways.is_none());
         }
-    }
-
-    /// NU4: ids from 1, `since`, `limit`, the window of EVENT_LOG_CAP and
-    /// `gap` once older events were dropped.
-    #[test]
-    fn event_log_window() {
-        let log = EventLog::new();
-        assert_eq!(log.run.len(), 16);
-        assert_eq!(log.last(), 0);
-        assert_eq!(log.since(0, 10), (vec![], false));
-        for i in 0..5 {
-            log.push(json!({ "type": "t", "n": i }));
-        }
-        assert_eq!(log.last(), 5);
-        let (e, gap) = log.since(0, 10);
-        assert!(!gap);
-        let ids: Vec<u64> = e.iter().filter_map(|v| v["id"].as_u64()).collect();
-        assert_eq!(ids, [1, 2, 3, 4, 5]);
-        assert!(
-            e.iter()
-                .all(|v| v["at"].as_u64().is_some() && v["type"] == "t")
-        );
-        let (e, _) = log.since(3, 10);
-        assert_eq!(e.len(), 2);
-        assert_eq!(log.since(1, 2).0.len(), 2);
-        assert_eq!(log.since(5, 10).0.len(), 0);
-        for i in 0..EVENT_LOG_CAP {
-            log.push(json!({ "type": "u", "n": i }));
-        }
-        let last = log.last();
-        assert_eq!(last, 5 + EVENT_LOG_CAP as u64);
-        let (e, gap) = log.since(0, EVENT_LOG_CAP + 10);
-        assert!(gap, "events 1 … 5 were dropped");
-        assert_eq!(e.len(), EVENT_LOG_CAP);
-        assert_eq!(e[0]["id"], 6);
-        let (_, gap) = log.since(5, 1);
-        assert!(!gap, "nothing after 5 was dropped");
-        let (_, gap) = log.since(last, 1);
-        assert!(!gap);
-        assert_ne!(EventLog::new().run, log.run);
     }
 }

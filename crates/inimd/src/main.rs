@@ -26,6 +26,7 @@
 mod agent_gate;
 mod agent_socket;
 mod agents;
+mod events;
 mod node_api;
 mod node_host;
 mod ownership;
@@ -456,11 +457,12 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let listener = bind_private(&paths.socket()).map_err(|e| (1, format!("socket: {e}")))?;
         let (tx, rx) = watch::channel(false);
         let router = router_opts.map(|o| router::Router::new(o, router_paths));
-        let events = Arc::new(node_host::EventLog::new());
+        let core = Arc::new(Mutex::new(core));
+        let events = Arc::new(events::EventLog::new(core.clone()));
         let node =
             net.map(|n| Arc::new(node_host::NodeHost::new(n, paths.clone(), events.clone())));
         let daemon = Arc::new(server::Daemon {
-            core: Arc::new(Mutex::new(core)),
+            core,
             token,
             profile_dir: dir.clone(),
             shutdown_tx: tx,
@@ -508,8 +510,15 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let _ = idle.await;
         // the node first: its Destinations close while the router still runs
         let life = daemon.life.lock().await;
-        if let Some(node) = &daemon.node {
-            node.stop("shutdown").await;
+        if let Some(stop) = daemon.stop_node("shutdown").await {
+            // at once: the router may take a while, and inimd may be killed
+            let (core, events) = (daemon.core.clone(), daemon.events.clone());
+            let told = tokio::task::spawn_blocking(move || {
+                if let Ok(c) = core.lock() {
+                    events.stopped(&c, &stop);
+                }
+            });
+            let _ = told.await;
         }
         if let Some(sup) = sup {
             // SIGTERM, SIGKILL after 10 s (router::STOP_GRACE)

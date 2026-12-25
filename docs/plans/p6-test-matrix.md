@@ -199,7 +199,86 @@ shows those of that one, as ADR-015 §4 has it.
 | M74 | `conversation` in `contacts.list` is any group of the two | ON14 |
 | M75 | of two groups with somebody who was never added the first is taken (M27 until now) | ON14 |
 
-## P6.2b … P6.6
+## P6.2b — events that last
+
+Written 2026-12-25 with the patch, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §10; design: [p6-plan.md](p6-plan.md)
+§9.
+
+**Where the tests are**
+
+| Tests | What they run |
+|---|---|
+| `crates/inimd/src/events/tests.rs` (**sim**) | `wait_events` of the owner and of agents on a profile whose node is on the simulated network: the node writes into the very database `inimd` reads, with the rows `inimd` gives it |
+| `crates/inimd/tests/events.rs` (**daemon**) | `inimd` as a process on a profile that has a conversation, as in P6.2a's `texts.rs`; `inim` against the same `inimd` |
+| `crates/inim-core/tests/events.rs`, `agents.rs` (**core**) | how a run ended, what is kept and what is dropped; the migration |
+
+"A program goes on" is: it calls `wait_events` with `run` and `next` of its
+last answer.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| EL1 | `el1_the_numbers_go_on` (daemon) | over a lock and an unlock, over `shutdown` and a new start, over `SIGKILL` and a new start: the same `run` (16 hex digits), `reset` and `gap` `false`; a program that goes on gets what came after, and who reads from 0 gets the whole list, each number once and growing. An event has `id`, `at` (ms, within the time the call took) and `type`. Another profile has another `run` |
+| EL2 | `el2_killed` (daemon), `el2_how_a_run_ended` (core) | **`inimd` is killed (`SIGKILL`) while it takes texts back and gives up searches, each time a bit later, until 24 calls had no answer**, and started again each time; a program with the owner's token and one with an agent's go on all the while, over the lost connections. In the end each has what who reads from 0 has: the owner's all, the agent's what it may see; no number twice, none missing, all growing. What the events say last of each text is what `send_message` with its key says of it. One `resync` for every kill, before the `node.started` after it; none after a clean stop, a lock, the first start. The report says how many texts had been taken back by a call without an answer |
+| EL3 | `el3_after_any_crash` (sim) | Alice's node dies at each of nine points while she receives and sends (those of EV2 of Phase 5): after each start the owner and an agent that may read and send go on: every message that came has one `message` event with its `group` and id, and the last word on each of hers is what the node has stored |
+| EL4 | `el4_as_it_was_told` (sim) | what the node tells in the course of AG9 (a group being founded, enrollments, a search, a removal, a link, invitations that run out), at least 12 types: read from the log each is what `event_json` makes of it, with `id` and `at`, in the order it was told; the column `conversation` is its `group` |
+| EL5 | `el5_thirty_days` (core), `el5_gap` (sim) | an event is kept for 30 days less a millisecond, and not after 30 days; of 100 001 the oldest goes; 1000 go at a time, and no younger one before an older one; when all are gone the next number is higher than any before. `gap` is `true` for a cursor with dropped events after it, at once, also when no event is left, and once: the answer's `next` is past them; it is `false` for the last dropped number and for any later one |
+| EL6 | `el6_a_refused_request`, `el6_a_deleted_conversation` (sim) | Bob and Carol ask by one invitation; an agent that decides sees both `enrollment.request`; Bob is refused: his event is gone from the database and from every answer, his npub is in no row; Carol's stays. A program whose cursor is his event's number goes on: no `gap`, no `reset`, and it gets what comes next. When the profile is locked right after a refusal, who had heard everything else gets `node.stopped`. **All events of one conversation taken out**, at the beginning, in the middle and at the end of the log, as the node will when it deletes one: from every place, for the owner and for an agent, no `gap`, no `reset`, and of the others each once; when some of these are dropped for their age, `gap` for the places before them and for no other |
+| EL7 | `el7_another_log` (sim) | with another `run`, or with a number higher than the log ever gave: `reset` `true` and the events from the first one, for the owner and for an agent (what it may see). The right `run` with the right number, and a number without a `run`: `reset` `false` |
+| EL8 | `el8_while_locked` (daemon), `el8_locked_when_it_is_told` (unit) | a call that waits with the last number is answered within 2 s of `lock` with `node.stopped`, its reason and the next number. While the profile is locked: with that number it waits its time out and gets nothing, `next` as it was; one that waits when the profile is unlocked gets `node.started`; an older number, a higher one, another `run`, `last` 5: `locked`; `last` 0 the end. An agent gets `locked` each time. An `inimd` that starts locked: `locked` too. Whoever hears that the node stopped finds the profile locked: over 12 locks somebody who looks without a pause never finds an open profile whose log ends with it |
+| EL9 | `el9_the_last` (sim) | `last` 0: no events, `next` the end; an event after it is the first that who goes on gets. `last` 3: the last three the caller may see, the oldest first, for the owner and for an agent with 600 hidden ones after its own; `next` the end. More than there are: all. With `since`, `run` or `limit`, or 1001: `invalid_params` |
+| EL10 | `el10_read_the_lists_again` (daemon), `el10_once_a_minute` (unit) | an event cannot be written (a trigger in the database): the call that caused it answers as ever, and `resync` is there within 5 s; a second loss within the minute has its `resync` when the minute is over, and one for both. A step of the node that failed is the same. When not even `node.stopped` can be written, everybody hears `locked` while the profile is locked, whatever the place, and the next run begins with `resync` |
+| EL11 | `el11_a_long_way_back` (sim) | an agent with 100 000 events after its cursor that it may not see: one call passes them all within 30 s and gets the one it may see behind them; meanwhile the core's lock is free for others at least 100 times. The time counts as its time on the node's thread: with 5 s used up the next call is `rate_limited`, the owner's is not |
+| EL12 | `el12_cli` (daemon) | `inim events` shows the last 50 with number and time, `--last 2` two, `--since N` those after; as JSON with `run` and `next`, and with `--run` of another profile `reset`. `--wait 30` ends with the first event. `--follow` prints each event once and in order over a lock, an unlock, a kill and a new start of `inimd`, and says on stderr what it waits for; with an agent's token too; a token that is not known ends it with status 1 |
+| EL13 | `el13_existing_profile` (core), `ag22_existing_profile`, `on13_existing_profile` (core) | a profile left by each earlier migration, with a row in each of its tables, opens: the log has an id, nothing dropped, no run under way; the events of a profile that has some keep their numbers; every other table has the rows it had, also when it is opened a second time. Row P1 as it is |
+| EL14 | `el14_a_node_that_cannot_run` (daemon), `el2_how_a_run_ended` (core) | the engine's database is not one: 30 calls that need the node answer `node_failed`, each starting it anew, and the log has `node.failed`, `resync`, `node.failed` of it and no more; with the database back the next call is answered, and `node.started` comes next |
+
+**Rows of earlier patches that see the patch:** AG9: `resync` is one more type
+that every token sees; the events of its real node are in the database now, the
+criterion stays. AG3: as it is. **NE4 and NU4 of Phase 4 are amended with this
+patch** (owner decision 2026-12-25; the old texts and the reason:
+[p4-test-matrix.md](p4-test-matrix.md), "Amendment of NE4 and NU4"): NE4 wanted
+the cursor of before a restart to be `reset`, now it holds, on the stand as in
+EL1; NU4's window was that of the log in memory, now it is that of EL5. NU5
+reads `node.stopped` while the profile is locked, as before (EL8).
+
+**To be broken on purpose** before the delivery, as in P6.1:
+
+| # | Broken | Row |
+|---|---|---|
+| M76 | the log has another id after each start | EL1; NE4 on the stand |
+| M77 | the node gets no rows to write | EL2 |
+| M78 | `message.delivery` is not kept | EL3 |
+| M79 | no `resync` after a kill | EL2 |
+| M80 | a `resync` at every start | EL2 |
+| M81 | the row names no conversation | EL4 |
+| M82 | an event a day older than 30 days stays | EL5 |
+| M83 | what was dropped is not remembered | EL5 |
+| M84 | `gap` is any gap in the numbers | EL6 |
+| M85 | `gap` is told again and again | EL5 |
+| M86 | another `run` is not noticed | EL7 |
+| M87 | a number the log never gave waits | EL7 |
+| M88 | `node.stopped` is told to who is behind | EL8 |
+| M89 | an empty answer to who is behind while the profile is locked | EL8 |
+| M90 | `last` counts hidden events | EL9 |
+| M91 | a lost event is passed over in silence | EL10 |
+| M92 | a `resync` for every lost event | EL10 |
+| M93 | all is read with one hold of the core's lock | EL11 |
+| M94 | an agent's reading is not counted | EL11 |
+| M95 | `inim events --follow` ends with `inimd` | EL12 |
+| M96 | `resync` is hidden from agents | AG9 |
+| M97 | a step of the node that failed is passed over in silence | EL10 |
+| M98 | what is owed when the node stops is forgotten | EL10 |
+| M99 | `gap` is told only with the next event | EL5 |
+| M100 | `next` is the end of the log, not of the answer | EL3 |
+| M101 | every start that fails is an event | EL14 |
+| M102 | `resync` at every start until one succeeds | EL14 |
+| M103 | who had heard everything before a refusal is taken for one that is behind | EL6 |
+| M104 | that the node stopped is told before the profile is locked | EL8 |
+| M105 | a place beyond the end of the log waits while the profile is locked | EL8 |
+| M106 | where the log ended is told though its last event is not written | EL10 |
+
+## P6.3 … P6.6
 
 Written before the first CI run of each patch. What each has to show is in
 [p6-plan.md](p6-plan.md) §3 and ADR-015 §9, §10, §12, §13.
