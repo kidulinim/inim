@@ -105,7 +105,8 @@ pub fn need(method: &str) -> Need {
     match method {
         "hello" | "describe" | "info" | "wait_events" => Need::Any,
         "messages.list" => Need::Of(&[Read]),
-        "send_message" => Need::Of(&[Send]),
+        // taking back: its own texts
+        "send_message" | "messages.withdraw" => Need::Of(&[Send]),
         // cut to the agent's conversations without `contacts.manage`
         "contacts.list" => Need::Of(&[Read, ContactsManage]),
         "contacts.rename"
@@ -233,6 +234,7 @@ mod tests {
             ("wait_events", &[]),
             ("messages.list", &["read"]),
             ("send_message", &["send"]),
+            ("messages.withdraw", &["send"]),
             ("contacts.list", &["read", "contacts.manage"]),
             ("contacts.rename", &["contacts.manage"]),
             ("contacts.revoke", &["contacts.manage"]),

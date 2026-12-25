@@ -31,6 +31,9 @@ mod node_host;
 mod ownership;
 mod router;
 mod server;
+mod texts;
+#[cfg(test)]
+mod world;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

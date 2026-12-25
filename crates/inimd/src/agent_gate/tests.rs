@@ -1,199 +1,15 @@
 //! Rows of docs/plans/p6-test-matrix.md that need conversations: AG5 … AG7,
-//! AG9, AG11 … AG15. The nodes are real, the network between them is
-//! simulated; an agent's call takes the way it takes in inimd, from the
-//! node's thread on.
+//! AG9, AG11 … AG15, in the world of `world.rs`.
 
 use std::time::Duration;
 
-use inim_core::agents::NewAgent;
 use inim_ipc::WaitEventsParams;
-use inim_ipc::agents::GiveCapability;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
-use inim_node::NodeEvent;
-use inim_node::sim::SimNet;
-use tempfile::TempDir;
 
 use super::*;
-use crate::agents::{Found, former, list_json, make_rights, named, wait_events};
-use crate::node_api::{event_json, npub_str};
-
-type Answer = Result<Value, RpcError>;
-
-const MIN: u64 = 60_000;
-const HOUR: u64 = 60 * MIN;
-
-fn raw(p: &Value) -> Box<RawValue> {
-    RawValue::from_string(p.to_string()).expect("raw")
-}
-
-/// Code and `needs` of a refusal.
-fn refusal(r: &Answer) -> (&str, Option<&str>) {
-    let e = r.as_ref().expect_err("refused");
-    let d = e.data.as_ref().expect("data");
-    (&d.code, d.needs.as_deref().or(d.reason.as_deref()))
-}
-
-/// The bytes a caller gets.
-fn line(r: Answer) -> Vec<u8> {
-    inim_ipc::response_line(&json!(1), r)
-}
-
-/// Alice's inimd, its node on a simulated network with other people's.
-struct World {
-    net: SimNet,
-    d: Arc<Daemon>,
-    _tmp: TempDir,
-}
-
-impl World {
-    /// Alice and `others`, nobody knows anybody.
-    fn new(others: &[&str], seed: u64) -> World {
-        let tmp = tempfile::tempdir().expect("tmp");
-        let names: Vec<&str> = ["alice"].iter().chain(others).copied().collect();
-        let mut net = SimNet::unpaired(&names, seed).expect("net");
-        net.run_for(MIN).expect("run");
-        World {
-            net,
-            d: Daemon::for_tests(tmp.path(), None, false),
-            _tmp: tmp,
-        }
-    }
-
-    /// Alice with a conversation with each of `others`.
-    fn with_contacts(others: &[&str], seed: u64) -> World {
-        let mut w = World::new(others, seed);
-        for o in others {
-            w.enroll(o);
-        }
-        w
-    }
-
-    fn npub(&self, who: &str) -> String {
-        npub_str(&self.net.npub(who))
-    }
-
-    fn run(&mut self, ms: u64) {
-        self.net.run_for(ms).expect("run");
-    }
-
-    /// Somebody's own inimd calls its node.
-    fn of(&mut self, who: &str, method: &str, p: Value) -> Answer {
-        let job = node_job(method, Some(&raw(&p))).expect("a node method")?;
-        self.net.call(who, |n, now| Ok(job(n, now))).expect("node")
-    }
-
-    /// Alice, with the owner token.
-    fn owner(&mut self, method: &str, p: Value) -> Answer {
-        let p = raw(&p);
-        let job = node_job(method, Some(&p)).expect("a node method")?;
-        let job = Gate::new(&self.d).owners(method, Some(&p), job);
-        self.net
-            .call("alice", |n, now| Ok(job(n, now)))
-            .expect("node")
-    }
-
-    /// The agent `id` of Alice.
-    fn agent(&mut self, id: &AgentId, method: &str, p: Value) -> Answer {
-        let gate = Gate::new(&self.d);
-        self.net
-            .call("alice", |n, now| {
-                Ok(gate.run(n, now, id, method, Some(&raw(&p))))
-            })
-            .expect("node")
-    }
-
-    /// A token for Alice's profile: `(capability, conversation)`.
-    fn token(&mut self, name: &str, rights: &[(&str, &str)], sends_per_min: u32) -> AgentId {
-        let give: Vec<GiveCapability> = rights
-            .iter()
-            .map(|(c, conv)| GiveCapability {
-                capability: (*c).to_owned(),
-                conv: (!conv.is_empty()).then(|| (*conv).to_owned()),
-                ttl_s: None,
-            })
-            .collect();
-        let found: Vec<Found> = named(&give)
-            .expect("rights")
-            .iter()
-            .map(|c| {
-                self.net
-                    .call("alice", |n, _| Ok(for_owner(n, c)))
-                    .expect("node")
-                    .expect("conversation")
-            })
-            .collect();
-        let now = self.net.now / 1000;
-        let new = NewAgent {
-            name: name.to_owned(),
-            sends_per_min,
-            expires_at: u32::MAX.into(),
-            rights: make_rights(&give, found, now).expect("rights"),
-        };
-        let mut c = self.d.core.lock().expect("core");
-        let (a, _) =
-            inim_core::agents::create(c.for_owner().expect("db"), now, &new).expect("agent");
-        self.d.agents.load(&c).expect("load");
-        a.id
-    }
-
-    /// `who` becomes a contact of Alice's by an invitation she accepts.
-    fn enroll(&mut self, who: &str) {
-        let i = self
-            .of("alice", "invite.create", json!({"auto_accept": true}))
-            .expect("invitation");
-        self.of(who, "invite.accept", json!({"uri": i["uri"]}))
-            .expect("request");
-        self.run(2 * MIN);
-    }
-
-    /// The 1:1 conversations of `who` with `with`, former ones too.
-    fn conversations(&mut self, who: &str, with: &str) -> Vec<String> {
-        let with = self.npub(with);
-        self.of(who, "contacts.list", json!({}))
-            .expect("contacts")
-            .as_array()
-            .expect("list")
-            .iter()
-            .filter(|c| c["npub"] == with.as_str())
-            .flat_map(|c| c["conversations"].as_array().expect("list").clone())
-            .map(|g| g.as_str().expect("hex").to_owned())
-            .collect()
-    }
-
-    fn texts(&mut self, who: &str, conv: &str) -> Vec<String> {
-        let m = self
-            .of(who, "messages.list", json!({"conv": conv, "limit": 1000}))
-            .expect("messages");
-        m["messages"]
-            .as_array()
-            .expect("list")
-            .iter()
-            .filter_map(|m| m["text"].as_str().map(str::to_owned))
-            .collect()
-    }
-
-    /// A group of Alice's with `members`.
-    fn group(&mut self, members: &[&str]) -> String {
-        let m: Vec<_> = members.iter().map(|w| self.net.npub(w)).collect();
-        let from = self.net.nodes[0].events.len();
-        self.net
-            .call("alice", |n, now| n.create_group("some", &m, &[], now))
-            .expect("group");
-        self.run(5 * MIN);
-        self.net.nodes[0].events[from..]
-            .iter()
-            .find_map(|e| match e {
-                NodeEvent::GroupCreated { group, .. } => Some(hex::encode(group)),
-                _ => None,
-            })
-            .expect("group.created")
-    }
-}
-
-/// An npub Alice never met.
-fn stranger(k: u8) -> String {
-    npub_str(&inim_wire::contact::npub_of(&[k; 32]).expect("npub"))
-}
+use crate::agents::{former, list_json, wait_events};
+use crate::node_api::event_json;
+use crate::world::*;
 
 fn ids(list: &Value) -> Vec<String> {
     list.as_array()
@@ -202,8 +18,6 @@ fn ids(list: &Value) -> Vec<String> {
         .map(|r| r["id"].as_str().expect("id").to_owned())
         .collect()
 }
-
-const DENIED: &str = "permission_denied";
 
 /// AG5: a right to read is for one conversation; everything outside it is
 /// one and the same answer.
@@ -487,8 +301,7 @@ fn ag7_contact_added_again() {
             let left = w
                 .net
                 .call("alice", |n, _| Ok(former(n, &agents)))
-                .expect("node")
-                .expect("former");
+                .expect("node");
             let l = list_json(&agents, &left, now, &d.agents);
             l.as_array()
                 .expect("list")
@@ -532,8 +345,9 @@ fn ag7_contact_added_again() {
     }
 }
 
-/// AG7, a larger group that came down to two: an npub names neither, not for
-/// a right either; each has its id.
+/// AG7, a larger group that came down to two: the npub names the contact's
+/// conversation, which the node keeps, for all of them; the other one has its
+/// id.
 #[test]
 fn ag7_two_present_conversations() {
     let mut w = World::with_contacts(&["bob", "carol"], 77);
@@ -553,25 +367,26 @@ fn ag7_two_present_conversations() {
     assert_eq!(both, [first.clone(), other.clone()].into());
 
     let text = |to: &str| json!({"to": to, "text": "to which?"});
-    let r = w.owner("send_message", text(&bob));
-    assert_eq!(refusal(&r).0, "ambiguous_conversation");
-    let r = w
+    let found = w
         .net
         .call("alice", |n, _| Ok(for_owner(n, &bob)))
         .expect("node");
-    let e = r.expect_err("no right by npub");
-    assert_eq!(e.app_code(), Some("ambiguous_conversation"));
-    let r = w.agent(&all, "send_message", text(&bob));
-    assert_eq!(refusal(&r).0, "ambiguous_conversation");
-    // whoever may see one of them is not told of the other
-    let r = w.agent(&one, "send_message", text(&bob));
-    assert_eq!(refusal(&r), (DENIED, Some("send")));
+    assert_eq!(hex::encode(found.expect("a right by npub").0), first);
+    let r = w.owner("send_message", text(&bob)).expect("the contact's");
+    assert_eq!(r["group"], first.as_str());
+    for id in [&all, &one] {
+        for to in [&bob, &first] {
+            let r = w.agent(id, "send_message", text(to)).expect("it too");
+            assert_eq!(r["group"], first.as_str());
+        }
+    }
     let r = w.agent(&one, "messages.list", json!({"conv": bob}));
-    assert_eq!(refusal(&r), (DENIED, Some("read")));
+    assert_eq!(r.expect("its own")["group"], first.as_str());
+    // whoever may see one of them is not told of the other
     let r = w.agent(&one, "send_message", text(&other));
     assert_eq!(refusal(&r), (DENIED, Some("send")));
-    w.agent(&one, "send_message", text(&first))
-        .expect("by its id");
+    let r = w.agent(&one, "messages.list", json!({"conv": other}));
+    assert_eq!(refusal(&r), (DENIED, Some("read")));
     // neither is a former one
     w.agent(&all, "send_message", text(&other))
         .expect("by its id");
@@ -586,6 +401,8 @@ fn ag7_two_present_conversations() {
 const ANYONE: &[&str] = &["node.started", "node.stopped", "node.failed"];
 const READ: &[&str] = &[
     "message",
+    "message.invalidated",
+    "message.restored",
     "group.created",
     "group.invited",
     "group.joined",
@@ -597,8 +414,6 @@ const READ: &[&str] = &[
     "group.ended",
     "group.returned",
 ];
-/// They do not say which conversation they belong to.
-const READ_ALL: &[&str] = &["message.invalidated", "message.restored"];
 const SEND: &[&str] = &["message.delivery", "message.not_delivered"];
 const CONTACTS: &[&str] = &[
     "contact.added",
@@ -683,7 +498,7 @@ fn may_see(who: &str, e: &Value, group: &str, own: bool) -> bool {
         || match who {
             "none" => false,
             "read one" => READ.contains(&t) && of_one,
-            "read all" => READ.contains(&t) || READ_ALL.contains(&t),
+            "read all" => READ.contains(&t),
             "send one" => SEND.contains(&t) && of_one,
             "send all" => SEND.contains(&t),
             "contacts" => CONTACTS.contains(&t),
@@ -721,8 +536,7 @@ fn ag9_every_type_of_event() {
     }
     let mut types = BTreeSet::new();
     for t in [
-        ANYONE, READ, READ_ALL, SEND, CONTACTS, APPROVALS, ADMIN, OWN_INVITE, OWN_SEARCH,
-        OWNER_ONLY,
+        ANYONE, READ, SEND, CONTACTS, APPROVALS, ADMIN, OWN_INVITE, OWN_SEARCH, OWNER_ONLY,
     ]
     .concat()
     {
@@ -735,9 +549,8 @@ fn ag9_every_type_of_event() {
                 "type": t, "npub": inviter, "invitation_id": object, "search_id": object,
                 "detail": "/home/alice/secret",
             });
-            // Events about invitations and the like name no conversation;
-            // these two do not say which one they belong to.
-            if !READ_ALL.contains(&t) && t != "contact.added" {
+            // the event of a contact does not say which one
+            if t != "contact.added" {
                 e["group"] = json!(g);
             }
             for (who, a) in &agents {
@@ -1264,13 +1077,6 @@ fn ag13_rates() {
 
 // ---- audit -------------------------------------------------------------------------
 
-fn audit_rows(w: &World, last: u32) -> Vec<audit::AuditEntry> {
-    let c = w.d.core.lock().expect("core");
-    let mut rows = audit::recent(c.for_agents().expect("db"), last).expect("audit");
-    rows.reverse();
-    rows
-}
-
 /// AG14: what is written down of every call that changes something, an
 /// agent's and the owner's, and what is not.
 #[tokio::test]
@@ -1294,7 +1100,7 @@ async fn ag14_audit() {
         let name = actor.map_or("owner".to_owned(), |a| audit::agent_actor(&a));
         let who = w.npub(contact);
         // texts and petnames of the owner are nobody's business
-        let quiet = ["send_message", "contacts.rename"];
+        let quiet = ["send_message", "messages.withdraw", "contacts.rename"];
         let mut step = |w: &mut World, method: &'static str, p: Value, keys: &[&'static str]| {
             let r = match actor {
                 Some(a) => w.agent(&a, method, p.clone()),
@@ -1340,11 +1146,17 @@ async fn ag14_audit() {
         w.run(2 * MIN);
         let words = |what: &str| format!("{MARK} {what} {k}");
         let friend = json!({"npub": who});
-        step(
+        let (m, _) = step(
             &mut w,
             "send_message",
             json!({"to": who, "text": words("text")}),
             &["bytes", "conversation", "message"],
+        );
+        step(
+            &mut w,
+            "messages.withdraw",
+            json!({"conv": who, "app_event_id": m["app_event_id"]}),
+            &["conversation", "gone", "has", "maybe", "message"],
         );
         step(
             &mut w,
@@ -1431,8 +1243,9 @@ async fn ag14_audit() {
     let locked = Err(crate::agents::locked());
     assert!(owner_row("invite.create", None, &locked).is_none());
     // none is missing, also not one that comes later
+    let gate = Gate::new(&w.d);
     for m in inim_ipc::METHODS {
-        let node = node_job(m.name, None).is_some();
+        let node = gate.owner_job(m.name, None).is_some();
         if m.mutating && node && need(m.name) != inim_ipc::agents::Need::Owner {
             assert!(methods.contains(m.name), "{} is not looked at here", m.name);
         }

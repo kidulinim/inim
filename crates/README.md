@@ -77,8 +77,10 @@ inim invite create --ttl 24h            # prints inim://i/… and the id
 inim invite accept 'inim://i/…'         # on the other side
 inim requests list | accept ID NPUB     # an `ask` invitation or a link queue
 inim contacts list | sas NPUB | rename NPUB NAME | revoke NPUB
-inim send --to npub1… --text "hello"    # or --stdin
-inim messages npub1…                    # JSON marks others' texts untrusted
+inim send --to npub1… --text "hello"    # or --stdin; prints the message's id
+inim send --to … --text … --idempotency-key K   # the same again sends nothing
+inim withdraw npub1… MESSAGE            # it goes to nobody any more
+inim messages npub1… [--ids]            # JSON marks others' texts untrusted
 inim events --follow                    # this run's events, one per line
 ```
 

@@ -203,7 +203,7 @@ fn right_line(r: &Value) -> String {
     }
     match r["state"].as_str() {
         None | Some("active") => {}
-        Some("former") => line += "  former: this contact has a new conversation",
+        Some("former") => line += "  former: the contact was added again since",
         Some(state) => line += &format!("  {state}"),
     }
     line

@@ -1,5 +1,6 @@
 //! The node methods of the owner API (Phase 4 WP5b; design:
 //! `docs/plans/p4-node-host.md`): parameters in, the node's own views out.
+//! Texts are sent and taken back in `texts.rs`.
 //!
 //! What leaves inimd: npubs (`npub1…`), ids (hex), states, lane numbers,
 //! times, and the texts people wrote — those of others marked
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use inim_ipc::{
     BoxReadingParams, BoxScreenParams, EnrollmentParams, IdParams, InviteAcceptParams,
     InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
-    RejectParams, RenameParams, RequestParams, RpcError, SearchStartParams, SendParams, UriParams,
+    RejectParams, RenameParams, RequestParams, RpcError, SearchStartParams, UriParams,
     parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
@@ -35,7 +36,7 @@ pub const INVITE_TTL_S: u64 = 600;
 /// Longest petname (characters).
 pub const PETNAME_MAX: usize = 64;
 /// How far a message of mine got at one recipient (Phase 5 patch 1).
-fn delivery_str(s: DeliveryState) -> &'static str {
+pub fn delivery_str(s: DeliveryState) -> &'static str {
     match s {
         DeliveryState::Queued => "queued",
         DeliveryState::Sent => "sent",
@@ -57,7 +58,7 @@ fn change_str(s: ChangeState) -> &'static str {
     }
 }
 
-fn delivery_json(d: &Delivery) -> Value {
+pub fn delivery_json(d: &Delivery) -> Value {
     json!({
         "npub": npub_str(&d.npub), "state": delivery_str(d.state), "reason": d.reason, "at": d.at,
     })
@@ -106,7 +107,7 @@ pub fn node_err(e: NodeError) -> RpcError {
     }
 }
 
-fn not_found(what: &str) -> RpcError {
+pub fn not_found(what: &str) -> RpcError {
     RpcError::app("not_found", format!("no such {what}"))
 }
 
@@ -413,38 +414,35 @@ fn groups_with(node: &Node, peer: &[u8; 32]) -> Result<Vec<Vec<u8>>, RpcError> {
     Ok(out)
 }
 
-/// The present 1:1 conversations with `peer`: without those from before it was
-/// last added, for a contact that comes back is a new acquaintance. One as a
-/// rule; none until the new one is there; more when a larger group has come
-/// down to the two of us.
-fn present_with(node: &Node, peer: &[u8; 32]) -> Result<Vec<Vec<u8>>, RpcError> {
-    let before = node.db().groups_before(peer).map_err(node_err)?;
-    let mut gs = groups_with(node, peer)?;
-    gs.retain(|g| !before.contains(g));
-    Ok(gs)
-}
-
-/// A conversation: a contact's npub (its one present 1:1 group) or a group id.
+/// A conversation: a contact's npub, of which the node knows which group is
+/// its conversation (`Node::conversation_with`), or a group id.
 pub fn resolve(node: &Node, conv: &str) -> Result<Vec<u8>, RpcError> {
     let conv = conv.trim();
     if conv.starts_with("npub1") {
         let pk = parse_npub(conv)?;
-        let mut gs = present_with(node, &pk)?;
-        return match gs.len() {
-            0 => Err(RpcError::app(
-                "no_conversation",
-                "no 1:1 conversation with this npub (not a contact yet?)",
-            )),
-            1 => Ok(gs.remove(0)),
-            _ => Err(RpcError::app(
+        if let Some(g) = node.conversation_with(&pk).map_err(node_err)? {
+            return Ok(g);
+        }
+        // Somebody met in a group was never added, so nothing says which of
+        // several groups of the two of us it would be.
+        let before = node.db().groups_before(&pk).map_err(node_err)?;
+        let mut gs = groups_with(node, &pk)?;
+        gs.retain(|g| !before.contains(g));
+        return Err(if gs.len() > 1 {
+            RpcError::app(
                 "ambiguous_conversation",
                 format!(
                     "{} conversations with this npub; give a group id: {}",
                     gs.len(),
                     gs.iter().map(hex::encode).collect::<Vec<_>>().join(", ")
                 ),
-            )),
-        };
+            )
+        } else {
+            RpcError::app(
+                "no_conversation",
+                "no 1:1 conversation with this npub (not a contact yet?)",
+            )
+        });
     }
     let g = hex::decode(conv)
         .map_err(|_| RpcError::invalid_params("a conversation is an npub1… or a group id (hex)"))?;
@@ -492,7 +490,9 @@ where
     Ok(Box::new(f))
 }
 
-/// The job of a node method, or `None` when `method` is not one.
+/// The job of a node method, or `None` when `method` is not one. Not here:
+/// `send_message` and `messages.withdraw`, which also need the profile's
+/// database (`crate::texts`).
 pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
     Some(match method {
         "invite.create" => (|| {
@@ -810,6 +810,7 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
             let _: NoParams = parse_params(raw)?;
             job(|n, now| {
                 let lanes = lane_numbers(n);
+                let former = n.former_conversations().map_err(node_err)?;
                 let rows = n.db().peer_lanes().map_err(node_err)?;
                 let mut out = Vec::with_capacity(rows.len());
                 for r in &rows {
@@ -824,6 +825,18 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                         "name": untrusted(&name),
                         "automated": profile.as_ref().and_then(|p| p.fields.automated),
                         "bootstrap": r.bootstrap_until.is_some_and(|t| t > now / 1000),
+                        // the one the npub names
+                        "conversation": n
+                            .conversation_with(&r.npub)
+                            .map_err(node_err)?
+                            .map(hex::encode),
+                        // those from before the contact was added again: only read
+                        "former": former
+                            .iter()
+                            .filter(|(_, k)| *k == r.npub)
+                            .map(|(g, _)| hex::encode(g))
+                            .collect::<Vec<_>>(),
+                        // every group of just the two of us
                         "conversations": groups_with(n, &r.npub)?.iter().map(hex::encode).collect::<Vec<_>>(),
                     }));
                 }
@@ -863,19 +876,6 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     .map_err(node_err)?
                     .ok_or_else(|| not_found("revocation"))?;
                 Ok(json!({ "npub": npub_str(&pk), "revocation": revocation_json(&st) }))
-            })
-        })(),
-        "send_message" => (|| {
-            let p: SendParams = parse_params(raw)?;
-            if p.text.is_empty() {
-                return Err(RpcError::invalid_params("empty text"));
-            }
-            job(move |n, now| {
-                let g = resolve(n, &p.to)?;
-                let id = n
-                    .send_text(&g, &p.text, now / 1000, now)
-                    .map_err(node_err)?;
-                Ok(json!({ "app_event_id": id, "group": hex::encode(&g), "state": "queued" }))
             })
         })(),
         "messages.list" => (|| {

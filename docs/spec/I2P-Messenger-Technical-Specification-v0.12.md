@@ -730,7 +730,8 @@ inim search start <npub> [--ttl 30d] [--name …] [--note …] | list | now <id>
 inim box reading [off|daily|hourly] | watch            # my own request box; off until switched on
 inim contacts list | show <npub> | revoke <npub>
 inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
-inim messages <conv> [--since CURSOR]
+inim withdraw <conv> <message>             # goes to nobody any more; says who has it or may have it
+inim messages <conv> [--ids] [--since CURSOR]
 inim events --follow [--since CURSOR]
 inim group create|add|remove|leave …
 inim transit show|set --enabled --share 20
@@ -747,11 +748,11 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Protocol:** JSON-RPC 2.0, newline-delimited, over stdio (`inim agent`) or a local Unix socket/named pipe with a strong local token. No network listener by default. A second socket (`inimd --agent-socket`, off by default) is for agents under another user or in a container; it never takes the owner token (added 2026-12-25, ADR-015).
 - **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`.
 - **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively.
-- **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state.
+- **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state. So a program that got no answer calls again with the same key, for seven days, also when the daemon was killed meanwhile; the key of a message that was withdrawn sends nothing any more (added 2026-12-25, ADR-015 §11).
 - **Typed outcomes:** every mutating call returns what happened (`queued`, `delivered`, `pending_router_confirmation`, `needs_approval`), never a bare "ok".
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.
 - **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.
-- **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
+- **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `idempotency_conflict`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
 - **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by conversation, with rate limits), `contacts.manage`, `invite.create`, `invite.accept`, `search` (looking for a person by npub, §6.5; added 2026-12-25), `approvals.resolve`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability. A right is for a conversation, not for a person: a contact that comes back is a new acquaintance (§6.5), and the owner gives it anew (ADR-015).
 - **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy.
 - **Two operating modes:** *owner mode* (the agent holds the identity and runs unattended; policies `auto_accept` allowed) and *delegate mode* (the agent acts on a human's profile under limited capabilities).

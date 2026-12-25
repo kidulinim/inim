@@ -130,6 +130,7 @@ struct Meter {
     calls: Bucket,
     node: Bucket,
     sends: Window,
+    withdrawals: Window,
     approaches: Window,
 }
 
@@ -465,6 +466,7 @@ impl Agents {
             calls: Bucket::full(CALLS, now),
             node: Bucket::full(NODE_TIME, now),
             sends: Window::default(),
+            withdrawals: Window::default(),
             approaches: Window::default(),
         }))
     }
@@ -507,6 +509,15 @@ impl Agents {
             m.sends.take(v.sends_per_min as usize, MINUTE, now)
         })
         .map_err(|s| too_much("too many texts", s))
+    }
+
+    /// One more text taken back: as many a minute as may be sent, counted
+    /// apart. Whoever has just sent too much is not to wait for it.
+    pub fn take_withdrawal(&self, v: &View, now: Duration) -> Result<(), RpcError> {
+        self.meter(&v.id, now, |m| {
+            m.withdrawals.take(v.sends_per_min as usize, MINUTE, now)
+        })
+        .map_err(|s| too_much("too many texts taken back", s))
     }
 
     /// One more person approached.
@@ -1021,17 +1032,16 @@ async fn create(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErr
     Ok(v)
 }
 
-/// The rights for a conversation its contact has left behind.
-pub fn former(n: &inim_node::Node, all: &[Agent]) -> Result<Vec<i64>, RpcError> {
-    let mut out = Vec::new();
-    for r in all.iter().flat_map(|a| &a.rights) {
-        if let (Scope::Conversation(g), None) = (&r.scope, r.revoked_at)
-            && agent_gate::is_former(n, g)?
-        {
-            out.push(r.id);
-        }
-    }
-    Ok(out)
+/// The rights for a conversation from before its contact was added again.
+pub fn former(n: &inim_node::Node, all: &[Agent]) -> Vec<i64> {
+    all.iter()
+        .flat_map(|a| &a.rights)
+        .filter(|r| match &r.scope {
+            Scope::Conversation(g) => r.revoked_at.is_none() && n.is_former(g),
+            _ => false,
+        })
+        .map(|r| r.id)
+        .collect()
 }
 
 /// `agents.list`: the agents, the revoked ones too, with the state of each
@@ -1067,7 +1077,7 @@ async fn list(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError
     let left: Vec<i64> = match &d.node {
         Some(node) if node.is_up() => {
             let all = all.clone();
-            let v = node_call(d, Box::new(move |n, _| former(n, &all).map(|f| json!(f)))).await?;
+            let v = node_call(d, Box::new(move |n, _| Ok(json!(former(n, &all))))).await?;
             serde_json::from_value(v).map_err(|e| RpcError::app("internal", e.to_string()))?
         }
         _ => Vec::new(),

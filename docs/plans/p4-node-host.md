@@ -146,10 +146,11 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 | `box.reading` {reading} | reads or sets whether my own box is read by itself: `off` (at first), `daily`, `hourly` | reading, read_at |
 | `box.screen` {shown} / `box.npub_copied` | my npub or my requests are on the screen, or I copied my npub: the box is read more often for a while | reading, read_at |
 | `blocklist.add` / `.remove` {npub}, `blocklist.list` | block (a contact is revoked too) | blocked, revoked, revocation |
-| `contacts.list` | contacts | npub, lane, petname, name (untrusted), automated, bootstrap, conversations |
+| `contacts.list` | contacts | npub, lane, petname, name (untrusted), automated, bootstrap, conversation (the one the npub names, or null), former (those from before the contact was added again: only read), conversations (all groups of just the two) |
 | `contacts.rename` {npub, petname} | local petname (1 … 64 characters, no control characters) | petname |
 | `contacts.revoke` {npub} / `contacts.revocation` {npub} | revoke; its typed result (§7.9 B.7) | revocation: state, applied, sessions_closed, router_confirmed, pending |
-| `send_message` {to, text} | to an npub (its one present 1:1 conversation: not one from before the contact was last added, ADR-015 §4) or a group id | app_event_id, group, state `queued` |
+| `send_message` {to, text, idempotency_key} | to an npub (the contact's conversation as the node keeps it: not one from before it was last added, nor another group of just the two, ADR-015 §4) or a group id; with a key the same call again sends nothing for seven days (ADR-015 §11) | app_event_id, group, state `queued`, repeated `false`, delivery; again: the same id, repeated `true`, the present state (`queued`, `sent`, `received`, `delivered`, `failed`, `withdrawn`) and delivery (npub, state, reason, at) |
+| `messages.withdraw` {conv, app_event_id} | takes back a text of mine: it goes to nobody any more (ADR-021 item 12) | app_event_id, group, state as in `send_message` (one that had failed stays `failed`), gone (nobody has it, and nobody will), maybe, has (npubs) |
 | `messages.list` {conv, limit=50, service} | the last messages, oldest first; never consumed; `service: false` leaves out what INIM's nodes write each other (kind 30078) | app_event_id, author, direction, kind, created_at, state, text, untrusted (incoming) |
 | `wait_events` {since, timeout_ms ≤ 60 000, limit, run} | events after `since`; long-poll | run, reset, gap, events, next |
 | `offers.policy` {policy} / `offers.list` / `offers.accept` / `offers.refuse` {npub} | transport offers (C2) | policy, npub, state |
@@ -160,7 +161,7 @@ Errors keep the core's codes (`locked`, `not_initialized`, `no_identity`,
 `no_open_search`, `conversation_closed`: the contact was added again, and
 this was its conversation before),
 `not_found`, `no_conversation`, `ambiguous_conversation`, `node_failed`,
-`access_revoked`, `engine`.
+`access_revoked`, `engine`, `idempotency_conflict`.
 
 What leaves `inimd`: npubs, ids, states, lane numbers, times and the texts
 people wrote — others' marked `untrusted: true` (§10.3, §10.5). Never a

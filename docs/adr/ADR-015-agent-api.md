@@ -2,8 +2,9 @@
 
 **Status: accepted** (Phase 6 author, 2026-12-24; first and second expert,
 2026-12-25, with corrections that are worked in): the access model (§1 … §8),
-implemented by patch P6.1, and the event rows of §10. §9 and §11 … §13 say
-where the later patches go.
+implemented by patch P6.1, and the event rows of §10. §11 is implemented by
+patch P6.2a and was amended with it (2026-12-25). §9, §12 and §13 say where the
+later patches go.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -50,7 +51,9 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
    conversations** with that npub. `send_message` and `messages.list` by npub
    then answer `ambiguous_conversation`, at both ends, for the owner too. The
    former conversation still carries texts both ways if both devices kept it.
-   `group_before` (migration `0010`) tells the two apart.
+   `group_before` (migration `0010`) tells the two apart. (As it was before
+   P6.1. Since Phase 5 patch 2b the node keeps which group is a contact's
+   conversation, and nothing leaves in the former one any more.)
 5. **A refusal tells something.** `messages.list` of a stranger answers
    `no_conversation`, `search.start` for a contact `already_contact`, for a
    blocked npub `blocked`.
@@ -91,6 +94,13 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
 12. **Events lost the id of what they are about.** The log wrote the number of
     the event over the field `id`, so nobody learnt which invitation or search
     was meant (read: `node_host.rs`, since Phase 4 patch 5b).
+13. **A call without an answer says nothing.** `inimd` was killed 24 times
+    while it sent a text; 12 calls had no answer, and some of these texts were
+    stored, some not. A program that sends such a text again had one of them
+    there twice, at both ends; the others only fell into the same second
+    (fact 6). MDK's own connector writes a key down when the text is sent, so
+    a crash before that sends it twice
+    ([send_idempotency.rs](https://github.com/marmot-protocol/mdk/blob/v0.23.0/crates/agent-connector/src/send_idempotency.rs)).
 
 ## Decision
 
@@ -188,7 +198,7 @@ is revoked by itself. No capability includes another.
 |---|---|---|---|
 | (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered) | `node.started`, `node.stopped`, `node.failed` (no detail) |
 | `read` | a conversation or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
-| `send` | a conversation or all, those to come as well | `send_message` | `message.delivery`, `message.not_delivered` |
+| `send` | a conversation or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
@@ -203,32 +213,40 @@ is revoked by itself. No capability includes another.
   display. A contact that was removed and added again is a new acquaintance,
   perhaps somebody who stole its `nsec` (ADR-005, patch D10, note 5): a new
   conversation, so no right passes over, and the owner decides anew.
-- **What an npub names**, for a right, for an agent and for the owner: of the
-  groups of just the two, those that are not from before the contact was last
-  added (`group_before`). None, also in the moment between the yes and the new
-  conversation: `no_conversation`. One: that one. More, when a larger group
-  has come down to the two: `ambiguous_conversation`, and no right is given;
-  each has its group id. (Rule of the second expert; once the node keeps for
-  each contact which conversation is its present one, it answers instead.)
+- **What an npub names**, for a right, for an agent and for the owner: the
+  conversation the node keeps for that contact, the group its enrollment made
+  (`Node::conversation_with`, Phase 5 patch 2b). None in the moment between
+  the yes and the new one, nor when others were invited into it:
+  `no_conversation`. A larger group that has come down to the two is a group
+  like any other and has its id. Somebody met in a group was never added: then
+  it is the only group of just the two, and with several
+  `ambiguous_conversation`, and no right is given.
 - **`read` opens the whole conversation**, also what was written before the
   right was given.
-- **`send` into a 1:1 conversation needs it to be the contact's present one.**
-  The former one would still reach that person (fact 4). `read` stays: what
-  was given to read was read.
+- **Nothing is written into a former conversation**, by nobody: the node
+  refuses it (`conversation_closed`), and what waited there has failed. An
+  agent that may send to all hears `former_conversation`; one whose right was
+  for that conversation is refused as anywhere outside its rights. `read`
+  stays: what was given to read was read.
+- **`contacts.list` tells them apart:** `conversation` is the one the npub
+  names, or `null`; `former` are those from before, which are only read;
+  `conversations` are all groups of just the two. An agent without
+  `contacts.manage` sees of all three what it may read. One that may read a
+  former one alone sees that it is one, and not that there is another.
 - **`approvals.resolve` is for a supervisor.** It reads the names and notes of
   strangers and lets them in. An agent that talks with people should not have
   it, or a note that asks for it opens the door.
-- `message.invalidated` and `message.restored` do not say yet which
-  conversation they belong to; until the second expert adds it, only an agent
-  that may read all sees them. `group.change` names no group while one is
-  being founded: then it is the owner's alone.
+- `group.change` names no group while one is being founded: then it is the
+  owner's alone.
 - **What INIM's nodes write each other** (kind 30078: profiles, new addresses,
   keys, the empty message in place of a withdrawn one) no agent gets, neither
   as an event nor in `messages.list`. There is nothing in it to read, and
   number and time would tell about the profile. The owner may leave it out too
   (`service: false`).
-- **Its own** invitations, requests and searches are those this token made;
-  `inimd` writes down who made which. Without `contacts.manage` an agent learns
+- **Its own** invitations, requests, searches and texts are those this token
+  made; `inimd` writes down who made which. To an agent with `read` another's
+  text is there to read, not to take back; asked for that, `inimd` answers as
+  if there were none. Without `contacts.manage` an agent learns
   nothing of the others: a list of invitations is a list of acquaintances. Nor
   does it take one over: where the node would answer with another's request on
   the same invitation, or end another's search for the same person, the agent
@@ -288,7 +306,7 @@ which does not lock by itself.
 | time until `hello`, on both sockets | 10 s |
 | calls of a token | 600 a minute, 100 at once |
 | time of a token on the node's thread | 15 s a minute, 5 s at once |
-| texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600 |
+| texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600; as many taken back, counted apart (P6.2a) |
 | people a token approaches: `invite.accept` and `search.start` together | 10 an hour |
 | open invitations of all agents together | 6 of the node's 8 |
 | open searches of all agents together | 24 of the node's 32 |
@@ -299,7 +317,8 @@ memory and outlast a lock. The owner has no limits, and what the shares leave
 is the owner's. Spec §10.5 asks for outgoing limits by default; the node's
 time is there because one call may read a long conversation and everybody
 waits for that thread. A person is counted before anything is answered, since
-a refusal says something about that person too.
+a refusal says something about that person too. A call that is made again with
+the key of the first one (§11) sends nothing and is not counted as a text.
 
 ### 8. Audit and error codes
 
@@ -319,13 +338,18 @@ a refusal says something about that person too.
   rejecting leaves nothing (AC-T-30).
 - Equal refusals within a minute become one row with a count. An agent's rows
   are the last 10 000 of that token; they push out no row of anybody else.
+- When a text is asked for again (§11) the first repetition gets a row
+  (`repeated`): that of the call before may say no more than `interrupted`. The
+  others get none: they change nothing, and with 600 of them a minute an agent
+  could push out its own rows. Never the key. The owner's own texts leave no
+  row.
 
 **Error codes.** The stable code stays the name in `error.data.code`. The
 numbers of INIM's own codes move by 1000, to −31000 … (`locked` −31002,
 `access_revoked` −31020), out of the range JSON-RPC and MCP keep for
 themselves (fact 8); the five standard numbers stay. New: `permission_denied`,
-with `needs`; later `approval_required` (P6.3) and `idempotency_conflict`
-(P6.2). `API_VERSION` stays 1: nothing is released, and P6.4 freezes what 1
+with `needs`, and `idempotency_conflict` (P6.2a); later `approval_required`
+(P6.3). `API_VERSION` stays 1: nothing is released, and P6.4 freezes what 1
 means.
 
 ### 9. Approvals (P6.3)
@@ -369,12 +393,13 @@ it are gone: 30 days are kept, and no more than 100 000 events.
 **The event is written in the transaction of what it reports.** That is the
 only way without a loss: written later, it falls into the gap of fact 7;
 written before, it reports what may not be. The transactions are the node's,
-so the second expert writes the table and the rows, in a small patch after
-P5.2:
+so the second expert wrote the table and the rows (Phase 5 patch 2b, migration
+`0014`; until P6.2b `inimd` gives no function, and nothing is kept):
 
 - `inimd` hands the node a function that turns a `NodeEvent` into a row (type,
-  conversation, subject, JSON); the form of the events stays in `inimd`. It is
-  pure: no database, no lock, no waiting. `None`: this one is not kept.
+  conversation, JSON); the form of the events stays in `inimd`. It is pure: no
+  database, no lock, no waiting. `None`: this one is not kept. The node adds
+  the time and the subject.
 - For the events of messages (`Message`, `Delivery`, `MessageInvalidated`,
   `MessageRestored`, `NotDelivered`) in the same transaction as the row of the
   message or the delivery. For the others right after their state. After a
@@ -383,7 +408,7 @@ P5.2:
 - The number of the row is the cursor and never given again; `inimd` writes
   its own events (`node.started`, `resync`) into the same table and drops the
   old ones.
-- `MessageInvalidated` and `MessageRestored` get their conversation and the
+- `MessageInvalidated` and `MessageRestored` name their conversation and the
   message's `app_event_id`; `Message` comes no more for kind 30078.
 - **A rejected request leaves no trace** (AC-T-30), not here either: the
   subject of an event names the request, and the node deletes its events in
@@ -393,30 +418,66 @@ P5.2:
 - After an unclean stop `inimd` adds the event `resync`: what is no message
   may have changed without an event; read the lists again.
 
-### 11. A text once and only once (P6.2)
+### 11. A text once and only once (P6.2a)
 
-`send_message` takes an `idempotency_key` (1 … 128 characters), from agents
-and from the owner (`inim send --idempotency-key`). For each of them `inimd`
-keeps, before the node gets the message: the key, a hash of conversation and
-text, the time and the random tag of the event.
+*Amended 2026-12-25, with the patch. Before, the same event was to be built and
+handed over again; now the node is asked whether it has the message. Nothing of
+the event has to be kept, and a message that was taken back cannot come back.*
 
-- The same key with the same text builds the *same* event again and hands it
-  to `send_app_event`, which changes nothing the second time (rows DL12,
-  fact 6). The answer has the first id and the present state. That holds
-  over a crash at any moment.
-- The same key with another text or conversation: `idempotency_conflict`.
-- A send the node refused frees its key. Keys live 7 days.
-- A message that was withdrawn before it left is forgotten by the node
-  (`Node::cancel_message`, Phase 5), and the same event would be sent anew. So
-  withdrawing marks the key as spent: its repetition answers "withdrawn" and
-  sends nothing (second expert).
+`send_message` takes an `idempotency_key` (1 … 128 characters, none a control
+character), from agents and from the owner (`inim send --idempotency-key`).
+**A program that got no answer makes the same call again**, as often as it
+likes, for seven days. So it does after an error that does not say what is the
+matter with the call (`node_failed`, `internal`, `storage`, `io`, `engine`):
+the text may have been stored.
+
+**Before the node gets a message, `inimd` writes down** the key, whose it is
+(each token's and the owner's are apart), the conversation, a hash of the text
+and the message's id. The node for its part stores a message of its own before
+anything else happens to it (Phase 5). Both rows lie in the same database, each
+written through before the next step. So whenever `inimd` dies, one of three
+things is found by the next call:
+
+| Found | Then |
+|---|---|
+| no key | nobody ever had the text: it is sent |
+| the key, and the node has no such message | nobody ever had it either: it is sent, as a new message |
+| the key and the message | that message is the answer: nothing is sent |
+
+- **The answer to a repetition** has the first id, `repeated: true` and where
+  the message stands now, in one word and per recipient: `queued`, `sent`,
+  `received`, `delivered`, `failed`, `withdrawn`. The conversation may be named
+  by npub the first time and by its id the second. The npub stands for the
+  conversation it named the first time: a contact that was added again since
+  has another one, and the repetition sends nothing into it.
+- The same key with another text or for another conversation:
+  `idempotency_conflict`. An agent whose right does not reach the conversation
+  is refused as without a key.
+- A send the node refused leaves nothing, and its key is free.
+- When something fails after the node has stored the text, the call still says
+  `queued`: it is stored, so it goes.
 
 These are the rules of the IETF draft for HTTP
 ([draft 09](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/09/)):
-the key decides, not the text. So every text gets a random tag (`salt`), of
-the owner too: two equal texts in one second are two messages. A reader that
-does not know the tag ignores it (Marmot: decoders do not police tag names,
+the key decides, not the text. So every text gets a random tag (`salt`, 8
+bytes), of the owner too: two equal texts in one second are two messages, and
+an id no longer lets somebody who sees only ids try out what the text was. A
+reader that does not know the tag ignores it (Marmot: decoders do not police
+tag names,
 [application-messages.md](https://github.com/marmot-protocol/marmot/blob/487afcd1a8e32a7a256a3f701fba23275f381f5f/foundation/application-messages.md)).
+
+**Taking a text back.** `messages.withdraw` (`inim withdraw`) is the node's
+`cancel_message` (Phase 5): the message goes to nobody any more. The answer
+says `gone`, when nobody has it and nobody will, or who may have it (`maybe`)
+and who has it (`has`); `already_sent` when it cannot be done without harm to
+the group. The owner takes back any text of the profile, an agent those it
+wrote itself, while its right to send there lasts.
+
+A message that is `gone` the node forgets, and then it looks as if it had never
+got it: the key would send the text anew (found by the second expert). So the
+key is marked **before** the node is asked to forget. A repetition then answers
+`withdrawn` and sends nothing, whatever text comes with it, for the hash of the
+text goes with the message.
 
 ### 12. Schema and freeze (P6.4)
 
@@ -510,6 +571,11 @@ server cannot do either.
   would lose a message; triggers hide the rule and are lost when a table is
   rebuilt.
 - **Recognizing a repeated text by the text:** saying "ok" twice is allowed.
+- **Writing the key down after the text was sent**, as MDK's connector does:
+  fact 13. **Keeping the event itself** to hand it over again: the text would
+  lie in a second place, and a withdrawn one would have to be removed from
+  there too.
+- **A key made by `inimd`:** whoever lost the answer lost that key as well.
 - **Handing INIM's error numbers through MCP, MCP over HTTP, an MCP server
   written by ourselves:** facts 8 and 9.
 - **Searching foreign texts for instructions:** see "Quoting is no wall".
@@ -517,7 +583,8 @@ server cannot do either.
 ## Verification
 
 P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
-in job `core`, the conversations on the simulated network. Register rows:
-AC-P6-D05 and D07 close with P6.1, AC-P6-D03 and D04 with P6.2, AC-P6-D06 and
+in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
+ON14, `inimd` killed while it works among them. Register rows: AC-P6-D05 and
+D07 close with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and
 AC-T-25 with P6.3, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26
 with P6.5, AC-MVP-09 on the stand with P6.6.

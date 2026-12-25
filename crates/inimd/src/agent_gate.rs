@@ -1,6 +1,7 @@
 //! What an agent's call may touch (ADR-015 §4, §5): checked on the node's
 //! thread, after the conversation was found and before anything is done, in
-//! one job with the method itself, which stays the one of `node_api`.
+//! one job with the method itself, which stays the one of `node_api` or, for
+//! texts, of `texts`.
 //!
 //! A refusal does not tell: a contact outside the agent's rights, a stranger
 //! and an id that does not exist get the same answer.
@@ -15,7 +16,7 @@ use inim_core::{Core, CoreError};
 use inim_ipc::agents::{Capability, need};
 use inim_ipc::{
     EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessagesParams, RpcError,
-    SearchStartParams, SendParams, parse_params,
+    SearchStartParams, WithdrawParams, parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::types::GroupId;
@@ -26,9 +27,10 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, Reach, View, Why};
-use crate::node_api::{node_err, node_job, parse_id16, parse_npub, resolve};
+use crate::node_api::{node_err, node_job, not_found, parse_id16, parse_npub, resolve};
 use crate::node_host::Job;
 use crate::server::{Daemon, core_err};
+use crate::texts::{Asked, key_conflict, parse_send, parse_withdraw};
 
 #[cfg(test)]
 mod tests;
@@ -43,7 +45,7 @@ pub struct Gate {
 // ---- conversations -------------------------------------------------------------
 
 /// The other one of a conversation of two.
-fn peer_of(n: &Node, group: &[u8]) -> Option<[u8; 32]> {
+pub fn peer_of(n: &Node, group: &[u8]) -> Option<[u8; 32]> {
     let members: BTreeSet<Vec<u8>> = n
         .host()
         .engine
@@ -62,18 +64,7 @@ fn peer_of(n: &Node, group: &[u8]) -> Option<[u8; 32]> {
         .and_then(|m| m.try_into().ok())
 }
 
-/// Whether `group` is a 1:1 conversation its contact has left behind: removed
-/// and added again, it has another one now, or will in a moment.
-pub fn is_former(n: &Node, group: &[u8]) -> Result<bool, RpcError> {
-    let Some(peer) = peer_of(n, group) else {
-        return Ok(false);
-    };
-    let before = n.db().groups_before(&peer).map_err(node_err)?;
-    Ok(before.iter().any(|g| g == group))
-}
-
-/// The conversation the owner names for a right, and whose it is. Several
-/// with one npub: the owner has to give the id of the one that is meant.
+/// The conversation the owner names for a right, and whose it is.
 pub fn for_owner(n: &Node, conv: &str) -> Result<(Vec<u8>, Option<[u8; 32]>), RpcError> {
     let g = resolve(n, conv)?;
     let peer = peer_of(n, &g);
@@ -97,10 +88,6 @@ fn raw_of<T: Serialize>(p: &T) -> Result<Box<RawValue>, RpcError> {
     serde_json::value::to_raw_value(p).map_err(|e| RpcError::app("internal", e.to_string()))
 }
 
-fn not_found(what: &str) -> RpcError {
-    RpcError::app("not_found", format!("no such {what}"))
-}
-
 /// The key of a request of mine: an invitation's id is its inviter's choice.
 fn request_key(id: &[u8; 16], inviter: &[u8; 32]) -> Vec<u8> {
     [&id[..], &inviter[..]].concat()
@@ -117,6 +104,18 @@ fn is_open(s: &SearchView) -> bool {
         s.state,
         SearchState::Placing | SearchState::Kept | SearchState::TodayOnly | SearchState::Blocked
     )
+}
+
+/// A call that may go on.
+#[derive(Default)]
+struct Passed {
+    /// Its parameters, if they are others than it came with: the conversation
+    /// as it was found, so that the method takes the very one that was checked.
+    params: Option<Box<RawValue>>,
+    /// What to do, if that is not what `node_api` does.
+    job: Option<Job>,
+    /// It changes nothing, and the audit log has what it asks about.
+    quiet: bool,
 }
 
 /// Whether the call changes something; two methods only read without their
@@ -141,7 +140,7 @@ impl Gate {
         }
     }
 
-    fn core<T>(&self, f: impl FnOnce(&Core) -> Result<T, CoreError>) -> Result<T, RpcError> {
+    pub fn core<T>(&self, f: impl FnOnce(&Core) -> Result<T, CoreError>) -> Result<T, RpcError> {
         // Only for a moment: nobody holds this lock while waiting for the
         // node's thread.
         let g = self
@@ -194,17 +193,21 @@ impl Gate {
         raw: Option<&RawValue>,
     ) -> Result<Value, RpcError> {
         // Its form first: a call that is not well-formed asked for nothing.
-        drop(node_job(method, raw).ok_or_else(|| RpcError::method_not_found(method))??);
+        let unknown = || RpcError::method_not_found(method);
+        drop(self.owner_job(method, raw).ok_or_else(unknown)??);
         let view = self.agents.view(id, now / 1000).map_err(Gone::error)?;
         let needs = need(method);
-        let params = if view.may(needs) {
+        let Passed { params, job, quiet } = if view.may(needs) {
             self.look(n, now, &view, method, raw)
         } else {
             Err(RpcError::permission_denied(needs.name()))
         }
         .map_err(|e| self.refused(id, method, e))?;
         let params = params.as_deref().or(raw);
-        let job = node_job(method, params).ok_or_else(|| RpcError::method_not_found(method))??;
+        let job = match job {
+            Some(job) => job,
+            None => node_job(method, params).ok_or_else(unknown)??,
+        };
         let act = || {
             let v = job(n, now)?;
             if let Some((kind, object)) = made_by(method, &v)
@@ -215,7 +218,7 @@ impl Gate {
             }
             Ok(v)
         };
-        let answer = if changes(method, raw) {
+        let answer = if changes(method, raw) && !quiet {
             self.written_down(now / 1000, id, method, params, act)?
         } else {
             act()?
@@ -243,9 +246,7 @@ impl Gate {
     }
 
     /// Whether the call may touch what it names; texts and people approached
-    /// are counted here. Returns the parameters to go on with, if they are
-    /// others: the conversation as it was found, so that the method takes the
-    /// very one that was checked.
+    /// are counted here.
     fn look(
         &self,
         n: &Node,
@@ -253,7 +254,7 @@ impl Gate {
         v: &View,
         method: &str,
         raw: Option<&RawValue>,
-    ) -> Result<Option<Box<RawValue>>, RpcError> {
+    ) -> Result<Passed, RpcError> {
         let own = |kind, object: &[u8]| self.agents.made_by(&v.id, kind, object);
         let agents = |kind, object: &[u8]| self.agents.made_by_an_agent(kind, object);
         match method {
@@ -262,21 +263,66 @@ impl Gate {
                 p.conv = hex::encode(reached(n, &v.read, &p.conv, "read")?);
                 // what the nodes write each other is nothing to read
                 p.service = Some(false);
-                return raw_of(&p).map(Some);
+                return Ok(Passed {
+                    params: Some(raw_of(&p)?),
+                    ..Passed::default()
+                });
             }
             "send_message" => {
-                let mut p: SendParams = parse_params(raw)?;
-                let g = reached(n, &v.send, &p.to, "send")?;
-                if is_former(n, &g)? {
-                    return Err(if v.send.all {
-                        RpcError::refused("former_conversation")
-                    } else {
-                        RpcError::permission_denied("send")
-                    });
-                }
-                self.agents.take_text(v, self.agents.clock())?;
+                let mut p = parse_send(raw)?;
+                let (g, quiet, job) = match self.asked(n, now, Some(&v.id), &p)? {
+                    Asked::Before(k) => {
+                        if !v.send.covers(&k.group) {
+                            return Err(RpcError::permission_denied("send"));
+                        }
+                        // Nothing is sent, so nothing is counted. The first
+                        // time there is a row, for the one of the call before
+                        // may say no more than that it was cut off; a row each
+                        // time would let an agent push out its others.
+                        (k.group.clone(), !k.first, self.known_job(k))
+                    }
+                    asked => {
+                        let g = reached(n, &v.send, &p.to, "send")?;
+                        if matches!(asked, Asked::Otherwise) {
+                            return Err(key_conflict());
+                        }
+                        // The node would refuse the owner too; an agent whose
+                        // right was for this one has none for the new one.
+                        if n.is_former(&g) {
+                            return Err(if v.send.all {
+                                RpcError::refused("former_conversation")
+                            } else {
+                                RpcError::permission_denied("send")
+                            });
+                        }
+                        self.agents.take_text(v, self.agents.clock())?;
+                        let send = parse_send(raw)?;
+                        (g.clone(), false, self.send_job(v.id, g, send))
+                    }
+                };
                 p.to = hex::encode(g);
-                return raw_of(&p).map(Some);
+                return Ok(Passed {
+                    params: Some(raw_of(&p)?),
+                    job: Some(job),
+                    quiet,
+                });
+            }
+            "messages.withdraw" => {
+                let (conv, id) = parse_withdraw(raw)?;
+                let g = reached(n, &v.send, &conv, "send")?;
+                // its own: of all others it hears what it hears of none
+                if self.text_by(&id)? != Some(v.id) {
+                    return Err(not_found("message"));
+                }
+                self.agents.take_withdrawal(v, self.agents.clock())?;
+                return Ok(Passed {
+                    params: Some(raw_of(&WithdrawParams {
+                        conv: hex::encode(&g),
+                        app_event_id: hex::encode(id),
+                    })?),
+                    job: Some(self.withdraw_job(g, id)),
+                    quiet: false,
+                });
             }
             "invite.create" => {
                 let p: InviteCreateParams = parse_params(raw)?;
@@ -306,7 +352,7 @@ impl Gate {
                     && own(Made::Request, &request_key(&i.id, &i.npub))
                 {
                     // its own, again: the node answers with the first one
-                    return Ok(None);
+                    return Ok(Passed::default());
                 }
                 self.agents.take_approach(&v.id, self.agents.clock())?;
                 // Somebody else's request is not to become this agent's: the
@@ -354,16 +400,27 @@ impl Gate {
             }
             _ => {}
         }
-        Ok(None)
+        Ok(Passed::default())
     }
 
-    /// The owner's own job. A public link may be asked again when a request
-    /// to it has ended: the new one is the owner's, whoever made the last.
-    pub fn owners(self, method: &str, raw: Option<&RawValue>, job: Job) -> Job {
-        let uri = match parse_params::<InviteAcceptParams>(raw) {
-            Ok(p) if method == "invite.accept" => p.uri,
-            _ => return job,
-        };
+    /// The owner's job for `method`; `None`: it is not one of the node's.
+    pub fn owner_job(&self, method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
+        if let Some(job) = self.text_job(method, raw) {
+            return Some(job);
+        }
+        let job = node_job(method, raw)?;
+        Some(match method {
+            "invite.accept" => job.and_then(|job| {
+                let p: InviteAcceptParams = parse_params(raw)?;
+                Ok(self.clone().asks_again(p.uri, job))
+            }),
+            _ => job,
+        })
+    }
+
+    /// A public link may be asked again when a request to it has ended: the
+    /// new one is the owner's, whoever made the last.
+    fn asks_again(self, uri: String, job: Job) -> Job {
         Box::new(move |n, now| {
             let ended = n
                 .preview_invitation(&uri, now)
@@ -401,17 +458,26 @@ impl Gate {
                 .and_then(|s| hex::decode(s).ok())
                 .is_some_and(|id| self.agents.made_by(&v.id, kind, &id))
         };
+        let covered = |g: &Value| {
+            g.as_str()
+                .and_then(|s| hex::decode(s).ok())
+                .is_some_and(|g| v.read.covers(&g))
+        };
         match method {
             "contacts.list" if !v.read.all => rows.retain_mut(|r| {
-                let Some(c) = r["conversations"].as_array_mut() else {
-                    return false;
-                };
-                c.retain(|g| {
-                    g.as_str()
-                        .and_then(|s| hex::decode(s).ok())
-                        .is_some_and(|g| v.read.covers(&g))
-                });
-                !c.is_empty()
+                // Not a word of another one: whoever may read a former
+                // conversation is not told that there is a new one.
+                if !covered(&r["conversation"]) {
+                    r["conversation"] = Value::Null;
+                }
+                let mut any = false;
+                for k in ["conversations", "former"] {
+                    if let Some(l) = r[k].as_array_mut() {
+                        l.retain(covered);
+                        any |= !l.is_empty();
+                    }
+                }
+                any
             }),
             "invite.list" => rows.retain(|r| own(r, Made::Invite)),
             "search.list" => rows.retain(|r| own(r, Made::Search)),
@@ -448,7 +514,7 @@ pub fn owner_row(
 ) -> Option<(Outcome, Value)> {
     let quiet = matches!(
         method,
-        "send_message" | "contacts.rename" | "box.screen" | "box.npub_copied"
+        "send_message" | "messages.withdraw" | "contacts.rename" | "box.screen" | "box.npub_copied"
     );
     let unheard = result.as_ref().is_err_and(|e| {
         matches!(
@@ -487,14 +553,24 @@ pub fn record_of(
     };
     let id = |v: &Value| v["id"].as_str().map(|s| json!(s));
     match method {
-        "send_message" => {
-            let g = a["group"].as_str().or(p["to"].as_str());
+        "send_message" | "messages.withdraw" => {
+            let conv = p["to"].as_str().or(p["conv"].as_str());
+            let g = a["group"].as_str().or(conv);
             put(
                 "conversation",
                 g.filter(|g| !g.starts_with("npub")).map(|g| json!(g)),
             );
-            put("message", a["app_event_id"].as_str().map(|m| json!(m)));
+            let id = a["app_event_id"].as_str().or(p["app_event_id"].as_str());
+            put("message", id.map(|m| json!(m)));
             put("bytes", p["text"].as_str().map(|t| json!(t.len())));
+            put(
+                "repeated",
+                a["repeated"].as_bool().filter(|r| *r).map(|r| json!(r)),
+            );
+            put("gone", Some(a["gone"].clone()));
+            for k in ["maybe", "has"] {
+                put(k, a[k].as_array().map(|l| json!(l.len())));
+            }
         }
         "contacts.rename" | "contacts.revoke" | "blocklist.add" | "blocklist.remove"
         | "offers.accept" | "offers.refuse" => put("npub", short(&p["npub"])),

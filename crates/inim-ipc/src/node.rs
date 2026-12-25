@@ -2,8 +2,7 @@
 //! `docs/plans/p4-node-host.md`). Ids are lowercase hex (16 bytes:
 //! invitations, links, requests; groups as stored), keys are `npub1…`
 //! (NIP-19). Names follow spec §10.2 / §10.3; they are frozen with the Agent
-//! API in Phase 6 (idempotency keys, capabilities and durable cursors come
-//! then).
+//! API in Phase 6 (patch P6.4).
 
 use serde::{Deserialize, Serialize};
 
@@ -144,6 +143,27 @@ pub struct RenameParams {
 pub struct SendParams {
     pub to: String,
     pub text: String,
+    /// The caller's own name for this text, 1 … 128 characters: the same call
+    /// again within seven days sends nothing and answers with the message
+    /// there is (ADR-015 §11). [`new_idempotency_key`] makes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+/// `messages.withdraw`: `conv` as `send_message`'s `to`, and the message's
+/// `app_event_id`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawParams {
+    pub conv: String,
+    pub app_event_id: String,
+}
+
+/// A key nobody has used: 32 random hex digits.
+pub fn new_idempotency_key() -> std::io::Result<String> {
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw).map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(hex::encode(raw))
 }
 
 /// `messages.list`: `conv` as `send_message`'s `to`; the last `limit`

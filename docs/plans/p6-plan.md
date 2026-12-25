@@ -2,11 +2,12 @@
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
-run 51695187946).
+run 51695187946), **P6.2a implemented**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
-first CI run (P6.1's are there); results into `p6-results.md`.
+first CI run (those of P6.1 and P6.2a are there); results into
+`p6-results.md`.
 
 Phase 4 gave `inimd` the methods of the node; the CLI uses them with the
 owner's token. Phase 6 opens the same methods to programs and AI agents, each
@@ -33,8 +34,8 @@ found by the expert named, and measured again here.
 | R-4 | `wait_events` is no activity, but **every call of a node method is, and it holds the idle lock off while it runs** (`node_call`, `Serving`): an agent that asks for messages every minute would keep a person's profile open for good | read: `server.rs` | ADR §6 |
 | R-5 | `info` shows paths, sockets and counters, events show npubs and ids of everything | read: `server.rs`, `node_api.rs` | ADR §4, §5 |
 | R-6 | Refusals tell whether an npub is a contact or blocked | measured | ADR §5 |
-| R-7 | **A contact removed and added again has two 1:1 conversations.** By npub, `send_message` and `messages.list` answer `ambiguous_conversation` from then on, at both ends, **for the owner too** | measured, both ways of coming back (both had removed each other; one asks again) | ADR §4; §5 below |
-| R-8 | **The former conversation still carries texts both ways** when both devices kept it. Spec §6.5 and ADR-005 (patch D10, note 5) say that it is only read from then on | measured | ADR §4; §5 below |
+| R-7 | **A contact removed and added again has two 1:1 conversations.** By npub, `send_message` and `messages.list` answer `ambiguous_conversation` from then on, at both ends, **for the owner too** | measured, both ways of coming back (both had removed each other; one asks again) | ADR §4; settled by P6.1 and P5.2b (§5 below) |
+| R-8 | **The former conversation still carries texts both ways** when both devices kept it. Spec §6.5 and ADR-005 (patch D10, note 5) say that it is only read from then on | measured | ADR §4; settled by P5.2b (§5 below) |
 | R-9 | Two equal texts in one second are one message | measured: 1 of 2 arrives; with a random tag 2 of 2 | ADR §11 |
 | R-10 | An event is lost when `inimd` dies between storing a message and handing the event out | measured: message there, event never | ADR §10 |
 | R-11 | The approval queue exists in part (`requests.*`, `offers.*`) and is the node's | read | ADR §9 |
@@ -46,26 +47,27 @@ found by the expert named, and measured again here.
 | R-17 | The directory of the agent socket can be swapped by whoever may write above it | review (first expert) | ADR §2 |
 | R-18 | A program of the same user that does not see the profile directory reads the owner token through `/proc/<pid>/root` and the memory through `/proc/<pid>/mem`, unless its process space is its own | review (first expert) | ADR §2 |
 | R-19 | Eight open invitations and 32 searches are all a profile has: one agent could hold them all. A search counts as a yes to a request that waits | review (first expert) | ADR §4, §7 |
-| R-20 | `group_before` leaves two present conversations with an npub when a larger group has come down to the two | review (second expert) | ADR §4 |
+| R-20 | `group_before` leaves two present conversations with an npub when a larger group has come down to the two | review (second expert) | ADR §4; settled by P5.2b: the node keeps which one is the contact's |
 | R-21 | `message` events and `messages.list` show what INIM's nodes write each other | review (second expert) | ADR §4 |
 | R-22 | **Events lose the id of the invitation or the search they are about:** the log writes the event's number over it | read: `node_host.rs`; found while the filter for an agent's own objects was written | `invitation_id`, `search_id` in `event_json` |
 | R-23 | `invite.accept` with an invitation that somebody else has used already answers with that request, `search.start` ends another's open search for the same person: an agent would take over what is not its own | read: `enroll.rs`, `search.rs` | ADR §4 |
+| R-24 | A text whose call had no answer is there twice when a program sends it again. A key written down after the text was sent, as MDK's connector does it, does not help when the program dies in between | measured: `inimd` killed 24 times while it sent; read: MDK v0.23.0 | ADR §11 (P6.2a) |
+| R-25 | Whether there is a message can be asked of the node after any crash: it stores its own messages first. So neither the event nor its tag has to be kept for a repetition, and a withdrawn text lies nowhere | read: `delivery.rs`; measured at each point of a send | ADR §11 (P6.2a) |
 
 ## 3. Patches
 
 | Patch | What | Needs | Register rows |
 |---|---|---|---|
 | **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
-| **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key) | P6.1 | AC-P6-D04; its part of AC-T-25 |
-| **P6.2b events that last** | the event log in the database, cursors over restarts, `resync` | P6.1; the event rows of the second expert (§5) | AC-P6-D03 |
+| **P6.2a one text, once** | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
+| **P6.2b events that last** | the event log in the database, cursors over restarts, `resync` | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
 | **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
-| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
+| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
 The order is the first expert's, with P6.2 in two parts: sending once and only
-once needs nobody and does not wait for the event rows. P6.2a and P6.2b may
-come in one patch if the rows are there in time. The node's own changes of a
+once does not wait for the event rows. The node's own changes of a
 group (`Node::changes`, `cancel_change`, Phase 5) get methods with the group
 methods of Phase 8. A patch that changes this list says so here.
 
@@ -232,9 +234,9 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | Who | What | For |
 |---|---|---|
 | second expert | consent to `resolve` in `node_api.rs`, with a rule for more than one present conversation (R-20): done in P6.1, row AG7 | P6.1 |
-| second expert | **the former conversation is only read**, as the specification says: the node refuses to write or change there (`conversation_closed`), from the transaction in which the new contact is accepted. It remembers for each contact which conversation is the present one (`Node::conversation_with`); `resolve` asks it from then on. In a small patch after P5.2 | R-7, R-8, R-20; no patch of Phase 6 waits for it |
-| second expert | **the events in the node's transactions** (ADR §10), the table `events` with them; the conversation and `app_event_id` in `MessageInvalidated` and `MessageRestored`; no `Message` for kind 30078. In the same patch | P6.2b |
-| second expert | the very same event handed to `send_app_event` again changes nothing (row DL12), but for a message withdrawn before it left | P6.2a |
+| second expert | **the former conversation is only read**, as the specification says: the node refuses to write or change there (`conversation_closed`), from the transaction in which the new contact is accepted. It remembers for each contact which conversation is the present one (`Node::conversation_with`). Done with P5.2b; `resolve`, the gate and `contacts.list` ask the node since P6.2a (row ON14) | R-7, R-8, R-20 |
+| second expert | **the events in the node's transactions** (ADR §10), the table `events` with them; the conversation and `app_event_id` in `MessageInvalidated` and `MessageRestored`; no `Message` for kind 30078. Done with P5.2b | P6.2b |
+| second expert | the node stores a message of its own before anything else happens to it (rows DL12, DL15), and can be asked whether it has it; one withdrawn before it left it forgets: his remark, ADR §11 is built on both | P6.2a |
 | second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
@@ -259,3 +261,126 @@ C1, `MIN_TESTS` raised, and in C8 the line `AG18 another user: ok` among those
 that have to be in the report, so that this row is never skipped in silence.
 Job `msrv` builds `inim-core`, `inim-ipc` and `inim-cli` as before. The stand
 is not touched before P6.6.
+
+## 8. P6.2a — design
+
+Decision and reasons: ADR-015 §11, for the conversations §4. Rows ON1 … ON14.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-core/migrations/0015_texts.sql` | new | the tables below |
+| `inim-core/src/texts.rs` | new | what a key was used for, who wrote a text; what is written before a send, after a refusal, for a repetition and for a withdrawal |
+| `inimd/src/texts.rs` | new | `send_message` (until now in `node_api.rs`) and `messages.withdraw`, for the owner and for agents; the `salt`; where a message stands, in one word |
+| `inimd/src/agent_gate.rs` | changed | the check hands on the job as well as the parameters; one way to the owner's jobs; a former conversation is one the node calls so; `contacts.list` cut in all three fields |
+| `inimd/src/node_api.rs` | changed | without `send_message`; three functions are shared; `resolve` asks `Node::conversation_with`; `conversation` and `former` in `contacts.list` |
+| `inim-ipc` | changed | `idempotency_key`, `messages.withdraw`, `idempotency_conflict` (−31023) |
+| `inim-cli/src/main.rs` | changed | `--idempotency-key`, `inim withdraw`, `inim messages --ids`; `inim contacts list` shows the former conversations |
+| `inimd/src/world.rs` | new, tests only | what the tests of `agent_gate.rs` and `texts.rs` share, moved out of the first |
+
+No new dependency.
+
+### Tables
+
+```sql
+CREATE TABLE text_keys (
+    actor         TEXT    NOT NULL,     -- 'owner' or 'agent:<id>'
+    key           TEXT    NOT NULL,
+    conversation  BLOB    NOT NULL,
+    peer          BLOB,                 -- whose npub names that conversation
+    message       BLOB    NOT NULL,     -- app event id
+    text_hash     BLOB,                 -- NULL: taken back and forgotten
+    taken         INTEGER NOT NULL DEFAULT 0,  -- 1: asked for again, or taken back
+    at            INTEGER NOT NULL,
+    PRIMARY KEY (actor, key)
+) STRICT;
+
+CREATE TABLE agent_texts (
+    message  BLOB    PRIMARY KEY,
+    agent    BLOB    NOT NULL REFERENCES agent_tokens (id) ON DELETE CASCADE,
+    at       INTEGER NOT NULL
+) STRICT;
+```
+
+### The steps of `send_message`
+
+All of them in one job on the node's thread, so no two calls meet.
+
+1. With a key: the row of this caller and key, not older than seven days.
+   - No row: a new text.
+   - The node has the message: the answer is that message, if text and
+     conversation are the same, else `idempotency_conflict`. The key is marked
+     (`taken`).
+   - The node has it not, and the key is not marked: nobody ever had it. Its
+     rows go; a new text.
+   - The node has it not, and the key is marked: it was taken back; `withdrawn`.
+2. For an agent: its right for the conversation of the row, or the one it
+   names; for a new text also the former conversation and the limit.
+3. A new text: the event with its `salt`; the rows of the key and of the
+   author, committed; `Node::send_app_event`. Refused by the node, which then
+   has nothing of it: both rows removed.
+4. An agent's row in the audit log, begun before step 3: for a new text and for
+   the first repetition, not for those after it.
+
+`messages.withdraw`: for an agent, whether it wrote the text, and the limit; the
+key marked; `Node::cancel_message`; when it is `gone`, the hash and the author
+removed.
+
+### Method and shapes
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "send_message",
+ "params": {"to": "npub1…", "text": "hello", "idempotency_key": "order 4711, paid"}}
+
+{"app_event_id": "8c1f…", "group": "5f0c…", "state": "delivered", "repeated": true,
+ "delivery": [{"npub": "npub1…", "state": "delivered", "reason": null, "at": 1798761600}]}
+```
+
+`messages.withdraw` {`conv`, `app_event_id`} answers
+
+```json
+{"app_event_id": "8c1f…", "group": "5f0c…", "state": "withdrawn",
+ "gone": false, "maybe": ["npub1…"], "has": []}
+```
+
+```text
+inim send --to CONV (--text … | --stdin) [--idempotency-key KEY]
+inim withdraw CONV MESSAGE
+inim messages CONV [--limit 50] [--ids]
+```
+
+Without the option `inim send` makes a key of its own, a new one for every
+command. When the text may have gone (no answer, or an error that does not say
+what is the matter with the call: `node_failed`, `internal`, `storage`, `io`,
+`engine`) it names that key: the same command with it finds out what became of
+the text and does not send it twice.
+
+`contacts.list` names the groups of each contact, for one that was added again:
+
+```json
+{"npub": "npub1…", "conversation": "91aa…", "former": ["5f0c…"],
+ "conversations": ["5f0c…", "91aa…"]}
+```
+
+### Traps
+
+- What a message of the profile is, only the node knows. Nothing here may
+  answer from its own table alone.
+- `gone` and "never sent" look the same at the node. The mark on the key is
+  what tells them apart, so it is set before the node is asked to forget.
+- A failure of `send_app_event` does not mean that nothing was stored.
+- What an agent may do without a limit of its own must not leave a row each
+  time: the log keeps its last 10 000, and it could push out what it did.
+- `state` in the first answer stays `queued`, whatever happened at once (row
+  WE8 of Phase 4's WP6 builds on it).
+- "It may have left" is said by the node as soon as it handed a datagram to
+  the transport, also when no router was there.
+- Whatever deletes messages one day has to call `texts::forget` for them, or a
+  key would send one anew.
+- The npub is kept with a key only when it names that conversation. Of another
+  group that has come down to the two it does not speak, neither the first
+  time nor later.
+- One thing has two names for now: the owner hears `conversation_closed` from
+  the node, an agent `former_conversation` (row AG7). P6.4 proposes one of
+  them before the API is frozen.

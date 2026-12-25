@@ -84,8 +84,114 @@ made better by it:
 
 - The former conversation takes the owner's texts when it is named by its
   group id, until the node refuses them (second expert, after P5.2). An
-  agent's are refused.
+  agent's are refused. *P5.2b: refused to everybody.*
 - `message.invalidated` and `message.restored` are shown only to an agent that
-  may read all, until they name their conversation (the same patch).
+  may read all, until they name their conversation (the same patch). *P5.2b:
+  they do.*
 - `agents.list` calls a right `former` only while the node runs.
 - The limits are by number, not by size (P6.4).
+
+## P6.2a — a text once and only once, a text taken back
+
+**Status:** implemented 2026-12-25 on Phase 4 WP6 (`99a5009`), which stands on
+P5.2b; CI run pending. It is to close AC-P6-D04; its part of AC-T-25
+("idempotent send") passes with it.
+
+### What a program can do now
+
+It sends a text with a key of its own. When no answer comes, because the
+connection broke or `inimd` was killed, it makes the same call again and learns
+which message there is and where it stands; nothing is sent twice, and nothing
+is lost. So it can also ask what became of a text without looking through the
+conversation. It takes back a text it wrote (`messages.withdraw`) and hears
+who has it, who may have it, or that nobody ever will.
+
+For the owner: `inim send` uses a key for every command and names it when the
+answer is lost, `inim withdraw`, `inim messages --ids`. Two equal texts within
+a second are two messages now; until now the second one vanished.
+
+An npub names the contact's conversation as the node keeps it since P5.2b.
+`contacts.list` says which one that is, and which are from before the contact
+was added again and only read; `inim contacts list` shows those.
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0015_texts.sql`; `texts.rs` |
+| `inim-ipc` | `idempotency_key`, `messages.withdraw`, `idempotency_conflict` (−31023) |
+| `inimd` | `texts.rs`: both methods, for the owner and for agents; `send_message` moved there from `node_api.rs`; the first answer keeps its fields and `queued`, and gets `repeated` and `delivery` |
+| `inimd`, on P5.2b | `resolve` and the check of a former conversation ask the node; `conversation` and `former` in `contacts.list`, cut to what an agent may read |
+| `inim-cli` | `--idempotency-key`, `inim withdraw`, `inim messages --ids`; the former conversations in `inim contacts list` |
+
+### Findings while building it
+
+1. **The event need not be kept.** The plan was to build the same event again
+   for a repetition, so its tag and time had to be kept. But the node can be
+   asked whether it has the message, after any crash, because it stores its own
+   messages before anything else. What is kept is an id and a hash; and what
+   was taken back lies nowhere any more.
+2. **"Taken back" and "never sent" look the same at the node.** The second
+   expert had seen that a withdrawn message would go out anew through its key.
+   The mark that tells the two apart has to be there *before* the node
+   forgets: written after it, a crash in between brings the message back (M55).
+3. **An error is not a refusal.** When the node fails after it has stored a
+   text, the text goes all the same. Answered as an error, the program would
+   have sent it again. The daemon asks the node before it says so.
+4. **A key says something about a conversation.** A repetition is answered to
+   an agent only as long as its right reaches the conversation, and a key used
+   for something else is reported only where it may send.
+5. **Repetitions could have wiped the trail.** They are no texts, so they have
+   no limit of their own; with a row each, 17 minutes of them would have pushed
+   an agent's own rows out of the audit log. Only the first one has a row, and
+   withdrawals are limited like texts.
+6. **With no router `inimd` says "may have it" of a text that never left the
+   machine**: the node counts a datagram as sent when it hands it to the
+   transport. It errs on the safe side. (Second expert, for information.)
+7. **Two rules for one thing disagreed.** P6.1 took a group for a former
+   conversation when its members were just the two and it was there before the
+   contact was added again. A group of three that one had left was refused to
+   agents by that rule, and P5.2b lets the owner write there. There is one
+   rule now, the node's (ON14).
+
+### How a real inimd gets a conversation without a router
+
+New with this patch, for whoever tests `inimd` as a process: the profile is
+made by the core, its keys are given to a node on the simulated network, which
+makes the conversation in the very databases of the profile; then `inimd` runs
+on it; then the simulated network carries what `inimd` left
+(`crates/inimd/tests/texts.rs`, `Alice`). One round takes seconds and no
+router.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| `inimd` killed 33 times while it sent | 24 calls without an answer; 14 of these texts were stored, 10 not; called again, each is there once at both ends |
+| `inimd` killed 32 times while it took a text back | 24 calls without an answer; 11 of these texts were gone; none was sent, whatever was called again |
+| the same without a key (before the patch) | 24 kills, 12 calls without an answer; one text of them twice at both ends, the others saved only by falling into the same second |
+| a text with a key, from the call to the answer | about 11 ms; one short transaction more than without |
+| the new tests | 22 of 455; about a minute of job `core` |
+| all tests as root, those of `inimd` also as a user with `sudo`, as on the runner | passed |
+| the stand's rows through `inimd`, RD1 … RD9, NE1 … NE9 and WP6's WE1 … WE13 with the audit WA1 … WA5, locally with the fork's router | PASS |
+
+### Broken on purpose
+
+Each of the 37 faults M39 … M75 in a copy of the tree, one at a time: **with
+the tests as delivered the row named failed every time.** So it did with those
+of P6.1 whose code has changed since (M7, M8, M10, M25, M26, M28). One row was
+made better by it: M45 (a repetition answered without the right) passed ON2 at
+first, because the agent of the test had lost its only right and was refused
+before the check. It keeps a right for somebody else now. With M47 (the key
+written down after the text) the killed `inimd` left texts twice as well, as it
+did before this patch.
+
+### What it does not do yet
+
+- `state` ends with `delivered`: that a person has read a text comes with the
+  read receipts of P5.5.
+- A failed message is sent again as a new text with a new key; the node's own
+  way (`send_again`, the same message) gets its method with P6.4.
+- What is withdrawn stays with whoever has it: no other device is asked to
+  delete anything.
+- For a text into a former conversation the owner hears `conversation_closed`,
+  an agent `former_conversation`. One of the two names goes before the API is
+  frozen (P6.4).

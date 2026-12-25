@@ -344,9 +344,8 @@ async fn dispatch(
     params: Option<Box<RawValue>>,
 ) -> Result<Value, RpcError> {
     let raw = params.as_deref();
-    if let Some(job) = crate::node_api::node_job(method, raw) {
-        let job = Gate::new(d).owners(method, raw, job?);
-        let r = node_call(d, job).await;
+    if let Some(job) = Gate::new(d).owner_job(method, raw) {
+        let r = node_call(d, job?).await;
         audit_owner(d, method, raw, &r).await;
         return r;
     }

@@ -180,6 +180,7 @@ pub fn rpc_code(app: &str) -> i64 {
         "access_revoked" => -31020,
         "engine" => -31021,
         "permission_denied" => -31022,
+        "idempotency_conflict" => -31023,
         _ => -31000,
     }
 }
@@ -219,6 +220,7 @@ pub const ERROR_CODES: &[&str] = &[
     "access_revoked",
     "engine",
     "permission_denied",
+    "idempotency_conflict",
 ];
 
 #[derive(Debug, Serialize)]
@@ -459,12 +461,17 @@ pub const METHODS: &[MethodSpec] = &[
     m(
         "send_message",
         true,
-        "send a text to a contact or a group; returns what happened",
+        "send a text to a contact or a group; with an idempotency_key once, however often it is called",
     ),
     m(
         "messages.list",
         false,
         "messages of a conversation (never consumed)",
+    ),
+    m(
+        "messages.withdraw",
+        true,
+        "take back a message of mine: it goes to nobody any more; says who has it or may have it",
     ),
     m(
         "wait_events",
@@ -770,9 +777,9 @@ mod tests {
         }
     }
 
-    /// AG20: the names of the errors are what they were, one more; the
-    /// numbers of INIM's own lie outside the range JSON-RPC and MCP keep for
-    /// themselves.
+    /// AG20: the names of the errors are what they were, and those of Phase 6
+    /// after them; the numbers of INIM's own lie outside the range JSON-RPC
+    /// and MCP keep for themselves.
     #[test]
     fn ag20_error_numbers() {
         const NAMES: &str = "parse_error invalid_request method_not_found invalid_params internal
@@ -781,7 +788,7 @@ mod tests {
             confirmation_required profile_header_invalid schema_too_new storage_integrity
             sqlcipher_unavailable unsupported storage io no_router refused not_found
             no_conversation ambiguous_conversation node_failed access_revoked engine
-            permission_denied";
+            permission_denied idempotency_conflict";
         assert_eq!(ERROR_CODES, NAMES.split_whitespace().collect::<Vec<_>>());
         let standard = [-32700, -32600, -32601, -32602, -32603];
         for (c, want) in ERROR_CODES.iter().zip(standard) {
@@ -795,6 +802,7 @@ mod tests {
             ("locked", -31002),
             ("access_revoked", -31020),
             ("permission_denied", -31022),
+            ("idempotency_conflict", -31023),
         ] {
             assert_eq!(rpc_code(c), n, "{c}");
         }

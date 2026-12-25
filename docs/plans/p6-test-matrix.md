@@ -108,7 +108,98 @@ the row named has to fail. The outcome goes into `p6-results.md`.
 | M37 | the npub of a rejected request in `detail` | AG14 |
 | M38 | the rights stay in memory after the lock | AG3 |
 
-## P6.2 … P6.6
+## P6.2a — a text once and only once, a text taken back
+
+Written 2026-12-25 with the patch, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §11; design: [p6-plan.md](p6-plan.md)
+§8.
+
+**Where the tests are**
+
+| Tests | What they run |
+|---|---|
+| `crates/inimd/src/texts/tests.rs` (**sim**) | the owner's and the agents' calls on the node's thread, as in P6.1; what these rows and AG5 … AG15 share is in `src/world.rs` |
+| `crates/inimd/tests/texts.rs` (**daemon**) | `inimd` as a process **on a profile that has a conversation**: that one is made on the simulated network, then `inimd` runs on the profile, attached to sockets where nothing listens, and in the end the simulated network carries what `inimd` left there, and Bob is asked what he got. `inim` against the same `inimd` |
+| `crates/inim-core/tests/texts.rs`, `tests/agents.rs` (**core**) | what is kept in the database; the migration |
+| `crates/inim-ipc`, unit tests (**ipc**) | method table, numbers |
+
+"The call again" is `send_message` with the same text, conversation and key.
+Rows of the simulated network are run by the owner and by an agent, unless
+they say otherwise. To make a text wait there, a change of the group is put
+before it that Bob, who is away, has to take first.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| ON1 | `on1_same_key_one_message`, `on1_one_word` (sim) | the owner and two agents send Bob the same text with the same key: three messages, for a key is its caller's own. The first answer has exactly `app_event_id`, `group`, `state` (`queued`), `repeated` (`false`) and `delivery`. The call again, 12 times in a row, by npub, by the group id, that in capitals or with spaces around it: the same fields, the first id, `repeated` `true`, `queued` or `sent`; once Bob has it `delivered`, in `delivery` too, also after the node was started anew. At both ends the text is there three times. For several recipients `state` is one word, as in the table of the test: how far it got where it got least far; `failed` when it is on its way to nobody and somebody does not get it; `withdrawn` |
+| ON2 | `on2_another_request_with_the_same_key` (sim), `ag20_error_numbers` (ipc) | the key with another text to Bob, by npub or id, with the same text and a space, or with the same text to Carol or to the group of three: `idempotency_conflict` (−31023), nothing is sent, and the call again answers as before. An agent that may write to Bob alone hears for any other conversation, for a stranger and for an unknown id the same bytes with the used key, with a new key and without one: refused, `needs` `send`. Without the right it does not hear of its own text either, also when it still may write to somebody else |
+| ON3 | `on3_a_crash_at_every_step` (sim), `on3_killed_while_sending` (daemon) | the node dies at each of the four points it passes while a text of several datagrams is sent (stored; encrypted, not frozen; frozen, not sent; between two datagrams): the call again finds the message, and it arrives. When only the key was written, and the node never got the text: the call again sends it, as a new message, and nothing is left of the first try. **`inimd` is killed (`SIGKILL`) while it answers, each time a bit later, until 24 calls had no answer**, every second one an agent's; it is started and the call made again: every call is answered, a text whose first call was answered has the first id, no two texts have one id, and at the end Alice and Bob have each text once; the audit log names every text of the agent, also when the row of its first call is `interrupted`. The report says how many of the 24 had been stored |
+| ON4 | `on4_refused_or_stored` (sim) | a text the node refuses (`access_revoked`) leaves no row, neither of the key nor of its author, with and without a key; the key works for another text to somebody else. When the node fails after it stored the text (a trigger in its database): the answer is `queued`, the message goes after a restart, once, and the call again has its id |
+| ON5 | `on5_equal_texts` (sim) | two equal texts in the same second without a key, and two with two keys, from the owner and from an agent, to Bob and to the group of three: 16 messages with 16 ids, and every member has all it should have. Every text has one tag, `salt`, with 16 hex digits, and no two have the same |
+| ON6 | `on6_a_key_ends` (sim), `on6_seven_days_to_the_second` (core) | a key is known for seven days less a second, and not after seven days: then the same call sends anew, and the old row is gone. With every text up to 100 ended keys go. Who wrote a text is not forgotten with the key |
+| ON7 | `on7_withdraw` (sim) | a text Bob has: `gone` `false`, `has` names him, `state` `delivered`; he keeps it. One that left for him while he is away: `maybe` names him, `withdrawn`; the same when it is asked twice; the call again says `withdrawn`; when he is back he does not get it. In the group of three: `has` names Carol, `maybe` Bob, `withdrawn`. After the group has moved on: refused, `already_sent`, and the text arrives. One that waits: `gone`, it is no longer in Alice's list and Bob never gets it; asked again: `not_found`. `not_found` too: an id of another conversation, an unknown id, a text of Bob's, a message of the nodes (kind 30078). An id that is not 64 hex digits: `invalid_params` |
+| ON8 | `on8_a_withdrawn_key_is_spent` (sim), `on8_killed_while_taking_back` (daemon) | after a text is `gone` its key answers `withdrawn` with its id, with the same text and with another one, and sends nothing; for another conversation it is a conflict; no hash of the text and no row of its author is left. The same when `inimd` died after the node had forgotten the text and before the hash was removed: the next call removes it. **`inimd` is killed while it takes a waiting text back, each time a bit later, until 24 calls had no answer:** the call again with the text's key has its id, `queued` or `withdrawn`, never a new message; asked again the text is taken back; Bob gets none of them, and everything else |
+| ON9 | `on9_an_agents_own` (sim) | an agent takes back its texts, with and without a key, also after the node was started anew. Another agent with the same rights, an unknown id and a text of the owner's: the same bytes, `not_found`, and the text goes. Outside of its right and with `read` alone it is refused, `needs` `send`; so is its own text when the right is gone. The owner takes back an agent's |
+| ON10 | `on10_limits_and_audit` (sim), `on10_what_is_kept_of_a_text` (core), `ag14_audit` (sim) | an agent with two texts a minute: 30 calls again, a conflict and a withdrawal are no texts; the third text is `rate_limited` and its key free, a minute later it is sent. Two withdrawals a minute, the third is `rate_limited`. In the audit log the first call again has a row with `repeated`, the other 29 have none; a withdrawal has `gone` and the numbers of `maybe` and `has`; there is no row for the conflict, none of the owner's calls, no key and no text. In the two new tables there is nothing of a text but the hash over a domain string and the text, with an agent that is none no row at all |
+| ON11 | `on11_form` (sim) | a key has 1 … 128 characters, of any script, none a control character: else `invalid_params`. A key `inim` makes is 32 hex digits, 100 of them all different |
+| ON12 | `on12_cli`, `on12_no_answer` (daemon) | `inim send` twice: two messages; with `--idempotency-key` twice: one, and the second says `sent before`; as JSON too; with another text: exit status 1. `inim messages --ids` shows each id once, without `--ids` none. `inim withdraw` says who may have the text, or that nobody has it; that as JSON too; again: exit status 1, `no such message`. When the text may have gone, because `inimd` died before it answered or answers `node_failed` or `storage`, `inim send` ends with status 1 and names the key it had used; when it is refused, not |
+| ON13 | `on13_existing_profile` (core), `ag22_existing_profile` (core) | a profile left by each earlier migration, with a row in each of its tables, opens: the two new tables are there and empty, every other table has the rows it had, also when it is opened a second time. Row P1 as it is |
+| ON14 | `on14_added_again`, `on14_met_in_a_group` (sim), `on14_contacts_list` (cli) | the owner and an agent, whose rights are for this one conversation, each have a text with Bob, by his npub; he removes Alice; a second text of each leaves and does not arrive, a third waits behind a change of the group. He asks again and she accepts. **Between her yes and the new conversation, and when it is there:** the call again, by npub and by the former id, has the first id and the former conversation: `delivered` for the text he has, `failed` with `conversation_closed` for the others. A new text by the former id: `refused`, `conversation_closed`, no row is left of it; its key then sends by npub, into the new one. `contacts.list` has for the owner, and for an agent that may read all, `conversation` (`null`, then the new one), `former` (the former one) and all of them in `conversations`; for the agent with rights for the former one that one alone, `conversation` `null`; for one with rights for the new one that one alone and `former` empty. Taken back: the one that waited is `gone`, and the call again says `withdrawn`; of the one that had left `maybe` names Bob, and it stays `failed`. Bob gets the first texts in the former conversation, the new one in the new, and nothing else. **A group with Bob and Carol from which Carol was removed before all this** is in `conversations`, for who may read all, and never `conversation` or `former`; the owner and an agent that may send to all write there as before, by its id; a key used there is a conflict by Bob's npub, and by that id it is known. **Somebody met in a group and never added:** when the two are alone in one group her npub names it, for the owner, for an agent that may send to all, and for a right; when in two, `ambiguous_conversation` with both ids, and no right is given; by its id each works, and a key used before keeps its conversation. `inim contacts list` shows the former conversation and its id |
+
+**Rows of P6.1 that see the patch:** AG4 (`messages.withdraw` in the table:
+`send`), AG14 (the withdrawal among the calls), AG20 (one name more). Their
+criteria stay. AG5 … AG15 go through the same jobs as before; those for texts
+are in `texts.rs` now. **AG7:** the node keeps which conversation is a
+contact's own (P5.2b), so what its criterion says for that case holds: of the
+two groups with Bob his npub names that one, for the owner, for an agent that
+may send to all, for a right, and for the agent with a right for it; two groups
+that nothing tells apart are in row ON14. The reason an agent hears stays
+`former_conversation`. **AG9:** `message.invalidated` and
+`message.restored` name their conversation, so `read` for one conversation
+shows those of that one, as ADR-015 §4 has it.
+
+**To be broken on purpose** before the delivery, as in P6.1:
+
+| # | Broken | Row |
+|---|---|---|
+| M39 | the key is not looked up | ON1 |
+| M40 | the owner's and the agents' keys are one | ON1 |
+| M41 | a repetition always says `queued` | ON1 |
+| M42 | the npub does not name the conversation of a key | ON1 |
+| M43 | the text is not compared | ON2 |
+| M44 | the conversation is not compared | ON2 |
+| M45 | a repetition is answered without the right | ON2 |
+| M46 | the conflict is answered before the right is looked at | ON2 |
+| M47 | the key is written down after the node has the text | ON3 |
+| M48 | a key without its message is taken for sent | ON3 |
+| M49 | a refused text leaves its rows | ON4 |
+| M50 | a failure after the text was stored is an error, and frees the key | ON4 |
+| M51 | no `salt` | ON5 |
+| M52 | keys do not end | ON6 |
+| M53 | who wrote a text goes with the key | ON6 |
+| M54 | a message of the nodes can be taken back | ON7 |
+| M55 | the key is not marked before the text is taken back | ON8 |
+| M56 | the hash stays when the text is gone | ON8 |
+| M57 | whoever may send takes back anybody's text | ON9 |
+| M58 | who wrote it is written down only with a key | ON9 |
+| M59 | a repetition counts as a text | ON10 |
+| M60 | the key in `detail` | ON10 |
+| M61 | the row does not say that it is a repetition | ON10 |
+| M62 | a key may have any length | ON11 |
+| M63 | `inim send` makes no key | ON12 |
+| M64 | `inim send` does not name its key | ON12 |
+| M65 | every repetition has a row | ON10 |
+| M66 | withdrawals have no limit | ON10 |
+| M67 | a repetition has no row at all | ON3 |
+| M68 | an npub names a conversation by its members, and not the one the node keeps | AG7 |
+| M69 | an agent is told which conversation is the new one | ON14 |
+| M70 | an agent is told of a former one it may not read | ON14 |
+| M71 | a key used in another group of the two is found by the npub | ON14 |
+| M72 | the call again by npub goes by the present conversation | ON14 |
+| M73 | the rights for a former conversation are shown as active | AG7 |
+| M74 | `conversation` in `contacts.list` is any group of the two | ON14 |
+| M75 | of two groups with somebody who was never added the first is taken (M27 until now) | ON14 |
+
+## P6.2b … P6.6
 
 Written before the first CI run of each patch. What each has to show is in
-[p6-plan.md](p6-plan.md) §3 and ADR-015 §9 … §13.
+[p6-plan.md](p6-plan.md) §3 and ADR-015 §9, §10, §12, §13.

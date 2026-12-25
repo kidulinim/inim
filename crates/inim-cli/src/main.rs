@@ -27,7 +27,7 @@ use inim_ipc::{
     ExportIdentityParams, IdParams, ImportIdentityParams, InitializeParams, InviteAcceptParams,
     InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
     RejectParams, RenameParams, RequestParams, SearchStartParams, SendParams, UnlockParams,
-    UriParams, WaitEventsParams,
+    UriParams, WaitEventsParams, WithdrawParams,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -166,12 +166,28 @@ enum Cmd {
         /// Read the text from stdin (up to 256 KiB).
         #[arg(long)]
         stdin: bool,
+        /// Your own name for this text (1 … 128 characters): the same command
+        /// again within seven days sends nothing and shows where the message
+        /// stands. Without it, every command is a new message.
+        #[arg(long, value_name = "KEY")]
+        idempotency_key: Option<String>,
+    },
+    /// Take back a message of mine: it goes to nobody any more. Whoever has
+    /// it keeps it.
+    Withdraw {
+        /// The conversation (npub or group id).
+        conv: String,
+        /// The message's id: `inim send` shows it, and `inim messages --ids`.
+        message: String,
     },
     /// Messages of a conversation (npub or group id), oldest first.
     Messages {
         conv: String,
         #[arg(long, default_value_t = 50)]
         limit: u32,
+        /// Show the id of each message.
+        #[arg(long)]
+        ids: bool,
     },
     /// Events of this inimd run; --follow keeps printing them.
     Events {
@@ -945,7 +961,12 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 ContactsCmd::Blocked => c.call("blocklist.list", &NoParams {})?,
             })
         }
-        Cmd::Send { to, text, stdin } => {
+        Cmd::Send {
+            to,
+            text,
+            stdin,
+            idempotency_key,
+        } => {
             let text = match (text, stdin) {
                 (Some(t), false) => t.clone(),
                 (None, true) => {
@@ -962,15 +983,33 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 }
                 _ => return Err(Fail::Usage("give --text \"…\" or --stdin".into())),
             };
-            Ok(access.connect()?.call(
-                "send_message",
-                &SendParams {
-                    to: to.clone(),
-                    text,
-                },
-            )?)
+            let key = match idempotency_key {
+                Some(k) => k.clone(),
+                None => inim_ipc::new_idempotency_key().map_err(|e| Fail::Other(e.to_string()))?,
+            };
+            let p = SendParams {
+                to: to.clone(),
+                text,
+                idempotency_key: Some(key.clone()),
+            };
+            access.connect()?.call("send_message", &p).map_err(|e| {
+                if may_have_gone(&e) {
+                    eprintln!(
+                        "inim: the text may be on its way, or not. The same command with \
+                         --idempotency-key {key} finds out, and does not send it twice"
+                    );
+                }
+                e.into()
+            })
         }
-        Cmd::Messages { conv, limit } => Ok(access.connect()?.call(
+        Cmd::Withdraw { conv, message } => Ok(access.connect()?.call(
+            "messages.withdraw",
+            &WithdrawParams {
+                conv: conv.clone(),
+                app_event_id: message.clone(),
+            },
+        )?),
+        Cmd::Messages { conv, limit, .. } => Ok(access.connect()?.call(
             "messages.list",
             &MessagesParams {
                 conv: conv.clone(),
@@ -1061,6 +1100,19 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
     }
 }
 
+/// Whether a text may have gone out although this was the answer, or none
+/// came. Every other error says what is the matter with the call.
+fn may_have_gone(e: &ClientError) -> bool {
+    match e {
+        ClientError::Connect(_) => false,
+        ClientError::Io(_) | ClientError::Protocol(_) => true,
+        ClientError::Rpc(r) => matches!(
+            r.app_code(),
+            Some("internal" | "storage" | "storage_integrity" | "io" | "node_failed" | "engine")
+        ),
+    }
+}
+
 /// `inim events --follow`: long-polls and prints each event as it comes,
 /// until interrupted. A restarted inimd starts its numbering over: the
 /// client follows (`reset`).
@@ -1137,7 +1189,7 @@ fn event_line(e: &Value) -> String {
     )
 }
 
-fn render_messages(v: &Value) -> String {
+fn render_messages(v: &Value, ids: bool) -> String {
     let mut out = vec![format!("conversation {}", s(&v["group"]))];
     for m in v["messages"].as_array().into_iter().flatten() {
         let who = if m["direction"] == "out" {
@@ -1149,14 +1201,33 @@ fn render_messages(v: &Value) -> String {
             Some(t) => clean(t),
             None => format!("(kind {})", s(&m["kind"])),
         };
+        let id = match ids {
+            true => format!("{} ", s(&m["app_event_id"])),
+            false => String::new(),
+        };
         out.push(format!(
-            "{} {:<9} {}: {}",
+            "{id}{} {:<9} {}: {}",
             s(&m["created_at"]),
             s(&m["state"]),
             who,
             text
         ));
     }
+    out.join("\n")
+}
+
+/// What `inim withdraw` did.
+fn render_withdrawn(v: &Value) -> String {
+    if v["gone"] == true {
+        return "taken back: nobody has it, and nobody will".into();
+    }
+    let who = |k: &str| {
+        let l: Vec<String> = v[k].as_array().into_iter().flatten().map(s).collect();
+        (!l.is_empty()).then(|| l.join(", "))
+    };
+    let mut out = vec!["it goes to nobody any more".to_owned()];
+    out.extend(who("maybe").map(|l| format!("may have it: {l}")));
+    out.extend(who("has").map(|l| format!("has it: {l}")));
     out.join("\n")
 }
 
@@ -1170,7 +1241,11 @@ fn render_contacts(v: &Value) -> String {
                 Some(p) => clean(p),
                 None => shown(&c["name"]),
             };
-            format!("{}  lane {}  {}", s(&c["npub"]), s(&c["lane"]), label)
+            let mut line = format!("{}  lane {}  {}", s(&c["npub"]), s(&c["lane"]), label);
+            for g in c["former"].as_array().into_iter().flatten() {
+                line += &format!("\n  before it was added again, only read: {}", s(g));
+            }
+            line
         })
         .collect();
     if rows.is_empty() {
@@ -1381,8 +1456,16 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
             .unwrap_or_else(|| "nobody (inim search start <npub>)".into()),
         Cmd::Search { .. } => search_line(v),
         Cmd::Box { action } => render_box(action, v),
-        Cmd::Send { .. } => format!("{} ({})", s(&v["app_event_id"]), s(&v["state"])),
-        Cmd::Messages { .. } => render_messages(v),
+        Cmd::Send { .. } => {
+            let before = if v["repeated"] == true {
+                "sent before, "
+            } else {
+                ""
+            };
+            format!("{} ({before}{})", s(&v["app_event_id"]), s(&v["state"]))
+        }
+        Cmd::Withdraw { .. } => render_withdrawn(v),
+        Cmd::Messages { ids, .. } => render_messages(v, *ids),
         Cmd::Contacts {
             action: ContactsCmd::List,
         } => render_contacts(v),
@@ -1513,5 +1596,19 @@ mod tests {
         let line = event_line(&e);
         assert!(line.contains("message") && line.contains("group=ab"));
         assert!(!line.contains('\u{1b}'), "{line}");
+    }
+
+    /// ON14: where the conversation from before a contact was added again is.
+    #[test]
+    fn on14_contacts_list() {
+        let c = |former: Value| serde_json::json!([{ "npub": "npub1b", "lane": 3, "petname": "Bob", "former": former }]);
+        assert_eq!(
+            render_contacts(&c(serde_json::json!([]))),
+            "npub1b  lane 3  Bob"
+        );
+        assert_eq!(
+            render_contacts(&c(serde_json::json!(["5f0c"]))),
+            "npub1b  lane 3  Bob\n  before it was added again, only read: 5f0c"
+        );
     }
 }

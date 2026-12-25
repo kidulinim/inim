@@ -310,10 +310,24 @@ const HISTORY: &str = "schema_migrations";
 /// loses nothing.
 #[test]
 fn ag22_existing_profile() {
-    const NEW: [&str; 3] = ["agent_made", "agent_permissions", "agent_tokens"];
+    adds(
+        "agents",
+        &["agent_made", "agent_permissions", "agent_tokens"],
+    );
+}
+
+/// ON13: and so it does one that remembers what was sent.
+#[test]
+fn on13_existing_profile() {
+    adds("texts", &["agent_texts", "text_keys"]);
+}
+
+/// The migration `name` adds the tables `new`, empty, to a profile of each
+/// earlier version, and every other table keeps its rows.
+fn adds(name: &str, new: &[&str]) {
     let at = MIGRATIONS
         .iter()
-        .position(|m| m.name == "agents")
+        .position(|m| m.name == name)
         .expect("the migration");
     let count = |c: &Connection, t: &str| -> i64 {
         c.query_row(&format!("SELECT count(*) FROM \"{t}\""), [], |r| r.get(0))
@@ -334,7 +348,7 @@ fn ag22_existing_profile() {
         assert!(old.iter().all(|(t, n)| *n > 0 || panic!("{t} is empty")));
         for _ in 0..2 {
             migrations::migrate(&mut c, &MIGRATIONS[..=at], NOW).expect("the new one");
-            for t in NEW {
+            for t in new {
                 assert_eq!(count(&c, t), 0, "{t} from version {from}");
             }
             for (t, n) in &old {
