@@ -1,0 +1,112 @@
+   Compiling inim-i2cp v0.1.0 (/home/runner/work/inim/inim/crates/inim-i2cp)
+   Compiling inim-transport-api v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport-api)
+   Compiling inim-els v0.1.0 (/home/runner/work/inim/inim/crates/inim-els)
+   Compiling inim-node v0.1.0 (/home/runner/work/inim/inim/crates/inim-node)
+   Compiling inim-transport v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.19s
+     Running tests/stand_wp4.rs (target/debug/deps/stand_wp4-2f3f48cc5eb0f852)
+
+running 1 test
+test stand_wp4 ... FAILED
+
+failures:
+
+---- stand_wp4 stdout ----
+WP4 SD1 pass before use lookups (Some(0) = resolved): ik [Some(0)]; request queued=true, first A7 to the enrollment Destination at Some(5033) ms, E3 of the list with kAB at Some(5032) ms (after=true); after 60 s bob Some("acknowledged"); accepted=true established=true; alice-bob Some(0.071030657) s; invitation Some("consumed"); ik off the list with E3=true; after: lookups (Some(0) = resolved): ik [Some(1), Some(1)]
+WP4 SD2 pass restart with the request pending: e5_up=true, claim Some("pending"), listed=true; accepted=true, claim Some("accepted") and A7 to carol's lane 0 at the stop; restart: e5_up=true; established=true; contact rows (alice, carol) (1, 1), 1:1 groups (1, 1); alice-carol Some(0.091122972) s
+WP4 SD3 pass no link before (every profile)=true; queued=true waiting Some(2); after 60 s (Some("acknowledged"), Some("acknowledged")); before acceptance only the link Destination named=true, no card of alice=true; dave accepted=true established=true, his card names alice's lane 1=true, alice-dave Some(0.081520411) s; frank rejected=true: request gone=true, A6 at the link 1, frank after 60 s Some("acknowledged"); alice's lane 1: list 2→3 keys (dave's added), allowlist kept and without frank=true; link Some("active")
+WP4 SD4 pass bob: alice done, bob confirmed=true; its A3 replaced kAB by the new key, same size=true, a list with both=false; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; alice-bob Some(0.090062744) s; dave: alice done, dave confirmed=true; its A3 replaced kAB by the new key, same size=true, a list with both=false; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; alice-dave Some(0.088946808) s
+WP4 SD5 pass erin's lane 1 with 77 filler keys, up=true; with bob's kAB: Some((78, Some(79))) (keys, version), E3=true; rotation A3 of 78 keys without kAB=true at Some(32431) ms, its E3 at Some(59481) ms; established=true; bob's send at Some(32446) ms, his switch (A5) at Some(59539) ms, his rotation Some("done"): inside the window=true, delivered 1×; erin's lists at most 78 keys, E8 at erin 0; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; bob-erin Some(0.088471879) s
+WP4 SD6 pass migrated after 0 busy answers: old id closed (A2)=true, new Destination with the same LeaseSet key=true; alice's card of carol names it=true; alice-carol Some(3.62932477) s; at alice datagrams from the new Destination 3, from the old one 0; alice's allowlist unchanged (node)=true, router allowlist keys 3→3; card_updated +1, unknown_event +1
+WP4 SD7 pass held offers (bob, carol, dave's refused) (["carol"], ["bob"], 2) ok=true, dave's offers out 0; before acceptance carol's lane lookups (Some(0) = resolved): bob's [Some(1), Some(1)]; bob accepted=true (only bob's side=true, E3=true): bob's lane lookups (Some(0) = resolved): carol's [Some(0)], carol's lane lookups (Some(0) = resolved): bob's [Some(1), Some(1)]; carol accepted=true, peers=true, E3=true: carol's lane lookups (Some(0) = resolved): bob's [Some(0)]; group messages delivered=true once=true, datagrams straight from the other's lane at carol 1, at bob 1; dave authorized nobody=true (2 keys offered to him)
+WP4 SD8 fail not completed: create session: Refused("SessionStatus 4")
+WP4 SD9 fail not completed: needs SD8's requesters
+WP4 SD10 fail not completed: needs SD8's requesters
+WP4 SD11 pass E8 []; E2 [] (handed before the allowlist changed: []); E6 0; Destinations up without E3: [] (closed by the node before E3: [])
+WP4 SD1 PASS before use lookups (Some(0) = resolved): ik [Some(0)]; request queued=true, first A7 to the enrollment Destination at Some(5033) ms, E3 of the list with kAB at Some(5032) ms (after=true); after 60 s bob Some("acknowledged"); accepted=true established=true; alice-bob Some(0.071030657) s; invitation Some("consumed"); ik off the list with E3=true; after: lookups (Some(0) = resolved): ik [Some(1), Some(1)]
+WP4 SD2 PASS restart with the request pending: e5_up=true, claim Some("pending"), listed=true; accepted=true, claim Some("accepted") and A7 to carol's lane 0 at the stop; restart: e5_up=true; established=true; contact rows (alice, carol) (1, 1), 1:1 groups (1, 1); alice-carol Some(0.091122972) s
+WP4 SD3 PASS no link before (every profile)=true; queued=true waiting Some(2); after 60 s (Some("acknowledged"), Some("acknowledged")); before acceptance only the link Destination named=true, no card of alice=true; dave accepted=true established=true, his card names alice's lane 1=true, alice-dave Some(0.081520411) s; frank rejected=true: request gone=true, A6 at the link 1, frank after 60 s Some("acknowledged"); alice's lane 1: list 2→3 keys (dave's added), allowlist kept and without frank=true; link Some("active")
+WP4 SD4 PASS bob: alice done, bob confirmed=true; its A3 replaced kAB by the new key, same size=true, a list with both=false; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; alice-bob Some(0.090062744) s; dave: alice done, dave confirmed=true; its A3 replaced kAB by the new key, same size=true, a list with both=false; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; alice-dave Some(0.088946808) s
+WP4 SD5 PASS erin's lane 1 with 77 filler keys, up=true; with bob's kAB: Some((78, Some(79))) (keys, version), E3=true; rotation A3 of 78 keys without kAB=true at Some(32431) ms, its E3 at Some(59481) ms; established=true; bob's send at Some(32446) ms, his switch (A5) at Some(59539) ms, his rotation Some("done"): inside the window=true, delivered 1×; erin's lists at most 78 keys, E8 at erin 0; lookups (Some(0) = resolved): kAB [Some(1), Some(1)], new key [Some(0)]; bob-erin Some(0.088471879) s
+WP4 SD6 PASS migrated after 0 busy answers: old id closed (A2)=true, new Destination with the same LeaseSet key=true; alice's card of carol names it=true; alice-carol Some(3.62932477) s; at alice datagrams from the new Destination 3, from the old one 0; alice's allowlist unchanged (node)=true, router allowlist keys 3→3; card_updated +1, unknown_event +1
+WP4 SD7 PASS held offers (bob, carol, dave's refused) (["carol"], ["bob"], 2) ok=true, dave's offers out 0; before acceptance carol's lane lookups (Some(0) = resolved): bob's [Some(1), Some(1)]; bob accepted=true (only bob's side=true, E3=true): bob's lane lookups (Some(0) = resolved): carol's [Some(0)], carol's lane lookups (Some(0) = resolved): bob's [Some(1), Some(1)]; carol accepted=true, peers=true, E3=true: carol's lane lookups (Some(0) = resolved): bob's [Some(0)]; group messages delivered=true once=true, datagrams straight from the other's lane at carol 1, at bob 1; dave authorized nobody=true (2 keys offered to him)
+WP4 SD8 FAIL not completed: create session: Refused("SessionStatus 4")
+WP4 SD9 FAIL not completed: needs SD8's requesters
+WP4 SD10 FAIL not completed: needs SD8's requesters
+WP4 SD11 PASS E8 []; E2 [] (handed before the allowlist changed: []); E6 0; Destinations up without E3: [] (closed by the node before E3: [])
+stats alice: {"ctl_event_other": 24, "datagram_in": 85, "lookups": 66, "ls_accepted": 8, "ls_published": 8, "ls_verified": 17, "sent": 92, "status_accepted": 92, "status_success": 92}
+stats bob: {"ctl_event_other": 17, "datagram_in": 46, "lookup_failed": 3, "lookups": 38, "ls_accepted": 8, "ls_published": 8, "ls_verified": 12, "send_dropped_unresolved": 7, "sent": 46, "status_accepted": 46, "status_success": 46}
+stats carol: {"ctl_event_other": 15, "datagram_in": 33, "lookup_failed": 1, "lookups": 29, "ls_accepted": 6, "ls_published": 6, "ls_verified": 10, "send_dropped_unresolved": 2, "sent": 34, "status_accepted": 34, "status_success": 34}
+stats dave: {"ctl_event_other": 8, "datagram_in": 38, "lookups": 25, "ls_accepted": 4, "ls_published": 4, "ls_verified": 8, "sent": 38, "status_accepted": 38, "status_success": 38}
+stats erin: {"ctl_event_other": 6, "datagram_in": 8, "lookup_failed": 392, "lookups": 400, "ls_accepted": 3, "ls_published": 3, "ls_verified": 3, "send_dropped_unresolved": 469, "sent": 8, "status_accepted": 8, "status_success": 8}
+stats frank: {"ctl_event_other": 5, "datagram_in": 1, "lookups": 1, "ls_accepted": 3, "ls_published": 3, "ls_verified": 8, "sent": 1, "status_accepted": 1, "status_success": 1}
+stats henry: {"ctl_event_other": 3, "ls_accepted": 2, "ls_published": 2, "ls_verified": 8}
+
+thread 'stand_wp4' (31780) panicked at inim-transport/tests/stand_wp4.rs:123:5:
+failed rows: ["WP4 SD8 FAIL not completed: create session: Refused(\"SessionStatus 4\")", "WP4 SD9 FAIL not completed: needs SD8's requesters", "WP4 SD10 FAIL not completed: needs SD8's requesters"]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: stand_wp4::stand_wp4::{closure#0}
+             at ./tests/stand_wp4.rs:123:5
+   3: <core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>> as core::future::future::Future>::poll
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/future/future.rs:133:9
+   4: <core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>> as core::future::future::Future>::poll
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/future/future.rs:133:9
+   5: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:778:70
+   6: tokio::task::coop::with_budget::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/task/coop/mod.rs:167:5
+   7: tokio::task::coop::budget::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/task/coop/mod.rs:133:5
+   8: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:778:25
+   9: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<()>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:451:19
+  10: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:777:44
+  11: <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:865:68
+  12: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context/scoped.rs:40:9
+  13: tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context.rs:181:38
+  14: <std::thread::local::LocalKey<tokio::runtime::context::Context>>::try_with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/thread/local.rs:462:12
+  15: <std::thread::local::LocalKey<tokio::runtime::context::Context>>::with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>)>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/thread/local.rs:426:20
+  16: tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>::{closure#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context.rs:181:17
+  17: <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>::{closure#0}, core::option::Option<()>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:865:27
+  18: <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:765:24
+  19: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:205:33
+  20: tokio::runtime::context::runtime::enter_runtime::<<tokio::runtime::scheduler::current_thread::CurrentThread>::block_on<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}, ()>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/context/runtime.rs:65:16
+  21: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/scheduler/current_thread/mod.rs:193:9
+  22: <tokio::runtime::runtime::Runtime>::block_on_inner::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/runtime.rs:371:52
+  23: <tokio::runtime::runtime::Runtime>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/runtime/runtime.rs:345:18
+  24: stand_wp4::stand_wp4
+             at ./tests/stand_wp4.rs:123:58
+  25: stand_wp4::stand_wp4::{closure#0}
+             at ./tests/stand_wp4.rs:77:21
+  26: <stand_wp4::stand_wp4::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+  27: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    stand_wp4
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 686.90s
+
+error: test failed, to rerun pass `-p inim-transport --test stand_wp4`
