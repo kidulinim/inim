@@ -1,0 +1,39 @@
+ADR-018 els1: b33=wjulihsr7xw4a3ezdm65t6tyrtdicyrlgpk3pi2gqzl2uto7eirljyex.b32.i2p
+srv_identity=z55h5qukjvgfcyxl3bhizuirczamwvy6psibsznzfwpa6de2mpaa
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=25457 ls_sent=True
+owner_published=1798219762
+  [owner] -> CreateLeaseSet2 (3 leases)
+owner_f12_line=17:29:22@680/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq, published 1798219762, expires 1798220362
+type5_on_floodfills=2/2 store_hash=ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=33653 ls_sent=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=17:29:35 result=0
+  [owner] -> CreateLeaseSet2 (4 leases)
+ping_send_time_local=17:29:35
+owner_received_ping=True owner_rx_time_local=17:29:35
+  [owner] -> CreateLeaseSet2 (5 leases)
+pong_send_time_local=17:29:37
+client_received_pong=True client_rx_time_local=17:29:37
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1798219762 ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  f12: accept 1798219763 ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  f12: accept 1798219777 ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  f12: accept 1798219778 ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=ok6d5zpuo24k56wjj5nfn4itbw7cxeptowpobvfbl7fvayig6mxq
+  OK(els1): C1: 4 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els1): C2: I2CP session allowlist enabled with 1 key
+  OK(els1): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(els1): 1: client resolved srv's b33
+  OK(els1): 2: owner received els1-ping
+  OK(els1): 3: client received the owner's els1-pong
+  drop_report[ping..]: lines=0 not_allowlisted=0 anonymous=0 elgamal=0 auth_failed=0
+  OK(els1): 4: no F-4 drop for the authorised, allowlisted client
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
