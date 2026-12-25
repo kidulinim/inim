@@ -118,7 +118,8 @@ image, first peers from I2P's reseed servers), Carol attached to Bob's.
 | RN8 | a person found by npub alone | D11 |
 | RN9 | a text each way every 20 s from 23:50 to 00:20 UTC | C-5: the daily window |
 | RN10 | a revocation until `router_confirmed` | §7.9 B |
-| RN13 (since F-14) | how many routers each router knows after 5, 30 and 60 minutes; to how many different ones it was connected in the first hour; of those it came to know, how many cannot be reached and relay nothing | F-14, ADR-024 |
+| RN13 (since F-14) | how many routers each router knows after 5, 30 and 60 minutes; to how many different ones it was connected in the first hour; of those it came to know, how many cannot be reached and relay nothing; since fork patch `0035` also how many first routers a hidden router took and gave up, and how many tunnels they declined of those built | F-14, ADR-024 |
+| RN14 (since fork patch `0035`) | the way to each contact as the node measures it (P5.3, `info.node.ways`): half and 95 of 100 round trips within, the longest, datagrams lost and sent again | the waits of P5.3 on the real network |
 
 Two jobs side by side since F-14: `real-net`, and `real-net-hidden` with both
 routers hidden, which leaves out what it has no part in (RN3, RN4, RN5, the
@@ -141,7 +142,7 @@ record is searched for addresses and router names before it is published, and
 is not published if one is found. The routers take no transit tunnels: a CI
 runner is no place for other people's traffic.
 
-**When it runs.** At a push of a branch `l3/f14*` (before F-14: `l3/p4-wp6*`), by hand, and every
+**When it runs.** At a push of a branch `l3/net*` (for F-14 `l3/f14*`, before it `l3/p4-wp6*`), by hand, and every
 evening at 20:17 UTC so that it covers midnight. Every run costs about two
 hours of one runner, in the evening four. The record:
 `runs/<sha>/real-net/<run id>-<attempt>/`.

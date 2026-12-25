@@ -15,7 +15,7 @@ job runs which (`P4_PARTS`).
 | Job | Parts | Minutes on the stand (run 51602249037; `box`: local) |
 |---|---|---|
 | 1 | `wp1` (S1 … S11), `els` (W6, W7, the four `els*` modes), `wp4` (SD1 … SD11) | 4 + 12 + 19 |
-| 2 | `wp3` (TS1 … TS23, TN1 … TN8), `wp5` (RD1 … RD9), `wp5b` (NE1 … NE9), `hidden` (HD1 … HD3; since F-14) | 19 + 7 + 9 + 17 (local) |
+| 2 | `wp3` (TS1 … TS23, TN1 … TN8), `wp5` (RD1 … RD9), `wp5b` (NE1 … NE9), `hidden` (HD1 … HD4; since F-14) | 19 + 7 + 9 + 17 (local) |
 | 3 | `box` (SB1 … SB10), `wp6` (WE1 … WE13, WA1 … WA5; since WP6 patch 6a) | 29 + 11 |
 
 Each job builds the router (3 minutes) and the tests (9 minutes) itself. So
@@ -66,9 +66,10 @@ runs only that part; without `P4_PARTS` all of them run one after another.
 Since the same day a patch is tried on a branch and comes to `main` green:
 
 1. The coder applies it on a new branch `l3/<name>` made from `main` and
-   pushes the branch. `build-core` starts by itself on `l3/**`; a patch that
-   changes `i2pd-fork/` also gets `build-i2pd-fork`, started by hand on that
-   branch.
+   pushes the branch. `build-core` starts by itself on `l3/**`, and
+   `build-i2pd-fork` when the patch changes `i2pd-fork/` (since fork patch
+   `0035`; before it was started by hand on that branch, and once it was
+   forgotten).
 2. Both records in `ci-evidence` say success: `main` is moved to that very
    commit (`git merge --ff-only`). The run is the run of record, since the
    commit is the same.

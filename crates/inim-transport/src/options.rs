@@ -24,8 +24,8 @@ pub const LIGHT_TUNNELS: [(&str, &str); 2] =
 
 /// The options of a session of `role`: the role's tunnel defaults, then
 /// `extra` (the deployment's: tunnel lengths, explicit peers on the
-/// stand), then INIM's own, which nothing replaces: [`ALWAYS`] and, on a
-/// lane, the F-4 allowlist with `allow` as its first keys (so a session
+/// stand), then INIM's own, which nothing replaces: [`ALWAYS`], on a public
+/// link `inim.quietMove`, and, on a lane, the F-4 allowlist with `allow` as its first keys (so a session
 /// created again after a router restart has its allowlist from its first
 /// message, E-7).
 pub fn session_options(
@@ -46,6 +46,12 @@ pub fn session_options(
     }
     for (k, v) in ALWAYS {
         o.insert(k.to_owned(), v.to_owned());
+    }
+    if matches!(role, Role::Link { .. }) {
+        // Patch 0035: anybody who has the link can look for its LeaseSet. When
+        // the device comes into another network, the next one is there when it
+        // was due anyway, and not earlier.
+        o.insert("inim.quietMove".to_owned(), "true".to_owned());
     }
     if role.allowlist() {
         o.insert("inim.allowlist".to_owned(), "true".to_owned());
@@ -78,6 +84,7 @@ mod tests {
         assert_eq!(lane["inim.allowlist.key.001"], b64_encode(&[2; 32]));
         assert_eq!(lane["inbound.length"], "2");
         assert!(!lane.contains_key("inbound.quantity"));
+        assert!(!lane.contains_key("inim.quietMove"));
         for role in [Role::Enrollment, Role::Link { link_id: [0; 16] }] {
             let o = session_options(&role, &BTreeMap::new(), &[[1; 32]]);
             assert!(!o.contains_key("inim.allowlist"), "F-4 off");
@@ -85,6 +92,10 @@ mod tests {
             assert_eq!(o["inbound.quantity"], "2");
             assert_eq!(o["outbound.quantity"], "2");
             assert_eq!(o["inim.pinRemoteKeys"], "true");
+            assert_eq!(
+                o.get("inim.quietMove").map(String::as_str),
+                (role != Role::Enrollment).then_some("true")
+            );
         }
     }
 }

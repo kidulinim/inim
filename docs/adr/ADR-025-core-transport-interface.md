@@ -102,6 +102,10 @@ transport what to apply?
 | Enrollment | off | 1–2 |
 | Link | off | 1–2 |
 
+*Added 2026-12-25 with fork patch `0035`:* a link also has `inim.quietMove=true`:
+when the device comes into another network, its next LeaseSet is there when it
+was due anyway ([network-changed.md](../plans/network-changed.md) §3a).
+
 On enrollment and link Destinations the node accepts only `ENROLL_REQ` and
 the `ACK`s of its own responses and drops everything else, counted
 (ADR-005, implementation note 1); the transport does not filter.
@@ -126,6 +130,13 @@ added), `router_confirmed` from E3; until E3 it is `pending`, and an E8 for
 any of its actions makes it `failed`. Without E8 a refused action would
 leave the node `pending` for ever (§7.10 requires "requested",
 "router-confirmed" and "failed" to be told apart).
+
+*Added 2026-12-25 (the second expert's question):* when the router answers
+`unknown_dest` to A4, A5 or A6 though our session with it stands, the session is
+as good as lost: E5, a new connection, and the action runs again, as after any
+break. So a revocation goes through by itself whatever the cause (one was the
+fault fork patch `0036` mends). Once a minute for a Destination; a second time
+within it is an E8.
 
 ## Capacity of a lane (ADR-023)
 

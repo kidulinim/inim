@@ -42,7 +42,7 @@
 #        six inimd; two run their own routers, under strace from their first
 #        to their last system call; then wp6-audit.py reads the traces and
 #        the floodfills' logs (rows WA1 … WA5)
-#   HIDDEN  crates/inimd/tests/e2e_hidden.rs (rows HD1 … HD3, F-14) on a network of
+#   HIDDEN  crates/inimd/tests/e2e_hidden.rs (rows HD1 … HD4, F-14) on a network of
 #        its own (i2pd-fork/scripts/hr1-stand.py: 3 floodfills, 8 relays):
 #        two inimd, one of them with a hidden router
 #
@@ -83,7 +83,7 @@
 #       audit's too), p4-wp6-audit.log, wp6-logs.tar.gz (the six inimd logs),
 #       wp6-routers.tar.gz (router logs and traces, only when WP6 failed; the
 #       stand is loopback, no address of anybody else is in them),
-#       hidden-net.log, p4-hidden-test.log, p4-hidden.txt (rows HD1 … HD3),
+#       hidden-net.log, p4-hidden-test.log, p4-hidden.txt (rows HD1 … HD4),
 #       hidden-logs.tar.gz (the three inimd logs), hidden-routers.tar.gz (router
 #       logs, only when it failed)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
@@ -509,7 +509,7 @@ part_hidden() {
   rm -rf "$NETH" "$OUT/hidden"
   : > "$OUT/p4-hidden.txt"
   rc_hidden=1
-  midnight_guard hidden 1500
+  midnight_guard hidden 1800
   started_h=0
   for attempt in 1 2; do
     log "hidden_net_start attempt=$attempt utc=$(date -u +%H:%M:%S)"

@@ -38,7 +38,7 @@ test (later rows depend on it).
 | Row | Pass criterion | Budget |
 |---|---|---|
 | S0 (`keyhelper_live`) | V1's checks against vectors made by the keyhelper built in this job | — |
-| S1 | both control channels answer `hello` v1 with exactly the fourteen operations (F-8, F-5, F-6; since patch 6 of WP3 also F-13, before it twelve) | — |
+| S1 | both control channels answer `hello` v1 with exactly the fifteen operations (F-8, F-5, F-6; since patch 6 of WP3 also F-13, before it twelve; since fork patch `0035` `network.changed`) | — |
 | S2 | `subscribe` and `allowlist.add` (allowed = 1) on the owner's Destination; the router asks for a LeaseSet and takes the Encrypted LeaseSet; events `ready` (true) and `leaseset_verified` arrive | 180 s |
 | S3 | the client's Rust-built plain LeaseSet2 is taken: the router asks for it and the session reports `ready` (true) as an event (both sessions are subscribed before their first LeaseSet) | 60 + 30 s |
 | S4 | HostLookup of the owner's b33 from the client session: before `keyring.set` result ≠ 0 (fail closed, F-11); after `keyring.set` (with the owner's static key) result 0 and the Destination equals the owner's | 30 s per lookup, 3 lookups after `keyring.set` |
@@ -398,6 +398,7 @@ Unit rows (job `core`, C1 lists them):
 | Row | Pass criterion | Test |
 |---|---|---|
 | TU14 | E8 names its remote: the transport's refusals of A5 (`NoX25519Key`, `TooManyKeys`, the router's refusal) carry the remote's hash, of A6 (the router's refusal) its `remote_hash`, of A7 (`UnknownId` on a closed Destination, `TooLarge`, `UnknownRemote`) the target, of A3 and A4 none; the coordinator's `UnknownId` the same way (A5, A6, A7 with it, A3 without) | `inim-transport` `remote_in_refusals`, `coordinator_prechecks` |
+| TU15 (2026-12-25) | the router answers `unknown_dest` about a session that stands: E5 down, the session is opened again, and the A4, A5 or A6 in flight runs again, no E8; within a minute of that a second time: E8, the session stays | `a_session_the_router_does_not_know` |
 | LN1 | Alice (lane size 1, idle 60 s) with Bob in lane 1 and Carol in lane 2; Carol revoked with a publication delay of 6.5 s (her revocation is `router_confirmed` at least 6.5 s after the call): lane 2 stays open until 60 s after its revocation is `router_confirmed`, then the node hands A2 for it within 10 s more, its row and keys are gone and nothing more is handed for it; after Alice's restart no A1 for it; Alice ↔ Bob deliver; Bob revoked too: lane 1, empty, is still open 120 s later | `inim-node` `ln1_an_emptied_lane_closes` |
 | LN2 | the closing time is kept and dropped: lane 2 emptied, Alice restarted 30 s later: lane 2 closes 60 s (+ at most 10 s) after it emptied, not 60 s after the restart; a lane that gets a peer before its time (a new contact placed in it) stays open, still open 120 s later | `inim-node` `ln2_closing_time_kept_and_dropped` |
 | LN3 | the cap: lane size 1, eight contacts in lanes 1 … 8; a ninth request on an auto-accept invitation: no error out of the event, the request pending and told (`EnrollRequest`), accepting it refused `lanes_full`; an invitee whose eight lanes are full is refused `lanes_full` using an invitation; the contact of lane 3 revoked and lane 3 closed: the pending request is accepted into a new lane numbered 3 (A1 Lane 3), messages both ways | `inim-node` `ln3_cap_and_lane_numbers` |
@@ -1686,6 +1687,7 @@ four of them stock i2pd 2.61.0 and 3.0.0.1; netid 79; tunnels of two hops).
 | HD1 | Alice's router is an ordinary one, Bob's is hidden: met by an invitation, texts both ways and one of 20 000 characters, before and after his restart; nobody but his neighbours learned of him |
 | HD2 | his connections end, his network is gone for five minutes |
 | HD3 | first peers he cannot use: `info` says why |
+| HD4 | he goes to the office, home, to the office and home again, his router with a new identity each time and never stopped; at home he only listens, the second time after a silence ([network-changed.md](network-changed.md), fork patch `0035`) |
 
-Evidence, `p4-evidence.sh` **P18**: `p4-hidden.txt` exactly HD1, HD2, HD3, each PASS;
+Evidence, `p4-evidence.sh` **P18**: `p4-hidden.txt` exactly HD1 … HD4, each PASS;
 `stand_hidden ... ok`, `1 passed`, no FAILED; `hidden rc=0` (`validation: P1-P18 ok`).

@@ -81,3 +81,24 @@ Machine: 2 cores, loopback, 25 December 2026.
 | Faults put into the code, one at a time, 8 (as before the patch; at 540 s; the count of tunnels not kept; the old one not given up; always the same routers; at every pass; exploratory tunnels too; those of one operation too) | each found by TP5, TP6 or TP7 |
 | `hr1`, row 7, the same network twice side by side | with `0033`: a new LeaseSet at most 450 s after the one before (465 s in a third run), row OK. The fork without it: 581 s, so half a minute without one, row FAIL. The stock router beside them: 573 to 581 s |
 | `p4-stand`: WP3, WP4 (the part that was red), WP5b, box, WP6, hidden; `e1`: case6, lsq1, nh1, e5, e6, e7, hr1 | passed |
+
+## 6. A LeaseSet as soon as it can be (fork patch `0034`)
+
+Found while the hidden router was made quicker; three waits without a reason, all
+from i2pd:
+
+| | Before | Now |
+|---|---|---|
+| A tunnel is still missing, nothing was sent | next attempt after 11.2 s | after 0.7 s, then twice as long each time, 11.2 s at most |
+| No floodfill confirmed within 1.4 s and more | "will try again", but the 20 s between two publications held for it too | the next floodfill at once, three times; if it is our tunnels, not all of them get it |
+| A second LeaseSet within those 20 s | 20 s from then on, and anew with each new tunnel | what is left of them |
+
+| Row (`test-leaseset-publish`, both images) | |
+|---|---|
+| LP1 | attempts after 0, 0.7, 2.1, 4.9 s; the tunnel that comes is used by the next |
+| LP2 | not confirmed: four floodfills within six seconds, then the interval |
+| LP3 | asked for four times within the 20 s: published when the first ones are over |
+| LP4 | all tunnels dropped, another network (`0035`): nothing is waited for (LP5: [network-changed.md](network-changed.md) §6) |
+
+On loopback: the first LeaseSet of a hidden router's destination 3 to 4 s after its start,
+before 13 to 37 s.

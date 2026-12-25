@@ -47,6 +47,11 @@ use crate::options::session_options;
 /// Reconnection backoff: first wait, and the longest.
 pub const RECONNECT_MIN_MS: u64 = 1_000;
 pub const RECONNECT_MAX_MS: u64 = 10_000;
+/// The router says on the control channel that it has no such Destination,
+/// though our session with it stands: the session is opened anew, once in this
+/// time.
+pub const UNKNOWN_DEST_MS: u64 = 60_000;
+const UNKNOWN_DEST: &str = "unknown_dest";
 /// After a LeaseSet is handed over, when the router is asked whether it
 /// took it.
 pub const LS_CHECK_MS: u64 = 1_500;
@@ -263,6 +268,17 @@ enum Busy {
     },
 }
 
+impl Busy {
+    fn tok(&self) -> u64 {
+        match self {
+            Busy::Restore { tok, .. }
+            | Busy::Allowlist { tok, .. }
+            | Busy::SetCred { tok, .. }
+            | Busy::ClearCred { tok, .. } => *tok,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct LsCheck {
     published: u32,
@@ -284,6 +300,8 @@ pub struct Core {
     extra: BTreeMap<String, String>,
     conn: Conn,
     backoff: u64,
+    /// When the router last did not know our session ([`UNKNOWN_DEST_MS`]).
+    unknown_at: Option<u64>,
     /// The session was created once (A1 answered).
     ever_up: bool,
     up_reported: bool,
@@ -349,6 +367,7 @@ impl Core {
             extra,
             conn: Conn::Down { retry_at: 0 },
             backoff: RECONNECT_MIN_MS,
+            unknown_at: None,
             ever_up: false,
             up_reported: false,
             clients: None,
@@ -827,6 +846,17 @@ impl Core {
             };
             self.ls_check = Some(LsCheck { tok: None, ..c });
             self.on_ls_check(now, p, out);
+            return;
+        }
+        // As good as lost. Opened again, the action runs again, a revocation
+        // among them; if that does not help either, it is refused.
+        if matches!(&answer, CtlAnswer::Refused(c) if c == UNKNOWN_DEST)
+            && self.busy.as_ref().is_some_and(|b| b.tok() == tok)
+            && self.unknown_at.is_none_or(|t| now >= t + UNKNOWN_DEST_MS)
+        {
+            self.unknown_at = Some(now);
+            self.bump("session_unknown");
+            self.on_lost(now, out);
             return;
         }
         let Some(busy) = self.busy.take() else {

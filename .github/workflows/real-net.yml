@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['l3/f14*']
+    branches: ['l3/net*']
   schedule:
     # the measurements take about two hours, midnight's part begins 23:50 UTC
     - cron: '17 20 * * *'

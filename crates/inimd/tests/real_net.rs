@@ -136,7 +136,7 @@ fn hidden() -> bool {
 /// What a router's log (level debug) tells of its place in the network: how
 /// many routers it knew `mins` minutes after its start, and how many
 /// different ones it was connected to in its first hour. Counts only.
-fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize) {
+fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize, [usize; 4]) {
     let bytes = std::fs::read(log).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
     let after = |l: &str, w: &str| -> Option<String> {
@@ -147,6 +147,8 @@ fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize) {
     let mut known = 0i64;
     let mut at = vec![0i64; mins.len()];
     let mut peers = std::collections::BTreeSet::new();
+    // of a hidden router: first routers taken and given up, tunnels they declined, built
+    let mut first = [0usize; 4];
     for l in text.lines() {
         // "hh:mm:ss@thread/level - message"
         let mut t = l.get(..8).unwrap_or("").split(':').map(str::parse::<u64>);
@@ -159,6 +161,17 @@ fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize) {
             known += 1;
         } else if let Some(n) = after(l, "NetDb: Deleting ").and_then(|n| n.parse::<i64>().ok()) {
             known -= n;
+        } else if l.contains("Tunnels: First router ") {
+            let what = if l.contains(" declined a tunnel") {
+                2
+            } else if l.contains(", another one instead") {
+                1
+            } else {
+                0
+            };
+            first[what] += 1;
+        } else if l.contains(" tunnel ") && l.contains(" has been created") {
+            first[3] += 1;
         }
         for (i, m) in mins.iter().enumerate() {
             if gone <= m * 60 {
@@ -175,7 +188,7 @@ fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize) {
             peers.insert(l[a + 1..b].to_owned());
         }
     }
-    (at, peers.len())
+    (at, peers.len(), first)
 }
 
 /// What the RouterInfos a router held say of themselves: is a hidden router
@@ -1059,13 +1072,15 @@ fn real_net() {
 
     // RN13: a router's place in the network
     for (d, kinds) in [(&alice, kinds_a), (&bob, kinds_b)] {
-        let (known, peers) = place(&logs.join(format!("{}.router.log", d.name)), &[5, 30, 60]);
+        let (known, peers, [taken, given_up, declined, built]) =
+            place(&logs.join(format!("{}.router.log", d.name)), &[5, 30, 60]);
         let k = kinds.end();
         out.line(
             "RN13",
             known.first().is_some_and(|n| *n > 0) && k.all > 0,
             &format!(
                 "{} hidden={} knows_after_5_30_60_min={known:?} neighbours_in_an_hour={peers} \
+                 first_routers: taken={taken} given_up={given_up} declined={declined} tunnels_built={built} \
                  routers_seen={} not_reachable={} relay_nothing_too={} no_introducer_too={}",
                 d.name,
                 d.router()["hidden"],
@@ -1075,6 +1090,35 @@ fn real_net() {
                 k.like_hidden
             ),
         );
+    }
+
+    // RN14: the way to each contact as the node measures it (P5.3), names
+    // instead of npubs
+    for d in [&alice, &bob, &carol] {
+        let n = d.node();
+        for w in n["ways"].as_array().into_iter().flatten() {
+            let to = [&alice, &bob, &carol]
+                .iter()
+                .find(|p| w["npub"] == p.npub())
+                .map_or("other", |p| p.name);
+            out.line(
+                "RN14",
+                w["answers"].as_u64() > Some(0),
+                &format!(
+                    "{} to {to}: answers={} half_ms={} most_ms={} longest_ms={} sent={} again={} \
+                     lost={} asked={}",
+                    d.name,
+                    w["answers"],
+                    w["half_ms"],
+                    w["most_ms"],
+                    w["longest_ms"],
+                    w["sent"],
+                    w["again"],
+                    w["lost"],
+                    w["asked"]
+                ),
+            );
+        }
     }
 
     // RN12: everybody stops

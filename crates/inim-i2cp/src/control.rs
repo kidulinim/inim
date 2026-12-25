@@ -590,6 +590,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
         .await
     }
 
+    /// Fork patch 0035: the device is in another network. The router ends its
+    /// sessions and tunnels and builds new ones at once; Destinations stay. Is
+    /// its identity a new one (a hidden router's)? In the network of the same
+    /// name (1 … 128 bytes, any) a hidden router takes the same few routers as
+    /// neighbours; without a name, others.
+    pub async fn network_changed(&mut self, network: Option<&str>) -> Result<bool, Error> {
+        let args = network.map(|n| ("network", Value::text(n)));
+        let r = self
+            .request("network.changed", args.into_iter().collect())
+            .await?;
+        boolean(&r, "new_identity")
+    }
+
     /// F-13 `netdb.put`: hands a type-5 LeaseSet (without its store type) to
     /// the `floodfills` (1 … 8) nearest of `kind` (`"i2pd"`, `"java"`) for the
     /// UTC day of its `published`. To how many it was sent.

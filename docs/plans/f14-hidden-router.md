@@ -85,11 +85,11 @@ touched.
 On a phone a start is rare and a change of network is not: a neighbour that was
 connected over the home network and is connected again over the mobile one sees
 one identity with two addresses. That is the case this section is about, and it
-is not closed yet (found by the second expert). The next patch of the fork
-closes it before Phase 7: when the app says that the network has changed (the
-router itself does not notice that reliably), the router takes a new identity
+is not closed by `0031` (found by the second expert). Fork patch `0035` closes it
+([network-changed.md](network-changed.md)): when the app says that the network has
+changed, or the router's own address is another one, the router takes a new identity
 and builds its tunnels anew, without a restart, so that the Destinations and
-their sessions stay. The same after a long sleep.
+their sessions stay.
 
 What it costs: a session a neighbour still holds from before the restart is of
 no use; it ends by itself. A neighbour that sees one address with a new
@@ -111,7 +111,7 @@ a RouterInfo is given to somebody. For the next release of i2pd-hardened too.
 | Who | Sees |
 |---|---|
 | A router we connect to | our IP address, that it is an i2pd router that relays nothing, when it is on. Not who, not that it is INIM, not whether it is the one of yesterday |
-| Many of those together | the same for the time of one start. This is what an observer needs now, in place of floodfills: with a share `f` of the routers a phone may connect to and `n` neighbours it meets one of them with 1 − (1 − f)ⁿ. For 1 % and 10, 50, 100 neighbours: 10, 40, 63 %. So `n` decides whether a phone is better off than the 21 days of §1. It is measured (§8, RH4); the model of ADR-024 is made anew with the number. To make it smaller, a few first routers that stay the same until the identity changes: after F-14, before Phase 7 |
+| Many of those together | the same for the time of one start. This is what an observer needs now, in place of floodfills: with a share `f` of the routers a phone may connect to and `n` neighbours it meets one of them with 1 − (1 − f)ⁿ. For 1 % and 10, 50, 100 neighbours: 10, 40, 63 %. So `n` decides whether a phone is better off than the 21 days of §1. Measured (§8, RH4, run [51779817495](https://github.com/kidulinim/inim/actions/runs/51779817495)): 55 and 83 in an hour, an ordinary router 614 and 699. Fork patch `0035` makes it six ([network-changed.md](network-changed.md) §2) |
 | A neighbour that becomes a floodfill while we are connected | keeps what it got; a hash without an address that is of no use after the next start |
 | **Floodfills near our identity, when the phone is gone while somebody writes to it** | that somebody looks for that hash. The last router of our inbound tunnel still gets messages for up to ten minutes, has forgotten us after one or two (a router that cannot be reached and has no session is thrown out of its network database), and asks. Found by the second expert, seen on the stand (§9). We cannot change other people's routers; the hash comes without an address and is dead after the next start. When only the connection broke, H10 ends it |
 | The provider of the phone's network | as before: connections to I2P routers. One that lets through only connections to its own routers gets no more than before: H8 has no way around |

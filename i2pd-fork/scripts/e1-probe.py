@@ -3116,7 +3116,7 @@ def run_tr1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         r0 = get("get0")
         sub = ctl_call(ctl, "router_subscribe", "router.subscribe")
         want_ops = {"transit.get", "transit.set", "router.subscribe", "router.unsubscribe"}
-        crit(0, want_ops <= ops and len(ops) == 14 and r0 and r0.get("enabled") is True and r0.get("share") == 100
+        crit(0, want_ops <= ops and len(ops) == 15 and r0 and r0.get("enabled") is True and r0.get("share") == 100
              and sub and all(sub.get(k) == r0.get(k) for k in ("enabled", "share", "max_tunnels")),
              f"ops={len(ops)} transit_ops={len(want_ops & ops)}/4; get: {st(r0)}; snapshot: {st(sub)}")
         if not (r0 and sub):
@@ -5676,7 +5676,7 @@ def run_nd1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         for r in ("cli", "srv"):
             ctls[r] = inimctl.CtlClient(p[r + "_ctl"], timeout=70)
             nops[r] = set(ctls[r].hello().get("ops", []))
-        crit(0, all({"netdb.put", "netdb.get"} <= v and len(v) == 14 for v in nops.values()),
+        crit(0, all({"netdb.put", "netdb.get"} <= v and len(v) == 15 for v in nops.values()),
              f"ops: cli={len(nops['cli'])} srv={len(nops['srv'])}, netdb.put and netdb.get in both")
         # S1: cli puts, both floodfills hold it; S2: srv reads it
         a1, ha = record("A")

@@ -1,11 +1,13 @@
 //! inimd with a hidden router (F-14, docs/plans/f14-hidden-router.md section 8,
-//! rows HD1 … HD3). Ignored: needs the network of
+//! rows HD1 … HD3; docs/plans/network-changed.md, HD4). Ignored: needs the network of
 //! `i2pd-fork/scripts/hr1-stand.py net` (crates/ci/p4-stand.sh, part `hidden`).
 //!
 //! Alice's router is an ordinary one, Bob's is hidden (`--router-hidden`). They
 //! meet by an invitation and write; Bob's inimd stops and starts again, with
 //! another router identity; they write again. Then his connections end, and his
-//! network is gone for a while. Carol's hidden router knows floodfills only.
+//! network is gone for a while. Then he goes to the office, home and to the
+//! office again, and nothing of his is stopped for it. Carol's hidden router
+//! knows floodfills only.
 //!
 //!   INIM_TEST_ROUTER   the fork's router
 //!   INIM_HIDDEN_NET    the network's directory (reseed.zip, floodfills.zip,
@@ -37,6 +39,15 @@ const TEXT_S: u64 = 300;
 const CUT_S: u64 = 300;
 const DROP_TEXT_S: u64 = 20;
 const BACK_TEXT_S: u64 = 180;
+/// HD4: a text each way after he came into another network, or one to him when he
+/// writes nothing himself. After a silence his tunnels wait up to a minute,
+/// and so may the next question of who found him gone.
+const MOVED_TEXT_S: u64 = 60;
+const MOVED_QUIET_S: u64 = 180;
+/// HD4: longer than the two minutes in which a Destination counts as in use.
+const SILENCE_S: u64 = 140;
+/// HD4: routers that may learn one identity of his (six at a time).
+const NEIGHBOURS: usize = 7;
 /// HD3: until `info` says why nothing gets through.
 const PROBLEM_S: u64 = 120;
 /// Texts each way, before and after the restart.
@@ -269,6 +280,27 @@ fn pair(a: &Daemon, b: &Daemon, tag: &str, secs: u64, t0: Instant) -> [Option<f3
     at
 }
 
+/// What Phase 7's app will tell the router: another network, its name.
+fn moved(d: &Daemon, network: &str) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let path = d.router()["control_socket"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let s = tokio::net::UnixStream::connect(path)
+            .await
+            .expect("control");
+        let mut c = inim_i2cp::control::Control::connect(s)
+            .await
+            .expect("hello");
+        c.network_changed(Some(network)).await.expect("answer")
+    })
+}
+
 fn write_pair(a: &Daemon, b: &Daemon, tag: &str) -> bool {
     a.send(&b.npub(), &format!("{tag}: alice")) && b.send(&a.npub(), &format!("{tag}: bob"))
 }
@@ -285,7 +317,13 @@ fn stand_hidden() {
     std::fs::create_dir_all(&logs).expect("logs");
     let script = |name: &str| t.path().join(format!("router-{name}"));
     let start = |name: &'static str, seed: &str, more: &[&str]| {
-        router_script(&script(name), "");
+        // SSU2 of a hidden router is bound to the machine's own address (fork
+        // patch 0035), and here everybody is on the loopback interface
+        let hidden = more.contains(&"--router-hidden");
+        router_script(
+            &script(name),
+            if hidden { "--address4=127.0.0.1" } else { "" },
+        );
         let d = Daemon::start(
             name,
             &t.path().join(name),
@@ -500,8 +538,103 @@ fn stand_hidden() {
     hd2.facts.push(format!(
         "floodfills were asked for his identity {asked} times, none had it"
     ));
+
+    // HD4: whoever learned an identity nobody had before is a neighbour of it
+    let mut hd4 = Row::new("HD4");
+    let mut known: BTreeSet<String> = seed.clone();
+    known.extend(others.iter().cloned());
+    known.insert(alice_id.clone());
+    let mut epochs: Vec<BTreeSet<String>> = Vec::new();
+    // where to; does he write himself; how long nobody has written before
+    let ways = [
+        ("office", true, 30),
+        ("home", false, 30),
+        ("office_again", true, 30),
+        ("home_after_a_silence", false, SILENCE_S),
+    ];
+    for (k, (place, writes, before)) in ways.into_iter().enumerate() {
+        std::thread::sleep(Duration::from_secs(before));
+        way.drop_all();
+        let is_new = moved(&bob, if k % 2 == 0 { "office" } else { "home" });
+        let t0 = Instant::now();
+        let tag = format!("moved {k}");
+        let limit = if before == SILENCE_S {
+            MOVED_QUIET_S
+        } else {
+            MOVED_TEXT_S
+        };
+        // if he says nothing: does what is sent to him find him?
+        let sent = if writes {
+            write_pair(&alice, &bob, &tag)
+        } else {
+            alice.send(&nb, &format!("{tag}: alice"))
+        };
+        let at = if !writes {
+            let there = wait(limit, || {
+                bob.count_text(&na, &na, &format!("{tag}: alice")) == 1
+            });
+            vec![there.then(|| t0.elapsed().as_secs_f32().round())]
+        } else {
+            pair(&alice, &bob, &tag, limit, t0).to_vec()
+        };
+        hd4.must(
+            place,
+            is_new && sent && at.iter().all(Option::is_some),
+            format!(
+                " new identity={is_new}, {} {at:?} s",
+                if !writes {
+                    "a text to him, who wrote nothing, after"
+                } else {
+                    "a text to him and from him after"
+                }
+            ),
+        );
+        std::thread::sleep(Duration::from_secs(20));
+        let mut who: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+        for n in RELAYS {
+            for id in learned(&net.join(format!("{n}.log"))) {
+                if !known.contains(&id) {
+                    who.entry(id).or_default().insert(n.to_owned());
+                }
+            }
+        }
+        known.extend(who.keys().cloned());
+        epochs.push(who.values().flatten().cloned().collect());
+        hd4.must(
+            "one_identity",
+            who.len() == 1 && who.values().all(|v| v.len() <= NEIGHBOURS),
+            format!(
+                " {:?} relays know it",
+                who.values().map(BTreeSet::len).collect::<Vec<_>>()
+            ),
+        );
+    }
+    for (name, a, b) in [
+        ("same_at_the_office", &epochs[0], &epochs[2]),
+        ("same_at_home", &epochs[1], &epochs[3]),
+    ] {
+        let same = a.intersection(b).count();
+        hd4.must(
+            name,
+            same + 1 >= a.len().min(b.len()),
+            format!(" {same} of {} and {}", a.len(), b.len()),
+        );
+    }
+    let fourth = talk(&alice, &bob, "moved");
+    hd4.must("texts", fourth.is_ok(), format!(" {fourth:?}"));
+    let ff_know = FLOODFILLS
+        .iter()
+        .flat_map(|n| learned(&net.join(format!("{n}.log"))))
+        .filter(|id| !seed.contains(id) && *id != alice_id)
+        .count();
+    let same_router = bob.router()["restarts"].clone();
+    hd4.must(
+        "floodfills_know_none",
+        ff_know == 0 && same_router == 0,
+        format!(" {ff_know}, router restarts {same_router}"),
+    );
     let ended = (alice.stop(), bob.stop());
     hd2.must("ended", ended == (Some(0), Some(0)), format!(" {ended:?}"));
-    let ok = [hd1.report(), hd2.report(), hd3.report()];
-    assert_eq!(ok, [true; 3], "HD1, HD2, HD3");
+    let ok = [hd1.report(), hd2.report(), hd3.report(), hd4.report()];
+    assert_eq!(ok, [true; 4], "HD1 … HD4");
 }

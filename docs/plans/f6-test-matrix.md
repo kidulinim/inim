@@ -24,6 +24,7 @@ A control server on a `socketpair` (as `test-control`), the global
 | T7 | The router changes the policy itself (`SetAcceptsTunnels (false)` as the SIGINT handler does) → A gets `{ev:"transit", reason:"router", enabled:false}` within 3 s; `seq` continues without a gap |
 | T8 | `router.unsubscribe` → no further event on A |
 | T9 | An F-5 `subscribe` and a router subscription on one connection share one `seq` sequence |
+| T10 | `network.changed` (fork patch `0035`): an empty name, one over 128 bytes, a number, a `dest`, an unknown argument: `bad_args`; without a name and with one of 1 and 128 bytes: answered |
 
 ## Level 2 — stand mode `tr1` (test-hook image, 4 routers)
 

@@ -25,7 +25,7 @@ use inim_i2cp::msg::{FromRouter, Lease, Lookup, ToRouter, session_config, sessio
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
-const OPS: [&str; 14] = [
+const OPS: [&str; 15] = [
     "keyring.set",
     "keyring.remove",
     "allowlist.set",
@@ -39,6 +39,7 @@ const OPS: [&str; 14] = [
     "router.subscribe",
     "router.unsubscribe",
     "netdb.put",
+    "network.changed",
     "netdb.get",
 ];
 

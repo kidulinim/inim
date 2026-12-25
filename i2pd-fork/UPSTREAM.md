@@ -108,6 +108,18 @@ A patch keeps its number for good; a missing number is in the base (below).
   drop its LeaseSet; unit test, row 7 of `hr1`
   ([leaseset-renewal.md](../docs/plans/leaseset-renewal.md)). The fault is in upstream's
   3.0.0.1; belongs in i2pd-hardened. On a rebase: the constants in its §2.
+- `0034` — a LeaseSet is published as soon as it can be; unit test
+  ([leaseset-renewal.md](../docs/plans/leaseset-renewal.md) §6). The waits are in upstream's
+  3.0.0.1; belongs in i2pd-hardened.
+- `0035` — six first routers for a hidden router (`libi2pd/FirstRouters.*`), and
+  `network.changed`; unit tests, rows 8 and 9 of `hr1`
+  ([network-changed.md](../docs/plans/network-changed.md)). `Transports::Pause` ends the
+  servers silently and `Start` makes new ones: on a rebase see what else
+  `Transports::Stop` or the servers' `Stop` do, and whether a new thread holds sessions.
+  Its reordering in `NTCP2Server::Stop` (the thread ends before the sessions it uses)
+  belongs in i2pd-hardened.
+- `0036` — the ids of I2CP sessions are different ones, and a session that ends removes only
+  itself; unit test. The fault is in upstream's 3.0.0.1; belongs in i2pd-hardened.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

@@ -41,7 +41,7 @@ name: build-core
 #
 # A patch runs on a branch l3/<name> before it comes to main
 # (docs/plans/ci-p4-parts.md): the push of that branch starts this workflow.
-# Anywhere else workflow_dispatch only, like build-i2pd-fork: one run per SHA.
+# Anywhere else workflow_dispatch only; one run per SHA.
 on:
   workflow_dispatch:
   push:

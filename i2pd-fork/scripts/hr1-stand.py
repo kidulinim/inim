@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Stand mode hr1 (F-14, docs/plans/f14-hidden-router.md section 8): a hidden
 router among floodfills and relays on loopback; row 7 is fork patch 0033
-(docs/plans/leaseset-renewal.md).
+(docs/plans/leaseset-renewal.md), rows 8 and 9 are 0034 and 0035
+(docs/plans/network-changed.md).
 
-  hr1-stand.py run OUT        the mode: rows 0-7 into OUT/hr1.txt, exit 0 if all hold
+  hr1-stand.py run OUT        the mode: rows 0-9 into OUT/hr1.txt, exit 0 if all hold
   hr1-stand.py net DIR FILE   only the network, until FILE is removed (e2e tests of
                               inimd use it); DIR/ready appears when it stands,
                               DIR/reseed.zip holds its routers, DIR/floodfills.zip
@@ -15,12 +16,20 @@ HR1_MINUTES (12), HR1_PORT (20300), WDIR (default OUT/wdir, removed at the end).
 """
 import base64, hashlib, os, re, shutil, signal, subprocess, sys, time, zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from inimctl import CtlClient
+
 I2PD = os.environ.get("I2PD", "/home/i2pd-src/i2pd")
 STOCK = [os.environ.get(k) for k in ("E1_STOCK_FF1", "E1_STOCK_FF2")]
 MINUTES = float(os.environ.get("HR1_MINUTES", "12"))
 PORT = int(os.environ.get("HR1_PORT", "20300"))
 NETID = 79
 SERVERS = ("pub", "r3")  # the fork's router and a stock one
+FOUND_S = 15  # row 8: a destination of the hidden router is found that long after a start
+MOVED_S = (5, 80)  # ... after a change, when nobody has talked with it: 5 to 60 s, and what a tunnel takes
+RENEWED_S = (425, 500)  # ... and one with inim.quietMove when its next LeaseSet was due: 450 s after its
+                        # newest tunnel, which is up to 20 s older than the LeaseSet; tried every 15 s
+NEIGHBOURS = 7  # row 9: six at a time, one of them may be replaced
 KEPT_S = 549  # floodfills drop a LeaseSet 51 s before it ends, 600 s after its newest tunnel began
 FFS = ["ff0", "ff1", "ff2"]
 RELAYS = [f"r{i}" for i in range(8)]
@@ -46,9 +55,11 @@ class Net:
     def conf(self, n, port, seed, *more):
         os.makedirs(f"{self.d}/{n}/data", exist_ok=True)
         with open(f"{self.d}/{n}/tunnels.conf", "w") as f:
-            if n in SERVERS: # row 7: a destination whose LeaseSet the floodfills hold
-                f.write("[s]\ntype = server\nhost = 127.0.0.1\nport = 9\nkeys = s.dat\n"
-                        "inbound.length = 2\noutbound.length = 2\ninbound.quantity = 2\noutbound.quantity = 2\n")
+            # rows 7, 8: destinations whose LeaseSets the floodfills hold
+            for d in {"hid": "sl"}.get(n, "s" if n in SERVERS else ""):
+                f.write(f"[{d}]\ntype = server\nhost = 127.0.0.1\nport = 9\nkeys = {d}.dat\n"
+                        "inbound.length = 2\noutbound.length = 2\ninbound.quantity = 2\noutbound.quantity = 2\n"
+                        + ("inim.quietMove = true\n" if d == "l" else ""))
         with open(f"{self.d}/{n}/i2pd.conf", "w") as f:
             f.write(f"""log = stdout
 loglevel = debug
@@ -211,6 +222,26 @@ def seconds(line):
     return int(h) * 3600 + int(m) * 60 + int(s)
 
 
+def dest_of(net, n, d):
+    """the address of destination d of router n, from its key file"""
+    with open(f"{net.d}/{n}/data/{d}.dat", "rb") as f:
+        b = f.read()
+    h = hashlib.sha256(b[:387 + int.from_bytes(b[385:387], "big")]).digest()
+    return base64.b32encode(h).decode().lower().rstrip("=")
+
+
+def leasesets_after(net, dest, t0):
+    """seconds from t0 (time.time()) to each LeaseSet of dest a floodfill got after it"""
+    s0 = seconds(time.strftime("%H:%M:%S", time.gmtime(t0)))
+    at = [(seconds(l) - s0) % 86400 for f in FFS for l in net.log(f).split("\n")
+          if f"NetDb: LeaseSet2 updated: {dest}" in l]
+    return sorted(t for t in at if t < 43200)
+
+
+def found_after(net, dest, t0):
+    return next(iter(leasesets_after(net, dest, t0)), None)
+
+
 def run(out):
     os.makedirs(out, exist_ok=True)
     txt = open(f"{out}/hr1.txt", "w")
@@ -262,8 +293,12 @@ def run(out):
             f"a router that is not hidden: known to {hold}, the same after a restart: {again == pub}; routers that ended early: {dead}")
 
         # the second start: SSU2 only, so that both transports are used
-        net.conf("hid", PORT + 91, "half.zip", "trust.hidden = true", "ntcp2.enabled = false")
+        ctl = f"{wdir}/ctl.sock"
+        net.conf("hid", PORT + 91, "half.zip", "trust.hidden = true", "ntcp2.enabled = false", f"inim.control.unixsocket = {ctl}",
+                 "address4 = 127.0.0.1")  # else SSU2 is bound to the machine's own address (0035), and answers come from another
+                                           # one than it asked: all are on the loopback interface here
         os.rename(f"{wdir}/hid.log", f"{wdir}/hid-1.log")
+        t1 = time.time()
         net.start("hid")
         for _ in range(24):
             time.sleep(5)
@@ -303,6 +338,33 @@ def run(out):
             facts.append(f"{sorted(got[h])} of its neighbours {sorted(x or '?' for x in peers)}")
         row(3, ok, "it is known to " + "; after the restart to ".join(facts))
 
+        # for 8, 9: the device in other networks, and in the first of them again
+        dest, link = dest_of(net, "hid", "s"), dest_of(net, "hid", "l")
+        after = {"start": found_after(net, dest, t0), "second start": found_after(net, dest, t1)}
+        known, who, errors = dict(names), [], []
+        known.update({h: "hid" for h in identities_unknown(net, names)})
+        c = CtlClient(ctl)
+        c.hello()
+        for i, place in enumerate(("home", "office", "home")):
+            t = time.time()
+            r = c.req("network.changed", network=place)
+            if not (r.get("ok") and r.get("new_identity") and time.time() - t < 2):
+                errors.append(f"{place}: {r} after {time.time() - t:.1f} s")
+            time.sleep(MOVED_S[1])
+            after[f"{place} {i + 1}"] = found_after(net, dest, t)
+            new = identities_unknown(net, known)
+            known.update({h: "hid" for h in new})
+            who.append(sorted(set().union(*new.values())) if new else [])
+            if len(new) != 1:
+                errors.append(f"{place}: {len(new)} new identities")
+        c.close()
+        # the one that is quiet: nothing of the changes in its LeaseSets
+        t = t1 + 120  # the first change is later
+        while time.time() < t1 + RENEWED_S[1] + 30 and len(leasesets_after(net, link, t)) < 1:
+            time.sleep(5)
+        links = leasesets_after(net, link, t1)
+        gap = max((b - a for a, b in zip(links, links[1:])), default=None)
+
         # 4: what they hold
         net.stop(*net.procs)
         ok, facts = set(copies.got) == set(order), []
@@ -331,6 +393,9 @@ def run(out):
                 needles[f"keys {i + 1}"] = r[352:384]
                 for s, m in parse(r)[0]:
                     needles[f"{s} key {i + 1}"] = base64.b64decode(m["s"], b"-~")
+        for i, h in enumerate(h for h in known if known[h] == "hid" and h not in order):
+            needles[f"identity {i + 3} as text"] = h.encode()
+            needles[f"identity {i + 3} as bytes"] = base64.b64decode(h, b"-~")
         left, files = [], 0
         for r, _, fs in os.walk(f"{wdir}/hid/data"):
             for f in fs:
@@ -341,7 +406,7 @@ def run(out):
                 if f.endswith(".keys") or f == "router.info" or f.startswith("profile-"):
                     left.append(f)
         row(6, len(set(order)) == 2 and not left and files > 0 and len(needles) >= 6,
-            f"two starts, {len(set(order))} identities; {len(needles)} needles in {files} files of its data directory: {left or 'none found'}")
+            f"two starts, {len(set(order))} identities, and three changes; {len(needles)} needles in {files} files of its data directory: {left or 'none found'}")
         # 7: a destination's next LeaseSet is there before floodfills drop the one before. Its
         # tunnels are as old as the first LeaseSet that brings them; one more within a minute
         # brings nothing younger
@@ -360,6 +425,16 @@ def run(out):
         row(7, num >= 2 and longest < KEPT_S,
             f"a destination of the fork: {num} times a new LeaseSet at the floodfills, at most {longest} s apart; they keep one {KEPT_S} s. "
             f"One of a stock router, for comparison: {stock[0]} times, up to {stock[1]} s apart")
+
+        # 8, 9: other networks
+        row(8, not errors and all(v is not None and (v <= FOUND_S if "start" in k else MOVED_S[0] <= v <= MOVED_S[1])
+                                  for k, v in after.items()) and gap is not None and RENEWED_S[0] <= gap <= RENEWED_S[1],
+            f"its destination at the floodfills, seconds after: {after}; {errors or 'a new identity each time'}; "
+            f"the one with inim.quietMove, seconds after the second start: {sorted(set(links))}, {gap} s without a new LeaseSet")
+        held = sorted({n for n in FFS for h in known if known[h] == "hid" and h in net.log(n)})
+        row(9, all(1 <= len(w) <= NEIGHBOURS for w in who) and not set(who[0] + who[1] + who[2]) & set(FFS) and not held
+            and len(set(who[0]) & set(who[2])) >= min(len(who[0]), len(who[2])) - 1,
+            f"routers that learned each identity: {who}; at home the same ones again; floodfills that name one: {held}")
         say("PASS (scenario expectations hold)" if not failed else f"FAIL (rows {failed})")
     finally:
         net.stop(*list(net.procs))

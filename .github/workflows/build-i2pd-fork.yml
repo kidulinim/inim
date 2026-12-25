@@ -18,12 +18,21 @@ name: build-i2pd-fork
 # `git log --oneline <base>..HEAD` for patch ids, no bare "success" printed
 # without verification (run outcome only signals what the action returned).
 on:
-  # Round 15 (review item 1): push/pull_request auto-triggers run both jobs
-  # at once, and two workflow runs on the same SHA overwrite each other's
-  # runs/<sha>/result.txt (build record). Run ONE workflow_dispatch per SHA
-  # instead -- the trigger is manual anyway.
-  # workflow_dispatch only.
+  # A patch runs on a branch l3/<name> before it comes to main
+  # (docs/plans/ci-p4-parts.md): the push of that branch starts this workflow
+  # when it changes the fork. Anywhere else by hand.
+  # Two runs on the same SHA overwrite each other's runs/<sha>/result.txt
+  # (build record): so ONE per SHA; a second one waits for the first.
   workflow_dispatch:
+  push:
+    branches: ['l3/**']
+    paths:
+      - 'i2pd-fork/**'
+      - '.github/workflows/build-i2pd-fork.yml'
+
+concurrency:
+  group: build-i2pd-fork-${{ github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -31,7 +40,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45  # about 17 min in run of 2026-12-25; the unit tests of 0034 and 0035 wait 3 min for real clocks
     # contents: write is used only by the final evidence step to push the run
     # record to the ci-evidence branch -- never to main.
     permissions:
@@ -99,7 +108,7 @@ jobs:
         run: |
           set -o pipefail
           cd i2pd-src/tests
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router test-leaseset-publish test-first-routers test-i2cp-session-id test-network-changed 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -126,6 +135,10 @@ jobs:
           ./test-queue-wait | tee -a ../../build.log
           ./test-netdb | tee -a ../../build.log
           ./test-hidden-router | tee -a ../../build.log
+          ./test-leaseset-publish | tee -a ../../build.log
+          ./test-first-routers | tee -a ../../build.log
+          ./test-i2cp-session-id | tee -a ../../build.log
+          ./test-network-changed | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -198,7 +211,7 @@ jobs:
           echo "OK: MaybeStartTestAllowlistCtl present in INIM_TEST_HOOKS build" | tee -a ../build.log
           cd tests
           make clean >/dev/null 2>&1
-          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
+          make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router test-leaseset-publish test-first-routers test-i2cp-session-id test-network-changed NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
           ./test-keyring-revocation | tee -a ../../build.log
           ./test-keyring-preload | tee -a ../../build.log
           ./test-allowlist | tee -a ../../build.log
@@ -225,6 +238,10 @@ jobs:
           ./test-queue-wait | tee -a ../../build.log
           ./test-netdb | tee -a ../../build.log
           ./test-hidden-router | tee -a ../../build.log
+          ./test-leaseset-publish | tee -a ../../build.log
+          ./test-first-routers | tee -a ../../build.log
+          ./test-i2cp-session-id | tee -a ../../build.log
+          ./test-network-changed | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks

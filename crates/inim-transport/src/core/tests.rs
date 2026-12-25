@@ -1078,3 +1078,70 @@ fn remote_in_refusals() {
         "after A2"
     );
 }
+
+// TU15: the router no longer knows a session that stands: it is opened again,
+// and what was asked is done; once a minute, then it is refused
+#[test]
+fn a_session_the_router_does_not_know() {
+    let unknown = || CtlAnswer::Refused("unknown_dest".into());
+    let mut h = H::new(Role::Lane { n: 1 });
+    let r = remote(20);
+    h.up();
+    h.cred(&r);
+    h.take_events();
+    // a revocation
+    h.act(Action::ClearCredential {
+        id: 7,
+        remote_hash: r.hash(),
+    });
+    let gone = h.disconnects;
+    assert!(matches!(h.answer(unknown()), CtlOp::KeyringRemove { .. }));
+    assert_eq!(h.disconnects, gone + 1);
+    assert_eq!(
+        h.take_events(),
+        vec![Event::DestinationState { id: 7, up: false }],
+        "down, and no refusal"
+    );
+    h.now += 2 * RECONNECT_MIN_MS;
+    h.connect(); // sets the credentials there are, this one too
+    let op = h.answer(CtlAnswer::KeyringRemoved {
+        removed: true,
+        before: 1,
+        after: 0,
+    });
+    assert!(matches!(op, CtlOp::KeyringRemove { .. }), "again: {op:?}");
+    assert!(h.take_events().iter().any(
+        |e| matches!(e, Event::CredentialCleared { remote_hash, .. } if *remote_hash == r.hash())
+    ));
+    // it still does not know it: refused now, the session stays
+    h.cred(&remote(21));
+    h.take_events();
+    let gone = h.disconnects;
+    let clear = Action::ClearCredential {
+        id: 7,
+        remote_hash: remote(21).hash(),
+    };
+    h.act(clear.clone());
+    h.answer(unknown());
+    assert_eq!(
+        refused_remotes(&h.take_events()),
+        vec![(
+            ActionKind::A6,
+            Refusal::Control("unknown_dest".into()),
+            Some(remote(21).hash())
+        )]
+    );
+    assert_eq!(h.disconnects, gone);
+    // a minute after the first time: opened again
+    h.now += UNKNOWN_DEST_MS;
+    h.act(clear);
+    h.answer(unknown());
+    assert_eq!(h.disconnects, gone + 1);
+    assert_eq!(h.core.stats.get("session_unknown"), Some(&2));
+    // any other refusal is one
+    h.take_events();
+    h.now += 4 * RECONNECT_MIN_MS;
+    h.connect();
+    h.answer(CtlAnswer::Refused("keyring".into()));
+    assert_eq!(refused_remotes(&h.take_events()).len(), 1);
+}
