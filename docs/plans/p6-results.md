@@ -262,6 +262,13 @@ The table of the events and the writing of the rows are the second expert's
    whose place lies beyond the end (EL8, M105). Found while the first expert's
    question about a place beyond the end was answered; with the profile open
    it had its `reset` already (EL7, M87).
+9. **A node that cannot start said so before its thread was gone.** Whoever
+   called again in that moment got the old failure and no new start, even when
+   the fault had been put right. EL14 fell into it in CI run
+   [51820226021](https://github.com/kidulinim/inim/actions/runs/51820226021),
+   the only one of 500 tests; on one core of the first expert's machine it did 8
+   times of 42. A call now waits until the thread is gone (`NodeHost::ended`): 0
+   of 40. The moment is older than this patch, from Phase 4.
 
 ### Tests that are nearer to the real thing
 

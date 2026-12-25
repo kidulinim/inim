@@ -210,6 +210,20 @@ impl NodeHost {
         })
     }
 
+    /// Waits, up to ten seconds, until the thread of a node that has failed is
+    /// gone. It says that it failed a moment before that; whoever asks in
+    /// between would find it still there, not start another one and hear of the
+    /// old failure once more, though what was the matter has been put right
+    /// (EL14, CI run 51820226021).
+    pub async fn ended(&self) {
+        for _ in 0..1_000 {
+            if self.state() != NodeState::Failed || !self.is_up() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Starts the node with `keys` unless it is up. Returns at once; the
     /// node opens on its thread (`starting`, then `running` or `failed`).
     pub fn start(&self, keys: NodeKeys, rt: tokio::runtime::Handle) {

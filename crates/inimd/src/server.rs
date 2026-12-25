@@ -90,6 +90,7 @@ impl Daemon {
             return;
         };
         let _life = self.life.lock().await;
+        node.ended().await;
         if node.is_up() {
             return;
         }
@@ -232,6 +233,7 @@ pub fn no_router() -> RpcError {
 /// Starts the node if it is not up; an error when the profile is locked or
 /// has no identity.
 pub async fn ensure_node(d: &Arc<Daemon>, node: &Arc<NodeHost>) -> Result<(), RpcError> {
+    node.ended().await;
     if !node.is_up() {
         let _life = d.life.lock().await;
         if !node.is_up() {
