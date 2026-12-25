@@ -1,0 +1,40 @@
+ADR-018 elsdeny: b33=etuzv3byoyvvrrei25ywnzqd6clai2hhs4slz5rj5f2pqiokywthlnnm.b32.i2p
+srv_identity=jhh4lwmpfzu6mjsjhl6qtbuogsqsze3os2dfp5din6fjsz3vwina
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=30334 ls_sent=True
+owner_published=1798184894
+  [owner] -> CreateLeaseSet2 (3 leases)
+owner_f12_line=07:48:14@757/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa, published 1798184894, expires 1798185494
+type5_on_floodfills=2/2 store_hash=zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=25035 ls_sent=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=07:48:22 result=0
+ping_send_time_local=07:48:22
+  [owner] -> CreateLeaseSet2 (4 leases)
+  [owner] -> CreateLeaseSet2 (5 leases)
+  [A] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+owner_received_ping=False owner_rx_time_local=
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1798184894 zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  f12: accept 1798184895 zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  f12: accept 1798184909 zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  f12: accept 1798184910 zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  OK(elsdeny): C1: 4 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(elsdeny): C2: I2CP session allowlist enabled with 1 key
+  OK(elsdeny): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(elsdeny): 1: client resolved srv's b33
+  OK(elsdeny): 2: owner received nothing in 30 s
+  drop_report[ping..]: lines=1 not_allowlisted=1 anonymous=0 elgamal=0 auth_failed=0
+  OK(elsdeny): 3: F-4 drop on the I2CP session: not_allowlisted=1, lines=1
+  per-packet NS failure lines[ping..]=0 (expect 0)
+  OK(elsdeny): 4: no per-packet failure lines
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir

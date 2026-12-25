@@ -1,0 +1,114 @@
+[e1-run] run-id=elsdeny-20261225T074545Z
+[e1-run] building e1-keyhelper
+[e1-run] ADR-018 C-7: build-els (DH) by /home/runner/work/inim/inim/p4-out/stand-build-els
+[e1-run] generating server keys
+[e1-run] generating probe keys (independent identity)
+[e1-run] probe ident=42rkulp2dpywqifvfqhxo62vwgjk4u5agclil4qok2kwvvwkpzrxch5b
+[e1-run] srv b33=etuzv3byoyvvrrei25ywnzqd6clai2hhs4slz5rj5f2pqiokywthlnnm blinded_ident=Vy~pzw23zIbNzpyUVnCeiItkpw-at-kF1c~C5vxwGao=
+[e1-run] srv dest_ident=Sc~F2Y8uaeYmSTr9CYaONKEsk26Whlf0aG-KmWd1sho=
+[e1-run] ADR-018: owner auth list=[EjnCXEIWTKgnhci2F~C9POBjh15iSbv8RC96~Q3RF1o= + self], allowlist=nF2ytsb1gQ3rUNfsEUXprK-C-br4X4bWqPy868TrVQ8=, probe static key=JzRsUv0~vTDkLvL3b1lX94ClVnK0OMcNPU-jLUlyEHs=
+[{ "blinded_ident_b64": "Vy~pzw23zIbNzpyUVnCeiItkpw-at-kF1c~C5vxwGao=", "key_b64": "QDkt0ai-S25IwvltQrCJC3iniLtxP~I0bIDW3zTuskk=", "peer_static_keys_b64": [] }]
+[e1-run] server tunnel + keyring (elsdeny) generated
+[e1-run] starting stand (e1-stand.sh, FF_COUNT=2)
+[e1-run] stand start attempt 1/3
+[e1-stand] WDIR=/tmp/p4-mat-els/e1-logs/elsdeny-20261225T074545Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 28136)
+[e1-stand]   launched ff2 (pid 28139)
+[e1-stand]   launched srv (pid 28142)
+[e1-stand]   launched cli (pid 28145)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /tmp/p4-mat-els/e1-logs/elsdeny-20261225T074545Z/wdir/ff1/data/router.info
+  added /tmp/p4-mat-els/e1-logs/elsdeny-20261225T074545Z/wdir/ff2/data/router.info
+reseed.zip size: 1021
+reseed-ff1.zip size: 522 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 28241)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 28263)
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 28302)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 28324)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=15 (30/90s)
+[e1-stand] mesh wait: session lines=15 (40/90s)
+[e1-stand] mesh wait: session lines=15 (50/90s)
+[e1-stand] mesh wait: session lines=15 (60/90s)
+[e1-stand] mesh wait: session lines=15 (70/90s)
+[e1-stand] mesh wait: session lines=15 (80/90s)
+[e1-stand] mesh wait: session lines=15 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+07:48:05@912/[1;34mdebug[0m - NTCP2: Padding
+07:48:05@912/[1;34mdebug[0m - NTCP2: Sent length 1061
+07:48:05@912/[1;34mdebug[0m - NTCP2: Next frame sent 1063
+--- ff2 ---
+07:48:05@870/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+07:48:05@870/[1;34mdebug[0m - NTCP2: Sent length 1066
+07:48:05@870/[1;34mdebug[0m - NTCP2: Next frame sent 1068
+--- srv ---
+07:47:54@355/[1;34mdebug[0m - NTCP2: I2NP
+07:47:54@355/[1;34mdebug[0m - NTCP2: Block type 254 of size 0
+07:47:54@355/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+07:48:05@447/[1;34mdebug[0m - NTCP2: I2NP
+07:48:05@447/[1;34mdebug[0m - NTCP2: Block type 254 of size 2
+07:48:05@447/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=6jme7zbgo4m75a4kmtqi2my3kiyvlz46kt7bmpucrw5fw665fnwa ident_b64_4=8lhP ident_b64_full=8lhP5CZ3Gf6DimTgjTMbUjFV555U~hY-go26W3vdK2w= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  ff2: identity full length: 391 ident_b32=43cldk2qrrard5gaukbjtavypos3fsiwyljm2wrat37yocyecd6q ident_b64_4=5sSx ident_b64_full=5sSxq1CMQRH0wKKCmYK4e6WyyRbC0s1aIJ7~hwsEEP0= 
+  srv: identity full length: 391 ident_b32=a675clfdcpfy37fy2w2fqy736kxee43kfrss3e2mvlhubs3vwcja ident_b64_4=B7/R ident_b64_full=B7~RLKMTy438uNW0WGP78q5Cc2osZS2TTKrPQMt1sJI= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  cli: identity full length: 391 ident_b32=rcshb42l47d5uufyxy7oqfzxf77ymvpgqp6u4547pxsvlafduema ident_b64_4=iKRw ident_b64_full=iKRw80vnx9pQuL4-6Bc3L~-GVeaD~U53n33lVYCjoRg= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=15
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 07:47:21: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=15 type-5=2/2
+E1_STAND_READY
+stand_attempts=1
+[e1-run] waiting for server destination to publish encrypted LeaseSet2 ...
+[e1-run] ADR-018 mode: the owner session publishes inside the probe
+
+[e1-run] run probe: elsdeny
+ADR-018 elsdeny: b33=etuzv3byoyvvrrei25ywnzqd6clai2hhs4slz5rj5f2pqiokywthlnnm.b32.i2p
+srv_identity=jhh4lwmpfzu6mjsjhl6qtbuogsqsze3os2dfp5din6fjsz3vwina
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=30334 ls_sent=True
+owner_published=1798184894
+  [owner] -> CreateLeaseSet2 (3 leases)
+owner_f12_line=07:48:14@757/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa, published 1798184894, expires 1798185494
+type5_on_floodfills=2/2 store_hash=zuiry6b5bz6olxciux6ixskgero3g5ztv6xsxh7fjcleobt7gbpa
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=25035 ls_sent=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+resolve1_time_local=07:48:22 result=0
+ping_send_time_local=07:48:22
+  [owner] -> CreateLeaseSet2 (4 leases)
+  [owner] -> CreateLeaseSet2 (5 leases)
+  [A] -> CreateLeaseSet2 (4 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+owner_received_ping=False owner_rx_time_local=
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+[e1-run] stop stand
+[e1-stand] WDIR=/tmp/p4-mat-els/e1-logs/elsdeny-20261225T074545Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-run] collect logs (run-isolated, this run only)
+[e1-run] secret scan (round 10 item 5.3 / round 11 item R4)
+[e1-run] case elsdeny done rc=0
+E1_CASE_ELSDENY_RC=0
