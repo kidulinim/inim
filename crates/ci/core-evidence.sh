@@ -11,7 +11,7 @@
 #       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
-#       LN1 … LN4, NB1 … NB9, RU1 … RU6, NU1 … NU13;
+#       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14), is listed as "... ok"
@@ -285,6 +285,7 @@ nb6_side_by_side
 nb7_not_well_formed
 nb8_the_end
 nb9_nothing_shown
+nb10_counted_before_told
 bf1_request_box_format
 bf2_request_box_vectors
 bk1_capacity
@@ -466,8 +467,16 @@ fail() { overall="invalid"; notes="$notes $1"; echo "VALIDATION FAIL: $1" >&2; }
 
 # C1
 if [ -f test.log ]; then
+  # The harness writes "test <name> ... " and "ok" one after the other, and what a
+  # library (SQLCipher) or another process writes to stderr can get in between
+  # (run 51775505452): then "ok" stands on a line of its own further down.
+  lines=$(awk '
+    /^test [^ ]+ \.\.\. / && !/ \.\.\. (ok|FAILED|ignored.*)$/ { name = $2; print; next }
+    name != "" && /^ok$/ { print "test " name " ... ok"; name = ""; next }
+    /^test / { name = "" }
+    { print }' test.log)
   for t in $CRITERIA; do
-    grep -q -E "^test (.*::)?$t \.\.\. ok$" test.log || fail "C1:$t"
+    printf '%s\n' "$lines" | grep -q -E "^test (.*::)?$t \.\.\. ok$" || fail "C1:$t"
   done
   # C2
   grep -q -E 'FAILED|test result: FAILED' test.log && fail "C2:failed"

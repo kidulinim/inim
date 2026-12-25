@@ -597,6 +597,7 @@ test's own; NU11 and NU12 run two `inimd` against it.
 | NB7 | ten actions the router would refuse, or that would make a record of another length: zeros at once, the router hears nothing | `nb7_not_well_formed` |
 | NB8 | the transport dropped: every connection is closed within a second; a Destination without I2CP does not matter | `nb8_the_end` |
 | NB9 | neither a seed nor a slot's hash in `Debug` of actions, events, transport and keys, nor in the counters | `nb9_nothing_shown` |
+| NB10 | an E10 comes after its end is counted, 500 times on several threads (2026-12-25: TN6 read the counter first in run [51779817470](https://github.com/kidulinim/inim/actions/runs/51779817470); nothing was wrong on the wire) | `nb10_counted_before_told` |
 | NU10 | without a network: `box.reading` `off` at first, its three settings, `box.screen` and `box.npub_copied`; `search.start` with 30 days as the default, `placing`, in `search.list` and not in `invite.list`; a second one for the same npub replaces the first; `search.now`, `search.withdraw`, both `no_open_search` for one that is over; a blocked npub's search ends; the refusals `own_npub`, `search_lifetime` (0, 365 days and a second), `text_too_long`, `blocked`; six malformed calls `invalid_params`; `describe` lists the seven; `locked` while locked; all of it kept over a restart | `nu10_search_and_box_methods` |
 | NU11 | Bob looks for Alice: his request is in her box, nobody reads it; she switches `box.reading` to `daily` and it is in her `requests.list` with id, npub, `by_npub`, name and note (untrusted) and in the event `box.requests`; `search.list` says `kept` within 180 s, and the request lies in today's and the next seven days' slots of i2pd's floodfills and in one of Java's; every record has 3 991 bytes and opens with a slot's key; no zeros, no step errors | `nu11_nu12_request_through_the_box` |
 | NU12 | Bob withdraws: within 240 s no cell is left in any slot of i2pd's floodfills; Alice switches her box off: it is not read again, on the screen or not | the same |
@@ -635,7 +636,7 @@ Rows NE8 and NE9 on WP5b's stand after `stand_wp5c`
 | NE9 | Bob's node says the request is wiped; read by a stranger through `netdb.get`, no slot of today and the seven days ahead has a cell left in its newest record, and at least the eight records it was in are there; `step_errors` 0 on both; both `inimd` stop with exit 0 | wiped 420 s |
 
 Evidence: `core-evidence.sh` C1 lists the tests of the rows W9, W10, U3,
-NB1 … NB9 and NU10 … NU13. `p4-evidence.sh` **P14**: `p4-wp3n.txt` exactly
+NB1 … NB10 and NU10 … NU13. `p4-evidence.sh` **P14**: `p4-wp3n.txt` exactly
 TN1 … TN8 in this order, each PASS; `stand_wp3n ... ok`, `1 passed`, no
 FAILED; `wp3n rc=0`. **P15**: `p4-wp5d.txt` exactly NE8, NE9, each PASS;
 `stand_wp5d ... ok`, `1 passed`, no FAILED; `wp5d rc=0` (`validation: P1-P15

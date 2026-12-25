@@ -223,8 +223,12 @@ async fn carry_out(cfg: Arc<Config>, until: Instant, a: NetdbAction, mut answer:
         bump(&stats, "netdb_no_router", 1);
         return;
     };
+    let mut sent = None;
     let end = match &a {
-        NetdbAction::Publish { .. } => put(&mut ctl, &a, &mut answer).await,
+        NetdbAction::Publish { .. } => put(&mut ctl, &a, &stats).await.map(|(n, end)| {
+            sent = Some(n);
+            end
+        }),
         NetdbAction::Fetch { .. } => get(&mut ctl, &a, &mut answer).await,
     };
     bump(
@@ -242,14 +246,18 @@ async fn carry_out(cfg: Arc<Config>, until: Instant, a: NetdbAction, mut answer:
         },
         1,
     );
+    // counted first: who gets the event finds its end among the counters
+    if let Some(n) = sent {
+        answer.sent(n);
+    }
 }
 
-/// A8.
+/// A8: to how many floodfills the record was sent.
 async fn put(
     ctl: &mut Control<UnixStream>,
     a: &NetdbAction,
-    answer: &mut Answer,
-) -> Result<NetdbEnd, Error> {
+    stats: &Stats,
+) -> Result<(u64, NetdbEnd), Error> {
     let NetdbAction::Publish {
         seed,
         published,
@@ -260,17 +268,16 @@ async fn put(
         ..
     } = a
     else {
-        return Ok(NetdbEnd::Other);
+        return Ok((0, NetdbEnd::Other));
     };
-    bump(&answer.stats, "netdb_put", 1);
+    bump(stats, "netdb_put", 1);
     let (record, _) = record::seal(seed, *published, *expires, payload, &mut OsRandom)
         .map_err(|_| Error::Protocol("the record could not be made"))?;
     let (sent, end) = ctl
         .netdb_put(&record, kind_name(*kind), *floodfills)
         .await?;
-    bump(&answer.stats, "netdb_sent", sent);
-    answer.sent(sent);
-    Ok(end)
+    bump(stats, "netdb_sent", sent);
+    Ok((sent, end))
 }
 
 /// A9.

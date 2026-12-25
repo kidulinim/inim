@@ -533,3 +533,19 @@ async fn nb9_nothing_shown() {
         );
     }
 }
+
+/// NB10: who gets an E10 finds its end among the counters already. On several
+/// threads, as in `inimd`; the reader is quicker than the counter now and then
+/// if the event goes first (run 51779817470).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nb10_counted_before_told() {
+    let p = sock();
+    let r = FakeRouter::start(&p);
+    let mut t = transport(&p);
+    for i in 1..=500 {
+        r.script([Act::End("no_floodfills")]);
+        t.apply_netdb(vec![publish(i, 0, DAY * 86_400)]);
+        assert_eq!(answers(&mut t, 1).await.len(), 1);
+        assert_eq!(t.stats()["netdb_no_floodfills"], i);
+    }
+}
