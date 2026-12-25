@@ -1,0 +1,9 @@
+WP5 RD1 PASS ready 0.3 s pid 27590 pgid=pid env=0 conf 0600 dir 0700 sockets 0600 transit on/50 applied
+WP5 RD2 PASS 5 s uninitialized: no router; ready 0.3 s after initialize (pid 27616)
+WP5 RD3 PASS tcp listen [27956] (NTCP2), udp none, unix listen i2cp.sock ctl.sock
+WP5 RD4 PASS SIGKILL: new router 27685 ready 1.3 s later, restarts 1, last_exit "ended by signal 9"
+WP5 RD5 PASS SIGSTOP: killed and new router 27747 ready 136 s later, last_exit "unresponsive (3 checks failed; killed)"
+WP5 RD6 PASS shutdown: inimd exit 0 in 0.8 s, router 27773 gone, no process with the profile's --conf
+WP5 RD7 PASS leftover 27798 stopped, new router 27822 ready 1.0 s after the start, leftovers_stopped 1
+WP5 RD8 PASS squatted ctl.sock: "INIM fork F-8: control channel cannot start: another process listens on /tmp/rdXG8gY8/p/router/ctl.sock"; restarts at 1.0 3.0 7.0 s (gaps 2.0 4.0); ready 8.3 s after the socket was freed (restarts 4)
+WP5 RD9 PASS I2P network config (ssu2 on, reseed.verify, certsdir, proxy socks://127.0.0.1:38417): 70 reseed downloads, each refused by the proxy; info while starting: "01:11:26@368/warn - Reseed: Failed to reseed from servers. Waiting for 30 seconds"; ready 180 s after initialize, transit on/50; tcp listen [27323], udp [27323]; no TCP off the host until 20 s after ready

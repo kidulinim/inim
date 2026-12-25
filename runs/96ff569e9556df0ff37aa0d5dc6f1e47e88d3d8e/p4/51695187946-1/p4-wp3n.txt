@@ -1,0 +1,8 @@
+WP3 TN1 PASS E10 [sent 2] 1.2 s
+WP3 TN2 PASS slot:copies/asked/none [0:1/2/0 1:0/2/2 2:0/2/2 3:0/2/2 4:0/2/2 5:0/2/2 6:0/2/2 7:0/2/2] 1.5 s; the same bytes true
+WP3 TN3 PASS later [sent 2] 1.2 s, earlier [sent 2] 0.8 s, read [0:1/2/0] 1.4 s
+WP3 TN4 PASS put [sent 2] 1.2 s, read on its day [0:1/2/0] 1.4 s, today [0:0/2/2] 1.4 s
+WP3 TN5 PASS put (2, Done) (2, Done), read [0:1/2/0 1:0/2/2] 1.6 s
+WP3 TN6 PASS put [sent 0] 1.3 s, read [0:0/0/0 1:0/0/0 2:0/0/0 3:0/0/0 4:0/0/0 5:0/0/0 6:0/0/0 7:0/0/0] 1.3 s, ends no_floodfills 2
+WP3 TN7 PASS 4 put: 4, 8 read: 8, each answered once true, the last after 7.3 s, busy 0; then kept 4 of 4
+WP3 TN8 PASS without a router [0:0/0/0 1:0/0/0] 23.0 s; after its start the record read again true: 2 tries, 30 s
