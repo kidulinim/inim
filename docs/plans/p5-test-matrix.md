@@ -49,6 +49,9 @@ something else reaches it (here: its user's consent) is not on its way.
 
 ## P5.2 — the outbox
 
+First CI run and run of record: 51668638441 on `69a01a3`, every row met, no
+criterion changed after it.
+
 `crates/inim-node/tests/outbox.rs` (OB1 … OB20, OB23 … OB26),
 `tests/request_box.rs` (OB21, BX17), unit tests of
 `crates/inim-node/src/link.rs` (OB22). A line of every measuring row goes to the evidence (`p3-report.txt`,

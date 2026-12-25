@@ -132,8 +132,11 @@ What its rows measured:
 
 ## P5.2 — the outbox
 
-**Status:** implemented 2026-12-24 (second expert), on the close-out of P5.1;
-CI run pending. It is to close AC-P5-D03 and AC-P5-D05.
+**Status:** **complete** 2026-12-24, CI run of record
+[51668638441](https://github.com/kidulinim/inim/actions/runs/51668638441)
+on `69a01a3`. Implemented the same day (second expert), on the close-out of
+P5.1. No criterion changed after the first CI run. It closes AC-P5-D03 and
+AC-P5-D05.
 
 ### What changed
 
@@ -272,3 +275,28 @@ and again, and others. The one that lives:
 One criterion of OB19 was wrong and was corrected before any CI run: what an
 author wrote after it had been told that Dave could not be removed is for him
 too (history 2003).
+
+### CI run of record of P5.2
+
+[51668638441](https://github.com/kidulinim/inim/actions/runs/51668638441) (`build-core`)
+on `69a01a3`, read from `ci-evidence` (`core/51668638441-1`,
+`p4/51668638441-1`), success at the first attempt:
+
+| Job | Result |
+|---|---|
+| core | C1–C9 ok, 385 tests, 0 failed; the MSRV build, formatting, clippy, the vectors and the release build success; every row OB1 … OB26 and BX17 ok |
+| p4-stand | P1–P15 ok, the stand at its first attempt, with this node |
+
+What its rows measured:
+
+| Row | Value |
+|---|---|
+| OB4 | a member away for three days was in all three groups within 21 min of his return |
+| OB12 | 2 000 messages to a contact that is away: 65 encrypted meanwhile, all read 130 s after its return |
+| OB13 | an absent contact gets 138 to 276 datagrams on the first day from its second hour on, then 24 to 48 a day |
+| OB19 | 8 random histories, 295 messages, 28 withdrawals, 82 changes: 77 applied, 5 failed with their reason |
+| OB20 | an engine that never settles: 9 wakes in the first hour, 6 in the second |
+| OB21 | 12 searches at once: at most 8 operations at a time, all placed within 39 min, the own box read after 38 s |
+| BX17 | no floodfill to be reached for the first 20 s: the request is seen 124 s after the search began (425 s before) |
+| DL2, 180 messages to a contact that was away | all read 20 s after its return without loss, 95 s at 10 % loss, 415 s at 30 % loss and 1.5 s one way (P5.1: 10 s, 11 min, 29 min) |
+| DL21 | 72 to 92 wakes in an hour for an absent contact |
