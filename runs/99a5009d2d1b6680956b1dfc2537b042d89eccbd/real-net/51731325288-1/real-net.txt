@@ -1,0 +1,27 @@
+RN0 ok at=10 alice transit off
+RN0 ok at=10 bob transit off
+RN1 ok at=65 start router_ready_s=10,10 leaseset_verified_s=50,66
+RN2 ok at=252 invitation established_s=156 conversation_s=156 rotated_s=186
+RN4 ok at=420 put 18/18
+RN4 ok at=579 day+1 after_1_min found=5/6 floodfills_asked=28 said_none=11 rest=17 ends={"Done": 6} s=[n=6 min=3.6 median=20.8 p90=21.6 max=25.2]
+RN4 ok at=646 day+3 after_1_min found=6/6 floodfills_asked=25 said_none=9 rest=16 ends={"Done": 6} s=[n=6 min=5.0 median=5.8 p90=10.4 max=33.6]
+RN4 ok at=779 day+7 after_1_min found=6/6 floodfills_asked=28 said_none=17 rest=11 ends={"Done": 6} s=[n=6 min=7.0 median=23.4 p90=31.0 max=32.2]
+RN5 ok at=839 put entries=82,i2pd 8/8
+RN5 ok at=896 put entries=16,i2pd 8/8
+RN5 ok at=969 put entries=82,java 8/8
+RN5 ok at=1036 put entries=16,java 8/8
+RN5 ok at=1235 entries=82,i2pd after_20_s found=8/8 floodfills_asked=41 said_none=17 rest=24 ends={"Done": 8} s=[n=8 min=3.8 median=12.8 p90=33.6 max=52.4]
+RN5 ok at=1360 entries=16,i2pd after_20_s found=8/8 floodfills_asked=38 said_none=11 rest=27 ends={"Done": 8} s=[n=8 min=10.2 median=15.6 p90=17.4 max=23.8]
+RN5 ok at=1522 entries=82,java after_20_s found=8/8 floodfills_asked=39 said_none=13 rest=26 ends={"Done": 8} s=[n=8 min=8.8 median=13.6 p90=29.0 max=37.6]
+RN5 ok at=1632 entries=16,java after_20_s found=8/8 floodfills_asked=33 said_none=6 rest=27 ends={"Done": 8} s=[n=8 min=2.8 median=12.8 p90=17.8 max=21.8]
+RN5 ok at=1844 never_put,i2pd found=0/8 floodfills_asked=39 said_none=30 rest=9 ends={"Done": 7, "Timeout": 1} s=[n=8 min=7.4 median=19.4 p90=42.4 max=57.0]
+RN5 ok at=2026 never_put,java found=0/8 floodfills_asked=37 said_none=32 rest=5 ends={"Done": 8} s=[n=8 min=3.6 median=24.8 p90=27.6 max=53.0]
+RN6 ok at=2327 texts each_way lost=0 twice=0 s=[n=20 min=0.2 median=0.5 p90=0.8 max=21.4]
+RN7 ok at=2479 link request_s=110 after_yes: established_s=37 conversation_s=37
+RN8 ok at=3618 npub placed_s=296 found_s=298 after_yes: established_s=841 conversation_s=841 search="found"
+RN10 ok at=3647 revocation router_confirmed_s=29
+RN11 ok at=4196 day+1 after_60_min found=5/6 floodfills_asked=34 said_none=9 rest=25 ends={"Done": 6} s=[n=6 min=7.6 median=28.2 p90=40.8 max=42.6]
+RN11 ok at=4269 day+3 after_60_min found=6/6 floodfills_asked=27 said_none=10 rest=17 ends={"Done": 6} s=[n=6 min=2.8 median=3.6 p90=17.6 max=30.6]
+RN11 ok at=4428 day+7 after_60_min found=5/6 floodfills_asked=34 said_none=15 rest=19 ends={"Done": 6} s=[n=6 min=13.8 median=22.0 p90=37.0 max=39.2]
+RN11 ok at=4518 texts at_the_end lost=0 twice=0 s=[n=6 min=0.4 median=0.6 p90=1.5 max=3.1]
+RN12 ok at=4518 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
