@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 
 use crate::db::{
     ChangeKind, ChangeMember, Db, Direction, InboxRow, IssuedKp, IssuedOffer, LocalDestRow,
-    MessageRow, MessageState, SeenOffer, Stored,
+    MakeRow, MessageRow, MessageState, SeenOffer, Stored, Told,
 };
 use crate::link::{Answer, Link, Unit, What};
 use crate::profile::{
@@ -46,6 +46,7 @@ use crate::{
 
 mod card;
 mod changes;
+mod conversation;
 mod delivery;
 mod dests;
 mod enroll;
@@ -218,17 +219,25 @@ pub enum NodeEvent {
         group: Vec<u8>,
         welcomer: Option<Npub>,
     },
+    /// A message came (not one of INIM's own payloads).
     Message {
         group: Vec<u8>,
         author: Npub,
         app_event_id: String,
         kind: u64,
     },
+    /// A message is on a branch of its group that lost: nobody reads it any
+    /// more, or it is sent again. `message_id`: what the engine calls it.
     MessageInvalidated {
+        group: Vec<u8>,
+        app_event_id: String,
         message_id: Vec<u8>,
     },
-    /// An own message marked invalidated is on the selected branch again.
+    /// A message marked invalidated counts again: its branch was selected
+    /// after all, or, one of mine, it was sent again on the other.
     MessageRestored {
+        group: Vec<u8>,
+        app_event_id: String,
         message_id: Vec<u8>,
     },
     /// An own application message reached no member and has no target left
@@ -236,6 +245,7 @@ pub enum NodeEvent {
     /// it was owed to, ADR-021 item 8).
     NotDelivered {
         group: Vec<u8>,
+        app_event_id: String,
         message_id: Vec<u8>,
         reason: &'static str,
     },
@@ -521,6 +531,10 @@ pub struct NodeOptions {
     /// and its keys deleted ([`crate::LANE_IDLE_S`], 24 h; tests set less,
     /// ADR-023 item 6).
     pub lane_idle_s: u64,
+    /// How an event becomes a row of the table `events`, written with the
+    /// state it reports ([`Node::take_numbered_events`]); `None`: events are
+    /// told and not kept.
+    pub event_row: Option<MakeRow>,
 }
 
 impl std::fmt::Debug for NodeOptions {
@@ -670,7 +684,9 @@ pub struct Node {
     enroll_wake: Option<u64>,
     /// My request box and my searches (patch D10).
     boxes: request_box::Boxes,
-    events: Vec<NodeEvent>,
+    events: Vec<Told>,
+    /// The conversations that are only read (Phase 5 patch 2b).
+    former: BTreeSet<Vec<u8>>,
     /// Commits this device applied that lost to another branch, for the
     /// engine's decision on their intents (handled in `pump`).
     superseded_due: Vec<MessageId>,
@@ -734,7 +750,9 @@ impl Node {
     /// engine's pending events projected, frozen fanouts and owed Welcomes
     /// resumed with all their fragments.
     pub fn open(opts: &NodeOptions, now: u64) -> Result<Node> {
-        let db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
+        let mut db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
+        db.keep_events(opts.event_row.clone());
+        db.time_is(now);
         let mut host = Host::open_with(
             &opts.engine_db,
             &opts.root,
@@ -790,6 +808,7 @@ impl Node {
             enroll_wake: None,
             boxes: request_box::Boxes::new(),
             events: Vec::new(),
+            former: BTreeSet::new(),
             superseded_due: Vec::new(),
             reinvite_due: false,
             branch_changed: BTreeSet::new(),
@@ -834,11 +853,13 @@ impl Node {
                 node.hello_lane_opened(id);
             }
         }
-        node.check_invalidated()?;
+        node.former = node.former_groups()?;
+        node.check_branches(now)?;
         node.drain_events()?;
         node.project(now)?;
         node.delivery_resume(now)?;
         node.changes_resume(now)?;
+        node.conversations_resume(now)?;
         let mut w = Collect::default();
         node.host.resume(now, &mut w)?;
         node.dispatch(w, now)?;
@@ -915,7 +936,20 @@ impl Node {
         std::mem::take(&mut self.out)
     }
 
+    /// What happened since the last call, in order.
     pub fn take_events(&mut self) -> Vec<NodeEvent> {
+        self.take_numbered_events()
+            .into_iter()
+            .map(|t| t.event)
+            .collect()
+    }
+
+    /// As [`Self::take_events`], each with the number of its row in the table
+    /// `events`, if it has one ([`NodeOptions::event_row`]). What a message
+    /// became is written in one transaction with its event, everything else
+    /// right after its state; so after a crash the table has every event of
+    /// a message whose state is stored, once.
+    pub fn take_numbered_events(&mut self) -> Vec<Told> {
         std::mem::take(&mut self.events)
     }
 
@@ -995,6 +1029,24 @@ impl Node {
         }
     }
 
+    /// The node is asked to do something at `now`.
+    fn begin(&self, now: u64) -> Result<()> {
+        self.alive()?;
+        self.db.time_is(now);
+        Ok(())
+    }
+
+    /// Tells the application, and keeps the event: its state is stored just
+    /// before. (Those of messages are written with it, in one transaction:
+    /// `Db::note`.)
+    fn tell(&mut self, event: NodeEvent) {
+        let seq = self.db.note(&event).unwrap_or_else(|_| {
+            self.bump("event_not_kept");
+            None
+        });
+        self.events.push(Told { seq, event });
+    }
+
     /// Arms a crash point (feature `sim`): the next time the node reaches it,
     /// the call returns [`NodeError::Crashed`] and the node must be dropped.
     #[cfg(feature = "sim")]
@@ -1016,7 +1068,7 @@ impl Node {
     /// Authorizes a peer (Phase 4: Enrollment). Frames from any other
     /// Destination are dropped before parsing.
     pub fn add_peer(&mut self, npub: Npub, dest: Dest, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.db.add_peer(&npub, &dest, now / 1000)?;
         let new = match self.dest_of.insert(npub, dest) {
             Some(old) => {
@@ -1061,7 +1113,7 @@ impl Node {
     /// key, fork patch 0021). Final for application messages; commits and
     /// Welcomes wait (ADR-021 item 8).
     pub fn on_send_refused(&mut self, id: LocalId, to: Dest, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let _ = id;
         let Some(peer) = self.by_dest.get(&to).copied() else {
             return Ok(());
@@ -1085,7 +1137,7 @@ impl Node {
     /// commits' frozen bytes, then owed Welcomes); ended application
     /// messages stay ended.
     pub fn set_access(&mut self, peer: Npub, allowed: bool, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if !allowed {
             self.refuse_peer(peer, now)?;
             return self.pump(now);
@@ -1141,17 +1193,19 @@ impl Node {
                     .group_id()
                     .map(|g| g.as_slice().to_vec())
                     .unwrap_or_default();
-                self.refuse_group_target(&peer, f.message_id(), &group, now)?;
+                self.refuse_group_target(&peer, f.message_id(), &group, "access_revoked", now)?;
             }
         }
         Ok(())
     }
 
+    /// The group message `id` does not go to `peer`, for `reason`.
     fn refuse_group_target(
         &mut self,
         peer: &Npub,
         id: &MessageId,
         group: &[u8],
+        reason: &'static str,
         now: u64,
     ) -> Result<()> {
         match self.host.refuse_target(id, &member(peer))? {
@@ -1163,14 +1217,13 @@ impl Node {
                     .own_event(id.as_slice())?
                     .and_then(|e| e.app_event_id)
                 {
-                    self.failed(group, &app, peer, "access_revoked", now)?;
-                }
-                if reached_none {
-                    self.events.push(NodeEvent::NotDelivered {
+                    let none = reached_none.then(|| NodeEvent::NotDelivered {
                         group: group.to_vec(),
+                        app_event_id: app.clone(),
                         message_id: id.as_slice().to_vec(),
-                        reason: "access_revoked",
+                        reason,
                     });
+                    self.failed_and(group, &app, peer, reason, none, now)?;
                 }
             }
             Refusal::Unknown => {}
@@ -1321,13 +1374,20 @@ impl Node {
                 self.bump("no_destination");
                 continue;
             }
+            if let TransportEnvelope::GroupMessage { transport_group_id } = &msg.envelope
+                && self.is_former(transport_group_id)
+            {
+                let group = transport_group_id.clone();
+                self.refuse_group_target(&peer, &msg.id, &group, conversation::CLOSED, now)?;
+                continue;
+            }
             if self.refused.contains(&peer) {
                 // Our policy refuses it: an application message's target
                 // ends, a commit or Welcome waits for `set_access`.
                 match &msg.envelope {
                     TransportEnvelope::GroupMessage { transport_group_id } => {
                         let group = transport_group_id.clone();
-                        self.refuse_group_target(&peer, &msg.id, &group, now)?;
+                        self.refuse_group_target(&peer, &msg.id, &group, "access_revoked", now)?;
                     }
                     TransportEnvelope::Welcome { .. } => self.bump("paused_refused"),
                 }
@@ -1487,7 +1547,7 @@ impl Node {
         admins: &[Npub],
         now: u64,
     ) -> Result<OpId> {
-        self.alive()?;
+        self.begin(now)?;
         let extra = self.check_supplied(key_packages, now)?;
         if members.is_empty() {
             let op = self.new_op_id();
@@ -1563,7 +1623,7 @@ impl Node {
                 self.dispatch(w, now)?;
                 let g = gid.as_slice().to_vec();
                 self.wake(&g, now);
-                self.events.push(NodeEvent::GroupCreated {
+                self.tell(NodeEvent::GroupCreated {
                     op,
                     group: g.clone(),
                 });
@@ -1573,7 +1633,7 @@ impl Node {
             }
             Err(_) => {
                 self.bump("create_refused");
-                self.events.push(NodeEvent::OpFailed {
+                self.tell(NodeEvent::OpFailed {
                     op,
                     reason: "engine_refused",
                 });
@@ -1596,7 +1656,7 @@ impl Node {
         key_packages: Vec<Vec<u8>>,
         now: u64,
     ) -> Result<OpId> {
-        self.alive()?;
+        self.begin(now)?;
         let extra = self.check_supplied(key_packages, now)?;
         let who = self.change_members(members, &extra, &[]);
         self.propose_members(Some(group), None, &who, now)
@@ -1624,7 +1684,7 @@ impl Node {
     /// Fetches one KeyPackage from `peer` (K rows). Completes with
     /// [`NodeEvent::KeyPackage`].
     pub fn fetch_key_package(&mut self, peer: Npub, now: u64) -> Result<OpId> {
-        self.alive()?;
+        self.begin(now)?;
         let op = self.new_op(OpKind::Fetch, &[peer]);
         self.pump(now)?;
         Ok(op)
@@ -1652,7 +1712,7 @@ impl Node {
         created_at: u64,
         now: u64,
     ) -> Result<String> {
-        self.alive()?;
+        self.begin(now)?;
         let event = MarmotAppEvent::new(
             hex::encode(self.npub),
             created_at,
@@ -1670,10 +1730,11 @@ impl Node {
     /// now or when the engine can take it, after those before it; the very
     /// same event again changes nothing (Phase 5 patch 1).
     pub fn send_app_event(&mut self, group: &[u8], event: &MarmotAppEvent, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if event.pubkey != hex::encode(self.npub) || event.validate_id().is_err() {
             return Err(NodeError::Refused("app_event_not_own"));
         }
+        self.may_write(group)?;
         let payload = event
             .encode()
             .map_err(|_| NodeError::Refused("app_event_encode"))?;
@@ -1753,7 +1814,7 @@ impl Node {
     /// Signs and stores the own profile (newer than the stored one) and
     /// sends it into every group.
     pub fn set_profile(&mut self, fields: &ProfileFields, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let prev = self.db.profile(&self.npub)?.map_or(0, |(_, c)| c);
         let created_at = (now / 1000).max(prev + 1);
         let json = profile::sign(&self.signer.0, fields, created_at, &random32())
@@ -1768,7 +1829,7 @@ impl Node {
     /// fields") is cleaned and signed again with a fresh `created_at`, so
     /// that INIM receivers do not ignore it.
     pub fn import_profile(&mut self, event_json: &str, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let (json, created_at) = match profile::verify(event_json, &self.npub) {
             Ok(p) => (p.event_json, p.created_at),
             Err(profile::ProfileRefusal::FieldText) => {
@@ -1885,7 +1946,7 @@ impl Node {
                 self.bump("reinvite_lookup_failed");
                 return;
             }
-            self.events.push(NodeEvent::OpFailed { op, reason });
+            self.tell(NodeEvent::OpFailed { op, reason });
         }
     }
 
@@ -2013,7 +2074,7 @@ impl Node {
         };
         if matches!(o.kind, OpKind::Fetch) {
             self.ops.remove(&op);
-            self.events.push(NodeEvent::KeyPackage {
+            self.tell(NodeEvent::KeyPackage {
                 op,
                 peer,
                 key_package: kp.bytes,
@@ -2112,7 +2173,7 @@ impl Node {
     /// (ADR-023); at the enrollment Destination only `ENROLL_REQ` and the
     /// `ACK`s of its own responses; from any other sender nothing.
     pub fn on_datagram(&mut self, id: LocalId, from: Dest, bytes: &[u8], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         match self.role_of(id) {
             Some(inim_transport_api::Role::Lane { .. }) => {}
             Some(inim_transport_api::Role::Enrollment | inim_transport_api::Role::Link { .. }) => {
@@ -2306,7 +2367,7 @@ impl Node {
                 .into_iter()
                 .find(|o| o.welcome_id == welcome_id)
             {
-                self.events.push(NodeEvent::RejoinOffered {
+                self.tell(NodeEvent::RejoinOffered {
                     group: gid.as_slice().to_vec(),
                     welcome_id,
                     welcomer: offer.welcomer,
@@ -2407,8 +2468,7 @@ impl Node {
                     vec![delivery::ack_of(id, AckLevel::Unreadable)],
                     None,
                 );
-                self.events
-                    .push(NodeEvent::WelcomeUnusable { from: peer, reason });
+                self.tell(NodeEvent::WelcomeUnusable { from: peer, reason });
             }
             EventKind::Group { g } => {
                 self.trouble(g, "message", reason);
@@ -2433,7 +2493,7 @@ impl Node {
     /// The engine has trouble with `group`: said once per run.
     fn trouble(&mut self, group: &[u8], what: &'static str, reason: String) {
         if self.troubled.insert((group.to_vec(), what)) {
-            self.events.push(NodeEvent::EngineTrouble {
+            self.tell(NodeEvent::EngineTrouble {
                 group: group.to_vec(),
                 what,
                 reason,
@@ -2546,7 +2606,7 @@ impl Node {
                         continue;
                     }
                     self.has_joined(&group, &peer, now)?;
-                    self.events.push(NodeEvent::WelcomeDelivered {
+                    self.tell(NodeEvent::WelcomeDelivered {
                         group: group.clone(),
                         to: peer,
                     });
@@ -2578,18 +2638,8 @@ impl Node {
     fn drain_events(&mut self) -> Result<()> {
         for ev in self.host.engine.drain_events() {
             match ev {
-                GroupEvent::AppMessageInvalidated {
-                    group_id,
-                    message_id,
-                    ..
-                } => {
-                    if self.db.mark_invalidated(message_id.as_slice())? {
-                        self.bump("invalidated");
-                        self.messages_lost(group_id.as_slice());
-                        self.events.push(NodeEvent::MessageInvalidated {
-                            message_id: message_id.as_slice().to_vec(),
-                        });
-                    }
+                GroupEvent::AppMessageInvalidated { message_id, .. } => {
+                    self.invalidated(message_id.as_slice())?;
                 }
                 GroupEvent::CommitRolledBack { group_id, .. } => {
                     self.bump("commit_rolled_back");
@@ -2627,13 +2677,13 @@ impl Node {
                 } => self.given_back(group_id.as_slice(), intent_id.as_slice())?,
                 GroupEvent::LocalGroupCopyTerminated { group_id, .. } => {
                     self.group_moved(group_id.as_slice());
-                    self.events.push(NodeEvent::GroupEnded {
+                    self.tell(NodeEvent::GroupEnded {
                         group: group_id.as_slice().to_vec(),
                     });
                 }
                 GroupEvent::LocalGroupCopyRestored { group_id, .. } => {
                     self.group_moved(group_id.as_slice());
-                    self.events.push(NodeEvent::GroupReturned {
+                    self.tell(NodeEvent::GroupReturned {
                         group: group_id.as_slice().to_vec(),
                     });
                 }
@@ -2654,7 +2704,7 @@ impl Node {
             SupersededIntentOutcome::ReinviteRequired => self.reinvite_due = true,
             _ => {}
         }
-        self.events.push(NodeEvent::ChangeSuperseded {
+        self.tell(NodeEvent::ChangeSuperseded {
             group,
             kind: format!("{:?}", report.kind),
             outcome: format!("{:?}", report.outcome),
@@ -2728,7 +2778,7 @@ impl Node {
                     .is_some_and(|r| r.lookup_attempts >= 8)
                 {
                     self.change_abandoned(record.commit_id.as_slice(), now)?;
-                    self.events.push(NodeEvent::ChangeSuperseded {
+                    self.tell(NodeEvent::ChangeSuperseded {
                         group,
                         kind: "Invite".into(),
                         outcome: "Abandoned".into(),
@@ -2781,6 +2831,16 @@ impl Node {
         Ok(())
     }
 
+    /// The message the engine calls `id` is on a branch that lost.
+    fn invalidated(&mut self, id: &[u8]) -> Result<()> {
+        if let Some(m) = self.db.mark_invalidated(id)? {
+            self.bump("invalidated");
+            self.messages_lost(&m.group);
+            self.events.extend(m.told);
+        }
+        Ok(())
+    }
+
     /// After a branch change in `group`: own messages the engine now holds
     /// off the selected branch (`ConvergenceDeferred`, or `EpochInvalidated`
     /// when terminal) are marked invalidated, and ones back on it restored.
@@ -2802,17 +2862,14 @@ impl Node {
                 EngineMessageState::ConvergenceDeferred | EngineMessageState::EpochInvalidated
             );
             if off_branch && !invalidated {
-                if self.db.mark_invalidated(&wire)? {
-                    self.bump("invalidated");
-                    self.messages_lost(group);
-                    self.events
-                        .push(NodeEvent::MessageInvalidated { message_id: wire });
-                }
-            } else if !off_branch && invalidated && self.db.restore_own(&wire)? {
+                self.invalidated(&wire)?;
+            } else if !off_branch
+                && invalidated
+                && let Some(m) = self.db.restore_own(&wire)?
+            {
                 self.bump("restored");
                 self.branch_back(group, &wire, now)?;
-                self.events
-                    .push(NodeEvent::MessageRestored { message_id: wire });
+                self.events.extend(m.told);
             }
         }
         Ok(())
@@ -2867,7 +2924,7 @@ impl Node {
     /// may still consent then (a copy that is really dead must not wait for
     /// an author who is offline).
     pub fn check_rejoin_offer(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let offer = self
             .held_rejoin_offers(group)?
             .into_iter()
@@ -2918,7 +2975,7 @@ impl Node {
             .engine
             .epoch(&GroupId::new(group.to_vec()))
             .is_ok_and(|e| e.0 > epoch);
-        self.events.push(NodeEvent::OfferChecked {
+        self.tell(NodeEvent::OfferChecked {
             group: group.to_vec(),
             welcome_id: welcome.to_vec(),
             state,
@@ -3012,7 +3069,7 @@ impl Node {
                     .iter()
                     .any(|o| o.welcome_id == b.welcome && o.welcomer == Some(peer))
                 {
-                    self.events.push(NodeEvent::RejoinOfferChanged {
+                    self.tell(NodeEvent::RejoinOfferChanged {
                         group,
                         welcome_id: b.welcome.to_vec(),
                         current: !withdrawn,
@@ -3148,7 +3205,7 @@ impl Node {
     /// invalidated (rows from the copy's install epoch on, stored before
     /// the consent).
     pub fn confirm_rejoin(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if let Some(offer) = self
             .held_rejoin_offers(group)?
             .into_iter()
@@ -3169,10 +3226,11 @@ impl Node {
             .host
             .confirm_rejoin(&gid, &MessageId::new(welcome_id.to_vec()))?;
         self.bump("rejoined");
-        for id in self.db.invalidate_copy(group, copy_start, last)? {
-            self.bump("invalidated");
-            self.events
-                .push(NodeEvent::MessageInvalidated { message_id: id });
+        for id in self.db.rows_of_copy(group, copy_start, last)? {
+            if let Some(m) = self.db.mark_invalidated(&id)? {
+                self.bump("invalidated");
+                self.events.extend(m.told);
+            }
         }
         self.consume_used_kp(&welcome, now)?;
         self.drain_events()?;
@@ -3190,16 +3248,17 @@ impl Node {
         Ok(())
     }
 
-    /// At open: delivered rows, and own rows by their transport id, whose
-    /// engine record lost its epoch (an AppMessageInvalidated not projected
-    /// before a crash).
-    fn check_invalidated(&mut self) -> Result<()> {
+    /// At open: what came whose engine record lost its epoch, and own
+    /// messages that left the selected branch or are back on it, before a
+    /// crash and not stored.
+    fn check_branches(&mut self, now: u64) -> Result<()> {
         let mut ids = Vec::new();
         for g in self.host.storage.list_groups()? {
             // past the rewind horizon nothing changes branch any more
             let epoch = self.host.engine.epoch(&g).map_or(0, |e| e.0);
             let min = epoch.saturating_sub(CHECK_EPOCHS);
-            ids.extend(self.db.valid_since(g.as_slice(), min)?);
+            ids.extend(self.db.received_since(g.as_slice(), min)?);
+            self.reconcile_own(g.as_slice(), now)?;
         }
         for id in ids {
             if let Ok(rec) = self.host.storage.get_message(&MessageId::new(id.clone()))
@@ -3208,8 +3267,7 @@ impl Node {
                     EngineMessageState::EpochInvalidated | EngineMessageState::ConvergenceDeferred
                 )
             {
-                self.db.mark_invalidated(&id)?;
-                self.bump("invalidated");
+                self.invalidated(&id)?;
             }
         }
         Ok(())
@@ -3221,7 +3279,7 @@ impl Node {
         let now_s = now / 1000;
         let db = &self.db;
         let mut joined: Vec<(Vec<u8>, Option<Npub>)> = Vec::new();
-        let mut events: Vec<NodeEvent> = Vec::new();
+        let mut events: Vec<Told> = Vec::new();
         let mut counts: Vec<&'static str> = Vec::new();
         let mut relays: Vec<(Npub, Npub)> = Vec::new();
         let me = self.npub;
@@ -3265,9 +3323,10 @@ impl Node {
                         state: MessageState::Delivered,
                     };
                     let wire = opened.id_of(message_id.as_slice());
-                    let stored = db
+                    let (stored, told) = db
                         .store_received(&row, wire.as_deref(), now_s)
                         .map_err(|e| e.to_string())?;
+                    events.extend(told);
                     let d_tag = app.first_tag_value("d").unwrap_or_default();
                     if app.kind == INIM_APP_KIND
                         && d_tag == inim_wire::contact::D_TAG_OFFER
@@ -3310,7 +3369,9 @@ impl Node {
                                     .put_profile(&author, &p.event_json, p.created_at, now_s)
                                     .map_err(|e| e.to_string())?
                                 {
-                                    events.push(NodeEvent::ProfileUpdated { npub: author });
+                                    let event = NodeEvent::ProfileUpdated { npub: author };
+                                    let seq = db.note(&event).map_err(|e| e.to_string())?;
+                                    events.push(Told { seq, event });
                                 } else {
                                     counts.push("profile_not_newer");
                                 }
@@ -3319,18 +3380,8 @@ impl Node {
                         }
                     }
                     match stored {
-                        Stored::New => events.push(NodeEvent::Message {
-                            group: group_id.as_slice().to_vec(),
-                            author,
-                            app_event_id: app.id,
-                            kind: app.kind,
-                        }),
-                        Stored::Revived => {
-                            counts.push("message_revived");
-                            events.push(NodeEvent::MessageRestored {
-                                message_id: message_id.as_slice().to_vec(),
-                            });
-                        }
+                        Stored::New => {}
+                        Stored::Revived => counts.push("message_revived"),
                         Stored::Known => counts.push("message_duplicate"),
                     }
                 }
@@ -3355,13 +3406,13 @@ impl Node {
         }
         self.events.extend(events);
         for (group, welcomer) in joined {
-            self.events.push(NodeEvent::Joined {
+            self.tell(NodeEvent::Joined {
                 group: group.clone(),
                 welcomer,
             });
             self.wake(&group, now);
             self.send_profile_to(&group, now)?;
-            self.enroll_joined(welcomer, now)?;
+            self.enroll_joined(welcomer, &group, now)?;
             self.roster_due.insert(group);
         }
         self.relay_candidates.extend(relays);
@@ -3383,7 +3434,7 @@ impl Node {
     /// Timers: retries, the engine's scheduler per group (H5), reassembly
     /// expiry, and once a minute the fanout and KeyPackage maintenance.
     pub fn on_tick(&mut self, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if now >= self.lanes_check_at || self.lanes_wake().is_some_and(|t| t <= now) {
             self.sync_lanes(now)?;
         }

@@ -65,7 +65,7 @@ impl Node {
     /// `lk` as its only client key, published at once. Returns its id and
     /// its URI.
     pub fn create_link(&mut self, o: &LinkOptions, now: u64) -> Result<([u8; 16], String)> {
-        self.alive()?;
+        self.begin(now)?;
         let now_s = now / 1000;
         if o.lifetime_s == Some(0) {
             return Err(NodeError::Refused("link_lifetime"));
@@ -170,7 +170,7 @@ impl Node {
     /// decisions, and its keys until the last queued request is decided or
     /// expires. The other links and the contacts are not touched.
     pub fn revoke_link(&mut self, link_id: &[u8; 16], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let Some(l) = self.db.link(link_id)? else {
             return Err(NodeError::Refused("no_link"));
         };
@@ -252,7 +252,7 @@ impl Node {
             .filter(|c| c.link && c.id == *link_id && c.state == CLAIM_PENDING)
             .count()
             + self.link_asked_again(link_id)?;
-        self.events.push(NodeEvent::LinkRequests {
+        self.tell(NodeEvent::LinkRequests {
             link_id: *link_id,
             waiting,
         });
@@ -455,8 +455,7 @@ impl Node {
                 self.db
                     .tx(|c| Db::end_link(c, &l.link_id, LINK_EXPIRED, now_s))?;
                 self.bump("link_expired");
-                self.events
-                    .push(NodeEvent::LinkExpired { link_id: l.link_id });
+                self.tell(NodeEvent::LinkExpired { link_id: l.link_id });
                 self.sync_link_session(&l.link_id)?;
             }
         }

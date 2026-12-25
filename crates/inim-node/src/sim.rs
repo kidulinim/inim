@@ -47,7 +47,10 @@ use sha2::{Digest, Sha256};
 
 use crate::db::Db;
 use crate::sim_netdb::SimNetdb;
-use crate::{DatagramKind, Dest, LANE_KEYS, Node, NodeError, NodeEvent, NodeOptions, Npub, Result};
+use crate::{
+    DatagramKind, Dest, EventRow, LANE_KEYS, MakeRow, Node, NodeError, NodeEvent, NodeOptions,
+    Npub, Result, Told,
+};
 
 /// One-way delay of every datagram unless a test sets other faults (an
 /// order of magnitude of a tunnel hop chain; E-3 measured RTTs of 0.5–2 s).
@@ -56,6 +59,172 @@ pub const DEFAULT_ONE_WAY_MS: u64 = 250;
 /// The most keys of a remote A5 takes (the router's limit, agreed for
 /// ADR-025): more are refused with E8 `TooManyKeys`.
 pub const MAX_REMOTE_KEYS: usize = 16;
+
+/// How the tests keep events: the name, the group, and as JSON what
+/// [`check_events`] looks for.
+pub fn event_row() -> MakeRow {
+    Arc::new(|ev| {
+        let all = format!("{ev:?}");
+        let kind = all
+            .split([' ', '{', '('])
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let (conversation, about) = match ev {
+            NodeEvent::Message {
+                group,
+                app_event_id,
+                ..
+            }
+            | NodeEvent::MessageInvalidated {
+                group,
+                app_event_id,
+                ..
+            }
+            | NodeEvent::MessageRestored {
+                group,
+                app_event_id,
+                ..
+            }
+            | NodeEvent::NotDelivered {
+                group,
+                app_event_id,
+                ..
+            } => (Some(group.clone()), vec![app_event_id.clone()]),
+            NodeEvent::Delivery {
+                group,
+                app_event_id,
+                npub,
+                state,
+                reason,
+            } => (
+                Some(group.clone()),
+                vec![
+                    app_event_id.clone(),
+                    hex::encode(npub),
+                    format!("{state:?}"),
+                    reason.clone().unwrap_or_default(),
+                ],
+            ),
+            NodeEvent::EnrollRequest { npub, .. } => (None, vec![hex::encode(npub)]),
+            _ => (None, vec![all]),
+        };
+        Some(EventRow {
+            kind,
+            conversation,
+            body: serde_json::to_string(&about).unwrap_or_default(),
+        })
+    })
+}
+
+/// A kept event: its name, its group, what it says.
+pub type KeptEvent = (String, Option<Vec<u8>>, Vec<String>);
+
+/// The kept events of a node, in order.
+pub fn kept_events(node: &Node) -> Vec<KeptEvent> {
+    let c = node.db().storage().conn();
+    let mut st = c
+        .prepare("SELECT type, conversation, body FROM events ORDER BY seq")
+        .expect("events");
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<Vec<u8>>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .expect("events");
+    rows.map(|r| {
+        let (kind, group, body) = r.expect("event");
+        (kind, group, serde_json::from_str(&body).expect("body"))
+    })
+    .collect()
+}
+
+fn kept_numbers(node: &Node) -> Vec<i64> {
+    let c = node.db().storage().conn();
+    let mut st = c.prepare("SELECT seq FROM events").expect("events");
+    let rows = st.query_map([], |r| r.get(0)).expect("events");
+    rows.map(|r| r.expect("seq")).collect()
+}
+
+/// Whether the kept events say of every message what the node has stored:
+/// each that came has one `Message`, each is where the last event about it
+/// puts it, and what became of my own at each recipient is what was said
+/// last. The problems found.
+pub fn check_events(node: &Node) -> Vec<String> {
+    use crate::db::{Direction, Fate, MessageState};
+    use crate::profile::INIM_APP_KIND;
+    use inim_mls::cgka_traits::storage::GroupStorage;
+    let mut came: BTreeMap<(Vec<u8>, String), u32> = BTreeMap::new();
+    let mut off: BTreeMap<(Vec<u8>, String), bool> = BTreeMap::new();
+    let mut fate: BTreeMap<(Vec<u8>, String, String), String> = BTreeMap::new();
+    for (kind, group, about) in kept_events(node) {
+        let key = || (group.clone().unwrap_or_default(), about[0].clone());
+        match kind.as_str() {
+            "Message" => *came.entry(key()).or_default() += 1,
+            "MessageInvalidated" => {
+                off.insert(key(), true);
+            }
+            "MessageRestored" => {
+                off.insert(key(), false);
+            }
+            "Delivery" => {
+                let (g, app) = key();
+                fate.insert((g, app, about[1].clone()), about[2].clone());
+            }
+            _ => {}
+        }
+    }
+    let mut bad = Vec::new();
+    let groups = node.host().storage.list_groups().expect("groups");
+    for g in groups {
+        for m in node.db().messages(g.as_slice()).expect("messages") {
+            if m.kind == INIM_APP_KIND {
+                continue;
+            }
+            let key = (g.as_slice().to_vec(), m.app_event_id.clone());
+            let id = &m.app_event_id[..8];
+            if m.direction == Direction::In {
+                let n = came.remove(&key).unwrap_or(0);
+                if n != 1 {
+                    bad.push(format!("{id} came, and {n} events say so"));
+                }
+            }
+            let said = off.get(&key).copied().unwrap_or(false);
+            let is = m.state == MessageState::Invalidated;
+            if said != is {
+                bad.push(format!("{id} is {:?}, the last event says {said}", m.state));
+            }
+            if m.direction == Direction::Out {
+                for d in node.db().deliveries(&key.0, &key.1).expect("deliveries") {
+                    let k = (key.0.clone(), key.1.clone(), hex::encode(d.npub));
+                    let said = fate.get(&k).map(String::as_str);
+                    let ok = match d.fate {
+                        Fate::Delivered => said == Some("Delivered"),
+                        Fate::Failed => said == Some("Failed"),
+                        Fate::Received => said == Some("Received"),
+                        Fate::Waiting | Fate::Again => said != Some("Delivered"),
+                    };
+                    if !ok {
+                        bad.push(format!(
+                            "{id} is {:?}, the last event says {said:?}",
+                            d.fate
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for (_, id) in came.keys() {
+        bad.push(format!(
+            "an event says that {} came: it is not there",
+            &id[..8]
+        ));
+    }
+    bad
+}
 
 /// The Destination hash a contact card names (its lane's `RemoteRef`).
 pub fn card_hash(card: &inim_wire::contact::ContactCard) -> DestHash {
@@ -261,6 +430,13 @@ pub struct SimNode {
     pub npub: Npub,
     pub node: Option<Node>,
     pub events: Vec<NodeEvent>,
+    /// The number of the last event it told.
+    last_seq: i64,
+    /// Those of all it told.
+    told: BTreeSet<i64>,
+    /// Whether every event it tells has its row (a test may have it keep
+    /// fewer).
+    pub keeps_all: bool,
     pub crashes: u32,
     /// The node's I2CP sessions (ADR-025): gone while it is down.
     pub sessions: BTreeMap<LocalId, SimSession>,
@@ -592,6 +768,7 @@ impl SimNet {
             monotonic: None,
             lane_keys: LANE_KEYS,
             lane_idle_s: crate::LANE_IDLE_S,
+            event_row: Some(event_row()),
         };
         self.nodes.push(SimNode {
             name: name.to_owned(),
@@ -600,6 +777,9 @@ impl SimNet {
             npub,
             node: None,
             events: Vec::new(),
+            last_seq: 0,
+            told: BTreeSet::new(),
+            keeps_all: true,
             crashes: 0,
             sessions: BTreeMap::new(),
             lane1: None,
@@ -710,6 +890,11 @@ impl SimNet {
 
     /// Opens node `i` from its files (H4 resume happens inside).
     pub fn start(&mut self, i: usize) -> Result<()> {
+        if !self.nodes[i].opts.inim_db.exists() {
+            // a new device
+            self.nodes[i].last_seq = 0;
+            self.nodes[i].told.clear();
+        }
         let node = Node::open(&self.nodes[i].opts, self.now)?;
         self.nodes[i].node = Some(node);
         self.collect(i);
@@ -720,7 +905,8 @@ impl SimNet {
     /// I2CP sessions end with it.
     pub fn crash(&mut self, i: usize) {
         if let Some(mut n) = self.nodes[i].node.take() {
-            self.nodes[i].events.extend(n.take_events());
+            let told = n.take_numbered_events();
+            self.told(i, told);
         }
         self.nodes[i].crashes += 1;
         self.nodes[i].sessions.clear();
@@ -1318,9 +1504,9 @@ impl SimNet {
             return;
         };
         let actions = node.take_actions();
-        let evs = node.take_events();
+        let evs = node.take_numbered_events();
         let netdb = node.take_netdb_actions();
-        self.nodes[i].events.extend(evs);
+        self.told(i, evs);
         for action in netdb {
             let load = self.netdb_load.entry(i).or_default();
             load.0 += 1;
@@ -1703,12 +1889,48 @@ impl SimNet {
         }
     }
 
+    /// What node `i` told: every event has its row, and the rows are in the
+    /// order they are told in.
+    fn told(&mut self, i: usize, told: Vec<Told>) {
+        let n = &mut self.nodes[i];
+        for t in told {
+            if let Some(seq) = t.seq {
+                assert!(seq > n.last_seq, "{}: {seq} after {}", n.name, n.last_seq);
+                n.last_seq = seq;
+                n.told.insert(seq);
+            } else {
+                assert!(!n.keeps_all, "{}: not kept: {:?}", n.name, t.event);
+            }
+            n.events.push(t.event);
+        }
+    }
+
+    /// Compares the kept events of every node that is up with the state of
+    /// its messages ([`check_events`]) and with what it told (the simulator
+    /// takes what a node has to tell before it lets it die).
+    pub fn check_events(&self) -> Vec<String> {
+        let up = self
+            .nodes
+            .iter()
+            .filter_map(|n| Some((n, n.node.as_ref()?)));
+        up.flat_map(|(n, node)| {
+            let mut bad = check_events(node);
+            let kept = kept_numbers(node);
+            let untold = kept.iter().filter(|s| !n.told.contains(s)).count();
+            if untold > 0 {
+                bad.push(format!("{untold} events kept and not told"));
+            }
+            bad.into_iter().map(|b| format!("{}: {b}", n.name))
+        })
+        .collect()
+    }
+
     /// Events of node `name` collected so far (taken).
     pub fn events(&mut self, name: &str) -> Vec<NodeEvent> {
         let i = self.idx(name);
         if let Some(n) = self.nodes[i].node.as_mut() {
-            let e = n.take_events();
-            self.nodes[i].events.extend(e);
+            let told = n.take_numbered_events();
+            self.told(i, told);
         }
         std::mem::take(&mut self.nodes[i].events)
     }

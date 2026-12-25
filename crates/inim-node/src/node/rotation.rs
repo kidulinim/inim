@@ -67,8 +67,14 @@ impl Node {
         Ok(self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub))
     }
 
-    /// Whether `group` has exactly two members: me and `peer`.
+    /// Whether `group` has exactly two members, me and `peer`, and is no
+    /// conversation of before: what either says there about its keys and its
+    /// addresses counts for nothing any more.
     pub(super) fn one_to_one(&self, group: &[u8], peer: &Npub) -> bool {
+        !self.is_former(group) && self.two_of_us(group, peer)
+    }
+
+    pub(super) fn two_of_us(&self, group: &[u8], peer: &Npub) -> bool {
         self.host
             .engine
             .members(&GroupId::new(group.to_vec()))
@@ -181,8 +187,7 @@ impl Node {
         })?;
         self.bump("rotation_done");
         self.emit_credential(p.local_id, card_remote(&card), *key);
-        self.events
-            .push(NodeEvent::CredentialRotated { npub: p.npub });
+        self.tell(NodeEvent::CredentialRotated { npub: p.npub });
         Ok(())
     }
 
@@ -294,8 +299,7 @@ impl Node {
                 )
             })?;
             self.bump("rotation_confirmed");
-            self.events
-                .push(NodeEvent::CredentialRotated { npub: r.npub });
+            self.tell(NodeEvent::CredentialRotated { npub: r.npub });
         }
         Ok(())
     }
@@ -387,8 +391,7 @@ impl Node {
                         )
                     })?;
                     self.bump("rotation_overdue");
-                    self.events
-                        .push(NodeEvent::RotationOverdue { npub: p.npub });
+                    self.tell(NodeEvent::RotationOverdue { npub: p.npub });
                 }
             } else if now_s > until {
                 let lane = p.local_id;
@@ -415,7 +418,7 @@ impl Node {
                 self.reload_dests()?;
                 self.emit_clients(lane)?;
                 self.bump("bootstrap_expired");
-                self.events.push(NodeEvent::BootstrapExpired { npub });
+                self.tell(NodeEvent::BootstrapExpired { npub });
             }
         }
         Ok(())
@@ -595,12 +598,14 @@ impl Node {
         Ok(out)
     }
 
-    /// After a start: a rotation not begun before a crash begins; a
+    /// After a start: a rotation not begun before a crash begins (in the
+    /// contact's conversation: an earlier enrollment of it made another); a
     /// `NewKey` never stored goes out again; the inbox is handled.
     pub(super) fn rotation_resume(&mut self, now: u64) -> Result<()> {
         for c in self.db.claims()? {
             if c.state == CLAIM_ESTABLISHED
                 && let Some(g) = c.group_id.clone()
+                && self.conversation_with(&c.claimant)?.as_ref() == Some(&g)
             {
                 self.start_rotation(&c.claimant, &g, now)?;
             }

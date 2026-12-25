@@ -44,6 +44,7 @@ fn opts(dir: &Path, name: &str) -> NodeOptions {
         monotonic: None,
         lane_keys: inim_node::LANE_KEYS,
         lane_idle_s: inim_node::LANE_IDLE_S,
+        event_row: Some(inim_node::sim::event_row()),
     }
 }
 
@@ -382,6 +383,11 @@ fn child_final(dir: &Path, g: &[u8], w: &mut World) {
                 problems.push(format!("{n} lacks fresh {o}"));
             }
         }
+    }
+    // The kept events say what the databases say (EV3).
+    for (i, n) in NAMES.iter().enumerate() {
+        let bad = inim_node::sim::check_events(&w.nodes[i]);
+        problems.extend(bad.into_iter().map(|b| format!("events of {n}: {b}")));
     }
     let epoch = snaps[0].epoch;
     let _ = w.nodes[0].host().engine.epoch(&gid);

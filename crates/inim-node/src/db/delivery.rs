@@ -4,7 +4,9 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Db, MessageRow, arr32};
+use super::{Db, MessageRow, Told, arr32};
+use crate::node::{DeliveryState, NodeEvent};
+use crate::profile::INIM_APP_KIND;
 use crate::{Npub, Result};
 
 /// A message, commit or proposal this device made for a group
@@ -254,7 +256,9 @@ impl Db {
 
     /// Records what the host froze: its place, and for an application
     /// message the id its row went out under and its recipients (`true`: the
-    /// recipient has it). One transaction.
+    /// recipient has it, as the engine knew before a crash). One transaction,
+    /// with the events: a message of a branch that lost, encrypted again,
+    /// counts again.
     pub fn record_own_event(
         &self,
         wire_id: &[u8; 32],
@@ -263,7 +267,8 @@ impl Db {
         app_event_id: Option<&str>,
         recipients: &[(Npub, bool)],
         now_secs: u64,
-    ) -> Result<()> {
+    ) -> Result<Vec<Told>> {
+        let mut told = Vec::new();
         let tx = self.c().unchecked_transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO own_events (wire_id, group_id, no, epoch, app_event_id, made_at)
@@ -279,6 +284,22 @@ impl Db {
             ],
         )?;
         if let Some(app) = app_event_id {
+            let silent = self.own_kind(group, app)? == Some(INIM_APP_KIND);
+            let mut tell = |event: NodeEvent| -> Result<()> {
+                if !silent {
+                    let seq = self.note(&event)?;
+                    told.push(Told { seq, event });
+                }
+                Ok(())
+            };
+            let lost = self.own_invalidated(group, app)? == Some(true);
+            if lost && self.own_wire_id(group, app)?.as_deref() != Some(&wire_id[..]) {
+                tell(NodeEvent::MessageRestored {
+                    group: group.to_vec(),
+                    app_event_id: app.to_owned(),
+                    message_id: wire_id.to_vec(),
+                })?;
+            }
             tx.execute(
                 "UPDATE messages SET wire_id = ?3, epoch = ?4, queued_intent = NULL, pending = 0,
                      state = CASE WHEN wire_id IS ?3 THEN state ELSE 'sent' END
@@ -286,6 +307,7 @@ impl Db {
                 params![group, app, &wire_id[..], epoch as i64],
             )?;
             for (npub, has) in recipients {
+                let new = self.delivery(group, app, npub)?.is_none();
                 tx.execute(
                     "INSERT INTO delivery (group_id, app_event_id, npub, state, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5)
@@ -299,10 +321,19 @@ impl Db {
                         now_secs as i64
                     ],
                 )?;
+                if new && *has {
+                    tell(NodeEvent::Delivery {
+                        group: group.to_vec(),
+                        app_event_id: app.to_owned(),
+                        npub: *npub,
+                        state: DeliveryState::Delivered,
+                        reason: None,
+                    })?;
+                }
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(told)
     }
 
     pub fn own_event(&self, wire_id: &[u8]) -> Result<Option<OwnEvent>> {
@@ -633,7 +664,8 @@ impl Db {
             .find(|d| d.npub == *npub))
     }
 
-    /// Notes what became of a message at `npub`; `true` when that is new.
+    /// Notes what became of a message at `npub` (and why it failed), and
+    /// `events` with it; `None` when that is not new.
     /// `delivered` is final; what failed may still turn out delivered (a
     /// late word of it).
     pub fn set_fate(
@@ -641,11 +673,12 @@ impl Db {
         group: &[u8],
         app_event_id: &str,
         npub: &Npub,
-        fate: Fate,
-        reason: Option<&str>,
+        (fate, reason): (Fate, Option<&str>),
+        events: &[NodeEvent],
         now_secs: u64,
-    ) -> Result<bool> {
-        let n = self.c().execute(
+    ) -> Result<Option<Vec<Told>>> {
+        let tx = self.c().unchecked_transaction()?;
+        let n = tx.execute(
             "UPDATE delivery SET state = ?4, reason = ?5, updated_at = ?6,
                  again = again + (?4 = 'again')
              WHERE group_id = ?1 AND app_event_id = ?2 AND npub = ?3
@@ -660,7 +693,18 @@ impl Db {
                 now_secs as i64
             ],
         )?;
-        Ok(n == 1)
+        if n != 1 {
+            return Ok(None);
+        }
+        let mut told = Vec::with_capacity(events.len());
+        for e in events {
+            told.push(Told {
+                seq: self.note(e)?,
+                event: e.clone(),
+            });
+        }
+        tx.commit()?;
+        Ok(Some(told))
     }
 
     /// Deliveries still to be encrypted again, untouched since `before`
@@ -754,7 +798,7 @@ impl Db {
         m: &MessageRow,
         wire_id: Option<&[u8]>,
         now_secs: u64,
-    ) -> Result<Stored> {
+    ) -> Result<(Stored, Option<Told>)> {
         let tx = self.c().unchecked_transaction()?;
         let new = self.insert_message(m, now_secs)?;
         let mut stored = if new { Stored::New } else { Stored::Known };
@@ -781,8 +825,31 @@ impl Db {
                 params![&m.group_id, &m.app_event_id, w],
             )?;
         }
+        let event = match stored {
+            Stored::Known => None,
+            // INIM's own payloads are nothing to read
+            _ if m.kind == INIM_APP_KIND => None,
+            Stored::New => Some(NodeEvent::Message {
+                group: m.group_id.clone(),
+                author: m.author,
+                app_event_id: m.app_event_id.clone(),
+                kind: m.kind,
+            }),
+            Stored::Revived => Some(NodeEvent::MessageRestored {
+                group: m.group_id.clone(),
+                app_event_id: m.app_event_id.clone(),
+                message_id: m.message_id.map(|i| i.to_vec()).unwrap_or_default(),
+            }),
+        };
+        let told = match event {
+            Some(event) => Some(Told {
+                seq: self.note(&event)?,
+                event,
+            }),
+            None => None,
+        };
         tx.commit()?;
-        Ok(stored)
+        Ok((stored, told))
     }
 
     /// Whether a received message is stored that came under this transport

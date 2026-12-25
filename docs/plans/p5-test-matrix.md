@@ -98,3 +98,28 @@ takes the id of the change's frame from the database, since none of it need
 have left; in V6 the commits owed to a revoked member show no attempt, not
 one: an attempt is noted when a unit leaves ("spends no attempts", ADR-021
 item 8, is now true to the letter).
+
+## P5.2b — one conversation a contact, kept events
+
+`crates/inim-node/tests/conversations.rs`. "The former one": the conversation
+two contacts had before one of them was added again.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| FC1 | `fc1_added_again` | Alice removes Bob, or both remove each other; she asks again and Bob agrees; all that twice. Until he agrees nothing changes. From his yes on, at his side at once and at hers when she hears of it, the old conversation is a former one and there is no other until the new group is there; then both name the same new one, and texts go both ways. In every former one, at both ends, also after a restart: a text, an event, `send_again`, a new name, a removal, an invitation are refused (`conversation_closed`) and leave nothing. A profile and a new address that each sends afterwards reach the other, and after 35 days the former ones hold exactly what they held (messages, epoch). Carol's conversations with either stay as they are |
+| FC2 | `fc2_what_waited` | Bob wrote texts, or texts around one or two changes of the group, that Alice never got before she removed him and asked again (6 runs, half with a restart of Bob after his yes): with the yes each text and each change is `failed`, `conversation_closed`, each text told once; none arrives in the two days that follow, nothing of it is on its way, and her copy of the group has not changed. What had left by then comes after all, twice: each text is stored once, in the former conversation, and "my key is another one" said there changes nothing. A day later texts still go both ways in the new one |
+| FC3 | `fc3_crash_at_the_closing` | Bob's node dies when the old access was revoked, before the request is taken, or after it was; Alice's when she stored his answer: at the next start, before anything else, the conversation is closed and what waited has failed; the request waits where it had not been taken; the new conversation comes and works, also a day later |
+| FC4 | `fc4_groups_stay` | a group of three that Carol was removed from has two members: it is never named as the conversation and is written to as before after Bob was added again; a conversation Carol was invited to is not closed when he is added once more, and all three read what is written in it |
+| EV1 | `g0`, at the end of the rows of every suite that call it | in the kept events of every node each message that came has exactly one `Message`; the last of `MessageInvalidated` and `MessageRestored` about a message agrees with the database; the last `Delivery` of each own message at each recipient too. During every row: each event told has its row, the numbers grow, and at the end every row was told |
+| EV2 | `ev2_as_the_state_after_any_crash` | three members, 10 % loss, texts and renames, a crash at 9 points of two nodes (18 runs, over 20 crashes): EV1 holds right after each restart and at the end |
+| EV3 | `c2_sigkill_stress` (C2) | EV1 for all three nodes of a process that was killed 15 times during its work, and at other times |
+| EV4 (AC-T-30) | `ev4_refused_leaves_nothing` | a request that is refused, or whose author is blocked, leaves no event that names it; of a contact that asks again by two invitations one event is kept, and none after the refusal |
+| EV5 | `ev5_kept_only_as_asked` | without the function no event is kept, with one that keeps messages only those; all are told as before |
+| EV6 | `ev6_own_payloads_are_silent` | a profile arrives and is stored; no `Message` is told or kept |
+
+**Rows whose set-up changed, with the same criteria:** BX14 and BX16 looked for
+"a group both have" and wrote in the first that worked; they now write in the
+conversation both name. BX16 also asks for texts both ways two days later, and
+that every group of before is a former one. AG9 of Phase 6 wants a `message`
+of kind 30078 among the events that its filter gets: the node says nothing of
+those any more, so the row puts one there itself.

@@ -37,7 +37,7 @@
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
-#       LN1 … LN4 of WP3 patch 2; the DL and OB lines of
+#       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
 #       p5-test-matrix.md; the AG lines of p6-test-matrix.md, among them
 #       "AG18 another user: ok", so that this row is never skipped in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
@@ -392,6 +392,14 @@ bx17_the_first_seconds
 ob21_eight_operations_at_a_time
 a_peer_that_is_away
 withdrawn_while_the_peer_is_away
+fc1_added_again
+fc2_what_waited
+fc3_crash_at_the_closing
+fc4_groups_stay
+ev2_as_the_state_after_any_crash
+ev4_refused_leaves_nothing
+ev5_kept_only_as_asked
+ev6_own_payloads_are_silent
 ag1_tokens
 ag1_token_in_the_database
 ag1_rights_over_a_restart
@@ -488,6 +496,7 @@ if [ -f p3-report.txt ]; then
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
            '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 ' \
            '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^BX17 ' \
+           '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

@@ -666,7 +666,7 @@ impl Node {
     /// `ENROLL_REQ`, step 3 as amended on 2026-12-20); a revocation whose
     /// republish it confirms is `router_confirmed`.
     pub fn on_leaseset_verified(&mut self, id: LocalId, version: Version, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let v = self.verified.entry(id).or_default();
         if version > *v {
             *v = version;
@@ -689,7 +689,7 @@ impl Node {
         sessions_closed: u64,
         now: u64,
     ) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.bump("allowlist_applied");
         self.revocation_answer(
             id,
@@ -709,7 +709,7 @@ impl Node {
         sessions_closed: u64,
         now: u64,
     ) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.bump("credential_cleared");
         if self.hello_answer(id, remote_hash, false) {
             return Ok(());
@@ -741,7 +741,7 @@ impl Node {
     /// E6 (§7.6): nothing was sent to that remote.
     pub fn on_peer_key_mismatch(&mut self, id: LocalId, remote_hash: Dest) {
         self.bump("peer_key_mismatch");
-        self.events.push(NodeEvent::PeerKeyMismatch {
+        self.tell(NodeEvent::PeerKeyMismatch {
             local: id,
             remote: remote_hash,
         });
@@ -770,7 +770,7 @@ impl Node {
         remote: Option<Dest>,
         now: u64,
     ) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let _ = r;
         use inim_transport_api::ActionKind as K;
         self.bump(match action {

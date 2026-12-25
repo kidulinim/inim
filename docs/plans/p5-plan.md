@@ -62,6 +62,7 @@ timeout of 9 s and adapts it (RFC 6298).
 |---|---|---|
 | **P5.1 "Delivered means stored"** — **complete** (CI run 51563252396) | receivers answer truthfully (stored, held, unreadable); what a member could not read is encrypted again; the order window; a message is stored before the engine gets it and waits there if the engine cannot take it; the state of every message at every recipient, with a reason when it failed (R-1, R-2, R-3, R-6) | part of AC-P5-D04 (READ is P5.5's); closes no row |
 | **P5.2 outbox** — **complete** (CI run 51668638441) | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown (R-8 … R-14) | AC-P5-D03, D05 |
+| **P5.2b conversations, events** | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
 | P5.3 pace | timeout from the measured round trip (RFC 6298), start value for I2P, window, early retransmit; the reset limiter (R-5) | AC-P5-D06 |
 | P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 6 changes further while they were apart (P5.2, finding 1) | AC-P5-D07 |
 | P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon | AC-P5-D04, AC-T-24, AC-T-28 |
@@ -217,7 +218,62 @@ the screen, the request box is tried again after 30 s and not after 5 min
 **Not here.** What to show and when to notify is the client's. Priorities
 between groups: P5.3, with the pace.
 
-## 6. Risks
+## 6. P5.2b — design
+
+Asked for by the third expert's research for Phase 6 (p6-plan §5) and written
+before P5.3, because P6.2 builds on it.
+
+**A contact has one conversation.** ADR-005 (patch D10, note 5) and
+specification §6.5 say that a contact that is added again gets a new
+conversation and the one so far is only read from then on. The node made the
+new one and left the old one as it was: both carried texts, and nothing told
+them apart but the members. Now the group an enrollment makes is noted with
+it (`conversation`, migration 0014), and the conversation so far is closed in
+the transaction that begins what replaces it: with the old access when I
+agree to a contact that asks again; with the new contact otherwise, at either
+side. So there is never a moment with two.
+
+- `Node::conversation_with(npub)` names it. `None` between the yes and the
+  new group. It is stored, not guessed: a group of three that one left has
+  two members as well, and is no conversation. A conversation that others
+  were invited to is a group like any other; it is not closed.
+- **Closed means:** nothing of mine leaves in it, not even a card, a key or a
+  profile; what the other says there about its keys and its addresses counts
+  for nothing (`Refused("conversation_closed")`). What waited there has
+  failed, with that reason, and is told: the user meant that person, and who
+  asks to be added again may be somebody else. What the other wrote before it
+  knew is stored if it still comes. It can be read as long as the user keeps
+  it.
+- A crash between the closing and the rest is made good at the start, before
+  anything leaves.
+- A contact that was added again before this patch keeps its former
+  conversation unmarked; `conversation_with` names the right one all the same
+  (`group_before`). Nobody but the tests has such a profile yet.
+
+**Events are kept with what they report.** Until now the node told its events
+to whoever drove it, from memory: a crash between a message and its event lost
+the event. `NodeOptions::event_row` is a function that turns an event into a
+row (type, conversation, JSON; the form is `inimd`'s), and the node writes the
+row into `events` (migration 0014):
+
+| Events | Written |
+|---|---|
+| `Message`, `Delivery`, `MessageInvalidated`, `MessageRestored`, `NotDelivered` | in the transaction of the message or of what became of it: after any crash the last event about a message says what the database says |
+| all others | right after their state |
+
+`Node::take_numbered_events` gives each event with its number; numbers only
+grow, also after rows were deleted. `inimd` may add rows of its own and delete
+old ones. A request that is refused leaves no event (AC-T-30). Without the
+function nothing is kept and nothing costs.
+
+An event about a message names its group and its `app_event_id`. INIM's own
+payloads (cards, keys, profiles) are no `Message` any more.
+
+**Not here:** the table is written when P6.2b gives the function, and until
+then nothing is; `resolve` of `inimd` asks `conversation_with` from P6.2 on
+(p6-plan §5); pages of messages by place are for P6.4.
+
+## 7. Risks
 
 | Risk | Handling |
 |---|---|

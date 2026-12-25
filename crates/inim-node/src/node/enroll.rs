@@ -233,7 +233,7 @@ impl Node {
     /// client list of the enrollment Destination, started if none runs.
     /// Returns its id and its URI `inim://i/…`.
     pub fn create_invitation(&mut self, o: &InviteOptions, now: u64) -> Result<([u8; 16], String)> {
-        self.alive()?;
+        self.begin(now)?;
         let now_s = now / 1000;
         if o.lifetime_s == 0 || o.lifetime_s > MAX_ONCE_LIFETIME_S {
             return Err(NodeError::Refused("invitation_lifetime"));
@@ -383,7 +383,7 @@ impl Node {
     /// accepted request consumed it); an unknown id is refused
     /// (`unknown_invitation`). No [`NodeEvent::InvitationExpired`] for it.
     pub fn revoke_invitation(&mut self, id: &[u8; 16], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let Some(o) = self.db.invite_out(id)? else {
             return Err(NodeError::Refused("unknown_invitation"));
         };
@@ -517,7 +517,7 @@ impl Node {
     /// had can write to me no more, and our conversation until now is only
     /// read from then on.
     pub fn accept_request(&mut self, id: &[u8; 16], npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if self.db.box_request(npub, id)?.is_some() {
             self.accept_box_request(npub, id, now)?;
         } else if self.asks_again_by(npub, id)? {
@@ -544,7 +544,7 @@ impl Node {
     /// up again before its term ends, and of a contact that asks to be added
     /// again only a newer one does.
     pub fn reject_request(&mut self, id: &[u8; 16], npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let waiting = self.waiting_of(npub)?;
         let again = self.asks_again_by(npub, id)?;
         let Some(t) = waiting.iter().find_map(|w| match w {
@@ -577,8 +577,10 @@ impl Node {
             .map(|r| card_remote(&r.card).hash())
             .ok();
         let dest = self.claim_dest(c)?;
-        self.db
-            .tx(|tx| Db::delete_claim(tx, c.link, &c.id, &c.claimant))?;
+        self.db.tx(|tx| {
+            Db::forget_request(tx, &c.id, &c.claimant)?;
+            Db::delete_claim(tx, c.link, &c.id, &c.claimant)
+        })?;
         if let (Some(h), Some(d)) = (hash, dest)
             && self.open_dests.contains(&d)
         {
@@ -667,6 +669,7 @@ impl Node {
         }
         let me = self.npub;
         let before = self.groups_shared(claimant)?;
+        let ends = self.conversation_to_close(claimant)?;
         let contact = PeerLaneRow {
             npub: *claimant,
             local_id: 0,
@@ -689,6 +692,7 @@ impl Node {
                 now_s,
             )?;
             Db::put_groups_before(c, claimant, &before)?;
+            Db::close_conversation(c, claimant, ends.as_deref(), now_s)?;
             if !claim.link {
                 Db::consume_invite(c, id, claimant)?;
                 // the person I looked for answered (patch D10)
@@ -721,6 +725,7 @@ impl Node {
         self.reload_dests()?;
         self.bump("enroll_accepted");
         self.hit(CrashPoint::EnrollAfterAcceptPersisted)?;
+        self.conversation_closed(claimant, ends, now)?;
         let looked_for = !claim.link && self.db.search(id)?.is_some_and(|s| s.to_wipe);
         if new {
             self.emit_full(lane)?;
@@ -730,7 +735,7 @@ impl Node {
             self.emit_credential(lane, remote, req.kab_priv);
         }
         self.peer_placed(*claimant, rhash, lane, now)?;
-        self.events.push(NodeEvent::ContactAdded {
+        self.tell(NodeEvent::ContactAdded {
             npub: *claimant,
             local: lane,
         });
@@ -1026,7 +1031,7 @@ impl Node {
                 // told, never dropped, and accepting it says `lanes_full`
                 Err(NodeError::Refused("lanes_full")) => {
                     self.bump("auto_accept_lanes_full");
-                    self.events.push(NodeEvent::EnrollRequest {
+                    self.tell(NodeEvent::EnrollRequest {
                         id: req.id,
                         npub: claimant,
                     });
@@ -1034,7 +1039,7 @@ impl Node {
                 r => r?,
             }
         } else {
-            self.events.push(NodeEvent::EnrollRequest {
+            self.tell(NodeEvent::EnrollRequest {
                 id: req.id,
                 npub: claimant,
             });
@@ -1198,6 +1203,7 @@ impl Node {
             return Ok(());
         };
         self.db.tx(|tx| {
+            Db::set_conversation(tx, &key.1, group, now / 1000)?;
             Db::update_claim(
                 tx,
                 &ClaimRow {
@@ -1234,8 +1240,7 @@ impl Node {
                     )
                 })?;
                 self.bump("enroll_established");
-                self.events
-                    .push(NodeEvent::EnrollmentEstablished { id, npub: *to });
+                self.tell(NodeEvent::EnrollmentEstablished { id, npub: *to });
                 self.settle_crossed(to, now)?;
                 // The bootstrap credential is replaced at once (patch C1).
                 self.start_rotation(to, group, now)?;
@@ -1475,7 +1480,10 @@ impl Node {
                     group_id: Some(g.as_slice().to_vec()),
                     ..c.clone()
                 };
-                return self.db.tx(|tx| Db::update_claim(tx, &row, now_s));
+                return self.db.tx(|tx| {
+                    Db::set_conversation(tx, &c.claimant, g.as_slice(), now_s)?;
+                    Db::update_claim(tx, &row, now_s)
+                });
             }
         }
         for g in self.live_groups()? {
@@ -1490,11 +1498,14 @@ impl Node {
             if members == want && !earlier(&g) {
                 let row = ClaimRow {
                     state: CLAIM_ESTABLISHED.into(),
-                    group_id: Some(g),
+                    group_id: Some(g.clone()),
                     ..c.clone()
                 };
-                self.db.tx(|tx| Db::update_claim(tx, &row, now_s))?;
-                self.events.push(NodeEvent::EnrollmentEstablished {
+                self.db.tx(|tx| {
+                    Db::set_conversation(tx, &c.claimant, &g, now_s)?;
+                    Db::update_claim(tx, &row, now_s)
+                })?;
+                self.tell(NodeEvent::EnrollmentEstablished {
                     id: c.id,
                     npub: c.claimant,
                 });
@@ -1583,7 +1594,7 @@ impl Node {
         note: Option<&str>,
         now: u64,
     ) -> Result<[u8; 16]> {
-        self.alive()?;
+        self.begin(now)?;
         let inv = self.checked_invitation(uri, now)?;
         self.use_checked(inv, name, note, now)
     }
@@ -1873,9 +1884,11 @@ impl Node {
                     inviter: Some(r.inviter),
                 };
                 let before = self.groups_shared(&r.inviter)?;
+                let ends = self.conversation_to_close(&r.inviter)?;
                 self.db.tx(|c| {
                     Db::insert_contact(c, &contact, &rhash, now_s)?;
                     Db::put_groups_before(c, &r.inviter, &before)?;
+                    Db::close_conversation(c, &r.inviter, ends.as_deref(), now_s)?;
                     Db::issue_enroll_kp(c, &r.inviter, &r.id, &r.kp_ref, &r.kp, not_after, now_s)?;
                     Db::set_invite_in(c, &r.id, &r.inviter, IN_ACCEPTED, true, now_s)?;
                     Db::bump_allowlist(c, lane)?;
@@ -1884,10 +1897,11 @@ impl Node {
                 self.reload_dests()?;
                 self.bump("enroll_accepted_by_inviter");
                 self.hit(CrashPoint::EnrollAfterResponseStored)?;
+                self.conversation_closed(&r.inviter, ends, now)?;
                 self.emit_allowlist(lane)?;
                 self.emit_credential(lane, remote, *r.kba_priv);
                 self.peer_placed(r.inviter, rhash, lane, now)?;
-                self.events.push(NodeEvent::ContactAdded {
+                self.tell(NodeEvent::ContactAdded {
                     npub: r.inviter,
                     local: lane,
                 });
@@ -1912,7 +1926,7 @@ impl Node {
                     IN_CONSUMED => "enroll_consumed",
                     _ => "enroll_expired_answer",
                 });
-                self.events.push(NodeEvent::EnrollmentFailed {
+                self.tell(NodeEvent::EnrollmentFailed {
                     id: r.id,
                     npub: r.inviter,
                     reason,
@@ -1942,13 +1956,23 @@ impl Node {
         Ok(())
     }
 
-    /// I joined a group: if its welcomer is an inviter that accepted me, the
-    /// enrollment is established.
-    pub(super) fn enroll_joined(&mut self, welcomer: Option<Npub>, now: u64) -> Result<()> {
-        let Some(w) = welcomer else { return Ok(()) };
+    /// I joined `group`: if its welcomer is an inviter that accepted me, and
+    /// it is a group of the two of us, the enrollment is established, and
+    /// this is our conversation. (Another group it invites me to meanwhile
+    /// is not.)
+    pub(super) fn enroll_joined(
+        &mut self,
+        welcomer: Option<Npub>,
+        group: &[u8],
+        now: u64,
+    ) -> Result<()> {
+        let Some(w) = welcomer.filter(|w| self.one_to_one(group, w)) else {
+            return Ok(());
+        };
         for r in self.db.invite_ins()? {
             if r.inviter == w && r.state == IN_ACCEPTED {
                 self.db.tx(|c| {
+                    Db::set_conversation(c, &w, group, now / 1000)?;
                     Db::set_invite_in(
                         c,
                         &r.id,
@@ -1959,8 +1983,7 @@ impl Node {
                     )
                 })?;
                 self.bump("enroll_established");
-                self.events
-                    .push(NodeEvent::EnrollmentEstablished { id: r.id, npub: w });
+                self.tell(NodeEvent::EnrollmentEstablished { id: r.id, npub: w });
                 self.settle_crossed(&w, now)?;
             }
         }
@@ -2175,7 +2198,7 @@ impl Node {
             }
             self.settle_outstanding(&o, false, now)?;
             self.bump("invitation_expired");
-            self.events.push(NodeEvent::InvitationExpired { id: o.id });
+            self.tell(NodeEvent::InvitationExpired { id: o.id });
         }
         self.box_requests_expire(now)?;
         // Inviter: an accepted response never acknowledged by the end of
@@ -2334,7 +2357,7 @@ impl Node {
         }
         self.bump("enroll_rolled_back");
         if reason != CROSSED {
-            self.events.push(NodeEvent::EnrollmentFailed {
+            self.tell(NodeEvent::EnrollmentFailed {
                 id: c.id,
                 npub: c.claimant,
                 reason,
@@ -2382,7 +2405,7 @@ impl Node {
         if let Some(reason) = reason
             && reason != REPLACED
         {
-            self.events.push(NodeEvent::EnrollmentFailed {
+            self.tell(NodeEvent::EnrollmentFailed {
                 id: r.id,
                 npub: r.inviter,
                 reason,
@@ -2528,10 +2551,10 @@ impl Node {
                 let before = self.db.groups_before(&r.inviter)?;
                 let joined = self
                     .groups_shared(&r.inviter)?
-                    .iter()
-                    .any(|g| !before.contains(g));
-                if joined {
-                    self.enroll_joined(Some(r.inviter), now)?;
+                    .into_iter()
+                    .find(|g| !before.contains(g) && self.one_to_one(g, &r.inviter));
+                if let Some(g) = joined {
+                    self.enroll_joined(Some(r.inviter), &g, now)?;
                 }
             }
         }

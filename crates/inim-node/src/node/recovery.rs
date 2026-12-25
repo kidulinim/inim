@@ -134,7 +134,7 @@ impl Node {
     /// The user's retry of a parked recovery: a new episode, starting with
     /// the first admin again. Refused for a copy that is not halted.
     pub fn retry_recovery(&mut self, group: &[u8], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if self.group_status(group)? != GroupStatus::Forked {
             return Err(crate::NodeError::Refused("group_not_forked"));
         }
@@ -157,7 +157,7 @@ impl Node {
                 continue;
             }
             self.bump("group_forked");
-            self.events.push(NodeEvent::GroupForked {
+            self.tell(NodeEvent::GroupForked {
                 group: group.clone(),
             });
             self.start_ask(&group, None, 0, Vec::new(), now)?;
@@ -190,7 +190,7 @@ impl Node {
         let parked = coordinator.is_none() || total >= RECOVERY_MAX_SENDS;
         if parked {
             self.bump("recovery_parked");
-            self.events.push(NodeEvent::RecoveryParked {
+            self.tell(NodeEvent::RecoveryParked {
                 group: group.to_vec(),
             });
         }
@@ -300,7 +300,7 @@ impl Node {
         if a.total >= RECOVERY_MAX_SENDS {
             a.parked = true;
             self.bump("recovery_parked");
-            self.events.push(NodeEvent::RecoveryParked {
+            self.tell(NodeEvent::RecoveryParked {
                 group: group.to_vec(),
             });
             return;
@@ -361,7 +361,7 @@ impl Node {
             let _ = self.host.engine.delete_key_package(&current(kp));
         }
         self.bump("group_recovered");
-        self.events.push(NodeEvent::GroupRecovered {
+        self.tell(NodeEvent::GroupRecovered {
             group: group.to_vec(),
             coordinator: a.coordinator,
         });
@@ -647,7 +647,7 @@ impl Node {
                 self.recovery_cooldown
                     .insert((group.clone(), peer), now + RECOVERY_COOLDOWN_MS);
                 self.bump("recovery_committed");
-                self.events.push(NodeEvent::MemberRecovered {
+                self.tell(NodeEvent::MemberRecovered {
                     group: group.clone(),
                     member: peer,
                 });

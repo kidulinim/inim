@@ -846,6 +846,10 @@ async fn ag9_events() {
         d.events.push(event_json(&e));
     }
     d.events.push(json!({"type": "something.new", "group": gb}));
+    // The node says nothing of these any more (Phase 5 patch 2b); should it
+    // ever again, the filter is there.
+    d.events
+        .push(json!({"type": "message", "group": gb, "kind": INIM_APP_KIND}));
     let (all, _) = d.events.since(0, 1000);
     let own = |who: &str, e: &Value| match who {
         "invites" => e["invitation_id"] == its["id"] || e["invitation_id"] == ends["id"],
@@ -857,10 +861,7 @@ async fn ag9_events() {
         assert!(all.iter().any(|e| e["type"] == t), "no {t} among them");
     }
     let service = |e: &&Value| e["kind"] == INIM_APP_KIND;
-    assert!(
-        all.iter().any(|e| service(&e)),
-        "no service message among them"
-    );
+    assert_eq!(all.iter().filter(service).count(), 1, "the one from here");
     let founding = |e: &Value| e["type"] == "group.change" && e["group"].is_null();
     assert!(all.iter().any(founding), "no group was being founded");
     let page = |since: u64, limit: u32, timeout_ms: u64| WaitEventsParams {

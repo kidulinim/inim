@@ -22,7 +22,7 @@ pub mod sim;
 #[cfg(feature = "sim")]
 pub mod sim_netdb;
 
-pub use db::ChangeKind;
+pub use db::{ChangeKind, EventRow, MakeRow, Told};
 pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
     ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, Change, ChangeState,

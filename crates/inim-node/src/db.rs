@@ -8,10 +8,10 @@
 //! `rotate`); transport offers, owed card updates and lane migration
 //! (migration 0007, module `offer`); the request box (migration 0010, module
 //! `request_box`); what became of every own message (migration 0011, module
-//! `delivery`); own changes of groups (migration 0012, module `changes`).
-//! Opened through
-//! `inim-core` (SQLCipher, key derived from the profile root key with
-//! `INIM/db/core/v1`, migrations).
+//! `delivery`); own changes of groups (migration 0012, module `changes`);
+//! contacts' conversations and the events (migration 0014, modules
+//! `conversation` and `events`). Opened through `inim-core` (SQLCipher, key
+//! derived from the profile root key with `INIM/db/core/v1`, migrations).
 
 use std::path::Path;
 
@@ -20,11 +20,15 @@ use inim_core::keystore::{DB_LABEL_CORE, derive_db_key};
 use inim_core::storage::Storage;
 use rusqlite::{OptionalExtension, params};
 
+use crate::node::NodeEvent;
+use crate::profile::INIM_APP_KIND;
 use crate::{Dest, NodeError, Npub, Result};
 
 mod changes;
+mod conversation;
 mod delivery;
 mod enroll;
+mod events;
 mod links;
 mod offer;
 mod request_box;
@@ -34,6 +38,7 @@ mod standing;
 pub use changes::{ChangeKind, ChangeMember, ChangeRow, Stage};
 pub use delivery::{DeliveryRow, Fate, OwnEvent, PendingRow, Stored};
 pub use enroll::{ClaimRow, InviteInRow, InviteOutRow, LocalDestRow, PeerLaneRow};
+pub use events::{EventRow, MakeRow, Told};
 pub use links::{LinkOutRow, RevocationRow};
 pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
 pub use request_box::{BoxReading, BoxRequestRow, SearchRow};
@@ -146,9 +151,18 @@ fn arr32(v: Vec<u8>) -> rusqlite::Result<[u8; 32]> {
     })
 }
 
+/// A message that left the selected branch of its group, or is back on it.
+#[derive(Debug)]
+pub struct Moved {
+    pub group: Vec<u8>,
+    /// Not of INIM's own payloads.
+    pub told: Option<Told>,
+}
+
 #[derive(Debug)]
 pub struct Db {
     s: Storage,
+    log: events::Log,
 }
 
 impl Db {
@@ -157,7 +171,10 @@ impl Db {
         let key = derive_db_key(root, DB_LABEL_CORE);
         let create = !path.exists();
         let (s, _) = Storage::open(path, &key, create, now_secs)?;
-        Ok(Db { s })
+        Ok(Db {
+            s,
+            log: events::Log::default(),
+        })
     }
 
     pub fn storage(&self) -> &Storage {
@@ -324,13 +341,62 @@ impl Db {
 
     /// Marks the row the engine names `invalidated`: a received row by its
     /// MLS message id, an own row by the transport id it went out under.
-    pub fn mark_invalidated(&self, message_id: &[u8]) -> Result<bool> {
-        let n = self.c().execute(
+    /// `None`: there is none, or it is marked already.
+    pub fn mark_invalidated(&self, message_id: &[u8]) -> Result<Option<Moved>> {
+        self.move_message(message_id, false)
+    }
+
+    /// An own row whose branch was selected again: back to `sent`.
+    pub fn restore_own(&self, wire_id: &[u8]) -> Result<Option<Moved>> {
+        self.move_message(wire_id, true)
+    }
+
+    /// Off the selected branch, or `back` on it, with the event.
+    fn move_message(&self, id: &[u8], back: bool) -> Result<Option<Moved>> {
+        let tx = self.c().unchecked_transaction()?;
+        let sql = if back {
+            "UPDATE messages SET state = 'sent'
+             WHERE wire_id = ?1 AND direction = 'out' AND state = 'invalidated'
+             RETURNING group_id, app_event_id, kind"
+        } else {
             "UPDATE messages SET state = 'invalidated'
-             WHERE (message_id = ?1 OR wire_id = ?1) AND state IN ('delivered', 'sent')",
-            params![message_id],
-        )?;
-        Ok(n == 1)
+             WHERE (message_id = ?1 OR wire_id = ?1) AND state IN ('delivered', 'sent')
+             RETURNING group_id, app_event_id, kind"
+        };
+        let row = tx
+            .query_row(sql, params![id], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .optional()?;
+        let Some((group, app_event_id, kind)) = row else {
+            return Ok(None);
+        };
+        let message_id = id.to_vec();
+        let told = if kind as u64 == INIM_APP_KIND {
+            None
+        } else {
+            let event = if back {
+                NodeEvent::MessageRestored {
+                    group: group.clone(),
+                    app_event_id,
+                    message_id,
+                }
+            } else {
+                NodeEvent::MessageInvalidated {
+                    group: group.clone(),
+                    app_event_id,
+                    message_id,
+                }
+            };
+            let seq = self.note(&event)?;
+            Some(Told { seq, event })
+        };
+        tx.commit()?;
+        Ok(Some(Moved { group, told }))
     }
 
     /// The transport id an own row went out under, if it did.
@@ -371,52 +437,26 @@ impl Db {
     }
 
     /// Rows of `group` stored up to `max_seq` at `min_epoch` or later on a
-    /// group copy the user replaced: marked invalidated; returns the ids the
-    /// engine knows them by (MLS id received, transport id own).
-    pub fn invalidate_copy(
-        &self,
-        group: &[u8],
-        min_epoch: u64,
-        max_seq: i64,
-    ) -> Result<Vec<Vec<u8>>> {
-        let ids: Vec<Vec<u8>> = {
-            let mut st = self.c().prepare(
-                "SELECT coalesce(message_id, wire_id) FROM messages
-                 WHERE group_id = ?1 AND seq <= ?2 AND epoch >= ?3
-                   AND state IN ('delivered', 'sent')
-                   AND coalesce(message_id, wire_id) IS NOT NULL",
-            )?;
-            let rows = st.query_map(params![group, max_seq, min_epoch as i64], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        self.c().execute(
-            "UPDATE messages SET state = 'invalidated'
+    /// group copy the user replaced: the ids the engine knows them by (MLS id
+    /// received, transport id own), for [`Self::mark_invalidated`].
+    pub fn rows_of_copy(&self, group: &[u8], min_epoch: u64, max_seq: i64) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.c().prepare(
+            "SELECT coalesce(message_id, wire_id) FROM messages
              WHERE group_id = ?1 AND seq <= ?2 AND epoch >= ?3
                AND state IN ('delivered', 'sent')
                AND coalesce(message_id, wire_id) IS NOT NULL",
-            params![group, max_seq, min_epoch as i64],
         )?;
-        Ok(ids)
+        let rows = st.query_map(params![group, max_seq, min_epoch as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// An own row whose branch was selected again: back to `sent`.
-    pub fn restore_own(&self, wire_id: &[u8]) -> Result<bool> {
-        let n = self.c().execute(
-            "UPDATE messages SET state = 'sent'
-             WHERE wire_id = ?1 AND direction = 'out' AND state = 'invalidated'",
-            params![wire_id],
-        )?;
-        Ok(n == 1)
-    }
-
-    /// The ids the engine knows rows of `group` by, of `min_epoch` or later
-    /// and not marked invalidated (restart check against the engine): what
-    /// came by its message id, own ones by their transport id.
-    pub fn valid_since(&self, group: &[u8], min_epoch: u64) -> Result<Vec<Vec<u8>>> {
+    /// The message ids of what came in `group` at `min_epoch` or later and is
+    /// not marked invalidated (restart check against the engine).
+    pub fn received_since(&self, group: &[u8], min_epoch: u64) -> Result<Vec<Vec<u8>>> {
         let mut st = self.c().prepare(
-            "SELECT CASE direction WHEN 'in' THEN message_id ELSE wire_id END AS id
-             FROM messages WHERE group_id = ?1 AND epoch >= ?2
-               AND state IN ('delivered', 'sent') AND id IS NOT NULL",
+            "SELECT message_id FROM messages
+             WHERE group_id = ?1 AND epoch >= ?2 AND direction = 'in'
+               AND state = 'delivered' AND message_id IS NOT NULL",
         )?;
         let rows = st.query_map(params![group, min_epoch as i64], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

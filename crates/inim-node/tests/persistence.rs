@@ -320,7 +320,7 @@ fn p2_invalidation() {
     assert!(
         net.events("carol").iter().any(|e| matches!(
             e,
-            NodeEvent::MessageInvalidated { message_id }
+            NodeEvent::MessageInvalidated { message_id, .. }
                 if row.message_id.is_some_and(|m| m.as_slice() == message_id.as_slice())
         )),
         "the UI was told"
@@ -591,7 +591,7 @@ fn p3_own_message_on_losing_branch() {
     assert_eq!(row.state, MessageState::Invalidated);
     assert!(net.events("dave").iter().any(|e| matches!(
         e,
-        NodeEvent::MessageInvalidated { message_id } if *message_id == lost_wire
+        NodeEvent::MessageInvalidated { message_id, .. } if *message_id == lost_wire
     )));
     report(&format!(
         "P3 own message: queued while a rename was pending, regenerated with transport id {}…; Dave's own row of his message on the losing branch invalidated (by transport id), all on \"from alice 2\" (epoch {epoch})",

@@ -72,7 +72,8 @@ pub struct Delivery {
     /// `not_joined` (the recipient could not join from its invitation),
     /// `not_removed` (I wrote it after I asked to remove somebody who is
     /// still in the group: the removal failed),
-    /// `cancelled` (I withdrew it), `engine_refused`.
+    /// `cancelled` (I withdrew it), `engine_refused`, `conversation_closed`
+    /// (the contact was added again, and this was its conversation before).
     pub reason: Option<String>,
     /// When it got there, in seconds.
     pub at: u64,
@@ -357,7 +358,7 @@ impl Node {
                 .filter_map(npub_of)
                 .map(|n| (n, false))
                 .collect();
-            self.db.record_own_event(
+            let told = self.db.record_own_event(
                 &wire,
                 f.group_id.as_slice(),
                 f.epoch,
@@ -365,6 +366,7 @@ impl Node {
                 &to,
                 now / 1000,
             )?;
+            self.events.extend(told);
             let group = f.group_id.as_slice();
             if f.app_event_id.is_some() {
                 self.group_used(group);
@@ -414,7 +416,7 @@ impl Node {
                 })
                 .collect();
             self.bump("event_adopted");
-            self.db.record_own_event(
+            let told = self.db.record_own_event(
                 &wire,
                 d.group_id.as_slice(),
                 d.epoch,
@@ -422,6 +424,7 @@ impl Node {
                 &to,
                 now / 1000,
             )?;
+            self.events.extend(told);
         }
         for g in self.db.pending_groups()? {
             let mut queued: BTreeMap<String, MessageId> = BTreeMap::new();
@@ -585,6 +588,9 @@ impl Node {
     /// queued by the engine, then sent.
     fn hand_over(&mut self, group: &[u8], row: &PendingRow, now: u64) -> Result<Handed> {
         let gid = GroupId::new(group.to_vec());
+        if let Err(e) = self.may_write(group) {
+            return Ok(Handed::Refused(e));
+        }
         if self.group_status(group)? == GroupStatus::Forked {
             self.bump("send_refused_forked");
             return Ok(Handed::Refused(NodeError::Refused("group_forked")));
@@ -768,7 +774,7 @@ impl Node {
     ) -> Result<()> {
         let reason = match e {
             NodeError::AccessRevoked => "access_revoked",
-            NodeError::Refused(why @ "not_removed") => why,
+            NodeError::Refused(why @ ("not_removed" | super::conversation::CLOSED)) => why,
             NodeError::Host(HostError::Engine(EngineError::AppMessageNewMembers)) => "new_members",
             NodeError::Host(HostError::Engine(e)) if out_of_group(e) => "not_a_member",
             _ => "engine_refused",
@@ -920,7 +926,7 @@ impl Node {
             return Ok(());
         };
         self.deliveries.holding.remove(&(peer, e.wire_id));
-        self.fate(&e.group_id, app, &peer, Fate::Delivered, None, now)?;
+        self.fate(&e.group_id, app, &peer, (Fate::Delivered, None), None, now)?;
         // other copies of it need not go there any more
         for w in self.db.own_wires(&e.group_id, app)? {
             if w != e.wire_id && self.link.remove(&peer, &frame_id_of(&w)).is_some() {
@@ -966,7 +972,7 @@ impl Node {
         let Some(app) = &e.app_event_id else {
             return Ok(());
         };
-        self.fate(&e.group_id, app, &peer, Fate::Received, None, now)?;
+        self.fate(&e.group_id, app, &peer, (Fate::Received, None), None, now)?;
         let frame = frame_id_of(&e.wire_id);
         let mine = self.diag(&e.group_id);
         let Some((epoch, _)) = diag else {
@@ -1035,7 +1041,7 @@ impl Node {
             } else if row.again + 1 >= MAX_ENCRYPTIONS {
                 self.failed(group, &app, &peer, "unreadable", now)?;
             } else {
-                self.fate(group, &app, &peer, Fate::Again, None, now)?;
+                self.fate(group, &app, &peer, (Fate::Again, None), None, now)?;
                 self.db.set_pending(group, &app, true)?;
                 self.outbox_add(group);
             }
@@ -1068,7 +1074,20 @@ impl Node {
         reason: &'static str,
         now: u64,
     ) -> Result<()> {
-        self.fate(group, app, npub, Fate::Failed, Some(reason), now)
+        self.failed_and(group, app, npub, reason, None, now)
+    }
+
+    /// The same, and `also` is said with it.
+    pub(super) fn failed_and(
+        &mut self,
+        group: &[u8],
+        app: &str,
+        npub: &Npub,
+        reason: &'static str,
+        also: Option<NodeEvent>,
+        now: u64,
+    ) -> Result<()> {
+        self.fate(group, app, npub, (Fate::Failed, Some(reason)), also, now)
     }
 
     /// Stores a change of a delivery and tells the application (not of
@@ -1078,34 +1097,37 @@ impl Node {
         group: &[u8],
         app: &str,
         npub: &Npub,
-        fate: Fate,
-        reason: Option<&'static str>,
+        (fate, reason): (Fate, Option<&'static str>),
+        also: Option<NodeEvent>,
         now: u64,
     ) -> Result<()> {
-        if !self
-            .db
-            .set_fate(group, app, npub, fate, reason, now / 1000)?
-        {
-            return Ok(());
-        }
         let state = match fate {
-            Fate::Received => DeliveryState::Received,
-            Fate::Delivered => DeliveryState::Delivered,
-            Fate::Failed => DeliveryState::Failed,
+            Fate::Received => Some(DeliveryState::Received),
+            Fate::Delivered => Some(DeliveryState::Delivered),
+            Fate::Failed => Some(DeliveryState::Failed),
             // going again: for the user it is on its way still
-            Fate::Waiting | Fate::Again => return Ok(()),
+            Fate::Waiting | Fate::Again => None,
         };
-        if fate == Fate::Failed {
-            self.bump("delivery_failed");
-        }
+        let mut events = Vec::new();
         if self.db.own_kind(group, app)? != Some(INIM_APP_KIND) {
-            self.events.push(NodeEvent::Delivery {
+            events.extend(state.map(|state| NodeEvent::Delivery {
                 group: group.to_vec(),
                 app_event_id: app.to_owned(),
                 npub: *npub,
                 state,
                 reason: reason.map(str::to_owned),
-            });
+            }));
+            events.extend(also);
+        }
+        let Some(told) = self
+            .db
+            .set_fate(group, app, npub, (fate, reason), &events, now / 1000)?
+        else {
+            return Ok(());
+        };
+        self.events.extend(told);
+        if fate == Fate::Failed {
+            self.bump("delivery_failed");
         }
         Ok(())
     }
@@ -1149,7 +1171,7 @@ impl Node {
     }
 
     /// The message `app` does not go to `peer` any more.
-    fn give_up(
+    pub(super) fn give_up(
         &mut self,
         group: &[u8],
         app: &str,
@@ -1314,7 +1336,8 @@ impl Node {
     /// invalidated (it was sent on a branch of the group that lost) goes to
     /// all its recipients: those that had it lost it with the branch.
     pub fn send_again(&mut self, group: &[u8], app_event_id: &str, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
+        self.may_write(group)?;
         let lost = self.db.own_invalidated(group, app_event_id)? == Some(true);
         if self.db.send_again(group, app_event_id, lost, now / 1000)? == 0 {
             return Err(NodeError::Refused("nothing_failed"));
@@ -1336,7 +1359,7 @@ impl Node {
         app_event_id: &str,
         now: u64,
     ) -> Result<Withdrawn> {
-        self.alive()?;
+        self.begin(now)?;
         if self
             .db
             .own_kind(group, app_event_id)?

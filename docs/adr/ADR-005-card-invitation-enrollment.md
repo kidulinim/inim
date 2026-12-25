@@ -1096,7 +1096,9 @@ What it changes for enrollment:
 7. **Which group is the enrollment's.** After a crash the group of an
    enrollment was looked for among the groups shared with that person; with a
    person met before, that found the old one. The groups shared when an
-   enrollment begins are remembered (`group_before`) and left out.
+   enrollment begins are remembered (`group_before`) and left out. Since
+   Phase 5 patch 2b the group is noted when it is made (`conversation`), and
+   the one of before is closed with the old access (p5-plan, §6).
 8. **What a crash leaves.** A cell's place is stored before the record leaves
    and forgotten after it was read back as gone, so an ended search is wiped
    at the next start whatever interrupted it.

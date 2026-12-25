@@ -155,7 +155,7 @@ impl Node {
     /// accepted instead. A search for the same person that is still open is
     /// replaced.
     pub fn search(&mut self, npub: &Npub, o: &SearchOptions, now: u64) -> Result<SearchStart> {
-        self.alive()?;
+        self.begin(now)?;
         let now_s = now / 1000;
         if *npub == self.npub {
             return Err(NodeError::Refused("own_npub"));
@@ -278,7 +278,7 @@ impl Node {
     /// also goes to Java floodfills, and a box that kept nothing is tried
     /// again.
     pub fn search_now(&mut self, id: &[u8; 16], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let Some(s) = self.db.search(id)?.filter(|s| s.request.is_some()) else {
             return Err(NodeError::Refused("no_open_search"));
         };
@@ -297,7 +297,7 @@ impl Node {
     /// Stops looking for a person: the invitation in my request ends as a
     /// revoked one does, and my cells are taken out of the box.
     pub fn withdraw_search(&mut self, id: &[u8; 16], now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let open = self.db.search(id)?.is_some_and(|s| s.request.is_some());
         if !open {
             return Err(NodeError::Refused("no_open_search"));
@@ -348,7 +348,7 @@ impl Node {
         let Some(s) = self.db.search(id)? else {
             return Ok(());
         };
-        self.events.push(NodeEvent::SearchChanged {
+        self.tell(NodeEvent::SearchChanged {
             id: *id,
             npub: s.npub,
             state: state_of(&s),
@@ -465,7 +465,7 @@ impl Node {
                 Health::TodayOnly => "search_today_only",
                 _ => "search_kept",
             });
-            self.events.push(NodeEvent::SearchChanged {
+            self.tell(NodeEvent::SearchChanged {
                 id: *id,
                 npub: s.npub,
                 state: state_of(&s),

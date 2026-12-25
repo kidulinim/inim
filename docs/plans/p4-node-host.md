@@ -155,7 +155,8 @@ every one listed by `describe`. Ids are hex (invitations, links and requests
 Errors keep the core's codes (`locked`, `not_initialized`, `no_identity`,
 `invalid_params` …) and add `no_router`, `refused` (with the node's reason in
 `data.reason`, e.g. `invitation_lifetime`, `own_npub`, `no_such_offer`,
-`no_open_search`),
+`no_open_search`, `conversation_closed`: the contact was added again, and
+this was its conversation before),
 `not_found`, `no_conversation`, `ambiguous_conversation`, `node_failed`,
 `access_revoked`, `engine`.
 
@@ -182,6 +183,10 @@ the number `id` was written over it). The last 10 000 are kept;
 `gap` says older ones were dropped. `run` names the run: a client that passes
 the `run` of an earlier answer gets `reset: true` and the events from the
 start when `inimd` restarted. Durable cursors are Phase 6.
+
+The events of messages (`message`, `message.delivery`, `message.invalidated`,
+`message.restored`, `message.not_delivered`) name `group` and `app_event_id`;
+INIM's own payloads (cards, keys, profiles) are no `message`.
 
 ## 7. CLI
 

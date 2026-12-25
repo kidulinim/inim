@@ -234,7 +234,7 @@ impl Node {
     /// more, and an answer still on its way is not looked at. Requests that
     /// wait for my decision stay.
     pub fn set_box_reading(&mut self, m: BoxReading, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let before = self.box_reading()?;
         self.db.tx(|c| Db::set_box_reading(c, m))?;
         if m == BoxReading::Off {
@@ -260,7 +260,7 @@ impl Node {
     /// box is read at once and every two minutes, for a quarter of an hour
     /// at most until the screen is shown anew.
     pub fn box_screen(&mut self, shown: bool, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.boxes.screen_until = if shown { now + WATCH_MS } else { 0 };
         self.watch(shown, now)
     }
@@ -268,7 +268,7 @@ impl Node {
     /// I copied my npub: I went to hand it to somebody. The box is read
     /// every two minutes for half an hour, whatever is on the screen.
     pub fn npub_copied(&mut self, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.boxes.copied_until = now + WATCH_COPIED_MS;
         self.watch(true, now)
     }
@@ -331,7 +331,7 @@ impl Node {
 
     /// An answer of the transport to A8 or A9 (ADR-025 E10, E11).
     pub fn on_netdb_event(&mut self, ev: NetdbEvent, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let token = ev.token();
         self.boxes.answered(token);
         let mine = self
@@ -578,7 +578,7 @@ impl Node {
 
     fn box_queue_changed(&mut self) -> Result<()> {
         let waiting = self.box_queue()?.len();
-        self.events.push(NodeEvent::BoxRequests { waiting });
+        self.tell(NodeEvent::BoxRequests { waiting });
         Ok(())
     }
 

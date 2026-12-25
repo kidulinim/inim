@@ -117,7 +117,7 @@ impl Node {
     /// followed with [`Self::revocation_status`] and
     /// [`NodeEvent::RevocationChanged`].
     pub fn revoke_contact(&mut self, npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if !self.revoke_inner(npub, now)? {
             let revoked = self.db.revocations()?.iter().any(|r| r.npub == *npub);
             if !revoked {
@@ -146,7 +146,7 @@ impl Node {
     /// if it is a contact its access is revoked (§7.9 B). The links keep
     /// working for everyone else.
     pub fn block(&mut self, npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         if *npub == self.npub {
             return Err(NodeError::Refused("own_npub"));
         }
@@ -160,7 +160,7 @@ impl Node {
     /// Removes an npub from the blocklist. A revoked access stays revoked:
     /// it comes back only with a new enrollment.
     pub fn unblock(&mut self, npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         self.db.tx(|c| Db::unblock(c, npub))?;
         self.bump("unblocked");
         self.pump(now)
@@ -239,6 +239,13 @@ impl Node {
     /// §7.9 B for a contact placed in one of my lanes; `false` if `npub`
     /// is none.
     pub(super) fn revoke_inner(&mut self, npub: &Npub, now: u64) -> Result<bool> {
+        self.revoke_and(npub, false, now)
+    }
+
+    /// [`Self::revoke_inner`]; `again`: I agreed to add the contact again,
+    /// so its conversation is closed with its access, and what waits there
+    /// fails for that reason.
+    pub(super) fn revoke_and(&mut self, npub: &Npub, again: bool, now: u64) -> Result<bool> {
         let now_s = now / 1000;
         let Some(p) = self.db.peer_lanes()?.into_iter().find(|p| p.npub == *npub) else {
             return Ok(false);
@@ -246,8 +253,17 @@ impl Node {
         let card = ContactCard::decode(&p.card).map_err(|e| refused(&e))?;
         let remote_hash = card_remote(&card).hash();
         let lane = p.local_id;
+        let ends = if again {
+            Some((self.conversation_to_close(npub)?, self.groups_shared(npub)?))
+        } else {
+            None
+        };
         let row = self.db.tx(|c| {
             Db::mark_revoked(c, npub)?;
+            if let Some((group, shared)) = &ends {
+                Db::put_groups_before(c, npub, shared)?;
+                Db::close_conversation(c, npub, group.as_deref(), now_s)?;
+            }
             Db::bump_allowlist(c, lane)?;
             Db::bump_clients(c, lane)?;
             let (cv, av): (i64, i64) = c.query_row(
@@ -278,13 +294,16 @@ impl Node {
         self.emit_allowlist(lane)?;
         self.emit_clear(lane, remote_hash);
         self.emit_clients(lane)?;
+        if let Some((group, _)) = ends {
+            self.conversation_closed(npub, group, now)?;
+        }
         self.refuse_peer(*npub, now)?;
         if let Some(d) = self.dest_of.remove(npub) {
             self.by_dest.remove(&d);
         }
         self.lane_of.remove(npub);
         self.end_unfinished(npub, now)?;
-        self.events.push(NodeEvent::RevocationChanged {
+        self.tell(NodeEvent::RevocationChanged {
             npub: *npub,
             status: status_of(&row),
         });
@@ -379,7 +398,7 @@ impl Node {
                         REV_CONFIRMED => "revocation_confirmed",
                         _ => "revocation_applied",
                     });
-                    self.events.push(NodeEvent::RevocationChanged {
+                    self.tell(NodeEvent::RevocationChanged {
                         npub: r.npub,
                         status: status_of(&r),
                     });
@@ -391,7 +410,9 @@ impl Node {
 
     /// After a start: a block persisted just before a crash is carried out;
     /// A6 of an unanswered revocation goes out again (the lane's full state
-    /// already left the contact out).
+    /// already left the contact out). The contact may have been added again
+    /// since, at the same Destination: A6 takes whatever key the router has
+    /// for that, so the new one follows it.
     pub(super) fn revoke_resume(&mut self, now: u64) -> Result<()> {
         for npub in self.db.blocklist()? {
             let busy = self.db.claims()?.iter().any(|c| {
@@ -409,6 +430,12 @@ impl Node {
         for r in self.db.revocations()? {
             if (r.state == REV_PENDING || r.state == REV_APPLIED) && !r.cleared {
                 self.emit_clear(r.local_id, r.remote_hash);
+                for (remote, key) in self.credentials_of(r.local_id)? {
+                    if remote.hash() == r.remote_hash {
+                        self.bump("revoke_key_after_clear");
+                        self.emit_credential(r.local_id, remote, *key);
+                    }
+                }
             }
         }
         self.refresh_enroll_wake()

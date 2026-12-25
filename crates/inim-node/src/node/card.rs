@@ -63,7 +63,7 @@ impl Node {
     /// D10) goes out again with the new card. Returns the
     /// lane's new id.
     pub fn migrate_lane(&mut self, n: u8, now: u64) -> Result<LocalId> {
-        self.alive()?;
+        self.begin(now)?;
         let old = self
             .dests
             .values()
@@ -139,7 +139,7 @@ impl Node {
         for p in &peers {
             self.lane_of.insert(*p, new);
         }
-        self.events.push(NodeEvent::LaneMigrated {
+        self.tell(NodeEvent::LaneMigrated {
             n,
             old: old.id,
             new,
@@ -271,8 +271,12 @@ impl Node {
         self.group_of_two(peer)
     }
 
-    /// The 1:1 group of me and `peer`, if any.
+    /// The 1:1 group of me and `peer`, if any: their conversation, else the
+    /// first there is.
     pub(super) fn group_of_two(&self, peer: &Npub) -> Result<Option<Vec<u8>>> {
+        if let Some(g) = self.conversation_with(peer)? {
+            return Ok(Some(g));
+        }
         for g in self.host.storage.list_groups()? {
             if self.one_to_one(g.as_slice(), peer) {
                 return Ok(Some(g.as_slice().to_vec()));
@@ -400,7 +404,7 @@ impl Node {
         }
         self.emit_credential(lane, remote, *p.credential);
         self.bump("card_updated");
-        self.events.push(NodeEvent::CardUpdated { npub: p.npub });
+        self.tell(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = Collect::default();
         self.host.resume(now, &mut w)?;
         self.dispatch(w, now).map(|()| true)
@@ -503,7 +507,7 @@ impl Node {
             .db
             .revoked_npubs()?
             .iter()
-            .any(|p| self.one_to_one(group, p)))
+            .any(|p| self.two_of_us(group, p)))
     }
 
     /// After a start: the cards a migration still owes.

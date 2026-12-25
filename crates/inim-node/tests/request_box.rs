@@ -1977,13 +1977,12 @@ fn open_ends(net: &mut SimNet, who: &str, peer: &str) -> Vec<String> {
     out
 }
 
-/// A group of the two that both still have.
-fn common_groups(net: &mut SimNet, a: &str, b: &str) -> Vec<Vec<u8>> {
-    let gb = groups_with(net, b, a);
-    groups_with(net, a, b)
-        .into_iter()
-        .filter(|g| gb.contains(g))
-        .collect()
+/// The conversation of the two, if it is the same for both.
+fn conversation(net: &mut SimNet, a: &str, b: &str) -> Option<Vec<u8>> {
+    let (na, nb) = (net.npub(a), net.npub(b));
+    let one = net.n(a).conversation_with(&nb).expect("conversation");
+    let other = net.n(b).conversation_with(&na).expect("conversation");
+    one.filter(|g| other.as_ref() == Some(g))
 }
 
 /// Anything in any order; then both stay online and look for each other:
@@ -2127,7 +2126,7 @@ fn bx16_random() {
             net.run_for(5 * MIN).expect("run");
             if open_ends(&mut net, "alice", "bob").is_empty()
                 && open_ends(&mut net, "bob", "alice").is_empty()
-                && !common_groups(&mut net, "alice", "bob").is_empty()
+                && conversation(&mut net, "alice", "bob").is_some()
             {
                 done = true;
                 break;
@@ -2136,24 +2135,36 @@ fn bx16_random() {
         let mut left = open_ends(&mut net, "alice", "bob");
         left.extend(open_ends(&mut net, "bob", "alice"));
         assert!(done, "seed {seed}: {left:?}");
-        // one of the groups both have (an earlier contact's stays) carries
-        // texts both ways
-        let gs = common_groups(&mut net, "alice", "bob");
-        for (i, g) in gs.iter().enumerate() {
-            say_now(&mut net, "alice", g, &format!("one {i}"));
-            say_now(&mut net, "bob", g, &format!("two {i}"));
-        }
+        // their conversation, the same for both, carries texts both ways;
+        // those of before are only read (Phase 5 patch 2b)
+        let g = conversation(&mut net, "alice", "bob").expect("one");
+        say_now(&mut net, "alice", &g, "one");
+        say_now(&mut net, "bob", &g, "two");
         assert!(
             run_until(&mut net, 10 * MIN, |n| {
-                gs.iter().enumerate().any(|(i, g)| {
-                    let has = |n: &mut SimNet, w: &str, t: String| {
-                        texts(n, w, g).iter().any(|x| x.1 == t)
-                    };
-                    has(n, "bob", format!("one {i}")) && has(n, "alice", format!("two {i}"))
-                })
+                let has =
+                    |n: &mut SimNet, w: &str, t: &str| texts(n, w, &g).iter().any(|x| x.1 == t);
+                has(n, "bob", "one") && has(n, "alice", "two")
             }),
             "seed {seed}: messages"
         );
+        // and still does when every key of the enrollment had its time
+        net.run_for(2 * DAY).expect("run");
+        say_now(&mut net, "alice", &g, "one more");
+        say_now(&mut net, "bob", &g, "two more");
+        assert!(
+            run_until(&mut net, 10 * MIN, |n| {
+                texts(n, "bob", &g).iter().any(|x| x.1 == "one more")
+                    && texts(n, "alice", &g).iter().any(|x| x.1 == "two more")
+            }),
+            "seed {seed}: two days later"
+        );
+        for (who, peer) in [("alice", "bob"), ("bob", "alice")] {
+            for old in groups_with(&mut net, who, peer) {
+                assert_eq!(net.n(who).is_former(&old), old != g, "seed {seed}: {who}");
+            }
+        }
+        assert_eq!(net.check_events(), Vec::<String>::new(), "seed {seed}");
         for who in ["alice", "bob"] {
             assert!(
                 emptied(&mut net, 30 * MIN, who),

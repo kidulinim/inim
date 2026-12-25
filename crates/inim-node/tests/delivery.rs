@@ -1509,10 +1509,11 @@ fn dl14_a_branch_that_came_back() {
         let wire = db.own_wires(&g, &id).expect("wires")[0];
         lost.borrow_mut()
             .insert(wire[..16].try_into().expect("a frame id"));
-        assert!(db.mark_invalidated(&wire).expect("mark"));
+        assert!(db.mark_invalidated(&wire).expect("mark").is_some());
         assert!(
-            db.set_fate(&g, &id, &to, Fate::Failed, Some("superseded"), 1)
+            db.set_fate(&g, &id, &to, (Fate::Failed, Some("superseded")), &[], 1)
                 .expect("fate")
+                .is_some()
         );
         ids.insert(who, id);
     }

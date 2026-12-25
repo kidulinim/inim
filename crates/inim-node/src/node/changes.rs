@@ -64,7 +64,8 @@ pub struct Change {
     /// any more), `unknown_member`, `no_admin_left`, `access_revoked`,
     /// `conflict` (another member changed the same thing first), `abandoned`
     /// (it lost to others' changes three times), `kp_invalid`,
-    /// `engine_refused`.
+    /// `engine_refused`, `conversation_closed` (the contact was added again,
+    /// and this was its conversation before).
     pub reason: Option<String>,
     /// When it was asked for, and when it got where it is, in seconds.
     pub made_at: u64,
@@ -106,6 +107,7 @@ fn kp_of(bytes: &[u8]) -> KeyPackage {
 fn refusal(e: &NodeError) -> &'static str {
     match e {
         NodeError::AccessRevoked => "access_revoked",
+        NodeError::Refused(why @ super::conversation::CLOSED) => why,
         NodeError::Host(HostError::Engine(e)) => match e {
             e if delivery::out_of_group(e) => "not_a_member",
             EngineError::NotGroupAdmin { .. } => "not_admin",
@@ -176,7 +178,7 @@ impl Node {
     /// Withdraws a change that is not made yet. One that is made may be with
     /// others already: refused (`already_sent`).
     pub fn cancel_change(&mut self, id: OpId, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let row = self
             .db
             .change(id)?
@@ -214,7 +216,7 @@ impl Node {
 
     fn tell_change(&mut self, r: &ChangeRow, state: ChangeState, reason: Option<&str>) {
         if r.kind != ChangeKind::Refresh {
-            self.events.push(NodeEvent::Change {
+            self.tell(NodeEvent::Change {
                 change: r.id,
                 group: r.group_id.clone(),
                 kind: r.kind,
@@ -237,7 +239,7 @@ impl Node {
         members: &[ChangeMember],
         now: u64,
     ) -> Result<OpId> {
-        self.alive()?;
+        self.begin(now)?;
         self.may_change(group)?;
         let s = now / 1000;
         let id = self
@@ -281,6 +283,7 @@ impl Node {
 
     /// Whether the user can change `group` at all.
     fn may_change(&mut self, group: &[u8]) -> Result<()> {
+        self.may_write(group)?;
         // `FORKED`: nothing is staged or sent until the copy is repaired
         // (spec §6.7; the engine refuses too, ADR-021 item 10).
         if self.group_status(group)? == GroupStatus::Forked {
@@ -303,6 +306,9 @@ impl Node {
         members: &[ChangeMember],
         now: u64,
     ) -> Result<OpId> {
+        if let Some(g) = group {
+            self.may_write(g)?;
+        }
         let kind = if group.is_some() {
             ChangeKind::Invite
         } else {
@@ -468,7 +474,7 @@ impl Node {
         self.split(row.id, Some(group), now)?;
         self.db.end_change(row.id, None, s)?;
         self.wake(group, now);
-        self.events.push(NodeEvent::GroupCreated {
+        self.tell(NodeEvent::GroupCreated {
             op: row.id,
             group: group.to_vec(),
         });
@@ -577,7 +583,7 @@ impl Node {
             }
         }
         if row.kind == ChangeKind::Invite {
-            self.events.push(NodeEvent::Invited {
+            self.tell(NodeEvent::Invited {
                 op: row.id,
                 group: group.to_vec(),
             });
@@ -631,6 +637,11 @@ impl Node {
         self.change_failed(row, refusal(e), now)
     }
 
+    /// A change of a conversation that was closed.
+    pub(super) fn change_closed(&mut self, row: &ChangeRow, now: u64) -> Result<()> {
+        self.change_failed(row, super::conversation::CLOSED, now)
+    }
+
     fn change_failed(&mut self, row: &ChangeRow, reason: &'static str, now: u64) -> Result<()> {
         if !self.db.end_change(row.id, Some(reason), now / 1000)? {
             return Ok(());
@@ -646,7 +657,7 @@ impl Node {
             return Ok(());
         }
         if matches!(row.kind, ChangeKind::Found | ChangeKind::Invite) {
-            self.events.push(NodeEvent::OpFailed { op: row.id, reason });
+            self.tell(NodeEvent::OpFailed { op: row.id, reason });
         }
         self.tell_change(row, ChangeState::Failed, Some(reason));
         Ok(())
@@ -803,7 +814,7 @@ impl Node {
         let s = now / 1000;
         self.db.set_without_copy(group, &peer, s)?;
         self.changes.without.insert((group.to_vec(), peer));
-        self.events.push(NodeEvent::WelcomeFailed {
+        self.tell(NodeEvent::WelcomeFailed {
             group: group.to_vec(),
             to: peer,
         });

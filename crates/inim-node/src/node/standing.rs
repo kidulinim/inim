@@ -300,6 +300,9 @@ impl Node {
         let npub = req.card.npub;
         let earlier = self.db.asked_again(&npub)?;
         self.db.tx(|c| {
+            if let Some(w) = earlier.as_ref().and_then(|e| e.waiting.as_ref()) {
+                Db::forget_request(c, &w.id, &npub)?;
+            }
             Db::put_asked_again(
                 c,
                 &AskedAgainRow {
@@ -322,8 +325,7 @@ impl Node {
         if link {
             self.link_queue_changed(&req.id, now)
         } else {
-            self.events
-                .push(NodeEvent::EnrollRequest { id: req.id, npub });
+            self.tell(NodeEvent::EnrollRequest { id: req.id, npub });
             self.refresh_enroll_wake()
         }
     }
@@ -358,6 +360,9 @@ impl Node {
             return Ok(false);
         };
         self.db.tx(|c| {
+            if let Some(w) = &r.waiting {
+                Db::forget_request(c, &w.id, npub)?;
+            }
             Db::put_asked_again(
                 c,
                 &AskedAgainRow {
@@ -414,8 +419,9 @@ impl Node {
     }
 
     /// Accepts the waiting request of a contact that lost me: its old access
-    /// is revoked first, in the order of §7.9 B, then the request is taken
-    /// as any other. After a crash in between the request still waits.
+    /// is revoked and its conversation closed first, in the order of §7.9 B,
+    /// then the request is taken as any other. After a crash in between the
+    /// request still waits.
     pub(super) fn accept_asked_again(&mut self, npub: &Npub, now: u64) -> Result<()> {
         let none = || NodeError::Refused("no_pending_request");
         self.sweep_asked_again(now)?;
@@ -435,7 +441,7 @@ impl Node {
             return Err(NodeError::Refused(why));
         }
         if self.db.is_active_peer(npub)? {
-            self.revoke_inner(npub, now)?;
+            self.revoke_and(npub, true, now)?;
             self.bump("enroll_old_contact_revoked");
             self.hit(super::CrashPoint::AgainAfterOldRevoked)?;
         }

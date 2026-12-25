@@ -316,6 +316,7 @@ impl NodeHost {
             monotonic: None,
             lane_keys: LANE_KEYS,
             lane_idle_s: LANE_IDLE_S,
+            event_row: None,
         };
         drop(keys);
         let cfg = Config {

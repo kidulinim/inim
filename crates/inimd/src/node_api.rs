@@ -219,19 +219,30 @@ pub fn event_json(e: &NodeEvent) -> Value {
             "type": "message", "group": h(group), "author": n(author),
             "app_event_id": app_event_id, "kind": kind,
         }),
-        NodeEvent::MessageInvalidated { message_id } => {
-            json!({ "type": "message.invalidated", "message_id": h(message_id) })
-        }
-        NodeEvent::MessageRestored { message_id } => {
-            json!({ "type": "message.restored", "message_id": h(message_id) })
-        }
+        NodeEvent::MessageInvalidated {
+            group,
+            app_event_id,
+            message_id,
+        } => json!({
+            "type": "message.invalidated", "group": h(group),
+            "app_event_id": app_event_id, "message_id": h(message_id),
+        }),
+        NodeEvent::MessageRestored {
+            group,
+            app_event_id,
+            message_id,
+        } => json!({
+            "type": "message.restored", "group": h(group),
+            "app_event_id": app_event_id, "message_id": h(message_id),
+        }),
         NodeEvent::NotDelivered {
             group,
+            app_event_id,
             message_id,
             reason,
         } => json!({
             "type": "message.not_delivered", "group": h(group),
-            "message_id": h(message_id), "reason": reason,
+            "app_event_id": app_event_id, "message_id": h(message_id), "reason": reason,
         }),
         NodeEvent::Delivery {
             group,

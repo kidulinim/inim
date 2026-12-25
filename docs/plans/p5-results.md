@@ -300,3 +300,74 @@ What its rows measured:
 | BX17 | no floodfill to be reached for the first 20 s: the request is seen 124 s after the search began (425 s before) |
 | DL2, 180 messages to a contact that was away | all read 20 s after its return without loss, 95 s at 10 % loss, 415 s at 30 % loss and 1.5 s one way (P5.1: 10 s, 11 min, 29 min) |
 | DL21 | 72 to 92 wakes in an hour for an absent contact |
+
+## P5.2b — one conversation a contact, kept events
+
+**Status:** implemented 2026-12-25 (second expert), on P6.1; CI run pending.
+It closes no row; P6.2 builds on it.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0014_conversations_events.sql`: `conversation`, `events` |
+| `inim-node` `node/conversation.rs`, `db/conversation.rs` (new) | which group is a contact's conversation; closing it; `Node::conversation_with`, `is_former`, `former_conversations` |
+| `inim-node` `db/events.rs` (new) | an event's row on the connection that writes its state; `NodeOptions::event_row`, `Node::take_numbered_events` |
+| `inim-node` `node.rs`, `node/delivery.rs`, `node/changes.rs` | nothing is written, sent or changed in a former conversation; the events of messages in their transactions, with group and `app_event_id`; no `Message` for INIM's own payloads |
+| `inim-node` `node/revoke.rs`, `node/rotation.rs` | findings 1 and 2 |
+| `inimd` (`node_api.rs`) | `message.invalidated`, `message.restored` and `message.not_delivered` name `group` and `app_event_id` |
+
+### Findings while building it
+
+1. **A contact added again could not be written to after a restart** (on
+   `main` since WP4 patch D10.1). The end of the old access is an order to the
+   router: forget the key for this Destination (A6). If the node stopped
+   before the router had answered, the order went out again at the next start,
+   after the keys of the lane, and a contact that comes back from the same
+   Destination has its new key in that very place. The router forgot the new
+   one: nothing of mine reached the contact any more, as long as the program
+   ran, and sometimes only after the address record it still had was too old.
+   The new key now follows the order. Rows FC2, FC3.
+2. **A key change that a crash had delayed went to the old conversation.**
+   The key an invitation carries is replaced right after the new conversation
+   is there. After a restart the node looked for enrollments that still lack
+   that, found the contact's first one too, and began in the group of that.
+   Before this patch the other side took it there; with a closed conversation
+   it would never have come, and after a day the contact would have fallen
+   silent. It begins in the contact's conversation now. Row FC2, and BX16,
+   which looks again two days later.
+3. **A message sent again after its branch lost stayed "invalidated"** for the
+   application: the node told that it was gone and not that it was back.
+   `MessageRestored` now comes with the new encryption (rows OB8, OB9, OB25
+   through EV1).
+4. **What had waited failed for the wrong reason:** agreeing to a contact that
+   asks again revokes its old access first, and texts that waited said
+   `access_revoked`, as if the user had removed that person. The conversation
+   is closed in the same transaction as the access, and they say
+   `conversation_closed`.
+5. **Events of messages that were lost while the node was down** were put
+   right in the database at the next start, and nobody was told. They are told
+   then.
+
+### Mutations
+
+22, each in a copy of the tree, run against the rows named for it. 19 killed;
+one of them lived at first (a message lost with its branch, marked and kept,
+of which nobody was told), and the simulator now holds what a node told
+against what it kept. Two showed a second lock where one is enough (a profile
+and new keys for a former conversation), and those locks were taken out. The
+one that lives:
+
+| Mutation | Why it lives |
+|---|---|
+| a frozen message may leave for a former conversation | the closing leaves none; the lock is for what the engine makes by itself when something late comes in |
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| every test of the workspace, debug build, on P6.1 | 432 pass (CI runs one more, of root's file permissions), 24 min; clippy and formatting clean |
+| the rows FC and EV repeated, optimised build | 12 of 12 rounds |
+| random histories of contacts (BX16), 200 seeds, each looked at again two days later | none red |
+| random histories of the outbox (OB19), 121 fresh seeds, with the check of the kept events at the end | none red |
+| parts `wp4`, `box`, `wp5b` of the stand with this node and the router of the present fork | exit 0, every stand up at its first attempt, 75 min with the build: SD1 … SD11, SB1 … SB10 (SB8: a contact removed on one side and added again), NE1 … NE9 PASS |

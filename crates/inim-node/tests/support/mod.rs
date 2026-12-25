@@ -37,6 +37,8 @@ pub fn g0(net: &SimNet, test: &str) {
     ));
     assert!(net.max_unit <= FRAME_SIZE, "G0 violated in {test}");
     assert_eq!(net.silent_drops + net.refused, 0);
+    // EV1: the kept events say what the messages are
+    assert_eq!(net.check_events(), Vec::<String>::new(), "{test}");
     // X4 / AC-T-23: no frame carries a URL scheme.
     for s in &net.log {
         for scheme in [&b"wss://"[..], b"ws://", b"https://", b"http://"] {

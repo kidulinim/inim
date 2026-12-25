@@ -95,7 +95,7 @@ impl Node {
     /// Sets the offer policy. To `auto`: the held offers are taken; from
     /// `never`: the groups are looked through for members to offer to.
     pub fn set_offer_policy(&mut self, p: OfferPolicy, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let before = self.db.offer_policy()?;
         self.db.set_offer_policy(p, now / 1000)?;
         if p == OfferPolicy::Auto {
@@ -127,7 +127,7 @@ impl Node {
 
     /// The user approves a held offer.
     pub fn accept_offer(&mut self, npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         match self.db.offer_in(npub)? {
             Some(i) if i.state == PENDING => {}
             _ => return Err(NodeError::Refused("no_such_offer")),
@@ -161,7 +161,7 @@ impl Node {
     /// The user refuses a held offer: the member gets no offer from me and
     /// its offers are dropped from now on.
     pub fn refuse_offer(&mut self, npub: &Npub, now: u64) -> Result<()> {
-        self.alive()?;
+        self.begin(now)?;
         let Some(i) = self.db.offer_in(npub)? else {
             return Err(NodeError::Refused("no_such_offer"));
         };
@@ -455,7 +455,7 @@ impl Node {
         self.bump("offer_received");
         if state == PENDING && before.is_none() {
             self.bump("offer_held");
-            self.events.push(NodeEvent::OfferRequest {
+            self.tell(NodeEvent::OfferRequest {
                 group: group.to_vec(),
                 npub: author,
             });
@@ -553,7 +553,7 @@ impl Node {
         }
         self.emit_credential(lane, remote, *p.credential);
         self.bump("offer_key_replaced");
-        self.events.push(NodeEvent::CardUpdated { npub: p.npub });
+        self.tell(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = super::Collect::default();
         self.host.resume(now, &mut w)?;
         self.dispatch(w, now)
@@ -603,7 +603,7 @@ impl Node {
         self.emit_allowlist(lane)?;
         self.emit_credential(lane, remote, *o.key);
         self.peer_placed(*npub, hash, lane, now)?;
-        self.events.push(NodeEvent::OfferCompleted {
+        self.tell(NodeEvent::OfferCompleted {
             npub: *npub,
             local: lane,
         });
@@ -709,7 +709,7 @@ impl Node {
                 })?;
                 self.reload_dests()?;
                 self.bump("offer_expired");
-                self.events.push(NodeEvent::OfferExpired { npub: o.npub });
+                self.tell(NodeEvent::OfferExpired { npub: o.npub });
                 ended = true;
                 continue;
             }
