@@ -1,0 +1,436 @@
+B3 frames from a Destination that is not a peer dropped before parsing (2 counted), nothing reached the engine, nothing answered
+G0 b3: largest datagram 1224 B of 5 handed to the network (limit 6571)
+B1 Welcome and group message crossed as EVENT, ids recomputed by the receiver equal the sender's (2 fragments of a mismatched body dropped without DELIVERED)
+G0 b1: largest datagram 6569 B of 11 handed to the network (limit 6571)
+B2 a 6572-byte unit refused inside the node; a 200 000-byte message crossed in 31 fragments; 300 000-byte payload refused (frame_too_large)
+G0 b2: largest datagram 6571 B of 40 handed to the network (limit 6571)
+B7 group message wrapped under the epoch key: body 386 B = MLS 358 B + 28; opens to the ingested MLS bytes, reproducible, refused under the next epoch's key
+G0 b7: largest datagram 1224 B of 8 handed to the network (limit 6571)
+B5 retry delays [3360, 6210, 13872, 26304, 51408, 110304, 163200, 440064, 600000, 600000] ms (D3/D2 alternating, identical bytes, cap 600000); cold gaps [250, 250, 250] ms at 1 s one-way, [60, 0, 0] ms at 30 ms; warm burst; selective resend {0: 1, 1: 2, 2: 1, 3: 1}
+G0 b5: largest datagram 6569 B of 44 handed to the network (limit 6571)
+B4 commit in 2 fragments: 1 RECEIVED reports, not confirmed while DELIVERED was lost; confirmed on the first DELIVERED; no DELIVERED before ingest returned (crash in between, delivered once after restart)
+G0 b4: largest datagram 6569 B of 96 handed to the network (limit 6571)
+C2 SIGKILL during the workload (ms after spawn s+ / after open r+, @step) ["s+970@5", "r+432@8", "r+209@10", "r+569@14", "r+101@15", "s+1043@20", "r+421@23", "r+452@26", "r+328@28", "s+964@33", "r+238@35", "s+1075@40", "r+153@41", "r+211@43", "r+538@46"]; later kills 0; runs 16; final run 3.9s; PASS: 79 deliveries checked, each exactly once; snapshots equal at epoch 8; fresh messages from all three; largest datagram 6569 B
+G0 ev6: largest datagram 1224 B of 6 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 118 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 89 handed to the network (limit 6571)
+G0 fc3: largest datagram 1222 B of 26 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 121 handed to the network (limit 6571)
+G0 fc1: largest datagram 1222 B of 111 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 82 handed to the network (limit 6571)
+G0 fc3: largest datagram 1222 B of 26 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 115 handed to the network (limit 6571)
+G0 fc3: largest datagram 1222 B of 25 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 120 handed to the network (limit 6571)
+G0 fc3: largest datagram 1222 B of 29 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 96 handed to the network (limit 6571)
+G0 fc1: largest datagram 1222 B of 111 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 119 handed to the network (limit 6571)
+G0 fc2: largest datagram 1222 B of 117 handed to the network (limit 6571)
+FC2 what waited fails when the conversation is closed (6 runs)
+G0 fc4: largest datagram 1628 B of 91 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 89 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 73 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 74 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 105 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 100 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 111 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 126 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 99 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 106 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 80 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 80 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 79 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 76 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 99 handed to the network (limit 6571)
+G0 ev2: largest datagram 1628 B of 79 handed to the network (limit 6571)
+EV2 the kept events after 48 crashes at 9 points
+CR2 each asked while the other was away, then online together or in turn: 4 runs, one contact each way, one 1:1 group, nothing left open; both had accepted in 2 runs
+CR1 each uses the other's invitation 0 ... 10 s apart, both orders: 10 runs, one contact each way, one 1:1 group, the same SAS, no failure event, nothing left open; both had accepted in 6 runs
+CR4 one of the two invitations revoked before its request arrived (address open or closed), both orders (4 runs): the other enrollment makes the contact within 300 s, one group, no request left open
+CR3 invitations that ask: the request of somebody asked for too is accepted without a decision, 0, 20 s and 2 h apart, both orders (6 runs), one contact, one group; also when the other's own invitation was revoked by then (2 runs); a request of anybody else still waits
+CR10 given up when the other holds it as a contact already, before the group and after it, asked again by a link, an invitation and npub: 12 runs, one contact each way, one 1:1 group within 127 s, no question; my own request a second ahead of my acceptance (3 of 12 runs) is no such proof; a late answer to a request given up takes nothing back; the lane of an open crossing does not move
+CR6 each asks through the other's public link, or a link and a one-time invitation: 4 runs, one contact each way, one 1:1 group, no decision needed, nothing left open; a request that found no free lane while its sender became a contact by the other enrollment: neither listed nor accepted from then on, deleted when established
+CR8 x gave its request up after y read it, then y asks x: both orders, x's invitation `ask` or not, with and without another open request of x (8 runs), y takes x's answer, one contact each way, one 1:1 group within 300 s
+CR5 crossed enrollments with a crash of either side at each of 8 points: 12 crashes, each resumed to one contact each way, one 1:1 group, nothing left open; and 2 with only the request being taken able to make the contact
+RV1 a revoked and a blocked contact whose datagrams the router still hands over, from the Destination it had (1:1 group and a group of three) and from another (1:1): no text, no event, dropped_revoked counted; the lane's other contact talks on
+CR9 asked again: 16 runs; through another invitation, a link or the same link when the request given up had been accepted meanwhile (that acceptance rolled back, request_replaced), and through the same link after the request was given up, timed out, was rejected, or both removed the contact, established or under way: the new request waits for its owner and makes the contact within 300 s; of two requests only the newer is shown, whatever comes last; the end of an answer leaves the next request of the same lane its key; a one-time invitation asked through before is refused (invitation_used)
+CR7 random gaps, policies, losses to 40 %, duplicates, cuts, 20 restarts: 20 runs, one contact each way, one 1:1 group, nothing left open; both had accepted in 5 runs; in 10 one of them had asked before and given that up, the other holding it accepted in 6
+CR10 random: 60 runs with losses to 40 % and restarts, 46 times given up under way and asked again, 12 of them with the other holding a contact, 2 with its group made: one group both have, nothing left open
+G0 dl11b: largest datagram 1664 B of 56 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 12 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 12 handed to the network (limit 6571)
+G0 dl11c: largest datagram 2000 B of 181 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 14 handed to the network (limit 6571)
+G0 dl13: largest datagram 6569 B of 141 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl14: largest datagram 2000 B of 161 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 12 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 12 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 14 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 13 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 33 handed to the network (limit 6571)
+G0 dl12: largest datagram 1260 B of 32 handed to the network (limit 6571)
+DL21 wakes in an hour for an absent contact: 222 with a message on its way, 72 with three more behind a pending change, 190 once they were released
+DL1 the engine reads a message 99 of its sender's later ones and 5 epochs behind, not 100 and 6; window 64
+DL2 180 messages to an absent contact, loss 0, one way 100+0 ms: all read 10 s after its return, 95 retries
+G0 dl2: largest datagram 1260 B of 247 handed to the network (limit 6571)
+G0 dl3: largest datagram 1260 B of 296 handed to the network (limit 6571)
+DL4 5 changes of the group by a third member while away: 8 of 8 read 2 s after, 0 encrypted again
+G0 dl4: largest datagram 1664 B of 104 handed to the network (limit 6571)
+DL2 180 messages to an absent contact, loss 0.1, one way 400+1500 ms: all read 25 s after its return, 156 retries
+G0 dl2: largest datagram 1260 B of 368 handed to the network (limit 6571)
+DL4 8 changes of the group by a third member while away: 8 of 8 read 2 s after, 6 encrypted again
+G0 dl4: largest datagram 1664 B of 141 handed to the network (limit 6571)
+G0 dl4b: largest datagram 1664 B of 445 handed to the network (limit 6571)
+DL2 180 messages to an absent contact, loss 0.3, one way 1500+1000 ms: all read 95 s after its return, 184 retries
+G0 dl2: largest datagram 1260 B of 449 handed to the network (limit 6571)
+DL6 a message held for a missing change: asked about 12 times in an hour, delivered 500 ms after the member read it
+G0 dl6: largest datagram 1664 B of 54 handed to the network (limit 6571)
+G0 dl15 0: largest datagram 2000 B of 3920 handed to the network (limit 6571)
+G0 dl7: largest datagram 1260 B of 46 handed to the network (limit 6571)
+DL5 262 messages behind a pending change, 60 more while they leave: all read 30 s after the contact's return
+G0 dl5: largest datagram 1260 B of 416 handed to the network (limit 6571)
+G0 dl9: largest datagram 2017 B of 86 handed to the network (limit 6571)
+G0 dl15 1000: largest datagram 2421 B of 3162 handed to the network (limit 6571)
+DL8 a member that reads nothing and claims epoch 2^40: the others have each of 12 messages within 1000 ms, 25 copies in all
+G0 dl15 1: largest datagram 2000 B of 2700 handed to the network (limit 6571)
+G0 dl15 1001: largest datagram 2421 B of 3469 handed to the network (limit 6571)
+G0 dl15 2: largest datagram 2000 B of 4296 handed to the network (limit 6571)
+G0 dl15 1002: largest datagram 2404 B of 5036 handed to the network (limit 6571)
+G0 dl15 1003: largest datagram 2000 B of 860 handed to the network (limit 6571)
+G0 dl15 3: largest datagram 2000 B of 2325 handed to the network (limit 6571)
+G0 dl15 4: largest datagram 2000 B of 2091 handed to the network (limit 6571)
+G0 dl15 5: largest datagram 2000 B of 2488 handed to the network (limit 6571)
+DL15 6 random histories: 1679 messages, each stored at every recipient or reported as failed there: {}
+G0 dl15 71007: largest datagram 2404 B of 5727 handed to the network (limit 6571)
+DL16 5 random histories with members coming and going: 1345 messages, each stored at every recipient or reported as failed there: {"left": 68, "new_members": 2, "not_a_member": 46}
+EN3 expired, tampered and own invitations refused before anything is stored or sent, a link invitation told apart; a request pending at the expiry answered expired, requester restored; one that reached nothing before the expiry ended rejected at its bootstrap expiry, restored
+EN1 one-time invitation: URI 459 chars (no lane byte in it); request 989 B and response 437 B as Datagram2 (4 enrollment units, all Datagram2); established in 1250 ms of virtual time; cards name the lanes; lists, allowlists and key rings as ADR-005; SAS 595261 on both sides; enrollment Destination closed; E8 0, E2 0, E6 0
+G0 en1: largest datagram 1222 B of 13 handed to the network (limit 6571)
+EN2 ask: request acknowledged and held (name cleaned, note as sent), nothing else sent until accept; accepted → established; rejected → claim deleted, nothing sent, requester restored at its bootstrap expiry (rejected), invitation expired on time
+EN4 reuse after consumption: a second user in the window before the cleanup answered consumed and restored; a third after the cleanup reached nothing (the invitation's key off the list) and ended rejected at its bootstrap expiry, restored; no contact, no group, the inviter's lane unchanged; the first user's repeat sent nothing, its replayed request changed nothing
+EN7 ADR-025 on the simulated network: E8 for an unknown remote, > 6 571 B, an unknown id, 79 keys, a key of small order, the own LeaseSet key, other keys for an open id, a discovery role; older version ignored; E6 for another Destination under the same b33 and for a LeaseSet key outside the statics; a credential off the list decrypts nothing; E2 before sending; the receiving lane's F-4 drops; after a start the complete desired state again before any send; the enrollment Destination drops PING, EVENT, a foreign ACK, KP_FETCH; the response 6500 ms after the accepting A3 and the request 6500 ms after the requester's A3 with kAB (E3 after 6 500 ms)
+EN5 concurrent claims: ask — two pending, the confirmed one established, the other consumed; auto-accept — two at the same instant, exactly one winner; a request replayed from another Destination, tampered, bound to another Destination, another inviter or an unknown invitation dropped (counted, no answer); a network duplicate makes one claim; a KeyPackage of another account and a request from an existing contact dropped; a response bound to another request dropped at the requester
+EN9 profile text rule: own fields cleaned before signing (RLM, tag text, a second selector removed; line feed of about kept); a received kind 0 with RLO ignored (profile_field_text), the older valid one kept; a pasted own kind 0 with LRM cleaned and signed again with a fresh created_at; an empty name absent
+EN8 lanes of one key: the inviter's second contact opened lane 2 (A1 Lane 2), its card named lane 2, messages both ways in both lanes; a contact's frame on another lane dropped; the invitee's full lane 1 sent the next request from lane 2
+EN6 interrupted enrollment: 6 crash points (EnrollAfterRequestPersisted on bob, EnrollAfterClaimPersisted on alice, EnrollAfterAcceptPersisted on alice, EnrollAfterResponseStored on bob, EnrollAfterResponseDelivered on alice, EnrollAfterGroupCreated on alice) and 5 restarts between steps (invitee after the request and after acceptance; inviter with a pending request, with the group's Welcome in flight, and waiting for its lane's E3): each resumed to one contact per side, one 1:1 group, messages both ways; E8 0
+G0 v2 seed 61: largest datagram 2000 B of 38 handed to the network (limit 6571)
+G0 v1 seed 2001: largest datagram 2406 B of 458 handed to the network (limit 6571)
+V1b seed 2001: Outcome { epochs: 5, messages: 36, delivered: 97, datagrams: 458, lost: 114, retries: 101, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v2 seed 62: largest datagram 2000 B of 33 handed to the network (limit 6571)
+G0 v1 seed 1001: largest datagram 2406 B of 693 handed to the network (limit 6571)
+V1 seed 1001: Outcome { epochs: 4, messages: 33, delivered: 85, datagrams: 693, lost: 163, retries: 223, split: false, invalidated: 2, rejoins: 1, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v2 seed 63: largest datagram 2000 B of 32 handed to the network (limit 6571)
+V13 12 messages deferred at Erin while she held the offer (13 deferred ingests), her copy installed at epoch 5, settled true; missing at Erin after consent: []
+G0 v13: largest datagram 2444 B of 291 handed to the network (limit 6571)
+G0 v2 seed 64: largest datagram 2000 B of 30 handed to the network (limit 6571)
+G0 v1 seed 2002: largest datagram 2406 B of 454 handed to the network (limit 6571)
+V1b seed 2002: Outcome { epochs: 5, messages: 36, delivered: 96, datagrams: 454, lost: 105, retries: 107, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v3 seed 3001: largest datagram 2000 B of 119 handed to the network (limit 6571)
+G0 v2 seed 65: largest datagram 2000 B of 28 handed to the network (limit 6571)
+V2 two admins committed in the same epoch under 0–2 s delay and 10 % duplication: all members on one branch, nothing applied before DELIVERED; winners [(61, "from bob"), (62, "from bob"), (63, "from bob"), (64, "from bob"), (65, "from bob")]
+G0 v3 seed 3002: largest datagram 2000 B of 123 handed to the network (limit 6571)
+G0 v1 seed 1002: largest datagram 2406 B of 560 handed to the network (limit 6571)
+V1 seed 1002: Outcome { epochs: 4, messages: 30, delivered: 80, datagrams: 560, lost: 165, retries: 155, split: false, invalidated: 4, rejoins: 0, withdrawn_at_sender: 4, withdrawn_but_delivered: 0 }
+V5 a, b, c at epoch 4 on ["A2", "A2", "A2"]; d records its removal: true; d's row of its post on Bob's branch: Some(Invalidated); settled true; a abandoned targets 0
+G0 v5: largest datagram 2000 B of 175 handed to the network (limit 6571)
+G0 v1 seed 2003: largest datagram 2406 B of 451 handed to the network (limit 6571)
+V1b seed 2003: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 451, lost: 103, retries: 101, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v3 seed 3003: largest datagram 2000 B of 119 handed to the network (limit 6571)
+V6 status 5 after m0: 1, in all 2; d at epoch 1 before, stuck at 1 while a, b, c reached 3; Alice's targets to d after her rename [(true, NotAttempted, 0)], after Carol's commit [(true, NotAttempted, 0)]; 1:1 send Some("access revoked for every other member"), rename Some("access revoked for every other member"), 1:1 epoch 1; after allowing d: all at epoch 3; d holds m0 false, m1 false, m2 true; b, c hold m0, m1 [true, true, true, true]; a holds d's post true; paused rename target 1 h before sync_window [(true, Attempting, 1)], after it []
+G0 v6: largest datagram 2032 B of 87 handed to the network (limit 6571)
+G0 v3 seed 3004: largest datagram 2000 B of 123 handed to the network (limit 6571)
+G0 v1 seed 2004: largest datagram 2406 B of 465 handed to the network (limit 6571)
+V1b seed 2004: Outcome { epochs: 5, messages: 36, delivered: 93, datagrams: 465, lost: 120, retries: 121, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1003: largest datagram 2406 B of 481 handed to the network (limit 6571)
+V1 seed 1003: Outcome { epochs: 4, messages: 33, delivered: 85, datagrams: 481, lost: 146, retries: 129, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v3 seed 3005: largest datagram 2000 B of 119 handed to the network (limit 6571)
+V3 5 of 5 runs: every member on Bob's deeper branch, Carol's row of Alice's message invalidated; [(3001, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3002, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3003, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3004, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated)), (3005, ["from bob 2", "from bob 2", "from bob 2", "from bob 2"], Some(Invalidated))]
+V9 d removed before the ACKs of its regenerated message: true; d's fanouts naming a queued intent then: 1; run on: None; settled true; d's message reached ["a", "b"]; a and b at epoch 3; posted b38b56d8…
+G0 v9: largest datagram 1696 B of 33 handed to the network (limit 6571)
+V7 at the offer Alice on "from bob 3", Erin on "from alice"; Erin's query with Alice unreachable Some((Unconfirmed, false)), then Some((Current, false)); after Carol's three renames all five on "from carol 3" (epoch 6); the offer listed false, pushed changes [false], query Some((Withdrawn, true)), consent Some("refused: offer_withdrawn"), listed after a stale state false; Erin's message reached 4 of 4; Alice: withdrawn 2, current again 1, queries answered 2
+G0 v7: largest datagram 2444 B of 259 handed to the network (limit 6571)
+G0 v1 seed 2005: largest datagram 2406 B of 461 handed to the network (limit 6571)
+V1b seed 2005: Outcome { epochs: 5, messages: 36, delivered: 96, datagrams: 461, lost: 120, retries: 120, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1004: largest datagram 2406 B of 551 handed to the network (limit 6571)
+V1 seed 1004: Outcome { epochs: 4, messages: 34, delivered: 91, datagrams: 551, lost: 169, retries: 147, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 2006: largest datagram 2406 B of 502 handed to the network (limit 6571)
+V1b seed 2006: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 502, lost: 151, retries: 131, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1005: largest datagram 2406 B of 412 handed to the network (limit 6571)
+V1 seed 1005: Outcome { epochs: 4, messages: 37, delivered: 101, datagrams: 412, lost: 70, retries: 50, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2007: largest datagram 2406 B of 476 handed to the network (limit 6571)
+V1b seed 2007: Outcome { epochs: 5, messages: 36, delivered: 92, datagrams: 476, lost: 144, retries: 131, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1006: largest datagram 2406 B of 492 handed to the network (limit 6571)
+V1 seed 1006: Outcome { epochs: 4, messages: 30, delivered: 78, datagrams: 492, lost: 146, retries: 129, split: false, invalidated: 4, rejoins: 0, withdrawn_at_sender: 4, withdrawn_but_delivered: 0 }
+G0 v1 seed 2008: largest datagram 2406 B of 456 handed to the network (limit 6571)
+V1b seed 2008: Outcome { epochs: 5, messages: 36, delivered: 99, datagrams: 456, lost: 101, retries: 88, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1007: largest datagram 2406 B of 477 handed to the network (limit 6571)
+V1 seed 1007: Outcome { epochs: 4, messages: 32, delivered: 81, datagrams: 477, lost: 154, retries: 117, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 2009: largest datagram 2406 B of 398 handed to the network (limit 6571)
+V1b seed 2009: Outcome { epochs: 5, messages: 36, delivered: 97, datagrams: 398, lost: 80, retries: 62, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1008: largest datagram 2406 B of 506 handed to the network (limit 6571)
+V1 seed 1008: Outcome { epochs: 4, messages: 33, delivered: 88, datagrams: 506, lost: 123, retries: 103, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v1 seed 2010: largest datagram 2406 B of 466 handed to the network (limit 6571)
+V1b seed 2010: Outcome { epochs: 5, messages: 34, delivered: 87, datagrams: 466, lost: 153, retries: 117, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1009: largest datagram 2404 B of 387 handed to the network (limit 6571)
+V1 seed 1009: Outcome { epochs: 3, messages: 38, delivered: 102, datagrams: 387, lost: 66, retries: 49, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2011: largest datagram 2406 B of 460 handed to the network (limit 6571)
+V1b seed 2011: Outcome { epochs: 5, messages: 35, delivered: 85, datagrams: 460, lost: 137, retries: 115, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1010: largest datagram 2404 B of 401 handed to the network (limit 6571)
+V1 seed 1010: Outcome { epochs: 3, messages: 38, delivered: 98, datagrams: 401, lost: 75, retries: 77, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2012: largest datagram 2406 B of 497 handed to the network (limit 6571)
+V1b seed 2012: Outcome { epochs: 5, messages: 35, delivered: 93, datagrams: 497, lost: 162, retries: 131, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1011: largest datagram 2406 B of 477 handed to the network (limit 6571)
+V1 seed 1011: Outcome { epochs: 4, messages: 35, delivered: 94, datagrams: 477, lost: 131, retries: 103, split: false, invalidated: 1, rejoins: 0, withdrawn_at_sender: 1, withdrawn_but_delivered: 0 }
+G0 v1 seed 2013: largest datagram 2406 B of 490 handed to the network (limit 6571)
+V1b seed 2013: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 490, lost: 134, retries: 138, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2014: largest datagram 2406 B of 428 handed to the network (limit 6571)
+V1b seed 2014: Outcome { epochs: 5, messages: 36, delivered: 99, datagrams: 428, lost: 73, retries: 68, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1012: largest datagram 2406 B of 487 handed to the network (limit 6571)
+V1 seed 1012: Outcome { epochs: 4, messages: 34, delivered: 91, datagrams: 487, lost: 113, retries: 134, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 2015: largest datagram 2406 B of 448 handed to the network (limit 6571)
+V1b seed 2015: Outcome { epochs: 5, messages: 36, delivered: 90, datagrams: 448, lost: 115, retries: 117, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1013: largest datagram 2406 B of 447 handed to the network (limit 6571)
+V1 seed 1013: Outcome { epochs: 4, messages: 32, delivered: 73, datagrams: 447, lost: 142, retries: 115, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2016: largest datagram 2406 B of 443 handed to the network (limit 6571)
+V1b seed 2016: Outcome { epochs: 5, messages: 36, delivered: 95, datagrams: 443, lost: 108, retries: 102, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2017: largest datagram 2406 B of 465 handed to the network (limit 6571)
+V1b seed 2017: Outcome { epochs: 5, messages: 34, delivered: 86, datagrams: 465, lost: 150, retries: 115, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1014: largest datagram 2406 B of 527 handed to the network (limit 6571)
+V1 seed 1014: Outcome { epochs: 5, messages: 30, delivered: 80, datagrams: 527, lost: 140, retries: 131, split: false, invalidated: 6, rejoins: 0, withdrawn_at_sender: 6, withdrawn_but_delivered: 3 }
+G0 v1 seed 2018: largest datagram 2406 B of 499 handed to the network (limit 6571)
+V1b seed 2018: Outcome { epochs: 5, messages: 36, delivered: 92, datagrams: 499, lost: 159, retries: 130, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1015: largest datagram 2404 B of 415 handed to the network (limit 6571)
+V1 seed 1015: Outcome { epochs: 3, messages: 38, delivered: 104, datagrams: 415, lost: 93, retries: 73, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 2019: largest datagram 2406 B of 433 handed to the network (limit 6571)
+V1b seed 2019: Outcome { epochs: 5, messages: 36, delivered: 99, datagrams: 433, lost: 90, retries: 81, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1016: largest datagram 2406 B of 543 handed to the network (limit 6571)
+V1 seed 1016: Outcome { epochs: 4, messages: 33, delivered: 89, datagrams: 543, lost: 155, retries: 154, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+G0 v1 seed 2020: largest datagram 2406 B of 489 handed to the network (limit 6571)
+V1b seed 2020: Outcome { epochs: 5, messages: 35, delivered: 85, datagrams: 489, lost: 162, retries: 142, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+V1b 20 seeds × 5 nodes, loss 10 %, duplication 10 %, delay 0–2 s, a 2|3 partition 30–120 s: snapshots equal every time; 713 messages, 1866 deliveries each exactly once; 9239 datagrams, 2481 lost, 2218 retries
+G0 v1 seed 1017: largest datagram 2404 B of 395 handed to the network (limit 6571)
+V1 seed 1017: Outcome { epochs: 3, messages: 38, delivered: 100, datagrams: 395, lost: 78, retries: 62, split: false, invalidated: 0, rejoins: 0, withdrawn_at_sender: 0, withdrawn_but_delivered: 0 }
+G0 v1 seed 1018: largest datagram 2406 B of 478 handed to the network (limit 6571)
+V1 seed 1018: Outcome { epochs: 4, messages: 35, delivered: 91, datagrams: 478, lost: 117, retries: 129, split: false, invalidated: 1, rejoins: 0, withdrawn_at_sender: 1, withdrawn_but_delivered: 0 }
+G0 v1 seed 1019: largest datagram 2406 B of 527 handed to the network (limit 6571)
+V1 seed 1019: Outcome { epochs: 4, messages: 34, delivered: 92, datagrams: 527, lost: 138, retries: 148, split: false, invalidated: 2, rejoins: 0, withdrawn_at_sender: 2, withdrawn_but_delivered: 0 }
+G0 v1 seed 1020: largest datagram 2406 B of 505 handed to the network (limit 6571)
+V1 seed 1020: Outcome { epochs: 4, messages: 33, delivered: 89, datagrams: 505, lost: 120, retries: 136, split: false, invalidated: 3, rejoins: 0, withdrawn_at_sender: 3, withdrawn_but_delivered: 0 }
+V1 20 seeds × 5 nodes: split seeds []; finding 10: withdrawn at the sender 37, withdrawn somewhere but delivered to a final member 3
+G1 1:1 established, 5+5 messages each once with the right author, snapshots equal at epoch 1; 18 datagrams, virtual 1700 ms
+G0 g1: largest datagram 1222 B of 18 handed to the network (limit 6571)
+G4 superseded own changes [("GroupProfile", "Conflict"), ("Invite", "ReinviteRequired"), ("Invite", "Reissued")]; Erin's rejoin offer from Alice kept her copy until consent; after it all five on "from bob 3" (epoch 5) and Erin's message reached everyone
+G0 g4: largest datagram 2412 B of 159 handed to the network (limit 6571)
+G2 5 nodes: epochs [1, 2, 3, 4]; 17 messages, each delivered once to every member of its epoch; removed member holds nothing of epoch >= 4; 152 datagrams
+G0 g2: largest datagram 2368 B of 152 handed to the network (limit 6571)
+G3 Welcome 34528 B for 99 invitees in 6 fragments; fragment 2 dropped once and resent alone ({0: 1, 1: 1, 2: 2, 3: 1, 4: 1, 5: 1}); Bob joined
+G0 g3: largest datagram 6569 B of 25 handed to the network (limit 6571)
+HL3 HELLO brings the text (stale sessions): Bob's node away, delivered 1000 ms after his lane's E3; Bob's router restarted, delivered 750 ms after its E3 (stale drops 2); control without his HELLO: not delivered in 300 s, 16 datagrams dropped on the stale session
+HL2 reset on HELLO: Bob's HELLO 250 ms after his start, A6 and A5 (the held credential) for his lane, its ACK 106 ms later, the text again 250 ms after the ACK and delivered once, Alice's datagrams to Bob ≥ 250 ms apart until she heard him; a new HELLO 2 s later not answered, the same 6 s after the reset reset again, the same again only acknowledged; a stranger's ignored; Carol's reset E9 kept from her revocation (sessions_closed 1 = E4 1 + E9 0); Dave's refused A6 failed no revocation; New Sessions dropped 0
+HL1 HELLO after a start: 3 to Bob, Carol (lane 1) and Dave (lane 2) after each lane's first E3, none to the revoked Erin, gaps ≥ 250 ms (at [0, 250, 500] ms after the start, 0 sent again); after a bounce again 3 (at [1000, 1250, 1500] ms, 0 sent again); none from a placement's lane or a revocation's E3; resets at the peers 2 each; after another restart of the router with the E3s 5 s late, Carol heard 1750 ms after it and the E3 6000 ms: HELLOs to Bob and Dave only; New Sessions dropped 0
+HL4 HELLO paced and retried: Bob back writing at once, his HELLO at most 250 ms after his lane's E3 ahead of 3 frames, his 3 datagrams to Alice until he heard her ≥ 250 ms apart (gaps [250, 250]), Alice's 1 after her reset likewise (gaps []), New Sessions dropped 0, both texts 1000 ms after the E3; first HELLO lost: the same frame 2997 ms later, one reset; every HELLO lost: 5 attempts [2709, 6126, 12360, 20208] ms apart, then given up; Alice's ACKs lost: Bob heard her text and sent no second HELLO; Bob's router restarted while he wrote three texts: from his lane's E3 on only his HELLO until he heard Alice, the texts delivered once, New Sessions dropped 0
+BK3 records of tomorrow refused: today only, found out within 600 s
+BK3 long records refused: blocked, told after 130 s
+BK2 one session puts a request 7 days ahead: there at 30 of 30 hours of days 0 ... 7, on none of the day after
+BK4 two seekers at the same moment, 40 runs: 0 of 640 not seen
+BK1 10 seekers, 10 %/day lost: seen by the 1st/2nd/3rd/7th reading 100.0/100.0/100.0/100.0 %
+BK1 20 seekers, 10 %/day lost: seen by the 1st/2nd/3rd/7th reading 93.1/98.8/99.4/100.0 %
+BK1 50 seekers, 10 %/day lost: seen by the 1st/2nd/3rd/7th reading 48.0/65.0/75.0/92.5 %
+K1 KP_FETCH → KP_RESP: 448 B KeyPackage of the responder's npub, Current profile, current capabilities, components ["0x0001", "0x8001", "0x8003", "0x8009", "0x800c"] (no 0x8004)
+G0 k1: largest datagram 505 B of 2 handed to the network (limit 6571)
+K4 after the join the invitee's engine holds no private material of the KeyPackage and its kp_issued record is consumed
+G0 k4: largest datagram 1224 B of 4 handed to the network (limit 6571)
+K2 two peers got different KeyPackages; a repeated request id got the same; requests 3 and 4 got the two unconsumed ones in turn (2 per peer); 6 KP_RESP each to its issuing peer only
+G0 k2: largest datagram 505 B of 8 handed to the network (limit 6571)
+K3 forged KeyPackages refused (kp_invalid): ["other npub", "tampered"] (the engine would not build a KeyPackage with a foreign proof); no group created; operation failed after 6
+G0 k3: largest datagram 505 B of 12 handed to the network (limit 6571)
+LN1 an emptied lane closes: Carol's revocation router_confirmed 6500 ms after the call (publication delay 6.5 s), lane 2 closed (A2) 60000 ms after the confirmation (idle 60 s), its row and keys deleted, nothing for it after Alice's restart; Alice–Bob deliver; lane 1 emptied, still open 120 s later; no E8
+LN4 a lane freed without a revocation closes: Bob's request on Carol's used invitation in his lane 2, given up (rejected) 7199 s after it was made, A3 and A4 of lane 2 at the end, lane 2 closed (A2) 60000 ms after the end (idle 60 s), its row and keys deleted, lane 1 kept; no E8
+LN2 the closing time kept and dropped: Alice restarted 30 s after lane 2 emptied, lane 2 closed 60500 ms after the confirmation (not counted again); Dave opened a new lane 2, emptied, Erin placed in it before its time: no closing time, open 120 s later, messages both ways; no E8
+LN3 the cap: eight contacts in lanes 1 … 8; Alice using an invitation refused lanes_full; a ninth auto-accept request pending and told (EnrollRequest), no error out of the event, accepting it refused lanes_full; lane 3 retired after its contact's revocation, the request accepted into a new lane numbered 3, messages both ways; no E8
+LK2 queue limits: 20 per hour (5 hours, the 21st dropped each hour), 100 pending (the 101st expired the oldest, its credential cleared), one per npub (newer replaced, older dropped, duplicate acknowledged again); unknown id, other binding, other sender, tampered, older than 14 days, 5 fragments dropped before storage; a made-up KeyPackage refused on acceptance; all pending expired after 14 days, the link active
+LK1 public link: created (lk on its list, no lane bytes, name cleaned), multi-use: two requests acknowledged and queued without notification per request, no answer and no lane address before the decision, the requesters' bootstrap keys for 14 days; both accepted and established, messages both ways, SAS equal; the link active, its list unchanged; a contact's request at another link dropped
+LK3 reject and block: a rejected request deleted, nothing sent; a blocked requester's request and credential gone, its request dropped (enroll_blocked); a blocked contact revoked in the order A4, A6, A3: applied at once (sessions_closed 1), router_confirmed after the republish, persisted over a restart; its messages no longer reach the owner, the owner sends it nothing; the link served another user; unblock removes the entry (the request taken again), the revocation stays; a requester blocking the owner ends its request, restored, and is refused the owner's other link; enrolled again, the revoked peer is allowed again (messages both ways)
+LK6 contract additions: A5 refused without a type-4 key (NoX25519Key) and with 17 keys (TooManyKeys), 16 taken; E2 before any lookup for a remote no router knows; A4 closed the session with the removed key (1), A6 after it 0, A6 alone 1, after a send alone 1; the node's revocation handed out A4, A6, A3 with its stored versions, sessions_closed 1, router_confirmed; called again it changed nothing, a stranger refused (not_a_contact); with E9 withheld it stayed pending past E3, E9 completed it; an E8 for its A3 made another failed, E3 after it changed nothing
+LK5 interrupted link: 3 crash points (LinkAfterRequestPersisted, EnrollAfterAcceptPersisted, EnrollAfterResponseDelivered) each resumed to one contact per side, one 1:1 group, messages both ways; a revoked link with a queued request not opened at the start, opened by the acceptance after it; a restart with an accepted request of a revoked link waiting for E3 opened it at the start; a crash after a persisted revocation: the contact left out of the lane's state, A6 again, router_confirmed; E8 0
+LK4 revoked and expired links: revocation closed the link Destination (A2), the queue kept with its keys; a request after it reached nothing; accepting a queued request opened it again (A1) to answer, a new request meanwhile dropped (link_revoked), closed after the answer; the keys deleted with the last queued request; an expiring link ended by itself (LinkExpired, A2), refused to new users, its queued request still answered; at most 4 active links; the unanswered requester rejected at 14 days, restored
+CU4 migration interrupted: Alice crashed at LaneAfterMigrated with Bob down; after her start the new id came up (the old one never used again, the same LeaseSet key), the owed card went out once; Bob took it when back; messages both ways, and after Bob's restart (bound, no unknown EVENTs); E8 0
+CU2 from an unknown Destination: an ACK, a non-frame and a fragment dropped (dropped_not_peer +3), an EVENT with a wrong frame id dropped (id_mismatch 1), 30 EVENTs taken and none acknowledged, the next one that minute dropped (unknown_rate_limited 1), taken again the next minute; at a lane with no contact in it the same EVENT dropped before parsing (Phase 3 row B3's rule); messages still flow; E8 0
+CU1 lane 1 of Alice migrated (one-time and link contacts): A2 old, A1 new id, same LeaseSet key, same client keys and allowlist, A5 for both contacts; one card update in each 1:1 group; each contact took it from the unknown Destination (1 and 1 unknown EVENTs), A6 old remote, A5 new remote with the same credential, no A4; contacts followed in 250 ms; messages both ways before, after and after restarts; E8 0, E2 0, E6 0
+CU5 migration refused while Bob's enrollment was in flight (lane_busy, no action) and for a lane that does not exist; after it settled two migrations in a row: Alice took both card updates and follows the newest Destination (2 card updates applied); messages both ways; E8 0
+CU3 card updates refused, each counted, the held card unchanged: not a payload, another npub's card, not newer, outside the 1:1 group, naming my own Destination, naming another contact's, unchanged, too far in the future; from a Phase 3 peer that is not a contact, in their group of two (card_update_not_contact); messages still flow; E8 0
+CU6 the lane moved while texts waited for a contact that was away; from its return until all is there: 10 texts: 1 s; 100 texts: 22 s
+MG2 an accepted link request whose answer could not arrive: Carol migrated, her new request reached Erin, the acceptance rolled back (request_replaced, no contact row, A6 for the old lane at her lane and link Destination) and the new one queued; accepted again: established at the new Destination, messages both ways
+MG1 migration with an unanswered offer and link request: migrated at the first call; Frank's held offer named the new Destination 500 ms later; the request rebuilt and sent 0 ms after the new list with kAB was published, replacing the old one at Erin's link (A6 old, A5 new); Frank and Carol peers, Carol and Erin established, messages both ways; Alice's card of Carol updated
+OF1 Bob and Carol met by offers in 750 ms (Alice relayed 4, Bob sent 1, Carol sent 1)
+OF3 the relay of Bob's offer to Carol lost (30 copies dropped for 10.5 min): Bob completed on Carol's offer; Carol resent after 600 s (1), Bob answered with his offer again (1); they met after 643859 ms; messages delivered once; E8 0
+OF4 Carol crashed at OfferAfterPersisted: her offer sent once after the start; Bob crashed at OfferAfterCompleted: after his start A3, A4, A5 for the lane Carol is placed in; they met; messages delivered once, and after restarts of all three; no offer rows left; Carol's offers seen by Alice: 2; E8 0
+OF5 offers to Carol refused, each counted, nothing held: not a payload, another npub's card, a card from the future, her own LeaseSet key, a key on her list, a card naming her own Destination, naming another contact's, from a contact with another key, from a blocked member; a valid offer held under ask and made a peer once accepted, with the offered key on her list; E8 0
+OF2 ask: Bob and Carol held one offer each (one OfferRequest each), Bob's side completed on his acceptance, Carol's on hers, messages delivered; never: Dave sent none and dropped 2 offers; Dave turned ask and offered; Bob refused (his offer to Dave deleted, Dave's resends dropped: offer_refused_before 1), Carol accepted, Dave's resend after 600 s brought her offer back (offer_repeat_answered 1), Dave accepted, messages delivered; E8 0
+OF6 lane 1 of Bob full (lane_keys 1): his offer to Carol placed in lane 2 with lane 2's card; lane 2 open past lane_idle_s with only the offer in it; they met in lane 2; Carol migrated her lane 1: Alice took a card update, Bob (an offer peer, no 1:1 group) an offer with her new card, both followed; Bob revoked Carol: lane 2 emptied and closed (A2), no new offer to her; E8 0
+OF7 Bob's and Carol's offers held unanswered (ask); Bob's in lane 2 (lane size one key, idle 60 s): open and sent again 20 times until 1209600 s after it was made; then both expired (OfferExpired once each), lane 2 closed (A2), no new offer for a day nor after Bob's restart, the held offers still held; Carol accepted Bob's expired offer: her side complete with the stale key, she offered afresh, Bob offered afresh in a new lane 2, Carol replaced his key and card (offer_key_replaced 1), Bob accepted, they met in the new lane 2; messages delivered once; E8 0
+OB13 1 messages of 20 characters: 138 datagrams, 63 kB on the first day (from its second hour), 24 a day later on
+G0 ob13 1: largest datagram 1224 B of 518 handed to the network (limit 6571)
+G0 ob10: largest datagram 1224 B of 146 handed to the network (limit 6571)
+G0 ob14: largest datagram 1627 B of 60 handed to the network (limit 6571)
+G0 ob14: largest datagram 1223 B of 44 handed to the network (limit 6571)
+OB13 70 messages of 20 characters: 276 datagrams, 127 kB on the first day (from its second hour), 48 a day later on
+G0 ob13 70: largest datagram 1224 B of 1009 handed to the network (limit 6571)
+OB13 20 messages of 10000 characters: 276 datagrams, 1813 kB on the first day (from its second hour), 48 a day later on
+G0 ob13 20: largest datagram 6569 B of 949 handed to the network (limit 6571)
+G0 ob17: largest datagram 6569 B of 86 handed to the network (limit 6571)
+G0 ob1: largest datagram 1964 B of 556 handed to the network (limit 6571)
+OB20 an engine that never settles: 9 wakes in the first hour, 6 in the second
+OB23 2 KeyPackages given out while the invitation lost; the four asked for later are two others in turn; Erin's offer still worked
+G0 ob23: largest datagram 2003 B of 146 handed to the network (limit 6571)
+OB24 a message ahead of its invitation: answered 7 times in 4 min, read 165 s after the invitation could pass
+G0 ob24: largest datagram 1630 B of 58 handed to the network (limit 6571)
+G0 ob25 0: largest datagram 2000 B of 172 handed to the network (limit 6571)
+G0 ob25 1: largest datagram 2000 B of 166 handed to the network (limit 6571)
+G0 ob25 2: largest datagram 2000 B of 170 handed to the network (limit 6571)
+G0 ob25 3: largest datagram 2000 B of 166 handed to the network (limit 6571)
+OB12 2000 messages to an absent contact: 65 encrypted while it is away; all read 30 s after its return
+G0 ob12: largest datagram 1522 B of 2248 handed to the network (limit 6571)
+G0 ob25 4: largest datagram 2000 B of 164 handed to the network (limit 6571)
+G0 ob25 5: largest datagram 2000 B of 171 handed to the network (limit 6571)
+G0 ob25 6: largest datagram 2000 B of 172 handed to the network (limit 6571)
+OB11 1100 messages, two refreshes; carol, away for 15 days, reads 0 of them and: the next
+G0 ob25 7: largest datagram 2000 B of 171 handed to the network (limit 6571)
+G0 ob26: largest datagram 2404 B of 470 handed to the network (limit 6571)
+G0 ob27: largest datagram 2003 B of 166 handed to the network (limit 6571)
+G0 ob27: largest datagram 2003 B of 164 handed to the network (limit 6571)
+OB27 an invitation to make again, she is away: [96, 98] wakes in half an hour; made [1, 1] min after she is back (the second time both had started again)
+G0 ob26: largest datagram 2404 B of 474 handed to the network (limit 6571)
+OB4 Bob, away for three days, was in all three groups within 23 min of his return
+G0 ob4: largest datagram 1976 B of 513 handed to the network (limit 6571)
+G0 ob26: largest datagram 2404 B of 474 handed to the network (limit 6571)
+OB26 history 3: carol went the wrong way first, and is with the others
+G0 ob8: largest datagram 2000 B of 141 handed to the network (limit 6571)
+G0 ob9 52090: largest datagram 2000 B of 202 handed to the network (limit 6571)
+G0 ob9 52091: largest datagram 2489 B of 216 handed to the network (limit 6571)
+G0 ob9 52092: largest datagram 2000 B of 203 handed to the network (limit 6571)
+OB19 8 random histories: 300 messages, 29 asked to be withdrawn; changes {(Found, Applied): 8, (Invite, Applied): 5, (Remove, Applied): 3, (Rename, Applied): 59, (Rename, Failed): 6}; deliveries that failed {"cancelled": 20, "left": 27, "new_members": 6}
+PC10 an enrollment whose datagrams were lost for a while, the time it took after that: request 2 min: 40 s (5 sent); request 7 min: 40 s (10 sent); request 14 min: 39 s (17 sent); request 28 min: 30 s (31 sent); answer 2 min: 36 s (5 sent); answer 7 min: 25 s (10 sent); answer 14 min: 33 s (17 sent); answer 28 min: 41 s (31 sent); nobody there: 34 requests in the first half hour, 175 in a day
+PC4 datagrams for 20 texts 10 s apart, by the time one way: 0.25 s: 20 and 20 ACKs; 1 s: 20 and 20 ACKs; 2 s: 21 and 21 ACKs; 4 s: 20 and 20 ACKs; 8 s: 20 and 20 ACKs
+PC6 a KeyPackage never answered by a contact who is there: 14 attempts, given up after 156 s
+PC5 300 texts to one who comes back, round trip 3 s: loss 0 %: 32 s, 312 datagrams, 98 ACKs; loss 10 %: 69 s, 351 datagrams, 108 ACKs
+PC8 a HELLO every second for 40 min: 13 resets, 5, 10, 20, 40, 80, 160, 300, 300, 300, 300, 300, 300 s apart; after an hour of rest at once again
+PC7 an enrollment goes on after a restart, sessions of before still held: alice before the yes: 12 s; alice after the yes: 1 s; bob before the yes: 11 s; bob after the yes: 1 s; both before the yes: 11 s; both after the yes: 1 s; alice's router before the yes: 12 s; alice's router after the yes: 2 s; bob's router before the yes: 11 s; bob's router after the yes: 2 s; a stranger's HELLO at the enrollment Destination gets no word
+PC11 the ways as the application reads them, 600 to 750 ms one way: 0 % lost each way: half 1356 ms, 95 of 100 1467 ms, 0 % lost; 10 % lost each way: half 1353 ms, 95 of 100 1454 ms, 21 % lost
+PC12 a text each way after the way between two running nodes was gone: 5 min: half 29 s, longest 50 s; 10 min: half 18 s, longest 40 s; 30 min: half 16 s, longest 43 s
+PC9 6 random histories: 1045 messages to two others each, 3066 datagrams, 2092 ACKs; the last known 22 s after the end at most
+P1 INIM and engine databases encrypted (SQLCipher, HKDF keys from the root key); INIM tables {"agent_made", "agent_permissions", "agent_texts", "agent_tokens", "app_inbox", "asked_again", "audit_log", "blocklist", "box_arrival", "box_cell", "box_reading", "box_request", "box_search", "card_update_out", "change_members", "changes", "conversation", "delivery", "events", "group_before", "group_offer_expired", "group_offer_in", "group_offer_out", "identity", "invite_claim", "invite_in", "invite_out", "invite_revoked", "kp_issued", "link_arrival", "link_out", "link_request", "local_dest", "messages", "offer_issued", "offer_seen", "own_events", "peer_auth", "peer_lane", "petnames", "profiles", "revocations", "rotation", "schema_migrations", "settings", "sqlite_sequence", "text_keys", "without_copy"} share nothing with the engine's 221 tables; after a clean restart groups, peers, issued KeyPackages, messages and profiles are there and messaging continues
+G0 p1: largest datagram 1224 B of 14 handed to the network (limit 6571)
+P2 9 payloads (+3 re-sent logical messages): one messages row each per receiver, unique by MLS message id and app event id; engine outbox empty (MessageReceived and GroupJoined)
+G0 p2: largest datagram 1628 B of 40 handed to the network (limit 6571)
+C1 restarts at 7 boundaries (send/freeze, freeze/transmit, between fragments, ingest/ACK, DELIVERED/confirm, confirm/Welcome, mid-reassembly): 5 messages each once at Bob, snapshots equal at epoch 4, fresh messages from all three delivered once; crashes per node [6, 2, 0]
+G0 c1: largest datagram 6569 B of 64 handed to the network (limit 6571)
+P2 invalidation: Carol delivered Dave's message on Bob's branch, moved to Alice's deeper branch (epoch 3), and her row of it is invalidated (MessageInvalidated emitted); after the heal ["alice: from alice 2", "bob: from alice 2", "carol: from alice 2", "dave: from alice 2"]
+G0 p2 invalidation: largest datagram 2000 B of 86 handed to the network (limit 6571)
+P3 own message: queued while a rename was pending, regenerated with transport id 6b077003…; Dave's own row of his message on the losing branch invalidated (by transport id), all on "from alice 2" (epoch 4)
+G0 p3: largest datagram 2000 B of 139 handed to the network (limit 6571)
+fork with 2+2 witnesses: branches ["from bob", "from bob", "from bob", "from bob"]
+F4 a pasted kind 0 of the own npub verified and kept with its signature; editing re-signs; another npub's refused
+F1 kind-0 validation: valid kept; tampered signature/content, wrong author, > 2048 B, non-JSON, over-long fields refused; extra fields dropped; at Bob over MLS [("profile_bad_signature", 1), ("profile_wrong_author", 1), ("profile_too_large", 1), ("profile_content_not_json", 1), ("profile_not_newer", 2)]
+G0 f1: largest datagram 2973 B of 13 handed to the network (limit 6571)
+F3 display: petname wins; self-declared "Sam" shown unverified with fingerprints [3203 4f75] / [e701 aa13]
+F2 profiles sent after the 1:1 is established and on change, into groups; receivers keep the newest; kept across a restart
+G0 f2: largest datagram 1628 B of 30 handed to the network (limit 6571)
+V12 healthy copy: a request for another member's leaf refused, a forged grant refused, a request to a non-admin refused, the member's engine signs no grant for a usable copy; 0 recovery commits, epoch 1 everywhere, snapshots equal
+G0 v12: largest datagram 2000 B of 18 handed to the network (limit 6571)
+V11 Carol FORKED 6 steps after losing the anchor of epoch 1 (halted at epoch 2): send and rename refused (group_forked), the engine refuses (repair required), no fanout staged, epoch unchanged while the others went on, halt kept across a restart; recovered by bob with 1 RecoverMembers commit; 4 messages each reached the 3 others once; snapshots equal at epoch 4; Carol: 2 recovery sends, 1 grants
+G0 v11: largest datagram 2098 B of 135 handed to the network (limit 6571)
+RF1 the start's A5 of Bob for Alice's lane refused (remote named): the same A5 with his current credential (never rotated) 3000 ms later (a5_retry 1, a5_again 1), 2 of his sends before it refused as to an unknown remote, messages each way delivered once; an E8 for an A5 naming no remote the lane holds a credential for: refused_a5_unmatched 1, no A5 within 60 s; Alice revoked Bob and Carol (one lane) at once with Bob's A6 refused: Bob's revocation failed, Carol's router_confirmed; the requester's A5 for the enrollment Destination refused: again 3000 ms later (1 sends refused before it), established; the inviter's A5 at its enrollment Destination refused: again 3750 ms later (4 sends refused before it), established; messages each way delivered once; no E2, E6, no E8 but the injected
+RQ1 the request leaves after E3 of its lane's version with kAB (publication delay 6.5 s): one-time 6500 ms and link 6500 ms after that A3, no lookup off a list; after a restart 1 s in, after the first E3 since the start, and with the start's A3 of that lane refused, after the E3 of a newer version 3500 ms later; E8 for the requester's A3 with kAB: a newer version 3000 ms later, the request after its E3 (enroll_retry 1, enroll_a3_again 1); E8 for the inviter's accepting A3: a newer version 3750 ms later, the response after its E3; messages each way delivered once; no E2, E6, no E8 but the injected
+BX11 of a later version: an unknown extension taken and skipped, a cell of an unknown type skipped by the reader and kept by the writer in all 8 slots
+BX13 away for 26 days: contact 39 s after coming back
+BX10 a request ends at its term and the seeker is told; a renewal replaces the old request, waiting or accepted, without a second question; an old one brought back: stale
+BX15 limits: 32 searches beside 8 invitations, 1 ... 365 days, 488 bytes of text; blocking, a link and an invitation revoked end a search
+BX12 a crash at each of 8 points: one contact, one group, no cell left; withdrawn and closed at once (3 runs): the cells go at the next start
+BX1 seen 3 s after the box is switched on
+BX1 contact 15 s after `accept`
+G0 BX1: largest datagram 1222 B of 14 handed to the network (limit 6571)
+BX17 cut off for the first 20 s: seen 124 s after the search began (126 s by the short record alone), 42 s after the owner's screen was opened; looks in half an hour and in the next hour with nobody to ask (50, 12), with floodfills that say nothing (6, 12)
+BX3 found on day 6, contact 15 s after both are online
+BX4 blocked: told after 128 s; live through Java seen after 126 s
+BX2 live: seen after 129 s at worst
+BX5 refused: a foreign signature, a request for another npub, changed words, one sealed to another, noise, one from the future, one that is over, the owner's own; the invitation used by somebody else: dropped, and the person looked for still used it
+BX14 a contact lost on one side, by a new device or removed there, asks again by npub, by the link they met by, by an invitation (6 runs): one question, refused it does not come up again, nothing changes before the yes, a crash in the middle asks once more, then a new group and another safety number; a request from before the two met asks nothing
+BX7 an attacker with the slot keys: reads neither who asks nor what; a box wiped on all days is filled again on the next; 24 requests at once: 20 an hour, 100 in the queue
+BX16 random: every run ends with one contact; {"accept": 26, "close": 9, "cut off": 16, "floodfills lost": 14, "give up": 16, "link": 17, "look now": 20, "move": 17, "reject": 15, "remove": 18, "restart": 15, "screen": 45, "search": 53, "withdraw": 26}
+BX9 16 readings on 16 days, at least 253 s apart from the boxes of others
+BX6 ten at once: seen by day [10, 10, 10]
+BX8 both at once: one contact after 140 s at worst
+OB21 12 searches at once, 20 to 30 s an operation: at most 8 under way, all placed within 36 min, the own box read after 38 s
+BX8 by turns: one contact after [35, 37, 15, 18, 26, 22] hours
+IR1 revoke_invitation: I1 revoked with Bob's request waiting: state revoked, the enrollment list without its key, Bob expired after 250 ms; again not_outstanding, unknown id unknown_invitation; I2 consumed by Carol not_outstanding; I3 revoked unused, Dave's sends off the list, no request of his; revoked after a start; the enrollment Destination closed 818 s after the start
+RT3 unrotated (Alice's datagrams to Bob dropped): at the end of the bootstrap window (the invitation's expiry + 3 600 s, at 1798222981 s) Bob's lane publishes a list without kAB (one A3, BootstrapExpired once, his row expired), Alice is told 60 s later (RotationOverdue once) and keeps her credential; both stay contacts; Bob still reaches Alice, Alice's message reaches nothing (82 lookups off the list, all hers for Bob's lane after the removal); after restarts nothing repeats; E8 0, E2 0, E6 0
+RT1 rotation after a one-time invitation (done 500 ms after established) and after a link: NewKey with the public half, one A3 replacing kAB (never both published), Applied after E3, one A5; kAB on no list and in no key ring; kBA unchanged; nothing more past the bootstrap window; windows 250 ms (0 lookups off the list) and 250 ms (0), limit 2000 ms; E8 0, E2 0, E6 0
+G0 rt1: largest datagram 1222 B of 14 handed to the network (limit 6571)
+RT2 a lane of 2 keys (the router's bound 2) full with Carol's rotated key and Alice's kAB: Alice's rotation in one version of 2 keys, no E8; never 3 keys or both of Alice's published; with Bob's datagrams to Alice held, Alice's message sent in the window (2 lookups off the list) delivered once after her A5; windows Carol 250 ms, Alice 3514 ms (longest 3514 ms, 3 lookups off a list, all in the windows), limits 2000 and 30000 ms; E8 0, E2 0, E6 0
+RT5 rotation rules: a NewKey in a group of three counted by nobody (rotate_not_one_to_one at Bob and Carol); in the 1:1 group dropped and counted, with no A3, A5 or stored change: another contact's key (rotate_key_in_use), the owner's own LeaseSet key (rotate_bad_key), an older seq or the same seq with another key (rotate_stale), not a rotation payload (rotate_invalid), an Applied for no rotation (rotate_applied_unexpected); the same NewKey again answered with Applied, ignored by the holder (rotate_duplicate on both); a Phase 3 peer that is not a contact (rotate_not_contact); E8 0, E2 0, E6 0
+RT4 interrupted rotations each complete with only the new key (kAB on no list and in no key ring) and a message each way delivered once: crash at RotateAfterPersisted (Alice; NewKey sent after the start, the stored key not in Debug), at RotateAfterApplied (Bob; the start's A3 holds the new key), restart of Alice and of Bob before Bob's E3, of Alice after it with Applied held, E8 for Bob's A3 (a newer version 3000 ms later) and for Alice's A5 (sent again); windows: crash alice 250 ms, crash bob 500 ms, restart alice 2866 ms, restart bob 500 ms, restart alice after E3 10414 ms, E8 for A3 250 ms, E8 for A5 3500 ms; limit 30000 ms; an E8 for Alice's A5 40 s after it, after a reconnection that lost the credential: matched by its remote, the A5 again 3250 ms later, messages each way; E2 0, E6 0
+RT6 a restart with the key replaced and not published, both write at once; from the start to E3 and until all is there: 5 s, 10 texts: 6 s; 20 s, 10 texts: 21 s; 45 s, 10 texts: 46 s; 60 s, 10 texts: 61 s; 90 s, 10 texts: 91 s; 120 s, 10 texts: 121 s; 5 s, 100 texts: 8 s; 60 s, 100 texts: 64 s
+X1 BIP-340: 19 vectors, 8 signatures reproduced with the given aux randomness, 19 verifications as expected (k256, the account-proof and profile signer)
+X5 account-identity-proof v2 vector (Marmot 487afcd1): serialization, event id b7e9a15dd85990fb0f49c33db3cc9875f73986207b038404ceb6b7fec4e0af6b, INIM's signature and the 104-byte component reproduced byte for byte; 3 changed inputs refused
+X2 kind-1210 example reproduces id 126e47076e4d0a75ed260b279c33ed433acd764fc80e2de2e0315a64116d1f52 (MDK and the canonical preimage); a 649-byte profile.update app event crossed the engine unchanged
+G0 x2: largest datagram 1224 B of 6 handed to the network (limit 6571)
+X3 account-devices-activation-loses-to-unsupported-invite/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation-needs-support/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation-wins-over-unsupported-invite/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-activation/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-founding/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 account-devices-own-device-removal-loses-to-admin-remove/v1 | current | not run: account devices (multi-device, Phase 13+)
+X3 admin-handover/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 admin-policy-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 concurrent-invite-fork-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 convergence-committer-selected/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 convergence-witness-selected/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 conversation/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 cross-route-own-commit-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 current-profile-required-set/v1 | current | replayed over the INIM binding
+X3 deferred-tick-catchup/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 delayed-past-epoch-app-message/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 drop-queued/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-data-fork-recovery/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-data-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 group-profile-update/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 incremental-growth/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 invite-member/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 invite-publish-fail/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 late-welcome-backfill/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 latecomer-forward-secrecy/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 leaver-removal-secrecy/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 multigroup-isolation/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 partition-clear-leave/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 publish-fail/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 queue-faults/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 readd-after-eviction/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 restart-delivery-faults/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 route-equivalence/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 three-client-message-exchange/v1 | legacy | not run: legacy profile (MDK debug-only compatibility profile; INIM builds Current only)
+X3 current-profile-required-set/v1 replayed over the binding: outcomes as expected, required set ConformanceRequiredCapabilities { extensions: [6], proposals: [8], credentials: [], app_components: [32769, 32771, 32777, 32780] } present; 34 vectors listed
+G0 x3: largest datagram 1239 B of 6 handed to the network (limit 6571)
+X7 INIM objects decoded by an RFC 9420 reader: KeyPackage 448 B (suite 0x0001, leaf and package signatures, 0x8009 proof by the v2 rules, components [1, 32769, 32771, 32777, 32780], last resort true); Welcome 1183 B with one secret for its KeyPackageRef; commit 188 B public_message (epoch 1, sender leaf 0); application 365 B private_message (epoch 2)
+G0 x7: largest datagram 1224 B of 8 handed to the network (limit 6571)
+X4 INIM KeyPackage components [1, 32769, 32771, 32777, 32780] (no 0x8004); a group requiring 0x8004 refused it: missing required capabilities: required=GroupCapabilities { proposals: {8}, extensions: {6}, app_components: AppComponen; frames of every test are scanned for URL schemes (G0 helper)
+G0 x4: largest datagram 505 B of 2 handed to the network (limit 6571)
+BF1 sizes: bare request 329 B, largest 996 B of 1022
+BF2 python: ALL OK n=70
+N6 sizes: one-time invitation 337 B CBOR, 459 chars URI; link (with a name) 347 B, 472 chars; 15 URI cases as expected
+W2 largest unfragmented body 6539 B, fragment body 6531 B, max body 417984 B
+W3 python: ALL OK: 21 valid, 4 fragments reassembled, 30 malformed refused
+W4 200000 inputs, 10121 decoded as frames (all canonical)
+AG17 directories of another user: refused
+AG18 another user: ok
+AG16 locked 5.627152548s after the owner's last call, two agents busy
+AG4 53 methods, 10 tokens: 530 calls as the table says
+AG19 silent connections ended after 10.002616022s
+ON3 inimd killed 35 times while it sent (a call takes about 22 ms): 24 calls without an answer, 13 of these texts were stored; at both ends each text is there once
+ON8 inimd killed 35 times while it took a text back (a call takes about 4 ms): 24 calls without an answer, 9 of these texts were gone; none was sent
