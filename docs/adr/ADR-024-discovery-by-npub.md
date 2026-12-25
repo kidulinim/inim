@@ -249,5 +249,8 @@ kept for today only, or only live, and the app says which. That is also why
   D10.2, CI run 51684346316; docs/plans/p4-test-matrix.md, "Patch D10.2").
 - On the real network (WP6 b): the time to find a person by npub; the share
   of floodfills that keep a record put days ahead; how many of them are lost
-  in a day.
+  in a day. First run (51731325288, 2026-12-25): found after 298 s; of 18
+  records one to seven days ahead 17 found after a minute, 16 after an hour;
+  a day later: the scheduled runs (docs/plans/p4-results.md, "The real
+  network").
 - Register AC-P4-D10, §15.1 AC-T-32.

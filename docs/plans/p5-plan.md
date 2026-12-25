@@ -62,11 +62,11 @@ timeout of 9 s and adapts it (RFC 6298).
 |---|---|---|
 | **P5.1 "Delivered means stored"** — **complete** (CI run 51563252396) | receivers answer truthfully (stored, held, unreadable); what a member could not read is encrypted again; the order window; a message is stored before the engine gets it and waits there if the engine cannot take it; the state of every message at every recipient, with a reason when it failed (R-1, R-2, R-3, R-6) | part of AC-P5-D04 (READ is P5.5's); closes no row |
 | **P5.2 outbox** — **complete** (CI run 51668638441) | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown (R-8 … R-14) | AC-P5-D03, D05 |
-| **P5.2b conversations, events** | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
+| **P5.2b conversations, events** — **complete** (CI run 51725210865) | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
 | P5.3 pace | timeout from the measured round trip (RFC 6298), start value for I2P, window, early retransmit; the reset limiter (R-5) | AC-P5-D06 |
 | P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 6 changes further while they were apart (P5.2, finding 1) | AC-P5-D07 |
 | P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon | AC-P5-D04, AC-T-24, AC-T-28 |
-| P5.6 on the stand | two real routers: rows of §15.1 for Phase 5, the MVP gate | AC-P5-D01, D02, D08, AC-T-11 … 15, AC-MVP-01 … 08, 10 |
+| P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-05, 08, 10; AC-P5-D02 closes with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
 nothing gets stuck, then it is fast. A patch that changes this list says so

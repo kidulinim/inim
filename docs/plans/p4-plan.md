@@ -267,7 +267,9 @@ audit (strace) over `inimd` and its router (the D07 carry-over).
 router, reseeded from the real network: enrollment and messages both ways;
 the measurements of §7. Row D07.
 Two patches (2026-12-25, [p4-end-to-end.md](p4-end-to-end.md)): **6a** the
-stand (rows WE1 … WE13, the audit WA1 … WA5), **6b** the workflow `real-net`.
+stand (rows WE1 … WE13, the audit WA1 … WA5), **6b** the workflow `real-net`
+— complete, CI runs of record 51731325096 and 51731325288 (commit `99a5009`);
+closes AC-P4-D07. **Phase 4 is complete** (2026-12-25).
 
 **Order.** WP1 → WP2 → WP3 → WP5 → WP6; WP4's logic runs on the simulated
 network in parallel with WP2/WP3 and joins at WP3. One work package per

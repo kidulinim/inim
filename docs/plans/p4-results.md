@@ -2839,9 +2839,11 @@ Design: [p4-end-to-end.md](p4-end-to-end.md). Criteria:
 
 ### Patches 6a and 6b
 
-**Status:** implemented 2026-12-25 on `51dd91f` (Phase 5 patch P5.2b), CI run
-pending. They are to close AC-P4-D07: 6a with its rows in `build-core`, 6b
-with a run of the workflow `real-net`.
+**Status: complete.** Implemented 2026-12-25 on `51dd91f` (Phase 5 patch
+P5.2b); runs of record on `99a5009`, both at the first attempt: [51731325096](https://github.com/kidulinim/inim/actions/runs/51731325096)
+(`build-core`: C1 … C9, 433 tests; P1 … P17, every stand at its first
+attempt) and [51731325288](https://github.com/kidulinim/inim/actions/runs/51731325288)
+(`real-net`). They close AC-P4-D07 and with it Phase 4.
 
 What changed: `inimd --lane-keys N` (test networks only);
 `crates/inimd/tests/e2e_full.rs` and `real_net.rs` on a shared
@@ -2895,3 +2897,36 @@ regular image and no network at all: the run ends by itself with RN1 `no`,
 and the reduced log says why (`Reseed: … Host not found`). The record's
 search for addresses first took the paths of Rust modules for IPv6
 (`core::core`); it knows them now.
+
+### The real network — first run
+
+Run [51731325288](https://github.com/kidulinim/inim/actions/runs/51731325288), 2026-12-25
+from 05:30 UTC, 75 minutes on a runner that had never been in the network
+before. It is one run: numbers for orientation, the scheduled ones follow.
+
+| Step | Result |
+|---|---|
+| RN1 | from nothing to a LeaseSet the router verified: 50 s and 66 s (router ready after 10 s) |
+| RN2 | invitation imported → contact and conversation: 156 s; the key replaced after 186 s |
+| RN6 | 20 texts, ten each way, a pair every half minute: none lost, none twice; median 0.5 s, nine of ten within 0.8 s, the slowest 21 s |
+| RN7 | a request through a public link: seen after 110 s; contact 37 s after the yes |
+| RN8 | a person found by npub: the request placed after 296 s, seen after 298 s; contact **841 s after the yes** |
+| RN10 | a revocation confirmed by the router after 29 s |
+| RN4, RN11 | records dated ahead, 18: found after a minute 5, 6, 6 of 6 (one, three, seven days ahead), after an hour 5, 6, 5 of 6 |
+| RN5 | 8 records each, after 20 s: all found, of 82 entries and of 16, on i2pd's floodfills and on Java's; median 13 and 16 s, 14 and 13 s. Of keys nobody used none was found |
+| RN12 | everybody stopped with exit code 0; no router restarted, no node counted a failed step |
+
+**D5 stands.** A LeaseSet of 82 entries is found as often and as fast as one
+of 16. No reason to go back to the owner.
+
+**D11.** Records put days ahead are there after an hour nearly as often as
+after a minute. What is left a day later (RN3) and the hour around midnight
+(RN9) need the evening: the scheduled runs.
+
+**To follow: RN8's 14 minutes.** After the yes the request of the one found
+went out nine times (`enroll_retry` 13, of which five belong to RN7), each time
+accepted by the router, and only the last one was answered. The same step by a
+link took 37 s, by an invitation at most 156 s. A LeaseSet lives ten minutes: it
+looks as if the first ones went to a lease whose tunnel was gone, and the
+router asked for a newer LeaseSet only when that one ended. Nothing was lost.
+The next runs show whether it is the rule.

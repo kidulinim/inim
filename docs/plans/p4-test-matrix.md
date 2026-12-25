@@ -1632,6 +1632,12 @@ RN12 are described in [p4-end-to-end.md](p4-end-to-end.md) §4; a step that did
 not work is a result. A run counts when it came to its end and its record
 holds no address and no router's name.
 
+**Met** in CI runs [51731325096](https://github.com/kidulinim/inim/actions/runs/51731325096)
+(`build-core`: C1 … C9, 433 tests, P1 … P17 ok, every stand at its first
+attempt) and [51731325288](https://github.com/kidulinim/inim/actions/runs/51731325288)
+(`real-net`: RN1, RN2, RN6, RN12 ok) on `99a5009`; no criterion changed after
+its first CI run.
+
 **AC-P4-D07** closes with 6a's rows and one run of `real-net` in which
 
 | Step | Must hold |
