@@ -1,0 +1,18 @@
+WP6 WE1 PASS routers ready=true running=true own=true two=true in 12 s
+WP6 WE2 PASS request=true in 32 s named=true accepted=true established=true in 27 s conversation=true sas=true; texts Ok(0) s
+WP6 WE3 PASS rotated=true 5 s after WE2; texts Ok(0) s
+WP6 WE4 PASS queued=true in 21 s from_link=true no_contact_before=true answered=true established=true in 12 s conversation=true queue_empty=true blocked=true refused_and_blocked untold=true (acknowledged, acknowledged); texts Ok(0) s
+WP6 WE5 PASS blocked=true request dropped=true in 9 s nothing_listed=true frank requested; link_revoked=true
+WP6 WE6 PASS lanes 1 2; texts Ok(0) s, Ok(0) s
+WP6 WE7 PASS new router ready=true in 0 s; texts Ok(35) s, Ok(0) s; lookups again 8; node not restarted=true
+WP6 WE8 PASS queued=true killed=true router_left=true running=true left_router_stopped=true; text got=true once=true 12 s after the start; texts Ok(0) s, Ok(0) s
+WP6 WE9 PASS queued=true both_killed=true running=true nothing_left=true; text got=true once=true 14 s after the start; texts Ok(0) s, Ok(0) s
+WP6 WE10 PASS revoked=true router_confirmed=true in 26 s; bob's later text queued=true unheard=true; contact gone=true; alice and carol Ok(0) s
+WP6 WE11 PASS contact_not_asked=true used=true asked=true in 28 s yes=true killed=true running=true; a new conversation: bob true, carol true, 200 s after the start; texts Ok(0) s, Ok(0) s; the former ones: ["refused: conversation_closed", "refused: conversation_closed", "refused: conversation_closed", "refused: conversation_closed"]
+WP6 WE12 PASS exit [Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)] routers_gone=true earlier_start_gone=true panics=false step_errors [0, 0, 0, 0, 0, 0]
+WP6 WE13 PASS 87 things looked for in 12 logs (4670093 bytes, 0 empty): found []
+WP6 WA1 PASS programs alice: inimd 4 router 5; bob: inimd 1 router 1; other programs 0, calls of no known program 0; alice.1.strace: lines=2931 calls=2605 joined=274 unresumed=0 threads=52 other=0; alice.2.strace: lines=436 calls=291 joined=119 unresumed=0 threads=26 other=0; alice.3.strace: lines=1321 calls=1160 joined=134 unresumed=0 threads=27 other=0; alice.4.strace: lines=2383 calls=2176 joined=176 unresumed=0 threads=31 other=0; bob.1.strace: lines=1983 calls=1790 joined=164 unresumed=0 threads=29 other=0;
+WP6 WA2 PASS inimd: violations=0 api_client=2684 api_listener=10 exec_router=6 router_connect=55 socket_unix=60 spawn=34 unix_data=3216
+WP6 WA3 PASS routers: violations=0 one_listener_each=True accept_none=57 link_in=5 link_out=15 listener=12 send_link=759 socket_inet_stream=21 socket_unix=20 spawn=126 unix_own=937
+WP6 WA4 PASS floodfills: LeaseSet2_of_type_5=38 RouterInfo=4; LeaseSet2_of_type_5=38 RouterInfo=9; LeaseSets not encrypted 0
+WP6 WA5 PASS I2CP connections 26, with datagrams 15 (alice 14 bob 1); lookups 121, datagrams 119; first datagram before a lookup on 0; writes not read 0
