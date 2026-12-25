@@ -1,0 +1,51 @@
+== part 1
+p4_start_utc 2026-12-25T11:11:53Z
+p4_parts wp1 els wp4
+keyhelper_build ok
+els_check_build ok
+test_build ok
+stand_start attempt=1 utc=11:21:11
+stand_started attempts=1
+tests rc=0 seconds=97
+els_live rc=0 seconds=2
+els_mode els1 rc=0 seconds=167
+els_mode els2 rc=0 seconds=173
+els_mode elsdeny rc=0 seconds=195
+els_mode elsrevoke rc=0 seconds=197
+wp4_stand_start attempt=1 utc=11:37:27
+wp4_stand_started attempts=1
+wp4 rc=0 seconds=1030
+p4_end_utc 2026-12-25T11:57:02Z
+== part 2
+p4_start_utc 2026-12-25T11:11:03Z
+p4_parts wp3 wp5 wp5b
+keyhelper_build ok
+els_check_build ok
+test_build ok
+wp3_stand_start attempt=1 utc=11:17:38
+wp3_stand_started attempts=1
+wp3 rc=0 seconds=905
+wp3n rc=0 seconds=76
+wp5 rc=0 seconds=389
+wp5_leftover_routers 0
+wp5b_stand_start attempt=1 utc=11:42:53
+wp5b_stand_started attempts=1
+wp5b rc=0 seconds=92
+wp5c rc=0 seconds=127
+wp5d rc=0 seconds=198
+p4_end_utc 2026-12-25T11:52:15Z
+== part 3
+p4_start_utc 2026-12-25T11:11:27Z
+p4_parts box wp6
+keyhelper_build ok
+els_check_build ok
+test_build ok
+box_stand_start attempt=1 utc=11:18:37
+box_stand_started attempts=1
+box rc=0 seconds=1636
+wp6_stand_start attempt=1 utc=11:48:18
+wp6_stand_started attempts=1
+wp6 rc=0 seconds=667
+wp6_leftover_routers 0
+wp6_audit rc=0
+p4_end_utc 2026-12-25T12:01:50Z
