@@ -1,0 +1,21 @@
+$ e1-stand.sh halt srv term
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+E1_STAND_HALTED srv signal=term stop_ms=314
+$ e1-stand.sh relaunch srv
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand]   launched srv (pid 27300)
+E1_STAND_RELAUNCHED srv pid=27300
+$ e1-stand.sh halt cli kill
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+E1_STAND_HALTED cli signal=kill stop_ms=3
+$ e1-stand.sh relaunch cli
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand]   launched cli (pid 27353)
+E1_STAND_RELAUNCHED cli pid=27353
+$ e1-stand.sh halt cli kill
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+E1_STAND_HALTED cli signal=kill stop_ms=4
+$ e1-stand.sh relaunch cli
+[e1-stand] WDIR=/tmp/p4-stand-wp3 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand]   launched cli (pid 27663)
+E1_STAND_RELAUNCHED cli pid=27663

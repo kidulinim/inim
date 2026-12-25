@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| eb80e489074497cec61b513953cb63d2dae94b0d | 2026-12-25T19:54:40Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51832974688 |
 | 5d3ee8d516e7e5836e72518e2f635c32fbfa1d37 | 2026-12-25T18:13:06Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51820226021 |
 | 5d3ee8d516e7e5836e72518e2f635c32fbfa1d37 | 2026-12-25T18:00:01Z | invalid | core:failure | job=core C1:el14_a_node_that_cannot_run C2:failed C5:no-release.log C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/51820226021 |
 | a5f3fb6ffbcbbe722f5bb8bf6d8ef0fc5dbb5d40 | 2026-12-25T17:27:36Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/51812659886 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 901c0f55255c74347718847fc95f6206d95de368 | 2026-12-25T12:43:48Z | invalid | p4:failure | job=p4-stand P14:pass-count P14:stand_wp3n P14:failed P14:count P14:rc | https://github.com/kidulinim/inim/actions/runs/51779817470 |
 | 28e5de97aeb679e11a1dc05f6b6702f5a46caec0 | 2026-12-25T12:38:22Z | invalid | core:success | job=core C1:c11_init_rules_and_orphan_quarantine | https://github.com/kidulinim/inim/actions/runs/51775505452 |
 | 28e5de97aeb679e11a1dc05f6b6702f5a46caec0 | 2026-12-25T12:06:45Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51775505452 |
-| d861048c5a00c092f1424ccbe7e80687c5e8ccf4 | 2026-12-25T08:36:22Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/51747309543 |
