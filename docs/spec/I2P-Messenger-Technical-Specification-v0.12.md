@@ -106,6 +106,8 @@
 | §6.5 step 3, App. C E-4 | [TV] closed: the server can reply by identity from the client's LeaseSet bundled in its own messages, until that LeaseSet expires. Enrollment under the F-4 allowlist needs a rule (decided 2026-12-17: enrollment Destinations, ADR-005). | E-4 [M]. |
 | §7.5, App. C E-6 | Capacity **T ≤ 82** (client entries + self entry + leases) per Encrypted LeaseSet; padding of the total in buckets (F-3, core). | E-6 [M]. |
 | §7.4, App. A F-9 | Datagram2/3 over I2CP present; router-side sender check `inim.requireDatagramSender`; largest I2CP payload 62 686 bytes. | F-9 [M]. |
+| §7.7 | On Android transit is switched on by hand only; the conditions pause it; a router is hidden (F-14) or relays (2026-12-25). | Owner decision. |
+| App. A F-14 | No caps flag `H`; new identity at every start; which routers it connects to (2026-12-25). | F-14 design. |
 | §7.7 | Transit mapping to `notransit` / `share` / `limits.transittunnels` verified; runtime change through the control channel (F-6). | F-6 [M]. |
 | App. A F-10 | "Android JNI library target" reads as a native library with a C API called by the core; no JNI bindings. | F-10 design (ADR-008). |
 | §6.7, §8.4, ADR-007, ADR-021 | **E-0 (2026-12-14):** the engine runs over an INIM transport stand-in with no Nostr crate; the host contract H1–H5 (freeze before send, confirm on the first ACK, ACK after ingest, restart, scheduler duties) is now normative. The rule "published = every reachable member accepted" is replaced by "first recipient ACK". | E-0 [M]; the old rule blocks a sender's own commit until every member is online. |
@@ -543,8 +545,11 @@ transit.share_percent        0..100 bandwidth share offered to transit when enab
                                     default 50 on desktop/headless, 20 if a mobile user enables transit
                                     (stock i2pd default is [TV]; INIM sets its own)
 transit.max_tunnels          u32    cap on participating tunnels
-transit.mobile_conditions    unmetered-and-charging-only (default true on Android when enabled)
+transit.mobile_conditions    unmetered-and-charging-only (default true on Android when enabled);
+                             they pause transit, they never switch it on
 ```
+
+- **On Android a router is hidden (F-14) or relays, never both.** Transit is switched on by hand and by nothing else (owner decision, 2026-12-25): the router then starts anew and is visible in the I2P network, and the app says so before. In another network the router is hidden again until the user switches transit on there.
 
 - Mapped to i2pd `notransit`, `share` and `limits.transittunnels` [M: F-6]. Runtime change without restart over the control channel (`transit.set`, router-confirmed state; F-6).
 - UI text MUST explain the trade-off: transit helps the network and adds cover traffic, but costs battery and data, and a router that carries no transit may be distinguishable from one that does **[TV: router caps in RouterInfo]**.
@@ -1024,7 +1029,7 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | F-10 | Reproducible builds, Android native library target (router as a library with a C API called by the core over FFI; no JNI bindings, ADR-008), pinned upstream base, patch series kept rebased [M: patch `0019`, `libinim_i2pd.so` reproducible] | Maintenance |
 | F-12 | I2CP ingestion of a client-built Encrypted LS2 with per-client DH auth: signature, blinded key of the day, expiry within that day, inner layer read with the self entry, store hash of that day; anything else refused; `inim.requireClientAuthLeaseSet` (ADR-018) | The core builds the LeaseSet (§7.1) |
 | F-13 | Control-channel operations on the network database for the request box (ADR-024, ADR-025 A8, A9): `netdb.put` (a type-5 LeaseSet the core built, to the n nearest floodfills of a kind for the day of its `published`) and `netdb.get` (every different copy the n nearest hold for a key and a day, without stopping at the first, and how many hold none); the kind (i2pd or Java) from the RouterInfo; exploratory tunnels, a pair of its own per operation; nothing in the router's cache [M: patch `0029`] | Stock lookups give one copy and only today's place; the core must merge and check what floodfills hold |
-| F-14 | A phone's router does not publish its RouterInfo (i2pd's `trust.hidden`, the caps flag `H` as Java I2P sets it; the closest hop of inbound tunnels only among routers already connected). Before Phase 7 | The RouterInfo tells every floodfill when the router was switched on: the strongest trace of a phone |
+| F-14 | A phone's router tells the network database nothing about itself (`trust.hidden`, patch `0031`): its RouterInfo goes to no floodfill and has no address; it connects only to routers that publish an address and are no floodfills; the last router of its inbound tunnels is one it is connected to; new identity at every start, kept in memory; no transit. No caps flag `H`: i2pd never sets it, so it would name INIM's phones ([design](../plans/f14-hidden-router.md)). A new identity when the network changes: before Phase 7 | The RouterInfo tells every floodfill when the router was switched on: the strongest trace of a phone |
 | F-15 | ECIES sessions agreed on both sides [M: patches `0023`, `0024`]: a New Session taken once and only if recent; a New Session Reply answered and an unanswered session kept long enough; a revocation reaches every session of the contact | Messages after a pause were lost for up to two minutes; one of two sessions opened at once survived a revocation |
 
 ---

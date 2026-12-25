@@ -1,4 +1,4 @@
-//! Unit rows RU1 … RU5 (docs/plans/p4-test-matrix.md, WP5a).
+//! Unit rows RU1 … RU6 (docs/plans/p4-test-matrix.md, WP5a).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -137,6 +137,20 @@ fn ru1_main_network_config() {
         assert_eq!(o.reseed.name(), "proxy");
     }
 
+    // hidden (F-14): one line more, and no transit
+    let o = opts(&RouterArgs {
+        hidden: true,
+        ..args(&f)
+    });
+    let mut w = want.clone();
+    let i = w
+        .iter()
+        .position(|l| l == "notransit = false")
+        .expect("line");
+    w[i] = "notransit = true".into();
+    w.insert(i + 2, "trust.hidden = true".into());
+    assert_eq!(lines(&o, &p), w, "hidden");
+
     // desktop: the same transit defaults; nothing of a test network
     let o = RouterOptions::from_args(&args(&f), PlatformKind::Desktop)
         .expect("valid")
@@ -240,6 +254,11 @@ fn ru3_refused_options() {
         ..RouterArgs::default()
     });
     assert_eq!(e, (2, "--reseed-proxy needs --router".to_owned()));
+    let e = err(&RouterArgs {
+        hidden: true,
+        ..RouterArgs::default()
+    });
+    assert_eq!(e, (2, "--router-hidden needs --router".to_owned()));
     // the binary
     assert_eq!(
         err(&RouterArgs {
@@ -434,4 +453,93 @@ fn ru5_output_ring() {
     r.push(&[0xff, 0xfe, b'\n']);
     r.push(b"   \n");
     assert_eq!(r.len(), 16);
+}
+
+/// RU6: what the router says about its place in the network, and the reason
+/// `info` gives when it has no connection (F-14).
+#[test]
+fn ru6_standing_and_problem() {
+    let f = fixture();
+    let answer = |more: &[(&str, u64)]| {
+        let mut m = Map::new();
+        m.insert(Key::from("enabled"), Cbor::Bool(false));
+        for (k, v) in [("share", 0), ("max_tunnels", 5), ("transit_tunnels", 0)]
+            .iter()
+            .chain(more)
+        {
+            m.insert(Key::from(*k), Cbor::Uint(*v));
+        }
+        transit_from(&m).expect("answer")
+    };
+    // a router before F-14 says nothing about it
+    assert_eq!(answer(&[]).standing, None);
+    let say = |routers, reachable, sessions| {
+        answer(&[
+            ("routers", routers),
+            ("reachable", reachable),
+            ("sessions", sessions),
+        ])
+    };
+    let r = |hidden, t: Transit, ago_s: u64| {
+        let mut a = args(&f);
+        a.hidden = hidden;
+        a.certs = Some(f.certs.clone());
+        let r = Router::new(opts(&a), RouterPaths::new(&f.dir));
+        r.update(|s| {
+            s.state = State::Ready;
+            s.ready_at = Instant::now().checked_sub(Duration::from_secs(ago_s));
+            s.transit = Some(t);
+        });
+        r.info_json()
+    };
+    for (hidden, t, ago_s, problem, words) in [
+        (true, say(100, 60, 5), 600, None, ""),
+        (true, say(0, 0, 0), 59, None, ""),
+        (
+            true,
+            say(0, 0, 0),
+            61,
+            Some("no_routers"),
+            "the reseed gave none",
+        ),
+        (
+            false,
+            say(0, 0, 0),
+            61,
+            Some("no_routers"),
+            "the reseed gave none",
+        ),
+        (
+            true,
+            say(3, 0, 0),
+            61,
+            Some("no_neighbours"),
+            "of the 3 routers",
+        ),
+        (
+            false,
+            say(3, 0, 0),
+            61,
+            Some("not_connected"),
+            "it knows 3 routers",
+        ),
+        (
+            true,
+            say(90, 40, 0),
+            61,
+            Some("not_connected"),
+            "it knows 90 routers",
+        ),
+        (true, answer(&[]), 600, None, ""),
+    ] {
+        let i = r(hidden, t, ago_s);
+        assert_eq!(i["router"]["problem"].as_str(), problem, "{i}");
+        let d = i["detail"].as_str().expect("detail");
+        assert_eq!(d.contains("not connected"), problem.is_some(), "{d}");
+        assert!(d.contains(words), "{d}");
+        assert_eq!(
+            i["router"]["routers"]["known"].as_u64(),
+            t.standing.map(|n| n.routers)
+        );
+    }
 }

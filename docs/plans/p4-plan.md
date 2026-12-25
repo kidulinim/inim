@@ -298,7 +298,7 @@ patch where possible, each with its own CI run of record and close-out.
 | Time from invitation import to established conversation; from link request to established after acceptance | user-visible numbers for the UI and docs |
 | `leaseset_verified` after a republish; revocation `router_confirmed` time | §7.9 B on the real network (E-5 was loopback) |
 | Time to find a person by npub; the share of floodfills that keep a request put days ahead, and how many of them are lost in a day | D11, ADR-024: the seven days ahead, the two copies and the three floodfills per slot rest on models |
-| Tunnels and enrollment of a router that does not publish its RouterInfo | F-14 (before Phase 7); not in WP6: the fork cannot do it yet, it is measured with the F-14 patch by the same workflow (`real-net`) |
+| Tunnels and enrollment of a router that does not publish its RouterInfo | F-14 (before Phase 7): a second job of the same workflow, `real-net-hidden` ([f14-hidden-router.md](f14-hidden-router.md) §8) |
 
 ## 8. Risks
 

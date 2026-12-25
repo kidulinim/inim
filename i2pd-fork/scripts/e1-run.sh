@@ -50,6 +50,27 @@ mkdir -p "$E1MAT" "$LOGDIR"
 [ -z "$WDIR" ] && WDIR="$LOGDIR/wdir"
 export WDIR
 echo "[e1-run] run-id=$RUN_ID"
+# F-14 stand mode hr1 (docs/plans/f14-hidden-router.md section 8): a network of its
+# own, three floodfills and eight relays around a hidden router; nothing of the stand
+# below is used. In part 5, whose job builds the two stock i2pd releases for E-9.
+if [ "$CASE" = hr1 ]; then
+  I2PD="$I2PD" WDIR="$WDIR" python3 -I "$HERE/hr1-stand.py" run "$LOGDIR"
+  HR_RC=$?
+  {
+    echo "type: ${E1_RUN_TYPE:-local run}"
+    echo "run_id: $RUN_ID"
+    echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "case: hr1"
+    echo "i2pd_tree_head: $(git -C "$I2PD_SRC" log --oneline -1 2>/dev/null || echo '(patched tree, no .git)')"
+    echo "inim_repo_head: $(git -C "$HERE/../.." rev-parse HEAD 2>/dev/null || echo '?')"
+    echo "hr1-stand.py $(sha256sum "$HERE/hr1-stand.py" | cut -d' ' -f1)"
+    echo "i2pd_binary_sha256: $(sha256sum "$I2PD" 2>/dev/null | cut -d' ' -f1)"
+    echo "command: bash i2pd-fork/scripts/e1-run.sh hr1"
+  } > "$LOGDIR/env.txt"
+  echo "[e1-run] case hr1 done rc=$HR_RC"
+  echo "E1_CASE_HR1_RC=$HR_RC"
+  exit $HR_RC
+fi
 echo "[e1-run] building e1-keyhelper"
 # No -Wl,--unresolved-symbols: helper must link cleanly against libi2pd.a
 # (review round 9 item 4.7 -- verified: links without the escape hatch).

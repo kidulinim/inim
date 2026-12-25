@@ -1374,11 +1374,12 @@ failed checks, restarts it after 1, 2, 4 … 60 s, stops a router an earlier
 
 | Row | Pass criterion | Test |
 |---|---|---|
-| RU1 | the I2P network's configuration, line for line: `log = stdout`, `loglevel = error`, SSU2 and NTCP2 on and NTCP2 published, `notransit = false` and `share = 50` (headless and desktop), the eight F-7 options false, I2CP and the control channel on `router/i2cp.sock` and `router/ctl.sock` of the profile, `reseed.verify = true`, `certsdir` (default: `certificates/` next to the router); and the same plus exactly one of `reseed.file` (`.su3`), `reseed.zipfile` (`.zip`), `reseed.proxy` (`socks://127.0.0.1:9050`, `http://proxy.example:3128`, `socks://[::1]:1080/`); no `netid`, `host`, `reservedrange`, `nat`, `bandwidth`, exploratory length, `reseed.urls`, `tunconf`, `tunnelsdir`, `persist.profiles`; the same text twice | `inimd` `ru1_main_network_config` |
+| RU1 | the I2P network's configuration, line for line: `log = stdout`, `loglevel = error`, SSU2 and NTCP2 on and NTCP2 published, `notransit = false` and `share = 50` (headless and desktop), the eight F-7 options false, I2CP and the control channel on `router/i2cp.sock` and `router/ctl.sock` of the profile, `reseed.verify = true`, `certsdir` (default: `certificates/` next to the router); with `--router-hidden` (F-14) `notransit = true` and `trust.hidden = true`; and the same plus exactly one of `reseed.file` (`.su3`), `reseed.zipfile` (`.zip`), `reseed.proxy` (`socks://127.0.0.1:9050`, `http://proxy.example:3128`, `socks://[::1]:1080/`); no `netid`, `host`, `reservedrange`, `nat`, `bandwidth`, exploratory length, `reseed.urls`, `tunconf`, `tunnelsdir`, `persist.profiles`; the same text twice | `inimd` `ru1_main_network_config` |
 | RU2 | a test network (`--test-net 77`): `netid = 77`, `host = 127.0.0.1`, `reservedrange = false`, `nat = false`, `bandwidth = X`, exploratory lengths 1, `persist.profiles = false`, `ssu2.enabled = false`, `reseed.urls` empty, `reseed.verify = true`, the F-7 lines and both sockets; no certificates needed (none set when none are found); a `.zip` bundle as `reseed.zipfile`; netid 0 and 2 refused (usage); `--reseed-proxy` refused with it (usage) | `inimd` `ru2_test_network_config` |
-| RU3 | refused before anything starts: no `--router` → no router, and any other router option alone refused (usage, "… needs --router"); a router binary that is missing or not executable (start error); `--reseed-file` with `--reseed-proxy` (usage), a missing bundle (start error), a bundle not ending in `.su3` or `.zip` (usage), a path with `#` (start error: the configuration cannot hold it); a proxy that is not `http://` or `socks://` host:port (eleven forms: other schemes, no port, port 0 or 99999, user and password, a path, `#`, a bad IPv6 literal, a space, no host); on the I2P network with `.su3` reseeding (the servers or a proxy) and no `reseed/*.crt`: refused (start error) — with a `.zip` bundle allowed; a log level outside none … debug (usage); socket paths over 107 bytes or a profile path with `#` (start error) | `inimd` `ru3_refused_options` |
+| RU3 | refused before anything starts (since F-14 also `--router-hidden` alone): no `--router` → no router, and any other router option alone refused (usage, "… needs --router"); a router binary that is missing or not executable (start error); `--reseed-file` with `--reseed-proxy` (usage), a missing bundle (start error), a bundle not ending in `.su3` or `.zip` (usage), a path with `#` (start error: the configuration cannot hold it); a proxy that is not `http://` or `socks://` host:port (eleven forms: other schemes, no port, port 0 or 99999, user and password, a path, `#`, a bad IPv6 literal, a space, no host); on the I2P network with `.su3` reseeding (the servers or a proxy) and no `reseed/*.crt`: refused (start error) — with a `.zip` bundle allowed; a log level outside none … debug (usage); socket paths over 107 bytes or a profile path with `#` (start error) | `inimd` `ru3_refused_options` |
 | RU4 | restart waits 1, 2, 4, 8, 16, 32, 60, 60 … s; the command line of a leftover router is recognized only with the exact `--conf=<profile>/router/i2pd.conf` argument (not another profile's, not the text inside another program's argument, not an empty command line) | `inimd` `ru4_backoff_and_leftover` |
 | RU5 | the router's output kept in memory: at most 16 lines of at most 512 bytes (valid UTF-8 cut), terminal colours removed, empty lines skipped; the reason of a failed start is the last `INIM fork …` text, else the last line | `inimd` `ru5_output_ring` |
+| RU6 (F-14) | `info.transport.router`: `routers` as the router says it (a router before F-14: none); `problem` and its sentence only after 60 s without a connection: `no_routers`, `no_neighbours` (hidden, none it may connect to), `not_connected` | `inimd` `ru6_standing_and_problem` |
 
 Rows with the fork's router (job `p4-stand`, `crates/inimd/tests/router.rs`,
 after the WP3 stand stopped; the test-hook build of the run; each row its
@@ -1646,3 +1647,20 @@ its first CI run.
 | RN2 | an invitation led to a contact and one conversation on both sides |
 | RN6 | ten texts each way: none lost, none twice |
 | RN12 | all stop with exit code 0, no failed step |
+
+## F-14 — A hidden router under `inimd` (part `hidden` of `p4-stand.sh`)
+
+Criteria fixed on 2026-12-25, before the first CI run, read by the second expert;
+they and the fork's own (HR1 … HR11, stand mode `hr1`) are in
+[f14-hidden-router.md](f14-hidden-router.md) §8. `crates/inimd/tests/e2e_hidden.rs` on
+the network of `i2pd-fork/scripts/hr1-stand.py net` (3 floodfills, 8 relays, two and
+four of them stock i2pd 2.61.0 and 3.0.0.1; netid 79; tunnels of two hops).
+
+| Row | |
+|---|---|
+| HD1 | Alice's router is an ordinary one, Bob's is hidden: met by an invitation, texts both ways and one of 20 000 characters, before and after his restart; nobody but his neighbours learned of him |
+| HD2 | his connections end, his network is gone for five minutes |
+| HD3 | first peers he cannot use: `info` says why |
+
+Evidence, `p4-evidence.sh` **P18**: `p4-hidden.txt` exactly HD1, HD2, HD3, each PASS;
+`stand_hidden ... ok`, `1 passed`, no FAILED; `hidden rc=0` (`validation: P1-P18 ok`).

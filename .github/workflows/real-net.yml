@@ -2,15 +2,19 @@ name: real-net
 # INIM on the real I2P network, measured (Phase 4 WP6 patch 6b,
 # docs/plans/p4-end-to-end.md). Three inimd, two routers of their own (the
 # fork's regular image, first peers from I2P's reseed servers), about two
-# hours; every evening it also covers 00:00 UTC. What a public network does is
-# no criterion of a patch: this workflow is not part of build-core's verdict.
+# hours; every evening it also covers 00:00 UTC. Twice side by side: with
+# ordinary routers, and with hidden ones as a phone has (F-14,
+# docs/plans/f14-hidden-router.md; no steps that only look at records). What a
+# public network does is no criterion of a patch: this workflow is not part of
+# build-core's verdict.
 #
 # The routers take no transit tunnels. Their logs, which name other people's
 # machines, stay on the runner and are deleted there; the record holds times,
 # counts and kinds of messages, and is refused if an address is in it
 # (crates/ci/real-net.sh, log-words.py).
 #
-# Record: ci-evidence, runs/<sha>/real-net/<run id>-<attempt>/.
+# Records: ci-evidence, runs/<sha>/real-net/<run id>-<attempt>/ and
+# runs/<sha>/real-net-hidden/<run id>-<attempt>/.
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +23,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['l3/p4-wp6*']
+    branches: ['l3/f14*']
   schedule:
     # the measurements take about two hours, midnight's part begins 23:50 UTC
     - cron: '17 20 * * *'
@@ -37,7 +41,16 @@ env:
 
 jobs:
   real-net:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: real-net
+            hidden: ''
+          - name: real-net-hidden
+            hidden: '1'
     timeout-minutes: 355
     permissions:
       contents: write   # the evidence step (ci-evidence branch, never main)
@@ -89,6 +102,7 @@ jobs:
         id: measure
         env:
           INIM_REAL_BEFORE: ${{ steps.before.outputs.file }}
+          INIM_REAL_HIDDEN: ${{ matrix.hidden }}
           INIM_REAL_MIDNIGHT: ${{ (github.event_name == 'schedule' || inputs.midnight) && '1' || '' }}
         run: |
           I2PD="$PWD/i2pd-src/i2pd" I2PD_SRC="$PWD/i2pd-src" OUT="$PWD/real-out" bash crates/ci/real-net.sh
@@ -102,4 +116,4 @@ jobs:
           CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
         run: |
           mkdir -p real-out
-          sh crates/ci/publish-evidence.sh real-net real-out "${{ steps.measure.outcome }}" "job=real-net (${{ github.event_name }})"
+          sh crates/ci/publish-evidence.sh ${{ matrix.name }} real-out "${{ steps.measure.outcome }}" "job=${{ matrix.name }} (${{ github.event_name }})"

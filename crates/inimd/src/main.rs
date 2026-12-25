@@ -107,6 +107,11 @@ struct Args {
     #[arg(long, value_name = "FILE")]
     router_log: Option<PathBuf>,
 
+    /// Hide the router: it publishes nothing about itself, takes a new
+    /// identity at every start and relays nothing for others (for phones).
+    #[arg(long, env = "INIM_ROUTER_HIDDEN")]
+    router_hidden: bool,
+
     /// Use a router inimd does not run: the INIM fork's router listening on
     /// this I2CP socket (with --router-control; not with --router).
     #[arg(long, env = "INIM_ROUTER_I2CP", value_name = "PATH")]
@@ -392,6 +397,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             test_net: if attached { None } else { args.test_net },
             loglevel: args.router_loglevel.clone(),
             log_file: args.router_log.clone(),
+            hidden: args.router_hidden,
         },
         platform,
     )?;

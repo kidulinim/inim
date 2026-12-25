@@ -1,0 +1,110 @@
+From 30aec21d26bd99df5311f1916ceb4fb4d432ad54 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:08:27 +0000
+Subject: [PATCH] RouterContext: a RouterInfo given to a peer is of now, also
+ after hours of sleep
+
+INIM fork patch 0032 (INIM docs/plans/f14-hidden-router.md section 5, row HR10). For
+every router, hidden or not.
+
+The time in our RouterInfo is renewed by a timer every 40 minutes. While a phone or a
+laptop sleeps, that timer stands still. The first thing the router does when it wakes
+up is to connect, with a RouterInfo of before the sleep: i2pd refuses one older than
+90 minutes in the handshake, Java I2P one older than 54 minutes of a router that
+cannot be reached. So no new session for up to 40 minutes.
+
+Now its age is looked at when it is given to a peer.
+
+tests/test-hidden-router.cpp: HR10.
+---
+ libi2pd/RouterContext.cpp    |  6 +++++-
+ libi2pd/RouterContext.h      |  4 ++--
+ tests/test-hidden-router.cpp | 14 +++++++++++++-
+ 3 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
+index ffab93ce..12c98d70 100644
+--- a/libi2pd/RouterContext.cpp
++++ b/libi2pd/RouterContext.cpp
+@@ -83,8 +83,12 @@ namespace i2p
+ 		}
+ 	}
+ 
+-	std::shared_ptr<i2p::data::RouterInfo::Buffer> RouterContext::CopyRouterInfoBuffer () const
++	std::shared_ptr<i2p::data::RouterInfo::Buffer> RouterContext::CopyRouterInfoBuffer ()
+ 	{
++		// INIM fork patch 0032: while a device sleeps our timers stand still. The first thing a
++		// router does after hours of that is to connect, and other routers refuse a RouterInfo
++		// that is older than 54 minutes (Java I2P, unreachable routers) or 90 minutes (i2pd)
++		UpdateTimestamp (i2p::util::GetSecondsSinceEpoch ());
+ 		std::lock_guard<std::mutex> l(m_RouterInfoMutex);
+ 		return m_RouterInfo.CopyBuffer ();
+ 	}
+diff --git a/libi2pd/RouterContext.h b/libi2pd/RouterContext.h
+index d63b6a02..6c0ddcae 100644
+--- a/libi2pd/RouterContext.h
++++ b/libi2pd/RouterContext.h
+@@ -120,7 +120,7 @@ namespace garlic
+ 				return std::shared_ptr<i2p::garlic::GarlicDestination> (this,
+ 					[](i2p::garlic::GarlicDestination *) {});
+ 			}
+-			std::shared_ptr<i2p::data::RouterInfo::Buffer> CopyRouterInfoBuffer () const;
++			std::shared_ptr<i2p::data::RouterInfo::Buffer> CopyRouterInfoBuffer (); // to give to a peer
+ 
+ 			const uint8_t * GetNTCP2StaticPublicKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPublicKey : nullptr; };
+ 			const uint8_t * GetNTCP2StaticPrivateKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPrivateKey : nullptr; };
+@@ -280,7 +280,7 @@ namespace garlic
+ 			i2p::data::PrivateKeys m_Keys;
+ 			std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> m_Decryptor, m_TunnelDecryptor;
+ 			std::shared_ptr<i2p::garlic::RouterIncomingRatchetSession> m_ECIESSession;
+-			uint64_t m_LastUpdateTime; // in seconds
++			std::atomic<uint64_t> m_LastUpdateTime; // in seconds
+ 			std::atomic<bool> m_AcceptsTunnels; // i2pd-hardened: read by the transit thread for every build request record
+ 			bool m_IsFloodfill;
+ 			uint64_t m_StartupTime; // monotonic seconds
+diff --git a/tests/test-hidden-router.cpp b/tests/test-hidden-router.cpp
+index 412127f1..7e48a8ef 100644
+--- a/tests/test-hidden-router.cpp
++++ b/tests/test-hidden-router.cpp
+@@ -1,4 +1,4 @@
+-// INIM fork F-14: a hidden router (INIM docs/plans/f14-hidden-router.md, rows HR1-HR9, HR11).
++// INIM fork F-14: a hidden router (INIM docs/plans/f14-hidden-router.md, rows HR1-HR11).
+ // No network. How tunnels are built, what the other routers learn and that floodfills learn
+ // nothing: e1 stand, mode hr1.
+ //  HR1) not hidden: identity and keys are kept in files and are the same after a restart;
+@@ -16,6 +16,7 @@
+ //  HR8) no tunnel is built through one without hops, except one of a single hop; those of a
+ //       destination only through its own or exploratory ones;
+ //  HR9) the control group for HR3-HR8 and HR11: not hidden;
++//  HR10) after hours of sleep a peer still gets a RouterInfo of now (fork patch 0032);
+ //  HR11) an inbound tunnel serves only while there is a session with its last router.
+ #include <cassert>
+ #include <cstdlib>
+@@ -239,6 +240,16 @@ static void Check (bool isHidden)
+ 	CHECK (in->IsLinked () == !isHidden && zero->IsLinked ());
+ 	CHECK (lane->GetNextInboundTunnel () == (isHidden ? nullptr : in));
+ 
++	// HR10
++	for (int hours: { 0, 1, 5 })
++	{
++		if (hours) i2p::util::AdjustTimeOffset (hours*3600);
++		auto buf = i2p::context.CopyRouterInfoBuffer ();
++		RouterInfo given (buf->data (), i2p::context.GetRouterInfo ().GetBufferLen ());
++		auto now = i2p::util::GetMillisecondsSinceEpoch ();
++		CHECK (!given.IsUnreachable () && now >= given.GetTimestamp () && now < given.GetTimestamp () + 60000);
++	}
++
+ 	// HR2, the profiles
+ 	for (auto& it: relays) it->GetProfile ()->Connected ();
+ 	netdb.Stop ();
+@@ -319,6 +330,7 @@ int main ()
+ 	std::cout << "HR3-HR8, HR11) hidden: the RouterInfo, the neighbours, no transit, the tunnels" << std::endl;
+ 	InChild (false, true);
+ 	std::cout << "HR9) not hidden: the opposite of each" << std::endl;
++	std::cout << "HR10) a RouterInfo of now after hours of sleep" << std::endl;
+ 	std::filesystem::remove_all (g_Dir);
+ 	std::cout << "test-hidden-router: all checks passed (" << g_Checks << ")" << std::endl;
+ 	return 0;
+-- 
+2.43.0
+

@@ -58,6 +58,8 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(30);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(20);
 /// … and killed after this many failed checks in a row.
 pub const HEALTH_FAILS: u32 = 3;
+/// A ready router without any connection after this long says why (`info`).
+const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 /// SIGTERM, then SIGKILL after this long.
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
 const KILL_WAIT: Duration = Duration::from_secs(5);
@@ -104,6 +106,7 @@ pub struct RouterArgs {
     pub test_net: Option<u8>,
     pub loglevel: Option<String>,
     pub log_file: Option<PathBuf>,
+    pub hidden: bool,
 }
 
 /// Checked router options.
@@ -121,6 +124,9 @@ pub struct RouterOptions {
     /// Transit policy written into the configuration (§7.7 defaults).
     pub transit_enabled: bool,
     pub transit_share: u8,
+    /// F-14: the router tells the network database nothing about itself
+    /// (docs/plans/f14-hidden-router.md). It relays nothing then.
+    pub hidden: bool,
 }
 
 const LOGLEVELS: [&str; 6] = ["none", "critical", "error", "warn", "info", "debug"];
@@ -250,6 +256,7 @@ impl RouterOptions {
                 (a.test_net.is_some(), "--test-net"),
                 (a.loglevel.is_some(), "--router-loglevel"),
                 (a.log_file.is_some(), "--router-log"),
+                (a.hidden, "--router-hidden"),
             ];
             if let Some((_, flag)) = given.iter().find(|(g, _)| *g) {
                 return Err(usage(format!("{flag} needs --router")));
@@ -369,8 +376,9 @@ impl RouterOptions {
             test_net: a.test_net,
             loglevel,
             log_file,
-            transit_enabled: t.enabled,
+            transit_enabled: t.enabled && !a.hidden,
             transit_share: t.share_percent,
+            hidden: a.hidden,
         };
         if let Some(c) = &o.certs {
             conf_path(c, "--router-certs")?;
@@ -452,6 +460,9 @@ pub fn config_text(o: &RouterOptions, p: &RouterPaths) -> String {
         if o.transit_enabled { "false" } else { "true" },
     );
     kv("share", &o.transit_share.to_string());
+    if o.hidden {
+        kv("trust.hidden", "true");
+    }
     for k in [
         "httpproxy.enabled",
         "socksproxy.enabled",
@@ -567,6 +578,47 @@ pub struct Transit {
     pub share: u64,
     pub max_tunnels: u64,
     pub transit_tunnels: u64,
+    /// The router in its network, in the same answer (F-14; `None`: a router
+    /// before that).
+    pub standing: Option<Standing>,
+}
+
+/// How a router stands in its network: other routers it knows, those of them
+/// it may open a session to, those it has one with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub routers: u64,
+    pub reachable: u64,
+    pub sessions: u64,
+}
+
+impl Standing {
+    /// Why nothing gets through: a code and a sentence. A router that has just
+    /// started is given a minute to connect.
+    pub fn problem(&self, hidden: bool, ready_for: Duration) -> Option<(&'static str, String)> {
+        let n = self.routers;
+        if self.sessions > 0 || ready_for < CONNECT_WITHIN {
+            None
+        } else if n == 0 {
+            Some((
+                "no_routers",
+                "it knows no other router: the reseed gave none".into(),
+            ))
+        } else if self.reachable == 0 && hidden {
+            Some((
+                "no_neighbours",
+                format!(
+                    "of the {n} routers it knows none can be the neighbour of a hidden router \
+                     (an address of its own, no floodfill)"
+                ),
+            ))
+        } else {
+            Some((
+                "not_connected",
+                format!("it knows {n} routers and has no connection to any"),
+            ))
+        }
+    }
 }
 
 fn transit_from(m: &Map) -> Result<Transit, String> {
@@ -583,6 +635,14 @@ fn transit_from(m: &Map) -> Result<Transit, String> {
             share,
             max_tunnels,
             transit_tunnels,
+            standing: match (u("routers"), u("reachable"), u("sessions")) {
+                (Some(routers), Some(reachable), Some(sessions)) => Some(Standing {
+                    routers,
+                    reachable,
+                    sessions,
+                }),
+                _ => None,
+            },
         }),
         _ => Err("transit.get: unexpected answer".into()),
     }
@@ -664,6 +724,11 @@ impl Router {
         }
     }
 
+    /// Is the router a hidden one (F-14)?
+    pub fn hidden(&self) -> bool {
+        self.opts.hidden
+    }
+
     /// The router's transit state when it is ready.
     pub fn transit(&self) -> Option<Transit> {
         self.snap
@@ -697,6 +762,14 @@ impl Router {
             .started_at
             .filter(|_| s.state == State::Starting)
             .map(|t| now.saturating_duration_since(t).as_secs());
+        let ready_for = s
+            .ready_at
+            .filter(|_| s.state == State::Ready)
+            .map(|t| now.saturating_duration_since(t));
+        let standing = ready_for.and(s.transit).and_then(|t| t.standing);
+        let problem = standing
+            .zip(ready_for)
+            .and_then(|(st, f)| st.problem(self.opts.hidden, f));
         let detail = match s.state {
             State::WaitingForInitialize => {
                 "the router starts when the profile is initialized".to_owned()
@@ -707,7 +780,12 @@ impl Router {
             ),
             State::Ready => {
                 let (i, v) = s.hello.clone().unwrap_or_default();
-                format!("router ready (pid {pid}, {i} {v}, {net})")
+                let mut d = format!("router ready (pid {pid}, {i} {v}, {net})");
+                if let Some((_, why)) = &problem {
+                    d.push_str(", not connected: ");
+                    d.push_str(why);
+                }
+                d
             }
             State::Restarting => format!(
                 "router {}; restart in {} s",
@@ -725,10 +803,16 @@ impl Router {
                 "network": self.opts.network(),
                 "netid": self.opts.test_net.unwrap_or(2),
                 "reseed": self.opts.reseed.name(),
+                "hidden": self.opts.hidden,
                 "implementation": s.hello.as_ref().map(|h| h.0.clone()),
                 "version": s.hello.as_ref().map(|h| h.1.clone()),
-                "ready_for_s": s.ready_at.filter(|_| s.state == State::Ready)
-                    .map(|t| now.saturating_duration_since(t).as_secs()),
+                "ready_for_s": ready_for.map(|d| d.as_secs()),
+                "routers": standing.map(|n| json!({
+                    "known": n.routers,
+                    "reachable": n.reachable,
+                    "connected": n.sessions,
+                })),
+                "problem": problem.as_ref().map(|(code, _)| *code),
                 "starting_for_s": starting_for,
                 "last_line": last_line,
                 "restarts": s.restarts,

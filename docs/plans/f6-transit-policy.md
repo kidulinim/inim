@@ -77,7 +77,7 @@ Four operations without `dest` (router-level; a `dest` key is `bad_args`):
 
 | `op` | Arguments | Result |
 |---|---|---|
-| `transit.get` | — | the transit state |
+| `transit.get` | — | the transit state; since F-14 also how the router stands in its network: `routers` it knows, those of them it may open a session to (`reachable`), `sessions` it has |
 | `transit.set` | `enabled` (bool), `share` (uint 0…100), `max_tunnels` (uint 1…100 000), all required | the transit state read back in the router thread after applying: the "router-confirmed" result of §7 |
 | `router.subscribe` | optional `events` [text…] (`"transit"`; all if absent) | the transit state (snapshot) |
 | `router.unsubscribe` | — | — |

@@ -31,10 +31,12 @@ name: build-core
 #           (crates/ci/p4-stand.sh); discovery by npub on its own stand
 #           (WP4 D10.2, stand_box.rs); the whole path through inimd, two of
 #           them with routers of their own under strace, on its own stand
-#           (WP6 6a, e2e_full.rs, wp6-audit.py). Three parts side by side.
+#           (WP6 6a, e2e_full.rs, wp6-audit.py); a hidden router (F-14,
+#           e2e_hidden.rs, on the network of i2pd-fork/scripts/hr1-stand.py).
+#           Three parts side by side.
 #   p4-evidence — puts the output of the three parts together
 #           (crates/ci/p4-collect.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P17
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P18
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # A patch runs on a branch l3/<name> before it comes to main
@@ -205,7 +207,7 @@ jobs:
           - part: 1
             run: wp1 els wp4
           - part: 2
-            run: wp3 wp5 wp5b
+            run: wp3 wp5 wp5b hidden
           - part: 3
             run: box wp6
     timeout-minutes: 180  # the router and the tests ~12 min; the stands ~34, ~32, ~42 min (run 51684346316; wp6: local); a slow runner twice that; the midnight guards at most 70 min once a day

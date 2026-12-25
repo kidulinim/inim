@@ -19,14 +19,21 @@
 //!   INIM_REAL_KEEP_S        from the records put ahead to their last reading
 //!                           (default 3600)
 //!   INIM_REAL_MIDNIGHT=1    also the hour around 00:00 UTC
+//!   INIM_REAL_HIDDEN=1      both routers hidden (F-14,
+//!                           docs/plans/f14-hidden-router.md): without the
+//!                           steps that only look at records (RN3, RN4, RN5,
+//!                           RN11's), at least an hour long
 //!   INIM_REAL_BEFORE        records.txt of an earlier run: what is left of it
 //!   INIM_STAND_WDIR         a stand instead of the real network (rehearsal):
-//!                           its floodfills, test network 77
+//!                           its floodfills, test network 77; with
+//!                           INIM_REAL_HIDDEN the network of hr1-stand.py, 79
 
 mod e2e_support;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e_support::{Daemon, env, router_hash, wait};
@@ -120,6 +127,227 @@ fn spread(ms: &[u64]) -> String {
         at(90),
         at(100)
     )
+}
+
+fn hidden() -> bool {
+    var("INIM_REAL_HIDDEN").is_some()
+}
+
+/// What a router's log (level debug) tells of its place in the network: how
+/// many routers it knew `mins` minutes after its start, and how many
+/// different ones it was connected to in its first hour. Counts only.
+fn place(log: &Path, mins: &[u64]) -> (Vec<i64>, usize) {
+    let bytes = std::fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let after = |l: &str, w: &str| -> Option<String> {
+        let r = &l[l.find(w)? + w.len()..];
+        Some(r.split_whitespace().next()?.to_owned())
+    };
+    let mut start = None;
+    let mut known = 0i64;
+    let mut at = vec![0i64; mins.len()];
+    let mut peers = std::collections::BTreeSet::new();
+    for l in text.lines() {
+        // "hh:mm:ss@thread/level - message"
+        let mut t = l.get(..8).unwrap_or("").split(':').map(str::parse::<u64>);
+        let (Some(Ok(h)), Some(Ok(m)), Some(Ok(s))) = (t.next(), t.next(), t.next()) else {
+            continue;
+        };
+        let now = h * 3_600 + m * 60 + s;
+        let gone = (now + DAY_S - *start.get_or_insert(now)) % DAY_S;
+        if l.contains("NetDb: RouterInfo added: ") {
+            known += 1;
+        } else if let Some(n) = after(l, "NetDb: Deleting ").and_then(|n| n.parse::<i64>().ok()) {
+            known -= n;
+        }
+        for (i, m) in mins.iter().enumerate() {
+            if gone <= m * 60 {
+                at[i] = known;
+            }
+        }
+        let met = l.contains("NTCP2: Connected to ")
+            || (l.contains("SSU2: Session with ") && l.contains(") established"));
+        if met
+            && gone <= 3_600
+            && let (Some(a), Some(b)) = (l.rfind('('), l.rfind(')'))
+            && a < b
+        {
+            peers.insert(l[a + 1..b].to_owned());
+        }
+    }
+    (at, peers.len())
+}
+
+/// What the RouterInfos a router held say of themselves: is a hidden router
+/// one of many? (docs/plans/f14-hidden-router.md section 3.) Looked at all the
+/// time: a router that cannot be reached is soon forgotten again.
+#[derive(Default, Clone, Copy)]
+struct Kinds {
+    all: usize,
+    /// `U`: cannot be reached.
+    unreachable: usize,
+    /// … and `G`: relays nothing.
+    no_relay: usize,
+    /// … and names no introducer: as a hidden router does.
+    like_hidden: usize,
+}
+
+struct KindsWatch {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<Kinds>,
+}
+
+impl KindsWatch {
+    fn new(net_db: PathBuf) -> KindsWatch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let mut seen = std::collections::BTreeMap::new();
+            while !s.load(Ordering::Relaxed) {
+                let dirs = std::fs::read_dir(&net_db).into_iter().flatten().flatten();
+                for f in dirs
+                    .filter_map(|d| std::fs::read_dir(d.path()).ok())
+                    .flatten()
+                    .flatten()
+                {
+                    if !seen.contains_key(&f.file_name())
+                        && let Some(k) = std::fs::read(f.path()).ok().as_deref().and_then(kind)
+                    {
+                        seen.insert(f.file_name(), k);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(10));
+            }
+            let n = |f: fn(&(bool, bool, bool)) -> bool| seen.values().filter(|k| f(k)).count();
+            Kinds {
+                all: seen.len(),
+                unreachable: n(|k| k.0),
+                no_relay: n(|k| k.0 && k.1),
+                like_hidden: n(|k| k.0 && k.1 && !k.2),
+            }
+        });
+        KindsWatch { stop, thread }
+    }
+
+    fn end(self) -> Kinds {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.join().unwrap_or_default()
+    }
+}
+
+/// `U`, `G`, an introducer in one RouterInfo.
+fn kind(b: &[u8]) -> Option<(bool, bool, bool)> {
+    fn text<'a>(b: &'a [u8], p: &mut usize) -> Option<&'a [u8]> {
+        let n = usize::from(*b.get(*p)?);
+        let r = b.get(*p + 1..*p + 1 + n)?;
+        *p += 1 + n;
+        Some(r)
+    }
+    // the pairs of one mapping: key, '=', value, ';'
+    fn mapping<'a>(b: &'a [u8], p: &mut usize) -> Option<Vec<(&'a [u8], &'a [u8])>> {
+        let end = *p + 2 + usize::from(u16::from_be_bytes([*b.get(*p)?, *b.get(*p + 1)?]));
+        *p += 2;
+        let mut v = Vec::new();
+        while *p < end {
+            let k = text(b, p)?;
+            *p += 1;
+            let x = text(b, p)?;
+            *p += 1;
+            v.push((k, x));
+        }
+        Some(v)
+    }
+    let cert = usize::from(u16::from_be_bytes([*b.get(385)?, *b.get(386)?]));
+    let mut p = 387 + cert + 8;
+    let addresses = *b.get(p)?;
+    p += 1;
+    let mut introducer = false;
+    for _ in 0..addresses {
+        p += 9;
+        text(b, &mut p)?;
+        introducer |= mapping(b, &mut p)?.iter().any(|(k, _)| *k == b"ih0");
+    }
+    p += 1 + 32 * usize::from(*b.get(p)?);
+    let options = mapping(b, &mut p)?;
+    let caps = options.iter().find(|(k, _)| *k == b"caps")?.1;
+    Some((caps.contains(&b'U'), caps.contains(&b'G'), introducer))
+}
+
+#[test]
+fn kinds_of_routers() {
+    let text = |b: &mut Vec<u8>, t: &[u8]| {
+        b.push(u8::try_from(t.len()).expect("short"));
+        b.extend(t);
+    };
+    let mapping = |b: &mut Vec<u8>, m: &[(&str, &str)]| {
+        let mut x = Vec::new();
+        for (k, v) in m {
+            text(&mut x, k.as_bytes());
+            x.push(b'=');
+            text(&mut x, v.as_bytes());
+            x.push(b';');
+        }
+        b.extend(u16::try_from(x.len()).expect("short").to_be_bytes());
+        b.extend(x);
+    };
+    let ri = |address: &[(&str, &str)], caps: &str| {
+        let mut b = vec![0u8; 385];
+        b.extend([0, 4, 0, 7, 0, 4]); // the key certificate
+        b.extend([0; 8]); // the time
+        b.push(2);
+        for style in ["NTCP2", "SSU2"] {
+            b.extend([0; 9]);
+            text(&mut b, style.as_bytes());
+            mapping(&mut b, address);
+        }
+        b.push(0);
+        mapping(&mut b, &[("caps", caps), ("netId", "2")]);
+        b
+    };
+    let own = [("caps", "4"), ("s", "key"), ("v", "2")];
+    let introduced = [("caps", "4"), ("ih0", "hash"), ("itag0", "7")];
+    assert_eq!(kind(&ri(&own, "LUG")), Some((true, true, false)));
+    assert_eq!(kind(&ri(&introduced, "LU")), Some((true, false, true)));
+    assert_eq!(kind(&ri(&own, "XfR")), Some((false, false, false)));
+    let whole = ri(&own, "LUG");
+    assert_eq!(kind(&whole[..whole.len() - 20]), None);
+}
+
+/// Marks where the routers' logs are now; [`Marks::cut`] copies what each
+/// wrote since to a log of the step's own, so that the script counts the
+/// step's messages apart.
+struct Marks(Vec<(PathBuf, u64)>);
+
+impl Marks {
+    fn new(logs: &Path, names: &[&str]) -> Marks {
+        Marks(
+            names
+                .iter()
+                .map(|n| {
+                    let f = logs.join(format!("{n}.router.log"));
+                    let len = std::fs::metadata(&f).map_or(0, |m| m.len());
+                    (f, len)
+                })
+                .collect(),
+        )
+    }
+
+    fn cut(self, step: &str) {
+        use std::io::{Read, Seek, SeekFrom};
+        for (f, from) in self.0 {
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let to = f.with_file_name(name.replace(".router.log", &format!("-{step}.router.log")));
+            let part = std::fs::File::open(&f).and_then(|mut r| {
+                r.seek(SeekFrom::Start(from))?;
+                let mut b = Vec::new();
+                r.read_to_end(&mut b)?;
+                std::fs::write(&to, b)
+            });
+            if part.is_err() {
+                println!("{step}: no part of {name}");
+            }
+        }
+    }
 }
 
 /// The first event `ty` whose `key` is `val`: when it was (ms).
@@ -402,8 +630,11 @@ fn own_router(logs: &Path, name: &str) -> Vec<String> {
             .display()
             .to_string(),
         "--router-loglevel".into(),
-        "info".into(),
+        "debug".into(),
     ];
+    if hidden() {
+        a.push("--router-hidden".into());
+    }
     match stand() {
         Some(w) => {
             a.extend(
@@ -421,6 +652,20 @@ fn stand() -> Option<PathBuf> {
 }
 
 fn stand_options(wdir: &Path) -> Vec<String> {
+    if hidden() {
+        // the network of i2pd-fork/scripts/hr1-stand.py: a hidden router
+        // does without the floodfills as first hops
+        return [
+            "--test-net",
+            "79",
+            "--session-option",
+            "inbound.length=2",
+            "--session-option",
+            "outbound.length=2",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+    }
     let peers: Vec<String> = ["ff1", "ff2"]
         .iter()
         .map(|f| inim_i2cp::base::b64_encode(&router_hash(&wdir.join(f).join("data/router.info"))))
@@ -475,6 +720,68 @@ fn midnight(out: &Out, a: &Daemon, b: &Daemon, at: &str) {
     }
 }
 
+/// RN4, RN5: records of the test's own in the network database. Returns those
+/// put for the days ahead, and when.
+fn records(out: &Out, ctl_a: &Path, ctl_b: &Path) -> (Vec<Rec>, Instant) {
+    // RN4: records put for the days ahead, read back, and again at the end
+    let mut ahead = Vec::new();
+    for (d, what) in [(1, "day+1"), (3, "day+3"), (7, "day+7")] {
+        for _ in 0..6 {
+            ahead.extend(put(ctl_a, 3_991, d, "i2pd", what));
+        }
+    }
+    let put_at = Instant::now();
+    for r in &ahead {
+        out.append(
+            "records.txt",
+            &format!("{} {} {} {}", hex(&r.seed), r.day, r.kind, r.what),
+        );
+    }
+    out.line("RN4", !ahead.is_empty(), &format!("put {}/18", ahead.len()));
+    std::thread::sleep(Duration::from_secs(60));
+    read_all(out, "RN4", ctl_b, &ahead, "after_1_min");
+
+    // RN5: the size of a LeaseSet: 82 entries against 16
+    let mut sized = Vec::new();
+    for kind in ["i2pd", "java"] {
+        for (len, n) in SIZES {
+            let some: Vec<Rec> = (0..8)
+                .filter_map(|_| put(ctl_a, len, 0, kind, &format!("entries={n},{kind}")))
+                .collect();
+            out.line(
+                "RN5",
+                some.len() == 8,
+                &format!("put entries={n},{kind} {}/8", some.len()),
+            );
+            sized.extend(some);
+        }
+    }
+    std::thread::sleep(Duration::from_secs(20));
+    read_all(out, "RN5", ctl_b, &sized, "after_20_s");
+    // keys nobody ever used: whoever does not say "none" did not answer
+    for kind in ["i2pd", "java"] {
+        let never: Vec<Rec> = (0..8)
+            .filter_map(|_| {
+                let mut seed = [0u8; 32];
+                getrandom::fill(&mut seed).ok()?;
+                Some(Rec {
+                    seed,
+                    day: (now_s() / DAY_S) as u32,
+                    kind,
+                    what: format!("never_put,{kind}"),
+                })
+            })
+            .collect();
+        let r = read(ctl_b, &never);
+        out.line(
+            "RN5",
+            r.found == 0,
+            &format!("never_put,{kind} {}", r.show(8)),
+        );
+    }
+    (ahead, put_at)
+}
+
 #[test]
 #[ignore = "goes to the real I2P network (crates/ci/real-net.sh)"]
 fn real_net() {
@@ -511,6 +818,8 @@ fn real_net() {
     let t1 = now_ms();
     let mut alice = start("alice", own_router(&logs, "alice"));
     let mut bob = start("bob", own_router(&logs, "bob"));
+    let [kinds_a, kinds_b] =
+        [&alice, &bob].map(|d| KindsWatch::new(d.dir().join("router/data/netDb")));
     let mut ready = [None, None];
     let mut up = [None, None];
     wait(num("INIM_REAL_UP_S", 1_500), || {
@@ -553,6 +862,7 @@ fn real_net() {
     let (ctl_a, ctl_b) = (sock(&alice, "control_socket"), sock(&bob, "control_socket"));
 
     // RN2: an invitation, from its import to the conversation
+    let marks = Marks::new(&logs, &["alice", "bob"]);
     let inv = ask(
         "RN2",
         &alice,
@@ -582,9 +892,10 @@ fn real_net() {
         ),
     );
     out.counters("RN2", &[&alice, &bob]);
+    marks.cut("rn2");
 
     // RN3: what is left of an earlier run's records
-    if let Some(f) = var("INIM_REAL_BEFORE") {
+    if let Some(f) = var("INIM_REAL_BEFORE").filter(|_| !hidden()) {
         let recs = records_of(Path::new(&f));
         let today = (now_s() / DAY_S) as u32;
         // one that ran out is not lost
@@ -592,62 +903,12 @@ fn real_net() {
         read_all(&out, "RN3", &ctl_b, &live, "from_an_earlier_run");
     }
 
-    // RN4: records put for the days ahead, read back, and again at the end
-    let mut ahead = Vec::new();
-    for (d, what) in [(1, "day+1"), (3, "day+3"), (7, "day+7")] {
-        for _ in 0..6 {
-            ahead.extend(put(&ctl_a, 3_991, d, "i2pd", what));
-        }
-    }
-    let put_at = Instant::now();
-    for r in &ahead {
-        out.append(
-            "records.txt",
-            &format!("{} {} {} {}", hex(&r.seed), r.day, r.kind, r.what),
-        );
-    }
-    out.line("RN4", !ahead.is_empty(), &format!("put {}/18", ahead.len()));
-    std::thread::sleep(Duration::from_secs(60));
-    read_all(&out, "RN4", &ctl_b, &ahead, "after_1_min");
-
-    // RN5: the size of a LeaseSet: 82 entries against 16
-    let mut sized = Vec::new();
-    for kind in ["i2pd", "java"] {
-        for (len, n) in SIZES {
-            let some: Vec<Rec> = (0..8)
-                .filter_map(|_| put(&ctl_a, len, 0, kind, &format!("entries={n},{kind}")))
-                .collect();
-            out.line(
-                "RN5",
-                some.len() == 8,
-                &format!("put entries={n},{kind} {}/8", some.len()),
-            );
-            sized.extend(some);
-        }
-    }
-    std::thread::sleep(Duration::from_secs(20));
-    read_all(&out, "RN5", &ctl_b, &sized, "after_20_s");
-    // keys nobody ever used: whoever does not say "none" did not answer
-    for kind in ["i2pd", "java"] {
-        let never: Vec<Rec> = (0..8)
-            .filter_map(|_| {
-                let mut seed = [0u8; 32];
-                getrandom::fill(&mut seed).ok()?;
-                Some(Rec {
-                    seed,
-                    day: (now_s() / DAY_S) as u32,
-                    kind,
-                    what: format!("never_put,{kind}"),
-                })
-            })
-            .collect();
-        let r = read(&ctl_b, &never);
-        out.line(
-            "RN5",
-            r.found == 0,
-            &format!("never_put,{kind} {}", r.show(8)),
-        );
-    }
+    // RN4, RN5: records in the network database
+    let (ahead, put_at) = if hidden() {
+        (Vec::new(), Instant::now())
+    } else {
+        records(&out, &ctl_a, &ctl_b)
+    };
 
     // RN6: texts
     if conv.is_some() {
@@ -700,6 +961,7 @@ fn real_net() {
     out.counters("RN7", &[&alice, &carol]);
 
     // RN8: Bob finds Carol by her npub alone
+    let marks = Marks::new(&logs, &["bob"]);
     ask("RN8", &carol, "box.reading", json!({ "reading": "hourly" }));
     let t8 = now_ms();
     ask(
@@ -757,6 +1019,7 @@ fn real_net() {
         ),
     );
     out.counters("RN8", &[&bob, &carol]);
+    marks.cut("rn8");
 
     // RN9: midnight
     if let Some(at) = var("INIM_REAL_MIDNIGHT").filter(|_| conv.is_some()) {
@@ -787,9 +1050,31 @@ fn real_net() {
         keep.saturating_sub(put_at.elapsed().as_secs()),
     ));
     let min = put_at.elapsed().as_secs() / 60;
-    read_all(&out, "RN11", &ctl_b, &ahead, &format!("after_{min}_min"));
+    if !ahead.is_empty() {
+        read_all(&out, "RN11", &ctl_b, &ahead, &format!("after_{min}_min"));
+    }
     if conv.is_some() {
         talk(&alice, &bob, "rn11", 3, 30).line(&out, "RN11", "at_the_end");
+    }
+
+    // RN13: a router's place in the network
+    for (d, kinds) in [(&alice, kinds_a), (&bob, kinds_b)] {
+        let (known, peers) = place(&logs.join(format!("{}.router.log", d.name)), &[5, 30, 60]);
+        let k = kinds.end();
+        out.line(
+            "RN13",
+            known.first().is_some_and(|n| *n > 0) && k.all > 0,
+            &format!(
+                "{} hidden={} knows_after_5_30_60_min={known:?} neighbours_in_an_hour={peers} \
+                 routers_seen={} not_reachable={} relay_nothing_too={} no_introducer_too={}",
+                d.name,
+                d.router()["hidden"],
+                k.all,
+                k.unreachable,
+                k.no_relay,
+                k.like_hidden
+            ),
+        );
     }
 
     // RN12: everybody stops

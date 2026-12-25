@@ -1,0 +1,291 @@
+From 254f0cfd4437cd4b4b0f7a2d3804fe4c23b01e3e Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:35:44 +0000
+Subject: [PATCH] Tunnels: a destination's next LeaseSet is there before
+ floodfills drop the one before
+
+INIM fork patch 0033 (INIM docs/plans/leaseset-renewal.md, rows TP5-TP7 and row 7 of
+stand mode hr1). For every router and every destination.
+
+A LeaseSet ends 600 seconds after its newest inbound tunnel was created. Floodfills drop
+it 51 seconds before that, at 549. The successor of a tunnel is built 570 to 585 seconds
+after it was created. The tunnels of a destination are as old as each other after a start,
+so for 20 to 50 seconds of every ten minutes no floodfill has its LeaseSet, and whoever has
+none in his cache does not find it; if the build fails, until the tunnel is gone and a new
+one is built.
+
+Now the pool looks at its newest inbound tunnel: from 450 seconds on it builds one more, in
+place of its oldest, and tries again every 15 seconds, twice with the same routers, then
+with others. If two attempts get through, the oldest tunnel ends without a successor, so
+that their number stays the same. Exploratory tunnels and those of netdb.put and netdb.get
+have no LeaseSet: as before.
+
+tests/test-tunnel-build-path.cpp: TP5-TP7.
+---
+ libi2pd/TunnelPool.cpp           |  52 +++++++++++++
+ libi2pd/TunnelPool.h             |   9 +++
+ tests/test-tunnel-build-path.cpp | 122 ++++++++++++++++++++++++++++++-
+ 3 files changed, 181 insertions(+), 2 deletions(-)
+
+diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
+index 002f6a40..ceb56fad 100644
+--- a/libi2pd/TunnelPool.cpp
++++ b/libi2pd/TunnelPool.cpp
+@@ -152,6 +152,17 @@ namespace tunnel
+ 					}
+ 			}
+ 			m_InboundTunnels.insert (createdTunnel);
++			// INIM fork patch 0033: of two attempts both may get through; the oldest tunnel then ends
++			// without a successor, or there would be one more in every round
++			int num = 0;
++			std::shared_ptr<InboundTunnel> oldest;
++			for (auto& it: m_InboundTunnels)
++				if (it->IsEstablished () && !it->IsRecreated ())
++				{
++					num++;
++					oldest = it;
++				}
++			if (num > m_NumInboundTunnels && oldest != createdTunnel) oldest->SetRecreated (true);
+ 		}
+ 		if (m_LocalDestination)
+ 		{
+@@ -502,8 +513,49 @@ namespace tunnel
+ 		tunnels.ManageTunnelPoolsSoon ();
+ 	}
+ 
++	// INIM fork patch 0033: tunnels of a pool are usually as old as each other, and were replaced
++	// 570 seconds after they were created. By then their LeaseSet was gone from the floodfills,
++	// for 20 to 50 seconds of every ten minutes; if a build failed, longer. Now one of them gets its
++	// successor in time, and with it the destination its next LeaseSet
++	void TunnelPool::RenewInboundTunnel (uint64_t ts)
++	{
++		if (IsExploratory () || m_IsQuickBuild) return;
++		if (ts < m_NextRenewalTime && ts + 2*TUNNEL_POOL_RENEWAL_INTERVAL >= m_NextRenewalTime) return; // else the clock was adjusted
++		if (m_LocalDestination && m_LocalDestination->IsIdling ()) return;
++		std::shared_ptr<InboundTunnel> newest, oldest;
++		auto renewed = m_RenewedTunnel.lock ();
++		{
++			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
++			for (const auto& it: m_InboundTunnels) // recent first
++				if (it->IsEstablished ())
++				{
++					if (!newest) newest = it;
++					if (!it->IsRecreated () || it == renewed) oldest = it;
++				}
++		}
++		if (!newest) return; // CreateTunnels does it
++		if (ts < newest->GetCreationTime () + TUNNEL_POOL_RENEWAL_AGE)
++		{
++			m_NumRenewalAttempts = 0;
++			return;
++		}
++		m_NextRenewalTime = ts + TUNNEL_POOL_RENEWAL_INTERVAL;
++		m_NumRenewalAttempts++;
++		LogPrint (eLogDebug, "Tunnels: LeaseSet ends soon, new inbound tunnel, attempt ", m_NumRenewalAttempts);
++		if (oldest)
++		{
++			oldest->SetRecreated (true); // this is its successor
++			m_RenewedTunnel = oldest;
++		}
++		if (oldest && m_NumRenewalAttempts <= TUNNEL_POOL_RENEWAL_SAME_PEERS_ATTEMPTS)
++			RecreateInboundTunnel (oldest);
++		else
++			CreateInboundTunnel (ts);
++	}
++
+ 	void TunnelPool::ManageTunnels (uint64_t ts)
+ 	{
++		RenewInboundTunnel (ts);
+ 		if (m_IsQuickBuild)
+ 		{
+ 			if (ts >= m_NextQuickBuildTime || ts + 2*TUNNEL_POOLS_MANAGE_INTERVAL < m_NextQuickBuildTime)
+diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
+index ee56f713..49f1aa18 100644
+--- a/libi2pd/TunnelPool.h
++++ b/libi2pd/TunnelPool.h
+@@ -35,6 +35,11 @@ namespace tunnel
+ 	const int TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY = 16;
+ 	const int TUNNEL_POOL_MAX_NUM_BUILD_REQUESTS = 3;
+ 	const int TUNNEL_POOL_MAX_HOP_SELECTION_ATTEMPTS = 3;
++	// INIM fork patch 0033: a LeaseSet ends 600 seconds after its newest tunnel was created and
++	// floodfills drop it 51 seconds before that; its successor needs a new tunnel by then
++	const int TUNNEL_POOL_RENEWAL_AGE = 450; // in seconds, of the newest inbound tunnel
++	const int TUNNEL_POOL_RENEWAL_INTERVAL = 15; // in seconds, between two attempts
++	const int TUNNEL_POOL_RENEWAL_SAME_PEERS_ATTEMPTS = 2; // then other routers
+ 
+ 	class Tunnel;
+ 	class InboundTunnel;
+@@ -87,6 +92,7 @@ namespace tunnel
+ 				i2p::data::RouterInfo::CompatibleTransports compatible = i2p::data::RouterInfo::eAllTransports);
+ 			std::pair<std::shared_ptr<OutboundTunnel>, bool> GetNewOutboundTunnel (std::shared_ptr<OutboundTunnel> old);
+ 			void ManageTunnels (uint64_t ts);
++			void RenewInboundTunnel (uint64_t ts); // INIM fork patch 0033
+ 			bool CanBuildThrough (std::shared_ptr<const Tunnel> tunnel, int numHops) const; // INIM fork F-14: one of numHops
+ 			void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
+ 			void ProcessDeliveryStatus (std::shared_ptr<I2NPMessage> msg);
+@@ -166,6 +172,9 @@ namespace tunnel
+ 				{ return m_IsQuickBuild ? nullptr : (isInbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering); };
+ 			std::atomic<bool> m_IsQuickBuild{false}; // INIM fork F-13
+ 			std::atomic<bool> m_IsRetrySoon{false}; // INIM fork F-14: a hidden router had no session to build with
++			uint64_t m_NextRenewalTime = 0; // in seconds, INIM fork patch 0033; tunnels' thread
++			int m_NumRenewalAttempts = 0; // INIM fork patch 0033; tunnels' thread
++			std::weak_ptr<InboundTunnel> m_RenewedTunnel; // INIM fork patch 0033; tunnels' thread
+ 			uint64_t m_NextQuickBuildTime = 0; // in seconds, INIM fork F-13; tunnels' thread
+ 
+ 			int m_MinLatency = 0; // if > 0 this tunnel pool will try building tunnels with minimum latency by ms
+diff --git a/tests/test-tunnel-build-path.cpp b/tests/test-tunnel-build-path.cpp
+index 53b29f75..49165e36 100644
+--- a/tests/test-tunnel-build-path.cpp
++++ b/tests/test-tunnel-build-path.cpp
+@@ -1,21 +1,43 @@
+ // INIM fork patch 0027: what the first tunnels of a destination are built through
+-// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP4). No network.
++// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP4), and when an inbound tunnel
++// gets its successor: fork patch 0033 (docs/plans/leaseset-renewal.md, rows TP5-TP7).
++// No network.
+ //  TP1) with exploratory tunnels: always one of these, however many other destinations
+ //       have tunnels;
+ //  TP2) without them: any there is (as i2pd does);
+ //  TP3) exploratory tunnels that failed are not used;
+-//  TP4) the tunnels of one netdb.put or netdb.get (F-13) serve nobody else.
++//  TP4) the tunnels of one netdb.put or netdb.get (F-13) serve nobody else;
++//  TP5) two hours of a pool: its newest inbound tunnel is never older than 465 s, so that a
++//       LeaseSet is replaced before floodfills drop it (549 s), and the tunnels do not grow in
++//       number, also when two attempts get through;
++//  TP6) a new tunnel that cannot be built is tried again every 15 s, twice with the same
++//       routers, then with others; not one attempt before 450 s;
++//  TP7) no such thing for exploratory tunnels, and none for the tunnels of TP4.
+ #include <cassert>
++#include <cstdlib>
++#include <filesystem>
+ #include <iostream>
+ #include <memory>
++#include <string>
+ #include <vector>
++#include "Config.h"
++#include "FS.h"
+ #include "Identity.h"
+ #include "Log.h"
++#include "RouterContext.h"
++#include "Timestamp.h"
+ #include "Tunnel.h"
+ #include "TunnelPool.h"
+ 
+ using namespace i2p::tunnel;
+ 
++// counts what a pool asks for and has none to offer
++struct NoPeers: public ITunnelPeerSelector
++{
++	int num = 0;
++	bool SelectPeers (Path&, int, bool isInbound) override { if (isInbound) num++; return false; }
++};
++
+ class Config: public ZeroHopsTunnelConfig
+ {
+ 	public:
+@@ -89,6 +111,102 @@ int main ()
+ 	assert (own->GetNextInboundTunnel () && own->GetNextOutboundTunnel ());
+ 	std::cout << "TP4) those of one operation on the network database: nobody else's" << std::endl;
+ 
++	// TP5: tunnels without hops are there as soon as they are asked for; they begin at our router,
++	// so it needs an identity
++	char dir[] = "/tmp/inim-tunnels-XXXXXX";
++	{
++		std::string d = mkdtemp (dir), arg = "--datadir=" + d;
++		const char * argv[] = { "test", arg.c_str () };
++		i2p::config::Init ();
++		i2p::config::ParseCmdline (2, (char **)argv);
++		i2p::config::Finalize ();
++		i2p::fs::DetectDataDir (d, false);
++		i2p::fs::Init ();
++		i2p::context.SetHidden (true); // nothing of it on the disk
++		i2p::context.Init ();
++		i2p::context.SetHidden (false);
++	}
++	auto start = i2p::util::GetSecondsSinceEpoch ();
++	int64_t offset = 0;
++	auto setTime = [&](int64_t t) { i2p::util::AdjustTimeOffset (t - offset); offset = t; };
++	{
++		tunnels.SetExploratoryPoolForTest (nullptr);
++		auto pool = tunnels.CreateTunnelPool (0, 0, 2, 0, 0, 0, false);
++		auto count = [&pool](bool isWithSuccessor)
++		{
++			int num = 0;
++			for (auto& it: pool->GetInboundTunnelsList ())
++				if (it->IsEstablished () && (isWithSuccessor || !it->IsRecreated ())) num++;
++			return num;
++		};
++		int numNew = 0; size_t maxAll = 0;
++		std::shared_ptr<InboundTunnel> last;
++		pool->CreateTunnels ();
++		assert (count (false) == 2);
++		for (int t = 0; t < 7200; t += 5)
++		{
++			setTime (t);
++			auto ts = i2p::util::GetSecondsSinceEpoch ();
++			assert (ts >= start + t);
++			pool->ManageTunnels (ts);
++			if (t % 1800 == 455) // and one more attempt got through
++				pool->TunnelCreated (std::static_pointer_cast<InboundTunnel>(tunnels.CreateInboundTunnel (nullptr, pool, nullptr)));
++			if (!(t % 15)) // what the tunnels' thread does otherwise
++				for (auto& it: pool->GetInboundTunnelsList ())
++				{
++					if (ts > it->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT) pool->TunnelExpired (it);
++					else if (it->IsEstablished ())
++					{
++						if (!it->IsRecreated () && ts + TUNNEL_RECREATION_THRESHOLD > it->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT)
++							it->Recreate ();
++						if (ts + TUNNEL_EXPIRATION_THRESHOLD > it->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT)
++							it->SetState (eTunnelStateExpiring);
++					}
++				}
++			auto newest = pool->GetInboundTunnels (1);
++			assert (newest.size () == 1 && ts <= newest[0]->GetCreationTime () + 465);
++			if (newest[0] != last) { numNew++; last = newest[0]; }
++			assert (count (false) == 2);
++			maxAll = std::max (maxAll, pool->GetInboundTunnelsList ().size ());
++		}
++		assert (numNew >= 7200/465 && numNew <= 40 && maxAll <= 6);
++		std::cout << "TP5) two hours: " << numNew << " times a new one in time, never more than " << maxAll << " tunnels" << std::endl;
++		setTime (0);
++	}
++
++	// TP6
++	{
++		auto pool = NewPool (2); // one hop, nobody to build with
++		NoPeers nobody; pool->SetCustomPeerSelector (&nobody);
++		int before = -1;
++		for (int t = 0; t < 545; t++)
++		{
++			setTime (t);
++			pool->RenewInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
++			if (t == 449) before = nobody.num;
++		}
++		// 450 and 465 with the same routers (these test tunnels name none), then 480 ... 540
++		assert (!before && nobody.num == 5);
++		int recreated = 0;
++		for (auto& it: pool->GetInboundTunnelsList ()) if (it->IsRecreated ()) recreated++;
++		assert (recreated == 1);
++		std::cout << "TP6) not built: tried again every 15 s" << std::endl;
++
++		// TP7
++		tunnels.SetExploratoryPoolForTest (pool);
++		setTime (700);
++		pool->RenewInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
++		tunnels.SetExploratoryPoolForTest (nullptr);
++		assert (nobody.num == 5);
++		pool->SetQuickBuild ();
++		pool->RenewInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
++		assert (nobody.num == 5);
++		pool->UnsetCustomPeerSelector ();
++		setTime (0);
++		std::cout << "TP7) exploratory tunnels and those of one operation: as before" << std::endl;
++	}
++
++	std::filesystem::remove_all (dir);
+ 	std::cout << "test-tunnel-build-path: all checks passed" << std::endl;
+ 	return 0;
+ }
+-- 
+2.43.0
+

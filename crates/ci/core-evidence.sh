@@ -11,7 +11,7 @@
 #       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU14, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT5, CU1 … CU5, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
-#       LN1 … LN4, NB1 … NB9, RU1 … RU5, NU1 … NU13;
+#       LN1 … LN4, NB1 … NB9, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14), is listed as "... ok"
@@ -318,6 +318,8 @@ ru2_test_network_config
 ru3_refused_options
 ru4_backoff_and_leftover
 ru5_output_ring
+ru6_standing_and_problem
+kinds_of_routers
 nu1_options
 session_option_rules
 nu2_lifecycle

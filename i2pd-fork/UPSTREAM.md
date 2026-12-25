@@ -97,6 +97,17 @@ A patch keeps its number for good; a missing number is in the base (below).
   key of a build answer to the local destination of the pool the answer comes through.
 - `0030` — `SendLeaseSetRequest` without a floodfill returns false; unit test (§7).
   A null pointer in upstream's `openssl` branch of 2026-12-24; belongs in i2pd-hardened.
+- `0031` — F-14: a hidden router; unit test, stand mode `hr1`
+  ([f14-hidden-router.md](../docs/plans/f14-hidden-router.md)). `trust.hidden` alone, before
+  the router has an identity. On a rebase: every new place that opens a session or
+  chooses a neighbour asks `RouterContext::IsDirectPeerAllowed`; every new writer of the
+  RouterInfo's addresses or caps returns early when hidden.
+- `0032` — a RouterInfo given to a peer is refreshed when it is older than 30 minutes; unit
+  test (§5). For every router that sleeps; belongs in i2pd-hardened.
+- `0033` — the newest inbound tunnel of a destination gets its successor before floodfills
+  drop its LeaseSet; unit test, row 7 of `hr1`
+  ([leaseset-renewal.md](../docs/plans/leaseset-renewal.md)). The fault is in upstream's
+  3.0.0.1; belongs in i2pd-hardened. On a rebase: the constants in its §2.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

@@ -185,6 +185,11 @@ fn transport_info(d: &Daemon, v: &mut Value) {
         return;
     };
     v["transport"] = r.info_json();
+    if r.hidden() {
+        // a hidden router relays nothing, whatever the platform's default is
+        v["transit"]["enabled"] = json!(false);
+        v["transit"]["source"] = json!("router-hidden");
+    }
     if let Some(t) = r.transit() {
         let shown = &v["transit"];
         let same = shown["enabled"].as_bool() == Some(t.enabled)

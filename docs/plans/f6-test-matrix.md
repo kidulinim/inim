@@ -16,7 +16,7 @@ A control server on a `socketpair` (as `test-control`), the global
 | # | Check |
 |---|---|
 | T1 | `hello` lists twelve operations (since [F-13](f13-netdb.md), 2026-12-24, fourteen: `netdb.put`, `netdb.get` too): the eight of F-8/F-5 and `transit.get`, `transit.set`, `router.subscribe`, `router.unsubscribe` |
-| T2 | `transit.get`: `ok`; `enabled`, `share`, `max_tunnels`, `transit_tunnels`, `bandwidth`, `accepted`, `declined` are uints / bool as specified, `congestion` one of the four names; values equal the router state |
+| T2 | `transit.get`: `ok`; `enabled`, `share`, `max_tunnels`, `transit_tunnels`, `bandwidth`, `accepted`, `declined` (since F-14 also `routers`, `reachable`, `sessions`) are uints / bool as specified, `congestion` one of the four names; values equal the router state |
 | T3 | `transit.set` `{enabled:false, share:20, max_tunnels:300}`: the response echoes them; `AcceptsTunnels ()`, the share ratio and `GetMaxNumTransitTunnels ()` hold them; a second set `{true, 100, 25000}` restores and is echoed |
 | T4 | Refused with `bad_args`, router state unchanged: each of the three arguments missing; an extra key; `dest` present; `share` 101; `max_tunnels` 0 and 100 001; `enabled` not a bool; `share` negative (major type 1); `router.subscribe` with an unknown, repeated or empty event list |
 | T5 | Connection A `router.subscribe` → snapshot with the state; connection B `transit.set` that changes the policy → B gets its response, A gets `{ev:"transit", reason:"control"}` with the new values and `seq` 1; B (not subscribed) gets no event |

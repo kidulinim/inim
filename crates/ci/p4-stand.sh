@@ -42,6 +42,9 @@
 #        six inimd; two run their own routers, under strace from their first
 #        to their last system call; then wp6-audit.py reads the traces and
 #        the floodfills' logs (rows WA1 … WA5)
+#   HIDDEN  crates/inimd/tests/e2e_hidden.rs (rows HD1 … HD3, F-14) on a network of
+#        its own (i2pd-fork/scripts/hr1-stand.py: 3 floodfills, 8 relays):
+#        two inimd, one of them with a hidden router
 #
 # The parts share nothing: each has its own stand (or none), sockets, keys and
 # profiles. CI runs them in three jobs side by side (P4_PARTS in
@@ -51,8 +54,8 @@
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
 #       P4_PARTS  the parts to run, of: wp1 els wp3 wp4 box wp5 wp5b (WP5b,
-#                 5c and WP3 patch 7 through inimd) wp6, in this order whatever
-#                 the order given; default all
+#                 5c and WP3 patch 7 through inimd) wp6 hidden, in this order
+#                 whatever the order given; default all
 #       OUT       output directory (default ./p4-out)
 #       WDIR, E1MAT  stand directories (default /tmp/p4-stand, /tmp/p4-mat)
 # Out:  $OUT/p4-run.txt (start attempts, times, rc of every part), stand-start.log,
@@ -79,7 +82,10 @@
 #       wp6-stand-start.log, p4-wp6-test.log, p4-wp6.txt (one line per row, the
 #       audit's too), p4-wp6-audit.log, wp6-logs.tar.gz (the six inimd logs),
 #       wp6-routers.tar.gz (router logs and traces, only when WP6 failed; the
-#       stand is loopback, no address of anybody else is in them)
+#       stand is loopback, no address of anybody else is in them),
+#       hidden-net.log, p4-hidden-test.log, p4-hidden.txt (rows HD1 … HD3),
+#       hidden-logs.tar.gz (the three inimd logs), hidden-routers.tar.gz (router
+#       logs, only when it failed)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
 # (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
 # Exit: 0 only when every stand started and every test and mode of the parts
@@ -93,7 +99,7 @@ OUT=${OUT:-$PWD/p4-out}
 WDIR=${WDIR:-/tmp/p4-stand}
 E1MAT=${E1MAT:-/tmp/p4-mat}
 export WDIR E1MAT I2PD
-ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6"
+ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6 hidden"
 P4_PARTS=${P4_PARTS:-$ALL_PARTS}
 for p in $P4_PARTS; do
   case " $ALL_PARTS " in *" $p "*) ;; *) echo "p4-stand.sh: no part $p" >&2; exit 2 ;; esac
@@ -498,8 +504,46 @@ part_wp6() {
   [ -d "$OUT/wp6" ] && tar -czf "$OUT/wp6-logs.tar.gz" -C "$OUT" wp6 && rm -rf "$OUT/wp6"
 }
 
+part_hidden() {
+  NETH="$WDIR-hidden"
+  rm -rf "$NETH" "$OUT/hidden"
+  : > "$OUT/p4-hidden.txt"
+  rc_hidden=1
+  midnight_guard hidden 1500
+  started_h=0
+  for attempt in 1 2; do
+    log "hidden_net_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    touch "$NETH.run"
+    python3 -I "$ROOT/i2pd-fork/scripts/hr1-stand.py" net "$NETH" "$NETH.run" >> "$OUT/hidden-net.log" 2>&1 &
+    net=$!
+    for _ in $(seq 120); do
+      [ -e "$NETH/ready" ] && { started_h=$attempt; break; }
+      kill -0 "$net" 2>/dev/null || break
+      sleep 1
+    done
+    [ "$started_h" != 0 ] && break
+    rm -f "$NETH.run"
+    wait "$net"
+  done
+  log "hidden_net_started attempts=$started_h"
+  if [ "$started_h" != 0 ]; then
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_HIDDEN_NET="$NETH" INIM_STAND_OUT="$OUT" INIM_TEST_ROUTER="$I2PD" \
+        cargo test -p inimd --test e2e_hidden --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-hidden-test.log"
+    rc_hidden=${PIPESTATUS[0]}
+    log "hidden rc=$rc_hidden seconds=$(( $(date +%s) - t0 ))"
+    rm -f "$NETH.run"
+    wait "$net"
+    if [ "$rc_hidden" != 0 ]; then
+      ( cd "$NETH" && tar -czf "$OUT/hidden-routers.tar.gz" ./*.log )
+    fi
+  fi
+  rm -rf "$NETH"
+  [ -d "$OUT/hidden" ] && tar -czf "$OUT/hidden-logs.tar.gz" -C "$OUT" hidden && rm -rf "$OUT/hidden"
+}
+
 # a part that is not asked for does not count; one that is sets its own
-rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0
+rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0 rc_hidden=0
 for p in $ALL_PARTS; do
   case " $P4_PARTS " in *" $p "*) "part_$p" ;; esac
 done
@@ -507,4 +551,4 @@ done
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp3n" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] \
   && [ "$rc_box" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ] && [ "$rc_wp5d" = 0 ] \
-  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ]
+  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ] && [ "$rc_hidden" = 0 ]

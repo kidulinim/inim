@@ -13,6 +13,7 @@ transport inside `inimd`, the CLI commands) builds on this.
 | When | What |
 |---|---|
 | start | checks the router options (`--router`, `--router-certs`, `--reseed-file`, `--reseed-proxy`, `--test-net`, `--router-loglevel`, `--router-log`); a wrong one stops `inimd` with status 1 (a missing file) or 2 (a wrong combination) before it takes the profile |
+| `--router-hidden` (F-14, for a phone; also `INIM_ROUTER_HIDDEN`) | the router tells the network nothing about itself and relays nothing ([f14-hidden-router.md](f14-hidden-router.md)); needs `--router` |
 | profile initialized (at start, or after `initialize`) | starts the router; an **uninitialized profile starts no router**, so nothing reaches the network before `initialize` |
 | every router start | stops a router an earlier `inimd` of this profile left running (§4), writes `router/i2pd.conf` (0600), runs `<router> --conf=… --datadir=…` in its own process group with an empty environment, stdin `/dev/null`, stdout and stderr read by `inimd` |
 | starting | probes every 250 ms: both sockets exist and the control channel answers `hello` and `transit.get` → **ready** |
@@ -26,7 +27,10 @@ transport inside `inimd`, the CLI commands) builds on this.
 `--router`: `not_configured`) with its pid, network, reseed kind, `hello`
 (implementation and version), restarts, the last exit and — for a start that
 failed — the router's own reason (its last `INIM fork …` line), the transit
-state it reads back and, while it starts, its last output line.
+state it reads back and, while it starts, its last output line. Since F-14 also
+`hidden`, `routers` (`known`, `reachable`, `connected`) and, from a minute after
+the start without any connection, `problem`: `no_routers`, `no_neighbours` (a
+hidden router knows none it may connect to), `not_connected`.
 `info.transit.applied` is true when the router reads back the policy shown.
 
 ## 2. The configuration
@@ -38,6 +42,7 @@ Written at every start; the same options give the same text (unit row RU1).
 | `log = stdout`, `loglevel = error` | the output goes to `inimd`, which keeps the last 16 lines in memory and writes it to disk only with `--router-log` (the router's log can name peers' addresses) |
 | `ssu2.enabled = true`, `ntcp2.enabled = true`, `ntcp2.published = true` | both link layers on the I2P network |
 | `notransit = false`, `share = 50` | §7.7 desktop and headless defaults, the values `info.transit` shows (F-6 changes them at run time later) |
+| `trust.hidden = true`, `notransit = true` | only with `--router-hidden` (F-14) |
 | `httpproxy`, `socksproxy`, `sam`, `bob`, `i2pcontrol`, `http`, `upnp`, `addressbook` `.enabled = false` | F-7: those surfaces are not built; the options stay registered with default false and are written to say so |
 | `i2cp.enabled = true`, `i2cp.unixsocket`, `inim.control.unixsocket` | F-8: I2CP and the control channel on Unix sockets in `router/` (0600, same uid only); no TCP listener |
 | `reseed.verify = true`, `certsdir` | see §3 |

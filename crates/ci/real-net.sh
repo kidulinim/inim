@@ -8,7 +8,7 @@
 #                 required
 #       OUT       output directory (default ./real-out)
 #       INIM_REAL_UP_S, INIM_REAL_ROUNDS, INIM_REAL_KEEP_S,
-#       INIM_REAL_MIDNIGHT, INIM_REAL_BEFORE: see the test
+#       INIM_REAL_MIDNIGHT, INIM_REAL_BEFORE, INIM_REAL_HIDDEN: see the test
 # Out:  $OUT/real-net.txt (one line per step: "RN<n> ok|no at=<s> …"),
 #       counters.txt, records.txt (the test's own records, for a later run),
 #       <name>.log (inimd's), <name>.router.txt (the kinds of messages of its

@@ -1,0 +1,1220 @@
+From d690ddcaf417a273b8e41d87549bc68bac84fa53 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:08:27 +0000
+Subject: [PATCH] F-14: a hidden router tells the network database nothing
+ about itself
+
+INIM fork patch 0031 (INIM docs/plans/f14-hidden-router.md, rows HR1-HR9, HR11 and
+stand mode hr1). For a phone: its RouterInfo tells floodfills when it is on, and a phone
+is on when its owner has it in hand.
+
+trust.hidden of i2pd stops the publication and the search for new routers, nothing
+else: the router still says under which address it can be reached, connects to
+floodfills, and runs out of routers it knows. Now, with trust.hidden (trust.enabled is
+not needed for it):
+
+- nothing about itself goes to the network database, nor along with a search for new
+  routers, which goes on, through tunnels only;
+- sessions are opened only to routers that publish an address of their own and are no
+  floodfills (RouterContext::IsDirectPeerAllowed);
+- its RouterInfo has no address, port or introducer and says U and G from the first
+  session on; no peer tests; whatever is found out about its address changes nothing;
+- identity and transport keys are new at every start and stay in memory; no profiles of
+  other routers on the disk;
+- the last router of an inbound tunnel is one it is connected to; that session is opened
+  anew when it ends, as long as the tunnel lives, and until then the tunnel is not used;
+- no tunnel of two or more hops is built through one without hops, a destination's only
+  through its own or exploratory ones;
+- no transit, also when asked for over the control channel.
+
+Not hidden, nothing changes. transit.get and the other answers with the transit state
+also say how many routers the router knows, may open a session to and has one with, for
+every router.
+
+tests/test-hidden-router.cpp: HR1-HR9, HR11; test-transit T2.
+---
+ daemon/Daemon.cpp              |  15 +-
+ libi2pd/NetDb.cpp              |  10 +
+ libi2pd/NetDb.hpp              |   1 +
+ libi2pd/NetDbRequests.cpp      |  24 ++-
+ libi2pd/RouterContext.cpp      |  44 ++++-
+ libi2pd/RouterContext.h        |  10 +-
+ libi2pd/SSU2.cpp               |   2 +-
+ libi2pd/Transports.cpp         |  32 +++-
+ libi2pd/Transports.h           |   3 +
+ libi2pd/Tunnel.cpp             |  32 ++++
+ libi2pd/Tunnel.h               |   7 +
+ libi2pd/TunnelPool.cpp         |  79 +++++++-
+ libi2pd/TunnelPool.h           |   3 +
+ libi2pd_client/InimControl.cpp |   4 +-
+ tests/.gitignore               |   1 +
+ tests/Makefile                 |   7 +-
+ tests/test-hidden-router.cpp   | 325 +++++++++++++++++++++++++++++++++
+ tests/test-transit.cpp         |   4 +-
+ 18 files changed, 566 insertions(+), 37 deletions(-)
+ create mode 100644 tests/test-hidden-router.cpp
+
+diff --git a/daemon/Daemon.cpp b/daemon/Daemon.cpp
+index 48dbdb5a..e3fb4b8d 100644
+--- a/daemon/Daemon.cpp
++++ b/daemon/Daemon.cpp
+@@ -318,11 +318,18 @@ namespace util
+ 		bool checkReserved; i2p::config::GetOption("reservedrange", checkReserved);
+ 		i2p::transport::transports.SetCheckReserved(checkReserved);
+ 
++		// INIM fork F-14: known before the router has an identity; trust.enabled is not needed for it
++		bool hidden; i2p::config::GetOption("trust.hidden", hidden);
++		if (hidden)
++			LogPrint(eLogInfo, "Daemon: Hidden mode enabled");
++		i2p::context.SetHidden(hidden);
++
+ 		i2p::context.Init ();
+ 
+ 		i2p::transport::InitTransports ();
+ 
+ 		bool isFloodfill; i2p::config::GetOption("floodfill", isFloodfill);
++		if (hidden) isFloodfill = false;
+ 		if (isFloodfill)
+ 		{
+ 			LogPrint(eLogInfo, "Daemon: Router configured as floodfill");
+@@ -332,7 +339,7 @@ namespace util
+ 			i2p::context.SetFloodfill (false);
+ 
+ 		bool transit; i2p::config::GetOption("notransit", transit);
+-		i2p::context.SetAcceptsTunnels (!transit);
++		i2p::context.SetAcceptsTunnels (!transit && !hidden);
+ 		uint32_t transitTunnels; i2p::config::GetOption("limits.transittunnels", transitTunnels);
+ 		if (transitTunnels < 2)
+ 			transitTunnels = 2;
+@@ -456,12 +463,6 @@ namespace util
+ 			}
+ 			if(!restricted)
+ 				LogPrint(eLogError, "Daemon: No trusted routers of families specified");
+-			bool hidden; i2p::config::GetOption("trust.hidden", hidden);
+-			if (hidden)
+-			{
+-				LogPrint(eLogInfo, "Daemon: Hidden mode enabled");
+-				i2p::context.SetHidden(true);
+-			}
+ 		}
+ 
+ 		std::string httpLang; i2p::config::GetOption("http.lang", httpLang);
+diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
+index 21fd2370..948c9149 100644
+--- a/libi2pd/NetDb.cpp
++++ b/libi2pd/NetDb.cpp
+@@ -87,6 +87,7 @@ namespace data
+ 			m_Floodfills.Insert (i2p::context.GetSharedRouterInfo ());
+ 
+ 		i2p::config::GetOption("persist.profiles", m_PersistProfiles);
++		if (i2p::context.IsHidden ()) m_PersistProfiles = false; // INIM fork F-14: they name our neighbours
+ 
+ 		int persistInterval = 0;
+ 		i2p::config::GetOption("persist.netdbinterval", persistInterval);
+@@ -1238,6 +1239,7 @@ namespace data
+ 					router->GetVersion () >= NETDB_MIN_ALLOWED_VERSION &&
+ 					router->IsECIES () && !router->IsHighCongestion (clientTunnel) &&
+ 					(!i2p::transport::transports.IsCheckReserved () || (!router->IsSameFamily (*compatibleWith) && !router->IsSameSubnet (*compatibleWith))) &&
++					(compatibleWith.get () != &i2p::context.GetRouterInfo () || i2p::context.IsDirectPeerAllowed (*router)) && // INIM fork F-14
+ 					(!checkIsReal || router->GetProfile ()->IsReal ()) &&
+ 					(!endpoint || (router->IsV4 () && (!reverse || router->IsPublished (true)))); // endpoint must be ipv4 and published if inbound(reverse)
+ 			});
+@@ -1284,12 +1286,20 @@ namespace data
+ 					router->GetVersion () >= NETDB_MIN_HIGHBANDWIDTH_VERSION &&
+ 					router->IsECIES () && !router->IsHighCongestion (true) &&
+ 					(!i2p::transport::transports.IsCheckReserved () || (!router->IsSameFamily (*compatibleWith) && !router->IsSameSubnet (*compatibleWith))) &&
++					(compatibleWith.get () != &i2p::context.GetRouterInfo () || i2p::context.IsDirectPeerAllowed (*router)) && // INIM fork F-14
+ 					(!checkIsReal || router->GetProfile ()->IsReal ()) &&
+ 					(!endpoint || (router->IsV4 () && (!reverse || router->IsPublished (true)))); // endpoint must be ipv4 and published if inbound(reverse)
+ 
+ 			});
+ 	}
+ 
++	size_t NetDb::CountRouters (const std::function<bool (const RouterInfo&)>& filter) const
++	{
++		std::lock_guard<std::mutex> l(m_RouterInfosMutex);
++		return std::count_if (m_RouterInfos.begin (), m_RouterInfos.end (),
++			[&filter](const auto& it) { return it.second && filter (*it.second); });
++	}
++
+ 	template<typename Filter>
+ 	std::shared_ptr<const RouterInfo> NetDb::GetRandomRouter (Filter filter) const
+ 	{
+diff --git a/libi2pd/NetDb.hpp b/libi2pd/NetDb.hpp
+index 278d7634..bb736633 100644
+--- a/libi2pd/NetDb.hpp
++++ b/libi2pd/NetDb.hpp
+@@ -119,6 +119,7 @@ namespace data
+ 
+ 			// for web interface
+ 			int GetNumRouters () const { return m_RouterInfos.size (); };
++			size_t CountRouters (const std::function<bool (const RouterInfo&)>& filter) const; // INIM fork F-14
+ 			int GetNumFloodfills () const { return m_Floodfills.GetSize (); };
+ 			void InsertFloodfillForTest (std::shared_ptr<RouterInfo> r) { m_Floodfills.Insert (r); }; // INIM fork patch 0030
+ 			int GetNumLeaseSets () const { return m_LeaseSets.size (); };
+diff --git a/libi2pd/NetDbRequests.cpp b/libi2pd/NetDbRequests.cpp
+index 8e421608..f4f33212 100644
+--- a/libi2pd/NetDbRequests.cpp
++++ b/libi2pd/NetDbRequests.cpp
+@@ -122,8 +122,9 @@ namespace data
+ 			StartIOService ();
+ 			ScheduleManageRequests ();
+ 			ScheduleCleanup ();
+-			if (!i2p::context.IsHidden ())
+-				ScheduleExploratory (EXPLORATORY_REQUEST_INTERVAL);
++			// INIM fork F-14: a hidden router explores too, through tunnels only (see Explore):
++			// nobody tells it of new routers, so without that it runs out of them
++			ScheduleExploratory (EXPLORATORY_REQUEST_INTERVAL);
+ 		}
+ 	}
+ 
+@@ -264,7 +265,7 @@ namespace data
+ 			auto nextFloodfill = netdb.GetClosestFloodfill (dest->GetDestination (), dest->GetExcludedPeers ());
+ 			if (nextFloodfill)
+ 			{
+-				bool direct = dest->IsDirect ();
++				bool direct = dest->IsDirect () && !i2p::context.IsHidden (); // INIM fork F-14
+ 				if (direct && !nextFloodfill->IsReachableFrom (i2p::context.GetRouterInfo ()) &&
+ 					!i2p::transport::transports.IsConnected (nextFloodfill->GetIdentHash ()))
+ 					direct = false; // floodfill can't be reached directly
+@@ -476,6 +477,8 @@ namespace data
+ 		auto outbound = exploratoryPool ? exploratoryPool->GetNextOutboundTunnel () : nullptr;
+ 		auto inbound = exploratoryPool ? exploratoryPool->GetNextInboundTunnel () : nullptr;
+ 		bool throughTunnels = outbound && inbound;
++		bool isHidden = i2p::context.IsHidden (); // INIM fork F-14: through tunnels or not at all
++		if (isHidden && !throughTunnels) return;
+ 
+ 		uint8_t randomHash[32];
+ 		std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
+@@ -492,16 +495,17 @@ namespace data
+ 			auto floodfill = netdb.GetClosestFloodfill (randomHash, dest->GetExcludedPeers ());
+ 			if (floodfill)
+ 			{
+-				if (i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
++				if (!isHidden && i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
+ 					throughTunnels = false;
+ 				if (throughTunnels)
+ 				{
+-					msgs.push_back (i2p::tunnel::TunnelMessageBlock
+-						{
+-							i2p::tunnel::eDeliveryTypeRouter,
+-							floodfill->GetIdentHash (), 0,
+-							CreateDatabaseStoreMsg () // tell floodfill about us
+-						});
++					if (!isHidden)
++						msgs.push_back (i2p::tunnel::TunnelMessageBlock
++							{
++								i2p::tunnel::eDeliveryTypeRouter,
++								floodfill->GetIdentHash (), 0,
++								CreateDatabaseStoreMsg () // tell floodfill about us
++							});
+ 					msgs.push_back (i2p::tunnel::TunnelMessageBlock
+ 						{
+ 							i2p::tunnel::eDeliveryTypeRouter,
+diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
+index 3b0a95dc..ffab93ce 100644
+--- a/libi2pd/RouterContext.cpp
++++ b/libi2pd/RouterContext.cpp
+@@ -46,7 +46,7 @@ namespace i2p
+ 		srand (GetRng ()() % 1000);
+ 		m_StartupTime = i2p::util::GetMonotonicSeconds ();
+ 
+-		if (!Load ())
++		if (m_IsHiddenMode || !Load ()) // F-14: a hidden router's identity is new at every start
+ 			CreateNewRouter ();
+ 		m_Decryptor = m_Keys.CreateDecryptor (nullptr);
+ 		m_TunnelDecryptor = m_Keys.CreateDecryptor (nullptr);
+@@ -110,9 +110,10 @@ namespace i2p
+ 		bool ygg;   i2p::config::GetOption("meshnets.yggdrasil", ygg);
+ 		bool nat;   i2p::config::GetOption("nat", nat);
+ 
+-		if ((ntcp2 || ygg) && !m_NTCP2Keys)
++		// F-14: a hidden router's transport keys are new with its identity
++		if ((ntcp2 || ygg) && (!m_NTCP2Keys || m_IsHiddenMode))
+ 			NewNTCP2Keys ();
+-		if (ssu2 && !m_SSU2Keys)
++		if (ssu2 && (!m_SSU2Keys || m_IsHiddenMode))
+ 			NewSSU2Keys ();
+ 		bool ntcp2Published = false;
+ 		if (ntcp2)
+@@ -127,7 +128,8 @@ namespace i2p
+ 		bool ssu2Published = false;
+ 		if (ssu2)
+ 			i2p::config::GetOption("ssu2.published", ssu2Published);
+-		uint8_t caps = 0;
++		if (m_IsHiddenMode) ntcp2Published = ssu2Published = false; // F-14
++		uint8_t caps = m_IsHiddenMode ? i2p::data::RouterInfo::eUnreachable : 0; // F-14
+ 		if (ipv4)
+ 		{
+ 			std::string host;
+@@ -245,6 +247,8 @@ namespace i2p
+ 		m_RouterInfo.SetRouterIdentity (GetIdentity ());
+ 		m_RouterInfo.Update (routerInfo.GetBuffer (), routerInfo.GetBufferLen ());
+ 		m_RouterInfo.SetUnreachable (false);
++		if (m_IsHiddenMode)
++			m_RouterInfo.UpdateCongestion (i2p::data::RouterInfo::eRejectAll); // F-14: 'G' from the first session on, not at the first timer
+ 	}
+ 
+ 	uint16_t RouterContext::SelectRandomPort () const
+@@ -267,6 +271,8 @@ namespace i2p
+ 			m_RouterInfo.CreateBuffer (m_Keys);
+ 			buffer = m_RouterInfo.CopyBuffer ();
+ 		}
++		m_LastUpdateTime = i2p::util::GetSecondsSinceEpoch ();
++		if (m_IsHiddenMode) return; // F-14: nothing that names the router is left on the disk
+ 		{
+ 			// update save buffer to latest
+ 			std::lock_guard<std::mutex> l(m_SaveBufferMutex);
+@@ -291,7 +297,6 @@ namespace i2p
+ 					m_IsSaving.clear ();
+ 				});
+ 		}
+-		m_LastUpdateTime = i2p::util::GetSecondsSinceEpoch ();
+ 	}
+ 
+ 	void RouterContext::UpdateCaps (uint8_t caps)
+@@ -308,6 +313,7 @@ namespace i2p
+ 		m_NTCP2StaticKeys->GetPrivateKey (m_NTCP2Keys->staticPrivateKey);
+ 		memcpy (m_NTCP2Keys->staticPublicKey, m_NTCP2StaticKeys->GetPublicKey (), 32);
+ 		RAND_bytes (m_NTCP2Keys->iv, 16);
++		if (m_IsHiddenMode) return; // F-14: in memory only
+ 		// save
+ 		std::ofstream fk (i2p::fs::CreatePrivateFile (i2p::fs::DataDirPath (NTCP2_KEYS)), std::ofstream::binary | std::ofstream::out);
+ 		fk.write ((char *)m_NTCP2Keys.get (), sizeof (NTCP2PrivateKeys));
+@@ -321,6 +327,7 @@ namespace i2p
+ 		m_SSU2StaticKeys->GetPrivateKey (m_SSU2Keys->staticPrivateKey);
+ 		memcpy (m_SSU2Keys->staticPublicKey, m_SSU2StaticKeys->GetPublicKey (), 32);
+ 		RAND_bytes (m_SSU2Keys->intro, 32);
++		if (m_IsHiddenMode) return; // F-14: in memory only
+ 		// save
+ 		std::ofstream fk (i2p::fs::CreatePrivateFile (i2p::fs::DataDirPath (SSU2_KEYS)), std::ofstream::binary | std::ofstream::out);
+ 		fk.write ((char *)m_SSU2Keys.get (), sizeof (SSU2PrivateKeys));
+@@ -349,6 +356,7 @@ namespace i2p
+ 	void RouterContext::SetStatus (RouterStatus status)
+ 	{
+ 		SetTesting (false);
++		if (m_IsHiddenMode) status = eRouterStatusStan; // F-14: whatever is found out about our address
+ 		if (status != m_Status)
+ 		{
+ 			LogPrint(eLogInfo, "Router: network status v4 changed ",
+@@ -378,6 +386,7 @@ namespace i2p
+ 	void RouterContext::SetStatusV6 (RouterStatus status)
+ 	{
+ 		SetTestingV6 (false);
++		if (m_IsHiddenMode) return; // F-14
+ 		if (status != m_StatusV6)
+ 		{
+ 			LogPrint(eLogInfo, "Router: network status v6 changed ",
+@@ -428,6 +437,7 @@ namespace i2p
+ 	void RouterContext::PublishNTCP2Address (int port, bool publish, bool v4, bool v6, bool ygg, int version)
+ 	{
+ 		if (!m_NTCP2Keys) return;
++		if (m_IsHiddenMode) publish = false; // F-14
+ 		auto addresses = m_RouterInfo.GetAddresses ();
+ 		if (!addresses) return;
+ 		bool updated = false;
+@@ -481,6 +491,7 @@ namespace i2p
+ 	void RouterContext::PublishSSU2Address (int port, bool publish, bool v4, bool v6, int version)
+ 	{
+ 		if (!m_SSU2Keys) return;
++		if (m_IsHiddenMode) publish = false; // F-14
+ 		auto addresses = m_RouterInfo.GetAddresses ();
+ 		if (!addresses) return;
+ 		int newPort = 0;
+@@ -616,8 +627,18 @@ namespace i2p
+ 			UpdateRouterInfo ();
+ 	}
+ 
++	bool RouterContext::IsDirectPeerAllowed (const i2p::data::RouterInfo& router) const
++	{
++		// INIM fork F-14. Whoever we connect to gets our RouterInfo and sees our address. A
++		// floodfill would answer others with it. A router without an address of its own is
++		// reached through an introducer, which would learn of us too.
++		return !m_IsHiddenMode || (!router.IsDeclaredFloodfill () &&
++			router.IsPublishedOn (m_RouterInfo.GetCompatibleTransports (false)));
++	}
++
+ 	bool RouterContext::AddSSU2Introducer (const i2p::data::RouterInfo::Introducer& introducer, bool v4)
+ 	{
++		if (m_IsHiddenMode) return false; // F-14
+ 		bool ret = m_RouterInfo.AddSSU2Introducer (introducer, v4);
+ 		if (ret)
+ 			UpdateRouterInfo ();
+@@ -767,6 +788,13 @@ namespace i2p
+ 		s.bandwidth = m_BandwidthLimit;
+ 		s.accepted = i2p::tunnel::tunnels.GetNumTransitTunnelsAccepted ();
+ 		s.declined = i2p::tunnel::tunnels.GetNumTransitTunnelsDeclined ();
++		auto isOther = [this](const i2p::data::RouterInfo& r) { return r.GetIdentHash () != GetIdentHash () && !r.IsUnreachable (); };
++		s.routers = i2p::data::netdb.CountRouters (isOther);
++		s.reachable = i2p::data::netdb.CountRouters ([this, isOther](const i2p::data::RouterInfo& r)
++			{
++				return isOther (r) && r.IsReachableFrom (m_RouterInfo) && IsDirectPeerAllowed (r);
++			});
++		s.sessions = i2p::transport::transports.GetNumSessions ();
+ 		return s;
+ 	}
+ 
+@@ -775,12 +803,12 @@ namespace i2p
+ 	{
+ 		auto apply = [this, accepts, share, maxTunnels, done](bool running)
+ 		{
+-			SetAcceptsTunnels (accepts);
++			SetAcceptsTunnels (accepts && !m_IsHiddenMode); // F-14: a hidden router relays nothing
+ 			SetShareRatio (share);
+ 			i2p::tunnel::tunnels.SetMaxNumTransitTunnels (maxTunnels);
+ 			if (running)
+ 				UpdateCongestion (); // the cap in our RouterInfo now, not at the next 11 min tick
+-			LogPrint (eLogInfo, "Router: Transit policy: ", accepts ? "accept" : "decline",
++			LogPrint (eLogInfo, "Router: Transit policy: ", AcceptsTunnels () ? "accept" : "decline",
+ 				", share ", m_ShareRatio.load (), "%, max ", i2p::tunnel::tunnels.GetMaxNumTransitTunnels (), " tunnels");
+ 			if (done) done (ReadTransitState ());
+ 		};
+@@ -847,6 +875,7 @@ namespace i2p
+ 
+ 	void RouterContext::SetReachable (bool v4, bool v6)
+ 	{
++		if (m_IsHiddenMode) return; // F-14
+ 		if (v4 || (v6 && !SupportsV4 ()))
+ 		{
+ 			// update caps
+@@ -1284,6 +1313,7 @@ namespace i2p
+ 
+ 	void RouterContext::SaveKeys ()
+ 	{
++		if (m_IsHiddenMode) return; // F-14: in memory only
+ 		// save in the same format as .dat files
+ 		std::ofstream fk (i2p::fs::CreatePrivateFile (i2p::fs::DataDirPath (ROUTER_KEYS)), std::ofstream::binary | std::ofstream::out);
+ 		size_t len = m_Keys.GetFullLen ();
+diff --git a/libi2pd/RouterContext.h b/libi2pd/RouterContext.h
+index bac26c22..d63b6a02 100644
+--- a/libi2pd/RouterContext.h
++++ b/libi2pd/RouterContext.h
+@@ -189,6 +189,9 @@ namespace garlic
+ 				i2p::data::RouterInfo::Congestion congestion; // the cap in our RouterInfo
+ 				uint64_t bandwidth; // KBps
+ 				uint64_t accepted, declined; // transit build request records since start
++				// F-14: how the router stands in the network. Others it knows, those of them it may
++				// open a session to, those it has one with
++				uint64_t routers, reachable, sessions;
+ 			};
+ 			void SetTransitPolicy (bool accepts, int share, uint32_t maxTunnels, std::function<void (const TransitState&)> done);
+ 			void GetTransitState (std::function<void (const TransitState&)> done);
+@@ -200,9 +203,14 @@ namespace garlic
+ 			void SetSupportsV4 (bool supportsV4);
+ 			void SetSupportsMesh (bool supportsmesh, const boost::asio::ip::address_v6& host);
+ 			void SetMTU (int mtu, bool v4);
++			// INIM fork F-14 (docs/plans/f14-hidden-router.md): a hidden router tells the network
++			// database nothing about itself. Set before Init (): its identity is new at every start
++			// and stays in memory; its RouterInfo has no address; it connects only to routers that
++			// publish an address and are no floodfills; it relays nothing for others.
+ 			void SetHidden(bool hide) { m_IsHiddenMode = hide; };
+ 			bool IsHidden() const { return m_IsHiddenMode; };
+-			bool IsLimitedConnectivity () const { return m_Status == eRouterStatusProxy || m_Status == eRouterStatusStan; };
++			bool IsLimitedConnectivity () const { return m_IsHiddenMode || m_Status == eRouterStatusProxy || m_Status == eRouterStatusStan; };
++			bool IsDirectPeerAllowed (const i2p::data::RouterInfo& router) const; // may we open a session to it?
+ 			i2p::crypto::NoiseSymmetricState& GetCurrentNoiseState () { return m_CurrentNoiseState; };
+ 
+ 			void UpdateNTCP2V6Address (const boost::asio::ip::address& host); // called from Daemon. TODO: remove
+diff --git a/libi2pd/SSU2.cpp b/libi2pd/SSU2.cpp
+index 3864b7ee..9f96e0be 100644
+--- a/libi2pd/SSU2.cpp
++++ b/libi2pd/SSU2.cpp
+@@ -924,7 +924,7 @@ namespace transport
+ 
+ 			if (isValidEndpoint) // we know endpoint
+ 				boost::asio::post (GetService (), [session]() { session->Connect (); });
+-			else if (address->UsesIntroducer ()) // we don't know endpoint yet
++			else if (address->UsesIntroducer () && !i2p::context.IsHidden ()) // we don't know endpoint yet; INIM fork F-14: no third router
+ 				boost::asio::post (GetService (), std::bind (&SSU2Server::ConnectThroughIntroducer, this, session));
+ 			else
+ 				return false;
+diff --git a/libi2pd/Transports.cpp b/libi2pd/Transports.cpp
+index 91fe3c08..62b85aad 100644
+--- a/libi2pd/Transports.cpp
++++ b/libi2pd/Transports.cpp
+@@ -531,6 +531,7 @@ namespace transport
+ 			{
+ 				auto r = netdb.FindRouter (ident);
+ 				if (r && (r->IsUnreachable () || !r->IsReachableFrom (i2p::context.GetRouterInfo ()) ||
++					!i2p::context.IsDirectPeerAllowed (*r) || // INIM fork F-14
+ 					(r->GetVersion () < i2p::data::NETDB_MIN_ALLOWED_VERSION && !r->IsHighBandwidth ())))
+ 					return nullptr; // router found but non-reachable or too old
+ 
+@@ -604,6 +605,14 @@ namespace transport
+ 				r->CancelBufferToDelete ();
+ 			}
+ 		}
++		if (peer->router && !i2p::context.IsDirectPeerAllowed (*peer->router)) // INIM fork F-14
++		{
++			LogPrint (eLogInfo, "Transports: Hidden router, no session to ", ident.ToBase64 ());
++			peer->Done ();
++			std::lock_guard<std::mutex> l(m_PeersMutex);
++			m_Peers.erase (ident);
++			return false;
++		}
+ 		if (peer->router) // we have RI already
+ 		{
+ 			if (peer->priority.empty ())
+@@ -1060,6 +1069,8 @@ namespace transport
+ 						auto r = i2p::data::netdb.FindRouter (ident);
+ 						if (r && !r->IsUpdated ()) r->ScheduleBufferToDelete ();
+ 					}
++					if (wasConnected && i2p::context.IsHidden ()) // INIM fork F-14: an inbound tunnel may end there
++						i2p::tunnel::tunnels.ManageTunnelPoolsSoon ();
+ 				}
+ 			}
+ 			if (IsCheckReserved ())
+@@ -1080,6 +1091,24 @@ namespace transport
+ 		});
+ 	}
+ 
++	bool Transports::HasSession (const i2p::data::IdentHash& ident) const
++	{
++		std::lock_guard<std::mutex> l(m_PeersMutex);
++		auto it = m_Peers.find (ident);
++		return it != m_Peers.end () && it->second->IsConnected ();
++	}
++
++	size_t Transports::GetNumSessions () const
++	{
++		std::lock_guard<std::mutex> l(m_PeersMutex);
++		return std::count_if (m_Peers.begin (), m_Peers.end (), [](const auto& it) { return it.second->IsConnected (); });
++	}
++
++	void Transports::OpenSession (const i2p::data::IdentHash& ident)
++	{
++		if (m_IsOnline && m_Service) SendMessages (ident, {});
++	}
++
+ 	bool Transports::IsConnected (const i2p::data::IdentHash& ident) const
+ 	{
+ 		std::lock_guard<std::mutex> l(m_PeersMutex);
+@@ -1348,7 +1377,7 @@ namespace transport
+ 				}
+ 				return true;
+ 			},
+-			i2p::context.IsLimitedConnectivity () ? nullptr : peerOrdering);
++			(i2p::context.IsLimitedConnectivity () && !i2p::context.IsHidden ()) ? nullptr : peerOrdering); // INIM fork F-14
+ 	}
+ 
+ 	void Transports::RestrictRoutesToFamilies(const std::vector<std::string_view>& families)
+@@ -1568,6 +1597,7 @@ namespace transport
+ 		bool ygg;      i2p::config::GetOption("meshnets.yggdrasil", ygg);
+ 		uint16_t port; i2p::config::GetOption("port", port);
+ 		bool stan;	   i2p::config::GetOption("stan", stan);
++		if (i2p::context.IsHidden ()) stan = true; // INIM fork F-14: no address published, no peer tests, no introducers
+ 
+ 		boost::asio::ip::address_v6 yggaddr;
+ 		if (ygg)
+diff --git a/libi2pd/Transports.h b/libi2pd/Transports.h
+index 59e3f08b..b7afd6ff 100644
+--- a/libi2pd/Transports.h
++++ b/libi2pd/Transports.h
+@@ -171,6 +171,9 @@ namespace transport
+ 			void PeerConnected (std::weak_ptr<TransportSession> session);
+ 			void PeerDisconnected (std::weak_ptr<TransportSession> session);
+ 			bool IsConnected (const i2p::data::IdentHash& ident) const;
++			bool HasSession (const i2p::data::IdentHash& ident) const; // INIM fork F-14: an established one
++			void OpenSession (const i2p::data::IdentHash& ident); // INIM fork F-14: without anything to send
++			size_t GetNumSessions () const; // INIM fork F-14: peers with an established one
+ 			void UpdatePeerParams (std::shared_ptr<const i2p::data::RouterInfo> r);
+ 
+ 			void UpdateSentBytes (uint64_t numBytes) { m_TotalSentBytes += numBytes; };
+diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
+index 392f02a5..47825d61 100644
+--- a/libi2pd/Tunnel.cpp
++++ b/libi2pd/Tunnel.cpp
+@@ -510,6 +510,13 @@ namespace tunnel
+ 	std::shared_ptr<TTunnel> Tunnels::GetRandomTunnel (const std::list<std::shared_ptr<TTunnel> >& tunnels)
+ 	{
+ 		if (tunnels.empty ()) return nullptr;
++		if (i2p::context.IsHidden ()) // INIM fork F-14: one without hops only if there is no other
++		{
++			std::vector<std::shared_ptr<TTunnel> > withHops;
++			for (auto& it: tunnels)
++				if (IsForOthers (it) && it->GetNumHops () > 0) withHops.push_back (it);
++			if (!withHops.empty ()) return withHops[m_Rng () % withHops.size ()];
++		}
+ 		auto ind = m_Rng () % tunnels.size ();
+ 		auto it = tunnels.begin ();
+ 		std::advance (it, ind);
+@@ -1028,8 +1035,33 @@ namespace tunnel
+ 		}
+ 	}
+ 
++	bool InboundTunnel::IsLinked () const
++	{
++		if (!i2p::context.IsHidden ()) return true;
++		auto router = GetLastRouter ();
++		return !router || i2p::transport::transports.HasSession (router->GetIdentHash ());
++	}
++
++	// INIM fork F-14: as long as an inbound tunnel of a hidden router lives, there is a session with
++	// its last router. That one would drop what arrives, or ask the network database for us
++	void Tunnels::LinkInboundTunnels ()
++	{
++		if (!i2p::context.IsHidden ()) return;
++		for (const auto& it: m_InboundTunnels)
++			if (!it->IsFailed () && !it->IsLinked ())
++			{
++				const auto& ident = it->GetLastRouter ()->GetIdentHash ();
++				if (!i2p::transport::transports.IsConnected (ident)) // not being opened already
++				{
++					LogPrint (eLogInfo, "Tunnel: Hidden router, session with ", ident.ToBase64 (), " again for inbound tunnel ", it->GetTunnelID ());
++					i2p::transport::transports.OpenSession (ident);
++				}
++			}
++	}
++
+ 	void Tunnels::ManageTunnelPools (uint64_t ts)
+ 	{
++		LinkInboundTunnels ();
+ 		std::unique_lock<std::mutex> l(m_PoolsMutex);
+ 		for (auto& pool : m_Pools)
+ 		{
+diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
+index a6de3985..62969628 100644
+--- a/libi2pd/Tunnel.h
++++ b/libi2pd/Tunnel.h
+@@ -99,6 +99,9 @@ namespace tunnel
+ 			bool IsRecreated () const { return m_IsRecreated; };
+ 			void SetRecreated (bool recreated) { m_IsRecreated = recreated; };
+ 			int GetNumHops () const { return m_Hops.size (); };
++			// INIM fork F-14: the router of an established tunnel farthest from its gateway, null without hops
++			std::shared_ptr<const i2p::data::IdentityEx> GetLastRouter () const { return m_Hops.empty () ? nullptr : m_Hops.front ().ident; };
++			void AddHopForTest (std::shared_ptr<const i2p::data::IdentityEx> ident) { m_Hops.emplace_back ().ident = ident; };
+ 			virtual bool IsInbound() const = 0;
+ 			virtual bool Recreate () = 0;
+ 
+@@ -174,6 +177,9 @@ namespace tunnel
+ 			virtual size_t GetNumReceivedBytes () const { return m_Endpoint.GetNumReceivedBytes (); };
+ 			bool IsInbound() const override { return true; }
+ 			bool Recreate () override;
++			// INIM fork F-14: nobody can open a session to a hidden router; without one its last
++			// router has nowhere to pass on what comes through
++			bool IsLinked () const;
+ 
+ 			// override TunnelBase
+ 			void Cleanup () override { m_Endpoint.Cleanup (); };
+@@ -286,6 +292,7 @@ namespace tunnel
+ 			template<class PendingTunnels>
+ 			void ManagePendingTunnels (PendingTunnels& pendingTunnels, uint64_t ts);
+ 			void ManageTunnelPools (uint64_t ts);
++			void LinkInboundTunnels (); // INIM fork F-14
+ 
+ 			std::shared_ptr<ZeroHopsInboundTunnel> CreateZeroHopsInboundTunnel (std::shared_ptr<TunnelPool> pool);
+ 			std::shared_ptr<ZeroHopsOutboundTunnel> CreateZeroHopsOutboundTunnel (std::shared_ptr<TunnelPool> pool);
+diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
+index 4165e92e..002f6a40 100644
+--- a/libi2pd/TunnelPool.cpp
++++ b/libi2pd/TunnelPool.cpp
+@@ -247,6 +247,9 @@ namespace tunnel
+ 		return GetNextTunnel (m_InboundTunnels, excluded, compatible);
+ 	}
+ 
++	static bool IsLinked (const std::shared_ptr<InboundTunnel>& tunnel) { return tunnel->IsLinked (); } // INIM fork F-14
++	static bool IsLinked (const std::shared_ptr<OutboundTunnel>&) { return true; }
++
+ 	template<class TTunnels>
+ 	typename TTunnels::value_type TunnelPool::GetNextTunnel (TTunnels& tunnels,
+ 		typename TTunnels::value_type excluded, i2p::data::RouterInfo::CompatibleTransports compatible)
+@@ -257,7 +260,7 @@ namespace tunnel
+ 		typename TTunnels::value_type tunnel = nullptr;
+ 		for (const auto& it: tunnels)
+ 		{
+-			if (it->IsEstablished () && it != excluded && (compatible & it->GetFarEndTransports ()))
++			if (it->IsEstablished () && it != excluded && (compatible & it->GetFarEndTransports ()) && IsLinked (it))
+ 			{
+ 				if (it->IsSlow () || (HasLatencyRequirement() && it->LatencyIsKnown() &&
+ 					!it->LatencyFitsRange(m_MinLatency, m_MaxLatency)))
+@@ -275,7 +278,7 @@ namespace tunnel
+ 			ind = m_Rng () % (tunnels.size ()/2 + 1), i = 0;
+ 			for (const auto& it: tunnels)
+ 			{
+-				if (it->IsEstablished () && it != excluded)
++				if (it->IsEstablished () && it != excluded && IsLinked (it))
+ 				{
+ 					tunnel = it;
+ 					i++;
+@@ -429,12 +432,24 @@ namespace tunnel
+ 		}
+ 		if (outboundTunnels.empty ()) return;
+ 		std::shuffle (outboundTunnels.begin(), outboundTunnels.end(), tunnels.GetRng ());
+-		std::vector<std::shared_ptr<InboundTunnel> > inboundTunnels;
++		std::vector<std::shared_ptr<InboundTunnel> > inboundTunnels, unlinked;
+ 		{
+ 			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
+ 			for (auto& it: m_InboundTunnels)
+ 				if (it->IsEstablished ())
+-					inboundTunnels.push_back (it);
++				{
++					if (it->IsLinked ())
++						inboundTunnels.push_back (it);
++					else // INIM fork F-14: failed without a test; that would only make its last router look for us
++						unlinked.push_back (it);
++				}
++		}
++		for (auto& it: unlinked)
++		{
++			uint32_t msgID;
++			RAND_bytes ((uint8_t *)&msgID, 4);
++			std::unique_lock<std::mutex> l(m_TestsMutex);
++			m_Tests[msgID] = std::make_pair (nullptr, it);
+ 		}
+ 		if (inboundTunnels.empty ()) return;
+ 		std::shuffle (inboundTunnels.begin(), inboundTunnels.end(), tunnels.GetRng ());
+@@ -502,6 +517,7 @@ namespace tunnel
+ 		{
+ 			if (!m_LocalDestination || !m_LocalDestination->IsIdling ())
+ 			{
++				m_IsRetrySoon = false;
+ 				CreateTunnels (ts);
+ 				TestTunnels (ts);
+ 				m_InboundPeerOrdering.CleanUp (ts);
+@@ -509,6 +525,11 @@ namespace tunnel
+ 			}
+ 			m_NextManageTime = ts + TUNNEL_POOL_MANAGE_INTERVAL + (tunnels.GetRng ()() % TUNNEL_POOL_MANAGE_INTERVAL)/2;
+ 		}
++		else if (m_IsRetrySoon) // INIM fork F-14: at the next pass over the pools; the tunnels are not tested then
++		{
++			m_IsRetrySoon = false;
++			CreateTunnels (ts);
++		}
+ 	}
+ 
+ 	void TunnelPool::ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg)
+@@ -592,7 +613,7 @@ namespace tunnel
+ 	std::shared_ptr<const i2p::data::RouterInfo> TunnelPool::SelectNextHop (std::shared_ptr<const i2p::data::RouterInfo> prevHop,
+ 		bool reverse, bool endpoint)
+ 	{
+-		bool tryClient = !IsExploratory () && !i2p::context.IsLimitedConnectivity ();
++		bool tryClient = !IsExploratory () && (!i2p::context.IsLimitedConnectivity () || i2p::context.IsHidden ()); // INIM fork F-14
+ 		std::shared_ptr<const i2p::data::RouterInfo> hop;
+ 		for (int i = 0; i < TUNNEL_POOL_MAX_HOP_SELECTION_ATTEMPTS; i++)
+ 		{
+@@ -617,6 +638,35 @@ namespace tunnel
+ 		return hop;
+ 	}
+ 
++	// INIM fork F-14: nobody can open a session to a hidden router, so the last router of an
++	// inbound tunnel is one we are connected to. A fast one at its place in this pool's order if
++	// there is one, then any at its place, then any
++	std::shared_ptr<const i2p::data::RouterInfo> TunnelPool::SelectConnectedHop (int numHops)
++	{
++		for (int i = m_IsHighBandwidth ? 0 : 1; i < 3; i++)
++		{
++			auto r = i2p::transport::transports.GetRandomPeer (!i, i < 2 ? GetPeerOrdering (true) : nullptr);
++			if (r && r->IsECIES () && (!r->HasProfile () || !r->GetProfile ()->IsBad ()) &&
++				(numHops > 1 || (r->IsV4 () && r->IsPublished (true)))) // the first of an inbound tunnel must be published ipv4
++				return r;
++		}
++		return nullptr;
++	}
++
++	// INIM fork F-14: a build request sent through a tunnel without hops goes from us to the far
++	// end of the new tunnel, an answer through one comes from there: a router that is to know
++	// nothing of us. A destination's tunnels are built through its own or exploratory ones: one
++	// that we built at the start has a single hop, which would see our address and the
++	// beginning of the destination's tunnel
++	bool TunnelPool::CanBuildThrough (std::shared_ptr<const Tunnel> tunnel, int numHops) const
++	{
++		if (!i2p::context.IsHidden ()) return true;
++		if (numHops > 1 && (!tunnel || !tunnel->GetNumHops ())) return false;
++		if (IsExploratory () || !numHops) return true;
++		auto pool = tunnel ? tunnel->GetTunnelPool ().get () : nullptr;
++		return pool && (pool == this || pool == tunnels.GetExploratoryPool ().get ());
++	}
++
+ 	bool TunnelPool::StandardSelectPeers(Path & path, int numHops, bool inbound, SelectHopFunc nextHop)
+ 	{
+ 		int start = 0;
+@@ -631,6 +681,19 @@ namespace tunnel
+ 			prevHop = hop;
+ 			start++;
+ 		}
++		else if (inbound && i2p::context.IsHidden ()) // INIM fork F-14
++		{
++			auto hop = SelectConnectedHop (numHops);
++			if (!hop)
++			{
++				LogPrint (eLogInfo, "Tunnels: Hidden router, no connected peer for an inbound tunnel yet");
++				m_IsRetrySoon = true;
++				return false;
++			}
++			path.Add (hop);
++			prevHop = hop;
++			start++;
++		}
+ 		else if (i2p::transport::transports.GetNumPeers () > 100 ||
+ 			(inbound && (i2p::transport::transports.GetNumPeers () > 25 ||
+             (i2p::context.IsLimitedConnectivity () && i2p::transport::transports.GetNumPeers () > 0))))
+@@ -781,6 +844,7 @@ namespace tunnel
+ 					GetNextOutboundTunnel (nullptr, path.farEndTransports) : nullptr;
+ 			if (!outboundTunnel)
+ 				outboundTunnel = tunnels.GetNextOutboundTunnel ();
++			if (!CanBuildThrough (outboundTunnel, path.peers.size ())) { m_IsRetrySoon = true; return; }
+ 			std::shared_ptr<TunnelConfig> config;
+ 			if (m_NumInboundHops > 0)
+ 			{
+@@ -791,7 +855,7 @@ namespace tunnel
+ 			if (tunnel->IsEstablished ()) // zero hops
+ 				TunnelCreated (tunnel);
+ 		}
+-		else
++		else if (!m_IsRetrySoon) // INIM fork F-14: said already
+ 			LogPrint (eLogError, "Tunnels: Can't create inbound tunnel, no peers available");
+ 	}
+ 
+@@ -815,6 +879,7 @@ namespace tunnel
+ 		}
+ 		if (!m_NumInboundHops || config)
+ 		{
++			if (config && !CanBuildThrough (outboundTunnel, config->GetNumHops ())) return;
+ 			auto newTunnel = tunnels.CreateInboundTunnel (config, shared_from_this(), outboundTunnel);
+ 			if (newTunnel->IsEstablished ()) // zero hops
+ 				TunnelCreated (newTunnel);
+@@ -840,6 +905,7 @@ namespace tunnel
+ 				LogPrint (eLogError, "Tunnels: Can't create outbound tunnel, no inbound tunnels found");
+ 				return;
+ 			}
++			if (!CanBuildThrough (inboundTunnel, path.peers.size ())) { m_IsRetrySoon = true; return; }
+ 
+ 			std::shared_ptr<TunnelConfig> config;
+ 			if (m_NumOutboundHops > 0)
+@@ -880,6 +946,7 @@ namespace tunnel
+ 				if (peers.size () && ValidatePeers (peers))
+ 					config = std::make_shared<TunnelConfig>(peers, inboundTunnel->GetNextTunnelID (),
+ 						inboundTunnel->GetNextIdentHash (), tunnel->GetFarEndTransports ());
++				if (config && !CanBuildThrough (inboundTunnel, peers.size ())) return;
+ 			}
+ 			if (!m_NumOutboundHops || config)
+ 			{
+diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
+index c662cf49..ee56f713 100644
+--- a/libi2pd/TunnelPool.h
++++ b/libi2pd/TunnelPool.h
+@@ -87,6 +87,7 @@ namespace tunnel
+ 				i2p::data::RouterInfo::CompatibleTransports compatible = i2p::data::RouterInfo::eAllTransports);
+ 			std::pair<std::shared_ptr<OutboundTunnel>, bool> GetNewOutboundTunnel (std::shared_ptr<OutboundTunnel> old);
+ 			void ManageTunnels (uint64_t ts);
++			bool CanBuildThrough (std::shared_ptr<const Tunnel> tunnel, int numHops) const; // INIM fork F-14: one of numHops
+ 			void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
+ 			void ProcessDeliveryStatus (std::shared_ptr<I2NPMessage> msg);
+ 			void ProcessTunnelTest (std::shared_ptr<I2NPMessage> msg);
+@@ -138,6 +139,7 @@ namespace tunnel
+ 			bool SelectExplicitPeers (Path& path, bool isInbound);
+ 			bool ValidatePeers (std::vector<std::shared_ptr<const i2p::data::IdentityEx> >& peers) const;
+ 			std::shared_ptr<const i2p::data::RouterInfo> SelectTrustedRouter (bool inbound) const;
++			std::shared_ptr<const i2p::data::RouterInfo> SelectConnectedHop (int numHops); // INIM fork F-14
+ 
+ 		private:
+ 
+@@ -163,6 +165,7 @@ namespace tunnel
+ 			i2p::data::PeerOrdering * GetPeerOrdering (bool isInbound)
+ 				{ return m_IsQuickBuild ? nullptr : (isInbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering); };
+ 			std::atomic<bool> m_IsQuickBuild{false}; // INIM fork F-13
++			std::atomic<bool> m_IsRetrySoon{false}; // INIM fork F-14: a hidden router had no session to build with
+ 			uint64_t m_NextQuickBuildTime = 0; // in seconds, INIM fork F-13; tunnels' thread
+ 
+ 			int m_MinLatency = 0; // if > 0 this tunnel pool will try building tunnels with minimum latency by ms
+diff --git a/libi2pd_client/InimControl.cpp b/libi2pd_client/InimControl.cpp
+index 7e8dab0e..80c0cf7c 100644
+--- a/libi2pd_client/InimControl.cpp
++++ b/libi2pd_client/InimControl.cpp
+@@ -117,7 +117,9 @@ namespace client
+ 			r.Set ("enabled", Value::Bool (s.accepts)).Set ("share", Value::Uint (s.share))
+ 			 .Set ("max_tunnels", Value::Uint (s.maxTunnels)).Set ("transit_tunnels", Value::Uint (s.transitTunnels))
+ 			 .Set ("congestion", Value::Text (congestion)).Set ("bandwidth", Value::Uint (s.bandwidth))
+-			 .Set ("accepted", Value::Uint (s.accepted)).Set ("declined", Value::Uint (s.declined));
++			 .Set ("accepted", Value::Uint (s.accepted)).Set ("declined", Value::Uint (s.declined))
++			 .Set ("routers", Value::Uint (s.routers)).Set ("reachable", Value::Uint (s.reachable)) // F-14
++			 .Set ("sessions", Value::Uint (s.sessions));
+ 			return r;
+ 		}
+ 
+diff --git a/tests/.gitignore b/tests/.gitignore
+index 5c3ba00b..64fe6eec 100644
+--- a/tests/.gitignore
++++ b/tests/.gitignore
+@@ -25,3 +25,4 @@
+ /test-leaseset-limits
+ /test-stripped-surfaces
+ /test-embed
++/test-hidden-router
+diff --git a/tests/Makefile b/tests/Makefile
+index a94c54f9..b7aafd51 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -30,7 +30,8 @@ TESTS = \
+ 	test-open-hash \
+ 	test-tunnel-build-path \
+ 	test-queue-wait \
+-	test-netdb
++	test-netdb \
++	test-hidden-router
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -192,6 +193,10 @@ test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
+ test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork F-14 (docs/plans/f14-hidden-router.md, rows HR1-HR9)
++test-hidden-router: test-hidden-router.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
+diff --git a/tests/test-hidden-router.cpp b/tests/test-hidden-router.cpp
+new file mode 100644
+index 00000000..412127f1
+--- /dev/null
++++ b/tests/test-hidden-router.cpp
+@@ -0,0 +1,325 @@
++// INIM fork F-14: a hidden router (INIM docs/plans/f14-hidden-router.md, rows HR1-HR9, HR11).
++// No network. How tunnels are built, what the other routers learn and that floodfills learn
++// nothing: e1 stand, mode hr1.
++//  HR1) not hidden: identity and keys are kept in files and are the same after a restart;
++//  HR2) hidden: another identity and other keys at every start, no file with any of them nor a
++//       profile of a neighbour, and the files of a time when the router was not hidden stay as
++//       they are;
++//  HR3) hidden: the RouterInfo has no address, port or introducer although the configuration
++//       publishes both transports, and says U and G; no flag H (the design tells why);
++//  HR4) nothing found out later changes that: reachable, an address, a port, an introducer;
++//  HR5) a session may be opened to a router with an address of its own that is no floodfill;
++//  HR6) a router chosen from the network database as our neighbour is such a one, the next
++//       ones are any;
++//  HR7) no transit, also when asked for; the router says how many others it knows and how many
++//       of them can be its neighbours;
++//  HR8) no tunnel is built through one without hops, except one of a single hop; those of a
++//       destination only through its own or exploratory ones;
++//  HR9) the control group for HR3-HR8 and HR11: not hidden;
++//  HR11) an inbound tunnel serves only while there is a session with its last router.
++#include <cassert>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include "Config.h"
++#include "FS.h"
++#include "Identity.h"
++#include "Log.h"
++#include "NetDb.hpp"
++#include "RouterContext.h"
++#include "RouterInfo.h"
++#include "Timestamp.h"
++#include "Transports.h"
++#include "Tunnel.h"
++#include "TunnelPool.h"
++
++using namespace i2p::data;
++typedef std::vector<uint8_t> Bytes;
++
++static int g_Checks = 0;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x << std::endl; _exit (1); } g_Checks++; } while (0)
++
++static std::string g_Dir;
++
++// ---- another router's RouterInfo ----
++enum Kind { eFloodfill, eRelay, eIntroduced };
++static Bytes BuildRouterInfo (const PrivateKeys& keys, Kind kind, int n)
++{
++	Bytes b (keys.GetPublic ()->GetFullLen ());
++	keys.GetPublic ()->ToBuffer (b.data (), b.size ());
++	auto put16 = [&](int v) { b.push_back (v >> 8); b.push_back (v & 0xFF); };
++	auto str = [](Bytes& to, const std::string& s) { to.push_back (s.size ()); to.insert (to.end (), s.begin (), s.end ()); };
++	auto mapping = [&](const std::map<std::string, std::string>& m)
++	{
++		Bytes p;
++		for (auto& it: m) { str (p, it.first); p.push_back ('='); str (p, it.second); p.push_back (';'); }
++		put16 (p.size ());
++		b.insert (b.end (), p.begin (), p.end ());
++	};
++	uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
++	for (int i = 7; i >= 0; i--) b.push_back (ts >> (8*i));
++	b.push_back (2);
++	uint8_t s[32], iv[32]; RAND_bytes (s, 32); s[31] &= 0x7F; RAND_bytes (iv, 32);
++	for (int i = 0; i < 2; i++)
++	{
++		bool isSSU2 = i, isPublished = kind != eIntroduced;
++		b.push_back (isPublished ? 3 : 14);
++		for (int j = 0; j < 8; j++) b.push_back (0);
++		str (b, isSSU2 ? "SSU2" : "NTCP2");
++		std::map<std::string, std::string> m = { { "s", ByteStreamToBase64 (s, 32) }, { "v", "2" }, { "caps", isPublished && isSSU2 ? "B4" : "4" } };
++		if (isPublished) { m["host"] = std::to_string (20 + n/200) + "." + std::to_string (n%200) + ".7.7"; m["port"] = "12345"; }
++		if (isSSU2 || isPublished) m["i"] = ByteStreamToBase64 (iv, isSSU2 ? 32 : 16);
++		if (isSSU2 && !isPublished)
++		{
++			m["ih0"] = ByteStreamToBase64 (iv, 32); m["itag0"] = "77";
++			m["iexp0"] = std::to_string (ts/1000 + 3600);
++		}
++		mapping (m);
++	}
++	b.push_back (0);
++	mapping ({ { "caps", kind == eFloodfill ? "XfR" : (kind == eRelay ? "XR" : "XU") }, { "netId", "2" }, { "router.version", "0.9.66" } });
++	Bytes sig (keys.GetSignatureLen ());
++	keys.Sign (b.data (), b.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	return b;
++}
++
++static std::shared_ptr<const RouterInfo> NewRouter (Kind kind, int n)
++{
++	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	auto ri = BuildRouterInfo (keys, kind, n);
++	auto r = netdb.AddRouterInfo (ri.data (), ri.size ());
++	CHECK (r && r->IsDeclaredFloodfill () == (kind == eFloodfill));
++	return r;
++}
++
++// ---- our own ----
++static bool Has (const std::string& name) { struct stat st; return !stat ((g_Dir + "/" + name).c_str (), &st); }
++static std::string Read (const std::string& name)
++{
++	std::ifstream f (g_Dir + "/" + name, std::ifstream::binary);
++	std::stringstream s; s << f.rdbuf (); return s.str ();
++}
++
++static int NumProfiles ()
++{
++	int num = 0;
++	for (auto& it: std::filesystem::recursive_directory_iterator (g_Dir + "/peerProfiles"))
++		if (it.is_regular_file ()) num++;
++	return num;
++}
++
++static std::string OwnRouterInfo ()
++{
++	auto buf = i2p::context.CopyRouterInfoBuffer ();
++	return std::string ((const char *)buf->data (), i2p::context.GetRouterInfo ().GetBufferLen ());
++}
++
++static std::string OwnCaps () { return i2p::context.GetRouterInfo ().GetProperty ("caps"); }
++
++static void Start (bool isHidden) // as the daemon does
++{
++	std::string dir = "--datadir=" + g_Dir;
++	std::string seed = "--reseed.zipfile=" + g_Dir + "/none.zip"; // nothing is asked of the clearnet
++	const char * argv[] = { "test", dir.c_str (), seed.c_str (), "--reseed.threshold=0", "--host=93.184.216.34", "--port=23456",
++		"--ntcp2.published=true", "--ssu2.published=true" };
++	i2p::config::Init ();
++	i2p::config::ParseCmdline (sizeof (argv)/sizeof (argv[0]), (char **)argv);
++	i2p::config::Finalize ();
++	i2p::fs::DetectDataDir (g_Dir, false);
++	i2p::fs::Init ();
++	i2p::context.SetHidden (isHidden);
++	i2p::context.Init ();
++	i2p::transport::InitTransports ();
++	i2p::context.SetFloodfill (false);
++	i2p::context.SetAcceptsTunnels (!isHidden);
++	i2p::context.SetBandwidth ('X');
++}
++
++static std::string InChild (bool isHidden, bool withChecks = false); // identity and static keys
++
++static void Check (bool isHidden)
++{
++	auto isClean = [&]()
++	{
++		auto ri = OwnRouterInfo ();
++		for (auto it: { "host", "port", "ih0", "itag0", "iexp0", "93.184.216.34" })
++			if (ri.find (std::string (it) + (isdigit (it[0]) ? "" : "=")) != std::string::npos) return false;
++		RouterInfo parsed ((const uint8_t *)ri.data (), ri.size ());
++		auto caps = OwnCaps ();
++		return !parsed.IsUnreachable () && parsed.HasValidAddresses () && !parsed.IsPublished (true) && !parsed.IsPublished (false) &&
++			caps.find ('U') != std::string::npos && caps.find ('G') != std::string::npos && caps.find_first_of ("RfH") == std::string::npos;
++	};
++	// HR3
++	i2p::context.SetTransitPolicy (!isHidden, 50, 100, nullptr);
++	i2p::context.SetStatus (isHidden ? i2p::context.GetStatus () : i2p::eRouterStatusOK);
++	CHECK (isClean () == isHidden);
++	// HR4
++	i2p::context.SetStatus (i2p::eRouterStatusOK); CHECK (isClean () == isHidden);
++	i2p::context.SetStatusV6 (i2p::eRouterStatusOK); CHECK (isClean () == isHidden);
++	i2p::context.UpdateAddress (boost::asio::ip::make_address ("93.184.216.35")); CHECK (isClean () == isHidden);
++	i2p::context.PublishNTCP2Address (4444, true, true, true, false, 2); CHECK (isClean () == isHidden);
++	i2p::context.PublishSSU2Address (4444, true, true, true, 2); CHECK (isClean () == isHidden);
++	if (isHidden)
++	{
++		i2p::context.SetStatus (i2p::eRouterStatusFirewalled); CHECK (isClean ());
++		RouterInfo::Introducer intro; RAND_bytes (intro.iH, 32); intro.iTag = 5; intro.iExp = i2p::util::GetSecondsSinceEpoch () + 1000;
++		CHECK (!i2p::context.AddSSU2Introducer (intro, true) && isClean ());
++	}
++	CHECK (i2p::context.IsLimitedConnectivity () == isHidden);
++
++	// HR5
++	netdb.Start (); // it reseeds from an empty archive, see Start ()
++	std::vector<std::shared_ptr<const RouterInfo> > ffs, relays, introduced;
++	int n = 0;
++	for (int i = 0; i < 60; i++) ffs.push_back (NewRouter (eFloodfill, n++));
++	for (int i = 0; i < 20; i++) relays.push_back (NewRouter (eRelay, n++));
++	for (int i = 0; i < 20; i++) introduced.push_back (NewRouter (eIntroduced, n++));
++	for (auto& it: ffs) CHECK (i2p::context.IsDirectPeerAllowed (*it) == !isHidden);
++	for (auto& it: relays) CHECK (i2p::context.IsDirectPeerAllowed (*it));
++	for (auto& it: introduced) CHECK (i2p::context.IsDirectPeerAllowed (*it) == !isHidden);
++
++	// HR6
++	auto us = i2p::context.GetSharedRouterInfo ();
++	std::set<IdentHash> relay; for (auto& it: relays) relay.insert (it->GetIdentHash ());
++	int numRelays = 0, numOthers = 0, numNext = 0;
++	for (int i = 0; i < 400; i++)
++	{
++		auto r = (i & 1) ? netdb.GetRandomRouter (us, false, false, false) : netdb.GetHighBandwidthRandomRouter (us, false, false);
++		if (r) { if (relay.count (r->GetIdentHash ())) numRelays++; else numOthers++; }
++		auto next = netdb.GetRandomRouter (relays[0], false, false, false);
++		if (next && next->IsDeclaredFloodfill ()) numNext++;
++	}
++	CHECK (numRelays > 0 && (numOthers > 0) == !isHidden);
++	CHECK (numNext > 100);
++
++	// HR7
++	i2p::RouterContext::TransitState state;
++	i2p::context.SetTransitPolicy (true, 50, 100, [&](const i2p::RouterContext::TransitState& s) { state = s; });
++	CHECK (state.accepts == !isHidden && i2p::context.AcceptsTunnels () == !isHidden);
++	CHECK (state.routers == 100 && state.reachable == (isHidden ? 20 : 100) && !state.sessions);
++
++	// HR8
++	using namespace i2p::tunnel;
++	auto exploratory = tunnels.CreateTunnelPool (2, 2, 2, 2, 0, 0, false),
++		lane = tunnels.CreateTunnelPool (2, 2, 2, 2, 0, 0, false), other = tunnels.CreateTunnelPool (2, 2, 2, 2, 0, 0, false);
++	exploratory->SetLocalDestination (i2p::context.GetSharedDestination ());
++	tunnels.SetExploratoryPoolForTest (exploratory);
++	auto zero = std::make_shared<ZeroHopsInboundTunnel> ();
++	CHECK (exploratory->CanBuildThrough (zero, 1));
++	CHECK (exploratory->CanBuildThrough (zero, 2) == !isHidden);
++	CHECK (exploratory->CanBuildThrough (nullptr, 2) == !isHidden);
++	CHECK (lane->CanBuildThrough (zero, 1) == !isHidden); // built at the start, of no pool
++	for (auto& it: { exploratory, lane, other })
++	{
++		zero->SetTunnelPool (it);
++		CHECK (lane->CanBuildThrough (zero, 1) == (it != other || !isHidden));
++	}
++	zero->SetTunnelPool (nullptr);
++
++	// HR11
++	auto in = std::make_shared<InboundTunnel> (std::make_shared<ZeroHopsTunnelConfig> ());
++	in->AddHopForTest (relays[0]->GetRouterIdentity ()); // the last router
++	in->AddHopForTest (relays[1]->GetRouterIdentity ());
++	in->SetTunnelPool (lane);
++	in->SetState (eTunnelStateEstablished);
++	lane->TunnelCreated (in);
++	CHECK (in->IsLinked () == !isHidden && zero->IsLinked ());
++	CHECK (lane->GetNextInboundTunnel () == (isHidden ? nullptr : in));
++
++	// HR2, the profiles
++	for (auto& it: relays) it->GetProfile ()->Connected ();
++	netdb.Stop ();
++	CHECK (NumProfiles () == (isHidden ? 0 : 20));
++}
++
++static std::string Names () // what a neighbour can know the router by
++{
++	return i2p::context.GetIdentHash ().ToBase64 () + " " +
++		ByteStreamToBase64 (i2p::context.GetNTCP2StaticPublicKey (), 32) + " " +
++		ByteStreamToBase64 (i2p::context.GetSSU2StaticPublicKey (), 32);
++}
++
++static std::string InChild (bool isHidden, bool withChecks)
++{
++	int p[2]; CHECK (!pipe (p));
++	auto pid = fork ();
++	if (!pid)
++	{
++		Start (isHidden);
++		std::string s = Names ();
++		if (withChecks) Check (isHidden);
++		else
++		{
++			// and once more in the same process
++			i2p::context.Init ();
++			i2p::transport::InitTransports ();
++			if (isHidden) s += " " + Names ();
++			else CHECK (Names () == s);
++			CHECK ((OwnCaps ().find ('U') != std::string::npos) == isHidden);
++			CHECK ((OwnRouterInfo ().find ("93.184.216.34") == std::string::npos) == isHidden);
++		}
++		s += " " + std::to_string (g_Checks) + "\n";
++		if (write (p[1], s.data (), s.size ()) != (ssize_t)s.size ()) _exit (3);
++		sleep (1); // router.info is written by a thread of its own
++		_exit (0);
++	}
++	close (p[1]);
++	std::string out; char buf[512]; ssize_t l;
++	while ((l = read (p[0], buf, sizeof (buf))) > 0) out.append (buf, l);
++	close (p[0]);
++	int status = 0; waitpid (pid, &status, 0);
++	CHECK (WIFEXITED (status) && !WEXITSTATUS (status));
++	auto pos = out.rfind (' ');
++	g_Checks += atoi (out.c_str () + pos);
++	return out.substr (0, pos);
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	char dir[] = "/tmp/inim-hidden-XXXXXX";
++	g_Dir = mkdtemp (dir);
++	static const char * files[] = { "router.keys", "ntcp2.keys", "ssu2.keys", "router.info" };
++
++	auto h1 = InChild (true), h2 = InChild (true);
++	CHECK (h1.size () > 100 && h2.size () > 100);
++	{
++		std::set<std::string> parts;
++		std::stringstream s (h1 + " " + h2); std::string part;
++		while (s >> part) parts.insert (part);
++		CHECK (parts.size () == 12); // four starts, two of them in one process: nothing in common
++	}
++	for (auto it: files) CHECK (!Has (it));
++	auto o1 = InChild (false), o2 = InChild (false);
++	CHECK (o1 == o2 && o1 != h1);
++	std::cout << "HR1) not hidden: the same identity and keys after a restart" << std::endl;
++	std::string before;
++	for (auto it: files) { CHECK (Has (it)); if (strcmp (it, "router.info")) before += Read (it); }
++	auto info = Read ("router.info");
++	CHECK (InChild (true) != o1);
++	std::string after;
++	for (auto it: files) if (strcmp (it, "router.info")) after += Read (it);
++	CHECK (before == after && info == Read ("router.info"));
++	CHECK (InChild (false) == o1);
++	std::cout << "HR2) hidden: new ones at every start, nothing of them on the disk" << std::endl;
++	InChild (true, true);
++	std::cout << "HR3-HR8, HR11) hidden: the RouterInfo, the neighbours, no transit, the tunnels" << std::endl;
++	InChild (false, true);
++	std::cout << "HR9) not hidden: the opposite of each" << std::endl;
++	std::filesystem::remove_all (g_Dir);
++	std::cout << "test-hidden-router: all checks passed (" << g_Checks << ")" << std::endl;
++	return 0;
++}
+diff --git a/tests/test-transit.cpp b/tests/test-transit.cpp
+index e1becef1..144fca32 100644
+--- a/tests/test-transit.cpp
++++ b/tests/test-transit.cpp
+@@ -159,11 +159,11 @@ static void CheckState (const Value& r, const Policy& p)
+ 	CHECK (Bool (r, "enabled") == p.accepts);
+ 	CHECK (Uint (r, "share") == (uint64_t)p.share);
+ 	CHECK (Uint (r, "max_tunnels") == p.maxTunnels);
+-	for (const char * k: { "transit_tunnels", "bandwidth", "accepted", "declined" })
++	for (const char * k: { "transit_tunnels", "bandwidth", "accepted", "declined", "routers", "reachable", "sessions" })
+ 		CHECK (IsUintField (r, k));
+ 	auto c = Text (r, "congestion");
+ 	CHECK (c == "low" || c == "medium" || c == "high" || c == "reject_all");
+-	CHECK (r.GetMap ().size () == 11); // t, id, ok + the eight state fields
++	CHECK (r.GetMap ().size () == 14); // t, id, ok + the eleven state fields
+ }
+ 
+ static void CheckEvent (const Value& ev, const Policy& p, const char * reason, uint64_t seq)
+-- 
+2.43.0
+
