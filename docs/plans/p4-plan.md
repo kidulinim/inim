@@ -266,6 +266,8 @@ audit (strace) over `inimd` and its router (the D07 carry-over).
 (b) The real I2P network: two `inimd` on a CI runner, each with its own
 router, reseeded from the real network: enrollment and messages both ways;
 the measurements of §7. Row D07.
+Two patches (2026-12-25, [p4-end-to-end.md](p4-end-to-end.md)): **6a** the
+stand (rows WE1 … WE13, the audit WA1 … WA5), **6b** the workflow `real-net`.
 
 **Order.** WP1 → WP2 → WP3 → WP5 → WP6; WP4's logic runs on the simulated
 network in parallel with WP2/WP3 and joins at WP3. One work package per
@@ -282,7 +284,8 @@ patch where possible, each with its own CI run of record and close-out.
   `build-els` to the Rust builder (ADR-018 C-7); unset, nothing changes.
 - The real-network job (WP6 b) runs on demand and on a schedule that spans
   00:00 UTC (for the daily window, C-5). Its evidence goes to `ci-evidence`
-  like every run of record.
+  like every run of record. (Workflow `real-net`: at a push of a branch
+  `l3/p4-wp6*`, by hand, every evening from 20:17 UTC.)
 
 ## 7. Measurements on the real network (WP6 b)
 
@@ -293,7 +296,7 @@ patch where possible, each with its own CI run of record and close-out.
 | Time from invitation import to established conversation; from link request to established after acceptance | user-visible numbers for the UI and docs |
 | `leaseset_verified` after a republish; revocation `router_confirmed` time | §7.9 B on the real network (E-5 was loopback) |
 | Time to find a person by npub; the share of floodfills that keep a request put days ahead, and how many of them are lost in a day | D11, ADR-024: the seven days ahead, the two copies and the three floodfills per slot rest on models |
-| Tunnels and enrollment of a router that does not publish its RouterInfo | F-14 (before Phase 7) |
+| Tunnels and enrollment of a router that does not publish its RouterInfo | F-14 (before Phase 7); not in WP6: the fork cannot do it yet, it is measured with the F-14 patch by the same workflow (`real-net`) |
 
 ## 8. Risks
 

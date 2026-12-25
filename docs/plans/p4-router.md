@@ -101,4 +101,4 @@ in the profile (onboarding, Phase 7): the flags (or `INIM_ROUTER`,
 every start; after the first reseed the router keeps its peers in
 `router/data/netDb`. The install layout of the router binary is a packaging
 question (`--router` is explicit). The E-9 traffic audit over `inimd` and its
-router is WP6 (D07).
+router is WP6 patch 6a ([p4-end-to-end.md](p4-end-to-end.md) §2).

@@ -29,10 +29,12 @@ name: build-core
 #           in the tree); inimd running the router as its child (WP5a,
 #           crates/inimd/tests/router.rs, no stand)
 #           (crates/ci/p4-stand.sh); discovery by npub on its own stand
-#           (WP4 D10.2, stand_box.rs). Three parts side by side.
+#           (WP4 D10.2, stand_box.rs); the whole path through inimd, two of
+#           them with routers of their own under strace, on its own stand
+#           (WP6 6a, e2e_full.rs, wp6-audit.py). Three parts side by side.
 #   p4-evidence — puts the output of the three parts together
 #           (crates/ci/p4-collect.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P16
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P17
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # A patch runs on a branch l3/<name> before it comes to main
@@ -205,8 +207,8 @@ jobs:
           - part: 2
             run: wp3 wp5 wp5b
           - part: 3
-            run: box
-    timeout-minutes: 180  # the router and the tests ~12 min; the stands ~35, ~34, ~30 min (run 51602249037; box: local); a slow runner twice that; the midnight guards at most 70 min once a day
+            run: box wp6
+    timeout-minutes: 180  # the router and the tests ~12 min; the stands ~34, ~32, ~42 min (run 51684346316; wp6: local); a slow runner twice that; the midnight guards at most 70 min once a day
     steps:
       - uses: actions/checkout@v4
 
@@ -217,7 +219,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential libboost-dev libboost-program-options-dev \
-            libssl-dev zlib1g-dev netcat-openbsd pkg-config
+            libssl-dev zlib1g-dev netcat-openbsd pkg-config strace
 
       - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
         id: fetch
@@ -306,6 +308,7 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           OVERALL: ${{ steps.collect.outcome == 'success' && needs.p4-stand.result || 'failure' }}
+          S_STAND: ${{ needs.p4-stand.result }}
           CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
         run: |
           set -o pipefail

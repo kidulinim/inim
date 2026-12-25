@@ -58,6 +58,12 @@
 #       this order, each PASS; p4-box-test.log: stand_box "... ok",
 #       "1 passed", no FAILED; p4-run.txt: its stand started in 1 or 2
 #       attempts and "box rc=0"
+#   P17 WP6 patch 6a: p4-out/p4-wp6.txt exactly the rows WE1 … WE13, then
+#       the audit's WA1 … WA5, in this order, each PASS; p4-wp6-test.log:
+#       stand_wp6 "... ok", "1 passed", no FAILED; p4-wp6-audit.log: the
+#       audit's selftest passed, no violation shown; p4-run.txt: its stand
+#       started in 1 or 2 attempts, "wp6 rc=0", "wp6_audit rc=0" and
+#       "wp6_leftover_routers 0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
 #       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
 #       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
@@ -304,6 +310,31 @@ else
 fi
 grep -q -E '^box_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P16:stand"
 grep -q -E '^box rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P16:rc"
+# P17
+if [ -f "$O/p4-wp6.txt" ]; then
+  rows=$(sed -n -E 's/^WP6 (W[EA][0-9]+) .*/\1/p' "$O/p4-wp6.txt" | tr '\n' ' ')
+  [ "$rows" = "WE1 WE2 WE3 WE4 WE5 WE6 WE7 WE8 WE9 WE10 WE11 WE12 WE13 WA1 WA2 WA3 WA4 WA5 " ] || fail "P17:rows=[$rows]"
+  [ "$(grep -c -E '^WP6 W[EA][0-9]+ PASS ' "$O/p4-wp6.txt")" = 18 ] || fail "P17:pass-count"
+else
+  fail "P17:no-p4-wp6.txt"
+fi
+if [ -f "$O/p4-wp6-test.log" ]; then
+  grep -q -E '^test stand_wp6 \.\.\. ok$' "$O/p4-wp6-test.log" || fail "P17:stand_wp6"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-wp6-test.log" && fail "P17:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-wp6-test.log" || fail "P17:count"
+else
+  fail "P17:no-p4-wp6-test.log"
+fi
+if [ -f "$O/p4-wp6-audit.log" ]; then
+  grep -q -E '^wp6-audit selftest: all checks passed ' "$O/p4-wp6-audit.log" || fail "P17:audit-selftest"
+  grep -q -E '^wp6_violation ' "$O/p4-wp6-audit.log" && fail "P17:violation"
+else
+  fail "P17:no-p4-wp6-audit.log"
+fi
+grep -q -E '^wp6_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P17:stand"
+grep -q -E '^wp6 rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P17:rc"
+grep -q -E '^wp6_audit rc=0$' "$O/p4-run.txt" 2>/dev/null || fail "P17:audit-rc"
+grep -q -E '^wp6_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P17:leftover"
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -331,7 +362,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   fi
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P16 ok}"
+  echo "validation:${notes:- P1-P17 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -374,6 +405,7 @@ publish_once() {
            p4-els-live.log els-builder.log els-logs.tar.gz \
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
            p4-wp3n-test.log p4-wp3n.txt p4-wp5d-test.log p4-wp5d.txt wp5d-logs.tar.gz \
+           wp6-stand-start.log p4-wp6-test.log p4-wp6.txt p4-wp6-audit.log wp6-logs.tar.gz wp6-routers.tar.gz \
            box-stand-start.log p4-box-test.log p4-box.txt box-stand-ctl.log box-routers.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
            p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz \

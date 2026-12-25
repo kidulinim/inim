@@ -291,6 +291,36 @@ fn nu1_options() {
             "info",
         ],
         vec!["--session-option", "a=1"],
+        // the lane's size: a test network's, 1 … 78
+        vec!["--lane-keys", "1"],
+        vec![
+            "--router-i2cp",
+            &i,
+            "--router-control",
+            &c,
+            "--lane-keys",
+            "1",
+        ],
+        vec![
+            "--router-i2cp",
+            &i,
+            "--router-control",
+            &c,
+            "--test-net",
+            "77",
+            "--lane-keys",
+            "0",
+        ],
+        vec![
+            "--router-i2cp",
+            &i,
+            "--router-control",
+            &c,
+            "--test-net",
+            "77",
+            "--lane-keys",
+            "79",
+        ],
     ];
     for a in &usage {
         assert_eq!(exit_code(a, tmp), 2, "{a:?}");

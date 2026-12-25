@@ -2831,3 +2831,67 @@ the first attempt, every stand started at its first attempt.
 
 RD1 … RD9 (383 s), TS1 … TS22 (717 s; TS13 `a7_to_bob=0`) and SD1 … SD11
 (1 176 s) PASS in the same run.
+
+## WP6 — Two routers end to end (`crates/inimd`)
+
+Design: [p4-end-to-end.md](p4-end-to-end.md). Criteria:
+[p4-test-matrix.md](p4-test-matrix.md), WP6.
+
+### Patches 6a and 6b
+
+**Status:** implemented 2026-12-25 on `51dd91f` (Phase 5 patch P5.2b), CI run
+pending. They are to close AC-P4-D07: 6a with its rows in `build-core`, 6b
+with a run of the workflow `real-net`.
+
+What changed: `inimd --lane-keys N` (test networks only);
+`crates/inimd/tests/e2e_full.rs` and `real_net.rs` on a shared
+`e2e_support`; part `wp6` of `p4-stand.sh`, in the job's part 3; P17;
+`crates/ci/wp6-audit.py`, `real-net.sh`, `log-words.py`,
+`publish-evidence.sh`; `.github/workflows/real-net.yml`. The line of
+`STATUS.md` for `p4` says again how the stand ended. No change in the node,
+the transport, the wire format or the fork; no migration.
+
+**Local runs of 6a** (two cores). The rows as they were first (without WE9,
+WE11, WE13, WA5) passed three times on `a25ffa6`, twice as root, once as an
+ordinary user with `sudo`, as on the runner. All eighteen rows passed
+twice on `51dd91f`, the second time through `p4-stand.sh` as in CI.
+
+| Row | Local result |
+|---|---|
+| WE2 | request at Alice after 15–28 s; `established` 7–27 s after her yes |
+| WE3 | the key replaced 4–25 s after WE2 |
+| WE4 | three waiting after 15–21 s; Carol `established` 7–22 s after the yes |
+| WE5 | the blocked request dropped after 15–21 s |
+| WE7 | a new router within 1 s; the first texts 15–22 s after it |
+| WE8, WE9 | the text taken before the kill arrives 6–33 s after the new start, once |
+| WE10 | `router_confirmed` in 25–27 s |
+| WE11 | both back 199 and 218 s after the start, most of it the wait for the acknowledgement of Carol's yes ([design](p4-end-to-end.md) §3); the four former ones refused |
+| WE13 | 87 things looked for in 12 logs of 4.4 MB: nothing found |
+| WA1 … WA5 | about 8 000 calls in five traces, every line accounted for; 0 violations; 37–39 LeaseSets at each floodfill, all of type 5; 26 I2CP connections, 15 with datagrams, none before a lookup |
+
+**WE11 on `a25ffa6`**, before P5.2b: Bob came back, Carol did not in twelve
+minutes (her old access was revoked once more after the restart and took the
+new key with it), and the former conversations still took texts. It is the
+fault the second expert found and P5.2b corrects; the row shows it through
+the whole program.
+
+**Faults made on purpose**, in two builds: no rotation, the blocklist not
+asked, `--lane-keys` without effect, a UDP socket and a second program at the
+start of the node; then a contact resolved once taken for resolved on every
+later connection, and what is sent written to the log. WE3, WE5, WE6, WA2,
+WA5 and WE13 fail, every other row passes but WE11, which failed on `a25ffa6`
+anyway. (The second program made no network call and WA1 did not see it; now
+it counts every program that was started.) The audit's own selftest makes
+more than twenty faults in a small trace.
+
+P17 refuses each of ten spoiled outputs: no output at all, a row missing,
+failed or out of order, a red test, a red audit, a violation shown, a failed
+selftest, a router left over, a stand that did not start.
+
+**6b, rehearsed on the stand** in place of the real network, so that a first
+run finds faults of the network and not of the test: every step, midnight's
+with the hour moved; Java floodfills the stand has none of. And with the
+regular image and no network at all: the run ends by itself with RN1 `no`,
+and the reduced log says why (`Reseed: … Host not found`). The record's
+search for addresses first took the paths of Rust modules for IPv6
+(`core::core`); it knows them now.

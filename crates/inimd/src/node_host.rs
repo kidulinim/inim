@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use inim_core::{NodeKeys, ProfilePaths};
 use inim_ipc::RpcError;
-use inim_node::{LANE_IDLE_S, LANE_KEYS, Node, NodeError, NodeOptions};
+use inim_node::{LANE_IDLE_S, Node, NodeError, NodeOptions};
 use inim_transport::{Config, Output, StatsReader, Transport};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -46,6 +46,8 @@ pub struct NetConfig {
     pub control: PathBuf,
     /// Session options of every Destination (test networks only).
     pub session_options: BTreeMap<String, String>,
+    /// Contacts per lane ([`inim_node::LANE_KEYS`]; less on test networks only).
+    pub lane_keys: usize,
     /// `supervised` (inimd's own router) or `attached`.
     pub mode: &'static str,
 }
@@ -314,7 +316,7 @@ impl NodeHost {
             nostr_secret: keys.nostr_secret.clone(),
             clock: None,
             monotonic: None,
-            lane_keys: LANE_KEYS,
+            lane_keys: self.net.lane_keys,
             lane_idle_s: LANE_IDLE_S,
             event_row: None,
         };

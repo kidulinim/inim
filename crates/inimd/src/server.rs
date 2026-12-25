@@ -839,6 +839,7 @@ impl Daemon {
                 i2cp: tmp.join("none-i2cp.sock"),
                 control: tmp.join("none-ctl.sock"),
                 session_options: Default::default(),
+                lane_keys: inim_node::LANE_KEYS,
                 mode: "attached",
             };
             Arc::new(NodeHost::new(net, paths, events.clone()))

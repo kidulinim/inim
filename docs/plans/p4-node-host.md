@@ -118,7 +118,9 @@ write never fails with `SQLITE_BUSY` while the other writes.
 — the stands' tunnel lengths and explicit peers. It is refused without
 `--test-net` (no such options on the I2P network), for keys outside
 `[A-Za-z0-9._-]`, for `inim.*` and `i2cp.*` (INIM's own), for empty values or
-values with spaces or control characters, and twice the same key. With an
+values with spaces or control characters, and twice the same key.
+`--lane-keys N` (1 … 78), also with `--test-net` only: how many contacts a
+lane takes before the node opens another one. With an
 attached router, `--test-net` only says the router is on a test network.
 
 ## 6. The methods

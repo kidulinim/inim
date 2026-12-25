@@ -87,7 +87,9 @@ answers (about 3.5 minutes), then 20 s more, then SIGTERM.
 
 ## 5. Not covered
 
-- `inimd` and the frontends (Phase 4: the same audit with the core in front).
+- `inimd` (Phase 4 WP6 patch 6a: the same audit over `inimd` and its router,
+  [p4-end-to-end.md](p4-end-to-end.md) §2) and the frontends (their only way
+  out is `inimd`'s socket).
 - SSU2 in operation: the stand runs NTCP2 only (as every mode); part B shows
   SSU2 binds its port and sends nothing without peers. SSU2 traffic is to
   router addresses by construction (Phase 4, real network).

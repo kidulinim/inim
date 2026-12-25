@@ -118,6 +118,11 @@ struct Args {
     #[arg(long, value_name = "KEY=VALUE")]
     session_option: Vec<String>,
 
+    /// Contacts per Destination before the node opens another one (1 … 78,
+    /// default 78); test networks only (with --test-net).
+    #[arg(long, value_name = "N")]
+    lane_keys: Option<usize>,
+
     /// A second socket, for agents (programs with a token of their own)
     /// under another user or in a container. An absolute path in a directory
     /// of yours that nobody else can write to; share or mount the directory.
@@ -170,18 +175,30 @@ fn session_options(raw: &[String]) -> Result<BTreeMap<String, String>, (u8, Stri
 /// The node's router as the flags say (checked before anything else).
 enum NetArgs {
     None,
-    Supervised(BTreeMap<String, String>),
-    Attached(PathBuf, PathBuf, BTreeMap<String, String>),
+    Supervised(NodeArgs),
+    Attached(PathBuf, PathBuf, NodeArgs),
+}
+
+/// What a test network may set for the node itself.
+struct NodeArgs {
+    session_options: BTreeMap<String, String>,
+    lane_keys: usize,
 }
 
 fn net_args(args: &Args) -> Result<NetArgs, (u8, String)> {
     let opts = session_options(&args.session_option)?;
+    // what only a test network may set, by name
+    let test_only = if !opts.is_empty() {
+        Some("--session-option")
+    } else {
+        args.lane_keys.map(|_| "--lane-keys")
+    };
     let attached = match (&args.router, &args.router_i2cp, &args.router_control) {
         (Some(_), None, None) => false,
         (None, Some(_), Some(_)) => true,
         (None, None, None) => {
-            if !opts.is_empty() {
-                return Err((2, "--session-option needs a router".into()));
+            if let Some(f) = test_only {
+                return Err((2, format!("{f} needs a router")));
             }
             return Ok(NetArgs::None);
         }
@@ -204,14 +221,24 @@ fn net_args(args: &Args) -> Result<NetArgs, (u8, String)> {
             format!("--test-net {n}: a test network's id is 1 or 3 … 255 (2 is the I2P network)"),
         ));
     }
-    if !opts.is_empty() && args.test_net.is_none() {
+    if let Some(f) = test_only
+        && args.test_net.is_none()
+    {
+        return Err((2, format!("{f} needs --test-net (test networks only)")));
+    }
+    let lane_keys = args.lane_keys.unwrap_or(inim_node::LANE_KEYS);
+    if !(1..=inim_node::LANE_KEYS).contains(&lane_keys) {
         return Err((
             2,
-            "--session-option needs --test-net (test networks only)".into(),
+            format!("--lane-keys {lane_keys}: 1 … {}", inim_node::LANE_KEYS),
         ));
     }
+    let node = NodeArgs {
+        session_options: opts,
+        lane_keys,
+    };
     if !attached {
-        return Ok(NetArgs::Supervised(opts));
+        return Ok(NetArgs::Supervised(node));
     }
     let (Some(i), Some(c)) = (&args.router_i2cp, &args.router_control) else {
         return Err((2, "--router-i2cp and --router-control go together".into()));
@@ -227,7 +254,7 @@ fn net_args(args: &Args) -> Result<NetArgs, (u8, String)> {
             ));
         }
     }
-    Ok(NetArgs::Attached(i.clone(), c.clone(), opts))
+    Ok(NetArgs::Attached(i.clone(), c.clone(), node))
 }
 
 /// Where the node's transport finds the router: inimd's own (`--router`) or
@@ -235,16 +262,18 @@ fn net_args(args: &Args) -> Result<NetArgs, (u8, String)> {
 fn net_config(net: NetArgs, router_paths: &router::RouterPaths) -> Option<node_host::NetConfig> {
     match net {
         NetArgs::None => None,
-        NetArgs::Supervised(opts) => Some(node_host::NetConfig {
+        NetArgs::Supervised(node) => Some(node_host::NetConfig {
             i2cp: router_paths.i2cp.clone(),
             control: router_paths.control.clone(),
-            session_options: opts,
+            session_options: node.session_options,
+            lane_keys: node.lane_keys,
             mode: "supervised",
         }),
-        NetArgs::Attached(i2cp, control, opts) => Some(node_host::NetConfig {
+        NetArgs::Attached(i2cp, control, node) => Some(node_host::NetConfig {
             i2cp,
             control,
-            session_options: opts,
+            session_options: node.session_options,
+            lane_keys: node.lane_keys,
             mode: "attached",
         }),
     }

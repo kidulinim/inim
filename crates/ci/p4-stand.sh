@@ -37,6 +37,11 @@
 #        then crates/inimd/tests/e2e_hello.rs (rows NE6, NE7, patch 5c) and
 #        crates/inimd/tests/e2e_box.rs (rows NE8, NE9, WP3 patch 7: found by
 #        npub) on the same stand, each with fresh profiles
+#   WP6  crates/inimd/tests/e2e_full.rs (rows WE1 … WE13, WP6 patch 6a) on a
+#        fresh stand of its own, started as WP3's: the whole path through
+#        six inimd; two run their own routers, under strace from their first
+#        to their last system call; then wp6-audit.py reads the traces and
+#        the floodfills' logs (rows WA1 … WA5)
 #
 # The parts share nothing: each has its own stand (or none), sockets, keys and
 # profiles. CI runs them in three jobs side by side (P4_PARTS in
@@ -46,7 +51,7 @@
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
 #       P4_PARTS  the parts to run, of: wp1 els wp3 wp4 box wp5 wp5b (WP5b,
-#                 5c and WP3 patch 7 through inimd), in this order whatever
+#                 5c and WP3 patch 7 through inimd) wp6, in this order whatever
 #                 the order given; default all
 #       OUT       output directory (default ./p4-out)
 #       WDIR, E1MAT  stand directories (default /tmp/p4-stand, /tmp/p4-mat)
@@ -70,7 +75,11 @@
 #       (one line per row), wp5b-logs.tar.gz (the two inimd logs),
 #       p4-wp5c-test.log, p4-wp5c.txt, wp5c-logs.tar.gz (patch 5c),
 #       p4-wp5d-test.log, p4-wp5d.txt, wp5d-logs.tar.gz (WP3 patch 7),
-#       wp5b-routers.tar.gz (router logs, only when one of these tests failed)
+#       wp5b-routers.tar.gz (router logs, only when one of these tests failed),
+#       wp6-stand-start.log, p4-wp6-test.log, p4-wp6.txt (one line per row, the
+#       audit's too), p4-wp6-audit.log, wp6-logs.tar.gz (the six inimd logs),
+#       wp6-routers.tar.gz (router logs and traces, only when WP6 failed; the
+#       stand is loopback, no address of anybody else is in them)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
 # (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
 # Exit: 0 only when every stand started and every test and mode of the parts
@@ -84,7 +93,7 @@ OUT=${OUT:-$PWD/p4-out}
 WDIR=${WDIR:-/tmp/p4-stand}
 E1MAT=${E1MAT:-/tmp/p4-mat}
 export WDIR E1MAT I2PD
-ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b"
+ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6"
 P4_PARTS=${P4_PARTS:-$ALL_PARTS}
 for p in $P4_PARTS; do
   case " $ALL_PARTS " in *" $p "*) ;; *) echo "p4-stand.sh: no part $p" >&2; exit 2 ;; esac
@@ -424,12 +433,78 @@ part_wp5b() {
   [ -d "$OUT/wp5d" ] && tar -czf "$OUT/wp5d-logs.tar.gz" -C "$OUT" wp5d && rm -rf "$OUT/wp5d"
 }
 
+# WP6 patch 6a: the whole path through inimd, two of them with routers of
+# their own and under strace, on a fresh stand of their own, started as WP3's
+# (two attempts); then the audit of the traces
+part_wp6() {
+  WDIR6="$WDIR-wp6"
+  E1MAT6="$E1MAT-wp6"
+  SOCK6=$(mktemp -d /tmp/inim-p4w6-XXXXXX)
+  TRACES6=$(mktemp -d /tmp/inim-p4t6-XXXXXX)
+  rm -rf "$WDIR6" "$E1MAT6" "$OUT/wp6"
+  mkdir -p "$E1MAT6"
+  echo "$SOCK6" > "$E1MAT6/ctl.enable"
+  touch "$E1MAT6/srv-i2cp.enable"
+  : > "$OUT/p4-wp6.txt"
+  rc_wp6=1
+  rc_wp6a=1
+  # strace as root: inimd is not dumpable (ADR-015), its memory and its
+  # descriptors are closed to other processes of the user. rseq and the five
+  # bytes of what is written (-s 5): wp6-audit.py
+  STRACE6="strace -f -qq -tt -yy -s 5 --seccomp-bpf -e signal=none -e trace=socket,connect,bind,listen,accept,accept4,sendto,sendmsg,sendmmsg,io_uring_setup,execve,clone,clone3,fork,vfork,rseq"
+  [ "$(id -u)" = 0 ] || STRACE6="sudo -n $STRACE6 -u $(id -un)"
+  python3 -I "$ROOT/crates/ci/wp6-audit.py" selftest | tee "$OUT/p4-wp6-audit.log"
+  midnight_guard wp6 2400
+  started6=0
+  : > "$OUT/wp6-stand-start.log"
+  for attempt in 1 2; do
+    log "wp6_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIR6" E1MAT="$E1MAT6" bash "$STAND" start 2>&1 | tee -a "$OUT/wp6-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/wp6-stand-start.log" && [ -S "$SOCK6/srv-i2cp.sock" ] && [ -S "$SOCK6/cli-ctl.sock" ]; then
+      started6=$attempt
+      break
+    fi
+    WDIR="$WDIR6" E1MAT="$E1MAT6" bash "$STAND" stop >> "$OUT/wp6-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "wp6_stand_started attempts=$started6"
+  if [ "$started6" != 0 ]; then
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK6" INIM_STAND_WDIR="$WDIR6" INIM_STAND_OUT="$OUT" \
+        INIM_TEST_ROUTER="$I2PD" INIM_STAND_STRACE="$STRACE6" INIM_STAND_TRACES="$TRACES6" \
+        cargo test -p inimd --test e2e_full --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-wp6-test.log"
+    rc_wp6=${PIPESTATUS[0]}
+    log "wp6 rc=$rc_wp6 seconds=$(( $(date +%s) - t0 ))"
+    # routers a failed row left (P17 wants 0); only those of these profiles
+    left=$(pgrep -fc -- '--conf=/tmp/w6[^ ]*/router/i2pd\.conf' || true)
+    log "wp6_leftover_routers ${left:-0}"
+    pkill -f -- '--conf=/tmp/w6[^ ]*/router/i2pd\.conf' 2>/dev/null || true
+    WDIR="$WDIR6" E1MAT="$E1MAT6" bash "$STAND" stop > "$OUT/wp6-stand-stop.log" 2>&1
+    # Alice: her router is killed (WE7), her inimd (WE8, WE11), both at once (WE9)
+    who() { sed -n "s/^$1 //p" "$TRACES6/profiles" 2>/dev/null; }
+    python3 -I "$ROOT/crates/ci/wp6-audit.py" stand --router "$I2PD" --inimd "$(who inimd)" \
+      --stand-ports 20111,20112,20113,20114 --floodfill "$WDIR6/ff1.stdout" --floodfill "$WDIR6/ff2.stdout" \
+      --out "$OUT/p4-wp6.txt" \
+      "alice=$(who alice)=$TRACES6/alice.1.strace,$TRACES6/alice.2.strace,$TRACES6/alice.3.strace,$TRACES6/alice.4.strace:4/5" \
+      "bob=$(who bob)=$TRACES6/bob.1.strace:1/1" 2>&1 | tee -a "$OUT/p4-wp6-audit.log"
+    rc_wp6a=${PIPESTATUS[0]}
+    log "wp6_audit rc=$rc_wp6a"
+    if [ "$rc_wp6" != 0 ] || [ "$rc_wp6a" != 0 ]; then
+      cp -r "$TRACES6" "$WDIR6/traces"
+      tar -czf "$OUT/wp6-routers.tar.gz" -C "$WDIR6" ff1.stdout ff2.stdout srv.stdout cli.stdout traces 2>/dev/null
+    fi
+  fi
+  rm -rf "$SOCK6" "$TRACES6"
+  [ -d "$OUT/wp6" ] && tar -czf "$OUT/wp6-logs.tar.gz" -C "$OUT" wp6 && rm -rf "$OUT/wp6"
+}
+
 # a part that is not asked for does not count; one that is sets its own
-rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0
+rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0
 for p in $ALL_PARTS; do
   case " $P4_PARTS " in *" $p "*) "part_$p" ;; esac
 done
 
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp3n" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] \
-  && [ "$rc_box" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ] && [ "$rc_wp5d" = 0 ]
+  && [ "$rc_box" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ] && [ "$rc_wp5d" = 0 ] \
+  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ]

@@ -1562,3 +1562,81 @@ NU8 tests.
 (commit `7c5512d`; results: [p4-results.md](p4-results.md)): the NU8 tests in
 job `core`, NE6 and NE7 PASS in job `p4-stand`. No criterion changed after its
 first run.
+
+## WP6 — Two routers end to end (`crates/inimd`)
+
+Two patches ([p4-end-to-end.md](p4-end-to-end.md)): **6a** the whole path
+through the program on the fork stand, with the E-9 audit over `inimd` and
+its router; **6b** the same on the real I2P network, measured.
+
+### Patch 6a — the whole path through `inimd`, each with its own router (job `p4-stand`)
+
+Criteria fixed on 2026-12-25, before the first CI run. No register row closes
+with 6a alone: AC-P4-D07 closes with 6b (below).
+
+`crates/inimd/tests/e2e_full.rs`, part `wp6` of `p4-stand.sh` in the job's
+part 3, on a fresh stand of its own, started as WP3's in at most two
+attempts. Alice's and Bob's `inimd` run their own routers (test-hook build of
+the run, test network 77, `--reseed-file` with the stand's bundle), each
+under `strace` from its first to its last system call; Carol's and Eve's are
+attached to `srv`, Dave's and Frank's to `cli`. Session options as NE1 … NE5.
+Alice's takes one contact per lane (`--lane-keys 1`). Key-file profiles.
+"Texts" means one each way, each in the other's store exactly once, marked
+untrusted. One test, the rows in order; everything is asked over the
+program's own socket.
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| WE1 | both routers `ready`, both nodes `running`; `info` shows for each a router of its own (`i2pd-inim`, netid 77, reseed `file`, 0 restarts, another pid than the other's) and its node on that router's socket (`supervised`) | 60 s each |
+| WE2 | Bob uses Alice's one-time invitation (no auto-accept): she lists his request with the invitation's id, his name marked untrusted, not a link's; she accepts: `established` on both sides, one conversation on each, the same six-digit SAS; texts | request 600 s; established 600 s; conversation 300 s; texts 300 s |
+| WE3 | the invitation's key is replaced: the contact row says `bootstrap` false on both sides, Alice counted a finished rotation; texts | 300 s; 300 s |
+| WE4 | Carol, Dave and Eve use Alice's public link: three waiting, each with the link's id; none is a contact before Alice's answer. She accepts Carol, refuses Dave, refuses and blocks Eve: with Carol `established`, one conversation, texts; the queue is empty; the blocklist is Eve alone; for at least 60 s after the answers Dave and Eve have no contact and no event about the request, and it is in the same state for both (the blocked cannot tell from the refused) | queue 600 s; established 600 s; 300 s; 300 s |
+| WE5 | Frank's npub is blocked before he asks; he uses the link: Alice's node drops his request (`enroll_blocked` +1); 60 s later nothing is listed, there was no event of it, Frank has no contact and his request is still `requested`; the link withdrawn: `revoked` | 600 s |
+| WE6 | lanes: Alice's contact row for Bob says lane 1, for Carol lane 2; texts with Bob and with Carol | 300 s each |
+| WE7 | SIGKILL to Alice's router: her `inimd` has a new one `ready`, the old pid gone, 1 restart, her node not restarted; texts with Bob and with Carol; the transport asked the new router for its contacts (`lookups` +2 at least; the order is WA5's) | ready 60 s; texts 600 s each |
+| WE8 | Alice sends Bob a text and her `inimd` gets SIGKILL as soon as it answered `queued`; the router it left runs on; `inimd` started again stops that router (`leftovers_stopped` 1), has its own `ready` and its node `running`; the text arrives exactly once; texts with Bob and with Carol | ready and running 60 s each; 600 s each |
+| WE9 | the power goes: Alice sends Bob a text, and as soon as it is `queued` her `inimd` and her router get SIGKILL together; `inimd` started again finds no router to stop, has its own `ready` and its node `running`; the text arrives exactly once; texts with Bob and with Carol | as WE8 |
+| WE10 | Alice revokes Bob: `router_confirmed`, no contact row; a text Bob sends after that is not in Alice's store 60 s later and after Carol's came; texts with Carol | 180 s; 300 s |
+| WE11 | two come back, each by a new one-time invitation of Alice. Bob, whom she removed: his program still has her as a contact and refuses the invitation (`already_contact`); he removes her and uses it. Carol, who removed Alice while Alice still has her: the request says so (`again`). Alice accepts both and her `inimd` gets SIGKILL as soon as it answered; started again, each npub names a conversation at both ends, the same and not the former one; texts by npub with both; a text to the id of a former conversation is refused, reason `conversation_closed`, at Alice, Bob and Carol (Phase 5 patch P5.2b) | requests 600 s; conversations 600 s each; texts 300 s each |
+| WE12 | all six stop with exit code 0; Alice's and Bob's routers are gone, the ones left by WE8 and WE11 too; no log holds a panic; no node counted a failed step | 40 s each |
+| WE13 | nothing said, nobody's name and no key is in a log: every text of the run, the npub of all six (both also in hex), the token of every start of `inimd`, the bodies of the invitations and the link are in none of the logs of the six `inimd`, of Alice's and Bob's routers and of the stand's four (level debug); no log is empty | — |
+
+The audit, after the test, over the traces of Alice's four runs of `inimd` and
+Bob's one (`crates/ci/wp6-audit.py`; its rules in the design, §2):
+
+| Row | Pass criterion |
+|---|---|
+| WA1 | the traces hold exactly the programs the rows started: Alice 4 `inimd` and 5 routers, Bob 1 and 1; no other program, no call of a process not known; every line of every trace accounted for |
+| WA2 | `inimd`: 0 violations: no socket of a network family (a refused one counts), no `io_uring`, no Unix socket but its own API and its own router's two, no program started but its router (6 times); and it did talk to its router |
+| WA3 | the routers: 0 violations of E-9's rules (links to the stand's routers and the other's, own listener, own sockets, kernel), one TCP listener each; and there were links out and data on them |
+| WA4 | every LeaseSet stored at the two floodfills during the run is an Encrypted LeaseSet2 (type 5), at least one at each |
+| WA5 | on every I2CP connection of `inimd` to its router, a contact's address was looked up (HostLookup) before the first datagram went out; every run of a router had at least one connection with a datagram; every write was read as a frame. This is what AC-P4-D07 carries from E-7: a contact is resolved after each session is made and before its first send (per contact, before every datagram: TU4) |
+
+Evidence, `p4-evidence.sh` **P17**: `p4-wp6.txt` exactly WE1 … WE13, WA1 …
+WA5 in this order, each PASS; `stand_wp6 ... ok`, `1 passed`, no FAILED; the
+audit's selftest passed (its faults each found by their row and by no other)
+and no violation shown; its stand started in one or two attempts; `wp6 rc=0`,
+`wp6_audit rc=0`, `wp6_leftover_routers 0` (`validation: P1-P17 ok`).
+
+Read before the first run by the second expert (2026-12-25), who asked for
+WE9, WE11, WE13 and for the order in WE7, now WA5. The part runs alone with
+`P4_PARTS="wp6"`; P5.6 runs it for AC-T-11 and AC-MVP-07.
+
+`--lane-keys` (job `core`): NU1's refused sets get four more: `--lane-keys`
+without a router, without `--test-net`, 0 and 79.
+
+### Patch 6b — the real I2P network, measured (workflow `real-net`)
+
+Not a part of `build-core`, and no patch is judged by it. The steps RN1 …
+RN12 are described in [p4-end-to-end.md](p4-end-to-end.md) §4; a step that did
+not work is a result. A run counts when it came to its end and its record
+holds no address and no router's name.
+
+**AC-P4-D07** closes with 6a's rows and one run of `real-net` in which
+
+| Step | Must hold |
+|---|---|
+| RN1 | both `inimd`, each with its own router reseeded from the I2P network, have a LeaseSet their router verified |
+| RN2 | an invitation led to a contact and one conversation on both sides |
+| RN6 | ten texts each way: none lost, none twice |
+| RN12 | all stop with exit code 0, no failed step |
