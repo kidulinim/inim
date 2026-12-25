@@ -1344,6 +1344,10 @@ order, each PASS; `stand_box ... ok`, `1 passed`, no FAILED; its stand
 started in one or two attempts; `box rc=0` (`validation: P1-P16 ok`). A
 midnight guard of 70 minutes stands before the part.
 
+**Met** in CI run [51684346316](https://github.com/kidulinim/inim/actions/runs/51684346316)
+(`build-core`) on `47a629b`: C1 … C9 (385 tests), P1 … P16 ok, every stand at
+its first attempt; no criterion changed after its first CI run.
+
 ## WP5 — `inimd` runs the router and the node (`crates/inimd`, `crates/inim-cli`)
 
 Two patches: **5a** the router as `inimd`'s child (spec §7.8, ADR-008;

@@ -242,8 +242,8 @@ BX1 … BX16, CR10 — complete, CI run of record 51442106032 (commit
 and A9 in `inim-transport` (WP3 patch 7); then **D10.2** (first expert,
 2026-12-24; tests only), on the stand: from npub to messages, and
 a contact removed on one side and added again from the same Destination (its
-key leaves the allowlist and comes back), rows SB1 … SB10, which closes
-AC-P4-D10 and AC-T-32 with its CI run.
+key leaves the allowlist and comes back), rows SB1 … SB10 — complete, CI run
+of record 51684346316 (commit `47a629b`); closes AC-P4-D10 and AC-T-32.
 
 **WP5 — `inimd` and the CLI.**
 The router as a child process with a generated config (desktop/headless),

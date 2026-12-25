@@ -2524,8 +2524,12 @@ The rows (`p3-report.txt`) and, not criteria, their numbers:
 
 ### Patch D10.2 — a person found by npub on the fork stand
 
-**Status:** implemented 2026-12-24 (L1, first expert), tests only; its CI run
-is pending and closes AC-P4-D10 and AC-T-32. New:
+**Status: complete.** Implemented 2026-12-24 (L1, first expert), tests only; CI
+run of record [51684346316](https://github.com/kidulinim/inim/actions/runs/51684346316) on
+`47a629b`: C1 … C9 (385 tests), P1 … P16 ok, every stand at its first attempt.
+Closes AC-P4-D10 and AC-T-32. SB1 found 79 s after her start on the sixth day,
+contact 41 s after he was back; SB4 told after 5 s; SB10 seen after 117 s; the
+ten rows in 1 703 s. New:
 `crates/inim-transport/tests/stand_box.rs` (rows SB1 … SB10); the shared stand
 code hands A8, A9, E10 and E11 between node and transport and can set a
 node's clock on; `p4-stand.sh` runs the rows on a stand of their own,
