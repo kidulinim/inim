@@ -1,0 +1,563 @@
+=== compiler ===
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+=== make ===
+GNU Make 4.3
+=== base ===
+a9e389b9 3.0.0.1-hardened2: changelog, documentation, CI
+=== patch count: 31 ===
+== git am 0001-F-1-per-peer-client-auth-key-ring-with-fail-closed-p.patch
+Applying: F-1: per-peer client-auth key ring with fail-closed policy and revocation
+== git am 0002-F-11-I2CP-lookup-of-blinded-b33-destinations-refuse-.patch
+Applying: F-11: I2CP lookup of blinded (b33) destinations; refuse i2cp.leaseSetPrivKey
+== git am 0003-E-1-test-only-hooks-INIM_TEST_HOOKS-builds-only.patch
+Applying: E-1 test-only hooks (INIM_TEST_HOOKS builds only)
+== git am 0004-F-4-inbound-allowlist-by-the-sender-s-ECIES-X25519-s.patch
+Applying: F-4: inbound allowlist by the sender's ECIES-X25519 static key
+== git am 0005-F-4-test-only-hook-live-allowlist-changes-INIM_TEST_.patch
+Applying: F-4 test-only hook: live allowlist changes (INIM_TEST_HOOKS builds only)
+== git am 0006-F-4-read-the-allowlist-options-in-LeaseSetDestinatio.patch
+Applying: F-4: read the allowlist options in LeaseSetDestination (I2CP sessions too)
+== git am 0007-F-12-I2CP-Encrypted-LeaseSet2-built-by-the-client-wi.patch
+Applying: F-12: I2CP Encrypted LeaseSet2 built by the client with per-client DH auth
+== git am 0008-F-8-I2CP-and-the-INIM-control-channel-over-local-soc.patch
+Applying: F-8: I2CP and the INIM control channel over local sockets
+== git am 0009-F-5-events-over-the-INIM-control-channel-type-5-publ.patch
+Applying: F-5: events over the INIM control channel; type-5 publish verification fix
+== git am 0010-E-1-test-only-reply-path-of-DatabaseLookup-INIM_TEST.patch
+Applying: E-1: test-only reply path of DatabaseLookup (INIM_TEST_HOOKS builds only)
+== git am 0011-E-6-F-12-refuses-an-Encrypted-LeaseSet2-that-floodfi.patch
+Applying: E-6: F-12 refuses an Encrypted LeaseSet2 that floodfills do not flood
+== git am 0012-F-9-Datagram2-3-sender-check-for-I2CP-sessions.patch
+Applying: F-9: Datagram2/3 sender check for I2CP sessions
+== git am 0014-F-7-strip-unused-surfaces-proxies-SAM-BOB-torrents-w.patch
+Applying: F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web console, I2PControl, UPnP, shared destination, address book)
+== git am 0015-F-8-amendment-an-I2CP-or-control-channel-start-error.patch
+Applying: F-8 amendment: an I2CP or control-channel start error stops the router
+== git am 0016-F-6-runtime-transit-policy-over-the-control-channel.patch
+Applying: F-6: runtime transit policy over the control channel
+== git am 0019-F-10-embedded-router-C-API-over-adopted-sockets-no-e.patch
+Applying: F-10: embedded router (C API over adopted sockets), no exit on option errors
+== git am 0020-B-01-B-03-a-publishing-I2CP-session-must-require-DH-.patch
+Applying: B-01/B-03: a publishing I2CP session must require DH client auth; PSK refused
+== git am 0021-F-4-both-ways-no-session-with-a-key-off-the-allowlis.patch
+Applying: F-4 both ways: no session with a key off the allowlist (E-5)
+== git am 0022-Pinned-remote-keys-no-outbound-session-to-a-key-the-.patch
+Applying: Pinned remote keys: no outbound session to a key the key ring does not pin; F-5 event outbound_refused
+== git am 0024-F-1-F-4-a-revocation-reaches-every-session-the-allow.patch
+Applying: F-1, F-4: a revocation reaches every session; the allowlist on every message; a reset detaches
+== git am 0026-F-1-F-12-a-destination-behind-an-Encrypted-LeaseSet2.patch
+Applying: F-1, F-12: a destination behind an Encrypted LeaseSet2 is never asked for by its identity hash
+== git am 0027-Tunnels-a-destination-s-first-tunnels-are-built-thro.patch
+Applying: Tunnels: a destination's first tunnels are built through exploratory ones, not another destination's
+== git am 0028-Queue-Tunnels-nothing-that-has-arrived-waits-for-the.patch
+Applying: Queue, Tunnels: nothing that has arrived waits for the next message
+== git am 0029-F-13-netdb.put-netdb.get-LeaseSets-of-the-core-in-th.patch
+Applying: F-13: netdb.put, netdb.get: LeaseSets of the core in the network database
+== git am 0030-Destination-a-LeaseSet-request-with-no-floodfill-lef.patch
+Applying: Destination: a LeaseSet request with no floodfill left fails, the router goes on
+== git am 0031-F-14-a-hidden-router-tells-the-network-database-noth.patch
+Applying: F-14: a hidden router tells the network database nothing about itself
+== git am 0032-RouterContext-a-RouterInfo-given-to-a-peer-is-of-now.patch
+Applying: RouterContext: a RouterInfo given to a peer is of now, also after hours of sleep
+== git am 0033-Tunnels-a-destination-s-next-LeaseSet-is-there-befor.patch
+Applying: Tunnels: a destination's next LeaseSet is there before floodfills drop the one before
+== git am 0034-Destination-a-LeaseSet-is-published-as-soon-as-it-ca.patch
+Applying: Destination: a LeaseSet is published as soon as it can be
+== git am 0035-A-hidden-router-has-few-neighbours-and-another-ident.patch
+Applying: A hidden router has few neighbours, and another identity in another network
+== git am 0036-I2CP-every-session-has-an-id-of-its-own.patch
+Applying: I2CP: every session has an id of its own
+OK: 31 patch(es) applied on b1045364 I2CP: every session has an id of its own
+=== applied patch ids (a9e389b932193a6b1a562110e3a554b29f0c2719..HEAD) ===
+b1045364 I2CP: every session has an id of its own
+fb31eb76 A hidden router has few neighbours, and another identity in another network
+3df1a0e7 Destination: a LeaseSet is published as soon as it can be
+9acba485 Tunnels: a destination's next LeaseSet is there before floodfills drop the one before
+111313ef RouterContext: a RouterInfo given to a peer is of now, also after hours of sleep
+824a4bad F-14: a hidden router tells the network database nothing about itself
+b2a92592 Destination: a LeaseSet request with no floodfill left fails, the router goes on
+ad6020c7 F-13: netdb.put, netdb.get: LeaseSets of the core in the network database
+acbcc732 Queue, Tunnels: nothing that has arrived waits for the next message
+bc616486 Tunnels: a destination's first tunnels are built through exploratory ones, not another destination's
+8e372dde F-1, F-12: a destination behind an Encrypted LeaseSet2 is never asked for by its identity hash
+18e30aec F-1, F-4: a revocation reaches every session; the allowlist on every message; a reset detaches
+b64cc406 Pinned remote keys: no outbound session to a key the key ring does not pin; F-5 event outbound_refused
+ad44d09f F-4 both ways: no session with a key off the allowlist (E-5)
+69c9ca96 B-01/B-03: a publishing I2CP session must require DH client auth; PSK refused
+fee8218c F-10: embedded router (C API over adopted sockets), no exit on option errors
+d4762a4e F-6: runtime transit policy over the control channel
+06cfe8f3 F-8 amendment: an I2CP or control-channel start error stops the router
+32d1bbe8 F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web console, I2PControl, UPnP, shared destination, address book)
+17ef7e55 F-9: Datagram2/3 sender check for I2CP sessions
+03013093 E-6: F-12 refuses an Encrypted LeaseSet2 that floodfills do not flood
+0afe90f5 E-1: test-only reply path of DatabaseLookup (INIM_TEST_HOOKS builds only)
+f41c1121 F-5: events over the INIM control channel; type-5 publish verification fix
+7e752752 F-8: I2CP and the INIM control channel over local sockets
+5cdd5f5d F-12: I2CP Encrypted LeaseSet2 built by the client with per-client DH auth
+f39616cf F-4: read the allowlist options in LeaseSetDestination (I2CP sessions too)
+52298c04 F-4 test-only hook: live allowlist changes (INIM_TEST_HOOKS builds only)
+2db2981c F-4: inbound allowlist by the sender's ECIES-X25519 static key
+d852f969 E-1 test-only hooks (INIM_TEST_HOOKS builds only)
+3c5e7d96 F-11: I2CP lookup of blinded (b33) destinations; refuse i2cp.leaseSetPrivKey
+97b45e6f F-1: per-peer client-auth key ring with fail-closed policy and revocation
+=== applied patch ids (a9e389b9..HEAD) ===
+b1045364 I2CP: every session has an id of its own
+fb31eb76 A hidden router has few neighbours, and another identity in another network
+3df1a0e7 Destination: a LeaseSet is published as soon as it can be
+9acba485 Tunnels: a destination's next LeaseSet is there before floodfills drop the one before
+111313ef RouterContext: a RouterInfo given to a peer is of now, also after hours of sleep
+824a4bad F-14: a hidden router tells the network database nothing about itself
+b2a92592 Destination: a LeaseSet request with no floodfill left fails, the router goes on
+ad6020c7 F-13: netdb.put, netdb.get: LeaseSets of the core in the network database
+acbcc732 Queue, Tunnels: nothing that has arrived waits for the next message
+bc616486 Tunnels: a destination's first tunnels are built through exploratory ones, not another destination's
+8e372dde F-1, F-12: a destination behind an Encrypted LeaseSet2 is never asked for by its identity hash
+18e30aec F-1, F-4: a revocation reaches every session; the allowlist on every message; a reset detaches
+b64cc406 Pinned remote keys: no outbound session to a key the key ring does not pin; F-5 event outbound_refused
+ad44d09f F-4 both ways: no session with a key off the allowlist (E-5)
+69c9ca96 B-01/B-03: a publishing I2CP session must require DH client auth; PSK refused
+fee8218c F-10: embedded router (C API over adopted sockets), no exit on option errors
+d4762a4e F-6: runtime transit policy over the control channel
+06cfe8f3 F-8 amendment: an I2CP or control-channel start error stops the router
+32d1bbe8 F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web console, I2PControl, UPnP, shared destination, address book)
+17ef7e55 F-9: Datagram2/3 sender check for I2CP sessions
+03013093 E-6: F-12 refuses an Encrypted LeaseSet2 that floodfills do not flood
+0afe90f5 E-1: test-only reply path of DatabaseLookup (INIM_TEST_HOOKS builds only)
+f41c1121 F-5: events over the INIM control channel; type-5 publish verification fix
+7e752752 F-8: I2CP and the INIM control channel over local sockets
+5cdd5f5d F-12: I2CP Encrypted LeaseSet2 built by the client with per-client DH auth
+f39616cf F-4: read the allowlist options in LeaseSetDestination (I2CP sessions too)
+52298c04 F-4 test-only hook: live allowlist changes (INIM_TEST_HOOKS builds only)
+2db2981c F-4: inbound allowlist by the sender's ECIES-X25519 static key
+d852f969 E-1 test-only hooks (INIM_TEST_HOOKS builds only)
+3c5e7d96 F-11: I2CP lookup of blinded (b33) destinations; refuse i2cp.leaseSetPrivKey
+97b45e6f F-1: per-peer client-auth key ring with fail-closed policy and revocation
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Base.o libi2pd/Base.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Blinding.o libi2pd/Blinding.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Config.o libi2pd/Config.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Crypto.o libi2pd/Crypto.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/CryptoKey.o libi2pd/CryptoKey.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Datagram.o libi2pd/Datagram.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Destination.o libi2pd/Destination.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/ECIESX25519AEADRatchetSession.o libi2pd/ECIESX25519AEADRatchetSession.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Ed25519.o libi2pd/Ed25519.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Elligator.o libi2pd/Elligator.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/FS.o libi2pd/FS.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Family.o libi2pd/Family.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/FirstRouters.o libi2pd/FirstRouters.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Garlic.o libi2pd/Garlic.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Gost.o libi2pd/Gost.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Gzip.o libi2pd/Gzip.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/HTTP.o libi2pd/HTTP.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/I2NPProtocol.o libi2pd/I2NPProtocol.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/I2PEndian.o libi2pd/I2PEndian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/IdentMetrics.o libi2pd/IdentMetrics.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Identity.o libi2pd/Identity.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/KadDHT.o libi2pd/KadDHT.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/LeaseSet.o libi2pd/LeaseSet.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Log.o libi2pd/Log.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/NTCP2.o libi2pd/NTCP2.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/NetDb.o libi2pd/NetDb.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/NetDbRequests.o libi2pd/NetDbRequests.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/PostQuantum.o libi2pd/PostQuantum.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Profiling.o libi2pd/Profiling.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Reseed.o libi2pd/Reseed.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/RouterContext.o libi2pd/RouterContext.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/RouterInfo.o libi2pd/RouterInfo.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/SSU2.o libi2pd/SSU2.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/SSU2OutOfSession.o libi2pd/SSU2OutOfSession.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/SSU2Session.o libi2pd/SSU2Session.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Signature.o libi2pd/Signature.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Streaming.o libi2pd/Streaming.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TestKeyRingPreload.o libi2pd/TestKeyRingPreload.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Timestamp.o libi2pd/Timestamp.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TransitTunnel.o libi2pd/TransitTunnel.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Transports.o libi2pd/Transports.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/Tunnel.o libi2pd/Tunnel.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TunnelBase.o libi2pd/TunnelBase.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TunnelConfig.o libi2pd/TunnelConfig.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TunnelEndpoint.o libi2pd/TunnelEndpoint.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TunnelGateway.o libi2pd/TunnelGateway.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/TunnelPool.o libi2pd/TunnelPool.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/api.o libi2pd/api.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd/util.o libi2pd/util.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/AddressBook.o libi2pd_client/AddressBook.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/ClientContext.o libi2pd_client/ClientContext.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/I2CP.o libi2pd_client/I2CP.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimCbor.o libi2pd_client/InimCbor.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimControl.o libi2pd_client/InimControl.cpp
+libi2pd_client/InimControl.cpp: In function ‘uint32_t i2p::client::InimRouterEventBitByName(const std::string&)’:
+libi2pd_client/InimControl.cpp:229:42: warning: enumerated and non-enumerated type in conditional expression [-Wextra]
+  229 |                 return name == "transit" ? eInimRouterEvTransit : 0;
+      |                        ~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimDatagram.o libi2pd_client/InimDatagram.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimLocalSocket.o libi2pd_client/InimLocalSocket.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimNetDb.o libi2pd_client/InimNetDb.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/libi2pd_client/InimSurfaces.o libi2pd_client/InimSurfaces.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Afrikaans.o i18n/Afrikaans.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Armenian.o i18n/Armenian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Chinese.o i18n/Chinese.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Czech.o i18n/Czech.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/English.o i18n/English.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Esperanto.o i18n/Esperanto.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Filipino.o i18n/Filipino.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Finnish.o i18n/Finnish.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/French.o i18n/French.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/German.o i18n/German.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Hebrew.o i18n/Hebrew.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Hindi.o i18n/Hindi.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/I18N.o i18n/I18N.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Italian.o i18n/Italian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Persian.o i18n/Persian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Polish.o i18n/Polish.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Portuguese.o i18n/Portuguese.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Russian.o i18n/Russian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Spanish.o i18n/Spanish.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Swedish.o i18n/Swedish.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Turkish.o i18n/Turkish.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Turkmen.o i18n/Turkmen.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Ukrainian.o i18n/Ukrainian.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/i18n/Uzbek.o i18n/Uzbek.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/daemon/InimEmbed.o daemon/InimEmbed.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/daemon/Daemon.o daemon/Daemon.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/daemon/UnixDaemon.o daemon/UnixDaemon.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/daemon/HaikuDaemon.o daemon/HaikuDaemon.cpp
+g++ -g -Wall -Wextra -Wno-unused-parameter -pedantic -Wno-psabi -std=c++23 -fPIC -MMD -MP -ffile-prefix-map=/home/runner/work/inim/inim/i2pd-src=. -DNO_TORRENTS -Ilibi2pd -Ilibi2pd_client -Ii18n -c -o obj/daemon/i2pd.o daemon/i2pd.cpp
+ar -r libi2pd.a obj/libi2pd/Base.o obj/libi2pd/Blinding.o obj/libi2pd/Config.o obj/libi2pd/Crypto.o obj/libi2pd/CryptoKey.o obj/libi2pd/Datagram.o obj/libi2pd/Destination.o obj/libi2pd/ECIESX25519AEADRatchetSession.o obj/libi2pd/Ed25519.o obj/libi2pd/Elligator.o obj/libi2pd/FS.o obj/libi2pd/Family.o obj/libi2pd/FirstRouters.o obj/libi2pd/Garlic.o obj/libi2pd/Gost.o obj/libi2pd/Gzip.o obj/libi2pd/HTTP.o obj/libi2pd/I2NPProtocol.o obj/libi2pd/I2PEndian.o obj/libi2pd/IdentMetrics.o obj/libi2pd/Identity.o obj/libi2pd/KadDHT.o obj/libi2pd/LeaseSet.o obj/libi2pd/Log.o obj/libi2pd/NTCP2.o obj/libi2pd/NetDb.o obj/libi2pd/NetDbRequests.o obj/libi2pd/PostQuantum.o obj/libi2pd/Profiling.o obj/libi2pd/Reseed.o obj/libi2pd/RouterContext.o obj/libi2pd/RouterInfo.o obj/libi2pd/SSU2.o obj/libi2pd/SSU2OutOfSession.o obj/libi2pd/SSU2Session.o obj/libi2pd/Signature.o obj/libi2pd/Streaming.o obj/libi2pd/TestKeyRingPreload.o obj/libi2pd/Timestamp.o obj/libi2pd/TransitTunnel.o obj/libi2pd/Transports.o obj/libi2pd/Tunnel.o obj/libi2pd/TunnelBase.o obj/libi2pd/TunnelConfig.o obj/libi2pd/TunnelEndpoint.o obj/libi2pd/TunnelGateway.o obj/libi2pd/TunnelPool.o obj/libi2pd/api.o obj/libi2pd/util.o
+ar: creating libi2pd.a
+ar -r libi2pdclient.a obj/libi2pd_client/AddressBook.o obj/libi2pd_client/ClientContext.o obj/libi2pd_client/I2CP.o obj/libi2pd_client/InimCbor.o obj/libi2pd_client/InimControl.o obj/libi2pd_client/InimDatagram.o obj/libi2pd_client/InimLocalSocket.o obj/libi2pd_client/InimNetDb.o obj/libi2pd_client/InimSurfaces.o
+ar: creating libi2pdclient.a
+ar -r libi2pdlang.a obj/i18n/Afrikaans.o obj/i18n/Armenian.o obj/i18n/Chinese.o obj/i18n/Czech.o obj/i18n/English.o obj/i18n/Esperanto.o obj/i18n/Filipino.o obj/i18n/Finnish.o obj/i18n/French.o obj/i18n/German.o obj/i18n/Hebrew.o obj/i18n/Hindi.o obj/i18n/I18N.o obj/i18n/Italian.o obj/i18n/Persian.o obj/i18n/Polish.o obj/i18n/Portuguese.o obj/i18n/Russian.o obj/i18n/Spanish.o obj/i18n/Swedish.o obj/i18n/Turkish.o obj/i18n/Turkmen.o obj/i18n/Ukrainian.o obj/i18n/Uzbek.o
+ar: creating libi2pdlang.a
+ar -r libi2pdembed.a obj/daemon/InimEmbed.o obj/daemon/Daemon.o obj/daemon/UnixDaemon.o
+g++ -DNO_TORRENTS  -o i2pd obj/daemon/Daemon.o obj/daemon/HaikuDaemon.o obj/daemon/UnixDaemon.o obj/daemon/i2pd.o libi2pdclient.a libi2pd.a libi2pdlang.a -lssl -lcrypto -lz -lboost_program_options -lpthread -latomic
+ar: creating libi2pdembed.a
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-keyring-revocation test-keyring-revocation.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-keyring-preload test-keyring-preload.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-allowlist test-allowlist.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-i2cp-els test-i2cp-els.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-cbor test-cbor.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-control test-control.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-i2cp-unix test-i2cp-unix.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-events test-events.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-leaseset-limits test-leaseset-limits.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-datagram-sender test-datagram-sender.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-ratchet-static-key test-ratchet-static-key.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client -I../i18n  -o test-stripped-surfaces test-stripped-surfaces.cpp ../libi2pdclient.a ../libi2pd.a ../libi2pdlang.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-transit test-transit.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-log-stop test-log-stop.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client -I../daemon -I../i18n  -o test-embed test-embed.cpp \
+	-Wl,--start-group ../libi2pdembed.a ../libi2pdclient.a ../libi2pd.a ../libi2pdlang.a -Wl,--end-group  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-i2cp-session-options test-i2cp-session-options.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-allowlist-outbound test-allowlist-outbound.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+test-allowlist-outbound.cpp: In function ‘i2p::util::Mapping Allow(const std::vector<const i2p::client::ClientDestination*>&)’:
+test-allowlist-outbound.cpp:93:44: warning: ‘%03d’ directive output may be truncated writing between 3 and 11 bytes into a region of size 7 [-Wformat-truncation=]
+   93 |                 snprintf (n, sizeof (n), ".%03d", i++);
+      |                                            ^~~~
+test-allowlist-outbound.cpp:93:42: note: directive argument in the range [-2147483647, 2147483647]
+   93 |                 snprintf (n, sizeof (n), ".%03d", i++);
+      |                                          ^~~~~~~
+test-allowlist-outbound.cpp:93:26: note: ‘snprintf’ output between 5 and 13 bytes into a destination of size 8
+   93 |                 snprintf (n, sizeof (n), ".%03d", i++);
+      |                 ~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-outbound-pinned test-outbound-pinned.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-new-session-replay test-new-session-replay.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-ratchet-sync test-ratchet-sync.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-leaseset-verify test-leaseset-verify.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-open-hash test-open-hash.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-tunnel-build-path test-tunnel-build-path.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-queue-wait test-queue-wait.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-netdb test-netdb.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-hidden-router test-hidden-router.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-leaseset-publish test-leaseset-publish.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-first-routers test-first-routers.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd -I../libi2pd_client  -o test-i2cp-session-id test-i2cp-session-id.cpp ../libi2pdclient.a ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+g++ -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_GLIBCXX_USE_NANOSLEEP=1 -DOPENSSL_SUPPRESS_DEPRECATED -pthread -Wl,--unresolved-symbols=ignore-in-object-files  -I../libi2pd  -o test-network-changed test-network-changed.cpp ../libi2pd.a  -lboost_program_options -lssl -lcrypto -lz  -lpthread
+test-keyring-revocation: all checks passed
+test-keyring-preload: all checks passed
+1) disabled: accepted (stock), anonymous delivered too
+2a) unknown key: dropped
+2b) anonymous: dropped
+2c) claimed key: AEAD failed, not accepted
+2d) allowlisted: accepted, payload delivered
+2e) removed: session revoked, new session dropped
+2f) re-added: accepted
+3) ElGamal new session: dropped
+4) options: invalid keys ignored, false disables
+5) options read by LeaseSetDestination: non-ClientDestination gets the allowlist
+test-allowlist: all checks passed
+L1 stock: DH-auth LeaseSet from I2CP unreadable, no store hash
+L2 self entry: accepted, store hash of the day, inner layer == built
+L3 client reads it, stranger does not
+L4 no self entry: refused
+L5 other session key: refused
+L6 foreign Destination: refused
+L7 no client auth: refused with DH required, accepted otherwise
+L8 tampered: refused
+L9 expiry beyond its UTC day: refused
+L10 inner lists another key: refused
+L11 PSK with the session's own key: refused with DH required, accepted otherwise; DH accepted
+I1 type-3 LeaseSet2 refused (DH required)
+I2 Encrypted LeaseSet2 accepted
+I3 same version again refused (not newer)
+I4 newer version without the self entry refused
+I5 newer valid version accepted (republish)
+test-i2cp-els: all checks passed
+K1/K3 RFC 8949 vectors encode, decode and re-encode identically
+K2 map keys canonical: a, b, aa
+K4 non-shortest arguments refused
+K5 indefinite lengths refused
+K6 unsorted, duplicate and non-text keys refused
+K7 tags, floats, undefined and simple values refused
+K8 invalid UTF-8 refused (valid 3-byte form accepted)
+K9 depth, entry count, trailing and truncated input refused
+test-cbor: all checks passed
+C1 hello v=1 -> v=1, impl=i2pd-inim, the six F-8 operations + subscribe, unsubscribe (F-5) + 4 transit/router (F-6)
+C2 no hello -> hello_required, v=2 -> version; both closed
+C3 length 0, length 65536, unsorted keys, non-shortest -> bad_frame, closed
+C4 unknown_op, unknown_dest, missing/extra/short args -> bad_args; connection stays open
+C5 keyring.set -> key in the destination; keyring.remove -> gone, ecies_sessions [n,m]; zero key -> bad_args
+C6 allowlist.set/add/remove -> enabled, allowed=2, allowed=1 + revoked; status: enabled, keys=1, four drop counters
+C7 peer uid != allowed uid -> closed before any reply
+C8 two requests in flight -> both answered with their ids
+C9 log captured, no key material in it (base64, hex, prefixes)
+test-control: all checks passed
+U1 unix socket mode 0600; GetDate -> SetDate
+U6 peer uid != allowed uid -> closed, no SetDate
+U2 AdoptSocket (socketpair end): GetDate -> SetDate
+U3 path is a regular file -> constructor throws, file untouched
+U4 stale socket replaced; live socket -> second server throws, first unaffected
+U5 policy: enabled without unixsocket and tcp=false refused; unixsocket or tcp=true allowed
+U7 path check: absent and stale ok; regular file, live socket, empty or too long refused; deletes nothing
+U8 start check: policy and both socket paths, each failing server named
+test-i2cp-unix: all checks passed
+E1 session_up (dir out), session_down terminated / revoked / revoked via allowlist; unknown key: nothing
+E2 drops: first reported at once with totals (1 0 0 0), the next within the interval not
+E3 verification copy from the received bytes: equal -> verified, older -> different (found published = older), none -> not_found; other store hash / broken signature -> no copy
+E4 OnReady only on a change; snapshot: LeaseSet present, not verified after a failed check
+E5 subscribe snapshot; ev frames with dest and per-connection seq; filter; unsubscribe; bad lists -> bad_args; unknown_dest; the response precedes every event
+E6 a subscriber that does not read is disconnected; another connection keeps working
+test-events: all checks passed
+Z1 Encrypted LeaseSet2 = 711 + 40*T bytes (T = 4, 16, 82)
+G1 F-12 ingestion of a LeaseSet at the start of its memory: accepted
+G2 client read of a LeaseSet at the start of its memory: valid
+F1 F-12 accepts T = 83 (4031 bytes)
+F2 F-12 refuses T = 84 (4071 bytes): 4071 bytes, more than i2pd floodfills flood (4040)
+D1 DatabaseStore of a received 4071-byte LeaseSet: 4126 of 16384 bytes
+D2 DatabaseStore of an own 4071-byte LeaseSet: 4126 of 16384 bytes
+test-leaseset-limits: all checks passed
+P1 protocols 6, 17, 18: not checked
+D3-1 Alice's datagram3 on Alice's session: bound
+D3-2 fromhash Alice on Bob's session (spoof): key_mismatch
+D3-3 no ratchet session: no_session
+D3-4 no LeaseSet of the claimed sender: no_leaseset
+D3-5 fromhash = a store hash the cache uses: no_leaseset
+D3-6 with options: bound
+D3-7 options past the end, version 2 on protocol 20, 33 bytes: malformed
+D3-8 expired LeaseSet: no_leaseset
+D3-9 ElGamal-only LeaseSet: key_mismatch
+D2-1 Alice on Alice's session: bound (signature not needed, as i2pd's DatagramDestination)
+D2-2 valid signature on Bob's session, Alice's LeaseSet cached: key_mismatch is final
+D2-3 no LeaseSet / no session: signature over the local hash verified: signed
+D2-4 prelude = the sender's own hash (i2pd 2.61.0 DatagramDestination): bad_signature
+D2-5 signed for another target (replay to us): bad_signature
+D2-6 payload byte flipped: bad_signature
+D2-7 with options: signed
+D2-8 offline signature: valid signed, expired bad_signature
+D2-9 version 3 on protocol 19, cut inside the Destination: malformed
+G1 FLG != 0 (valid member with FNAME): malformed
+G2 a byte after the member: malformed
+G3 a second gzip member: malformed
+G4 bad CRC32: malformed
+G5 deflate-compressed: bound / signed
+G6 inflates to 64 KiB + 1: malformed; exactly 64 KiB: bound
+G7 bad magic on protocol 20: malformed; 9 bytes: not checked
+I1 option off: the spoofed datagram3 reaches the client unchecked (upstream)
+I2 option on: Alice's datagram3 on Alice's session reaches the client
+I3 option on: fromhash Alice on Bob's session dropped (key_mismatch)
+I4 option on: no ratchet session dropped (no_session)
+I5 option on: raw (18) passes, not counted
+I6 option on: Carol's datagram2 for us reaches the client (signed), one for Bob does not
+I7 Data message of 3 bytes ignored; length field beyond the buffer clipped
+I8 option on: fromhash = Alice's store hash (in the real cache) dropped (no_leaseset)
+I9 FindCachedLeaseSet: cached / absent, nothing posted
+I10 sender's LeaseSet expires within 5 s: bound, no lookup started (FindLeaseSet would)
+S1 62686 bytes: sent on (request posted)
+S2 62687 bytes: refused before the copy
+S3 65000 bytes: refused before the copy
+test-datagram-sender: all checks passed
+K1 X25519 LeaseSet: its static key
+K2 ElGamal LeaseSet: no static key
+K3 ECIES-P256 LeaseSet: no static key
+K4 X25519 LeaseSet with an all-zero key: no static key (an anonymous session has a zero key)
+D1 ElGamal-only LeaseSet2 from a ratchet session: not stored
+D2 X25519 LeaseSet2 from another session's key: not stored (upstream)
+D3 X25519 LeaseSet2 from its own session: stored (positive control)
+G1 Datagram3 claiming the ElGamal-only sender: dropped
+G2 Datagram2 from the ElGamal-only sender: dropped
+G3 Datagram1 from the ElGamal-only sender: dropped
+G4 Datagram3 from Nora on her own session: delivered (positive control)
+S1 SYN from the ElGamal-only sender: refused, no read of its key
+test-ratchet-static-key: all checks passed
+L1 lines logged right before Stop (): 20 of 20 in the file
+test-stripped-surfaces: all checks passed (115 checks, regular build)
+T1 hello lists 15 operations: F-8, F-5, F-13, network.changed and transit.get, transit.set, router.subscribe, router.unsubscribe
+T2 transit.get: enabled, share, max_tunnels, transit_tunnels, congestion, bandwidth, accepted, declined
+T3 transit.set applies enabled, share, max_tunnels to the router and returns them read back
+T4 15 malformed requests -> bad_args, router unchanged; share 0/100, max_tunnels 1/100000 accepted
+T10 network.changed: 5 malformed requests -> bad_args; without a name and with one -> ok, new_identity false (not hidden)
+T5 router.subscribe snapshot; transit.set on B -> event on A (reason control, seq 1), none on B
+T6 transit.set with the current values -> no event
+T7 the router's own change (SetAcceptsTunnels) -> event reason router within 3 s, seq 2, 3
+T8 router.unsubscribe -> no further event
+T9 destination and router events on one connection share one seq: 1, 2, 3, 4
+test-transit: all checks passed (250 checks)
+L1 150000 Start/Stop cycles, each with 1-4 lines queued right before Stop (): all returned, longest Stop () 1.091 ms
+L2 all 375000 queued lines are in the log file, the last cycle's included
+test-log-stop: all checks passed (3 checks)
+E0 api version 1, router version 3.0.0
+N7 before start: is_running 0, i2cp/control connect -1, set_online and stop do nothing
+N3 the 13 options the API sets or forbids are refused with their name
+N4 datadir absent, empty or a file: refused
+N1 unknown option: -1 with the parse error, process alive; a second start refused
+N2 i2p::config embedded: --help and --version throw ParseError, no exit
+N5 unknown option in i2pd.conf: -1 with the config error, process alive
+N6 i2pd.conf with i2cp.unixsocket and inim.control.unixsocket: -1 naming both, no socket files, before NetDB
+E1 start: 0, running (6 ms)
+E2 a second start while running: -1
+E3 I2CP connections (close-on-exec) 1 s after start and 1 s after the last session ended: GetDate -> SetDate on each
+E4 control connection: hello (impl i2pd-inim), transit.get ok
+E5 listening TCP ports of this process: only NTCP2 51793; no named Unix socket
+E6 set_online (0) -> offline, set_online (1) -> online
+E7 stop returns (1 ms); the router closed all three connections; connect -1; no restart
+E8 router log: embedded I2CP and control channel, no Unix listener
+test-embed: all checks passed (73 checks)
+P1 17 option sets: publishing without the require option, type other than 5, auth other than 1 refused; private sessions allowed
+P2 the check reads the options as I2CPDestination does (public, require) for all 17 option sets
+P3 reconfigure: making a session public without the require option refused, exactly when i2pd's Reconfigure would make it public; sessions that require client auth unrestricted
+P4 over a Unix socket: CreateSession without the require option, with auth type 2, with i2cp.leaseSetPrivKey -> SessionStatus 4
+P5 a session whose tunnels wait after a change of the network has them when its client sends or looks for somebody
+test-i2cp-session-options: all checks passed
+O1) allowlist off: session to any destination (stock)
+O2) allowlist on: allowlisted -> session; not allowlisted -> none, nothing added, counted
+O3) key removed after the peer's New Session: no session to it
+O4) reply from a key removed meanwhile: dropped, not established, counted
+O4) control: reply from an allowlisted key establishes the session
+O5) allowlist turned on: live session kept, not used for sending
+O6) ElGamal destination: none with the allowlist on, ElGamal/AES session with it off
+O7) router (not a destination): session as before
+test-allowlist-outbound: all checks passed
+Q1) inim.pinRemoteKeys: off by default, on with true, off with false
+Q2) option off: a session whatever the key ring holds, no event (stock)
+Q3) on: key-ring id = SHA256(sig type || signing key); the remote's key pinned -> session
+Q4) on: LeaseSet key not pinned -> none, nothing added, pin counter 2, F-4 counter 0, event {remote = identity hash, static = the refused key, pinned}
+Q5) on: no key-ring entry, an empty key list, an entry removed -> none (fail closed)
+Q6) on: an existing session is not used once its key is not pinned (kept), pinned again -> used
+Q7) on with F-4: off the allowlist -> allowlist (F-4 counter, checked first); allowlisted, not pinned -> pinned; both -> session
+Q8) on: a router gets its session; an ElGamal destination -> none, event with a zero static key
+Q9) control channel: outbound_refused subscribable (8 names; repeated -> bad_args); frame with dest, seq, remote, static, reason; in the default subscription too
+test-outbound-pinned: all checks passed
+RP1) a replayed New Session is dropped and counted, the session stays
+RP2) 20 minutes of talk under replays: every message arrives, over the first session
+RP3) a sender's clock 290 s behind or 110 s ahead is accepted, 310 s and 130 s are not
+RP4) the payload must start with a DateTime block, -300 ... +120 s
+RP5) three New Sessions of one peer: every message arrives
+RP6) their keys are forgotten after 7 minutes
+RP7) a refused or altered New Session leaves no key, the genuine one is taken
+test-new-session-replay: all checks passed
+SY1) a reply is answered, by an empty message or any other; established on both sides
+SY2) a reply never answered: not sent over after 15 s, received over for 3 minutes
+SY3) silence of 20 ... 300 s after the first exchange: nothing is lost
+SY4) two sessions opened at the same time, then silence: nothing is lost
+SY5) a revocation ends every session of the peer: no message taken
+SY6) revoked while our New Session was not answered: the reply is not taken
+SY7) every message is checked against the allowlist, not only a New Session
+SY8) the end of the session not in use leaves the other; its own end removes it
+SY9) the peer lost its session: after the node's reset messages arrive both ways
+SY10) a reset after the peer's new session was established: what he sends over it arrives
+SY11) the first 20 replies lost: after 15 s the peer's next New Session is the one replied to
+SY12) a late reply: what the peer sends over the first session is taken; events match
+SY13) a key off the allowlist: its unanswered session is not put back into use
+SY14) another network: tunnels at once for who heard something, later for the others, in time for a link
+test-ratchet-sync: all checks passed
+V1 a signed LeaseSet2 at the start of a page after a PROT_NONE page: verified, buffer untouched
+V2 the same LeaseSet2 with one signature byte flipped: refused
+test-leaseset-verify: all checks passed (4 checks)
+OH1) by an identity hash: an INIM session never, others as before
+OH2) an unknown identity hash: refused and counted, the caller gets null
+OH3) a LeaseSet in its last five seconds is still used, nothing is asked by the identity hash
+OH4) a destination known by its blinded key is asked for by that
+OH5) removed from the key ring: the blinded key is forgotten too
+OH6) others: not refused
+test-open-hash: all checks passed
+TP2) no exploratory tunnels: any other
+TP1) exploratory tunnels: always one of them
+TP3) failed ones are not used
+TP4) those of one operation on the network database: nobody else's
+TP5) two hours: 28 times a new one in time, never more than 4 tunnels
+TP6) not built: tried again every 15 s
+TP7) exploratory tunnels and those of one operation: as before
+test-tunnel-build-path: all checks passed
+QW1) queued before the wait: not waited for
+QW2) nothing comes: false after its time, or when woken up
+QW3) 80 of 80 handled, 0 late, the longest wait 1.05381 ms
+QW4) what a tunnel has gathered is sent whatever comes after it
+test-queue-wait: all checks passed
+ND1) i2pd and Java I2P told by the costs of the addresses, 14 and mixed ones: unknown
+ND2) the routing key of a day; today's is the router's own
+ND3) a near hash shares 14 bits; 4.14 ms
+ND4) i2pd x4, the router knows 25 %: exactly the nearest 119/120, writer and reader meet 60/60, questions 3.925 (at most 8), learned 4.93333
+ND4) i2pd x3, the router knows 60 %: exactly the nearest 118/120, writer and reader meet 60/60, questions 3.14167 (at most 5), learned 1.91667
+ND4) java x2, the router knows 25 %: exactly the nearest 119/120, writer and reader meet 60/60, questions 5.08333 (at most 10), learned 8.18333
+ND4) java x2, the router knows 60 %: exactly the nearest 120/120, writer and reader meet 60/60, questions 3.975 (at most 9), learned 4.38333
+ND5) an Encrypted LeaseSet by its structure, 108 to 4096 bytes
+ND6) put: the record itself, to the 4 nearest of the kind on its day, once, reply token 0
+ND7) get: every different copy once, asked and none counted; another's record and a cut one are no copies; 20 questions, 4 looks at the network database, 40 ms
+ND8) only the floodfills asked for a slot see its hash
+ND15) every question has a reply key and a tag of its own, every operation a pair of tunnels
+ND9) a silent floodfill: the next nearest instead; all silent: done, asked 4, after 4176 ms of 8000; nobody silent: 12 ms
+ND9) silent for the slot once: asked again; always: the next nearest too
+ND10) dead tunnels: another pair, three at most; no tunnels, no floodfills, none of the kind: zeros and why
+ND11) garbage, a wrong key, an unknown tag, another hash: no answers; twice the same: one
+ND12) floodfills that were named are learned and remembered; a forged, an old and an ordinary router and nobody are not
+ND13) 12 at once: at most 6 pairs of tunnels, all done in 225 ms; of 140 without tunnels 134 busy, 9 of them at once
+ND14) stopped while operations run: nobody is called, no tunnels are left
+ND16) control channel: netdb.put
+ND17) control channel: netdb.get, a part for a key, then the result
+ND18) bad arguments: refused, no tunnels built
+ND19) the end of the tunnels: replies to the building of a tunnel to the tunnels, once, the rest to the operation
+LR1) a LeaseSet request without tunnels, no, one or two floodfills known: it fails, the caller is told once
+test-netdb: all checks passed
+HR1) not hidden: the same identity and keys after a restart
+HR2) hidden: new ones at every start, nothing of them on the disk
+HR3-HR8, HR11) hidden: the RouterInfo, the neighbours, no transit, the tunnels
+HR9) not hidden: the opposite of each
+HR10) a RouterInfo of now after hours of sleep
+test-hidden-router: all checks passed (3799)
+LP1) tried again after 0.7, 1.4, 2.8, 5.6 s, published when the tunnel was there
+LP2) not confirmed: three more floodfills, one after another
+LP3) within 20 s only the rest of them is waited for
+LP4) after all tunnels were dropped nothing is waited for
+LP5) a quiet destination waits for its tunnels, unless there is something to send
+test-leaseset-publish: all checks passed (42)
+FR1) six, only those that may be, fast ones first, no two of one network
+FR2) the same name, the same routers; another one, others; without one the same ones in one run
+FR3) one that is gone is replaced, one that is back in time stays
+FR4) without a network nobody is given up, never more than six at a time
+FR5) one that builds nothing is replaced, unless nobody does
+FR6) tunnels go to those that are there, to all of them alike
+FR7) neighbours in a day without a break: 13; in 30 evenings of 4 hours in one network: 17, without its name: 20, and a new run each evening: 192
+FR7) a week with ten changes a day: 16 with the operator's name, 388 with others each time
+FR8) a clock that is set gives nobody up
+test-first-routers: all checks passed (32905)
+SI1) the same id three times: 7, 9, 11, all three there
+SI2) 0xFFFF is not given
+SI3) four that are refused: no id, the others are there
+SI4) a second session on a connection is refused, the first keeps its id
+SI5) whoever ends is gone, his id is free again
+SI6) 300 sessions, 300 ids out of 512
+test-i2cp-session-id: all checks passed (1246)
