@@ -2877,10 +2877,18 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         # tunnels are there before the first hold, nothing can be queued any
         # more in that session; the next one, with keys of its own, builds its
         # tunnels anew.
+        # What was in cli.log before is counted before the request can come --
+        # before the session, and before the answer to the hold before
+        # (amendment 2026-12-26). It was counted when the request had come: the
+        # tunnels of one round come milliseconds apart, the line was there by
+        # then and passed for an old one, in eight sessions of eight in run
+        # 51983215973.
         first = None        # leases of the first request
         for s in range(1, LSQ1_SESSIONS + 1):
             kf = os.path.join(keydir, f"h{s}.keys")
             subprocess.check_output([helper, "gen", kf])
+            tail.poll()
+            base = tail.text.count(queued)
             h = HoldSession("unix:" + p["cli_i2cp"], 0, b33name, helper, kf, os.urandom(32).hex(), "H",
                             opts="i2cp.dontPublishLeaseSet=true;inbound.length=1;outbound.length=0;"
                                  "inbound.quantity=3;outbound.quantity=1")
@@ -2894,13 +2902,10 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
                 return 1
             holds = []          # (hold, request no., leases, queued seen, held s)
             no_next = None      # seconds waited in vain for the next request
-            base = 0
             while True:
                 k = len(holds) + 1
                 req = len(h.rvls)
                 th, nh = h.rvls[-1]
-                tail.poll()
-                base = tail.text.count(queued)
                 e2_pump([h], max(0.0, th + 8 - time.time()),
                         lambda: (tail.poll(), tail.text.count(queued) > base)[1])
                 tail.poll()
@@ -2910,6 +2915,7 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
                 print(f"lsq1_hold session={s} {k} request=#{req} leases={nh} queued={'yes' if seen else 'no'} held_s={held_s:.1f}")
                 if seen or k == 3:
                     break
+                base = tail.text.count(queued)
                 h.release()
                 h.hold = True
                 t_wait = time.time()
@@ -2942,7 +2948,9 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         t_ans = time.time()
         nreq = len(h.rvls)
         e2_pump([h], 10, lambda: len(h.rvls) > nreq)
-        tail.poll()
+        before = len(h.rvls)
+        # the router's log thread may write the line after the request is here
+        e2_pump([h], 2, lambda: (tail.poll(), again in tail.text[mark:])[1])
         n2 = h.rvls[nreq][1] if len(h.rvls) > nreq else 0
         dt = h.rvls[nreq][0] - t_ans if len(h.rvls) > nreq else None
         crit(2, seen and dt is not None and n2 >= 2 and n2 >= nh and again in tail.text[mark:],
@@ -2951,7 +2959,6 @@ def run_lsq1(host, port, b33name, helper, keysfile, srvkeys, params_path):
         # 3 (amended after CI run 48956980581: a new inbound tunnel may cause one
         # request; a request loop would need none -- docs/plans/i2cp-ls-update.md;
         # counted from the exercised hold's answer)
-        before = len(h.rvls)
         e2_pump([h], 20)
         tail.poll()
         extra = len(h.rvls) - before

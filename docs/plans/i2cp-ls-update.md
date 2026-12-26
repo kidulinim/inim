@@ -154,6 +154,48 @@ as before. The probe prints the session and the hold that saw the line.
 | `0001–0022`, three runs | rows 0–3 OK; two in session 1, one in session 2 |
 | MQ1 | nothing queued in four sessions: rows 1, 2 red |
 
+### Amendment of 2026-12-26: the probe counted too late
+
+Run 51983215973 (`5c7601e`) was red on `lsq1` alone, rows 1 and 2, in both
+attempts: eight sessions, nothing queued in any. cli.log of the same sessions
+has `update queued` twice and `requesting a new LeaseSet` once in each. The
+router did what row 1 asks for, and the probe did not see it.
+
+**Why.** The probe looks for lines that are new. What was there before it
+counted when the request had arrived. The tunnels of one round come
+milliseconds apart: on that runner the second and third tunnel's update was
+in the log before the probe had counted, and passed for an old line. Whether
+it sees the line depended on which of the two was faster.
+
+**Since when.** Since the procedure of 2026-12-17; before it the probe looked
+at the whole log. It also explains the sessions of 2026-12-22 ("nothing can
+be queued any more"): each of them has the line in its log.
+
+Every session of every run since then has the line in its first hold:
+
+| Run | Sessions | The line in the first hold: cli.log | the probe saw it |
+|---|---|---|---|
+| 029c8b1, 5ce10ac, 398e076 | 1 each | 1 each | 1 each |
+| 55f4e40, d9a89d4 | 1 each | 1 each | 0; passed with the second hold |
+| d581f13 | 3 | 3 | 1, the third session |
+| a5f3fb6 | 2 | 2 | 1, the second session |
+| 5c7601e, both attempts | 8 | 8 | 0 |
+
+**Now** it counts before the request can come: before the session is opened,
+and before the answer to the hold before. Row 2 waits up to 2 s for the line
+of the router's log thread, which may be written after the request is there.
+The rows, the four sessions and the three holds are unchanged.
+
+Local check, the binary of the red run (same SHA-256 as in its `env.txt`):
+
+| Probe | Router | Result |
+|---|---|---|
+| before, 0.3 s late on purpose | fork | rows 1, 2 red: eight holds in four sessions saw nothing, cli.log has the line eight times, as in the run |
+| now, 0.3 s late as well | fork | rows 0-3 OK, first hold of the first session |
+| now, six runs | fork | rows 0-3 OK, each in the first hold of the first session, after 0.0 s |
+| now | MQ1 | rows 1, 2 red, four sessions |
+| now | MQ2 | row 2 red |
+
 ### Mutations (local, before the first run)
 
 | # | Mutation | Expected red |
