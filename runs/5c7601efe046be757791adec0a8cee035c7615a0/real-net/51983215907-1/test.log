@@ -1,0 +1,45 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running tests/real_net.rs (target/debug/deps/real_net-9c8f9f8337713200)
+
+running 1 test
+test real_net ... RN0 ok at=8 alice transit off
+RN0 ok at=8 bob transit off
+RN1 ok at=42 start router_ready_s=8,8 leaseset_verified_s=43,42
+RN2 ok at=174 invitation established_s=125 conversation_s=125 rotated_s=132
+RN3 ok at=298 day+1 from_an_earlier_run found=3/6 floodfills_asked=29 said_none=20 rest=9 ends={"Done": 6} s=[n=6 min=9.8 median=14.8 p90=26.4 max=37.8]
+RN3 ok at=416 day+3 from_an_earlier_run found=5/6 floodfills_asked=28 said_none=17 rest=11 ends={"Done": 6} s=[n=6 min=4.8 median=10.4 p90=28.0 max=50.8]
+RN3 ok at=541 day+7 from_an_earlier_run found=6/6 floodfills_asked=27 said_none=17 rest=10 ends={"Done": 6} s=[n=6 min=8.0 median=21.0 p90=27.4 max=31.0]
+RN4 ok at=754 put 18/18
+RN4 ok at=958 day+1 after_1_min found=6/6 floodfills_asked=32 said_none=14 rest=18 ends={"Done": 6} s=[n=6 min=14.2 median=19.6 p90=32.8 max=38.4]
+RN4 ok at=1088 day+3 after_1_min found=6/6 floodfills_asked=29 said_none=11 rest=18 ends={"Done": 6} s=[n=6 min=4.8 median=6.4 p90=45.6 max=50.6]
+RN4 ok at=1231 day+7 after_1_min found=6/6 floodfills_asked=30 said_none=14 rest=16 ends={"Done": 6} s=[n=6 min=11.4 median=16.8 p90=39.2 max=40.6]
+RN5 ok at=1306 put entries=82,i2pd 8/8
+RN5 ok at=1400 put entries=16,i2pd 8/8
+RN5 ok at=1485 put entries=82,java 8/8
+RN5 ok at=1561 put entries=16,java 8/8
+RN5 ok at=1848 entries=82,i2pd after_20_s found=5/8 floodfills_asked=40 said_none=22 rest=18 ends={"Done": 8} s=[n=8 min=12.4 median=30.6 p90=44.4 max=50.2]
+RN5 ok at=1969 entries=16,i2pd after_20_s found=8/8 floodfills_asked=35 said_none=13 rest=22 ends={"Done": 8} s=[n=8 min=6.2 median=7.6 p90=27.0 max=30.2]
+RN5 ok at=2122 entries=82,java after_20_s found=8/8 floodfills_asked=39 said_none=10 rest=29 ends={"Done": 8} s=[n=8 min=2.8 median=17.4 p90=24.6 max=39.8]
+RN5 ok at=2238 entries=16,java after_20_s found=7/8 floodfills_asked=36 said_none=14 rest=22 ends={"Done": 8} s=[n=8 min=2.4 median=7.6 p90=24.2 max=41.2]
+RN5 ok at=2407 never_put,i2pd found=0/8 floodfills_asked=39 said_none=30 rest=9 ends={"Done": 8} s=[n=8 min=3.0 median=21.4 p90=29.8 max=41.2]
+RN5 ok at=2530 never_put,java found=0/8 floodfills_asked=38 said_none=32 rest=6 ends={"Done": 8} s=[n=8 min=3.4 median=15.0 p90=20.8 max=25.8]
+RN6 ok at=2831 texts each_way lost=0 twice=0 s=[n=20 min=0.3 median=0.6 p90=1.2 max=1.5]
+RN7 ok at=2906 link request_s=59 after_yes: established_s=12 conversation_s=13
+RN8 ok at=3184 npub placed_s=235 found_s=245 after_yes: established_s=34 conversation_s=34 search="found"
+RN10 ok at=3199 revocation router_confirmed_s=15
+RN11 ok at=4494 day+1 after_60_min found=6/6 floodfills_asked=30 said_none=14 rest=16 ends={"Done": 6} s=[n=6 min=8.6 median=19.4 p90=31.2 max=44.6]
+RN11 ok at=4570 day+3 after_60_min found=6/6 floodfills_asked=25 said_none=14 rest=11 ends={"Done": 6} s=[n=6 min=3.8 median=12.4 p90=15.6 max=25.0]
+RN11 ok at=4667 day+7 after_60_min found=5/6 floodfills_asked=31 said_none=18 rest=13 ends={"Done": 6} s=[n=6 min=4.4 median=18.0 p90=20.2 max=21.4]
+RN11 ok at=4757 texts at_the_end lost=0 twice=0 s=[n=6 min=0.3 median=0.6 p90=0.8 max=2.2]
+RN13 ok at=4758 alice hidden=false knows_after_5_30_60_min=[291, 906, 1533] neighbours_in_an_hour=808 first_routers: taken=0 given_up=0 declined=0 tunnels_built=338 routers_seen=2001 not_reachable=728 relay_nothing_too=72 no_introducer_too=3
+RN13 ok at=4768 bob hidden=false knows_after_5_30_60_min=[171, 594, 973] neighbours_in_an_hour=690 first_routers: taken=0 given_up=0 declined=0 tunnels_built=1158 routers_seen=1404 not_reachable=407 relay_nothing_too=38 no_introducer_too=0
+RN14 ok at=4768 alice to bob: answers=11 half_ms=999 most_ms=1365 longest_ms=1365 sent=21 again=6 lost=3 asked=0
+RN14 ok at=4768 bob to carol: answers=2 half_ms=1473 most_ms=3019 longest_ms=3019 sent=2 again=0 lost=0 asked=0
+RN14 ok at=4768 bob to alice: answers=11 half_ms=1104 most_ms=1713 longest_ms=1713 sent=17 again=3 lost=0 asked=0
+RN14 ok at=4768 carol to alice: answers=1 half_ms=922 most_ms=922 longest_ms=922 sent=1 again=0 lost=0 asked=0
+RN14 ok at=4768 carol to bob: answers=1 half_ms=1267 most_ms=1267 longest_ms=1267 sent=1 again=0 lost=0 asked=0
+RN12 ok at=4770 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4770.59s
+
