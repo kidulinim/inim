@@ -1,0 +1,68 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/els2-20261226T181327Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 7859)
+[e1-stand]   launched ff2 (pid 7862)
+[e1-stand]   launched srv (pid 7865)
+[e1-stand]   launched cli (pid 7868)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/els2-20261226T181327Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/els2-20261226T181327Z/wdir/ff2/data/router.info
+reseed.zip size: 1020
+reseed-ff1.zip size: 521 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 7967)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 7989)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 8032)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 8054)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=12 (20/90s)
+[e1-stand] mesh wait: session lines=12 (30/90s)
+[e1-stand] mesh wait: session lines=12 (40/90s)
+[e1-stand] mesh wait: session lines=12 (50/90s)
+[e1-stand] mesh wait: session lines=15 (60/90s)
+[e1-stand] mesh wait: session lines=15 (70/90s)
+[e1-stand] mesh wait: session lines=15 (80/90s)
+[e1-stand] mesh wait: session lines=15 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+18:15:43@862/[1;34mdebug[0m - NTCP2: Next frame sent 133
+18:15:43@862/[1;34mdebug[0m - NTCP2: Sent length 138
+18:15:43@862/[1;34mdebug[0m - NTCP2: Next frame sent 140
+--- ff2 ---
+18:15:49@589/[1;34mdebug[0m - NTCP2: Next frame sent 1064
+18:15:49@589/[1;34mdebug[0m - NTCP2: Sent length 2100
+18:15:49@589/[1;34mdebug[0m - NTCP2: Next frame sent 2102
+--- srv ---
+18:15:42@10/[1;34mdebug[0m - NTCP2: I2NP
+18:15:42@10/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:15:42@10/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+18:15:49@675/[1;34mdebug[0m - NTCP2: I2NP
+18:15:49@675/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+18:15:49@675/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=c7cxxvm2idb43zk2s2pgg4ubzvnmevgqikfzi7eoptuw4hlovlga ident_b64_4=F8V7 ident_b64_full=F8V71ZpAw83lWpaeY3KBzVrCVNBCi5R8jnzpbh1uqsw= 
+  ff2: identity full length: 391 ident_b32=cdb36dj2fupqgsl2co2cj6thoouar3mynd4w4faiaq5bex72jm6a ident_b64_4=EMO/ ident_b64_full=EMO~DTotHwNJehO0JPpnc6gI7Zho-W4UCAQ6El~6Szw= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  srv: identity full length: 391 ident_b32=pzkpolqug26bokiwuj6t7h63smxaxyimcvkblxu32cy2bi7nal2a ident_b64_4=flT3 ident_b64_full=flT3LhQ2vBcpFqJ9P5~bky4L4QwVVBXem9CxoKPtAvQ= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  cli: identity full length: 391 ident_b32=xskr5yihsg76xnxeouylbufjhu5k62kadupvrydwgrlln6xbapwq ident_b64_4=vJUe ident_b64_full=vJUe4QeRv-u25HUwsNCpPTqvaUAdH1jgdjRWtvrhA-0= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=15
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 18:15:04: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=15 type-5=2/2
+E1_STAND_READY

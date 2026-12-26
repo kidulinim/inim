@@ -1,0 +1,50 @@
+F-5 ev2: b33=qtdt27aiavftoo57bfzmxzc73xthzpqchctoehven7x4waeokal6bhc6.b32.i2p
+srv_identity=3npacouyrfrs3qy5pdj4puklvibpwyjwkwiemj4pk4bbqmpxhwwq
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=56372 ls_sent=True
+type5_on_floodfills=2/2 store_hash=hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  [owner] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] session status=1 sessionID=10516 ls_sent=True
+ev_c1=ok srv subscribe ok=True cli subscribe ok=True
+  [A] <- HostReply result=0 ident_len=391 (resolve1)
+  [owner] -> CreateLeaseSet2 (4 leases)
+  [owner] -> CreateLeaseSet2 (5 leases)
+ev_c2=ok allowlist.set/add ok=True/True keyring.set ok=True resolve=0 ping=True pong=True
+ev_c3=ok srv: ev srv seq=1 session_up dir=in static=galnzs4xnybw | cli: ev cli seq=1 session_up dir=out static=2n4diqlypnpa
+removal_time_local=18:35:23
+ev_c4=ok allowlist.remove revoked=1 ev srv seq=2 session_down reason=revoked static=galnzs4xnybw
+ev_c5=ok keyring.remove ecies_sessions=[1, 0] ev cli seq=2 session_down reason=revoked static=2n4diqlypnpa
+  [B] -> CreateLeaseSet2 (1 leases)
+  [B] session status=1 sessionID=39578 ls_sent=True
+  [B] -> CreateLeaseSet2 (3 leases)
+  [B] <- HostReply result=0 ident_len=391 (resolve-b)
+ping2_send_time_local=18:35:35
+  [B] -> CreateLeaseSet2 (4 leases)
+  [B] -> CreateLeaseSet2 (5 leases)
+ev_c6=ok ev srv seq=3 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=1 owner_received_ping2=False
+  ev srv seq=1 session_up dir=in static=galnzs4xnybw
+  ev srv seq=2 session_down reason=revoked static=galnzs4xnybw
+  ev srv seq=3 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=1
+  ev cli seq=1 session_up dir=out static=2n4diqlypnpa
+  ev cli seq=2 session_down reason=revoked static=2n4diqlypnpa
+ev_c7=ok srv seq=[1, 2, 3] cli seq=[1, 2]
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- F-5 criteria (f5-test-matrix.md) ----
+  f12: accept 1798310106 hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  f12: accept 1798310107 hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  f12: accept 1798310121 hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  f12: accept 1798310122 hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=hu2eatghu4hbcfwmuir5u6sry4axtavo7uupl52sbam4oaj2keqa
+  OK(ev2): 1: srv subscribe ok=True cli subscribe ok=True
+  OK(ev2): 2: allowlist.set/add ok=True/True keyring.set ok=True resolve=0 ping=True pong=True
+  OK(ev2): 3: srv: ev srv seq=1 session_up dir=in static=galnzs4xnybw | cli: ev cli seq=1 session_up dir=out static=2n4diqlypnpa
+  OK(ev2): 4: allowlist.remove revoked=1 ev srv seq=2 session_down reason=revoked static=galnzs4xnybw
+  OK(ev2): 5: keyring.remove ecies_sessions=[1, 0] ev cli seq=2 session_down reason=revoked static=2n4diqlypnpa
+  OK(ev2): 6: ev srv seq=3 drops anonymous=0 auth_failed=0 elgamal=0 not_allowlisted=1 owner_received_ping2=False
+  OK(ev2): 7: srv seq=[1, 2, 3] cli seq=[1, 2]
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
