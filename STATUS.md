@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 5c7601efe046be757791adec0a8cee035c7615a0 | 2026-12-26T18:48:39Z | success | real-net-hidden:success | job=real-net-hidden (push) | https://github.com/kidulinim/inim/actions/runs/51983215907 |
 | 5c7601efe046be757791adec0a8cee035c7615a0 | 2026-12-26T18:38:36Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51983215973 |
 | 5c7601efe046be757791adec0a8cee035c7615a0 | 2026-12-26T18:35:31Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51983215973 |
 | 5c7601efe046be757791adec0a8cee035c7615a0 | 2026-12-26T18:34:27Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51983215973 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | a5f3fb6ffbcbbe722f5bb8bf6d8ef0fc5dbb5d40 | 2026-12-25T17:14:05Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51812707375 |
 | a5f3fb6ffbcbbe722f5bb8bf6d8ef0fc5dbb5d40 | 2026-12-25T17:11:06Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51812707375 |
 | a5f3fb6ffbcbbe722f5bb8bf6d8ef0fc5dbb5d40 | 2026-12-25T17:11:03Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/51812659886 |
-| a5f3fb6ffbcbbe722f5bb8bf6d8ef0fc5dbb5d40 | 2026-12-25T17:06:02Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/51812707375 |
