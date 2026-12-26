@@ -1,6 +1,6 @@
-From 5eb23e1d128e2a42b27ce3200168b385237c26a3 Mon Sep 17 00:00:00 2001
+From 7e13b0a2e4bad7541f51fe97927612d681157a75 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 18:52:35 +0000
+Date: Sat, 26 Dec 2026 21:47:34 +0000
 Subject: [PATCH 35/36] A hidden router has few neighbours, and another
  identity in another network
 
@@ -44,7 +44,7 @@ test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transi
  libi2pd/Config.cpp                  |   1 +
  libi2pd/Destination.cpp             |  90 ++++++
  libi2pd/Destination.h               |  23 ++
- libi2pd/FirstRouters.cpp            | 215 +++++++++++++++
+ libi2pd/FirstRouters.cpp            | 215 ++++++++++++++
  libi2pd/FirstRouters.h              |  99 +++++++
  libi2pd/Garlic.h                    |   3 +
  libi2pd/NTCP2.cpp                   |   6 +-
@@ -53,13 +53,13 @@ test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transi
  libi2pd/NetDb.hpp                   |   1 +
  libi2pd/RouterContext.cpp           |  99 ++++++-
  libi2pd/RouterContext.h             |  24 +-
- libi2pd/SSU2.cpp                    |  16 ++
+ libi2pd/SSU2.cpp                    |  16 +
  libi2pd/SSU2.h                      |   1 +
  libi2pd/SSU2Session.h               |   1 +
- libi2pd/Transports.cpp              | 141 ++++++++--
+ libi2pd/Transports.cpp              | 141 ++++++++-
  libi2pd/Transports.h                |  33 ++-
- libi2pd/Tunnel.cpp                  | 112 +++++++-
- libi2pd/Tunnel.h                    |  16 ++
+ libi2pd/Tunnel.cpp                  | 112 ++++++-
+ libi2pd/Tunnel.h                    |  16 +
  libi2pd/TunnelPool.cpp              |  58 +++-
  libi2pd/TunnelPool.h                |   9 +
  libi2pd/util.cpp                    |  26 ++
@@ -71,14 +71,14 @@ test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transi
  tests/.gitignore                    |   2 +
  tests/Makefile                      |   8 +
  tests/test-control.cpp              |   6 +-
- tests/test-first-routers.cpp        | 366 ++++++++++++++++++++++++
+ tests/test-first-routers.cpp        | 366 +++++++++++++++++++++++
  tests/test-hidden-router.cpp        |  22 +-
  tests/test-i2cp-session-options.cpp |  42 +++
  tests/test-leaseset-publish.cpp     |  49 +++-
- tests/test-network-changed.cpp      | 414 ++++++++++++++++++++++++++++
+ tests/test-network-changed.cpp      | 435 ++++++++++++++++++++++++++++
  tests/test-ratchet-sync.cpp         |  42 +++
  tests/test-transit.cpp              |  35 ++-
- 38 files changed, 1952 insertions(+), 51 deletions(-)
+ 38 files changed, 1973 insertions(+), 51 deletions(-)
  create mode 100644 libi2pd/FirstRouters.cpp
  create mode 100644 libi2pd/FirstRouters.h
  create mode 100644 tests/test-first-routers.cpp
@@ -2461,10 +2461,10 @@ index 4857acce..18a4eb1d 100644
  	i2p::transport::transports.Stop ();
 diff --git a/tests/test-network-changed.cpp b/tests/test-network-changed.cpp
 new file mode 100644
-index 00000000..90347d0f
+index 00000000..6856deff
 --- /dev/null
 +++ b/tests/test-network-changed.cpp
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,435 @@
 +// INIM fork patch 0035: the device is in another network (INIM docs/plans/network-changed.md,
 +// rows NC1-NC9). The router stands on the loopback interface, all others are made up and
 +// answer nobody. With real ones: hr1 and INIM's rows HD4, HD5.
@@ -2747,7 +2747,7 @@ index 00000000..90347d0f
 +		for (auto& it: p)
 +		{
 +			auto f = it.get_future ();
-+			CHECK (f.wait_for (std::chrono::seconds (10)) == std::future_status::ready && f.get () == isHidden);
++			CHECK (f.wait_for (std::chrono::seconds (60)) == std::future_status::ready && f.get () == isHidden);
 +		}
 +	}
 +
@@ -2766,24 +2766,42 @@ index 00000000..90347d0f
 +				return boost::asio::ip::make_address ("127.0.0." + std::to_string (address.load ()));
 +			},
 +			[&](const boost::asio::ip::address& a) { return !a.is_v6 () || !isOld6Gone; });
++		// Times are the clock's, not a number of turns, and where something has to come there is
++		// plenty of it: a busy machine is slow. The threads of the router and of the tunnels change
++		// one thing after another; what is read before they are done is neither before nor after it
++		// (INIM's run 52006483813). So: behind whatever the tunnels' thread is at
++		typedef std::chrono::steady_clock Clock;
++		auto isDone = []() { tunnels.DropTunnels (nullptr); return true; };
++		const int ENOUGH = 40, AT_ONCE = i2p::NETWORK_NAME_TIMEOUT - 1; // seconds. At once: nobody waits for a name
++		IdentHash last = begin; // seen, so nothing that comes before we look is missed
 +		// messages for routers all the time; new ones among them, the others are known not to answer
-+		auto isNewWithin = [&](double seconds)
++		auto isNewWithin = [&](int seconds)
 +			{
-+				IdentHash old = i2p::context.GetIdentHash ();
-+				for (int i = 0; i < seconds*10; i++)
++				auto start = Clock::now (), more = start;
++				do
 +				{
-+					if (!(i % 10)) for (int j = 0; j < 10; j++) g_Relays.push_back (NewRouter (g_Relays.size () + 60, false));
++					if (Clock::now () >= more)
++					{
++						for (int j = 0; j < 10; j++) g_Relays.push_back (NewRouter (g_Relays.size () + 60, false));
++						more += std::chrono::seconds (1);
++					}
 +					for (auto& it: g_Relays) transports.SendMessage (it->GetIdentHash (), i2p::CreateDeliveryStatusMsg (1));
-+					if (!(i2p::context.GetIdentHash () == old)) return true;
++					if (!(i2p::context.GetIdentHash () == last) && isDone ())
++					{
++						last = i2p::context.GetIdentHash ();
++						return true;
++					}
 +					std::this_thread::sleep_for (std::chrono::milliseconds (100));
 +				}
++				while (Clock::now () < start + std::chrono::seconds (seconds));
 +				return false;
 +			};
 +		auto isSilent = [&]() // it is looked at every five seconds at least
 +			{
-+				IdentHash old = i2p::context.GetIdentHash ();
-+				for (int i = 0; i < 70 && transports.IsRunning (); i++) std::this_thread::sleep_for (std::chrono::milliseconds (100));
-+				return !transports.IsRunning () && !transports.GetNumPeers () && i2p::context.GetIdentHash () == old;
++				auto start = Clock::now ();
++				while (transports.IsRunning () && Clock::now () < start + std::chrono::seconds (ENOUGH))
++					std::this_thread::sleep_for (std::chrono::milliseconds (50));
++				return isDone () && !transports.IsRunning () && !transports.GetNumPeers () && i2p::context.GetIdentHash () == last;
 +			};
 +		auto key = []() { return tunnels.GetFirstRouters ().GetKeyForTest (); };
 +		CHECK (!isNewWithin (3)); // no network
@@ -2791,9 +2809,9 @@ index 00000000..90347d0f
 +		if (!hasNames)
 +		{
 +			// NC7: at once
-+			address = 1; CHECK (isNewWithin (7) == isHidden); // it has started with another one
++			address = 1; CHECK (isNewWithin (AT_ONCE) == isHidden); // it has started with another one
 +			CHECK (!isNewWithin (2));
-+			address = 2; CHECK (isNewWithin (7) == isHidden);
++			address = 2; CHECK (isNewWithin (AT_ONCE) == isHidden);
 +			CHECK (!isNewWithin (2)); // the same one
 +			address = 0; CHECK (!isNewWithin (2));
 +			address = 2; CHECK (!isNewWithin (2)); // and again
@@ -2801,9 +2819,11 @@ index 00000000..90347d0f
 +		else
 +		{
 +			// NC8: nothing is sent, the name has ten seconds to come
++			auto since = Clock::now ();
 +			address = 1;
-+			CHECK (isSilent () && !isNewWithin (i2p::NETWORK_NAME_TIMEOUT - 3) && !transports.IsRunning () && !transports.GetNumPeers ());
-+			CHECK (isNewWithin (5) && transports.IsRunning () && key () == nameless);
++			CHECK (isSilent () && !isNewWithin (i2p::NETWORK_NAME_TIMEOUT/2) && !transports.IsRunning () && !transports.GetNumPeers ());
++			CHECK (isNewWithin (ENOUGH) && transports.IsRunning () && key () == nameless);
++			CHECK (Clock::now () >= since + std::chrono::seconds (i2p::NETWORK_NAME_TIMEOUT));
 +			CHECK (!isNewWithin (2));
 +			for (int again = 0; again < 2; again++) // it comes
 +			{
@@ -2811,27 +2831,28 @@ index 00000000..90347d0f
 +				CHECK (isSilent () && !isNewWithin (2) && !transports.IsRunning ());
 +				std::promise<bool> p;
 +				i2p::context.NetworkChanged ("work", [&p](bool isNew) { p.set_value (isNew); });
-+				CHECK (p.get_future ().get () && transports.IsRunning ());
-+				auto work = i2p::context.GetIdentHash ();
-+				CHECK (!isNewWithin (again ? 1 : i2p::NETWORK_NAME_TIMEOUT + 2) && i2p::context.GetIdentHash () == work); // and not once more
++				CHECK (p.get_future ().get () && transports.IsRunning () && !(i2p::context.GetIdentHash () == last));
++				last = i2p::context.GetIdentHash ();
++				CHECK (!isNewWithin (again ? 1 : i2p::NETWORK_NAME_TIMEOUT + 2)); // and not once more
 +			}
 +			// away for a moment only: another identity, in the network we know
 +			auto work = key ();
 +			CHECK (!(work == nameless));
 +			address = 3; CHECK (isSilent ());
-+			address = 1; CHECK (isNewWithin (i2p::NETWORK_NAME_TIMEOUT + 2) && key () == work);
++			address = 1; CHECK (isNewWithin (ENOUGH) && key () == work);
 +			// NC9: IPv6. The device changes the second half by itself
 +			i2p::context.SetSupportsV6 (true);
 +			CHECK (i2p::context.SupportsV6 ());
 +			auto look = [&]() { return transports.GetLocalAddressChange (); };
 +			network6 = 1; address6 = 1; CHECK (look () == i2p::transport::eAnotherNetwork);
-+			CHECK (isSilent () && isNewWithin (i2p::NETWORK_NAME_TIMEOUT + 2) && key () == nameless);
++			CHECK (isSilent () && isNewWithin (ENOUGH) && key () == nameless);
 +			i2p::context.SetSupportsV6 (true);
 +			CHECK (look () == i2p::transport::eSameAddress);
 +			address6 = 2; CHECK (look () == i2p::transport::eSameAddress && !isNewWithin (2)); // the one before is still there
-+			isOld6Gone = true; CHECK (look () == i2p::transport::eAddressGone);
 +			auto wifi = key ();
-+			CHECK (isNewWithin (7) && key () == wifi); // at once, in the same network
++			isOld6Gone = true;
++			CHECK (look () == i2p::transport::eAddressGone || !(i2p::context.GetIdentHash () == last)); // it may have been quicker
++			CHECK (isNewWithin (AT_ONCE) && key () == wifi); // in the same network
 +			isOld6Gone = false;
 +			i2p::context.SetSupportsV6 (true);
 +			network6 = 0; CHECK (look () == i2p::transport::eSameAddress);

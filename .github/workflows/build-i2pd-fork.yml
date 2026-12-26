@@ -109,36 +109,36 @@ jobs:
           set -o pipefail
           cd i2pd-src/tests
           make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router test-leaseset-publish test-first-routers test-i2cp-session-id test-network-changed 2>&1 | tee -a ../../build.log
-          ./test-keyring-revocation | tee -a ../../build.log
-          ./test-keyring-preload | tee -a ../../build.log
-          ./test-allowlist | tee -a ../../build.log
-          ./test-i2cp-els | tee -a ../../build.log
-          ./test-cbor | tee -a ../../build.log
-          ./test-control | tee -a ../../build.log
-          ./test-i2cp-unix | tee -a ../../build.log
-          ./test-events | tee -a ../../build.log
-          ./test-leaseset-limits | tee -a ../../build.log
-          ./test-datagram-sender | tee -a ../../build.log
-          ./test-ratchet-static-key | tee -a ../../build.log
-          ./test-stripped-surfaces | tee -a ../../build.log
-          ./test-transit | tee -a ../../build.log
-          ./test-log-stop | tee -a ../../build.log
-          ./test-embed | tee -a ../../build.log
-          ./test-i2cp-session-options | tee -a ../../build.log
-          ./test-allowlist-outbound | tee -a ../../build.log
-          ./test-outbound-pinned | tee -a ../../build.log
-          ./test-new-session-replay | tee -a ../../build.log
-          ./test-ratchet-sync | tee -a ../../build.log
-          ./test-leaseset-verify | tee -a ../../build.log
-          ./test-open-hash | tee -a ../../build.log
-          ./test-tunnel-build-path | tee -a ../../build.log
-          ./test-queue-wait | tee -a ../../build.log
-          ./test-netdb | tee -a ../../build.log
-          ./test-hidden-router | tee -a ../../build.log
-          ./test-leaseset-publish | tee -a ../../build.log
-          ./test-first-routers | tee -a ../../build.log
-          ./test-i2cp-session-id | tee -a ../../build.log
-          ./test-network-changed | tee -a ../../build.log
+          ./test-keyring-revocation 2>&1 | tee -a ../../build.log
+          ./test-keyring-preload 2>&1 | tee -a ../../build.log
+          ./test-allowlist 2>&1 | tee -a ../../build.log
+          ./test-i2cp-els 2>&1 | tee -a ../../build.log
+          ./test-cbor 2>&1 | tee -a ../../build.log
+          ./test-control 2>&1 | tee -a ../../build.log
+          ./test-i2cp-unix 2>&1 | tee -a ../../build.log
+          ./test-events 2>&1 | tee -a ../../build.log
+          ./test-leaseset-limits 2>&1 | tee -a ../../build.log
+          ./test-datagram-sender 2>&1 | tee -a ../../build.log
+          ./test-ratchet-static-key 2>&1 | tee -a ../../build.log
+          ./test-stripped-surfaces 2>&1 | tee -a ../../build.log
+          ./test-transit 2>&1 | tee -a ../../build.log
+          ./test-log-stop 2>&1 | tee -a ../../build.log
+          ./test-embed 2>&1 | tee -a ../../build.log
+          ./test-i2cp-session-options 2>&1 | tee -a ../../build.log
+          ./test-allowlist-outbound 2>&1 | tee -a ../../build.log
+          ./test-outbound-pinned 2>&1 | tee -a ../../build.log
+          ./test-new-session-replay 2>&1 | tee -a ../../build.log
+          ./test-ratchet-sync 2>&1 | tee -a ../../build.log
+          ./test-leaseset-verify 2>&1 | tee -a ../../build.log
+          ./test-open-hash 2>&1 | tee -a ../../build.log
+          ./test-tunnel-build-path 2>&1 | tee -a ../../build.log
+          ./test-queue-wait 2>&1 | tee -a ../../build.log
+          ./test-netdb 2>&1 | tee -a ../../build.log
+          ./test-hidden-router 2>&1 | tee -a ../../build.log
+          ./test-leaseset-publish 2>&1 | tee -a ../../build.log
+          ./test-first-routers 2>&1 | tee -a ../../build.log
+          ./test-i2cp-session-id 2>&1 | tee -a ../../build.log
+          ./test-network-changed 2>&1 | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, regular build (V2, V6)
         id: f7regular
@@ -212,36 +212,36 @@ jobs:
           cd tests
           make clean >/dev/null 2>&1
           make test-keyring-revocation test-keyring-preload test-allowlist test-i2cp-els test-cbor test-control test-i2cp-unix test-events test-leaseset-limits test-datagram-sender test-ratchet-static-key test-stripped-surfaces test-transit test-log-stop test-embed test-i2cp-session-options test-allowlist-outbound test-outbound-pinned test-new-session-replay test-ratchet-sync test-leaseset-verify test-open-hash test-tunnel-build-path test-queue-wait test-netdb test-hidden-router test-leaseset-publish test-first-routers test-i2cp-session-id test-network-changed NEEDED_CXXFLAGS="-DINIM_TEST_HOOKS" 2>&1 | tee -a ../../build.log
-          ./test-keyring-revocation | tee -a ../../build.log
-          ./test-keyring-preload | tee -a ../../build.log
-          ./test-allowlist | tee -a ../../build.log
-          ./test-i2cp-els | tee -a ../../build.log
-          ./test-cbor | tee -a ../../build.log
-          ./test-control | tee -a ../../build.log
-          ./test-i2cp-unix | tee -a ../../build.log
-          ./test-events | tee -a ../../build.log
-          ./test-leaseset-limits | tee -a ../../build.log
-          ./test-datagram-sender | tee -a ../../build.log
-          ./test-ratchet-static-key | tee -a ../../build.log
-          ./test-stripped-surfaces | tee -a ../../build.log
-          ./test-transit | tee -a ../../build.log
-          ./test-log-stop | tee -a ../../build.log
-          ./test-embed | tee -a ../../build.log
-          ./test-i2cp-session-options | tee -a ../../build.log
-          ./test-allowlist-outbound | tee -a ../../build.log
-          ./test-outbound-pinned | tee -a ../../build.log
-          ./test-new-session-replay | tee -a ../../build.log
-          ./test-ratchet-sync | tee -a ../../build.log
-          ./test-leaseset-verify | tee -a ../../build.log
-          ./test-open-hash | tee -a ../../build.log
-          ./test-tunnel-build-path | tee -a ../../build.log
-          ./test-queue-wait | tee -a ../../build.log
-          ./test-netdb | tee -a ../../build.log
-          ./test-hidden-router | tee -a ../../build.log
-          ./test-leaseset-publish | tee -a ../../build.log
-          ./test-first-routers | tee -a ../../build.log
-          ./test-i2cp-session-id | tee -a ../../build.log
-          ./test-network-changed | tee -a ../../build.log
+          ./test-keyring-revocation 2>&1 | tee -a ../../build.log
+          ./test-keyring-preload 2>&1 | tee -a ../../build.log
+          ./test-allowlist 2>&1 | tee -a ../../build.log
+          ./test-i2cp-els 2>&1 | tee -a ../../build.log
+          ./test-cbor 2>&1 | tee -a ../../build.log
+          ./test-control 2>&1 | tee -a ../../build.log
+          ./test-i2cp-unix 2>&1 | tee -a ../../build.log
+          ./test-events 2>&1 | tee -a ../../build.log
+          ./test-leaseset-limits 2>&1 | tee -a ../../build.log
+          ./test-datagram-sender 2>&1 | tee -a ../../build.log
+          ./test-ratchet-static-key 2>&1 | tee -a ../../build.log
+          ./test-stripped-surfaces 2>&1 | tee -a ../../build.log
+          ./test-transit 2>&1 | tee -a ../../build.log
+          ./test-log-stop 2>&1 | tee -a ../../build.log
+          ./test-embed 2>&1 | tee -a ../../build.log
+          ./test-i2cp-session-options 2>&1 | tee -a ../../build.log
+          ./test-allowlist-outbound 2>&1 | tee -a ../../build.log
+          ./test-outbound-pinned 2>&1 | tee -a ../../build.log
+          ./test-new-session-replay 2>&1 | tee -a ../../build.log
+          ./test-ratchet-sync 2>&1 | tee -a ../../build.log
+          ./test-leaseset-verify 2>&1 | tee -a ../../build.log
+          ./test-open-hash 2>&1 | tee -a ../../build.log
+          ./test-tunnel-build-path 2>&1 | tee -a ../../build.log
+          ./test-queue-wait 2>&1 | tee -a ../../build.log
+          ./test-netdb 2>&1 | tee -a ../../build.log
+          ./test-hidden-router 2>&1 | tee -a ../../build.log
+          ./test-leaseset-publish 2>&1 | tee -a ../../build.log
+          ./test-first-routers 2>&1 | tee -a ../../build.log
+          ./test-i2cp-session-id 2>&1 | tee -a ../../build.log
+          ./test-network-changed 2>&1 | tee -a ../../build.log
 
       - name: F-7 surfaces not built and refused, test-hook build (V2, V6)
         id: f7hooks

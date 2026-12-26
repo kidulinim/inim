@@ -185,3 +185,36 @@ Machine: 2 cores, loopback, 25 December 2026.
 | HD1 … HD4 | passed. HD4: at the office a text to him after 2.6 s, from him after 5.7 s; at home, where he writes nothing, to him after 3.0 s; at the office again 8.8 s both; at home after a silence of 140 s to him after 18 s, for his tunnels waited (§3a). Five relays learned each identity, at the office and at home the same five as before |
 | Found on the way | the port was 0 after a change; `NTCP2Server::Stop` walked its sessions while its thread still ran (a crash, also in i2pd itself); a text to somebody who only listens did not arrive within three minutes, because his contact's router kept the old LeaseSet; the router's own look whether floodfills have its LeaseSet ended the wait of §3a (row 8 of `hr1`), so now only the client does; two I2CP sessions with one id (`0036`) |
 | ThreadSanitizer, NC1 … NC9 | one race in `0035`, mended: `Transports::Start` lets its thread begin before the servers are there. What is left are flags and patterns of i2pd itself; no crash |
+
+## 8. CI
+
+| Run | |
+|---|---|
+| [51983215973](https://github.com/kidulinim/inim/actions/runs/51983215973) (`5c7601e`) | everything passed but mode `lsq1`, whose probe counted too late ([i2cp-ls-update.md](i2cp-ls-update.md), amendment of 2026-12-26) |
+| [52006483813](https://github.com/kidulinim/inim/actions/runs/52006483813) (`b34fac3`) | red in the unit tests: `test-network-changed`, regular image, the child with names (NC8, NC9). The router's code was that of the run before |
+
+**The second one** was the test's fault. It polled two things a change does one
+after another. A pause first says that the transports do not run, then ends the
+sessions; in between the test read "not running" and still counted peers. A
+change has the new identity before the transports run again. With seven copies
+side by side on two cores 7 of 14 failed, five in the first way, two in the
+second. And "for seven seconds" was seventy turns of a loop: there it took up to
+9.6 s, and after ten the name is not waited for any more.
+
+Now the test waits for the end of what the tunnels' thread is at before it
+reads and measures with the clock. What has to come some time has 40 s; what has
+to come at once has nine, one less than the wait for a name; and new, the change
+without a name comes at the earliest ten seconds after the other address. No row
+changed, and no code of the router: its binary, built with these patches, has
+the SHA-256 of the one in run 51983215973.
+
+| Check | |
+|---|---|
+| seven copies on two cores, three times | 21 of 21 |
+| five copies on one core, twice | 10 of 10 |
+| the other 29 unit tests, three times each beside eight busy loops on two cores | 87 of 87 |
+| a clean clone with all 31 patches, both images, all unit tests | 60 of 60 |
+| 14 faults put into the code this test is for, one at a time | 13 found. Not found: eight seconds for the name instead of ten, for the address is looked at every five |
+
+The workflow writes the unit tests' stderr into build.log too: a check that
+fails says there which one it was. In that run it was not in the record.
