@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running tests/real_net.rs (target/debug/deps/real_net-9c8f9f8337713200)
+
+running 1 test
+test real_net ... RN0 ok at=11 alice transit off
+RN0 ok at=11 bob transit off
+RN1 ok at=185 start router_ready_s=11,11 leaseset_verified_s=185,46
+RN2 ok at=302 invitation established_s=107 conversation_s=107 rotated_s=117
+RN6 ok at=602 texts each_way lost=0 twice=0 s=[n=20 min=0.4 median=0.5 p90=2.0 max=63.3]
+RN7 ok at=701 link request_s=36 after_yes: established_s=57 conversation_s=57
+RN8 ok at=1512 npub placed_s=250 found_s=250 after_yes: established_s=561 conversation_s=561 search="found"
+RN9 no at=1512 midnight not_in_reach
+RN10 ok at=1546 revocation router_confirmed_s=34
+RN11 ok at=3992 texts at_the_end lost=0 twice=0 s=[n=6 min=0.3 median=0.4 p90=1.0 max=1.3]
+RN13 ok at=4001 alice hidden=true knows_after_5_30_60_min=[345, 1001, 1499] neighbours_in_an_hour=41 routers_seen=1786 not_reachable=620 relay_nothing_too=66 no_introducer_too=0
+RN13 ok at=4011 bob hidden=true knows_after_5_30_60_min=[641, 1254, 1814] neighbours_in_an_hour=97 routers_seen=2054 not_reachable=743 relay_nothing_too=74 no_introducer_too=0
+RN12 ok at=4013 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4013.87s
+
