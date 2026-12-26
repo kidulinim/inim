@@ -12,7 +12,7 @@
 //! `marmot-session`, `marmot-app`, `marmot-observability` (spec v0.12 §4;
 //! checked by test E0-1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -179,9 +179,27 @@ pub struct Opened {
     /// commits and proposals in plaintext
     /// (`PURE_PLAINTEXT_WIRE_FORMAT_POLICY`).
     pub app: bool,
+    /// The epoch it was made in.
+    pub epoch: Option<u64>,
+    /// The state of the group it was made in ([`state_name`]).
+    pub state: [u8; 8],
 }
 
-/// The group messages opened lately, by transport id: the engine names an
+/// Names the state a group is in at some epoch of some branch, by what only
+/// its members derive from it: two who have the same name are in the same
+/// state (it goes with every `ACK` of a group message, §8.2, and in a
+/// `SYNC_REQ`, ADR-021 item 14).
+pub fn state_name(exporter: &[u8]) -> [u8; 8] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"INIM/epoch-diag/v1");
+    h.update(exporter);
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&h.finalize()[..8]);
+    out
+}
+
+/// The group messages opened or made lately, by transport id: the engine names an
 /// application message by its content, the frame it came in by its
 /// transport id, and the host has to tell the sender of the frame what
 /// became of the message (Phase 5 patch 1).
@@ -194,6 +212,38 @@ struct OpenedMaps {
     by_wire: BTreeMap<Vec<u8>, Opened>,
     /// MLS message id → the transport id it came under last
     by_content: BTreeMap<[u8; 32], Vec<u8>>,
+    /// group → the first epoch whose changes are not let in now
+    doors: BTreeMap<Vec<u8>, u64>,
+    /// group → the changes that were not let in, by transport id
+    refused: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
+}
+
+/// The group an MLS message is of and the epoch it says it was made in:
+/// private or public, it begins with version, wire format, the group id with
+/// its length (one, two or four bytes, by the first two bits), and the epoch
+/// (RFC 9420 §6).
+fn head_of(mls: &[u8]) -> Option<(&[u8], u64)> {
+    let first = *mls.get(4)?;
+    let n = match first >> 6 {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => return None,
+    };
+    let len = mls
+        .get(4..4 + n)?
+        .iter()
+        .fold(0usize, |l, b| (l << 8) | usize::from(*b))
+        & ((1 << (8 * n - 2)) - 1);
+    let at = 4 + n + len;
+    let epoch = u64::from_be_bytes(mls.get(at..at + 8)?.try_into().ok()?);
+    Some((mls.get(4 + n..at)?, epoch))
+}
+
+/// Whether it is an application message: version (2 bytes), wire format (2
+/// bytes; 2: private).
+fn is_app(mls: &[u8]) -> bool {
+    mls.get(2..4) == Some(&[0, 2])
 }
 
 /// Entries an [`OpenedLog`] keeps; beyond them the host falls back to what
@@ -201,7 +251,7 @@ struct OpenedMaps {
 const OPENED_MAX: usize = 16_384;
 
 impl OpenedLog {
-    fn note(&self, id: &MessageId, mls: &[u8]) {
+    fn note(&self, id: &MessageId, mls: &[u8], state: [u8; 8]) {
         use sha2::{Digest, Sha256};
         let Ok(mut m) = self.0.lock() else { return };
         if m.by_wire.len() >= OPENED_MAX {
@@ -209,11 +259,19 @@ impl OpenedLog {
             m.by_content.clear();
         }
         let content: [u8; 32] = Sha256::digest(mls).into();
-        // MLSMessage: version (2 bytes), wire format (2 bytes; 2: private)
-        let app = mls.get(2..4) == Some(&[0, 2]);
+        let app = is_app(mls);
+        let epoch = head_of(mls).map(|h| h.1);
         let id = id.as_slice().to_vec();
         m.by_content.insert(content, id.clone());
-        m.by_wire.insert(id, Opened { content, app });
+        m.by_wire.insert(
+            id,
+            Opened {
+                content,
+                app,
+                epoch,
+                state,
+            },
+        );
     }
 
     pub fn get(&self, wire_id: &[u8]) -> Option<Opened> {
@@ -226,6 +284,58 @@ impl OpenedLog {
         self.0.lock().ok()?.by_content.get(&content).cloned()
     }
 
+    /// From now on changes of `group` made in the epoch `from` or later are
+    /// not opened (`None`: all are). To the engine they are messages it has
+    /// no key for: it keeps them and tries again by and by, and so does
+    /// whoever hands them in once more. Whether it is further open than
+    /// before.
+    pub fn set_door(&self, group: &[u8], from: Option<u64>) -> bool {
+        let Ok(mut m) = self.0.lock() else {
+            return false;
+        };
+        let was = match from {
+            Some(e) => m.doors.insert(group.to_vec(), e),
+            None => m.doors.remove(group),
+        };
+        was.is_some_and(|w| from.is_none_or(|e| e > w))
+    }
+
+    /// The groups with changes that were not let in, and one of these.
+    pub fn refused(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let Ok(m) = self.0.lock() else {
+            return Vec::new();
+        };
+        m.refused
+            .iter()
+            .filter_map(|(g, ids)| Some((g.clone(), ids.first()?.clone())))
+            .collect()
+    }
+
+    /// The changes of `group` that were not let in since this was asked last,
+    /// by transport id.
+    pub fn take_refused(&self, group: &[u8]) -> BTreeSet<Vec<u8>> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|mut m| m.refused.remove(group))
+            .unwrap_or_default()
+    }
+
+    /// Whether this may be opened now; if not, it is noted.
+    fn lets_in(&self, id: &MessageId, mls: &[u8]) -> bool {
+        let (Some((group, epoch)), Ok(mut m)) = (head_of(mls), self.0.lock()) else {
+            return true;
+        };
+        if is_app(mls) || m.doors.get(group).is_none_or(|from| epoch < *from) {
+            return true;
+        }
+        m.refused
+            .entry(group.to_vec())
+            .or_default()
+            .insert(id.as_slice().to_vec());
+        false
+    }
+
     pub fn forget(&self, wire_id: &[u8]) {
         if let Ok(mut m) = self.0.lock()
             && let Some(o) = m.by_wire.remove(wire_id)
@@ -235,7 +345,7 @@ impl OpenedLog {
     }
 }
 
-/// [`I2pPeeler`] that notes what it opens.
+/// [`I2pPeeler`] that notes what it opens, and what it makes.
 #[derive(Debug)]
 struct NotingPeeler(OpenedLog);
 
@@ -247,7 +357,11 @@ impl TransportPeeler for NotingPeeler {
     ) -> Result<PeeledMessage, PeelerError> {
         let peeled = I2pPeeler.peel_group_message(msg, ctx)?;
         if let PeeledContent::MlsMessage { bytes } = &peeled.content {
-            self.0.note(&msg.message.id, bytes);
+            if !self.0.lets_in(&msg.message.id, bytes) {
+                return Err(PeelerError::DecryptFailed);
+            }
+            self.0
+                .note(&msg.message.id, bytes, state_name(group_key(ctx)?));
         }
         Ok(peeled)
     }
@@ -257,7 +371,10 @@ impl TransportPeeler for NotingPeeler {
         payload: &EncryptedPayload,
         ctx: &GroupContextSnapshot,
     ) -> Result<TransportMessage, PeelerError> {
-        I2pPeeler.wrap_group_message(payload, ctx)
+        let msg = I2pPeeler.wrap_group_message(payload, ctx)?;
+        self.0
+            .note(&msg.id, &payload.ciphertext, state_name(group_key(ctx)?));
+        Ok(msg)
     }
 }
 
@@ -404,4 +521,54 @@ pub fn build_engine_noting(
         b = b.monotonic_clock(m);
     }
     b.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpenedLog, head_of};
+    use cgka_traits::types::MessageId;
+
+    #[test]
+    fn the_epoch_of_an_mls_message() {
+        for (len, id) in [
+            (vec![0x10], vec![7u8; 16]),
+            (vec![0x40, 0x50], vec![7; 0x50]),
+            (vec![0x80, 0, 1, 0], vec![7; 256]),
+        ] {
+            let mut m = vec![0, 1, 0, 2];
+            m.extend(len);
+            m.extend(&id);
+            m.extend(9u64.to_be_bytes());
+            assert_eq!(head_of(&m), Some((&id[..], 9)));
+            assert_eq!(head_of(&m[..m.len() - 1]), None);
+        }
+        assert_eq!(head_of(&[0, 1, 0, 2, 0xc0, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(head_of(&[]), None);
+    }
+
+    #[test]
+    fn a_door_for_changes() {
+        let mls = |wire: u8, group: u8, epoch: u64| {
+            let mut m = vec![0, 1, 0, wire, 1, group];
+            m.extend(epoch.to_be_bytes());
+            m
+        };
+        let (log, id) = (OpenedLog::default(), |n: u8| MessageId::new(vec![n; 32]));
+        assert!(log.lets_in(&id(1), &mls(1, 7, 90)), "there is none");
+        assert!(!log.set_door(&[7], Some(5)));
+        assert!(log.lets_in(&id(1), &mls(1, 7, 4)));
+        assert!(!log.lets_in(&id(2), &mls(1, 7, 5)));
+        assert!(!log.lets_in(&id(3), &mls(1, 7, 9)));
+        assert!(log.lets_in(&id(4), &mls(2, 7, 9)), "a message is let in");
+        assert!(log.lets_in(&id(5), &mls(1, 8, 9)), "another group");
+        assert_eq!(log.refused(), [(vec![7], vec![2; 32])]);
+        assert_eq!(
+            log.take_refused(&[7]).into_iter().collect::<Vec<_>>(),
+            [vec![2; 32], vec![3; 32]]
+        );
+        assert!(log.refused().is_empty() && log.take_refused(&[7]).is_empty());
+        assert!(!log.set_door(&[7], Some(5)) && !log.set_door(&[7], Some(3)));
+        assert!(log.set_door(&[7], Some(6)) && log.set_door(&[7], None));
+        assert!(log.lets_in(&id(3), &mls(1, 7, 9)));
+    }
 }

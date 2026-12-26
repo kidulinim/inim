@@ -1,7 +1,7 @@
 //! The node: engine + frame layer + KeyPackage exchange + projection into
 //! the INIM database (p3-binding §2–§9).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,10 +61,12 @@ mod revoke;
 mod rotation;
 mod search;
 mod standing;
+mod sync;
 
 pub use changes::{Change, ChangeState};
 pub use delivery::{Delivery, DeliveryState, Withdrawn};
 pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
+pub use sync::{Rift, RiftKind};
 
 /// The `RemoteRef` a card names (the simulator's `card_hash`).
 #[cfg(feature = "sim")]
@@ -294,6 +296,17 @@ pub enum NodeEvent {
     /// am in it.
     GroupReturned {
         group: Vec<u8>,
+    },
+    /// The copy of the group of a member and mine will not come together by
+    /// themselves ([`Node::rifts`]).
+    GroupRift {
+        group: Vec<u8>,
+        rift: Rift,
+    },
+    /// They have: mine and that of `npub`, or, if it is `None`, those of all.
+    GroupMended {
+        group: Vec<u8>,
+        npub: Option<Npub>,
     },
     /// The engine fails at something another member sent (`message`), or at
     /// its own work for the group (`group`), time after time. Once per group
@@ -640,6 +653,9 @@ pub struct Node {
     /// A2 since): a revoked link keeps its keys closed (patch B2). Actions
     /// for another `id` are not handed out; its full state goes with A1.
     open_dests: BTreeSet<LocalId>,
+    /// The remotes each of them holds a credential for (A5, A6): nothing is
+    /// sent to another.
+    ring: BTreeSet<(LocalId, Dest)>,
     /// `process_app_inbox` is running (it is not re-entered).
     in_app_inbox: bool,
     /// Groups to look through for members to offer to (patch C2).
@@ -719,6 +735,8 @@ pub struct Node {
     deliveries: delivery::Deliveries,
     /// Own changes of groups (Phase 5 patch 2).
     changes: changes::Changes,
+    /// Comparing groups with other members (Phase 5 patch P5.4).
+    syncs: sync::Syncs,
     /// Frames the engine failed at, and how often.
     untaken: BTreeMap<[u8; 16], u32>,
     /// For a test: the engine fails at the next so many frames.
@@ -788,6 +806,7 @@ impl Node {
             out: Vec::new(),
             dests: BTreeMap::new(),
             open_dests: BTreeSet::new(),
+            ring: BTreeSet::new(),
             in_app_inbox: false,
             roster_due: BTreeSet::new(),
             relay_candidates: Vec::new(),
@@ -824,6 +843,7 @@ impl Node {
             hello: hello::Hello::default(),
             deliveries: delivery::Deliveries::default(),
             changes: changes::Changes::default(),
+            syncs: sync::Syncs::default(),
             untaken: BTreeMap::new(),
             #[cfg(feature = "sim")]
             fail_ingest: 0,
@@ -881,6 +901,7 @@ impl Node {
         node.rotation_resume(now)?;
         node.card_resume(now)?;
         node.offers_resume(now)?;
+        node.sync_resume(now)?;
         // an own change that lost just before, and an invitation that was
         // being made again: nothing else may wake this node for them
         node.reissue_superseded(now, true)?;
@@ -984,6 +1005,7 @@ impl Node {
             && self.boxes.idle()
             && self.deliveries_idle()
             && !self.lost_waits()
+            && !self.syncs.at_door()
     }
 
     /// When the node next needs [`Self::on_tick`] (absolute ms).
@@ -1021,6 +1043,9 @@ impl Node {
             arm(t);
         }
         if let Some(t) = self.deliveries.wake() {
+            arm(t);
+        }
+        if let Some(t) = self.syncs.wake() {
             arm(t);
         }
         if self.link.has_frames()
@@ -1143,8 +1168,10 @@ impl Node {
     /// and not yet acknowledged); commits and Welcomes owed to it wait,
     /// unsent and without spending attempts, and `sync_window` still ends
     /// them. **Warning for the user:** a revoked contact who shares a group
-    /// stops at our first change in that group: it cannot apply anyone's
-    /// later commits until ours reaches it (MLS applies commits in order).
+    /// has what is said there, by us too, from its other members (ADR-021
+    /// item 14): revoking takes nobody out of a group. Where nobody else
+    /// reaches it, it stops at our first change in that group: it cannot
+    /// apply anyone's later commits until ours reaches it.
     ///
     /// Allowed again: what waited for `peer` goes out now, in send order (the
     /// commits' frozen bytes, then owed Welcomes); ended application
@@ -1360,6 +1387,7 @@ impl Node {
                 // H1: noted before it leaves
                 self.host
                     .note_attempt(&MessageId::new(id.to_vec()), &member(&u.peer), now)?;
+                self.log_leaves(&id)?;
             }
             self.emit(&u.peer, u.kind, u.bytes);
         }
@@ -2231,6 +2259,7 @@ impl Node {
             return Ok(());
         }
         self.link.heard(&peer, now);
+        self.sync_heard(&peer, now);
         // its router reaches our lane: no `HELLO` needed (patch D3)
         self.hello_peer_heard(&peer);
         let frame = match Frame::decode(bytes) {
@@ -2283,6 +2312,8 @@ impl Node {
             FrameType::KpResp => self.on_kp_resp(peer, body, now),
             FrameType::OfferState => self.on_offer_state(peer, id, body, now),
             FrameType::Recovery => self.on_recovery(peer, id, body, now),
+            FrameType::SyncReq => self.on_sync_req(peer, id, body, now),
+            FrameType::SyncResp => self.on_sync_resp(peer, body, now),
             FrameType::Ping => {
                 let e = AckEntry {
                     id,
@@ -2304,13 +2335,7 @@ impl Node {
         let gid = GroupId::new(group.to_vec());
         let epoch = self.host.engine.epoch(&gid).ok()?.0;
         let x = self.host.exporter(&gid).ok()?;
-        let mut h = Sha256::new();
-        h.update(b"INIM/epoch-diag/v1");
-        h.update(&x);
-        let d = h.finalize();
-        let mut out = [0u8; 8];
-        out.copy_from_slice(&d[..8]);
-        Some((epoch, out))
+        Some((epoch, inim_mls::state_name(&x)))
     }
 
     /// H3 for one `EVENT`: recompute the transport id, hand the MLS bytes
@@ -2368,6 +2393,11 @@ impl Node {
             let e = inim_mls::host::HostError::Contract("a test".into());
             return self.not_taken(peer, id, &tid, &ev, &e, now);
         }
+        // (whether others may need it: by who is in the group before it)
+        let keep = match &ev.kind {
+            EventKind::Group { g } => self.keeps_log(g),
+            EventKind::Welcome => false,
+        };
         let received = match self.host.receive(msg) {
             Ok(r) => r,
             Err(e) => {
@@ -2435,7 +2465,11 @@ impl Node {
         }
         self.hit(CrashPoint::AfterIngestBeforeAck)?;
         match &ev.kind {
-            EventKind::Group { g } => self.answer(peer, id, tid, g, &received, now)?,
+            EventKind::Group { g } => {
+                let log = keep.then_some(&ev.m[..]);
+                self.answer(peer, id, tid, g, log, &received, now)?;
+                self.sync_got(g, &id, now);
+            }
             EventKind::Welcome => {
                 self.remember_done(peer, id, AckLevel::Delivered, None, now);
                 self.bump("delivered");
@@ -2570,6 +2604,7 @@ impl Node {
                 What::Group { id, group } => {
                     if let Some(diag) = ack.diag {
                         self.note_epoch(peer, &group, diag, now);
+                        self.sync_state(peer, &group, diag, now)?;
                     }
                     let own = self.db.own_event(&id)?;
                     let message = own.as_ref().filter(|o| o.app_event_id.is_some());
@@ -2648,6 +2683,13 @@ impl Node {
                     self.link.remove(&peer, &e.id);
                     self.bump("relay_acked");
                 }
+                // it sends them; the answer to a comparison is a `SYNC_RESP`
+                What::Sync { group } => {
+                    self.link.remove(&peer, &e.id);
+                    if level == AckLevel::Unreadable {
+                        self.sync_refused(&group, peer, &e.id, now);
+                    }
+                }
                 What::Hello { .. } => self.bump("hello_answered"),
             }
         }
@@ -2697,6 +2739,15 @@ impl Node {
                     intent_id,
                     ..
                 } => self.given_back(group_id.as_slice(), intent_id.as_slice())?,
+                GroupEvent::GroupStateChanged {
+                    group_id,
+                    epoch,
+                    change,
+                    ..
+                } => {
+                    self.syncs.moved(group_id.as_slice());
+                    self.note_members(group_id.as_slice(), epoch.0, &change)?;
+                }
                 GroupEvent::LocalGroupCopyTerminated { group_id, .. } => {
                     self.group_moved(group_id.as_slice());
                     self.tell(NodeEvent::GroupEnded {
@@ -3091,13 +3142,18 @@ impl Node {
             self.offer_checked(&q.group, b.welcome, state, epoch);
         }
         if kept {
-            for gid in self.host.engine.live_group_ids()? {
-                let group = gid.as_slice().to_vec();
+            let held = self.host.engine.stored_rejoin_welcomes()?;
+            for w in held
+                .into_iter()
+                .filter(|w| w.message_id.as_slice() == b.welcome)
+            {
+                let group = w.group_id.as_slice().to_vec();
                 if self
                     .held_rejoin_offers(&group)?
                     .iter()
                     .any(|o| o.welcome_id == b.welcome && o.welcomer == Some(peer))
                 {
+                    self.wake(&group, now);
                     self.tell(NodeEvent::RejoinOfferChanged {
                         group,
                         welcome_id: b.welcome.to_vec(),
@@ -3232,7 +3288,9 @@ impl Node {
     /// to another branch (the inviter re-issued it), so that copy never was
     /// on the selected branch: what was sent and received on it is marked
     /// invalidated (rows from the copy's install epoch on, stored before
-    /// the consent).
+    /// the consent). After a split ([`RiftKind::Split`]) the copy was on it
+    /// until both sides parted: only what came after that is. My own of
+    /// these go again by themselves, as after any branch that lost.
     pub fn confirm_rejoin(&mut self, group: &[u8], welcome_id: &[u8], now: u64) -> Result<()> {
         self.begin(now)?;
         if let Some(offer) = self
@@ -3249,7 +3307,8 @@ impl Node {
             .engine
             .group_record(&gid)
             .map(|g| g.local_copy_install_epoch.0)
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(self.parted_at(group)?.map_or(0, |e| e + 1));
         let last = self.db.last_seq()?;
         let welcome = self
             .host
@@ -3261,11 +3320,45 @@ impl Node {
                 self.events.extend(m.told);
             }
         }
+        self.messages_lost(group);
+        self.group_moved(group);
         self.consume_used_kp(&welcome, now)?;
         self.drain_events()?;
         self.project(now)?;
         self.wake(group, now);
         self.pump(now)
+    }
+
+    /// Joins from the rejoin offers of groups that by now say themselves that
+    /// this device was removed. A Welcome that comes after that change is
+    /// joined at once; the two travel by different ways, and may come in
+    /// either order.
+    fn rejoin_removed(&mut self, now: u64) -> Result<()> {
+        if !self.host.engine.has_retryable_rejoin_offers()? {
+            return Ok(());
+        }
+        // (one that its author took back leads nowhere, until it is said to
+        // stand again)
+        let held = self.host.engine.stored_rejoin_welcomes()?;
+        let groups: BTreeSet<Vec<u8>> = held
+            .into_iter()
+            .map(|w| w.group_id.as_slice().to_vec())
+            .collect();
+        let mut withdrawn = HashSet::new();
+        for g in &groups {
+            for offer in self.held_rejoin_offers(g)? {
+                if self.offer_withdrawn(&offer)? {
+                    withdrawn.insert(MessageId::new(offer.welcome_id));
+                }
+            }
+        }
+        for (gid, welcome) in self.host.rejoin_removed(&withdrawn)? {
+            self.bump("rejoined_removed");
+            self.group_moved(gid.as_slice());
+            self.consume_used_kp(&welcome, now)?;
+            self.wake(gid.as_slice(), now);
+        }
+        Ok(())
     }
 
     /// Refuses the rejoin offer `welcome_id`; redelivery does not reopen it.
@@ -3408,6 +3501,11 @@ impl Node {
                             Err(r) => counts.push(r.as_str()),
                         }
                     }
+                    if app.kind == INIM_APP_KIND && d_tag == BLANK_D_TAG {
+                        for w in app.content.lines().filter_map(|l| hex::decode(l).ok()) {
+                            db.withdrawn_by(&author, &w).map_err(|e| e.to_string())?;
+                        }
+                    }
                     match stored {
                         Stored::New => {}
                         Stored::Revived => counts.push("message_revived"),
@@ -3442,6 +3540,7 @@ impl Node {
             self.wake(&group, now);
             self.send_profile_to(&group, now)?;
             self.enroll_joined(welcomer, &group, now)?;
+            self.sync_begin(&group, now)?;
             self.roster_due.insert(group);
         }
         self.relay_candidates.extend(relays);
@@ -3497,6 +3596,7 @@ impl Node {
                 // A relay is tried a while; the sender's own resend covers
                 // a longer silence (patch C2).
                 What::Relay { .. } => !tries.enough(RELAY_ATTEMPTS, now),
+                What::Sync { group } => self.sync_live(group, &frame),
                 // A `HELLO` until its contact takes it or is heard (patch D3).
                 What::Hello { since } => {
                     let heard = self.link.heard_after(&peer, *since);
@@ -3538,6 +3638,7 @@ impl Node {
             .filter(|(_, t)| **t <= now)
             .map(|(g, _)| g.clone())
             .collect();
+        let moved = !due.is_empty();
         for g in due {
             self.wakes.remove(&g);
             let gid = GroupId::new(g.clone());
@@ -3586,11 +3687,15 @@ impl Node {
             self.look_at_held(gid.as_slice());
             self.look_at_outbox(gid.as_slice());
         }
+        if moved {
+            self.rejoin_removed(now)?;
+        }
         self.expire_offer_queries(now);
         self.changes_tick(now)?;
         self.drain_events()?;
         self.project(now)?;
         self.recovery_tick(now)?;
+        self.sync_tick(now)?;
         self.reasm.expire(now);
         self.done
             .retain(|_, d| now.saturating_sub(d.at) < DONE_MEMORY_MS);
@@ -3607,6 +3712,7 @@ impl Node {
     fn maintain(&mut self, now: u64) -> Result<()> {
         self.reissue_superseded(now, true)?;
         self.sweep(now)?;
+        self.sync_sweep(now)?;
         self.maintain_changes(now)?;
         for k in self.db.kp_unconsumed_all()? {
             if k.not_after.saturating_mul(1000) <= now {

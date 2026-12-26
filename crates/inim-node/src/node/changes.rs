@@ -836,8 +836,42 @@ impl Node {
         Ok(())
     }
 
-    /// Removes `peer`, which has no copy of the group, and invites it with a
-    /// new KeyPackage.
+    /// Brings a member back whose copy of the group will not come together
+    /// with mine by itself ([`Self::rifts`]): it is removed and invited anew.
+    /// Its user is asked whether to take the invitation (a rejoin offer), and
+    /// what it wrote since the two parted goes again then. Refused
+    /// (`other_side_leads`) on the side of a split that the others should not
+    /// come to: if both sides did this, they would change places.
+    pub fn bring_back(&mut self, group: &[u8], npub: Npub, now: u64) -> Result<()> {
+        self.begin(now)?;
+        self.may_write(group)?;
+        if !self.is_admin(group, &self.npub)? {
+            return Err(NodeError::Refused("not_admin"));
+        }
+        if npub == self.npub
+            || !self
+                .host
+                .recipients(&GroupId::new(group.to_vec()))?
+                .contains(&member(&npub))
+        {
+            return Err(NodeError::Refused("not_a_member"));
+        }
+        if self
+            .rifts(group)?
+            .iter()
+            .any(|r| r.kind != RiftKind::Behind && !r.leads)
+        {
+            return Err(NodeError::Refused("other_side_leads"));
+        }
+        if self.db.being_invited(group, &npub)? {
+            return Ok(());
+        }
+        self.invite_anew(group, npub, now)?;
+        self.pump(now)
+    }
+
+    /// Removes `peer`, whose copy of the group is of no use, and invites it
+    /// with a new KeyPackage.
     fn invite_anew(&mut self, group: &[u8], peer: Npub, now: u64) -> Result<()> {
         let s = now / 1000;
         self.bump("invited_anew");

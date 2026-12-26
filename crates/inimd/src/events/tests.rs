@@ -181,7 +181,9 @@ async fn el3_after_any_crash() {
         let before = a.crashes;
         for round in 0..6 {
             if point == CrashPoint::MessageAfterUnreadable {
-                // what she wrote does not get to Carol until it is too old
+                // what she wrote does not get to Carol until it is too old,
+                // nor does Bob pass it on
+                a.w.net.without_sync();
                 a.w.net.drop_filter = Some(Box::new(move |s| s.from == 0 && s.to == Some(carol)));
                 a.writes("alice", 0).await;
                 for k in 0..7 {

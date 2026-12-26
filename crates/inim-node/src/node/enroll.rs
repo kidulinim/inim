@@ -2048,6 +2048,12 @@ impl Node {
                 continue;
             }
             if let Some(&(id, to)) = self.pairs.get(&u.peer) {
+                // (an answer waits a moment for others to go with it, and the
+                // enrollment may be over by then)
+                if !self.ring.contains(&(id, to)) {
+                    self.bump("enroll_over");
+                    continue;
+                }
                 self.out.push(Action::Send {
                     id,
                     to,

@@ -63,7 +63,8 @@ per value.
 | 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}`; `l` = 0 RECEIVED (the only one that may carry `f`; an empty `f`, allowed since 2026-12-24, says that nothing is held and the sender is to try again, ADR-021 item 12), 1 DELIVERED, 2 UNREADABLE (added 2026-12-24, ADR-021 item 11; of a Welcome: it can never be joined, item 12); another level is refused |
 | 4 | `KP_FETCH` | defined; empty body |
 | 5 | `KP_RESP` | defined; body `{q, k}` or `{q, e}` |
-| 6, 7 | `SYNC_REQ`, `SYNC_RESP` | codes fixed; bodies Phase 8 |
+| 6 | `SYNC_REQ` | defined (added 2026-12-25, ADR-021 item 14); body `{g, k, f, e, d, b, h, a?}` (`k` = 0, a comparison; `b` = `[[epoch, part, fingerprint] …]`, part 0 … 15 or 16 for all of the epoch; `h` = frame ids in a row; `a` = `[epoch, c]`) or `{g, k, w}` (`k` = 1; `w` = the frame ids wanted, in a row) |
+| 7 | `SYNC_RESP` | defined (added 2026-12-25, ADR-021 item 14); body `{q, l, m, c?, e, d, n?}` or, to somebody who was removed, `{q, l, m, c?, r}`; `l` = `[[epoch, message ids, change ids] …]`, `m` = 0 nothing differs, 1 all of it, 2 more behind `c`; `n` = `[epoch, states in a row]` |
 | 8, 9 | `ENROLL_REQ`, `ENROLL_RESP` | defined (frozen 2026-12-18, ADR-005 "Wire formats (frozen)"); `ENROLL_REQ` body `{v, i, n, dh, c, kb, ka, kp, r, t, nm?, nt?, sig}`, `ENROLL_RESP` body `{v, i, n, q, s, c?, sig}`; codec and vectors `crates/inim-wire` (`contact`) |
 | 10 | `PING` | defined; empty body, answered by RECEIVED |
 | 11 | `OFFER_STATE` | defined (added 2026-12-16, ADR-021 item 9); body `{w, n, s}` (state of a rejoin offer) or `{w}` (query) |
@@ -80,8 +81,9 @@ INIM's own application payloads are Marmot app events of **kind 30078**
 (content = the signed kind-0 event JSON, spec §5.4), later
 `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`,
 `inim.read.v1`; since 2026-12-24 `inim.blank.v1`, a message that says nothing
-(content = the epoch it is made in, decimal; readers ignore it), which stands
-where a withdrawn one was (ADR-021 item 12). One kind for all of them, so no collision with the kinds
+to read, which stands where a withdrawn one was (ADR-021 item 12; its content,
+since 2026-12-25: the transport ids of the withdrawn messages, lowercase hex, a
+line each, item 14; before, its epoch). One kind for all of them, so no collision with the kinds
 Marmot allocates (its registry is not an allowlist); this table is the
 registry of the `d` tags. The three transport payloads (frozen 2026-12-18,
 ADR-005) carry as content base64url without padding of a CBOR map in this

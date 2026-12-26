@@ -144,7 +144,10 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    **Warning shown on revocation** (with the shared groups, Phase 4): the
    revoked member stops at our first change in each shared group — it
    cannot apply anyone's later commits until ours reaches it, because MLS
-   applies commits in order. Row V6.
+   applies commits in order. Row V6. Since 2026-12-25 (item 14) it has them,
+   and our messages, from any other member who reaches it; the warning holds
+   where there is none, and says otherwise that revoking takes nobody out of
+   a group.
 9. **A rejoin offer follows its author's branch selection** (added
    2026-12-16, owner decision; results finding 9a): frame `OFFER_STATE`
    (type 11, ADR-003), body `{w: Welcome transport id, n: seq, s: 0 current
@@ -154,6 +157,12 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    higher `n`, does not list or accept a withdrawn offer, and asks the author
    before consent; without an answer in 30 s the offer is shown as not
    confirmed and consent is not blocked. Details in p3-binding.md §12. Row V7.
+   Since 2026-12-25: an offer that came before the change that removed the
+   invitee from its copy is joined once the copy has that change, as a Welcome
+   that comes after it always was; there is no copy left to consent about. The
+   two travel in different lanes and through different members. A withdrawn one
+   is left alone until its author says that it stands again. Rows
+   `sy3_the_invitation_first`, `sy3_taken_back_meanwhile`.
 10. **A halted copy is recovered by an admin** (added 2026-12-16; AC-T-17
    in the form the owner set on 2026-12-16, option (a): member recovery over
    the binding, as in MDK, with a deliberate `Unrecoverable` in the test). When a member's engine reaches `Unrecoverable`
@@ -265,7 +274,7 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    - **A withdrawn message** goes to nobody any more. If a copy of it has left,
      every recipient that has not taken it gets another application message
      of this device from the same epoch: one on its way, or an empty one (kind
-     30078, `d` = `inim.blank.v1`, the epoch as content) encrypted before the
+     30078, `d` = `inim.blank.v1`; its content: item 14) encrypted before the
      withdrawal. The witness quorum of branch selection counts, per epoch,
      who wrote in it (ADR-022), so members that hold different messages of
      one author and epoch still choose alike. When that epoch is over and no
@@ -322,6 +331,85 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      item 11, and a peer that is away is asked with them. The peer may be
      unable to answer until it has them (found by the first expert, row RT6).
    - Rows PC1 … PC10, RT6.
+14. **Sync** (added 2026-12-25, Phase 5 patch 4; spec §6.8,
+   [ADR-006](ADR-006-group-mesh-gossip.md), [p5-plan.md](../plans/p5-plan.md)
+   §8). An `EVENT` of a group is good from whoever sends it: its id is that of
+   its bytes, its wrap proves that a member made it, and MLS says which. So a
+   member that lacks one takes it from any other.
+   - **The group log.** In a group of three or more every member keeps each
+     group `EVENT`, its own and those of others, as it went over the wire, with
+     the epoch and the **state** it was made in: `SHA-256("INIM/epoch-diag/v1"
+     ‖ exporter secret)[..8]`, the `x` of an `ACK`'s `d`. Two branches have the
+     same epochs, not the same states. What it could not open it does not pass
+     on: only an `EVENT` that opened is proven to be a member's.
+   - **`SYNC_REQ` compares**: `{g, k: 0, f, e, d, b, h, a?}`: the group, the
+     first epoch the asker can use anything of (5 below its own, and not
+     before its copy began), its epoch and state; for each epoch from there a
+     fingerprint of the ids it knows, `SHA-256("INIM/sync/v1" ‖ frame ids,
+     sorted)[..8]`, or 16, by the first four bits of the id, for an epoch of
+     more than 256; and up to 128 ids it holds unopened.
+   - **`SYNC_RESP` lists** `{q, l, m, c?, e, d, n?}`: the ids of what the
+     answerer can send of the epochs, or sixteenths, that differ, messages
+     and changes apart, in the order it got them, at most 352 and one
+     datagram (`m` = 2: there are more, after `c`); the answerer's epoch and
+     state; and, if that is not the asker's, the states its copy went
+     through, up to 64, one for each epoch until now.
+   - **`SYNC_REQ` asks for them**: `{g, k: 1, w}`, up to 64 ids, answered by an
+     `ACK`, and then the `EVENT`s come. They are taken epoch by epoch, the
+     messages of an epoch before its changes, and a change waits while a
+     message is lacking that could not be read any more behind it (5 epochs).
+     Then the two compare again until nothing is lacking.
+   - **A change waits until nothing older is lacking.** Whoever made the
+     changes a member missed is often there and sends them all at once; whoever
+     wrote the messages before them may be gone, and those come from others,
+     later. Five changes on they could not be read. So a device lets in changes
+     of at most 4 epochs past the last one up to which somebody who was further
+     on said that nothing is lacking, or past the epoch of the oldest message
+     that was named and is not there yet. The next change stays closed: to the
+     engine it is a message it has no key for, which it keeps. The member who
+     sent it is asked within a second, so that this costs one round trip for
+     every five changes. Only somebody who is further on can tell. If
+     nobody does, it is let in after 3 minutes without any progress. A member that lies can hold others up that long.
+   - **Only what is asked for is sent.** Who sees in a question that the asker
+     has something else asks in turn.
+   - **Who may ask**: a member; and somebody who was one, for what was made
+     before its removal took effect, so that it learns of it. Its answer has
+     `r`, the first epoch without it, in place of `e`, `d`, `n`. Anybody else
+     gets an `ACK` UNREADABLE, whatever the reason. At most 60 questions of one
+     peer are looked at in a minute.
+   - **When.** 1 to 2 minutes after something new came to the group, not more
+     often than every 5 minutes, with others by turns: up to five all of them,
+     of `n` more than that `3 + log2(n)`, 10 s apart, one only while something
+     new keeps coming. After a start with the first member
+     who is heard, 15 to 30 s later. With the sender of a message that stays
+     unopened for 30 s. With a member whose `ACK` names a state this device is
+     not in, after a minute. With one that could not be asked, when it is
+     heard. And with one every day or two if nothing comes at all.
+   - **How long it is kept**: messages 14 days and 5 000 of a group, changes 90
+     days and 1 000, 64 MiB of a group in all. The id stays known as long as
+     its epoch counts in a comparison: whoever forgot it sooner than the
+     others would ask for it again, and they for theirs, for ever.
+   - **A withdrawn message** (item 12) is not passed on. The empty message
+     names it by its transport ids (hex, a line each) in place of the epoch,
+     and is sent whenever somebody has the message and somebody else may not.
+     Whoever has it from its author drops it from the log.
+   - **Copies that do not come together.** Two members who lack nothing of
+     each other's and are in different states compare the ways they came. Both
+     more than 5 changes past the last state they shared (more than either
+     goes back, ADR-022), or one that would have to go back behind the state
+     its copy began with: a **split**. On the same way, and nobody reached
+     has the change that leads on, nor anybody who was away and came within a
+     day: **behind**. Another says that the asker was removed, and what it can
+     see does not convince its copy, twice and at least five minutes apart:
+     **removed** by that one, and its messages to it have failed
+     (`not_a_member`). The user is told (`GroupRift`). MDK lets nobody replace
+     a usable copy without its user's consent; so an admin on the side that
+     leads (the higher epoch, then the lower name) removes the other and
+     invites it anew (`Node::bring_back`), its user takes the rejoin offer,
+     and what it wrote since the two parted goes again (item 12).
+   - **Access is between two** (item 8). A member whom one other refuses still
+     has the group's messages from the rest.
+   - Rows SY1 … SY12.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

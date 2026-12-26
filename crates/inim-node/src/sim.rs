@@ -511,6 +511,8 @@ pub struct SimNet {
     pub lost: u64,
     /// Returns `true` to drop a datagram (tests that drop one fragment).
     pub drop_filter: Option<DropFilter>,
+    /// See [`Self::without_sync`].
+    no_sync: bool,
     /// Returns `true` to withhold one of the router's immediate answers
     /// from node `i` (a lost control answer: tests of the typed revocation
     /// result).
@@ -705,6 +707,7 @@ impl SimNet {
             refused: 0,
             lost: 0,
             drop_filter: None,
+            no_sync: false,
             answer_filter: None,
             revoked: BTreeSet::new(),
             status5: 0,
@@ -895,10 +898,24 @@ impl SimNet {
             self.nodes[i].last_seq = 0;
             self.nodes[i].told.clear();
         }
-        let node = Node::open(&self.nodes[i].opts, self.now)?;
+        let mut node = Node::open(&self.nodes[i].opts, self.now)?;
+        if self.no_sync {
+            node.no_sync_for_test();
+        }
         self.nodes[i].node = Some(node);
         self.collect(i);
         Ok(())
+    }
+
+    /// From now on nobody asks another member for what it lacks: what an
+    /// author does alone.
+    pub fn without_sync(&mut self) {
+        self.no_sync = true;
+        for n in &mut self.nodes {
+            if let Some(n) = n.node.as_mut() {
+                n.no_sync_for_test();
+            }
+        }
     }
 
     /// Drops node `i` and every handle it holds, finishing nothing; its

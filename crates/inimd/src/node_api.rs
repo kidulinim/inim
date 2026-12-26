@@ -275,6 +275,13 @@ pub fn event_json(e: &NodeEvent) -> Value {
         NodeEvent::GroupReturned { group } => {
             json!({ "type": "group.returned", "group": h(group) })
         }
+        NodeEvent::GroupRift { group, rift } => json!({
+            "type": "group.rift", "group": h(group), "npub": n(&rift.npub),
+            "kind": rift.kind.as_str(), "leads": rift.leads,
+        }),
+        NodeEvent::GroupMended { group, npub } => json!({
+            "type": "group.mended", "group": h(group), "npub": npub.as_ref().map(n),
+        }),
         NodeEvent::EngineTrouble {
             group,
             what,

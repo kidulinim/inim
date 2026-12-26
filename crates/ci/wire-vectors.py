@@ -281,6 +281,94 @@ def recovery(b):
     return out
 
 
+def ids(x, most, what, size=16):
+    if not isinstance(x, bytes) or len(x) % size or len(x) > most * size:
+        raise Refused("shape", what)
+    return [x[i:i + size].hex() for i in range(0, len(x), size)]
+
+
+def b8(x, what):
+    if not isinstance(x, bytes) or len(x) != 8:
+        raise Refused("shape", what)
+    return x.hex()
+
+
+def sync_req(b):
+    # ADR-021 item 14: {g, k: 0, f, e, d, b, h, a?} compares, {g, k: 1, w} asks for frames.
+    m = body_map(b, ["g", "k", "f", "e", "d", "b", "h", "a", "w"])
+    g, k = m.get("g"), m.get("k")
+    if not isinstance(g, bytes) or not 1 <= len(g) <= 1024 or not uint(k):
+        raise Refused("shape", "g/k")
+    if k == 1:
+        if set(m) != {"g", "k", "w"}:
+            raise Refused("shape", "keys")
+        w = ids(m["w"], 64, "w")
+        if not w:
+            raise Refused("shape", "w")
+        return {"g": g.hex(), "k": 1, "w": w}
+    if k != 0 or set(m) - {"a"} != {"g", "k", "f", "e", "d", "b", "h"}:
+        raise Refused("shape", "keys")
+    if not uint(m["f"]) or not uint(m["e"]) or not isinstance(m["b"], list) or len(m["b"]) > 512:
+        raise Refused("shape", "f/e/b")
+    out, last = [], None
+    for x in m["b"]:
+        if not isinstance(x, list) or len(x) != 3 or not uint(x[0]) or not uint(x[1]) or x[1] > 16:
+            raise Refused("shape", "bucket")
+        # ascending; an epoch is either whole (16) or in parts
+        if last and not (x[0] > last[0] or (x[0] == last[0] and x[1] < 16 and last[1] < x[1])):
+            raise Refused("shape", "bucket order")
+        last = x
+        out.append([x[0], x[1], b8(x[2], "print")])
+    r = {"g": g.hex(), "k": 0, "f": m["f"], "e": m["e"], "d": b8(m["d"], "d"), "b": out,
+         "h": ids(m["h"], 128, "h")}
+    if "a" in m:
+        a = m["a"]
+        if not isinstance(a, list) or len(a) != 2 or not all(uint(x) for x in a):
+            raise Refused("shape", "a")
+        r["a"] = a
+    return r
+
+
+def sync_resp(b):
+    # ADR-021 item 14: {q, l, m, c?} and where the answerer stands: {e, d, n?} or {r}.
+    m = body_map(b, ["q", "l", "m", "c", "e", "d", "n", "r"])
+    q, lst, o = m.get("q"), m.get("l"), m.get("m")
+    if not isinstance(q, bytes) or len(q) != 16 or not isinstance(lst, list) or len(lst) > 352:
+        raise Refused("shape", "q/l")
+    out, n, last = [], 0, -1
+    for x in lst:
+        if not isinstance(x, list) or len(x) != 3 or not uint(x[0]) or x[0] <= last:
+            raise Refused("shape", "list")
+        last = x[0]
+        a, c = ids(x[1], 352, "messages"), ids(x[2], 352, "changes")
+        n += len(a) + len(c)
+        out.append([x[0], a, c])
+    if n > 352 or not uint(o) or o > 2 or (o == 0 and lst) or (o == 2) != ("c" in m) or (o == 2 and not lst):
+        raise Refused("shape", "m")
+    r = {"q": q.hex(), "l": out, "m": o}
+    if o == 2:
+        if not uint(m["c"]):
+            raise Refused("shape", "c")
+        r["c"] = m["c"]
+    if set(m) & {"e", "d", "n", "r"} == {"r"}:
+        if not uint(m["r"]):
+            raise Refused("shape", "r")
+        r["r"] = m["r"]
+        return r
+    if "r" in m or not uint(m.get("e")):
+        raise Refused("shape", "e/r")
+    r["e"], r["d"] = m["e"], b8(m.get("d"), "d")
+    if "n" in m:
+        w = m["n"]
+        if not isinstance(w, list) or len(w) != 2 or not uint(w[0]):
+            raise Refused("shape", "n")
+        names = ids(w[1], 64, "n", 8)
+        if not names:
+            raise Refused("shape", "n")
+        r["n"] = [w[0], names]
+    return r
+
+
 def hello(b):
     m = body_map(b, ["vs", "fs", "mf"])
     return {"vs": m["vs"], "fs": m["fs"], "mf": m["mf"]}
@@ -300,8 +388,8 @@ def tid(domain, *parts):
     return h.digest()
 
 
-BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 10: empty, 11: offer_state,
-        12: recovery}
+BODY = {1: hello, 2: event, 3: ack, 4: empty, 5: kp_resp, 6: sync_req, 7: sync_resp, 10: empty,
+        11: offer_state, 12: recovery}
 
 
 def main(path):
@@ -345,7 +433,8 @@ def main(path):
     for e in v["invalid"]:
         raw = bytes.fromhex(e["hex"])
         fn = {"frame": frame, "event": event, "ack": ack, "kp_resp": kp_resp,
-              "offer_state": offer_state, "recovery": recovery}[e["level"]]
+              "offer_state": offer_state, "recovery": recovery, "sync_req": sync_req,
+              "sync_resp": sync_resp}[e["level"]]
         try:
             fn(raw)
         except Refused as r:

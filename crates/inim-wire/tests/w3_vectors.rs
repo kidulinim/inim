@@ -11,7 +11,8 @@ use inim_wire::body::empty_body;
 use inim_wire::{
     AckBody, AckEntry, AckLevel, EventBody, EventKind, FRAME_SIZE, Frame, FrameType, HelloBody,
     KpResp, KpResult, OfferState, OfferStateBody, RecoveryBody, RecoverySource, RecoveryStep,
-    frame_id_of, group_message_id, split, welcome_id,
+    SyncAsk, SyncBucket, SyncFrom, SyncList, SyncOutcome, SyncReq, SyncResp, frame_id_of,
+    group_message_id, split, welcome_id,
 };
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
@@ -42,6 +43,8 @@ fn invalid(name: &str, bytes: Vec<u8>, level: &str) -> J {
         "kp_resp" => KpResp::decode(&bytes).expect_err(name).category(),
         "offer_state" => OfferStateBody::decode(&bytes).expect_err(name).category(),
         "recovery" => RecoveryBody::decode(&bytes).expect_err(name).category(),
+        "sync_req" => SyncReq::decode(&bytes).expect_err(name).category(),
+        "sync_resp" => SyncResp::decode(&bytes).expect_err(name).category(),
         _ => unreachable!(),
     };
     json!({"name": name, "level": level, "hex": h(&bytes), "error": err})
@@ -298,10 +301,127 @@ fn build() -> J {
             expected,
         ));
     }
+    // Sync (ADR-021 item 14).
+    let bucket = |epoch, part, x: u8| SyncBucket {
+        epoch,
+        part,
+        print: [x; 8],
+    };
+    for (name, after, held, b) in [
+        ("sync_req_compare", None, vec![], 0x61u8),
+        (
+            "sync_req_compare_on",
+            Some((9, 12_345)),
+            vec![[0xd1; 16], [0xd2; 16]],
+            0x65,
+        ),
+    ] {
+        let ask = SyncReq {
+            group: vec![0x42; 32],
+            ask: SyncAsk::Compare {
+                from: 7,
+                epoch: 12,
+                diag: [0xe7; 8],
+                have: vec![
+                    bucket(7, None, 1),
+                    bucket(9, Some(0), 2),
+                    bucket(9, Some(15), 3),
+                    bucket(300, None, 4),
+                ],
+                held: held.clone(),
+                after,
+            },
+        };
+        let mut body = json!({
+            "g": h(&[0x42; 32]), "k": 0, "f": 7, "e": 12, "d": h(&[0xe7; 8]),
+            "b": [[7, 16, h(&[1; 8])], [9, 0, h(&[2; 8])], [9, 15, h(&[3; 8])], [300, 16, h(&[4; 8])]],
+            "h": held.iter().map(|i| h(i)).collect::<Vec<_>>(),
+        });
+        if let Some((e, c)) = after {
+            body["a"] = json!([e, c]);
+        }
+        let ask = ask.encode().expect("test data");
+        valid.push(frame_json(
+            name,
+            &Frame::new(FrameType::SyncReq, [b; 16], ask),
+            body,
+        ));
+    }
+    let ask = SyncReq {
+        group: vec![0x42; 32],
+        ask: SyncAsk::Send(vec![[0xc1; 16], [0xc0; 16]]),
+    };
+    valid.push(frame_json(
+        "sync_req_send",
+        &Frame::new(
+            FrameType::SyncReq,
+            [0x66; 16],
+            ask.encode().expect("test data"),
+        ),
+        json!({"g": h(&[0x42; 32]), "k": 1, "w": [h(&[0xc1; 16]), h(&[0xc0; 16])]}),
+    ));
+    let list = |epoch, messages: &[u8], changes: &[u8]| SyncList {
+        epoch,
+        messages: messages.iter().map(|x| [*x; 16]).collect(),
+        changes: changes.iter().map(|x| [*x; 16]).collect(),
+    };
+    for (name, lists, outcome, from, body, b) in [
+        (
+            "sync_resp_same",
+            vec![],
+            SyncOutcome::Same,
+            SyncFrom::Member {
+                epoch: 12,
+                diag: [0xe7; 8],
+                way: (0, vec![]),
+            },
+            json!({"l": [], "m": 0, "e": 12, "d": h(&[0xe7; 8])}),
+            0x62u8,
+        ),
+        (
+            "sync_resp_more",
+            vec![list(9, &[0xc3, 0xc1], &[0xc2]), list(10, &[], &[0xc4])],
+            SyncOutcome::More(77),
+            SyncFrom::Member {
+                epoch: 14,
+                diag: [0xe8; 8],
+                way: (12, vec![[0xe6; 8], [0xe5; 8], [0xe8; 8]]),
+            },
+            json!({
+                "l": [
+                    [9, [h(&[0xc3; 16]), h(&[0xc1; 16])], [h(&[0xc2; 16])]],
+                    [10, [], [h(&[0xc4; 16])]],
+                ],
+                "m": 2, "c": 77, "e": 14, "d": h(&[0xe8; 8]),
+                "n": [12, [h(&[0xe6; 8]), h(&[0xe5; 8]), h(&[0xe8; 8])]],
+            }),
+            0x67,
+        ),
+        (
+            "sync_resp_removed",
+            vec![list(11, &[0xc5], &[0xc6])],
+            SyncOutcome::All,
+            SyncFrom::Removed { epoch: 12 },
+            json!({"l": [[11, [h(&[0xc5; 16])], [h(&[0xc6; 16])]]], "m": 1, "r": 12}),
+            0x68,
+        ),
+    ] {
+        let mut body = body;
+        body["q"] = json!(h(&[0x61; 16]));
+        let r = SyncResp {
+            q: [0x61; 16],
+            lists,
+            outcome,
+            from,
+        };
+        valid.push(frame_json(
+            name,
+            &Frame::new(FrameType::SyncResp, [b; 16], r.encode().expect("test data")),
+            body,
+        ));
+    }
     for (t, b) in [
-        (FrameType::SyncReq, 0x61u8),
-        (FrameType::SyncResp, 0x62),
-        (FrameType::EnrollReq, 0x63),
+        (FrameType::EnrollReq, 0x63u8),
         (FrameType::EnrollResp, 0x64),
     ] {
         valid.push(frame_json(
@@ -361,6 +481,38 @@ fn build() -> J {
             .expect("test data");
         b.extend_from_slice(&[0; 1]);
         b
+    };
+    // Sync bodies: a comparison with these buckets and held ids, a wish for
+    // `n` frames, and an answer.
+    let bkt = |e, p| V::Array(vec![V::Uint(e), V::Uint(p), V::bytes(vec![7; 8])]);
+    let compare = |b: Vec<V>, held: Vec<u8>| {
+        fr(vec![
+            ("g", V::bytes(vec![1; 32])),
+            ("k", V::Uint(0)),
+            ("f", V::Uint(1)),
+            ("e", V::Uint(1)),
+            ("d", V::bytes(vec![1; 8])),
+            ("b", V::Array(b)),
+            ("h", V::bytes(held)),
+        ])
+    };
+    let wants = |n: usize| {
+        fr(vec![
+            ("g", V::bytes(vec![1; 32])),
+            ("k", V::Uint(1)),
+            ("w", V::bytes(vec![1; 16 * n])),
+        ])
+    };
+    let lst = |e, n: usize| {
+        V::Array(vec![
+            V::Uint(e),
+            V::bytes(vec![1; 16 * n]),
+            V::bytes(vec![]),
+        ])
+    };
+    let answer = |mut with: Vec<(&str, V)>| {
+        with.push(("q", V::bytes(vec![1; 16])));
+        fr(with)
     };
     let invalid = vec![
         invalid("version_2", with("v", V::Uint(2)), "frame"),
@@ -535,6 +687,87 @@ fn build() -> J {
                 ("d", V::bytes(vec![3; 32])),
             ]),
             "recovery",
+        ),
+        invalid(
+            "sync_req_buckets_out_of_order",
+            compare(vec![bkt(9, 16), bkt(8, 16)], vec![]),
+            "sync_req",
+        ),
+        invalid(
+            "sync_req_epoch_whole_and_in_parts",
+            compare(vec![bkt(9, 1), bkt(9, 16)], vec![]),
+            "sync_req",
+        ),
+        invalid(
+            "sync_req_part_17",
+            compare(vec![bkt(9, 17)], vec![]),
+            "sync_req",
+        ),
+        invalid(
+            "sync_req_held_15_bytes",
+            compare(vec![], vec![1; 15]),
+            "sync_req",
+        ),
+        invalid(
+            "sync_req_held_129_ids",
+            compare(vec![], vec![1; 129 * 16]),
+            "sync_req",
+        ),
+        invalid("sync_req_wants_nothing", wants(0), "sync_req"),
+        invalid("sync_req_wants_65", wants(65), "sync_req"),
+        invalid(
+            "sync_req_k_2",
+            fr(vec![("g", V::bytes(vec![1; 32])), ("k", V::Uint(2))]),
+            "sync_req",
+        ),
+        invalid(
+            "sync_resp_same_with_lists",
+            answer(vec![
+                ("m", V::Uint(0)),
+                ("r", V::Uint(1)),
+                ("l", V::Array(vec![lst(1, 1)])),
+            ]),
+            "sync_resp",
+        ),
+        invalid(
+            "sync_resp_more_without_c",
+            answer(vec![
+                ("m", V::Uint(2)),
+                ("r", V::Uint(1)),
+                ("l", V::Array(vec![lst(1, 1)])),
+            ]),
+            "sync_resp",
+        ),
+        invalid(
+            "sync_resp_member_and_removed",
+            answer(vec![
+                ("m", V::Uint(0)),
+                ("e", V::Uint(1)),
+                ("d", V::bytes(vec![1; 8])),
+                ("r", V::Uint(1)),
+                ("l", V::Array(vec![])),
+            ]),
+            "sync_resp",
+        ),
+        invalid(
+            "sync_resp_353_ids",
+            answer(vec![
+                ("m", V::Uint(1)),
+                ("r", V::Uint(1)),
+                ("l", V::Array(vec![lst(1, 353)])),
+            ]),
+            "sync_resp",
+        ),
+        invalid(
+            "sync_resp_way_of_nothing",
+            answer(vec![
+                ("m", V::Uint(0)),
+                ("e", V::Uint(1)),
+                ("d", V::bytes(vec![1; 8])),
+                ("n", V::Array(vec![V::Uint(1), V::bytes(vec![])])),
+                ("l", V::Array(vec![])),
+            ]),
+            "sync_resp",
         ),
     ];
     json!({

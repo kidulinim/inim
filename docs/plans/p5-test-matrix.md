@@ -170,3 +170,67 @@ attempts of a frame leaving at 3, 6, 12 … s:
   asked once a minute.
 - the unit row `a_frame_passed_over_steps_aside` (`link.rs`): a frame steps
   aside after the attempts and the time they took before.
+
+## P5.4 — sync
+
+`crates/inim-node/tests/sync.rs`; SY-U1 … SY-U3 are unit rows of
+`src/node/sync.rs`; W1, W3, W4 of `crates/inim-wire` have the two bodies too.
+"Gone": the node stops and never starts again.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| SY1 (AC-P5-D07) | `sy1_the_author_is_gone` | nine changes of a group with three texts before each, all to Bob; the author is gone, Carol starts: she has all 27 within an hour, in the order they were written, and the same state of the group as Bob |
+| SY1 | `sy1_the_author_comes_back` | the same with Bob started anew before and Carol stopped in the middle, more than once: each text is told her once; the author, back, sees each delivered at both, and encrypts none again |
+| SY1 | `sy1_missed_without_knowing` | a text by somebody who is gone reached all but one, who was there all the time: she has it within five minutes, before she knows that she lacks it |
+| SY1 | `sy1_as_many_but_others` | two members lack one text each, of the same epoch, and have as many: within an hour both have both |
+| SY2 (P5.1, finding 10) | `sy2_removed_while_away` | Dave is removed while he is away by somebody who is gone when he is back: he learns of it within an hour from a member who did not do it, reads what was said before and not what was said after, and gets no frame more than that |
+| SY2 | `sy2_a_removed_member_learns_of_it` | he made a change of his own at that epoch: within two hours he is told by each of the others that he is out, his texts to them have failed (`not_a_member`), and so does the next within a minute |
+| SY2 | `sy2_not_told_too_soon` | one who was removed on a branch that is about to lose hears of it from its members for four minutes: he is told nothing. (That removal is made again on the branch that wins, and comes to him as a change like any other) |
+| SY3 (P5.2, finding 1) | `sy3_who_meets_again` | two sides part by 4 and 8, 5 and 5, 5 and 9, 6 and 6, 6 and 9, 9 and 6 changes: the first three come together and nobody is told anything; the others do not, and each member is told that it is a split |
+| SY3 | `sy3_not_told_too_soon` | 3 and 8 changes, and the way of the longer side reaches the other four minutes late: nobody is told of a split |
+| SY3 | `sy3_a_copy_that_began_there` | a member brought back on the side that lost: her new copy cannot go over after two changes; she is told so, and that the others lead |
+| SY3 | `sy3_a_split_and_the_way_back` | 8 and 7 changes: told once of each other, those of the longer side that they lead; `bring_back` is refused on the shorter side; brought back and willing, both are in the state of the others, the split is over for all, what they wrote meanwhile is there, and what was said before they parted is not marked lost |
+| SY3 | `sy3_back_and_behind` | brought back, and one change behind for an hour: she is on the way of the others, and none of them is told any more that she is apart |
+| SY3 | `sy3_invited_on_the_wrong_side`, `sy3_and_says_nothing` | Erin was invited on the side that lost, by somebody who is gone: she writes, and within an hour she is told that nobody knows her there and the text has failed; another admin invites her, and the text arrives. Without a word from her she is told within five days |
+| SY3 | `sy3_none_of_the_other_side` | three of six go eight changes away, without her; the other three know her: she is told by whom she was removed, writes to the rest as before, and one who only came to that side later is not taken for one more who removed her |
+| SY3 | `sy3_the_invitation_first`, `sy3_taken_back_meanwhile` | the invitation arrives before the change that removed her: she is in as soon as that has come, with nothing to consent to. One that was withdrawn meanwhile is not used, until it is said to stand again |
+| SY4 | `sy4_withdrawn_is_not_passed_on` | a withdrawn text that Bob has does not come to Carol by him, also when it was withdrawn in a later epoch; Bob keeps it |
+| SY4 | `sy4_only_ones_own` | the word that a text is withdrawn, from somebody who did not write it, changes nothing |
+| SY4 | `sy4_what_never_left` | of 81 texts for two who are away only those that went out are named to others |
+| SY5 (ADR-006) | `sy5_what_it_costs` | ten members, 360 texts in two hours, 5 % loss: each has all; at most 5 datagrams of sync for each text, at most 90 texts passed on (they were on their way anyway); then at most 100 datagrams in four silent days |
+| SY6 | `sy6_far_behind` | 30 changes and 120 texts behind, three days later, the author gone, 20 % loss: all read within two hours, the same state, nobody told of a rift |
+| SY6 | `sy6_one_who_came_later` | three of the four she can ask came to the group later than she fell behind, and the fourth says nothing at first (3 runs): she catches up when he is heard, and is told of no rift |
+| SY6 | `sy6_too_far_behind` | nobody has the change she lacks any more; one is away: she is told nothing in the first twelve hours, then, once, of each; an admin who did not make it brings her back |
+| SY7 | `sy7_after_a_start` | contacts made by invitation (4 runs): 35 s after the first one is heard she has what the author who is gone wrote, by her own question |
+| SY7 | `sy7_back_without_a_start` | she was cut off, did not start again and does not know that she missed anything: a word of hers to one member, of another conversation, is enough |
+| SY7 | `sy7_a_held_one` | a text of an epoch whose change is gone with its author (4 runs): opened within 45 s, with the change from whoever wrote the text |
+| SY8 | `sy8_what_is_kept` | five texts a day for three weeks: 65 to 85 are kept, nobody asks for one it has had, also when one of them lets everything go sooner, and after two more weeks only the changes are left |
+| SY8 | `sy8_many_of_one_epoch` | 700 texts of one epoch are all got within an hour; for one more that is missing at most 87 ids are named |
+| SY9 | `sy9_who_may_ask` | a contact that is not in the group, and one that asks for a group that is not, get the same refusal; a member that asks in one group for a frame of another gets none; of 200 questions in a moment at most 120 are answered; an answer nobody asked for does nothing |
+| SY9 | `sy9_promises` | a member that names texts and does not send them: they come from another one within an hour |
+| SY9 | `sy9_promises_of_the_only_one` | nobody else is there, and for an hour each of his `ACK`s says that he is further on: he is asked 16 times at most |
+| SY10 (AC-P5-D07) | `sy10_random_with_one_gone` | 9 random histories of five members (texts, changes by two admins, loss, partitions, restarts), one of them gone for good at some moment: in the end the others are in one state and each has every text of it that any of them has (one said on a branch that lost only those have who were on it, marked as such); then at most 60 datagrams among them in two days |
+| SY11 | `sy11_refused_by_one` | Alice takes Dave's access away: he still has her texts and changes of the group from the others, and she still sees `access_revoked` |
+| SY12 | `sy12_what_is_older_first` | two texts by somebody who is gone, one before the first change and one before the second, and then twelve changes more, all sent at once by somebody who is there: she has both texts and all changes 25 s after the first word she hears (3 runs), and within three minutes if the texts are lost for the first 40 s (2 runs); no change was let in for lack of an answer |
+| SY12 | `sy12_older_than_where_she_was` | she stopped in epoch 4 without a text of epoch 1, whose author is gone; back for four changes more, she has it |
+| SY12 | `sy12_who_can_tell` | whoever brought the changes does not answer for 100 s, and the only other one there was away like her: both have the text of somebody who is gone, and all changes; none was let in for lack of an answer |
+| SY12 | `sy12_two_of_them_by_then` | a group of three becomes one of two and is changed twelve times more, every three seconds: each change is in before the next, none waits |
+| SY12 | `sy12_nobody_can_tell` | the same without anybody who answers a comparison: twelve changes are in within 15 minutes |
+| SY12 | `sy12_a_start_meanwhile` | she stops while a change waits, and whoever made it is gone when she is back: she goes on by it within an hour |
+| SY-U1 | `sy_u1_only_what_differs_is_listed` | a comparison names nothing when both have the same, else the epochs that differ, and of more than 256 frames only the sixteenths that do |
+| SY-U2 | `sy_u2_what_is_asked_for_first` | epoch by epoch, messages before changes, no change that would leave a lacking message unreadable, nothing more than 16 epochs ahead, 64 at most |
+| SY-U3 | `sy_u3_how_many_are_asked` | all of up to five others, 6 of 9, 8 of 49, 10 of 199 |
+| SY-U4 | `a_door_for_changes` (`inim-mls`) | of one group no change of a given epoch or a later one is opened, messages and other groups are; what was refused is named once |
+
+**Rows whose set-up changed, with the same criteria.** They say what an author
+does alone, so the other members are kept from helping (`without_sync`): DL4
+(both), DL6, DL9, DL11 (on a branch that lost), DL12 (its last part), DL13
+(`delivery.rs`); V5, V6, V7 (`faults.rs`); OB26 (`outbox.rs`: with a door she
+takes the changes in in steps of five, and goes right at once). OB14
+(`outbox.rs`) counts what goes on being sent an hour later: the two who are
+left compare once. EL3 of Phase 6 (`inimd`): `without_sync` for
+its last crash point, which needs a message that comes too late to be read. DL15 and DL16 (`delivery.rs`): a message may stay
+`received` where its author and whoever holds it are both told that they are
+on two sides of a split. OB25: the message that cannot be withdrawn
+any more is another one, of an epoch in which nothing else was withdrawn,
+because the word that one is withdrawn stands for the next as well.

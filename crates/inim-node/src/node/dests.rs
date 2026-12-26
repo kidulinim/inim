@@ -317,6 +317,7 @@ impl Node {
     pub(super) fn close_dest(&mut self, id: LocalId) {
         self.out.push(Action::CloseDestination { id });
         self.open_dests.remove(&id);
+        self.ring.retain(|(d, _)| *d != id);
         self.pairs.retain(|_, (d, _)| *d != id);
         self.verified.remove(&id);
         self.up.remove(&id);
@@ -333,6 +334,7 @@ impl Node {
         };
         self.out.push(a);
         self.open_dests.insert(id);
+        self.ring.retain(|(d, _)| *d != id);
         Ok(())
     }
 
@@ -370,6 +372,7 @@ impl Node {
         if !self.open_dests.contains(&id) {
             return;
         }
+        self.ring.insert((id, remote.hash()));
         self.out.push(Action::SetCredential {
             id,
             remote,
@@ -400,6 +403,7 @@ impl Node {
         if !self.open_dests.contains(&id) {
             return;
         }
+        self.ring.remove(&(id, remote_hash));
         self.out.push(Action::ClearCredential { id, remote_hash });
         let pk = self.pair_key(id, remote_hash);
         self.elink.forget_hello(&pk);

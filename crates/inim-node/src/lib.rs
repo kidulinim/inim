@@ -34,9 +34,9 @@ pub use node::{
     LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS,
     MAX_LINK_QUEUE, MAX_LINKS, MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions,
     OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, READ_FLOODFILLS,
-    READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus,
-    SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS, WATCH_MS,
-    Withdrawn,
+    READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus, Rift,
+    RiftKind, SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS,
+    WATCH_MS, Withdrawn,
 };
 pub use ways::{WayView, WaysReader};
 
@@ -196,6 +196,51 @@ pub const MAX_ENCRYPTIONS: u32 = 5;
 /// Secondary targets are retried this long after the first ACK, then
 /// abandoned (`sync_window`, §6.8).
 pub const SYNC_WINDOW_MS: u64 = 14 * 24 * 3_600 * 1_000;
+/// Changes of a group are kept for others this long after they came.
+pub const SYNC_CHANGES_MS: u64 = 90 * 24 * 3_600 * 1_000;
+/// Of each group so many messages are kept for others, …
+pub const SYNC_MESSAGES: u32 = 5_000;
+/// … so many changes, …
+pub const SYNC_CHANGES: u32 = 1_000;
+/// … and so many bytes of both.
+pub const SYNC_BYTES: u64 = 64 * 1024 * 1024;
+/// Something came to a group: it is compared with other members between this
+/// long and twice as long after (ADR-006), …
+pub const SYNC_QUIET_MS: u64 = 60_000;
+/// … but not again within this time.
+pub const SYNC_GAP_MS: u64 = 300_000;
+/// Nothing came to a group: one member is asked all the same, between this
+/// long and twice as long after the last round.
+pub const SYNC_IDLE_MS: u64 = 24 * 3_600 * 1_000;
+/// One member after the other is asked at this distance.
+pub const SYNC_NEXT_MS: u64 = 10_000;
+/// A comparison not answered in this time is given up, until the member is
+/// heard.
+pub const SYNC_ANSWER_MS: u64 = 45_000;
+/// What was asked for and does not come: nothing of it for this long.
+pub const SYNC_SEND_MS: u64 = 90_000;
+/// A message held unopened: its sender is asked for what is missing after
+/// this long.
+pub const SYNC_HELD_MS: u64 = 30_000;
+/// A member is in a later or another state of the group: it is asked after
+/// this long.
+pub const SYNC_ASTRAY_MS: u64 = 60_000;
+/// Somebody who could not be asked is heard: it is asked after this long.
+pub const SYNC_BACK_MS: u64 = 15_000;
+/// Who sees in a question that the asker has something else asks in turn
+/// between this long and twice as long after.
+pub const SYNC_REACT_MS: u64 = 1_000;
+/// Frames of one epoch compared as one; more are divided.
+pub const SYNC_SPLIT: usize = 256;
+/// What was made more epochs ahead of the one this device is in is not
+/// asked for yet.
+pub const SYNC_AHEAD: u64 = 16;
+/// A change that would make older messages unreadable, before it is known
+/// that none of them is lacking, waits this long at most without any
+/// progress.
+pub const SYNC_DOOR_MS: u64 = 180_000;
+/// `SYNC_REQ`s of one peer looked at in a minute.
+pub const SYNC_PER_MIN: u32 = 60;
 /// `KP_FETCH` gives up after this many attempts (`kp_unavailable`); one for an
 /// invitation or a new group goes on until the member is heard (Phase 5
 /// patch 2).

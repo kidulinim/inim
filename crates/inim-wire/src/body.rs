@@ -6,7 +6,7 @@ use inim_cbor::{Key, Map, Value};
 
 use crate::WireError;
 
-fn map_of(buf: &[u8], allowed: &[&str]) -> Result<Map, WireError> {
+pub(crate) fn map_of(buf: &[u8], allowed: &[&str]) -> Result<Map, WireError> {
     let v = inim_cbor::decode(buf)?;
     let Value::Map(m) = v else {
         return Err(WireError::Shape("body is not a map"));
@@ -19,11 +19,11 @@ fn map_of(buf: &[u8], allowed: &[&str]) -> Result<Map, WireError> {
     Ok(m)
 }
 
-fn bytes_field<'a>(m: &'a Map, key: &str) -> Option<&'a [u8]> {
+pub(crate) fn bytes_field<'a>(m: &'a Map, key: &str) -> Option<&'a [u8]> {
     m.get(&Key::from(key)).and_then(Value::as_bytes)
 }
 
-fn id16(m: &Map, key: &str) -> Result<[u8; 16], WireError> {
+pub(crate) fn id16(m: &Map, key: &str) -> Result<[u8; 16], WireError> {
     bytes_field(m, key)
         .ok_or(WireError::Shape("id field missing"))?
         .try_into()

@@ -551,11 +551,16 @@ start before (run of record of WP6), 34 s now (local run).
     now. And while such a KeyPackage was asked for, the node woke once a
     second, for as long as the person was away: 1 866 times in half an hour,
     96 now. Row OB27.
-19. **Open: one message in one history stays `received` for ever** (seed
-    92019 of DL16, every time; none of the other 1 054). A member holds it and
-    neither reads it nor says that it never will, as in finding 12, but on
-    another way there. Nobody loses anything it could still get; the author
-    is not told the end. Not looked into yet, for P5.4.
+19. **One message in one history stays `received` for ever** (seed 92019 of
+    DL16, every time; none of the other 1 054). *Explained 2026-12-25 with
+    P5.4:* nothing is wrong with the message. The group is split for good:
+    three members were at epoch 8, two at 11, and they had parted after epoch
+    1, seven changes ago on one side and ten on the other, more than the engine
+    goes back (P5.2, finding 1; the random histories keep two admins from it,
+    but not a change of keys). Whoever held it could neither read it nor say
+    that it never will. P5.4 finds such a split, tells both sides and gives
+    them a way back; row DL16 takes such a message for settled where both are
+    told, and seed 92019 passes, as does 4027, another one of the kind.
 
 ### Mutations
 
@@ -575,4 +580,166 @@ published now, not 60.
 |---|---|
 | every test of the workspace, optimised build, the code of this patch | 486 pass, none fails (CI runs one more, of root's file permissions), 45 min; every name of C1 and every line of C8 there; clippy and formatting clean |
 | random histories, a seed at a time: the outbox (OB19), deliveries (DL15, DL16), contacts (CR7, CR10, BX16), ways that change (PC9), faults (V1) | 1 055 of them, three red: findings 12 and 18, mended, and 19, open. Seed 91007 24 times since: none red |
-| the stand with the router of F-14 and this node: parts `wp3`, `wp4`, `wp5b`, `wp6`, `hidden`; `box` with the router before it | exit 0, every stand up at its first attempt: TS1 … TS23, TN1 … TN8, SD1 … SD11, SB1 … SB10, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD3 PASS. HD2: a text 3 to 6 s after all connections ended, 48 s after five minutes without a network |
+| the stand with the fork of `972749d5` (patches to 0036) and this node: parts `wp4`, `wp5b`, `wp6` | every stand up at its first attempt: SD1 … SD11, NE1 … NE9, WE1 … WE13, WA1 … WA5 PASS. Part `hidden` had not ended when this was written; HD1 … HD3 PASS on `eb80e489` with the fork of then |
+
+## P5.4 — sync
+
+**Status:** implemented 2026-12-27 (second expert), on P6.2b, fork patches
+0034 … 0036 and TU15; CI run pending.
+It is to close AC-P5-D07.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-core` migration 0017 | `group_log`: what went through a group of three or more, as it came; `group_left`: who is no longer in it, since when; `group_rift`: members whose copy and mine do not come together |
+| `inim-wire` `sync.rs` (new) | the bodies of `SYNC_REQ` and `SYNC_RESP`; vectors, malformed inputs and an independent decoder for both |
+| `inim-mls` `lib.rs` | of each message opened or made: the epoch it says it is of, and the name of the state whose key it was opened with; a door for changes that would make older messages unreadable |
+| `inim-node` `db/sync.rs`, `node/sync.rs` (new) | the log, comparing, asking, answering, rifts |
+| `inim-node` `node/changes.rs` | `Node::bring_back` |
+| `inim-node` `node/delivery.rs` | the word that a message is withdrawn goes to all who might pass it on; a text to somebody who says I am out fails at once |
+| `inim-node` `node.rs` | after a rejoin only what was said since the two sides parted is marked lost, and mine of it goes again |
+| `inim-mls` `host.rs`, `inim-node` `node.rs` | an invitation that came before the change that removed this device is joined once that change is there (finding 10) |
+| `inim-node` `node/enroll.rs`, `node/dests.rs` | no answer to an enrollment request at a Destination that has no credential for its sender any more (finding 16) |
+| `inimd` `node_api.rs` | events `group.rift`, `group.mended` |
+
+A node of before drops both frames as unknown to it and lacks what it lacks;
+nothing else on the wire changes. A database of before gets the tables empty.
+
+### Before and after
+
+The same rows with nobody asking (`before`), and as they are.
+
+| | before | after |
+|---|---|---|
+| 27 texts and 9 changes, their author gone (SY1) | 0 of 27 after an hour | 27 after 80 to 155 s |
+| a text that one member missed who was there, its author gone (SY1) | never | 54 to 148 s, unasked |
+| 120 texts and 30 changes, three days later, 20 % loss, the author gone (SY6) | 0 of 120 after two hours | 120 after 150 to 240 s, in 5 or 6 questions |
+| a start; the author of three texts is gone (SY7) | never | 19 to 31 s after the first member is heard |
+| a text of an epoch whose change is gone with its author (SY7) | never opened | 32 s |
+| removed while away, whoever did it is gone (SY2) | not known after an hour, and nothing of what was said before | known after 149 s, with what was said before |
+| removed, with a change of one's own at that epoch (SY2) | not known after two hours, the text hangs | told after 4 to 5 minutes, the text has failed |
+| two sides apart for good, 6 and 6 changes and more (SY3) | both say `Ok` | each member is told, with whom, and which side leads |
+| invited on the side that lost (SY3) | nothing in five days | told within an hour of its first text, else in one to two days |
+| an invitation that comes before the removal (SY3) | never joined | joined 2 s after the change |
+| two texts by somebody who is gone and 14 changes sent at once by somebody who is there (SY12) | the texts never | all of it 17 s after the first word, 3 s of them to ask twice |
+| what it costs: 360 texts among ten in two hours, 5 % loss (SY5) | 7 473 datagrams, 2.0 MB | 1 383 to 1 504 more, 0.29 MB (4 a text) |
+| the same ten in four silent days (SY5) | 0 | 42 datagrams, of all ten |
+
+### Findings while building it
+
+1. **What a comparison names decides whether it ever ends.** A log that is cut
+   by time is cut at each member at another moment, so two logs always differ
+   at the edge. The first design would have asked for the oldest message of
+   one from the other for as long as either had it. The epochs of MLS have no
+   such edge: only the last five count, and nobody forgets the ids of those.
+2. **The state of a group has a name already**: the 8 bytes each `ACK` carries
+   since Phase 3. Taken from the key a frame was opened with, it says of every
+   frame on which branch it was made, and of a row of changes the way a copy
+   came. So where two copies parted is known exactly, and nobody has to guess
+   from how long they have been apart.
+3. **The engine goes back 5 changes, not 6** (P5.2, finding 1 said 6). Two sides
+   5 and 9 changes from where they parted come together, 6 and 6 do not (row
+   SY3).
+4. **A copy cannot go back behind the state it came with.** Who was invited on a
+   branch that then lost stays there after a single change of the others, if
+   whoever invited it is gone and nobody invites it anew. Nothing said so. The
+   members of the other branch do not know it at all and refused to answer;
+   that nobody knows it is what it is told now (rows
+   `sy3_invited_on_the_wrong_side`, `sy3_and_says_nothing`).
+5. **Who is behind on the way of another looked like a split to that one**: the
+   first version told both. Row SY6 (`sy6_too_far_behind`) found it.
+6. **A member who came later than one fell behind has nothing for it**, and the
+   first version told the user at once that nobody could help. It asks all it
+   reaches first (row `sy6_one_who_came_later`).
+7. **Somebody who is removed and has changed the group itself at that very epoch
+   cannot be convinced by what it sees**: one change against one. That
+   everybody went on behind the other is written with keys it does not have.
+   P5.1's finding 10 hoped that the changes up to the removal would do; they do
+   when it only wrote. Otherwise it is told by the others, twice, five minutes
+   apart, because the first word can come from one who has not seen its branch
+   yet.
+8. **A withdrawn message came back**: whoever had it gave it to those who had
+   been away. The empty message that stands in its place (ADR-021 item 12)
+   says now which one it was.
+9. **A contact whose access was taken has the group's messages again**, from the
+   others: revoking ends what is between two and takes nobody out of a group. It
+   was said to do more ("it stops at my first change in that group"), which was
+   true only while each author was the one source of what it wrote. The warning
+   and the specification say so now (§7.9; row SY11).
+10. **An invitation that came before the removal it follows waited for ever.**
+    To bring a member back is two things, a change and a Welcome, and they
+    travel by themselves. With the change first the Welcome is joined at once.
+    With the Welcome first it is an offer to give up a copy that still works,
+    which needs its user's word; then the change comes, there is no copy left
+    to give up, and the engine refuses that word (`InvalidTransition`). Its own
+    session looks at such offers again; ours never did. It is as old as rejoin
+    offers are (Phase 3), and sync makes it likelier, since a change can now
+    come from anybody at any time. Found by a mutation that ended in a red row
+    for another reason than expected (rows `sy3_the_invitation_first`,
+    `sy3_taken_back_meanwhile`).
+11. **"It was asked a minute ago" is no reason not to ask, if there was nothing
+    to get then.** The first version did not ask a member again within ten
+    minutes of a comparison that brought nothing. Two members who had just
+    found that they have the same are such a case, so a text that could not be
+    opened waited for the next round, up to two minutes, and not half a minute.
+    A mutation that no row noticed showed it (row `sy7_a_held_one`).
+12. **"Nobody has it" was said while one was only away.** With the author of a
+    change asleep the others were taken for all there are, and the user was
+    told within minutes to have itself invited anew. Whoever is away has a day
+    now (row `sy6_too_far_behind`).
+13. **A split was over only for those who saw the other in the very same
+    state.** Who is brought back and takes some changes more to catch up is on
+    the way of the others at once, but none of them noticed: it stood in their
+    list until the next look, a day or two later. One run in 250 of row SY3 was
+    red for it (row `sy3_back_and_behind`).
+14. **Who came back to more than five changes lost the messages of whoever was
+    gone all the same.** The changes came from their authors within seconds of
+    the first contact, the question for what is older 15 to 30 s after it, and
+    by then those messages could not be read any more. Two of 120 random
+    histories were red for it, the same two each time; nothing written before
+    had both in it, authors who are there and authors who are gone. A change
+    waits now until it is known that nothing older is lacking (p5-plan §8, row
+    SY12); the histories are among those that every run goes through.
+15. **What waits in the engine is tried once for each state of the group and of
+    its branches.** A change that had waited at the door was not tried again
+    when it opened if nothing else had happened. Then a device had it, said so
+    to the others, so nobody gave it again, and it stood still: after a start,
+    where nothing says any more what had waited (one run of one history in 70),
+    and where the change was made on a branch that this device was yet to go
+    over to (history 285, nearly every time). The note of what was tried is
+    taken back now, as the engine's own bench does it, for what waited and,
+    after a start, for all that is not opened (row `sy12_a_start_meanwhile`,
+    history 285 in SY10).
+16. **CR5 of Phase 4 was red in one run of fifteen, on `main` as well** (9 of
+    150 runs of `eb80e489`). A `HELLO` at an enrollment Destination is answered
+    after a moment, to take other answers along; if the enrollment ended within
+    that moment, the answer went to somebody for whom that Destination had no
+    credential any more. The transport refuses that, and the row allows no
+    refusal. Nothing came of it for the user. The node knows now what each
+    Destination holds and sends nothing past it (`enroll_over`): 0 of 150.
+17. **Not touched: the engine's own window** (P5.2, finding 13). The host looks
+    at a parked branch once more, as before; a patch of the fork for that alone
+    was not worth another tag.
+
+### Mutations
+
+62, each in a copy of the tree, run against the rows named for it: all
+killed. Twenty lived at first, and rows were written or sharpened for them:
+that the asker who has more is asked in turn; that a member who said nothing is
+asked when it is heard; that one that names what it does not send is left
+alone; that nobody is told too soon that it was removed, that there is a split
+or that nobody can help; that a copy that began on the branch that lost cannot
+go back; that what was said before a split is not marked lost; that only an
+author withdraws; that a frame that never left is not named; that two logs of
+the same length may differ; that whoever brought a change is asked at once.
+Writing them found findings 10, 11 and 12, which no row had asked about.
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| every test of the workspace, optimised build, on `972749d5` | 551 pass, none fails (CI runs one more, of root's file permissions); every name of C1 and every line of C8 there; clippy and formatting clean |
+| every row that works with groups, contacts or lanes, three times each, on `eb80e489` | 666 runs, none red. Four passes before this one found what a single run had not shown: findings 13 and 16, a group of three that became one of two and stood still (row `sy12_two_of_them_by_then`), and two rows that were red by chance for what they asked (DL11, SY2) |
+| random histories, a seed at a time, on `eb80e489` | sync (SY10) 678, five red: findings 14 and 15, and a text of a branch that lost, which the row had counted; none of the last 242, of which 101 on the code as it is. The outbox (OB19) 61, deliveries (DL15, DL16) 62: one red, seed 4027, a split as in finding 19 of P5.3, now taken for one |
+| the stand with the router of F-14 and this node: parts `wp4`, `wp5b`, `wp6`, `hidden` | exit 0, every stand up at its first attempt: SD1 … SD11, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD3 PASS, and `wp5b` as before |

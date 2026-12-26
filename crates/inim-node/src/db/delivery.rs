@@ -540,7 +540,8 @@ impl Db {
 
     /// The own messages of `group`, stored since `since` (seconds), that were
     /// sent on a branch that lost and are not on their way again; not those
-    /// that failed for another reason.
+    /// that failed for another reason than that somebody was not in the group
+    /// there.
     pub fn lost_own(&self, group: &[u8], since: u64) -> Result<Vec<PendingRow>> {
         let mut st = self.c().prepare(
             "SELECT app_event_id, payload, kind, seq, stored_at FROM messages m
@@ -548,7 +549,8 @@ impl Db {
                AND pending = 0 AND queued_intent IS NULL AND stored_at >= ?2
                AND NOT EXISTS (SELECT 1 FROM delivery d
                    WHERE d.group_id = m.group_id AND d.app_event_id = m.app_event_id
-                     AND d.state = 'failed' AND d.reason NOT IN ('superseded', 'left'))
+                     AND d.state = 'failed'
+                     AND d.reason NOT IN ('superseded', 'left', 'not_a_member'))
              ORDER BY seq",
         )?;
         let rows = st.query_map(params![group, since as i64], pending)?;

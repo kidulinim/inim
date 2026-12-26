@@ -64,8 +64,8 @@ timeout of 9 s and adapts it (RFC 6298).
 | **P5.2 outbox** — **complete** (CI run 51668638441) | own changes queued while one is pending (R-4); own messages of a branch that lost sent again by themselves; silent peers probed, not flooded; expiry the user sees, cancel; thousands of messages; engine errors, Welcomes and changes that failed shown (R-8 … R-14) | AC-P5-D03, D05 |
 | **P5.2b conversations, events** — **complete** (CI run 51725210865) | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
 | **P5.3 pace** — **complete** (CI run 51812659886) | the wait for an answer from the measured round trip, a window that grows, what was overtaken goes again at once (R-5); one `ACK` for many frames; a limit for resets by `HELLO` that grows; an enrollment goes on at once after a restart; what says how to reach a device goes ahead of all texts | AC-P5-D06, AC-MVP-05 |
-| P5.4 sync | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 6 changes further while they were apart (P5.2, finding 1) | AC-P5-D07 |
-| P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17) | AC-P5-D04, AC-T-24, AC-T-28 |
+| **P5.4 sync** | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 5 changes further while they were apart (P5.2, finding 1) are found and told, and an admin can bring them together | AC-P5-D07 |
+| P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17); a node that is told that the network changed asks everybody it owes something at once (agreed with the first expert); events for a message that waits and one that was withdrawn (asked for by the third) | AC-P5-D04, AC-T-24, AC-T-28 |
 | P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, 10; AC-P5-D02 closes with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
@@ -379,12 +379,106 @@ begin with are enough for nearly all and not much too long. The model of the way
 that the window was chosen by is ours (`src/link_model.rs`); losses and a long
 catch-up on the real network have not been measured yet.
 
-## 8. Risks
+## 8. P5.4 — design
+
+What a member of a group missed came from its author alone. An author who was
+gone, for a night or for good, left everybody who had not been there at that
+moment without it; and behind a missing change waited everything after it,
+whoever wrote that.
+
+**The frame is good from anybody.** An `EVENT` of a group is wrapped with a key
+of its epoch, signed inside by MLS, and named by the hash of its bytes; nothing
+in it says who sent it. The offers of patch C2 are relayed that way since
+Phase 4. So nothing new travels: the frame that comes from another member is
+the one the author made, the receiver treats it as such, and answers the author
+as before when that one comes too.
+
+**The group log** (migration 0017, table `group_log`; `src/db/sync.rs`). In a
+group of three or more each member keeps what went through it. With each frame
+goes the epoch and the *state* it was made in: the 8 bytes an `ACK` names since
+Phase 3, now taken from the very key the frame was opened with. That names the
+branch as well: two branches have an epoch 7 each, but not the same state 7. A
+frame that was not opened is known, and not passed on.
+
+**To compare** (`src/node/sync.rs`). Only the last five epochs matter: what is
+older the asker can neither read nor go back for (`PAST_EPOCHS`, ADR-022). So
+the question holds a fingerprint of the ids of each of these epochs, which
+makes it 100 to 200 bytes however old the group is, and the answer names the
+ids of the epochs that differ. An epoch of more than 256 messages goes in
+sixteenths. This is what makes one round enough where a general protocol for
+the difference of two sets needs several, each of which costs seconds here
+([ADR-006](../adr/ADR-006-group-mesh-gossip.md) "Why not otherwise").
+
+**To take.** 64 frames at a time, and never in an order in which a message
+becomes unreadable: messages of an epoch before its changes, and no change
+while a message made more than four epochs before it is lacking. Then both
+compare again. A member thirty changes behind goes in six or seven steps.
+
+**What comes by itself has to wait for it.** A member that comes back gets the
+changes from whoever made them within seconds, as before. If there are more
+than five, the messages of somebody who is gone are unreadable before anybody
+could be asked for them. That is the ordinary case, not the odd one: a group
+in which people are added while one member is on holiday. So there is a door
+(`sync_door`): a change is not opened as long as it is not known that nothing
+older than five epochs is lacking. It is shut where a frame is opened, in the
+host's peeler: whatever way a change comes, from its author, from another
+member, or from what the engine had put aside, it passes there, and the engine
+needs no patch. For the engine such a change is one it cannot read yet, which
+it keeps and which is handed to it again. Whoever brought the change is further
+on, and is asked at once.
+
+**Who asks whom, when.** Only the one who lacks something can say what; so
+nobody sends unasked. But it does not know that it lacks something. Whoever
+gets something new compares with others one to two minutes later, by turns;
+who sees in such a question that the asker has something else asks in turn.
+After a start the first member who is heard is asked, half a minute later: what
+the others owe it is there by then.
+
+**What must not happen.** (1) *Nothing ends*: the log of one is pruned an hour
+before that of another, which then seems to have something the first one lacks,
+gives it back, and is given it back in turn. So the bytes go after 14 days and
+the id stays as long as its epoch can be asked about. (2) *Everybody sends at
+once*: a member back after a week gets its messages from one, not from ten. (3)
+*A liar holds others up*: who names ids and does not send them is left after 90
+seconds, and the next one is asked.
+
+**Whoever was removed** gets what was made before its removal took effect. Its
+copy takes the removal like any change. Only if it had made or followed a
+change of its own at that epoch does the engine weigh the two, and it cannot
+see from outside that everybody went on behind the other one. Then the others'
+word is told to the user, and what it writes to them fails at once
+(`not_a_member`) and does not hang (P5.1, finding 10).
+
+**Copies that do not come together** (P5.2, finding 1). MDK goes back 5 changes
+and no more, by its protocol; raising that would mean keys kept for longer and
+another protocol than Marmot's. When both sides went further than that, or a
+copy began behind the point where they parted, they stay apart. Until now both
+said `Ok`. Each answer names the states the answerer went through, so both find
+the last one they shared, and count. That is certain, not a guess after some
+time: row SY3 lets sides part by 4 to 9 changes, and exactly those that never
+meet are told. MDK's rule for the way back is that a usable copy is
+replaced by its user's consent only, whatever epoch or rank the other branch
+has. So an admin on the side that leads removes the member and invites it anew
+(`Node::bring_back`; both sides doing so would change places, so the other side
+is refused), its user takes the offer, and what it wrote since is sent again.
+A member that is on the way of the others, but lacks a change that none of
+those it reaches has any more, is told that it is *behind* only when whoever is
+away has had a day to come.
+
+**What it does not do.** It asks nobody in a conversation of two: there is
+nobody to ask. It gives a new member nothing from before its time: it has no
+keys for it. A member can be made to believe a comparison by somebody who lies
+in it; it then lacks what it lacked before, until it asks the next one.
+
+## 9. Risks
 
 | Risk | Handling |
 |---|---|
 | Encrypting again wears the ratchet and doubles traffic in a large group | bounded per recipient; only messages older than 5 epochs, or lost out of order, which the window prevents |
-| A held message is never read (the missing commit never comes) | the state says `received`, not `delivered`; after 14 days `expired`; P5.4 lets it be fetched from anyone |
+| A held message is never read (the missing commit never comes) | the state says `received`, not `delivered`; after 14 days `expired`; the change is fetched from any member that has it (P5.4) |
+| A member asks the others over and over | nothing is sent that it did not ask for, it acknowledges each frame, 60 questions a minute at most |
+| The log doubles what a group takes on the disk | 14 days, 5 000 messages, 64 MiB of a group; none for a conversation of two |
+| A split is told that is none | it is counted, not guessed; a copy that could go over and does not is told only after five minutes of the same |
 | New keys while two members change the group at once | the self-update waits until no other change is under way; one that is refused is not tried again for a day |
 | A contact that is there and whose answers are lost is taken to be away | it is asked with two units at a time; the first answer that arrives ends it |
 | The window slows a contact that catches up | 64 messages in flight; P5.3 set the pace |

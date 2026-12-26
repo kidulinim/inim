@@ -12,7 +12,7 @@
 //! (`inim-member:<hex>`); the node resolves the member's I2P Destination when
 //! it sends, so a Destination can change without touching frozen fanouts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1371,6 +1371,60 @@ impl Host {
         self.engine
             .confirm_group_rejoin(welcome_id, &token, peeled)?;
         Ok(stored.payload)
+    }
+
+    /// Takes up the rejoin offers of groups whose copy says by now that this
+    /// device was removed: the Welcome came before that change, and is joined
+    /// as it would have been after it. Those that are `not_now` stay as they
+    /// are. Returns each group with its Welcome's bytes, as
+    /// [`Self::confirm_rejoin`] does.
+    pub fn rejoin_removed(
+        &mut self,
+        not_now: &HashSet<MessageId>,
+    ) -> Result<Vec<(GroupId, Vec<u8>)>> {
+        let groups: HashMap<MessageId, GroupId> = self
+            .engine
+            .stored_rejoin_welcomes()?
+            .into_iter()
+            .map(|w| (w.message_id, w.group_id))
+            .collect();
+        let mut out = Vec::new();
+        let mut retry = self.engine.rejoin_retry()?;
+        while let Some(offer) = retry.next_offer()? {
+            if not_now.contains(offer.message_id()) {
+                offer.keep_pending();
+                continue;
+            }
+            let gid = groups.get(offer.message_id()).cloned();
+            let welcome = offer.welcome().payload.clone();
+            let peeled = crate::unseal_welcome(offer.welcome());
+            if offer.apply(Ok(peeled))?
+                && let Some(gid) = gid
+            {
+                out.push((gid, welcome));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The engine tries what it cannot open once for each state of the group
+    /// and of its branches. The message `wire_id` it is to try again the next
+    /// time it works on its group, as if it had not. `false`: it does not
+    /// keep it.
+    pub fn try_again(&mut self, wire_id: &[u8]) -> Result<bool> {
+        use cgka_traits::message::MessageState;
+        match self.storage.get_message(&MessageId::new(wire_id.to_vec())) {
+            Ok(mut record) if record.state == MessageState::PeelDeferred => {
+                if let Some(tried) = record.deferred_peel.as_mut()
+                    && tried.last_context_fingerprint.take().is_some()
+                {
+                    self.storage.put_message(&record)?;
+                }
+                Ok(true)
+            }
+            Ok(_) | Err(cgka_traits::storage::StorageError::NotFound) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Groups the engine asked to be scheduled (besides the one advanced).

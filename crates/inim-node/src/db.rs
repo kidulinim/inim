@@ -10,7 +10,8 @@
 //! `request_box`); what became of every own message (migration 0011, module
 //! `delivery`); own changes of groups (migration 0012, module `changes`);
 //! contacts' conversations and the events (migration 0014, modules
-//! `conversation` and `events`). Opened through `inim-core` (SQLCipher, key
+//! `conversation` and `events`); what went through a group (migration 0017,
+//! module `sync`). Opened through `inim-core` (SQLCipher, key
 //! derived from the profile root key with `INIM/db/core/v1`, migrations).
 
 use std::path::Path;
@@ -34,6 +35,7 @@ mod offer;
 mod request_box;
 mod rotate;
 mod standing;
+mod sync;
 
 pub use changes::{ChangeKind, ChangeMember, ChangeRow, Stage};
 pub use delivery::{DeliveryRow, Fate, OwnEvent, PendingRow, Stored};
@@ -44,6 +46,8 @@ pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
 pub use request_box::{BoxReading, BoxRequestRow, SearchRow};
 pub use rotate::{InboxRow, RotationRow};
 pub use standing::{AskedAgain, AskedAgainRow};
+pub(crate) use sync::{Keep, Logged};
+pub use sync::{LogEntry, RiftRow};
 
 impl From<rusqlite::Error> for NodeError {
     fn from(e: rusqlite::Error) -> Self {

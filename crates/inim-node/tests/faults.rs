@@ -649,6 +649,9 @@ fn v3_partition_fork_deeper_branch_merges() {
 fn v5_removed_member_on_a_rival_branch_hears_its_removal() {
     let names = ["a", "b", "c", "d"];
     let mut net = SimNet::new(&names, 5001).expect("net");
+    // (with the others' help `d` is often on the right branch in time to send
+    // its post again there)
+    net.without_sync();
     let group = found(&mut net, "a", &["b", "c", "d"], &["b"]);
     assert!(net.settle(600_000).expect("settle"));
     let (ia, ib, ic, id) = (net.idx("a"), net.idx("b"), net.idx("c"), net.idx("d"));
@@ -754,6 +757,8 @@ fn targets_to(
 fn v6_policy_refusal_pauses_commits_and_ends_messages() {
     let names = ["a", "b", "c", "d"];
     let mut net = SimNet::new(&names, 6001).expect("net");
+    // (what a member gets from others whoever refuses it: row SY11)
+    net.without_sync();
     let group = found(&mut net, "a", &["b", "c", "d"], &["b", "c"]);
     let one = found(&mut net, "a", &["d"], &[]);
     assert!(net.settle(600_000).expect("settle"));
@@ -887,6 +892,8 @@ fn v6_policy_refusal_pauses_commits_and_ends_messages() {
 fn v7_rejoin_offer_follows_its_author() {
     let names = ["alice", "bob", "carol", "dave", "erin"];
     let mut net = SimNet::new(&names, 7001).expect("net");
+    // (Alice would tell Carol of Bob's side)
+    net.without_sync();
     let group = found(
         &mut net,
         "alice",

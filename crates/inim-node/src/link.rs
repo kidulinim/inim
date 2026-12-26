@@ -48,6 +48,8 @@ pub(crate) enum What {
     /// Another member's offer relayed to its target as the very `EVENT`
     /// (its transport id; patch C2).
     Relay { id: [u8; 32] },
+    /// A `SYNC_REQ` for `group` (Phase 5 patch P5.4).
+    Sync { group: Vec<u8> },
     /// A `HELLO` of a lane that opened at `since` (patch D3): first in its
     /// peer's queue, done on the peer's `ACK` (RECEIVED) of it, given up
     /// once the peer is heard after `since` or after

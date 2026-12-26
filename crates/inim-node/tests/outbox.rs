@@ -1256,6 +1256,8 @@ fn ob14_an_invitation_of_no_use() {
     let f = fates(&mut net, "alice", &g, &id);
     assert_eq!(f["bob"], (DeliveryState::Failed, Some("not_joined".into())));
     assert_eq!(f["carol"], (DeliveryState::Delivered, None));
+    // (alice and carol look once whether they have the same)
+    net.run_for(HOUR).expect("run");
     let s = net.log.len();
     net.run_for(DAY).expect("run");
     assert!(net.log.len() - s < 10, "nothing goes on being sent");
@@ -1903,22 +1905,28 @@ fn ob25_a_withdrawn_message_and_the_branches() {
     net.run_for(5 * SEC).expect("run");
     cancel(&mut net, &one).expect("the other one stands for it");
     assert_eq!(net.n("bob").stat("blank"), 0);
+    assert_eq!(net.n("bob").stat("withdrawn_said"), 1, "to be passed on");
     rename(&mut net, "bob", &g, "moved on");
     net.run_for(5 * SEC).expect("run");
     assert_eq!(epoch(&mut net, "carol", &g), 2);
+    let three = say_now(&mut net, "bob", &g, "three");
+    net.run_for(5 * SEC).expect("run");
+    rename(&mut net, "bob", &g, "and on");
+    net.run_for(5 * SEC).expect("run");
     assert!(matches!(
-        cancel(&mut net, &two),
+        cancel(&mut net, &three),
         Err(NodeError::Refused("already_sent"))
     ));
     assert_eq!(
-        fates(&mut net, "bob", &g, &two)["alice"].0,
+        fates(&mut net, "bob", &g, &three)["alice"].0,
         DeliveryState::Sent,
         "nothing changed"
     );
     start(&mut net, &["alice"]);
     assert!(net.settle(HOUR).expect("settle"));
-    assert_eq!(read(&mut net, "alice", &g), ["two"]);
+    assert_eq!(read(&mut net, "alice", &g), ["two", "three"]);
     delivered_at(&mut net, "bob", &g, &two, &["alice", "carol"]);
+    delivered_at(&mut net, "bob", &g, &three, &["alice", "carol"]);
 }
 
 /// Nobody was sent anything it could not decode.
@@ -2308,6 +2316,8 @@ fn ob26_lost_for_a_good_reason() {
 fn far_behind_two_branches(seed: u64) -> bool {
     let names = ["alice", "bob", "carol", "dave", "erin"];
     let (mut net, g) = group_of(&names, &["alice", "bob"], seed);
+    // (she would take the changes in in steps of five, and go right at once)
+    net.without_sync();
     let first = epoch(&mut net, "alice", &g);
     let apart = |net: &mut SimNet, ms: u64| {
         let side = ["alice", "dave"].map(|w| net.idx(w)).into_iter().collect();

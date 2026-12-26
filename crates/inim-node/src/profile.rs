@@ -23,8 +23,9 @@ use crate::Npub;
 pub const INIM_APP_KIND: u64 = 30078;
 /// `d` tag of a profile update.
 pub const PROFILE_D_TAG: &str = "inim.profile.v1";
-/// `d` tag of a message that says nothing: it stands where a withdrawn one
-/// was (ADR-021 item 12).
+/// `d` tag of a message that says nothing to read: it stands where a
+/// withdrawn one was, and names it by its transport ids (hex, one a line):
+/// whoever has it passes it on to nobody (ADR-021 items 12, 14).
 pub const BLANK_D_TAG: &str = "inim.blank.v1";
 /// Largest kind-0 event accepted, as JSON bytes.
 pub const MAX_PROFILE_EVENT: usize = 2048;

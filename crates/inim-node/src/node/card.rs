@@ -477,6 +477,7 @@ impl Node {
                 transport_group_id: g.clone(),
             },
         };
+        let keep = self.keeps_log(g);
         let received = match self.host.receive(msg) {
             Ok(r) => r,
             Err(_) => {
@@ -493,7 +494,8 @@ impl Node {
         match self.by_dest.get(&from).copied() {
             // the card.update in it (or an earlier one) bound the sender
             Some(peer) if self.lane_of(&peer) == Some(id) => {
-                self.answer(peer, frame.id, tid, g, &received, now)?;
+                let log = keep.then_some(&ev.m[..]);
+                self.answer(peer, frame.id, tid, g, log, &received, now)?;
             }
             _ => self.bump("unknown_event_held"),
         }

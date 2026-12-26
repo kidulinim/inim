@@ -100,6 +100,9 @@ fn until_read(net: &mut SimNet, name: &str, g: &[u8], n: usize, max_ms: u64) -> 
     );
 }
 
+// Where a row says what an author does alone, `without_sync` keeps the other
+// members from helping (Phase 5 patch P5.4; with them: rows SY).
+
 /// Drops what `f` picks while the returned flag is set.
 fn drop_while(net: &mut SimNet, f: impl Fn(&Sent) -> bool + 'static) -> Rc<Cell<bool>> {
     let on = Rc::new(Cell::new(true));
@@ -338,6 +341,7 @@ fn dl3_restarts_on_the_way() {
 fn dl4_older_than_the_epochs_kept() {
     for (seed, renames, again) in [(50_030, 5, false), (50_031, 8, true)] {
         let mut net = SimNet::new(&["alice", "bob", "carol"], seed).expect("net");
+        net.without_sync();
         let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
         let (a, c) = (net.idx("alice"), net.idx("carol"));
         let hold = drop_while(&mut net, move |s| s.from == a && s.to == Some(c));
@@ -401,6 +405,7 @@ fn dl4_older_than_the_epochs_kept() {
 #[test]
 fn dl4_the_author_lags_behind() {
     let mut net = SimNet::new(&["alice", "bob", "carol"], 50_032).expect("net");
+    net.without_sync();
     let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
     let (a, b) = (net.idx("alice"), net.idx("bob"));
     let hold = drop_while(&mut net, move |s| s.from == b && s.to == Some(a));
@@ -500,6 +505,7 @@ fn dl5_behind_a_pending_change() {
 #[test]
 fn dl6_held_until_the_change_arrives() {
     let mut net = SimNet::new(&["alice", "bob", "carol"], 50_050).expect("net");
+    net.without_sync();
     let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
     let (b, c) = (net.idx("bob"), net.idx("carol"));
     let hold = drop_while(&mut net, move |s| s.from == b && s.to == Some(c));
@@ -929,6 +935,7 @@ fn dl8_hostile_member() {
 #[test]
 fn dl9_new_members_do_not_get_older_messages() {
     let mut net = SimNet::new(&["alice", "bob", "carol", "dave"], 50_080).expect("net");
+    net.without_sync();
     let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
     let (a, c) = (net.idx("alice"), net.idx("carol"));
     let hold = drop_while(&mut net, move |s| s.from == a && s.to == Some(c));
@@ -1162,6 +1169,9 @@ fn dl11_written_by_a_member_already_removed() {
 fn dl11_written_on_a_lost_branch_by_a_member_then_removed() {
     let all = ["alice", "bob", "carol", "dave"];
     let mut net = SimNet::new(&all, 50_102).expect("net");
+    // (with their help he may come to the branch that won before he hears of
+    // his removal, and write there)
+    net.without_sync();
     let g = found(&mut net, "alice", &all[1..], &["alice", "bob"]);
     let (a, b, c, d) = (
         net.idx("alice"),
@@ -1315,6 +1325,7 @@ fn dl12_crashes() {
 
     // the sender between the word "unreadable" and what follows from it
     let mut net = SimNet::new(&["alice", "bob", "carol"], 50_130).expect("net");
+    net.without_sync();
     let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
     let (a, c) = (net.idx("alice"), net.idx("carol"));
     let hold = drop_while(&mut net, move |s| s.from == a && s.to == Some(c));
@@ -1344,6 +1355,7 @@ fn dl12_crashes() {
 #[test]
 fn dl13_answers_after_a_restart() {
     let mut net = SimNet::new(&["alice", "bob", "carol"], 50_140).expect("net");
+    net.without_sync();
     let g = found(&mut net, "alice", &["bob", "carol"], &["alice", "bob"]);
     let (a, b, c) = (net.idx("alice"), net.idx("bob"), net.idx("carol"));
     let long = "x".repeat(60_000);
@@ -1604,6 +1616,17 @@ fn dl21_a_waiting_node_sleeps() {
     assert_made_in_order(&mut net, "alice", &g, &ids);
 }
 
+/// Whether two members are told of each other that their copies of the group
+/// will not come together.
+fn apart(net: &mut SimNet, one: &str, other: &str, g: &[u8]) -> bool {
+    let mut told = |who: &str, of: &str| {
+        let of = net.npub(of);
+        let rifts = net.n(who).rifts(g).expect("rifts");
+        rifts.iter().any(|r| r.npub == of)
+    };
+    told(one, other) && told(other, one)
+}
+
 /// One random history of four members: loss, duplicates, delays,
 /// partitions with an admin on either side, restarts, renames by both and,
 /// with `members`, an invite and a removal. Returns the messages accepted
@@ -1776,6 +1799,12 @@ fn history(seed: u64, members: bool) -> (usize, BTreeMap<String, usize>) {
                 DeliveryState::Received | DeliveryState::Queued if unaware && name == "d" => {
                     assert!(there.is_none(), "seed {seed}");
                     *why.entry("held, its author does not know that it is out".into())
+                        .or_default() += 1;
+                }
+                // (they went further apart than the engine goes back, and both
+                // are told: P5.4)
+                DeliveryState::Received if apart(&mut net, name, &at, &g) => {
+                    *why.entry("held, on the other side of a split".into())
                         .or_default() += 1;
                 }
                 s => panic!("seed {seed}: {name}'s {id} at {at} is {s:?} for ever"),

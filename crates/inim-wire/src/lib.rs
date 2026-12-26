@@ -25,6 +25,7 @@ pub mod frag;
 pub mod frame;
 pub mod ids;
 pub mod request_box;
+pub mod sync;
 pub mod text;
 
 pub use body::{
@@ -34,6 +35,7 @@ pub use body::{
 pub use frag::{Insert, Reassembler, ReassemblyLimits, split};
 pub use frame::{Frame, FrameType};
 pub use ids::{TransportId, frame_id_of, group_message_id, welcome_id};
+pub use sync::{SyncAsk, SyncBucket, SyncFrom, SyncList, SyncOutcome, SyncReq, SyncResp};
 
 /// Wire version of this crate's frames (§6.3 `v`).
 pub const WIRE_VERSION: u64 = 1;
