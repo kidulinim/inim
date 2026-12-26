@@ -1,0 +1,11 @@
+commit: 5c7601efe046be757791adec0a8cee035c7615a0
+date_utc: 2026-12-26T18:31:05Z
+workflow: build-core (job p4-stand)
+run: https://github.com/kidulinim/inim/actions/runs/51983215904
+overall: success
+steps: part 1 (wp1 els wp4): deps=success fetch=success router=success stand=success
+steps: part 2 (wp3 wp5 wp5b hidden): deps=success fetch=success router=success stand=success
+steps: part 3 (box wp6): deps=success fetch=success router=success stand=success
+stand_start_attempts: 1
+wp4: rows from crates/inim-transport/tests/stand_wp4.rs
+validation: P1-P18 ok
