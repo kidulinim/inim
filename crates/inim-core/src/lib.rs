@@ -18,6 +18,7 @@ pub mod events;
 pub mod identity;
 pub mod info;
 pub mod keystore;
+pub mod origins;
 pub mod profile;
 pub mod secret;
 pub mod storage;

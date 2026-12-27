@@ -64,7 +64,7 @@ found by the expert named, and measured again here.
 | **P6.2a one text, once** (**complete**) | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
 | **P6.2b events that last** (**complete**) | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
 | **P6.3a approvals** | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
-| **P6.3b an agent with contacts of its own** | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a; where a conversation came from (§5) | its part of AC-MVP-09 |
+| **P6.3b an agent with contacts of its own** | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
 | **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3b; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
@@ -243,8 +243,9 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | second expert | the node stores a message of its own before anything else happens to it (rows DL12, DL15), and can be asked whether it has it; one withdrawn before it left it forgets: his remark, ADR §11 is built on both | P6.2a |
 | second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
 | second expert | the events of a text of one's own, in the transaction that stores it or takes it back: `message.queued` and `message.withdrawn` with `group` and `app_event_id`, the second with `gone`; none for the messages of the nodes. With P5.5 | P6.4 (ADR §10) |
-| second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget` and `approvals::forget` are called there | when it comes (ADR §9, §10, §11) |
-| second expert | asked for: where a conversation came from (`invite_id` and `inviter` of `peer_lane`) in the table `conversation` too, when the node writes the row; the contact's own row goes with the contact | P6.3b |
+| second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget_all`, `approvals::forget` and `origins::forget` are called there, by group id and in that transaction: they open none | when it comes (ADR §9, §10, §11) |
+| second expert | nothing for P6.3b: whose a conversation is follows from what the node keeps anyway (`invite_claim`, `link_request`, `asked_again`, `box_request`, `box_search`, `invite_in`, `peer_lane`, `conversation`): the states of each, and when it came and ended. Whoever adds a way for two people to meet, or changes one of these, tells the third expert | P6.3b (§11) |
+| second expert | the owner's consent to use a new invitation of a contact (P5.5) is a parameter of its own, and `agent_gate.rs` refuses it to an agent in the same patch | P5.5 (ADR §4) |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
 | first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
@@ -596,3 +597,63 @@ inim agents grant ID (… | --ask-send CONV | --ask CAPABILITY)
   for it: `approvals::forget` is there for that (§5).
 - A long text is no reason to refuse a call, but 64 of them in one answer are
   more than `inim` reads (`MAX_LINE`, 1 MiB): the list shows their beginning.
+
+## 11. P6.3b — design
+
+Decision and reasons: ADR-015 §4, "Its *own* conversations". Rows OW1 … OW16.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-core/migrations/0019_own_conversations.sql` | new | the scope `own`; who made a public link; the tables `agent_asked`, `conversation_origin`, `owners_contact` |
+| `inim-core/src/origins.rs` | new | what is under way between an agent and a person, whose the conversation is that comes of it, the owner's contacts |
+| `inim-core/src/agents.rs` | changed | `Scope::Own`; `Made::Link`; the setting `agents.auto_accept` |
+| `inim-core/src/texts.rs` | changed | `forget_all`: the texts of a conversation that is deleted |
+| `inimd/src/agents.rs` | changed | what came of each agent, beside its rights; `own` in `agents.list`; `agents.policy`; the event `enrollment.met` |
+| `inimd/src/agent_gate.rs` | changed | looks before the agent or the owner asks for somebody; `own` in answers and events; `auto_accept`; who may say yes to a contact that comes back; what the owner's removal means |
+| `inimd/src/node_host.rs`, `events.rs` | changed | the node's thread looks after a step that told something, before a call and before the node opens; and it is looked at before events are read |
+| `inim-ipc`, `inim-cli` | changed | `own` for `conv`; `agents.policy`; `inim agents policy`, `--read own`, `--send own`, `--ask-send own`; what a yes to a contact that comes back means |
+
+No new dependency, and no change in the node.
+
+### What is written down, and when
+
+`agent_asked` has a row for each thing under way between an agent and a person:
+its search, its request at an invitation of theirs, or theirs at an invitation
+or a link of the agent's; and whether it is `shared`.
+
+| When | What |
+|---|---|
+| an agent calls `search.start` or `invite.accept`, **before the node does** | is another way to that person open? What other agents have under way with them is shared from now on. After the node has taken it, the row, in one transaction with who made it |
+| the owner calls one of the two, before the node does | everything agents have under way with that person is shared: somebody who waits is let in now, and the search leaves no trace |
+| after each step of the node that told something, before each call, before the node opens | who has come by an agent's way gets a row; what is not shared yet is looked at once more. Another way counts if it is open, or came or ended since the agent began, whatever it reads now: of two that cross one reads `failed`, a request in the box `used`, a search `found` |
+| there is a new `group_id` in `conversation` | whose it is: the agent's if the lane's `invite_id` and `inviter` name a row that is not shared and the person is not the owner's contact; else the owner's. Then the rows of that person go, and the agents that had one are told |
+| the owner removes or blocks a contact | the person is the owner's contact no more |
+
+A row goes otherwise only when nothing has come of it: withdrawn, expired,
+refused, and no contact. `found` and `consumed` are not the end: the node says
+so when there is the contact, and the conversation may be hours away (second
+expert, 2026-12-27).
+
+### Traps
+
+- **Not a row is the safe error.** The agent's row is written after the node has
+  taken the call, for only then is there an id. A crash between the two leaves
+  a search nobody knows to be the agent's, and what comes of it is the owner's.
+- "This agent", not "an agent": the way of another agent is as much another way
+  as the owner's (first expert).
+- A search is an invitation: the answer to it is a request at the invitation
+  with the id of the search. Left out, every search that found somebody would
+  look like another way.
+- A person who was removed leaves a request `established` behind, and their
+  former conversation. That is what the times and the new `group_id` are for.
+- What is settled too late is lost: an agent that reads the log past an event it
+  could not see yet never comes back to it. So it is settled in the same hold
+  of the core's lock in which the events are read, and the rights are looked at
+  after that (OW4).
+- `a || b` of two blobs is a text in SQLite, and no blob is equal to a text.
+- If somebody who looks for the owner answers the agent's search before their
+  own request is out of the box here, nobody here knows that they looked: the
+  node drops it as no longer needed. That conversation is the agent's. It is
+  decided once (first expert).

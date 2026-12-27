@@ -197,6 +197,22 @@ pub fn forget(conn: &Connection, message: &MessageId) -> Result<()> {
     Ok(())
 }
 
+/// Forgets the texts of a conversation that is deleted with all it holds: who
+/// wrote them, and their keys. In the transaction of the caller, and before the
+/// messages themselves: they say which texts these are.
+pub fn forget_all(conn: &Connection, conversation: &[u8]) -> Result<()> {
+    conn.execute(
+        "DELETE FROM agent_texts WHERE lower(hex(message)) IN
+           (SELECT app_event_id FROM messages WHERE group_id = ?1)",
+        [conversation],
+    )?;
+    conn.execute(
+        "DELETE FROM text_keys WHERE conversation = ?1",
+        [conversation],
+    )?;
+    Ok(())
+}
+
 /// The agent that wrote the message; `None`: none did.
 pub fn written_by(conn: &Connection, message: &MessageId) -> Result<Option<AgentId>> {
     let v: Option<Vec<u8>> = conn

@@ -10,9 +10,9 @@ use inim_core::agents::{
     TokenCheck,
 };
 use inim_core::audit::{self, AGENT_ROWS, Outcome};
-use inim_core::events;
 use inim_core::storage::{MIGRATIONS, migrations};
 use inim_core::{Core, CoreConfig, CoreError, InitRequest, InitUnlock, ProfilePaths};
+use inim_core::{events, origins};
 use rusqlite::Connection;
 use rusqlite::types::Value;
 use sha2::{Digest, Sha256};
@@ -363,6 +363,72 @@ fn ap15_existing_profile() {
         let asks = "SELECT count(*) FROM agent_permissions WHERE ask <> 0";
         assert_eq!(c.query_row(asks, [], |r| r.get(0)), Ok(0));
     });
+}
+
+/// OW9: one with agents: two of its tables are written anew, and everything
+/// in them is what it was; the numbers of the rights go on. The conversations
+/// there are are the owner's, though an agent made the invitation.
+#[test]
+fn ow9_existing_profile() {
+    opens("own_conversations", |c| {
+        assert_eq!(count(c, "conversation_origin"), count(c, "conversation"));
+        assert_eq!(origins::all(c).expect("own"), []);
+    });
+    let before = MIGRATIONS
+        .iter()
+        .position(|m| m.name == "own_conversations")
+        .expect("the migration");
+    let mut c = Connection::open_in_memory().expect("open");
+    migrations::migrate(&mut c, &MIGRATIONS[..before], NOW).expect("the old profile");
+    let asks = NewRight {
+        ask: true,
+        expires_at: Some(NOW + 9),
+        ..right("send", Scope::All)
+    };
+    let rights = vec![
+        right("read", Scope::Conversation(vec![7; 32])),
+        asks,
+        right("admin", Scope::None),
+    ];
+    let a = NewAgent {
+        rights,
+        ..new("one")
+    };
+    let (one, _) = agents::create(&c, NOW, &a).expect("agent");
+    let last = one.rights[2].id;
+    agents::revoke_right(&c, NOW + 1, &one.id, last).expect("revoked");
+    agents::made(&c, NOW, &one.id, Made::Invite, &[5; 16]).expect("made");
+    // Bob is a contact, by that invitation; Carol has been removed
+    c.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO peer_lane (npub, local_id, card, client_key, credential, invite_id, inviter,
+                                placed_at)
+         VALUES (zeroblob(32), 1, x'', zeroblob(32), zeroblob(32),
+                 x'05050505050505050505050505050505', zeroblob(32), 1);
+         INSERT INTO conversation (group_id, npub, former, since)
+         VALUES (x'01', zeroblob(32), 1, 1), (x'02', zeroblob(32), 0, 2),
+                (x'03', randomblob(32), 0, 3);",
+    )
+    .expect("contacts");
+    let was = (agents::load(&c, true), agents::all_made(&c));
+    let was = (was.0.expect("load"), was.1.expect("made"));
+    migrations::migrate(&mut c, MIGRATIONS, NOW + 2).expect("the new one");
+    assert_eq!(agents::load(&c, true).expect("load"), was.0);
+    assert_eq!(agents::all_made(&c).expect("made"), was.1);
+    let own = agents::grant(&c, NOW, &one.id, &right("read", Scope::Own)).expect("grant");
+    assert_eq!(own.id, last + 1);
+    let live = agents::load(&c, false).expect("load");
+    assert_eq!(live[0].rights.last(), Some(&own));
+    assert!(!agents::auto_accept(&c).expect("policy"), "off at first");
+
+    let nobody = |_: &origins::UnderWay| unreachable!("nothing was under way");
+    let new = origins::settle(&c, 1000 * NOW, nobody).expect("settle");
+    assert_eq!(new, origins::Settled::default());
+    let sql = "SELECT count(*) FROM conversation_origin WHERE agent IS NULL";
+    assert_eq!(c.query_row(sql, [], |r| r.get(0)), Ok(3));
+    let sql = "SELECT npub = zeroblob(32) FROM owners_contact";
+    assert_eq!(c.query_row(sql, [], |r| r.get(0)), Ok(true));
+    assert_eq!(count(&c, "owners_contact"), 1, "not who was removed");
 }
 
 fn count(c: &Connection, table: &str) -> i64 {

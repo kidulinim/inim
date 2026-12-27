@@ -403,10 +403,7 @@ impl Gate {
     }
 
     fn run_approved(&self, n: &mut Node, now: u64, a: &Approval) -> Result<Value, RpcError> {
-        let v = self
-            .agents
-            .view(&a.agent, now / 1000)
-            .map_err(Gone::error)?;
+        let v = self.view(&a.agent, now)?;
         let needs = need(&a.method);
         if !v.may(needs) {
             return Err(RpcError::permission_denied(needs.name()));

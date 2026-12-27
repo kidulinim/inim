@@ -12,18 +12,20 @@
 //! Locks: the core's before [`Agents`]' own; [`Agents`] takes none while it
 //! holds its own.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use inim_core::agents::{self, Agent, AgentId, Made, NewAgent, NewRight, Right, Scope, TokenCheck};
+use inim_core::approvals::Tells;
 use inim_core::audit::{self, Outcome};
 use inim_core::core::now_unix;
+use inim_core::origins::{self, Own, UnderWay};
 use inim_core::{Core, CoreError};
 use inim_ipc::agents::{
-    AgentCreateParams, AgentGrantParams, AgentRenewParams, AgentRevokeParams, CAPABILITIES_LATER,
-    Capability, Form, GiveCapability, Need, need,
+    AgentCreateParams, AgentGrantParams, AgentPolicyParams, AgentRenewParams, AgentRevokeParams,
+    CAPABILITIES_LATER, Capability, Form, GiveCapability, Need, need,
 };
 use inim_ipc::{AuditParams, NoParams, RpcError, WaitEventsParams, parse_params};
 use serde_json::value::RawValue;
@@ -32,6 +34,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::agent_gate::{self, Gate};
 use crate::events;
+use crate::node_host::now_ms;
 use crate::server::{Daemon, core_err, ensure_node, node_call, with_core, with_core_t};
 
 /// Connections of all agents together, apart from the owner's.
@@ -163,22 +166,39 @@ pub fn locked() -> RpcError {
     RpcError::retry_after("locked", "the profile is locked", LOCKED_RETRY_S)
 }
 
+/// What came of one agent (the scope *own*, [`inim_core::origins`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct CameOf {
+    /// The conversations, and with whom each is.
+    groups: HashMap<Vec<u8>, [u8; 32]>,
+    /// The enrollments that made them: the invitation's id and the contact.
+    enrollments: HashSet<([u8; 16], [u8; 32])>,
+}
+
 /// The conversations a capability holds for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reach {
     pub all: bool,
     pub groups: HashSet<Vec<u8>>,
+    own: Option<Arc<CameOf>>,
 }
 
 impl Reach {
     pub fn covers(&self, group: &[u8]) -> bool {
-        self.all || self.groups.contains(group)
+        self.all
+            || self.groups.contains(group)
+            || self
+                .own
+                .as_ref()
+                .is_some_and(|o| o.groups.contains_key(group))
     }
 
-    /// Reaches as far as `s` as well. False: that names no conversation.
-    fn add(&mut self, s: &Scope) -> bool {
+    /// Reaches as far as `s` as well; `own`: what came of the agent. False:
+    /// `s` names no conversation.
+    fn add(&mut self, s: &Scope, own: &Arc<CameOf>) -> bool {
         match s {
             Scope::All => self.all = true,
+            Scope::Own => self.own = Some(own.clone()),
             Scope::Conversation(g) => {
                 self.groups.insert(g.clone());
             }
@@ -198,6 +218,7 @@ pub struct View {
     /// What it may without a yes: the capabilities, and where it may write.
     outright: HashSet<Capability>,
     send_outright: Reach,
+    came_of: Arc<CameOf>,
     /// When the token ends (unix s).
     pub ends: u64,
     sends_per_min: u32,
@@ -224,6 +245,12 @@ impl View {
         !self.send_outright.covers(group)
     }
 
+    /// Whether the conversation the enrollment `id` made with `npub` came of
+    /// the agent.
+    pub fn brought(&self, id: [u8; 16], npub: [u8; 32]) -> bool {
+        self.came_of.enrollments.contains(&(id, npub))
+    }
+
     /// Whether the agent may call a method that needs `n`; the scope is
     /// another matter.
     pub fn may(&self, n: Need) -> bool {
@@ -239,6 +266,7 @@ fn scope_json(s: &Scope) -> Value {
     match s {
         Scope::None => Value::Null,
         Scope::All => json!("all"),
+        Scope::Own => json!("own"),
         Scope::Conversation(g) => json!(hex::encode(g)),
     }
 }
@@ -265,7 +293,7 @@ fn agent_json(a: &Agent, now: u64) -> Value {
     })
 }
 
-fn view_of(a: &Agent, now: u64) -> View {
+fn view_of(a: &Agent, now: u64, own: &Arc<CameOf>) -> View {
     let mut v = View {
         id: a.id,
         caps: HashSet::new(),
@@ -273,6 +301,7 @@ fn view_of(a: &Agent, now: u64) -> View {
         send: Reach::default(),
         outright: HashSet::new(),
         send_outright: Reach::default(),
+        came_of: own.clone(),
         ends: a.expires_at,
         sends_per_min: a.sends_per_min,
         json: agent_json(a, now),
@@ -284,10 +313,10 @@ fn view_of(a: &Agent, now: u64) -> View {
             continue;
         };
         match (c, &r.scope) {
-            (Capability::Read, s) if v.read.add(s) => {}
-            (Capability::Send, s) if v.send.add(s) => {
+            (Capability::Read, s) if v.read.add(s, own) => {}
+            (Capability::Send, s) if v.send.add(s, own) => {
                 if !r.ask {
-                    v.send_outright.add(s);
+                    v.send_outright.add(s, own);
                 }
             }
             (c, Scope::None) if !c.is_scoped() => {}
@@ -317,6 +346,42 @@ fn fits(c: Capability, ask: bool) -> bool {
 struct Live {
     agents: HashMap<AgentId, Agent>,
     made: HashMap<(Made, Vec<u8>), AgentId>,
+    came_of: HashMap<AgentId, Arc<CameOf>>,
+    /// Whether agents may make invitations that accept whoever uses them.
+    auto_accept: bool,
+}
+
+/// What [`Agents::settle`] has found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct New {
+    /// A conversation that is an agent's own.
+    pub own: bool,
+    /// One that is not, and an agent was told so.
+    pub told: bool,
+}
+
+/// The event for an agent: whom it asked for, or who came by its invitation,
+/// is a contact now, and what it began is over; the conversation is not its
+/// own.
+pub const MET: &str = "enrollment.met";
+
+fn not_its_own(a: &UnderWay) -> Tells {
+    let e = json!({
+        "agent": hex::encode(a.agent),
+        "invitation_id": hex::encode(a.id),
+        "npub": crate::node_api::npub_str(&a.npub),
+    });
+    (MET, e.to_string())
+}
+
+impl Live {
+    fn add(&mut self, o: Own) {
+        let c = Arc::make_mut(self.came_of.entry(o.agent).or_default());
+        if let Some(id) = o.invite_id {
+            c.enrollments.insert((id, o.npub));
+        }
+        c.groups.insert(o.group, o.npub);
+    }
 }
 
 #[derive(Debug)]
@@ -416,16 +481,23 @@ impl Agents {
         t
     }
 
-    /// Reads the rights anew; the caller holds the core's lock.
+    /// Reads the rights anew; the caller holds the core's lock. Whose the
+    /// newest conversations are [`Self::settle`] finds out.
     pub fn load(&self, core: &Core) -> Result<(), CoreError> {
         let conn = core.for_agents()?;
         let agents = agents::load(conn, false)?;
         let made = agents::all_made(conn)?;
-        let mut g = self.inner();
-        g.live = Some(Live {
+        let mut live = Live {
             agents: agents.into_iter().map(|a| (a.id, a)).collect(),
             made: made.into_iter().map(|(k, o, a)| ((k, o), a)).collect(),
-        });
+            came_of: HashMap::new(),
+            auto_accept: agents::auto_accept(conn)?,
+        };
+        for o in origins::all(conn)? {
+            live.add(o);
+        }
+        let mut g = self.inner();
+        g.live = Some(live);
         let known: HashSet<AgentId> = g
             .live
             .iter()
@@ -433,6 +505,36 @@ impl Agents {
             .collect();
         g.meters.retain(|id, _| known.contains(id));
         Ok(())
+    }
+
+    /// Finds out of whom the conversations came that are new. It has to be
+    /// known before anything is decided or shown by it; the caller holds the
+    /// core's lock, and wakes whoever waits for events if one was written.
+    pub fn settle(&self, core: &Core) -> Result<New, CoreError> {
+        let new = origins::settle(core.for_agents()?, now_ms(), not_its_own)?;
+        let own = !new.own.is_empty();
+        if let Some(l) = self.inner().live.as_mut() {
+            new.own.into_iter().for_each(|o| l.add(o));
+        }
+        Ok(New {
+            own,
+            told: new.told,
+        })
+    }
+
+    /// The conversations that came of `id`, and with whom each is.
+    fn came_of(&self, id: &AgentId) -> Vec<Value> {
+        let g = self.inner();
+        let own = g.live.as_ref().and_then(|l| l.came_of.get(id));
+        let all: BTreeMap<_, _> = own.iter().flat_map(|o| &o.groups).collect();
+        all.into_iter()
+            .map(|(g, k)| json!({ "group": hex::encode(g), "npub": crate::node_api::npub_str(k) }))
+            .collect()
+    }
+
+    /// Whether agents may make invitations that accept whoever uses them.
+    pub fn auto_accept(&self) -> bool {
+        self.inner().live.as_ref().is_some_and(|l| l.auto_accept)
     }
 
     /// Forgets the rights; the caller holds the core's lock and locks it.
@@ -449,7 +551,10 @@ impl Agents {
         let g = self.inner();
         let live = g.live.as_ref().ok_or(Gone::Locked)?;
         match live.agents.get(id) {
-            Some(a) if a.holds(now) => Ok(view_of(a, now)),
+            Some(a) if a.holds(now) => {
+                let own = live.came_of.get(id).cloned().unwrap_or_default();
+                Ok(view_of(a, now, &own))
+            }
             _ => Err(Gone::Ended),
         }
     }
@@ -908,7 +1013,7 @@ fn parse_capability(g: &GiveCapability) -> Result<(Capability, Option<&str>), Rp
         (Some(v), true) => Ok((c, Some(v.trim()))),
         (None, false) => Ok((c, None)),
         (None, true) => Err(RpcError::invalid_params(format!(
-            "{} needs conv: an npub1…, a group id (hex) or \"all\"",
+            "{} needs conv: an npub1…, a group id (hex), \"own\" or \"all\"",
             c.as_str()
         ))),
         (Some(_), false) => Err(RpcError::invalid_params(format!(
@@ -927,7 +1032,7 @@ pub fn named(give: &[GiveCapability]) -> Result<Vec<String>, RpcError> {
     let mut out = Vec::new();
     for g in give {
         if let (_, Some(conv)) = parse_capability(g)?
-            && conv != "all"
+            && !matches!(conv, "all" | "own")
         {
             out.push(conv.to_owned());
         }
@@ -948,6 +1053,7 @@ pub fn make_rights(
             let (scope, npub) = match conv {
                 None => (Scope::None, None),
                 Some("all") => (Scope::All, None),
+                Some("own") => (Scope::Own, None),
                 Some(_) => {
                     let (group, npub) = found
                         .next()
@@ -1019,6 +1125,7 @@ pub async fn owner_method(
         "agents.grant" => grant(d, raw).await,
         "agents.revoke" => revoke(d, raw).await,
         "agents.renew" => renew(d, raw).await,
+        "agents.policy" => policy(d, raw).await,
         _ => return None,
     })
 }
@@ -1069,7 +1176,7 @@ pub fn former(n: &inim_node::Node, all: &[Agent]) -> Vec<i64> {
 }
 
 /// `agents.list`: the agents, the revoked ones too, with the state of each
-/// right.
+/// right and the conversations that came of each.
 pub fn list_json(all: &[Agent], former: &[i64], now: u64, reg: &Agents) -> Value {
     all.iter()
         .map(|a| {
@@ -1077,6 +1184,7 @@ pub fn list_json(all: &[Agent], former: &[i64], now: u64, reg: &Agents) -> Value
             v["created_at"] = json!(a.created_at);
             v["state"] = json!(state(a.revoked_at, a.holds(now)));
             v["connections"] = json!(reg.connections(&a.id));
+            v["own"] = json!(reg.came_of(&a.id));
             v["rights"] = a
                 .rights
                 .iter()
@@ -1178,6 +1286,24 @@ async fn revoke(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErr
     Ok(json!({
         "id": hex::encode(id), "right": right, "state": "revoked", "connections_closed": closed,
     }))
+}
+
+/// What the owner allows agents of this profile at all.
+async fn policy(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError> {
+    let p: AgentPolicyParams = parse_params(raw)?;
+    let reg = d.agents.clone();
+    let on = with_core_t(d, move |c| {
+        if let Some(on) = p.auto_accept {
+            let (conn, now) = (c.for_owner()?, now_unix());
+            agents::set_auto_accept(conn, now, on)?;
+            let facts = json!({ "auto_accept": on });
+            audit::record(conn, now, "agents.policy", Outcome::Ok, Some(facts))?;
+            reg.load(c)?;
+        }
+        agents::auto_accept(c.for_owner()?)
+    })
+    .await?;
+    Ok(json!({ "auto_accept": on }))
 }
 
 async fn renew(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError> {

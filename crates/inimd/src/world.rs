@@ -53,7 +53,7 @@ pub fn line(r: Answer) -> Vec<u8> {
 /// A new profile in `dir`, unlocked, with an identity and the database of an
 /// engine whose key is Alice's. Making one takes longer than most of what is
 /// tested: it is made once in a process, and copied.
-fn new_profile(dir: &Path) -> Core {
+pub fn new_profile(dir: &Path) -> Core {
     type Files = Vec<(OsString, Vec<u8>)>;
     static MADE: OnceLock<(Files, Key32)> = OnceLock::new();
     let (files, kek) = MADE.get_or_init(|| {
@@ -133,7 +133,21 @@ impl World {
     }
 
     pub fn run(&mut self, ms: u64) {
-        self.net.run_for(ms).expect("run");
+        let until = self.net.now + ms;
+        while self.net.next_event().is_some_and(|t| t <= until) {
+            let told = self.net.nodes[0].events.len();
+            self.net.step().expect("run");
+            if self.net.nodes[0].events.len() != told {
+                self.between_steps();
+            }
+        }
+        self.net.run_until(until).expect("run");
+    }
+
+    /// What the thread of Alice's node does after a step that told something,
+    /// and before a call.
+    pub fn between_steps(&self) {
+        Gate::new(&self.d).settle();
     }
 
     fn inimd(&mut self, who: &str) -> Arc<Daemon> {
@@ -179,6 +193,7 @@ impl World {
         let job = Gate::new(&self.inimd(who))
             .owner_job(method, Some(&raw(&p)))
             .expect("a node method")?;
+        self.between_steps();
         self.net.call(who, |n, now| Ok(job(n, now))).expect("node")
     }
 
@@ -189,6 +204,7 @@ impl World {
     /// The agent `id` of Alice.
     pub fn agent(&mut self, id: &AgentId, method: &str, p: Value) -> Answer {
         let gate = Gate::new(&self.d);
+        self.between_steps();
         self.net
             .call("alice", |n, now| {
                 Ok(gate.run(n, now, id, method, Some(&raw(&p))))

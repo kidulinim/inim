@@ -12,11 +12,12 @@ use std::time::Instant;
 
 use inim_core::agents::{AgentId, Made};
 use inim_core::audit::{self, Outcome};
+use inim_core::origins::{self, Asked as Asks, UnderWay};
 use inim_core::{Core, CoreError};
-use inim_ipc::agents::{Capability, need};
+use inim_ipc::agents::{Capability, ResolveParams, need};
 use inim_ipc::{
-    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessagesParams, RpcError,
-    SearchStartParams, WithdrawParams, parse_params,
+    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessagesParams, NpubParams,
+    RejectParams, RequestParams, RpcError, SearchStartParams, WithdrawParams, parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::types::GroupId;
@@ -26,7 +27,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
-use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, Reach, View, Why};
+use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, MET, New, Reach, View, Why};
 use crate::approvals::{EXPORT, REQUIRED, RESOLVED, Subject, Waiting};
 use crate::events::EventLog;
 use crate::node_api::{node_err, node_job, not_found, parse_id16, parse_npub, resolve};
@@ -34,6 +35,8 @@ use crate::node_host::Job;
 use crate::server::{Daemon, core_err};
 use crate::texts::{Asked, contact_of, key_conflict, parse_send, parse_withdraw};
 
+#[cfg(test)]
+mod own;
 #[cfg(test)]
 mod tests;
 
@@ -107,6 +110,45 @@ fn is_open(s: &SearchView) -> bool {
         s.state,
         SearchState::Placing | SearchState::Kept | SearchState::TodayOnly | SearchState::Blocked
     )
+}
+
+/// Whom the call asks for: it looks for them, or uses an invitation of theirs.
+fn asks_for(n: &Node, now: u64, method: &str, raw: Option<&RawValue>) -> Option<[u8; 32]> {
+    match method {
+        "search.start" => {
+            let p: SearchStartParams = parse_params(raw).ok()?;
+            parse_npub(&p.npub).ok()
+        }
+        "invite.accept" => {
+            let p: InviteAcceptParams = parse_params(raw).ok()?;
+            n.preview_invitation(&p.uri, now).ok().map(|i| i.npub)
+        }
+        _ => None,
+    }
+}
+
+/// Whom the call would let in: it is a yes to a request.
+fn lets_in(method: &str, raw: Option<&RawValue>) -> Result<Option<[u8; 32]>, RpcError> {
+    Ok(match method {
+        "requests.accept" => {
+            let p: RequestParams = parse_params(raw)?;
+            Some(parse_npub(&p.npub)?)
+        }
+        "approvals.resolve" => {
+            let p: ResolveParams = parse_params(raw)?;
+            match Waiting::parse(&p.id)? {
+                Waiting::Request(_, who) if p.approve => Some(who),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Whether `who` is a contact that has lost us and waits to be added again.
+fn comes_back(n: &Node, who: &[u8; 32]) -> Result<bool, RpcError> {
+    let all = n.enrollment_requests().map_err(node_err)?;
+    Ok(all.iter().any(|r| r.again && r.npub == *who))
 }
 
 /// A call that may go on.
@@ -186,6 +228,37 @@ impl Gate {
         r
     }
 
+    /// What the agent may do now, the conversations that came of it included;
+    /// `now` in unix ms.
+    pub fn view(&self, id: &AgentId, now: u64) -> Result<View, RpcError> {
+        let view = || self.agents.view(id, now / 1000).map_err(Gone::error);
+        let v = view()?;
+        let new = self.core(|c| self.agents.settle(c))?;
+        self.wake(new);
+        if new.own { view() } else { Ok(v) }
+    }
+
+    fn wake(&self, new: New) {
+        if new.told {
+            self.events.notify.notify_waiters();
+        }
+    }
+
+    /// Between two steps of the node: who has come by an agent's way, whose
+    /// way was open besides, and whose the conversations are that are new.
+    /// The node forgets most of it when two people have met.
+    pub fn settle(&self) {
+        let r = self.core(|c| {
+            let new = self.agents.settle(c)?;
+            origins::clean(c.for_agents()?)?;
+            Ok(new)
+        });
+        match r {
+            Ok(new) => self.wake(new),
+            Err(e) => tracing::error!(error = %e, "whose a new conversation is stays open"),
+        }
+    }
+
     /// Writes down that the gate did not let a call pass: for want of a right
     /// or, with a reason, for what is open already.
     fn refused(&self, id: &AgentId, method: &str, e: RpcError) -> RpcError {
@@ -217,7 +290,7 @@ impl Gate {
         if method != EXPORT {
             drop(self.owner_job(method, raw).ok_or_else(unknown)??);
         }
-        let view = self.agents.view(id, now / 1000).map_err(Gone::error)?;
+        let view = self.view(id, now)?;
         let needs = need(method);
         let looked = if view.may(needs) {
             // what waits already is not asked for again
@@ -261,12 +334,14 @@ impl Gate {
             }
         };
         let act = || {
-            let v = job(n, now)?;
-            if let Some((kind, object)) = made_by(method, &v)
-                && let Err(e) =
-                    self.core(|c| self.agents.note_made(c, now / 1000, id, kind, &object))
-            {
+            let whom = asks_for(n, now, method, params);
+            let shared = whom.map_or(Ok(false), |k| self.asks(now, Some(id), &k))?;
+            let mut v = job(n, now)?;
+            if let Err(e) = self.note(now, id, method, &v, whom.map(|k| (k, shared))) {
                 tracing::error!(error = %e, "who made it is not written down");
+            }
+            if let Err(e) = self.say_whose(view, method, &mut v) {
+                tracing::error!(error = %e, "the agent is not told whose it is");
             }
             Ok(v)
         };
@@ -276,6 +351,84 @@ impl Gate {
             act()?
         };
         Ok(self.cut(view, method, answer))
+    }
+
+    /// Somebody here asks for `whom`, the agent `by` or the owner: written down
+    /// before the node lets in who waits ([`origins::asks`]).
+    fn asks(&self, now: u64, by: Option<&AgentId>, whom: &[u8; 32]) -> Result<bool, RpcError> {
+        self.core(|c| origins::asks(c.for_agents()?, now / 1000, by, whom))
+    }
+
+    /// Writes down what the answer says the agent made and, if it asked for
+    /// somebody, that this is under way: both or neither. `asked`: whom, and
+    /// whether somebody else's way to them is open.
+    fn note(
+        &self,
+        now: u64,
+        id: &AgentId,
+        method: &str,
+        answer: &Value,
+        asked: Option<([u8; 32], bool)>,
+    ) -> Result<(), RpcError> {
+        let Some((kind, object)) = made_by(method, answer) else {
+            return Ok(());
+        };
+        let begins = asked.and_then(|(npub, shared)| {
+            let invitation = answer["id"].as_str().and_then(|s| parse_id16(s).ok())?;
+            let how = match kind {
+                Made::Search => Asks::Search,
+                // else it was asked before, and that has ended
+                Made::Request if waits(answer["state"].as_str()) => Asks::Request,
+                _ => return None,
+            };
+            let what = UnderWay {
+                agent: *id,
+                id: invitation,
+                npub,
+            };
+            Some((how, what, shared))
+        });
+        self.core(|c| {
+            let tx = c.for_agents()?.unchecked_transaction()?;
+            self.agents.note_made(c, now / 1000, id, kind, &object)?;
+            if let Some((how, what, shared)) = &begins {
+                origins::begun(&tx, now / 1000, *how, what, *shared)?;
+            }
+            Ok(tx.commit()?)
+        })
+    }
+
+    /// Says of what the agent asked for whether the conversation is its own,
+    /// once anybody can: `own`.
+    fn say_whose(&self, v: &View, method: &str, answer: &mut Value) -> Result<(), RpcError> {
+        let whose = |r: &mut Value, npub: &str| {
+            let ids = r["id"].as_str().and_then(|s| parse_id16(s).ok());
+            let Some((id, k)) = ids.zip(r[npub].as_str().and_then(|s| parse_npub(s).ok())) else {
+                return Ok(());
+            };
+            let own = v.brought(id, k);
+            if own || !self.core(|c| origins::is_under_way(c.for_agents()?, &id, &k))? {
+                r["own"] = json!(own);
+            }
+            Ok(())
+        };
+        match method {
+            // that person waited already, and is let in
+            "search.start" if answer["id"].is_null() => {
+                let who = parse_npub(answer["npub"].as_str().unwrap_or_default())?;
+                if self.core(|c| origins::doing(c.for_agents()?, &who))? != Some(v.id) {
+                    answer["own"] = json!(false);
+                }
+                Ok(())
+            }
+            "enrollment.state" if answer["state"] == "established" => whose(answer, "inviter"),
+            "search.list" => {
+                let rows = answer.as_array_mut().into_iter().flatten();
+                let mut found = rows.filter(|r| r["state"] == "found");
+                found.try_for_each(|r| whose(r, "npub"))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Runs a call after a yes. Its rights are looked at once more; what was
@@ -329,6 +482,13 @@ impl Gate {
     ) -> Result<Passed, RpcError> {
         let own = |kind, object: &[u8]| self.agents.made_by(&v.id, kind, object);
         let agents = |kind, object: &[u8]| self.agents.made_by_an_agent(kind, object);
+        // The yes closes the conversation there is, and says that whoever asks
+        // is still that person: the owner's to say.
+        if let Some(who) = lets_in(method, raw)?
+            && comes_back(n, &who)?
+        {
+            return Err(RpcError::permission_denied("owner"));
+        }
         match method {
             "messages.list" => {
                 let mut p: MessagesParams = parse_params(raw)?;
@@ -407,8 +567,8 @@ impl Gate {
             }
             "invite.create" => {
                 let p: InviteCreateParams = parse_params(raw)?;
-                if p.auto_accept {
-                    // the owner's to allow (P6.3)
+                if p.auto_accept && !self.agents.auto_accept() {
+                    // the owner's to allow, for the profile (spec §10.5)
                     return Err(RpcError::permission_denied("owner"));
                 }
                 let rows = n.db().invite_outs().map_err(node_err)?;
@@ -486,6 +646,18 @@ impl Gate {
                     return Err(not_found("search"));
                 }
             }
+            "requests.reject" => {
+                let p: RejectParams = parse_params(raw)?;
+                // of a contact it ends the contact
+                if p.block
+                    && !v.has(Capability::ContactsManage)
+                    && comes_back(n, &parse_npub(&p.npub)?)?
+                {
+                    return Err(RpcError::permission_denied(
+                        Capability::ContactsManage.as_str(),
+                    ));
+                }
+            }
             EXPORT => {
                 if let Some(yes) = self.export_allowed(now, v, raw)? {
                     return Ok(Passed {
@@ -519,9 +691,46 @@ impl Gate {
         Some(match method {
             "invite.accept" => job.and_then(|job| {
                 let p: InviteAcceptParams = parse_params(raw)?;
-                Ok(self.clone().asks_again(p.uri, job))
+                Ok(self.owner_asks("invite.accept", raw, self.clone().asks_again(p.uri, job)))
+            }),
+            "search.start" => job.map(|job| self.owner_asks("search.start", raw, job)),
+            "contacts.revoke" | "blocklist.add" => job.and_then(|job| {
+                let p: NpubParams = parse_params(raw)?;
+                Ok(self.clone().removes(parse_npub(&p.npub)?, job))
+            }),
+            "requests.reject" => job.and_then(|job| {
+                let p: RejectParams = parse_params(raw)?;
+                Ok(match p.block {
+                    true => self.clone().removes(parse_npub(&p.npub)?, job),
+                    false => job,
+                })
             }),
             _ => job,
+        })
+    }
+
+    /// The owner asks for somebody: what agents have under way with that person
+    /// is not theirs alone any more, though the node may keep no trace of it.
+    fn owner_asks(&self, method: &'static str, raw: Option<&RawValue>, job: Job) -> Job {
+        let (gate, raw) = (self.clone(), raw.map(ToOwned::to_owned));
+        Box::new(move |n, now| {
+            if let Some(whom) = asks_for(n, now, method, raw.as_deref()) {
+                gate.asks(now, None, &whom)?;
+            }
+            job(n, now)
+        })
+    }
+
+    /// The owner removes a contact: whose their next conversation is, is
+    /// decided by who brings them then (ADR-015 §4). When an agent removes
+    /// one, it is not: else it could make the owner's contacts its own.
+    fn removes(self, who: [u8; 32], job: Job) -> Job {
+        Box::new(move |n, now| {
+            let r = job(n, now)?;
+            if let Err(e) = self.core(|c| origins::removed(c.for_agents()?, &who)) {
+                tracing::error!(error = %e, "that the owner removed a contact is not written down");
+            }
+            Ok(r)
         })
     }
 
@@ -601,6 +810,7 @@ fn made_by(method: &str, answer: &Value) -> Option<(Made, Vec<u8>)> {
         "invite.create" => Some((Made::Invite, id()?)),
         // no id when the person's own request was accepted instead
         "search.start" => Some((Made::Search, id()?)),
+        "link.create" => Some((Made::Link, id()?)),
         "invite.accept" => {
             let inviter = parse_npub(answer["inviter"].as_str()?).ok()?;
             Some((Made::Request, [id()?, inviter.to_vec()].concat()))
@@ -797,6 +1007,20 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
                     .is_some_and(|k| made(Made::Request, &[id, k.to_vec()].concat()))
             })
     };
+    // what the agent began with this person: a link is an invitation for many,
+    // a search one for this person alone
+    let began = || {
+        own_invite()
+            || own_request()
+            || own(Admin, Made::Link, "invitation_id")
+            || own(Search, Made::Search, "invitation_id")
+    };
+    // the conversation is its own
+    let brought = || {
+        let id = bytes("invitation_id").and_then(|id| id.try_into().ok());
+        let npub = e["npub"].as_str().and_then(|s| parse_npub(s).ok());
+        id.zip(npub).is_some_and(|(id, k)| v.brought(id, k))
+    };
     let see = match e["type"].as_str()? {
         "node.started" | "node.stopped" | "resync" => true,
         "node.failed" => {
@@ -816,15 +1040,24 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
         | "group.recovery_parked"
         | "group.member_recovered"
         | "group.ended"
-        | "group.returned" => covered(&v.read),
+        | "group.returned"
+        | "group.rift"
+        | "group.mended" => covered(&v.read),
         // null while the group is being founded
         "group.change" => !e["group"].is_null() && covered(&v.read),
         "message.delivery" | "message.not_delivered" => covered(&v.send),
         "contact.added" | "revocation.changed" | "profile.updated" | "welcome.failed"
         | "welcome.unusable" => v.has(ContactsManage),
-        "enrollment.established" | "enrollment.failed" => {
-            v.has(ContactsManage) || own_invite() || own_request()
+        "enrollment.established" => {
+            if !(v.has(ContactsManage) || began() || brought()) {
+                return None;
+            }
+            let mut e = e.clone();
+            e["own"] = json!(brought());
+            return Some(e);
         }
+        MET => asked_it(e, v),
+        "enrollment.failed" => v.has(ContactsManage) || began(),
         "enrollment.request" => v.has(ApprovalsResolve) || own_invite(),
         "invitation.expired" => own_invite(),
         "search.changed" => v.has(ContactsManage) || own(Search, Made::Search, "search_id"),

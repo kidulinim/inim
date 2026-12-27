@@ -396,6 +396,8 @@ fn node_thread(
         clean: false,
     };
     shared.events.run_begins();
+    // before the node goes on with what the last run left in the middle
+    gate.settle();
     let opened = Node::open(&opts, now_ms());
     drop(opts);
     let mut node = match opened {
@@ -433,7 +435,9 @@ fn node_thread(
     let mut owed = Owed::default();
     let mut drop_at = Instant::now();
     'run: loop {
-        flush(&mut node, &tr, &shared, &mut owed);
+        if flush(&mut node, &tr, &shared, &mut owed) {
+            gate.settle();
+        }
         let now = Instant::now();
         owed.pay(now, |why| shared.events.read_again(why));
         if drop_at <= now {
@@ -464,6 +468,8 @@ fn node_thread(
         match w {
             Wake::Cmd(None) | Wake::Cmd(Some(Cmd::Stop)) => break 'run,
             Wake::Cmd(Some(Cmd::Job(job, reply))) => {
+                // before it changes who is a contact, and by what
+                gate.settle();
                 let r = job(&mut node, now_ms());
                 let code = r.as_ref().err().and_then(|e| e.app_code());
                 if matches!(code, Some("storage" | "engine" | "node_failed")) {
@@ -520,8 +526,8 @@ fn on_output(node: &mut Node, o: Output) -> Result<(), NodeError> {
 }
 
 /// One round's output: actions to the transport; its events are in the log
-/// already, and who waits for them is woken.
-fn flush(node: &mut Node, tr: &Transport, shared: &Shared, owed: &mut Owed) {
+/// already, and who waits for them is woken. Whether there were any.
+fn flush(node: &mut Node, tr: &Transport, shared: &Shared, owed: &mut Owed) -> bool {
     tr.apply(node.take_actions());
     tr.apply_netdb(node.take_netdb_actions());
     let told = node.take_numbered_events();
@@ -533,6 +539,7 @@ fn flush(node: &mut Node, tr: &Transport, shared: &Shared, owed: &mut Owed) {
     if !told.is_empty() {
         shared.events.notify.notify_waiters();
     }
+    !told.is_empty()
 }
 
 /// Why `resync` may be owed: a step of the node ended in the middle, or an
@@ -566,6 +573,76 @@ fn step_failed(r: Result<(), NodeError>, shared: &Shared, owed: &mut Owed) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OW4: whose a new conversation is, is found out on the node's thread before
+    /// anything can change it, and nobody has to ask: before the node goes on
+    /// after a restart, before a call, and after a step that told something.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ow4_the_thread_looks() {
+        let t = tempfile::tempdir().expect("tmp");
+        let mut core = crate::world::new_profile(&t.path().join("alice"));
+        let (keys, paths) = (core.node_keys().expect("keys"), core.paths().clone());
+        let d = crate::server::Daemon::with_core(core, false);
+        let net = NetConfig {
+            i2cp: t.path().join("none"),
+            control: t.path().join("none"),
+            session_options: BTreeMap::new(),
+            lane_keys: inim_node::LANE_KEYS,
+            mode: "attached",
+        };
+        // a conversation, as a step of the node leaves it
+        let there_is = |group: u8| {
+            let c = d.core.lock().expect("core");
+            let sql = "INSERT INTO conversation (group_id, npub, since) VALUES (?1, ?2, 1)";
+            let row = (vec![group], vec![group; 32]);
+            let conn = c.for_agents().expect("db");
+            conn.execute(sql, row).expect("a conversation");
+        };
+        let decided = async |group: u8| {
+            for _ in 0..3_000 {
+                let there = {
+                    let c = d.core.lock().expect("core");
+                    let sql = "SELECT count(*) FROM conversation_origin WHERE group_id = ?1";
+                    let conn = c.for_agents().expect("db");
+                    let n = conn.query_row(sql, [vec![group]], |r| r.get::<_, i64>(0));
+                    n.expect("sql") == 1
+                };
+                if there {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        };
+        there_is(1);
+        let host = NodeHost::new(net, paths, Gate::new(&d));
+        host.start(keys, tokio::runtime::Handle::current());
+        assert!(decided(1).await, "after a restart");
+        while host.state() == NodeState::Starting {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        there_is(2);
+        host.call(Box::new(|_, _| Ok(Value::Null)))
+            .await
+            .expect("the node runs");
+        assert!(decided(2).await, "before a call");
+        // it tells of itself that the invitation has ended
+        let ends = inim_node::InviteOptions {
+            lifetime_s: 1,
+            auto_accept: false,
+            name: None,
+        };
+        host.call(Box::new(move |n, now| {
+            n.create_invitation(&ends, now)
+                .map_err(crate::node_api::node_err)?;
+            Ok(Value::Null)
+        }))
+        .await
+        .expect("an invitation");
+        there_is(3);
+        assert!(decided(3).await, "after a step that told something");
+        host.stop("test").await.expect("stopped");
+    }
 
     /// PC11: what `info` shows of the way to a contact, and that nobody is
     /// named in it once the node has stopped (the profile is locked).

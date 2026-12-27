@@ -104,11 +104,23 @@ fn row(v: &Value) -> String {
             });
             lines.join("\n")
         }
-        Some("request") => format!(
-            "{id}\n    wants to be a contact: {}, note {}",
-            shown(&v["name"]),
-            shown(&v["note"])
-        ),
+        Some("request") => {
+            let mut t = format!(
+                "{id}\n    {}: {}, note {}",
+                if v["again"] == true {
+                    "is a contact and asks to be added again"
+                } else {
+                    "wants to be a contact"
+                },
+                shown(&v["name"]),
+                shown(&v["note"])
+            );
+            if v["again"] == true {
+                t += "\n    a yes ends the access of the device it had and closes the conversation \
+                      until now; then compare the safety number again (inim contacts sas)";
+            }
+            t
+        }
         Some("offer") => format!("{id}\n    offers a new transport address"),
         _ => clean(&v.to_string()),
     }
@@ -165,6 +177,26 @@ mod tests {
             Some("waits for a yes: call:4 (inim approvals show call:4)")
         );
         assert_eq!(waits(&json!({"state": "queued"})), None);
+    }
+
+    /// OW12: a yes to somebody who is a contact already is another matter.
+    #[test]
+    fn ow12_a_contact_that_comes_back() {
+        let mut v = json!({
+            "id": "request:0a:npub1x", "kind": "request", "npub": "npub1x", "again": false,
+            "name": {"text": "Bob", "untrusted": true}, "note": null,
+        });
+        let first = row(&v);
+        assert!(first.contains("wants to be a contact: "), "{first}");
+        v["again"] = json!(true);
+        let t = row(&v);
+        assert!(
+            t.contains("asks to be added again: ") && t.contains("Bob"),
+            "{t}"
+        );
+        assert!(t.contains("closes the conversation until now"), "{t}");
+        assert!(t.contains("compare the safety number again"), "{t}");
+        assert!(!t.contains("wants to be"), "{t}");
     }
 
     /// AP18: nobody is to take a part of a text for all of it.

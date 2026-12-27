@@ -46,6 +46,9 @@ pub enum Scope {
     Conversation(Vec<u8>),
     /// Every conversation, those to come as well.
     All,
+    /// Those that came of the agent itself, also in time to come
+    /// ([`crate::origins`]; migration 19).
+    Own,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +116,8 @@ pub enum Made {
     Request,
     /// A search, by its id.
     Search,
+    /// A public link, by its id.
+    Link,
 }
 
 impl Made {
@@ -121,6 +126,7 @@ impl Made {
             Made::Invite => "invite",
             Made::Request => "request",
             Made::Search => "search",
+            Made::Link => "link",
         }
     }
 
@@ -129,6 +135,7 @@ impl Made {
             "invite" => Made::Invite,
             "request" => Made::Request,
             "search" => Made::Search,
+            "link" => Made::Link,
             other => return Err(CoreError::Integrity(format!("agent_made kind {other:?}"))),
         })
     }
@@ -245,6 +252,7 @@ fn insert_right(conn: &Connection, now: u64, agent: &AgentId, r: &NewRight) -> R
         Scope::None => (None, None),
         Scope::Conversation(g) => (Some("conversation"), Some(g.as_slice())),
         Scope::All => (Some("all"), None),
+        Scope::Own => (Some("own"), None),
     };
     conn.execute(
         "INSERT INTO agent_permissions
@@ -404,7 +412,7 @@ pub fn renew(conn: &Connection, id: &AgentId, expires_at: u64) -> Result<()> {
 
 // ---- reading ---------------------------------------------------------------------
 
-fn id_of(v: Vec<u8>) -> Result<AgentId> {
+pub(crate) fn id_of(v: Vec<u8>) -> Result<AgentId> {
     v.try_into()
         .map_err(|_| CoreError::Integrity("an agent's id".into()))
 }
@@ -448,6 +456,7 @@ pub fn load(conn: &Connection, all: bool) -> Result<Vec<Agent>> {
         let scope = match (r.get::<_, Option<String>>(3)?.as_deref(), conversation) {
             (None, None) => Scope::None,
             (Some("all"), None) => Scope::All,
+            (Some("own"), None) => Scope::Own,
             (Some("conversation"), Some(g)) => Scope::Conversation(g),
             _ => return Err(CoreError::Integrity("the scope of a right".into())),
         };
@@ -483,6 +492,30 @@ pub fn forget_made(conn: &Connection, kind: Made, object: &[u8]) -> Result<()> {
     conn.execute(
         "DELETE FROM agent_made WHERE kind = ?1 AND object = ?2",
         params![kind.as_str(), object],
+    )?;
+    Ok(())
+}
+
+/// The setting of the profile that lets agents make invitations that accept
+/// whoever uses them (spec §10.5): off until the owner turns it on.
+const AUTO_ACCEPT: &str = "agents.auto_accept";
+
+pub fn auto_accept(conn: &Connection) -> Result<bool> {
+    let v: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [AUTO_ACCEPT],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(v.as_deref() == Some("true"))
+}
+
+pub fn set_auto_accept(conn: &Connection, now: u64, on: bool) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![AUTO_ACCEPT, if on { "true" } else { "false" }, now as i64],
     )?;
     Ok(())
 }

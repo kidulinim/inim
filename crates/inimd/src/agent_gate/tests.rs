@@ -414,6 +414,8 @@ const READ: &[&str] = &[
     "group.change",
     "group.ended",
     "group.returned",
+    "group.rift",
+    "group.mended",
 ];
 const SEND: &[&str] = &["message.delivery", "message.not_delivered"];
 const CONTACTS: &[&str] = &[
@@ -444,7 +446,8 @@ const ADMIN: &[&str] = &[
     "card.updated",
     "op.failed",
 ];
-/// With `invite.create`, `invite.accept`, `search`: about what they made.
+/// With `invite.create`, `invite.accept`, `search`, `admin` (a link): about
+/// what they made.
 const OWN_INVITE: &[&str] = &[
     "invitation.expired",
     "enrollment.request",
@@ -452,7 +455,10 @@ const OWN_INVITE: &[&str] = &[
     "enrollment.failed",
 ];
 const OWN_REQUEST: &[&str] = &["enrollment.established", "enrollment.failed"];
-const OWN_SEARCH: &[&str] = &["search.changed"];
+const OWN_SEARCH: &[&str] = &["search.changed", MET];
+/// Of the contact its search or its link brings: a search is an invitation for
+/// one person, a link one for many.
+const OWN_WAY: &[&str] = &["enrollment.established", "enrollment.failed"];
 const OWNER_ONLY: &[&str] = &[
     "key_package",
     "welcome.delivered",
@@ -505,9 +511,9 @@ fn may_see(who: &str, e: &Value, group: &str, own: bool) -> bool {
             "contacts" => CONTACTS.contains(&t),
             "invites" => OWN_INVITE.contains(&t) && own,
             "accepts" => OWN_REQUEST.contains(&t) && own,
-            "searches" => OWN_SEARCH.contains(&t) && own,
+            "searches" => (OWN_SEARCH.contains(&t) || OWN_WAY.contains(&t)) && own,
             "approves" => APPROVALS.contains(&t),
-            "admin" => ADMIN.contains(&t),
+            "admin" => ADMIN.contains(&t) || (OWN_WAY.contains(&t) && own),
             other => panic!("{other}"),
         }
 }
@@ -529,6 +535,7 @@ fn ag9_every_type_of_event() {
             ("invites", Made::Invite, &id),
             ("accepts", Made::Request, &key),
             ("searches", Made::Search, &id),
+            ("admin", Made::Link, &id),
         ] {
             w.d.agents
                 .note_made(&c, now, &by(who), kind, object)
@@ -553,6 +560,10 @@ fn ag9_every_type_of_event() {
             // the event of a contact does not say which one
             if t != "contact.added" {
                 e["group"] = json!(g);
+            }
+            if t == MET {
+                let whose = if ours { by("searches") } else { [0xee; 8] };
+                e["agent"] = json!(hex::encode(whose));
             }
             for (who, a) in &agents {
                 let v = w.d.agents.view(a, now).expect("view");
@@ -628,7 +639,13 @@ async fn ag9_events() {
             .iter()
             .filter(|e| may_see(who, e, &gb, own(who, e)))
             .collect();
-        let got_events = got["events"].as_array().expect("list");
+        let mut got_events = got["events"].as_array().expect("list").clone();
+        for e in &mut got_events {
+            // of a contact that has come the agent hears whether it is its own
+            let own_one = e.as_object_mut().expect("event").remove("own");
+            let its = (e["type"] == "enrollment.established").then(|| json!(own(who, e)));
+            assert_eq!(own_one, its, "{who}: {e}");
+        }
         assert_eq!(got_events.iter().collect::<Vec<_>>(), want, "{who}");
         assert_eq!(got["next"], w.last_event(), "{who}: beyond what is hidden");
         println!("AG9: {who}: {} of {} events", want.len(), all.len());

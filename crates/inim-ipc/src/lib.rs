@@ -527,6 +527,11 @@ pub const METHODS: &[MethodSpec] = &[
         "revoke one right of an agent, or its token: its connections end",
     ),
     m("agents.renew", true, "set a new end for an agent's token"),
+    m(
+        "agents.policy",
+        true,
+        "what agents of this profile may do at all: invitations that accept whoever uses them; without a parameter it only reads",
+    ),
     // Phase 6 patch P6.3a (ADR-015 §9): what waits for a yes.
     m(
         "approvals.list",

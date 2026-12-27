@@ -5,8 +5,8 @@ use std::path::Path;
 
 use clap::{ArgGroup, Subcommand};
 use inim_ipc::agents::{
-    AgentCreateParams, AgentGrantParams, AgentRenewParams, AgentRevokeParams, GiveCapability,
-    new_token_file, write_agent_token,
+    AgentCreateParams, AgentGrantParams, AgentPolicyParams, AgentRenewParams, AgentRevokeParams,
+    GiveCapability, new_token_file, write_agent_token,
 };
 use inim_ipc::{Client, NoParams};
 use serde_json::{Value, json};
@@ -35,20 +35,22 @@ pub enum AgentsCmd {
     /// new file instead.
     Create {
         name: String,
-        /// It may read this conversation (npub or group id), or `all`, those
-        /// to come as well. Repeatable.
-        #[arg(long, value_name = "CONV|all")]
+        /// It may read this conversation (npub or group id); `own`, those that
+        /// come of the agent itself, by its invitations, links, requests and
+        /// searches; or `all`, those to come as well. Repeatable.
+        #[arg(long, value_name = "CONV|own|all")]
         read: Vec<String>,
-        /// It may write to this conversation, or to `all`. Repeatable.
-        #[arg(long, value_name = "CONV|all")]
+        /// It may write to this conversation, to its `own`, or to `all`.
+        /// Repeatable.
+        #[arg(long, value_name = "CONV|own|all")]
         send: Vec<String>,
         /// contacts.manage, invite.create, invite.accept, search,
         /// approvals.resolve or admin. Repeatable.
         #[arg(long, value_name = "CAPABILITY")]
         allow: Vec<String>,
-        /// It may ask to write to this conversation, or to `all`: each text
-        /// waits for a yes (inim approvals). Repeatable.
-        #[arg(long, value_name = "CONV|all")]
+        /// It may ask to write to this conversation, to its `own`, or to
+        /// `all`: each text waits for a yes (inim approvals). Repeatable.
+        #[arg(long, value_name = "CONV|own|all")]
         ask_send: Vec<String>,
         /// The same for one of the capabilities of --allow: whatever changes
         /// something waits for a yes. identity.export is given only so.
@@ -64,19 +66,27 @@ pub enum AgentsCmd {
     },
     /// Agents, their rights and connections.
     List,
+    /// What agents of this profile may do at all. Without an option it only
+    /// shows it.
+    Policy {
+        /// Whether an agent may make an invitation that accepts whoever uses
+        /// it, without asking you (off at first).
+        #[arg(long, value_name = "on|off", value_parser = parse_on)]
+        auto_accept: Option<bool>,
+    },
     /// Give an agent one more right.
     #[command(group(ArgGroup::new("right").required(true)
         .args(["read", "send", "allow", "ask_send", "ask"])))]
     Grant {
         /// The agent's id.
         id: String,
-        #[arg(long, value_name = "CONV|all")]
+        #[arg(long, value_name = "CONV|own|all")]
         read: Option<String>,
-        #[arg(long, value_name = "CONV|all")]
+        #[arg(long, value_name = "CONV|own|all")]
         send: Option<String>,
         #[arg(long, value_name = "CAPABILITY")]
         allow: Option<String>,
-        #[arg(long, value_name = "CONV|all")]
+        #[arg(long, value_name = "CONV|own|all")]
         ask_send: Option<String>,
         #[arg(long, value_name = "CAPABILITY")]
         ask: Option<String>,
@@ -98,6 +108,14 @@ pub enum AgentsCmd {
         #[arg(long, value_parser = parse_ttl)]
         ttl: Option<u64>,
     },
+}
+
+fn parse_on(s: &str) -> Result<bool, String> {
+    match s {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("on or off".into()),
+    }
 }
 
 fn right(capability: &str, conv: Option<&str>, ask: bool) -> GiveCapability {
@@ -146,6 +164,12 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             v
         }
         AgentsCmd::List => c.call("agents.list", &NoParams {})?,
+        AgentsCmd::Policy { auto_accept } => c.call(
+            "agents.policy",
+            &AgentPolicyParams {
+                auto_accept: *auto_accept,
+            },
+        )?,
         AgentsCmd::Grant {
             id,
             read,
@@ -234,7 +258,7 @@ fn right_line(r: &Value) -> String {
     let mut line = format!("  {:>4}  {:<17}", s(&r["id"]), s(&r["capability"]));
     match r["conversation"].as_str() {
         None => {}
-        Some("all") => line += " all",
+        Some(some @ ("all" | "own")) => line += &format!(" {some}"),
         Some(g) => {
             line += &format!(" {g}");
             if let Some(n) = r["npub"].as_str() {
@@ -276,10 +300,13 @@ fn agent(a: &Value) -> String {
     if a["state"] == "revoked" {
         return head;
     }
+    let mut lines: Vec<String> = rights.iter().map(right_line).collect();
     if rights.is_empty() {
-        return format!("{head}\n  no rights");
+        lines.push("  no rights".into());
     }
-    let lines: Vec<String> = rights.iter().map(right_line).collect();
+    // the owner sees with whom a right for `own` lets it talk
+    let own = a["own"].as_array().into_iter().flatten();
+    lines.extend(own.map(|c| format!("  brought {}", s(&c["npub"]))));
     format!("{head}\n{}", lines.join("\n"))
 }
 
@@ -300,6 +327,14 @@ pub fn render(action: &AgentsCmd, v: &Value) -> String {
                 l.join("\n")
             }
         }
+        AgentsCmd::Policy { .. } => format!(
+            "invitations of agents that accept whoever uses them: {}",
+            if v["auto_accept"] == true {
+                "allowed"
+            } else {
+                "not allowed"
+            }
+        ),
         AgentsCmd::Grant { .. } => right_line(v),
         AgentsCmd::Revoke { right: Some(r), .. } => format!("right {r} of {} revoked", s(&v["id"])),
         AgentsCmd::Revoke { .. } => format!(
@@ -327,6 +362,28 @@ pub fn render_info(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OW11: an agent's line says that a right is for its own conversations,
+    /// and which these are.
+    #[test]
+    fn ow11_own_conversations() {
+        let v = json!({
+            "id": "9f", "name": "bot", "state": "active", "expires_at": 9, "sends_per_min": 20,
+            "rights": [{"id": 1, "capability": "read", "conversation": "own"},
+                       {"id": 2, "capability": "send", "conversation": "all"}],
+            "own": [{"group": "5f", "npub": "npub1x"}],
+        });
+        let t = agent(&v);
+        let l: Vec<&str> = t.lines().collect();
+        assert!(l[1].ends_with("read              own"), "{t}");
+        assert!(l[2].ends_with("send              all"), "{t}");
+        assert_eq!(l[3..], ["  brought npub1x"]);
+        let on = AgentsCmd::Policy { auto_accept: None };
+        let t = render(&on, &json!({"auto_accept": false}));
+        assert!(t.ends_with(": not allowed"), "{t}");
+        assert_eq!(parse_on("on"), Ok(true));
+        assert!(parse_on("yes").is_err());
+    }
 
     #[test]
     fn a_name_cannot_rewrite_the_screen() {

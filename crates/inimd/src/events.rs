@@ -395,18 +395,25 @@ impl Reader<'_> {
     /// The log and a piece of it. Both with one hold of the core's lock, so
     /// that nothing is dropped between the two.
     async fn piece(&self, which: Rows) -> Result<(Log, Vec<Event>), RpcError> {
-        let (log, rows, took) = with_core_t(self.d, move |c| {
+        let agents = self.agent.map(|_| self.d.agents.clone());
+        let (log, rows, told, took) = with_core_t(self.d, move |c| {
             let t = Instant::now();
             let conn = c.for_agents()?;
+            // of whom the conversations came that these events are about
+            let told = agents.map(|a| a.settle(c)).transpose()?;
+            let told = told.is_some_and(|new| new.told);
             let log = kept::log(conn)?;
             let rows = match which {
                 Rows::After(n) => kept::after(conn, n, PIECE)?,
                 Rows::UpTo(n) => kept::up_to(conn, n, PIECE)?,
             };
-            Ok((log, rows, t.elapsed()))
+            Ok((log, rows, told, t.elapsed()))
         })
         .await?;
         self.used(took);
+        if told {
+            self.d.events.notify.notify_waiters();
+        }
         Ok((log, rows))
     }
 
@@ -423,8 +430,6 @@ impl Reader<'_> {
     /// more. When the agent's token ends (Unix seconds).
     async fn go_on(&self, a: &mut Page, limit: usize) -> Result<Option<u64>, RpcError> {
         loop {
-            let v = self.view().await?;
-            let ends = v.as_ref().map(|v| v.ends);
             let (log, rows) = match self.piece(Rows::After(a.next)).await {
                 Ok(p) => p,
                 Err(e) if self.agent.is_some() => return Err(for_an_agent(e)),
@@ -438,6 +443,9 @@ impl Reader<'_> {
             if a.is_elsewhere(&log) {
                 continue;
             }
+            // after the reading: what is shown is what the agent may see now
+            let v = self.view().await?;
+            let ends = v.as_ref().map(|v| v.ends);
             if a.next < log.dropped {
                 a.gap = true;
                 a.next = log.dropped;
@@ -463,7 +471,6 @@ impl Reader<'_> {
         let mut out = VecDeque::new();
         let mut up_to = if n == 0 { 0 } else { u64::MAX };
         loop {
-            let v = self.view().await?;
             let (log, rows) = match self.piece(Rows::UpTo(up_to)).await {
                 Ok(p) => p,
                 Err(e) if self.agent.is_some() => return Err(for_an_agent(e)),
@@ -476,6 +483,7 @@ impl Reader<'_> {
                     return Ok(a);
                 }
             };
+            let v = self.view().await?;
             if a.run.is_none() {
                 // an event may have come between the two readings
                 a.next = rows.first().map_or(log.last, |e| e.seq.max(log.last));

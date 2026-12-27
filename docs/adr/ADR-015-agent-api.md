@@ -4,7 +4,8 @@
 2026-12-25, with corrections that are worked in): the access model (§1 … §8),
 implemented by patch P6.1, and the event rows of §10. §11 is implemented by
 patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
-(2026-12-25). §12 and §13 and the end of §9 say where the later patches go.
+(2026-12-25), and an agent's own conversations (§4) by P6.3b, by the rule of
+both experts (2026-12-27). §12 and §13 say where the later patches go.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -196,15 +197,15 @@ is revoked by itself. No capability includes another.
 
 | Capability | For | Methods | Events |
 |---|---|---|---|
-| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered); `approvals.list`, `approvals.state`, `approvals.withdraw` for its own calls (§9) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync`; `approval.resolved` for its own calls |
-| `read` | a conversation or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
-| `send` | a conversation or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
+| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered); `approvals.list`, `approvals.state`, `approvals.withdraw` for its own calls (§9) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync`; `approval.resolved` for its own calls; `enrollment.met` for what it began itself (*own*, below) |
+| `read` | a conversation; its *own* (below); or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
+| `send` | a conversation; its *own*; or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
-| `search` (new, ADR-024) | — | `search.start`, and `search.list`, `search.now`, `search.withdraw` for its own | `search.changed` for its own |
+| `search` (new, ADR-024) | — | `search.start`, and `search.list`, `search.now`, `search.withdraw` for its own | `search.changed` for its own; `enrollment.established`, `enrollment.failed` of whom it found |
 | `approvals.resolve` | — | `approvals.resolve`, and `approvals.list`, `approvals.state` for all but exports; `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `approval.required`, `approval.resolved`, but not of exports; `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
-| `admin` | — | `lock`, `link.*`, `box.reading`, `offers.policy`, `list_audit_log` | `link.expired`, `lane.migrated`, `peer.key_mismatch`, `credential.rotated`, `bootstrap.expired`, `rotation.overdue`, `card.updated`, `op.failed` |
+| `admin` | — | `lock`, `link.*`, `box.reading`, `offers.policy`, `list_audit_log` | `link.expired`, `lane.migrated`, `peer.key_mismatch`, `credential.rotated`, `bootstrap.expired`, `rotation.overdue`, `card.updated`, `op.failed`; `enrollment.established`, `enrollment.failed` of who came by a link of its own |
 | `identity.export` | — | `export_identity`, each time after the owner's yes (§9) | — |
 | owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied` | everything else |
 | not yet | — | `group.manage` (Phase 8), `transit.configure` (no method yet): refused when a token is made | — |
@@ -224,6 +225,66 @@ is revoked by itself. No capability includes another.
   `ambiguous_conversation`, and no right is given.
 - **`read` opens the whole conversation**, also what was written before the
   right was given.
+- **Its *own* conversations** *(P6.3b; the rule is the first expert's, what it
+  takes the second's, 2026-12-27)* are those that agent alone has brought about:
+  with whoever used its invitation or its public link, whom it asked by an
+  invitation of theirs, whom it looked for, **if meanwhile no other way to that
+  person was open, neither the owner's nor another agent's**. So an agent can
+  meet people and talk with them, and has no part in what the owner talks with
+  others. All others are the owner's, who may give a right for one of them as
+  for any. Another way is
+  - a request of theirs at somebody else's invitation or link, one that asks to
+    be added again too;
+  - a request of theirs in the box: whoever looks for the npub looks for the
+    owner. So when the agent and a person look for each other at the same time
+    the conversation is the owner's, and an agent that has rights for its own
+    alone does not see it until the owner gives it one. Only if they have
+    answered the agent before their request is out of the box here, nobody here
+    knows that they looked;
+  - an invitation of theirs, or a search for them, that somebody else here has
+    used or begun.
+
+  Who says yes makes no difference: to let in is not to ask. Whom the owner lets
+  in at the agent's invitation is the agent's; whom the agent lets in with
+  `approvals.resolve` at the owner's link came to talk with the owner.
+- **Why so strict.** Somebody waits for the owner; a text asks the agent to look
+  for an npub (T2); looking for a person who waits is the yes (below), and with
+  whoever asked for the owner the agent would talk. What was read stays read,
+  and a right the owner can give with one command.
+- **It is written down as it happens** (`agent_asked`), for afterwards nobody
+  can tell. The node lets in at once whoever waits when they are asked for, and
+  a search that found them so leaves no trace. Of two enrollments that cross,
+  one is rolled back and reads `failed`, as if it had long been over; which of
+  the two, the npubs decide. What is left it forgets when the two have met. So
+  each thing an agent begins with a person has a row that says whether it is its
+  alone: looked at before the agent or the owner asks for somebody, and after
+  the steps of the node. The row stays when the search is found or the
+  invitation used, for then there is only the contact, and goes when the
+  conversation is there and it is written down whose, or when nothing has come
+  of it. **What is not written down is the owner's**: a conversation from
+  before, a crash at the wrong moment, a case nobody has thought of. It is
+  decided once, before anything of the conversation is shown; `agents.list`
+  shows which are whose (`own`).
+- **The agent hears of it.** When the person it asked for, or who came by its
+  invitation, is a contact and the conversation not its own, the event
+  `enrollment.met` says so (`npub`, and `invitation_id` as it knows it): what it
+  began is over, and it need not wait. `enrollment.established` has `own` for an
+  agent, and so has `enrollment.state` or a search that is over; `search.start`
+  answers `own: false` when the person had waited for somebody else.
+- **A contact of the owner's stays the owner's until the owner removes it.** Who
+  has lost us and comes back by the agent's link is still that contact, and the
+  conversation that follows the owner's is the owner's too. If an agent removes
+  a contact, that does not count: with `contacts.manage` it could make every
+  contact its own. Whom the owner has removed is a stranger, and the agent may
+  meet them anew.
+- **The yes to a contact that asks to be added again is the owner's alone**
+  (both experts, 2026-12-27): `requests.accept` and `approvals.resolve` of an
+  agent are refused, `needs` `owner`. It closes the conversation there is, ends
+  the access of the device they had, and says that whoever asks is still that
+  person, whose key may have been stolen (ADR-005, patch D10, note 5). A no is
+  no such thing; but one that blocks takes `contacts.manage`, for it ends the
+  contact. Phase 5 patch 5 will let the owner use a new invitation of a contact
+  that has removed us: that consent is not an agent's either.
 - **Nothing is written into a former conversation**, by nobody: the node
   refuses it (`conversation_closed`), and what waited there has failed. An
   agent that may send to all hears `former_conversation`; one whose right was
@@ -254,7 +315,10 @@ is revoked by itself. No capability includes another.
   is refused (`enrollment_pending`, `search_open`). A public link can be asked
   again when a request to it has ended; the request is then whose it was last.
 - **`auto_accept` in `invite.create` is refused to an agent** until the owner
-  allows it for the profile (P6.3b; spec §10.5).
+  allows it for the profile (`agents.policy`, off at first; P6.3b, spec §10.5).
+  With a right that asks the call waits as any other, and who decides sees it.
+  Turned off, it is refused again, also to a call that has waited; invitations
+  that are out stay what they are and can be revoked.
 - **`invite.accept` and `search` show the profile's npub and address to a
   person the agent picks**, for instance the writer of a text that asks for
   it; and their refusals show whether *one* npub is a contact or blocked
@@ -262,7 +326,8 @@ is revoked by itself. No capability includes another.
   gives them so that they ask (§9).
 - **They also let in.** If that person waits for a decision already, looking
   for them or using their invitation is the yes, at once and without
-  `approvals.resolve`; so it is for the owner. `agents create` says it.
+  `approvals.resolve`; so it is for the owner. `agents create` says it. The
+  conversation is the owner's then (*own*, above).
 
 ### 5. What is checked, and where
 
@@ -429,10 +494,10 @@ the first kind, export is of the second, and adding members to a group joins
 the second with Phase 8. The first kind has its own events; those that name
 one request or offer carry its id for `approvals.resolve` (`approval`).
 
-**P6.3b** follows. The policy for strangers stays `ask` (§10.5); the owner may
-allow agents `auto_accept` for the profile. For an agent that is to talk with
-those it invited itself there will be the scope *own*: the conversations that
-came of its own invitations and searches.
+**An agent that is to work alone** (P6.3b) gets `read` and `send` for its *own*
+conversations and the capabilities to invite, to accept and to look for
+somebody (§4); the policy for strangers stays `ask` (spec §10.5) unless the
+owner allows agents `auto_accept` for the profile.
 
 ### 10. Events over restarts (P6.2b; agreed with the second expert)
 
@@ -699,7 +764,8 @@ server cannot do either.
 P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
 in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
 ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, and
-P6.3a: rows AP1 … AP18, killed too. Register rows: AC-P6-D05 and D07 close with
-P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25 with
-P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
+P6.3a: rows AP1 … AP18, killed too. P6.3b: rows OW1 … OW16, each case with both
+orders of the npubs where that decides. Register rows: AC-P6-D05 and D07 close
+with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25
+with P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
 AC-MVP-09 on the stand with P6.6.

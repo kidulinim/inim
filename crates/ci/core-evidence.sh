@@ -14,8 +14,8 @@
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
-#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18), is listed as "... ok"
-#       (CRITERIA below is generated from those tables;
+#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16), is listed as
+#       "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -53,7 +53,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=529
+MIN_TESTS=557
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -582,6 +582,34 @@ ap18_the_last_hundred
 ap18_how_many_are_known
 ap18_with_the_conversation
 ap18_a_part_says_so
+ow1_what_comes_of_it
+ow2_waits_for_the_owner
+ow3_added_again
+ow3_found_anew
+ow4_nothing_is_missed
+ow4_the_thread_looks
+ow5_what_it_hears
+ow6_asking
+ow7_accepting_by_itself
+ow8_given_and_taken
+ow9_existing_profile
+ow10_its_own_doing
+ow10_another_way
+ow10_asking
+ow10_when_it_is_over
+ow10_who_is_told
+ow10_the_owners_contact
+ow10_deleted_with_it
+ow11_cli
+ow11_own_conversations
+ow12_asks_again
+ow12_who_removed_them
+ow12_a_contact_that_comes_back
+ow13_crossing
+ow13_whose_the_conversation_is
+ow14_somebody_else_asks
+ow15_both_look
+ow16_restarts
 "
 
 overall="$OVERALL"

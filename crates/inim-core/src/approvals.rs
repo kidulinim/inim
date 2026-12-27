@@ -364,7 +364,8 @@ pub fn settle(
 }
 
 /// Forgets every call into a conversation that is deleted with all it holds,
-/// also those that wait; the caller deletes its events. How many.
+/// also those that wait, in the transaction of the caller, who deletes its
+/// events. How many.
 pub fn forget(conn: &Connection, conversation: &[u8]) -> Result<usize> {
     Ok(conn.execute(
         "DELETE FROM approvals WHERE conversation = ?1",

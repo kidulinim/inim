@@ -308,7 +308,11 @@ fn ap2_a_yes() {
     let v = w.agent(&a, "messages.withdraw", text).expect("its own");
     assert_eq!(v["has"], json!([bob]));
     let made = "SELECT count(*) FROM agent_made";
-    assert_eq!(w.number(made), 3, "an invitation, a request, a search");
+    assert_eq!(
+        w.number(made),
+        4,
+        "an invitation, a request, a search, a link"
+    );
 }
 
 /// AP3: a no, and nothing of the call is left.

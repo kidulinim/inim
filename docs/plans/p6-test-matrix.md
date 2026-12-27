@@ -366,3 +366,108 @@ the row named has to fail. The outcome goes into `p6-results.md`.
 | M136 | what became of a call is known without end | AP18 |
 | M137 | a text waits that is too long to be sent | AP18 |
 | M138 | the calls of others push an agent's own out of its list | AP18 |
+
+## P6.3b — an agent with contacts of its own
+
+Written 2026-12-25 and, with the rule of the first expert on whose a
+conversation is, anew 2026-12-27, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §4; design: [p6-plan.md](p6-plan.md)
+§11.
+
+| Tests | What they run |
+|---|---|
+| `crates/inimd/src/agent_gate/own.rs` (**sim**) | the calls of agents and of others at their own nodes, on the simulated network with its floodfills; after each step of Alice's node what its thread does |
+| `crates/inim-core/tests/origins.rs`, `tests/agents.rs` (**core**) | what is decided out of the rows of the node; the migration |
+| `crates/inimd/src/node_host.rs` (**thread**) | the node's thread itself, without a network |
+| `crates/inimd/tests/own.rs` (**daemon**), `crates/inim-cli`, unit tests | `inimd` as a process and `inim` against it |
+
+An agent "talks" with somebody when it writes to them and reads the
+conversation, both by npub and by group id; it does not when all four calls are
+`permission_denied`. "Alone" is an agent with `read` and `send` for `own`,
+`invite.create`, `invite.accept`, `search` and `admin`. It is "told" when the
+event `enrollment.met` is in the log for it, with the id it began with, once.
+
+**Whose it is**, the cases the experts named (letters of the first, L of the
+second), and where they are. "Both orders": with Bob, whose npub is smaller than
+Alice's, and with Carol, whose is not; of the two one enrollment goes on in the
+one and the other in the other, and the test sees to that.
+
+| | Case | Whose | Row |
+|---|---|---|---|
+| A | waits at the owner's link, the agent looks for them | the owner's | OW2 |
+| B, C | waits at the owner's invitation or link, the agent uses their invitation, both orders | the owner's | OW13 |
+| D | the agent has used their invitation, then they come by the owner's link, both orders | the owner's | OW13 |
+| E | waits in the box, the agent looks for them | the owner's | OW2 |
+| F | waits at the agent's invitation, the owner looks for them, or uses their invitation | the owner's | OW14 |
+| G | the agent looks for them, they answer | the agent's | OW1 |
+| H | came by the agent's invitation or link, the owner let them in | the agent's | OW1 |
+| I | after A they were removed, and the agent found them anew | the agent's | OW3 |
+| J | a second agent's way in place of the owner's, in A and in F | the owner's | OW14 |
+| K | a restart between the asking and the conversation, for A, C and G | as without one | OW16 |
+| L | the agent looks for them, the owner uses their invitation, they answer the agent, both orders | the owner's | OW13 |
+| | a contact asks to be added again at the owner's link, the owner removes it, the agent looks for it | the owner's | OW2 |
+| | the agent and they look for each other's npub | the owner's | OW15 |
+| | a contact of the owner's comes back by the agent's link | the owner's | OW12 |
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| OW1 | `ow1_what_comes_of_it` (sim) | two agents alone; the first invites Bob, uses Carol's invitation, finds Erin by a search; Dave comes by its public link and Grace by its invitation, and the owner lets them in; Heidi waits at its link when it looks for her. It talks with these six, `contacts.list` shows it these six, and it is told of none. The other talks with none of them, and neither with Frank, whom the owner added |
+| OW2 | `ow2_waits_for_the_owner` (sim) | cases A, E and the contact that asks to be added again: `search.start` answers `accepted` and `own: false`; the agent talks with none of the three; nothing is under way any more |
+| OW3 | `ow3_added_again`, `ow3_found_anew` (sim) | a contact the owner removed and added again, first by the agent and then by the owner, and the other way round: the agent talks with them only when it added them now; it reads the conversation it had, not the owner's, and writes into no former one. Case I |
+| OW4 | `ow4_nothing_is_missed` (sim), `ow4_the_thread_looks` (thread) | an agent that reads the events after each second of an enrollment hears the same, one for one, as when it reads all at the end: `enrollment.established` once and every text of Bob's, none of Carol's; with Alice's node dying at each of three points of the enrollment as well. Whose a conversation is, is written down after a restart, before a call, and after a step that told something, without anybody asking |
+| OW5 | `ow5_what_it_hears` (sim) | of a conversation of its own the agent gets the events that one with rights for that group id gets; of any other none. `enrollment.established` once, with `own: true`; of Dave, for whom it looked and who came by the owner's link, how its search went, and `enrollment.met`; another agent hears nothing of either |
+| OW6 | `ow6_asking` (sim) | `send` for `own` that asks: a text to its contact waits, and goes after the yes; one to the owner's contact is refused, and nobody is asked |
+| OW7 | `ow7_accepting_by_itself` (sim), `ag12_auto_accept` (sim) | `invite.create` with `auto_accept`: refused, `needs` `owner`, until the owner allows it; then Bob is a contact without a question. With a right that asks who decides sees `auto_accept`; when it was turned off meanwhile, the yes makes nothing: `expired`, `right_ended`. Without `auto_accept` the agent invites as before |
+| OW8 | `ow8_given_and_taken` (sim) | `agents.list` shows what came of the agent, also without a right for it; given the rights, it talks; when they are revoked, no more |
+| OW9 | `ow9_existing_profile` (core) | a profile left by each earlier migration, with a row in each table, opens; rights, also one that asks, one with an end and a revoked one, and what agents made are word for word what they were; the next right has the next number; `auto_accept` is off. The conversations there are are the owner's, also one whose lane names an agent's invitation; the contacts are the owner's, but not one that was removed |
+| OW10 | `ow10_its_own_doing`, `ow10_another_way`, `ow10_asking`, `ow10_when_it_is_over`, `ow10_who_is_told`, `ow10_the_owners_contact`, `ow10_deleted_with_it` (core) | out of the rows: each kind of what an agent begins is its own alone, not with the wrong inviter, not if nobody wrote it down. Each of the six other ways, in each of its states, of the owner, of another agent and of the agent itself, over before the agent began, ended since, come at that time and later (312 cases): shared if it is another's and was open at some time meanwhile. Asked once more it stays shared; asked anew when it is over it is not. The row stays when the search is found and goes with the conversation or when nothing comes of it. Who is told, once for each thing begun. The owner's contacts. What is deleted with a conversation, in the transaction of the caller |
+| OW11 | `ow11_cli` (daemon), `ow11_own_conversations` (`inim`) | `inim agents create --read own --send own`, `list` and `info` say `own`; the contact the owner has is not the agent's; `inim agents policy` shows and sets what is allowed, for the owner alone, over a restart, with a row in the audit log for each change; `list` shows with whom it talks |
+| OW12 | `ow12_asks_again`, `ow12_who_removed_them` (sim), `ow12_a_contact_that_comes_back` (`inim`) | Bob, the owner's contact, and Carol, the agent's, have lost Alice and ask by the agent's link to be added again (`again`). An agent with `approvals.resolve` is refused `requests.accept` and `approvals.resolve`, `needs` `owner`, both in the audit log, and a no that blocks, `needs` `contacts.manage`; nothing has happened. After the owner's yes it talks with Carol and not with Bob. Its no is one. A stranger it lets in as before. A contact the owner removed or blocked and the agent brings again is its own; one the agent removed or blocked is not. `inim approvals list` says what a yes means |
+| OW13 | `ow13_crossing` (sim), `ow13_whose_the_conversation_is` (`inim`) | cases B, C, D and L, each in both orders: the agent talks with none; it is told; `enrollment.state` and `search.list` say `own: false`; and in exactly one of the two orders the enrollment that went on is the agent's |
+| OW14 | `ow14_somebody_else_asks` (sim) | cases F and J: neither agent talks with any of the four; the one they waited for is told, with the id of its invitation or link, and the one that asked has `own: false` in the answer |
+| OW15 | `ow15_both_look` (sim) | the agent and Bob, then the agent and Carol, look for each other; both sides have read their boxes before either reaches the other: the agent does not talk, and is told |
+| OW16 | `ow16_restarts` (sim) | case K: Alice's `inimd` and node end and start again after each call of the agent and 18 times more, until there are the conversations |
+
+**Rows of earlier patches that see the patch:** AG12: as it is, for a profile
+whose owner has allowed nothing. AG4: one method more, the owner's. AP2: who
+made a public link is written down as well, so its test counts one more. AG9:
+one type more, `enrollment.met`, for the agent it names; `group.rift` and
+`group.mended` of Phase 5 patch 4 for who reads the group; how a contact came or
+did not come by its search or its link the agent hears as it did by its
+invitation; `enrollment.established` says `own`.
+
+**To be broken on purpose** before the delivery:
+
+| # | Broken | Row |
+|---|---|---|
+| M139 | what came of any agent is every agent's own | OW1 |
+| M140 | who made a public link is not written down | OW1 |
+| M141 | a way that is open when the agent asks is not looked for | OW10 |
+| M142 | that the owner asks changes nothing of what agents have under way | OW14 |
+| M143 | a way that is over counts, however long ago it ended | OW3 |
+| M144 | it is decided anew each time | OW10 |
+| M145 | the rights are looked at before the events are read | OW4 |
+| M146 | new conversations are not looked for when events are read | OW4 |
+| M147 | the agent is not told | OW13 |
+| M148 | `send` for `own` never asks | OW6 |
+| M149 | `auto_accept` is let through whatever the owner allows | OW7 |
+| M150 | after a yes `auto_accept` is let through | OW7 |
+| M151 | a right that asks asks no more after the migration | OW9 |
+| M152 | the way of another agent does not count | OW14 |
+| M153 | what the owner allows is forgotten with `inimd` | OW11 |
+| M154 | a way counts only while it is open | OW10 |
+| M155 | the row goes when the search is found | OW1 |
+| M156 | a request in the box is no other way | OW10 |
+| M157 | the answer to the agent's search counts as another way | OW1 |
+| M158 | a contact that waits to be added again does not count | OW10 |
+| M159 | the owner's contact that comes back is the agent's | OW12 |
+| M160 | an agent says yes to a contact that comes back, by either method | OW12 |
+| M161 | an agent's no blocks a contact without `contacts.manage` | OW12 |
+| M162 | that an agent removed a contact counts as if the owner had | OW12 |
+| M163 | that the owner removed a contact does not count | OW3 |
+| M164 | the contacts from before are not the owner's | OW9 |
+| M165 | the thread looks only when somebody calls | OW4 |
+| M166 | asked once more, it is the agent's alone again | OW10 |
+| M167 | who was met in a group is not the owner's contact | OW10 |
+| M168 | what is under way is forgotten when `inimd` ends | OW16 |
+| M169 | the texts of a deleted conversation keep their keys | OW10 |

@@ -396,8 +396,103 @@ elsewhere; it does so as a supervising agent now (M131).
 
 ### What it does not do yet
 
-- The scope *own* and `auto_accept` for agents: P6.3b.
 - Limits are by number, not by size: 64 calls that wait may hold 16 MiB of
   texts in the database (P6.4).
 - A text that waits cannot be changed, neither by its agent nor by who decides:
   the one says no, the other asks again.
+
+## P6.3b — an agent with contacts of its own
+
+**Status:** implemented 2026-12-25 on P6.3a, and with the experts' rule on whose
+a conversation is 2026-12-27; CI run pending. It does its part of AC-MVP-09; the
+rest is P6.6.
+
+### What a program can do now
+
+With `read` and `send` for `own` it talks with the people it met by itself:
+those who used its invitation or its public link, those whose invitation it
+used, those it looked for. It needs no right for each of them, and what the
+owner talks with others it neither sees nor touches: also not when somebody has
+to do with both. When the owner allows it for the profile, its invitations let
+in whoever uses them. So an agent can begin alone and go on alone.
+
+If the person it asked for has come, but the conversation is the owner's, it is
+told so (`enrollment.met`, `own: false`) and need not wait.
+
+For the owner: `--read own`, `--send own`, `--ask-send own` in `inim agents`,
+`inim agents policy`, and in `inim agents list` with whom each agent talks. A
+contact that comes back with a new device is the owner's to let in, and
+`inim approvals list` says what the yes means.
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0019_own_conversations.sql`; `origins.rs`; the scope `own`; the setting `agents.auto_accept`; `texts::forget_all` |
+| `inim-ipc` | `own` for `conv`; `agents.policy` |
+| `inimd` | what is under way between an agent and a person is written down as it happens; what came of each agent beside its rights; `enrollment.met`; a yes to a contact that comes back is the owner's |
+| `inim-cli` | `own`; `inim agents policy` |
+
+Nothing in the node changes.
+
+### Findings while building it
+
+1. **A rule that reads the tables afterwards has a hole for half of all people.**
+   The first draft gave the agent whoever it had asked for. The first expert
+   turned that round: an agent that is told to look for an npub would have got
+   the conversation of whoever waits for the owner. Reading at the end whose
+   requests there were does not do either, as the second expert measured: of two
+   enrollments that cross one reads as failed, which one the npubs decide, and
+   the owner's search that lets somebody in leaves no trace at all. So it is
+   written down when it happens, before the node is asked (OW2, OW13, OW14).
+2. **Found is not met.** The node calls a search found, and an invitation used,
+   when there is the contact; the conversation comes seconds later, or when that
+   person is online again. A mark that ended with the search would have been
+   gone by then (second expert; OW10, OW13).
+3. **The owner's contact with a new device would have been the agent's.** They
+   come back by whatever link they find, and the owner says yes to somebody he
+   knows. And an agent with `contacts.manage` could have removed the owner's
+   contacts and brought them back as its own. So a contact of the owner's stays
+   the owner's until the owner removes it (OW12).
+4. **The yes to a contact that comes back was open to an agent** with
+   `approvals.resolve` since P6.1. It closes the owner's conversation and says
+   that whoever asks is still that person. It is the owner's now, as both
+   experts asked (OW12).
+5. **An answer too late is no answer.** An agent that reads the log goes past
+   what it may not see and never comes back. Settled after the events were read,
+   the first text of a new contact would have been lost to it, now and then
+   (M145, M146).
+6. **An id joined to another is a text.** `id || inviter` of two blobs is a text
+   in SQLite and equal to no blob. The row was not found, nothing failed, and
+   only the test with both ways round showed it.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| the rows of the experts, A … L | each as they say; B, C, D and L eight times in a row under load, the agent's enrollment going on in one of the two orders every time |
+| an agent that reads its events after each of 600 seconds, Alice's node dying at three points of the enrollment | the same events, one for one, as read at the end; of the new contact, who writes every 20 s, each text once |
+| what looking after a step costs (release build) | 0.1 ms with nothing under way, 0.2 ms with 300 contacts, 0.5 ms with 24 searches besides; only after a step that told something, and before a call |
+| the new tests | 28 of 610; about 140 s of job `core` |
+| the tests of the four crates it touches as root, those of `inimd` also as a user with `sudo`, as on the runner | passed |
+| the stand's rows through `inimd`, locally with the router of F-14: NE1 … NE9, WE1 … WE13 with the audit WA1 … WA5 | PASS |
+
+### Broken on purpose
+
+Each of the 31 faults M139 … M169 in a copy of the tree, one at a time: **with
+the tests as delivered the row named failed every time.**
+
+### What it does not do yet
+
+- When the agent and a person look for each other's npub and that person answers
+  the agent before their own request is out of the box here, nobody here knows
+  that they looked for the owner: the conversation is the agent's.
+- Whom an agent let in with `approvals.resolve` is not its own. One that is to
+  serve strangers makes the public link itself, which takes `admin`.
+- Groups have no origin: they come with Phase 8.
+- What came of an agent stays with its token. When that is revoked, a new one
+  has no conversations of its own; `inim agents list` shows with whom the old
+  one talked. A token that has only ended is renewed and keeps them.
+- An invitation that accepts whoever uses it stays what it is when the owner
+  allows such invitations no more: it has to be revoked.
+- Nothing deletes a conversation yet. What agents have in it goes with three
+  calls in the transaction that does (`texts::forget_all`, `approvals::forget`,
+  `origins::forget`).

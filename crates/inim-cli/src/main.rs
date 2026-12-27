@@ -1487,13 +1487,18 @@ fn search_line(v: &Value) -> String {
         "accepted" => " (that person had asked already)",
         _ => "",
     };
+    // what an agent hears of somebody it asked for
+    let whose = match v["own"].as_bool() {
+        Some(false) => "  the conversation is the owner's",
+        _ => "",
+    };
     match v["id"].as_str() {
         Some(id) => format!(
-            "{id}  {}  {state}{more}  until {}",
+            "{id}  {}  {state}{more}  until {}{whose}",
             s(&v["npub"]),
             s(&v["expires_at"])
         ),
-        None => format!("{}  {state}{more}", s(&v["npub"])),
+        None => format!("{}  {state}{more}{whose}", s(&v["npub"])),
     }
 }
 
@@ -1674,6 +1679,21 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OW13: an agent that asked for somebody reads that it is not its own.
+    #[test]
+    fn ow13_whose_the_conversation_is() {
+        let mut v = serde_json::json!({
+            "id": "0a", "npub": "npub1b", "state": "found", "expires_at": 9, "own": true,
+        });
+        assert_eq!(search_line(&v), "0a  npub1b  found  until 9");
+        v["own"] = false.into();
+        let line = "0a  npub1b  found  until 9  the conversation is the owner's";
+        assert_eq!(search_line(&v), line);
+        let v =
+            serde_json::json!({"id": null, "npub": "npub1b", "state": "accepted", "own": false});
+        assert!(search_line(&v).ends_with("the conversation is the owner's"));
+    }
 
     /// NU7: lifetimes and what a terminal is shown of others' texts.
     #[test]

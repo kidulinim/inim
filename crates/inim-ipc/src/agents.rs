@@ -173,7 +173,8 @@ pub fn waits(method: &str) -> bool {
 // ---- parameters ------------------------------------------------------------------
 
 /// One capability to give: for `read` and `send` with `conv`, an `npub1…`
-/// (the contact's present 1:1 conversation), a group id (hex) or `all`.
+/// (the contact's present 1:1 conversation), a group id (hex), `own` (those
+/// that come of the agent itself) or `all`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct GiveCapability {
@@ -233,6 +234,16 @@ pub struct AgentRenewParams {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_s: Option<u64>,
+}
+
+/// `agents.policy`: without a parameter it only reads.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPolicyParams {
+    /// Whether an agent with `invite.create` may make an invitation that
+    /// accepts whoever uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_accept: Option<bool>,
 }
 
 /// `approvals.list`: with `settled` also those that are decided or over.
