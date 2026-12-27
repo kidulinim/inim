@@ -35,6 +35,8 @@ const FOUND_S: u64 = 300;
 const ENROLL_S: u64 = 600;
 const CONVERSATION_S: u64 = 300;
 const MESSAGE_S: u64 = 300;
+/// The request on all of its eight days, from its start: three at a time.
+const PLACED_S: u64 = 300;
 /// The box empty again, after the search ended: eight days are wiped three
 /// at a time, about half a minute each.
 const WIPED_S: u64 = 420;
@@ -447,7 +449,17 @@ fn stand_wp5d() {
     let mut facts = format!(
         "box off at first={off}; the request at its owner after {found_s:.1} s={found}, as written={right}"
     );
-    let mut ok8 = off && placing && found && right;
+    // She may find it with her first reading, seconds after he began, on three
+    // days of the eight; then a yes ends the search with the others never
+    // written, and NE9 has fewer records to look into than it asks for (INIM's
+    // run 52123303624). So she says yes when it is on all of them.
+    let placed = found
+        && wait(PLACED_S, || {
+            bob.ok("search.list", json!({}))[0]["state"] == "kept"
+        });
+    let placed_s = t0.elapsed().as_secs_f64();
+    facts += &format!(", on all its days {placed_s:.1} s after the start={placed}");
+    let mut ok8 = off && placing && found && right && placed;
     if ok8 {
         alice.ok(
             "requests.accept",

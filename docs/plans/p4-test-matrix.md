@@ -633,7 +633,7 @@ Rows NE8 and NE9 on WP5b's stand after `stand_wp5c`
 
 | Row | Pass criterion | Limit |
 |---|---|---|
-| NE8 | Alice's box is `off` at first; she switches it to `daily`; Bob, who has her npub and nothing else, looks for her (`search.start` with name and note, `placing`); she looks at her requests (`box.screen`): his is there as he wrote it; she accepts; both get `enrollment.established` and one 1:1 conversation; a text each way arrives exactly once; his search is `found`, no request waits, `invite.list` is empty | the request 300 s from the search; contacts 600 s, conversation 300 s, texts 300 s |
+| NE8 | Alice's box is `off` at first; she switches it to `daily`; Bob, who has her npub and nothing else, looks for her (`search.start` with name and note, `placing`); she looks at her requests (`box.screen`): his is there as he wrote it; when it is on all its days (his `search.list`: `kept`) she accepts; both get `enrollment.established` and one 1:1 conversation; a text each way arrives exactly once; his search is `found`, no request waits, `invite.list` is empty | the request 300 s from the search, on all its days 300 s from it; contacts 600 s, conversation 300 s, texts 300 s |
 | NE9 | Bob's node says the request is wiped; read by a stranger through `netdb.get`, no slot of today and the seven days ahead has a cell left in its newest record, and at least the eight records it was in are there; `step_errors` 0 on both; both `inimd` stop with exit 0 | wiped 420 s |
 
 Evidence: `core-evidence.sh` C1 lists the tests of the rows W9, W10, U3,
@@ -664,6 +664,31 @@ drops tunnel build messages of one neighbour beyond six in half a second
 and on four routers that burst also cost Alice's first link its new tunnel,
 so its LeaseSet ended 15 s before the next one. SD4's longer way had moved
 the burst into the half minute in which that link renews.
+
+### NE8 and a yes that comes early (2026-12-27)
+
+Run [52123303624](https://github.com/kidulinim/inim/actions/runs/52123303624)
+(`d8f0c42`) had NE9 FAIL alone: nothing of the request was left, as it must be,
+but there were six records to look into and the row asks for eight.
+
+Bob puts his request on eight days, three at a time, for about a minute. Alice
+looks every two minutes at a moment of her own. In the sixteen runs before she
+found it with her second look, 121 to 122 s after he began. In this one it was
+the first, after 6.5 s; the test said yes at once, 17 s later they had each
+other, and the search ended with three of the eight days written. The program
+was right: it writes no more days for somebody who is found, and wipes those it
+wrote. Now she says yes when the request is on all its days. What comes of a
+search that ends while it is still being placed is BK4's (`inim-node`,
+`tests/keeper.rs`), at every 1.7 s of the first minute.
+
+On the stand, her first look put off by some seconds so that it finds him:
+
+| Test | First look | Found after | Records | |
+|---|---|---|---|---|
+| before | 8 s | 9.0 s | 12, contacts took 28.7 s | PASS by luck |
+| now | 8 s | 9.0 s | 16 | PASS |
+| now | 4 s | 5.0 s | 16 | PASS |
+| now | at once | 121.0 s | 16 | PASS |
 
 ### TN5 and the last hour of a day (2026-12-27)
 

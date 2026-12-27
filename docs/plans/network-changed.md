@@ -194,6 +194,7 @@ Machine: 2 cores, loopback, 25 December 2026.
 | [52006483813](https://github.com/kidulinim/inim/actions/runs/52006483813) (`b34fac3`) | red in the unit tests: `test-network-changed`, regular image, the child with names (NC8, NC9). The router's code was that of the run before |
 | [52020755082](https://github.com/kidulinim/inim/actions/runs/52020755082) (`194f291`) | `build-i2pd-fork`: passed, 31 patches, both images, all modes, none repeated |
 | [52020755074](https://github.com/kidulinim/inim/actions/runs/52020755074) (`194f291`) | `build-core`: C1 ... C9 passed with 507 tests, P1 ... P18 but P14: row TN5, a record that runs out at 23:10 UTC ([p4-test-matrix.md](p4-test-matrix.md), 2026-12-27) |
+| [52123303624](https://github.com/kidulinim/inim/actions/runs/52123303624) (`d8f0c42`) | `build-core`: C1 ... C9 passed, P1 ... P18 but P15: row NE9, whose number of records hung on how soon a request was found ([p4-test-matrix.md](p4-test-matrix.md), 2026-12-27) |
 
 **The second one** was the test's fault. It polled two things a change does one
 after another. A pause first says that the transports do not run, then ends the
@@ -220,3 +221,21 @@ the SHA-256 of the one in run 51983215973.
 
 The workflow writes the unit tests' stderr into build.log too: a check that
 fails says there which one it was. In that run it was not in the record.
+
+### The commit on `main`
+
+No single run is green in every part, and `main` moves to this commit all the
+same, by decision of the first expert. All that is the program has been the
+same since `5c7601e`: after it only tests, the probe of the stand, one workflow
+and documents changed, and the router built from the patches is the same file.
+Each part has passed on it:
+
+| Part | Passed at |
+|---|---|
+| `core`, C1 ... C9 | `5c7601e`, `194f291`, `d8f0c42` |
+| `p4`, P1 ... P18 | `5c7601e` |
+| `build-i2pd-fork`: unit tests of both images, all modes | `194f291`; router SHA-256 `f0a951be...` as at `5c7601e` |
+| `real-net`, `real-net-hidden` | `5c7601e` |
+
+What failed in the four runs were four checks, one a run (`lsq1`, a unit test,
+TN5, NE9), each mended with its cause shown. The run of this commit is the confirmation, not the gate.
