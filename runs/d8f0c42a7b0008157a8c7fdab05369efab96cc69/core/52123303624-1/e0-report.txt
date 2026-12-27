@@ -1,0 +1,240 @@
+E0-1a MDK packages ["cgka-engine", "cgka-traits", "fs-private", "marmot-forensics", "media-store", "storage-sqlite"]; openmls 0.10.0-rc.1; sqlcipher-src 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2; nostr 0.45.7
+E0-1c MDK packages ["cgka-engine", "cgka-traits", "fs-private", "marmot-forensics", "media-store", "storage-sqlite"] from the fork 64f6d470c (v0.23.0-inim.2); fork = v0.23.0 (64d29df98) + 0001-witness-completeness.patch (41538 diff bytes) + 0002-own-sender-ratchet-after-rebuild.patch (12111 diff bytes)
+E0-1b inim-mls normal closure: 201 crates, no tokio
+E0-2a components present: ["0x0001", "0x8001", "0x8003", "0x800c"]; epoch 1
+E0-2b carol's outcome for the post-removal message: Some(Ingested(LocalState { state: Removed }))
+E0-3 names ["from bob", "from bob", "from bob"], epochs [2, 2, 2] (start 1), wakeups the engine asked for (ms): [200, 200, 200, 200, 200, 200]
+E0-4a duplicate frame outcome: Ingested(Ignored { category: Duplicate })
+E0-4e kills during the workload (s+ms after spawn, r+ms after H4) ["r+18", "s+185", "s+150", "s+183", "s+30", "r+125", "s+184", "r+90", "s+92", "r+85", "r+110", "r+13", "r+19", "r+78", "r+66"]; later kills 0; runs 16; final run 4.2s; PASS epoch=7 name=r59 msgs_to_bob=30 msgs_to_alice=24 starts_alice=10 starts_bob=10 repeat_projection_alice=0 repeat_projection_bob=2 pending_commit_recovered_alice=0 pending_commit_recovered_bob=0
+
+E0-6 n=2: KeyPackage 448 B; founding Welcome max 1185 B (total 1185 B, 1 Welcomes) in 24 ms; 10-byte message 380 B; invite-one commit 1149 B, its Welcome 1589 B in 9 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 16960 ms, message send 6 ms
+E0-5 components present: ["0x0001", "0x8001", "0x8003", "0x800c"]; scanned 10 blobs (KeyPackages, Welcomes, commits, messages)
+E0-6 n=32: KeyPackage 448 B; founding Welcome max 11537 B (total 357647 B, 31 Welcomes) in 74 ms; 10-byte message 380 B; invite-one commit 3749 B, its Welcome 11941 B in 12 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 102149 ms, message send 21 ms
+E0-6 n=100: KeyPackage 448 B; founding Welcome max 34529 B (total 3418371 B, 99 Welcomes) in 284 ms; 10-byte message 380 B; invite-one commit 9361 B, its Welcome 34865 B in 23 ms; I2CP limit 62686 B: Welcome fits, commit fits; setup 322412 ms, message send 79 ms
+V10 d moved to A1, came back to B1 at epoch 2; b heard d's first, second and third: [true, true, true]; refused []
+fork apply_before_heal=true posters=["carol"] extra=0 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "0fd8f43d"), ("bob: from bob", 2, "ccd4ce45"), ("carol: from alice", 2, "0fd8f43d"), ("dave: from bob", 2, "ccd4ce45")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), epoch: EpochId(1) }))",
+    "carol->dave group: Some(Ingested(TransportDeferred { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), lineage: ContestedFork }))",
+    "carol->bob group: Some(Ingested(TransportDeferred { group_id: GroupId(12df6fb963b3ae5788ffd9f210358bab), lineage: ContestedFork }))",
+]
+  after heal  [("alice: from alice", 2, "0fd8f43d"), ("bob: from alice", 2, "0fd8f43d"), ("carol: from alice", 2, "0fd8f43d"), ("dave: from alice", 2, "0fd8f43d")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+fork apply_before_heal=true posters=["alice", "bob", "carol", "dave"] extra=0 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "06a16bcd"), ("bob: from bob", 2, "75aaa031"), ("carol: from alice", 2, "06a16bcd"), ("dave: from bob", 2, "75aaa031")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), epoch: EpochId(1) }))",
+    "alice->dave group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "alice->bob group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "bob->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "bob->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "carol->dave group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "carol->bob group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "dave->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+    "dave->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(0ca803a5ab249c2a3003e5a286b0988c), lineage: ContestedFork }))",
+]
+  after heal  [("alice: from bob", 2, "75aaa031"), ("bob: from bob", 2, "75aaa031"), ("carol: from bob", 2, "75aaa031"), ("dave: from bob", 2, "75aaa031")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+winning-branch message, deeper=false: after heal [("alice: from bob", 2, "f3bff7ad"), ("bob: from bob", 2, "f3bff7ad"), ("carol: from bob", 2, "f3bff7ad"), ("dave: from bob", 2, "f3bff7ad")]; has Dave's message [("alice", true), ("carol", true)]
+  at heal [
+    "dave->alice: Some(Ingested(TransportDeferred { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), lineage: Uncontested }))",
+    "dave->carol: Some(Ingested(TransportDeferred { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), lineage: Uncontested }))",
+    "alice->dave: Some(Ingested(Buffered { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), epoch: EpochId(1) }))",
+    "alice->bob: Some(Ingested(Buffered { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), epoch: EpochId(1) }))",
+    "bob->alice: Some(Ingested(Buffered { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), epoch: EpochId(1) }))",
+    "bob->carol: Some(Ingested(Buffered { group_id: GroupId(557db91ef1f36ac29b35ed35a87a75fa), epoch: EpochId(1) }))",
+]
+fork child first: merged=true
+  before heal [("alice: from alice", 2, "ff4fb864"), ("bob: from bob 2", 3, "6ef2cb7b"), ("carol: from alice", 2, "ff4fb864"), ("dave: from bob 2", 3, "6ef2cb7b")]
+  at heal     [
+    "alice->dave #1: Some(Ingested(TransportDeferred { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), lineage: Uncontested }))",
+    "alice->bob #1: Some(Ingested(TransportDeferred { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), lineage: Uncontested }))",
+    "bob->alice #1: Some(Ingested(TransportDeferred { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), lineage: Uncontested }))",
+    "bob->carol #1: Some(Ingested(TransportDeferred { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), lineage: Uncontested }))",
+    "bob->alice #0: Some(Ingested(Buffered { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), epoch: EpochId(1) }))",
+    "bob->carol #0: Some(Ingested(Buffered { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), epoch: EpochId(1) }))",
+    "alice->dave (rest): Some(Ingested(Buffered { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), epoch: EpochId(1) }))",
+    "alice->bob (rest): Some(Ingested(Buffered { group_id: GroupId(d0f6b872d98d501a6c6b0665e6798a2a), epoch: EpochId(1) }))",
+]
+  after heal  [("alice: from bob 2", 3, "6ef2cb7b"), ("bob: from bob 2", 3, "6ef2cb7b"), ("carol: from bob 2", 3, "6ef2cb7b"), ("dave: from bob 2", 3, "6ef2cb7b")]
+fork child first, node timing: merged=true
+  at heal     [
+    "t=0 alice->dave: Some(Ingested(TransportDeferred { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), lineage: Uncontested }))",
+    "t=0 dave asks for a cutoff in 200 ms",
+    "t=11000 bob->alice: Some(Ingested(TransportDeferred { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), lineage: Uncontested }))",
+    "t=11000 alice asks for a cutoff in 200 ms",
+    "t=11015 bob->carol: Some(Ingested(TransportDeferred { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), lineage: Uncontested }))",
+    "t=11015 carol asks for a cutoff in 200 ms",
+    "t=26000 alice->bob: Some(Ingested(TransportDeferred { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), lineage: Uncontested }))",
+    "t=26000 bob asks for a cutoff in 200 ms",
+    "t=51500 bob->alice: Some(Ingested(Buffered { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), epoch: EpochId(1) }))",
+    "t=51500 alice asks for a cutoff in 200 ms",
+    "t=51700 alice asks for a cutoff in 200 ms",
+    "t=51900 alice asks for a cutoff in 200 ms",
+    "t=52100 alice asks for a cutoff in 200 ms",
+    "t=52300 alice asks for a cutoff in 200 ms",
+    "t=52500 alice asks for a cutoff in 200 ms",
+    "t=64300 bob->carol: Some(Ingested(Buffered { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), epoch: EpochId(1) }))",
+    "t=64300 carol asks for a cutoff in 200 ms",
+    "t=64500 carol asks for a cutoff in 200 ms",
+    "t=64700 carol asks for a cutoff in 200 ms",
+    "t=64900 carol asks for a cutoff in 200 ms",
+    "t=65100 carol asks for a cutoff in 200 ms",
+    "t=65300 carol asks for a cutoff in 200 ms",
+    "t=73000 alice->dave: Some(Ingested(Buffered { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), epoch: EpochId(1) }))",
+    "t=73000 dave asks for a cutoff in 200 ms",
+    "t=73200 dave asks for a cutoff in 200 ms",
+    "t=73400 dave asks for a cutoff in 200 ms",
+    "t=73600 dave asks for a cutoff in 200 ms",
+    "t=73800 dave asks for a cutoff in 200 ms",
+    "t=74000 dave asks for a cutoff in 200 ms",
+    "t=82600 alice->bob: Some(Ingested(Buffered { group_id: GroupId(3b24c7515ae1f7ff5c547c3b8f714ace), epoch: EpochId(1) }))",
+    "t=82600 bob asks for a cutoff in 200 ms",
+    "t=82800 bob asks for a cutoff in 200 ms",
+    "t=83000 bob asks for a cutoff in 200 ms",
+    "t=83200 bob asks for a cutoff in 200 ms",
+    "t=83400 bob asks for a cutoff in 200 ms",
+    "t=83600 bob asks for a cutoff in 200 ms",
+]
+  after heal  [("alice: from bob 2", 3, "2cbed835"), ("bob: from bob 2", 3, "2cbed835"), ("carol: from bob 2", 3, "2cbed835"), ("dave: from bob 2", 3, "2cbed835")]
+fork apply_before_heal=false posters=[] extra=0 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "e6a8902b"), ("bob: from bob", 2, "7a2b380f"), ("carol: e0", 1, "2db66f57"), ("dave: e0", 1, "2db66f57")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(a6acb207a1487a3f95a578423c151f20), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(a6acb207a1487a3f95a578423c151f20), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(a6acb207a1487a3f95a578423c151f20), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(a6acb207a1487a3f95a578423c151f20), epoch: EpochId(1) }))",
+]
+  after heal  [("alice: from bob", 2, "7a2b380f"), ("bob: from bob", 2, "7a2b380f"), ("carol: from bob", 2, "7a2b380f"), ("dave: from bob", 2, "7a2b380f")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+fork apply_before_heal=true posters=[] extra=1 reverse=true staggered=false: merged=true
+  before heal [("alice: from alice", 2, "6e1c2ce7"), ("bob: from bob 2", 3, "1dbbaf6f"), ("carol: from alice", 2, "6e1c2ce7"), ("dave: from bob 2", 3, "1dbbaf6f")]
+  at heal     [
+    "bob->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), lineage: Uncontested }))",
+    "bob->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), lineage: Uncontested }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), epoch: EpochId(1) }))",
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(a4a3b2b71e0ad959562b984e32daef95), epoch: EpochId(1) }))",
+]
+  after heal  [("alice: from bob 2", 3, "1dbbaf6f"), ("bob: from bob 2", 3, "1dbbaf6f"), ("carol: from bob 2", 3, "1dbbaf6f"), ("dave: from bob 2", 3, "1dbbaf6f")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+fork apply_before_heal=true posters=["alice"] extra=1 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "1d50a159"), ("bob: from bob 2", 3, "c36cfbfe"), ("carol: from alice", 2, "1d50a159"), ("dave: from bob 2", 3, "c36cfbfe")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), lineage: ContestedFork }))",
+    "bob->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), lineage: ContestedFork }))",
+    "alice->dave group: Some(Ingested(TransportDeferred { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), lineage: ContestedFork }))",
+    "alice->bob group: Some(Ingested(TransportDeferred { group_id: GroupId(cc1968e4ce8ec556c5474916b8213cb6), lineage: ContestedFork }))",
+]
+  after heal  [("alice: from bob 2", 3, "c36cfbfe"), ("bob: from bob 2", 3, "c36cfbfe"), ("carol: from bob 2", 3, "c36cfbfe"), ("dave: from bob 2", 3, "c36cfbfe")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+winning-branch message, deeper=true: after heal [("alice: from bob 2", 3, "d22626e0"), ("bob: from bob 2", 3, "d22626e0"), ("carol: from bob 2", 3, "d22626e0"), ("dave: from bob 2", 3, "d22626e0")]; has Dave's message [("alice", true), ("carol", true)]
+  at heal [
+    "dave->alice: Some(Ingested(TransportDeferred { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), lineage: Uncontested }))",
+    "dave->carol: Some(Ingested(TransportDeferred { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), lineage: Uncontested }))",
+    "alice->dave: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(1) }))",
+    "alice->bob: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(1) }))",
+    "bob->alice: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(1) }))",
+    "bob->carol: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(1) }))",
+    "bob->alice: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(2) }))",
+    "bob->carol: Some(Ingested(Buffered { group_id: GroupId(22b47639d7aa33737f55a6f89c14843e), epoch: EpochId(2) }))",
+]
+fork apply_before_heal=true posters=[] extra=0 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "53de450e"), ("bob: from bob", 2, "0c5fbd82"), ("carol: from alice", 2, "53de450e"), ("dave: from bob", 2, "0c5fbd82")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(e9ce24ff5ab28aebaa48443833882c16), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(e9ce24ff5ab28aebaa48443833882c16), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(e9ce24ff5ab28aebaa48443833882c16), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(e9ce24ff5ab28aebaa48443833882c16), epoch: EpochId(1) }))",
+]
+  after heal  [("alice: from bob", 2, "0c5fbd82"), ("bob: from bob", 2, "0c5fbd82"), ("carol: from bob", 2, "0c5fbd82"), ("dave: from bob", 2, "0c5fbd82")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+fork apply_before_heal=true posters=["dave"] extra=0 reverse=false staggered=false: merged=true
+  before heal [("alice: from alice", 2, "ba0dfa2e"), ("bob: from bob", 2, "c1fbfc2b"), ("carol: from alice", 2, "ba0dfa2e"), ("dave: from bob", 2, "c1fbfc2b")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), epoch: EpochId(1) }))",
+    "dave->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), lineage: ContestedFork }))",
+    "dave->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(e844b3395c42a13053eff59f8f82ee45), lineage: ContestedFork }))",
+]
+  after heal  [("alice: from bob", 2, "c1fbfc2b"), ("bob: from bob", 2, "c1fbfc2b"), ("carol: from bob", 2, "c1fbfc2b"), ("dave: from bob", 2, "c1fbfc2b")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+fork parent first, node timing: merged=true
+  at heal     [
+    "t=0 alice->dave: Some(Ingested(TransportDeferred { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), lineage: Uncontested }))",
+    "t=0 dave asks for a cutoff in 200 ms",
+    "t=600 alice->bob: Some(Ingested(TransportDeferred { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), lineage: Uncontested }))",
+    "t=600 bob asks for a cutoff in 200 ms",
+    "t=44400 bob->alice: Some(Ingested(Buffered { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), epoch: EpochId(1) }))",
+    "t=44400 alice asks for a cutoff in 200 ms",
+    "t=44600 alice asks for a cutoff in 200 ms",
+    "t=44800 alice asks for a cutoff in 200 ms",
+    "t=45000 alice asks for a cutoff in 200 ms",
+    "t=45200 alice asks for a cutoff in 200 ms",
+    "t=45400 alice asks for a cutoff in 200 ms",
+    "t=48000 bob->carol: Some(Ingested(Buffered { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), epoch: EpochId(1) }))",
+    "t=48000 carol asks for a cutoff in 200 ms",
+    "t=48200 carol asks for a cutoff in 200 ms",
+    "t=48400 carol asks for a cutoff in 200 ms",
+    "t=48600 carol asks for a cutoff in 200 ms",
+    "t=48800 carol asks for a cutoff in 200 ms",
+    "t=49000 carol asks for a cutoff in 200 ms",
+    "t=56500 alice->dave: Some(Ingested(Buffered { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), epoch: EpochId(1) }))",
+    "t=56500 dave asks for a cutoff in 200 ms",
+    "t=56700 dave asks for a cutoff in 200 ms",
+    "t=56900 dave asks for a cutoff in 200 ms",
+    "t=57100 dave asks for a cutoff in 200 ms",
+    "t=57300 dave asks for a cutoff in 200 ms",
+    "t=57500 dave asks for a cutoff in 200 ms",
+    "t=58200 bob->alice: Some(Ingested(TransportDeferred { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), lineage: ContestedFork }))",
+    "t=58200 alice asks for a cutoff in 200 ms",
+    "t=58400 alice asks for a cutoff in 200 ms",
+    "t=58600 alice asks for a cutoff in 200 ms",
+    "t=58800 alice asks for a cutoff in 200 ms",
+    "t=59000 alice asks for a cutoff in 200 ms",
+    "t=59200 alice asks for a cutoff in 200 ms",
+    "t=60300 alice->bob: Some(Ingested(Buffered { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), epoch: EpochId(1) }))",
+    "t=60300 bob asks for a cutoff in 200 ms",
+    "t=60500 bob asks for a cutoff in 200 ms",
+    "t=60700 bob asks for a cutoff in 200 ms",
+    "t=60900 bob asks for a cutoff in 200 ms",
+    "t=61100 bob asks for a cutoff in 200 ms",
+    "t=61300 bob asks for a cutoff in 200 ms",
+    "t=67800 bob->carol: Some(Ingested(TransportDeferred { group_id: GroupId(b88d6074d8343020e73d4f51fb41aa43), lineage: ContestedFork }))",
+    "t=67800 carol asks for a cutoff in 200 ms",
+    "t=68000 carol asks for a cutoff in 200 ms",
+    "t=68200 carol asks for a cutoff in 200 ms",
+    "t=68400 carol asks for a cutoff in 200 ms",
+    "t=68600 carol asks for a cutoff in 200 ms",
+    "t=68800 carol asks for a cutoff in 200 ms",
+]
+  after heal  [("alice: from bob 2", 3, "b1dace34"), ("bob: from bob 2", 3, "b1dace34"), ("carol: from bob 2", 3, "b1dace34"), ("dave: from bob 2", 3, "b1dace34")]
+fork apply_before_heal=true posters=["alice"] extra=1 reverse=false staggered=true: merged=true
+  before heal [("alice: from alice", 2, "583d6af0"), ("bob: from bob 2", 3, "7e801f1c"), ("carol: from alice", 2, "583d6af0"), ("dave: from bob 2", 3, "7e801f1c")]
+  at heal     [
+    "alice->dave group: Some(Ingested(Buffered { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), epoch: EpochId(1) }))",
+    "alice->bob group: Some(Ingested(Buffered { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(Buffered { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), epoch: EpochId(1) }))",
+    "bob->carol group: Some(Ingested(Buffered { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), epoch: EpochId(1) }))",
+    "bob->alice group: Some(Ingested(TransportDeferred { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), lineage: ContestedFork }))",
+    "bob->carol group: Some(Ingested(TransportDeferred { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), lineage: ContestedFork }))",
+    "alice->dave group: Some(Ingested(TransportDeferred { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), lineage: ContestedFork }))",
+    "alice->bob group: Some(Ingested(TransportDeferred { group_id: GroupId(4223693d6f88aa8bab3daf526dd88f6f), lineage: ContestedFork }))",
+]
+  after heal  [("alice: from bob 2", 3, "7e801f1c"), ("bob: from bob 2", 3, "7e801f1c"), ("carol: from bob 2", 3, "7e801f1c"), ("dave: from bob 2", 3, "7e801f1c")]
+  lifecycle   ["Some(Stable)", "Some(Stable)", "Some(Stable)", "Some(Stable)"]
+V8 before the heal ["a: A2@3", "b: B3@4", "c: A2@3", "d: B3@4"]; after it ["a: B3@4", "b: B3@4", "c: B3@4", "d: B3@4"]
