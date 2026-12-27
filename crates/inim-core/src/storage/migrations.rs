@@ -123,6 +123,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "group_log",
         sql: include_str!("../../migrations/0017_group_log.sql"),
     },
+    Migration {
+        version: 18,
+        name: "approvals",
+        sql: include_str!("../../migrations/0018_approvals.sql"),
+    },
 ];
 
 /// Highest schema version this build knows.

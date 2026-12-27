@@ -52,6 +52,8 @@ pub enum Scope {
 pub struct NewRight {
     pub capability: String,
     pub scope: Scope,
+    /// Whatever changes something waits for a yes (migration 18).
+    pub ask: bool,
     /// Whose 1:1 conversation it is, for display.
     pub npub: Option<[u8; 32]>,
     /// `None`: as long as the token.
@@ -63,6 +65,7 @@ pub struct Right {
     pub id: i64,
     pub capability: String,
     pub scope: Scope,
+    pub ask: bool,
     pub npub: Option<[u8; 32]>,
     pub created_at: u64,
     pub expires_at: Option<u64>,
@@ -245,8 +248,8 @@ fn insert_right(conn: &Connection, now: u64, agent: &AgentId, r: &NewRight) -> R
     };
     conn.execute(
         "INSERT INTO agent_permissions
-           (agent, capability, scope, conversation, npub, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+           (agent, capability, scope, conversation, npub, created_at, expires_at, ask)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             &agent[..],
             r.capability,
@@ -254,13 +257,15 @@ fn insert_right(conn: &Connection, now: u64, agent: &AgentId, r: &NewRight) -> R
             conversation,
             r.npub.as_ref().map(|n| &n[..]),
             now as i64,
-            r.expires_at.map(|t| t as i64)
+            r.expires_at.map(|t| t as i64),
+            r.ask
         ],
     )?;
     Ok(Right {
         id: conn.last_insert_rowid(),
         capability: r.capability.clone(),
         scope: r.scope.clone(),
+        ask: r.ask,
         npub: r.npub,
         created_at: now,
         expires_at: r.expires_at,
@@ -429,7 +434,8 @@ pub fn load(conn: &Connection, all: bool) -> Result<Vec<Agent>> {
         });
     }
     let mut st = conn.prepare(
-        "SELECT agent, id, capability, scope, conversation, npub, created_at, expires_at, revoked_at
+        "SELECT agent, id, capability, scope, conversation, npub, created_at, expires_at,
+                revoked_at, ask
          FROM agent_permissions WHERE ?1 OR revoked_at IS NULL ORDER BY id",
     )?;
     let mut rows = st.query([all])?;
@@ -449,6 +455,7 @@ pub fn load(conn: &Connection, all: bool) -> Result<Vec<Agent>> {
             id: r.get(1)?,
             capability: r.get(2)?,
             scope,
+            ask: r.get(9)?,
             npub: r
                 .get::<_, Option<Vec<u8>>>(5)?
                 .and_then(|v| v.try_into().ok()),

@@ -63,6 +63,9 @@ pub struct ErrorData {
     /// With `permission_denied`: the capability that is lacking, or `owner`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
+    /// With `approval_required`: what waits for a yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, thiserror::Error)]
@@ -71,7 +74,7 @@ pub struct RpcError {
     pub code: i64,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<ErrorData>,
+    pub data: Option<Box<ErrorData>>,
 }
 
 impl RpcError {
@@ -80,12 +83,13 @@ impl RpcError {
         RpcError {
             code: rpc_code(code),
             message: message.into(),
-            data: Some(ErrorData {
+            data: Some(Box::new(ErrorData {
                 code: code.to_owned(),
                 retry_after_s: None,
                 reason: None,
                 needs: None,
-            }),
+                approval: None,
+            })),
         }
     }
 
@@ -128,6 +132,19 @@ impl RpcError {
         );
         if let Some(d) = e.data.as_mut() {
             d.needs = Some(needs.to_owned());
+        }
+        e
+    }
+
+    /// A call whose result is not kept waits for a yes: make it again when
+    /// `approval` is resolved.
+    pub fn approval_required(approval: &str) -> Self {
+        let mut e = RpcError::app(
+            "approval_required",
+            format!("this needs the owner's yes ({approval}); after it, call again"),
+        );
+        if let Some(d) = e.data.as_mut() {
+            d.approval = Some(approval.to_owned());
         }
         e
     }
@@ -181,6 +198,7 @@ pub fn rpc_code(app: &str) -> i64 {
         "engine" => -31021,
         "permission_denied" => -31022,
         "idempotency_conflict" => -31023,
+        "approval_required" => -31024,
         _ => -31000,
     }
 }
@@ -221,6 +239,7 @@ pub const ERROR_CODES: &[&str] = &[
     "engine",
     "permission_denied",
     "idempotency_conflict",
+    "approval_required",
 ];
 
 #[derive(Debug, Serialize)]
@@ -508,6 +527,27 @@ pub const METHODS: &[MethodSpec] = &[
         "revoke one right of an agent, or its token: its connections end",
     ),
     m("agents.renew", true, "set a new end for an agent's token"),
+    // Phase 6 patch P6.3a (ADR-015 §9): what waits for a yes.
+    m(
+        "approvals.list",
+        false,
+        "what waits for a decision: requests, transport offers, calls of agents; an agent sees its own calls",
+    ),
+    m(
+        "approvals.state",
+        false,
+        "what became of a call that had to wait",
+    ),
+    m(
+        "approvals.resolve",
+        true,
+        "yes or no to a request, an offer or a call of an agent",
+    ),
+    m(
+        "approvals.withdraw",
+        true,
+        "an agent takes back a call of its own that still waits",
+    ),
 ];
 
 const fn m(name: &'static str, mutating: bool, summary: &'static str) -> MethodSpec {
@@ -525,7 +565,8 @@ pub fn method_spec(name: &str) -> Option<&'static MethodSpec> {
 
 /// The methods as `describe` lists them: with who may call each
 /// (`capabilities`: `["owner"]`, `[]` for every agent, or those of which one
-/// is enough).
+/// is enough), and whether it waits for a yes when that right is one that asks
+/// (`asks`).
 pub fn methods_json() -> Vec<Value> {
     METHODS
         .iter()
@@ -536,6 +577,7 @@ pub fn methods_json() -> Vec<Value> {
                 "secret_params": m.secret_params,
                 "summary": m.summary,
                 "capabilities": agents::need(m.name).names(),
+                "asks": agents::waits(m.name),
             })
         })
         .collect()
@@ -788,7 +830,7 @@ mod tests {
             confirmation_required profile_header_invalid schema_too_new storage_integrity
             sqlcipher_unavailable unsupported storage io no_router refused not_found
             no_conversation ambiguous_conversation node_failed access_revoked engine
-            permission_denied idempotency_conflict";
+            permission_denied idempotency_conflict approval_required";
         assert_eq!(ERROR_CODES, NAMES.split_whitespace().collect::<Vec<_>>());
         let standard = [-32700, -32600, -32601, -32602, -32603];
         for (c, want) in ERROR_CODES.iter().zip(standard) {
@@ -803,6 +845,7 @@ mod tests {
             ("access_revoked", -31020),
             ("permission_denied", -31022),
             ("idempotency_conflict", -31023),
+            ("approval_required", -31024),
         ] {
             assert_eq!(rpc_code(c), n, "{c}");
         }

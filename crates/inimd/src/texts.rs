@@ -9,11 +9,11 @@
 //! the message, or nobody has ever had it.
 
 use inim_core::agents::AgentId;
-use inim_core::texts::{self, KeyUse, MessageId, NewText};
+use inim_core::texts::{self, MessageId, NewText};
 use inim_ipc::{RpcError, SendParams, WithdrawParams, parse_params};
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_node::profile::INIM_APP_KIND;
-use inim_node::{Delivery, DeliveryState, Node, NodeError, Npub};
+use inim_node::{Delivery, DeliveryState, MAX_APP_PAYLOAD, Node, NodeError, Npub};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
@@ -76,8 +76,20 @@ fn new_text(me: &Npub, created_at: u64, text: &str) -> Result<MarmotAppEvent, Rp
     ))
 }
 
+/// Refuses a text that the node would refuse for its length: it is not to
+/// wait for a yes in vain.
+pub fn may_be_sent(n: &Node, now: u64, text: &str) -> Result<(), RpcError> {
+    let event = new_text(&n.npub(), now / 1000, text)?;
+    let len = event.encode().map(|e| e.len());
+    if len.is_ok_and(|l| l <= MAX_APP_PAYLOAD) {
+        Ok(())
+    } else {
+        Err(node_err(NodeError::Refused("frame_too_large")))
+    }
+}
+
 /// Whether the node has this text of mine.
-fn is_there(n: &Node, group: &[u8], id: &MessageId) -> Result<bool, NodeError> {
+pub fn is_there(n: &Node, group: &[u8], id: &MessageId) -> Result<bool, NodeError> {
     let kind = n.db().own_kind(group, &hex::encode(id))?;
     Ok(kind.is_some_and(|k| k != INIM_APP_KIND))
 }
@@ -125,19 +137,19 @@ fn answer(group: &[u8], app: &str, state: &str, repeated: bool, d: &[Delivery]) 
 }
 
 /// Whether `to` names the conversation the key was used in: its group id or,
-/// of a contact's conversation, the npub, also when that npub names a newer
-/// one by now.
-fn names(to: &str, k: &KeyUse) -> bool {
+/// of a contact's conversation (`peer`), the npub, also when that npub names a
+/// newer one by now.
+pub fn names(to: &str, group: &[u8], peer: Option<&Npub>) -> bool {
     let to = to.trim();
     if to.starts_with("npub1") {
-        k.peer.is_some() && parse_npub(to).ok() == k.peer
+        peer.is_some() && parse_npub(to).ok().as_ref() == peer
     } else {
-        hex::decode(to).is_ok_and(|g| g == k.conversation)
+        hex::decode(to).is_ok_and(|g| g == group)
     }
 }
 
 /// The contact whose conversation `group` is: the npub names it too.
-fn contact_of(n: &Node, group: &[u8]) -> Result<Option<Npub>, RpcError> {
+pub fn contact_of(n: &Node, group: &[u8]) -> Result<Option<Npub>, RpcError> {
     let Some(k) = peer_of(n, group) else {
         return Ok(None);
     };
@@ -199,7 +211,7 @@ impl Gate {
         // Of a text that is forgotten nobody can say any more whether it was
         // this one: its key sends nothing, whatever comes with it.
         let same = !there || k.is_for(&p.text);
-        Ok(if same && names(&p.to, &k) {
+        Ok(if same && names(&p.to, &k.conversation, k.peer.as_ref()) {
             Asked::Before(Known {
                 group: k.conversation,
                 id: k.message,

@@ -831,6 +831,7 @@ impl Daemon {
         let dir = paths.dir.clone();
         let core = Arc::new(Mutex::new(core));
         let events = Arc::new(EventLog::new(core.clone()));
+        let agents = Arc::new(Agents::new(None));
         let node = attached.then(|| {
             let net = crate::node_host::NetConfig {
                 i2cp: dir.join("none-i2cp.sock"),
@@ -839,7 +840,8 @@ impl Daemon {
                 lane_keys: inim_node::LANE_KEYS,
                 mode: "attached",
             };
-            Arc::new(NodeHost::new(net, paths, events.clone()))
+            let gate = Gate::of(agents.clone(), core.clone(), events.clone());
+            Arc::new(NodeHost::new(net, paths, gate))
         });
         Arc::new(Daemon {
             core,
@@ -852,7 +854,7 @@ impl Daemon {
             events,
             life: tokio::sync::Mutex::new(()),
             serving: AtomicUsize::new(0),
-            agents: Arc::new(Agents::new(None)),
+            agents,
         })
     }
 
@@ -862,6 +864,7 @@ impl Daemon {
         let right = |c: &&str| NewRight {
             capability: (*c).into(),
             scope: Scope::None,
+            ask: false,
             npub: None,
             expires_at: None,
         };

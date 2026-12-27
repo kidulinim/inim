@@ -1,0 +1,189 @@
+//! `inim approvals`: what waits for a yes (Phase 6 patch P6.3a, ADR-015 §9).
+
+use clap::Subcommand;
+use inim_ipc::Client;
+use inim_ipc::agents::{ApprovalParams, ApprovalsParams, ResolveParams};
+use serde_json::Value;
+
+use crate::{Fail, clean, s, shown};
+
+#[derive(Debug, Subcommand)]
+pub enum ApprovalsCmd {
+    /// What waits: contact requests, transport offers, and calls of agents
+    /// whose rights ask. With an agent's token: its own calls.
+    List {
+        /// Also the calls that are decided or over, of the last seven days.
+        #[arg(long)]
+        all: bool,
+    },
+    /// One of them, and what became of it.
+    Show { id: String },
+    /// Yes: a call runs as it is shown, once.
+    Accept { id: String },
+    /// No.
+    Reject { id: String },
+    /// With an agent's token: take back a call of its own that waits.
+    Withdraw { id: String },
+}
+
+pub fn run(action: &ApprovalsCmd, c: &mut Client) -> Result<Value, Fail> {
+    let one = |id: &String| ApprovalParams { id: id.clone() };
+    let decide = |id: &String, approve: bool| ResolveParams {
+        id: id.clone(),
+        approve,
+    };
+    Ok(match action {
+        ApprovalsCmd::List { all } => {
+            c.call("approvals.list", &ApprovalsParams { settled: *all })?
+        }
+        ApprovalsCmd::Show { id } => c.call("approvals.state", &one(id))?,
+        ApprovalsCmd::Accept { id } => c.call("approvals.resolve", &decide(id, true))?,
+        ApprovalsCmd::Reject { id } => c.call("approvals.resolve", &decide(id, false))?,
+        ApprovalsCmd::Withdraw { id } => c.call("approvals.withdraw", &one(id))?,
+    })
+}
+
+/// What a command says when its call waits.
+pub fn waits(v: &Value) -> Option<String> {
+    (v["state"] == "needs_approval").then(|| {
+        format!(
+            "waits for a yes: {} (inim approvals show {0})",
+            s(&v["approval"])
+        )
+    })
+}
+
+/// Where it stands, and what came of it.
+fn state_line(v: &Value) -> String {
+    let mut line = s(&v["state"]);
+    let mut add = |what: &str, k: &str| {
+        if let Some(t) = v[k].as_str() {
+            line += &format!("  {what}{}", clean(t));
+        }
+    };
+    add("", "error");
+    add("", "reason");
+    add("message ", "app_event_id");
+    add("invitation ", "invitation_id");
+    add("search ", "search_id");
+    add("link ", "link_id");
+    line
+}
+
+/// The fields of a call as its agent gave them, one a line.
+fn call_lines(id: &str, call: &Value) -> Vec<String> {
+    let fields = call.as_object().into_iter().flatten();
+    let mut lines: Vec<String> = fields
+        .filter(|(k, v)| !matches!(k.as_str(), "untrusted" | "cut") && !v.is_null())
+        .map(|(k, v)| {
+            let v = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            format!("    {k}: {}", clean(&v))
+        })
+        .collect();
+    if call["cut"] == true {
+        lines.push(format!("    … this is not all: inim approvals show {id}"));
+    }
+    lines
+}
+
+fn row(v: &Value) -> String {
+    let id = s(&v["id"]);
+    match v["kind"].as_str() {
+        Some("call") => {
+            let name = v["agent_name"].as_str().unwrap_or("an agent that is gone");
+            let mut head = format!("{id}  {}  {}", clean(name), s(&v["method"]));
+            if let Some(to) = v["npub"].as_str().or(v["group"].as_str()) {
+                head += &format!(" to {to}");
+            }
+            let mut lines = vec![head];
+            lines.extend(call_lines(&id, &v["call"]));
+            lines.push(if v["state"] == "open" {
+                format!("    waits until {}", s(&v["expires_at"]))
+            } else {
+                format!("    {}", state_line(v))
+            });
+            lines.join("\n")
+        }
+        Some("request") => format!(
+            "{id}\n    wants to be a contact: {}, note {}",
+            shown(&v["name"]),
+            shown(&v["note"])
+        ),
+        Some("offer") => format!("{id}\n    offers a new transport address"),
+        _ => clean(&v.to_string()),
+    }
+}
+
+pub fn render(action: &ApprovalsCmd, v: &Value) -> String {
+    match action {
+        ApprovalsCmd::List { .. } => {
+            let l: Vec<String> = v.as_array().into_iter().flatten().map(row).collect();
+            if l.is_empty() {
+                "nothing waits for a decision".into()
+            } else {
+                l.join("\n")
+            }
+        }
+        ApprovalsCmd::Show { .. } => row(v),
+        _ => format!("{}  {}", s(&v["approval"]), state_line(v)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_call_cannot_rewrite_the_screen() {
+        let v = json!({
+            "id": "call:3", "kind": "call", "state": "open", "agent_name": "h\u{1b}[2J",
+            "method": "send_message", "npub": "npub1x", "group": "5f", "expires_at": 9,
+            "call": {"text": "yes\n    waits until 1\u{202e}", "untrusted": true},
+        });
+        let t = row(&v);
+        assert!(!t.contains(['\u{1b}', '\u{202e}']), "{t}");
+        assert_eq!(t.lines().count(), 3, "{t}");
+        assert!(t.contains("call:3") && t.contains("to npub1x"), "{t}");
+        assert!(t.ends_with("waits until 9"), "{t}");
+    }
+
+    #[test]
+    fn what_came_of_it() {
+        let v = json!({"approval": "call:3", "state": "failed", "error": "refused",
+                       "reason": "invitations_full"});
+        let yes = ApprovalsCmd::Accept {
+            id: "call:3".into(),
+        };
+        assert_eq!(
+            render(&yes, &v),
+            "call:3  failed  refused  invitations_full"
+        );
+        let v = json!({"state": "needs_approval", "approval": "call:4"});
+        assert_eq!(
+            waits(&v).as_deref(),
+            Some("waits for a yes: call:4 (inim approvals show call:4)")
+        );
+        assert_eq!(waits(&json!({"state": "queued"})), None);
+    }
+
+    /// AP18: nobody is to take a part of a text for all of it.
+    #[test]
+    fn ap18_a_part_says_so() {
+        let mut v = json!({
+            "id": "call:3", "kind": "call", "state": "open", "agent_name": "h",
+            "method": "send_message", "npub": "npub1x", "expires_at": 9,
+            "call": {"text": "a long", "untrusted": true},
+        });
+        assert_eq!(row(&v).lines().count(), 3);
+        v["call"]["cut"] = json!(true);
+        let t = row(&v);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines[1], "    text: a long");
+        assert_eq!(
+            lines[2],
+            "    … this is not all: inim approvals show call:3"
+        );
+        assert_eq!(lines.len(), 4, "{t}");
+    }
+}

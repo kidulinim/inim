@@ -282,3 +282,87 @@ reads `node.stopped` while the profile is locked, as before (EL8).
 
 Written before the first CI run of each patch. What each has to show is in
 [p6-plan.md](p6-plan.md) §3 and ADR-015 §9, §10, §12, §13.
+
+## P6.3a — approvals: what an agent may do after a yes
+
+Written 2026-12-25 with the patch, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §9; design: [p6-plan.md](p6-plan.md)
+§10.
+
+**Where the tests are**
+
+| Tests | What they run |
+|---|---|
+| `crates/inimd/src/approvals/tests.rs` (**sim**) | the agent's calls and the decisions on the node's thread, as in P6.1 |
+| `crates/inimd/tests/approvals.rs` (**daemon**) | `inimd` as a process on a profile that has a conversation, as in P6.2a, and `inim` against it |
+| `crates/inim-core/tests/approvals.rs`, `tests/agents.rs` (**core**) | what is kept in the database; the migration |
+| `crates/inim-ipc`, unit tests (**ipc**), `crates/inim-cli`, unit tests | which calls wait; what `inim` shows |
+
+"Waits" means: the answer is `needs_approval` with the number of the approval,
+its end in 7 days and `repeated` `false`. A right "asks" when it was given with
+`ask`.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| AP1 | `ap1_what_waits` (ipc), `ap1_nothing_happens_before_the_yes` (sim) | the table of what waits, written once more: 13 methods, the export among them; every other one does not. An agent whose six rights ask: each of the 12 calls that change something waits; an hour later the owner's contacts, blocked, invitations, searches, links, requests, offers, settings and messages are what they were, and Bob has nothing. What only reads answers the same bytes as to the owner. With `send` for Bob outright and for all asking, a text to Bob is sent at once, one to Carol waits. Without the right a call is refused as before; a right that asks reaches no further than its conversation |
+| AP2 | `ap2_a_yes` (sim) | the owner and an agent with `approvals.resolve` take turns: each of the 12 calls runs, `done`; Bob has the text once, the contact its petname, and so on. A second decision, yes or no: `refused`, `not_waiting`. What came of it is the agent's own: it finds the link of its invitation in `invite.state` as long as somebody can use it, and Dave can; it takes back the invitation, the search and the text at once |
+| AP3 | `ap3_a_no` (sim), `ap3_what_is_left` (core) | after a no, or when the agent has taken it back, the text is in no table; nothing was sent or made; no other decision is taken. The call again with its key, whatever text comes with it: `rejected`, and nobody is asked; with a new key it waits. In the database: whatever the end, the parameters are gone, and there is one end |
+| AP4 | `ap4_only_while_the_right_stands` (sim) | between the question and the yes the token was revoked or has ended, the right was revoked or has ended: the yes is `refused`, the state `expired` with `token_ended` or `right_ended`, the text is in no table; what waits for another right of the agent still waits. The agents hold six invitations: `failed`, `invitations_full`. Bob was removed and has come back: nothing goes into the new conversation, `former_conversation` for a right for all, `right_ended` for one that was for the former one |
+| AP5 | `ap5_a_crash_in_a_yes` (sim), `ap5_killed_at_a_yes` (daemon) | Alice's node dies at each of the four points a text of several datagrams passes, while the yes is carried out: after the next start the state is `done`, that is told once, the key names the message, Bob has the text once. Cut off before the node had the text: it goes. Any other call cut off: `unsure`, `interrupted`, told once to the owner and the agent, and nothing is made. **`inimd` is killed (`SIGKILL`) while it answers a yes, each time a bit later, until 24 calls had no answer**, every third for an invitation, the texts with a key and without one: afterwards the state is `open`, and the yes is given again, or `done`, or for an invitation `unsure`; no text is there twice, none is missing, at most one invitation is made for each; each has one end in the log of events |
+| AP6 | `ap6_who_decides` (sim) | an agent with `approvals.resolve` decides about another's call, not about its own (`refused`, `own_request`) and not about an export; without that right it is refused. For another's call, an export and a number that does not exist, whoever may not know of it gets the same bytes, `not_found`. The agent's list has its own calls, that of who decides all but exports, the owner's all. Only who asked takes a call back. An id that is none: `invalid_params` |
+| AP7 | `ap7_one_list` (sim) | a transport offer, a request by an invitation, one by a public link and two calls are in one list, for the owner and for an agent with `approvals.resolve`; names, notes and calls are `untrusted`; a call shows its text, its conversation and who made it. `approvals.state` shows each as the list does. Yes and no do what `requests.*` and `offers.*` do; then the row is gone, and of who was refused there is nothing in the log of events and the audit log (AC-T-30) |
+| AP8 | `ap8_who_hears` (sim), `ap8_with_the_state` (core) | `approval.required` and `approval.resolved` have the ids, the agent, the method, and no text; the owner gets all, who decides all but those of exports, the agent the ends of its own, another agent none. They go with their conversation. `enrollment.request` carries the id that `approvals.resolve` takes. In the database state and event are written both or neither |
+| AP9 | `ap9_an_end` (sim), `ap9_to_the_second` (core) | 7 days less a second a call can be decided, after 7 days not; ten minutes for the yes to an export. Then it is `expired`, `too_late`, that is told, and the text is in no table; what became of it is known for 7 days. A number is never given twice |
+| AP10 | `ap10_counted_once` (sim), `ap10_how_many_wait` (core) | with 2 texts a minute the third is `rate_limited` when it is asked, and two yes in that minute both run; the same for ten people an hour. The 17th call of an agent, and the 65th of all: `refused`, `approvals_full`; a decision makes room |
+| AP11 | `ap11_export` (sim) | without the right refused, `needs` `identity.export`; without `confirm` `confirmation_required`; else the error `approval_required` with the number, the same when it is asked again. After the owner's yes one export gives the `nsec`; the next one asks anew, as one more than ten minutes later does. The `nsec` is in none of the tables of approvals, events, audit and rights; the audit log has the one export |
+| AP12 | `ap12_asked_again` (sim) | a text again with its key, by npub or group id: the same approval, `repeated`, no row in the audit log; another text with that key: `idempotency_conflict`; after the yes the key names the message. Two texts without a key are two. Any other call is the same as long as it waits, whatever the order of its fields, and a new one afterwards |
+| AP13 | `ap13_audit` (sim), `ag14_audit` (sim) | the question, the decision and the call each have a row, with actor, action, outcome and exactly the facts listed in the test; no text, key or petname |
+| AP14 | `ap14_cli` (daemon) | `inim agents create --ask-send --ask` shows the rights that ask and warns of the export; `inim send` says that the text waits and how to look; `inim approvals list`, `show`, `accept`, `reject`, `list --all` for the owner, `show` and `withdraw` for the agent, control characters written out; the export: status 1 with the number, after the yes the `nsec`, then status 1 again |
+| AP15 | `ap15_existing_profile` (core), `ag22_existing_profile`, `on13_existing_profile`, `el13_existing_profile` (core) | a profile left by each earlier migration, with a row in each of its tables, opens: no right asks, nothing waits, every other table has the rows it had, also when it is opened a second time. Row P1 as it is |
+| AP16 | `ap16_form` (daemon), `ag4_closed_by_default` (daemon) | `ask` with `read` or `approvals.resolve`, `identity.export` without it: `invalid_params`, and no token is made. `agents.create`, `agents.grant`, `agents.list` and the agent's `info` show which right asks, `describe` which method waits. A right that asks opens the methods the right opens, and no other. The audit log and the lock need no yes |
+| AP17 | `ap17_over_a_restart` (daemon) | what waits is the same after a lock and an unlock, a stop, a `SIGKILL`; while the profile is locked nothing is listed or decided. When the owner takes the right away, the agent's `wait_events`, which waits for a minute, is answered within 20 s with the end of that call, and what waits for its other right still waits; when the token is revoked that ends too |
+| AP18 | `ap18_long_calls`, `ap18_the_last_hundred` (sim), `ap18_how_many_are_known`, `ap18_with_the_conversation` (core), `ap18_a_part_says_so` (`inim`) | 64 texts of 30 000 control characters wait: the answer of `approvals.list` is shorter than a quarter of a line that `inim` reads, each row has the first 500 characters and `cut`; `approvals.state` has the whole text, and the yes sends the whole text. 500 characters are shown whole. A text the node would refuse for its length is refused at once, with the same words with and without a right that asks (`frame_too_large`), and so is another call that is too long (`text_too_long`): nothing waits. With `settled` there are the last 100 calls that are over; an agent has its own there, however many others there are. Of 261 calls of an agent that are over the last 256 are known, and what waits stays. With a conversation goes all that was asked for it, and nothing else. `inim approvals list` says under a part that it is one |
+
+**Rows of P6.1 that see the patch:** AG1 (`identity.export` can be given now,
+so that it asks; as it stands in the row, without that, it is refused still),
+AG4 (four methods and a capability more, the export among the methods of a
+capability), AG14, AG20 (one name more). Their criteria stay. EL4: two types
+have a field more.
+
+**To be broken on purpose** before the delivery, each in a copy of the tree;
+the row named has to fail. The outcome goes into `p6-results.md`.
+
+| # | Broken | Row |
+|---|---|---|
+| M107 | a right that asks lets the call through | AP1 |
+| M108 | a text with such a right is sent at once | AP1 |
+| M109 | reading waits as well | AP1 |
+| M110 | taking back waits as well | AP2 |
+| M111 | the conversation is looked up once more at the yes | AP4 |
+| M112 | what waits in vain is not ended | AP4 |
+| M113 | a second yes runs the call again | AP2 |
+| M114 | an agent decides about its own call | AP6 |
+| M115 | whoever decides sees exports | AP6 |
+| M116 | another's call is told from one that is not there | AP6 |
+| M117 | a call that was cut off is made again, whatever it was | AP5 |
+| M118 | a text that was cut off is not sent | AP5 |
+| M119 | a text without a key is kept without one | AP5 |
+| M120 | the text stays after a no | AP3 |
+| M121 | a refused key asks again | AP3 |
+| M122 | the event is written after the state, apart | AP8 |
+| M123 | the agent does not hear what became of its call | AP8 |
+| M124 | who decides hears of an export | AP8 |
+| M125 | nothing ends after 7 days | AP9 |
+| M126 | what runs after a yes is counted again | AP10 |
+| M127 | any number of calls may wait | AP10 |
+| M128 | one yes is good for every export | AP11 |
+| M129 | the same call asks twice | AP12 |
+| M130 | the petname in the audit log | AP13 |
+| M131 | the npub of a request refused through `approvals.resolve` in the audit log | AP7 |
+| M132 | `inim` says of a text that waits that it was sent | AP14 |
+| M133 | `identity.export` can be given outright | AP16 |
+| M134 | what waits for a right outlasts it until somebody looks | AP17 |
+| M135 | the list shows every call whole | AP18 |
+| M136 | what became of a call is known without end | AP18 |
+| M137 | a text waits that is too long to be sent | AP18 |
+| M138 | the calls of others push an agent's own out of its list | AP18 |

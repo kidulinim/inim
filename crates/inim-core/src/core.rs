@@ -665,6 +665,14 @@ impl Core {
         Ok(nsec)
     }
 
+    /// The same for an agent, after the owner's yes (ADR-015 §9). No activity;
+    /// the rows are the daemon's.
+    pub fn export_identity_for_agent(&self) -> Result<SecretString> {
+        let nsec = identity::export_nsec(self.for_agents()?)?;
+        tracing::warn!("identity exported to an agent (nsec left the core)");
+        Ok(nsec)
+    }
+
     pub fn own_identity(&mut self) -> Result<Option<IdentityInfo>> {
         identity::load(self.storage()?.conn())
     }

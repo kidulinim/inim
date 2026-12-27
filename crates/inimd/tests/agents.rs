@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use inim_ipc::METHODS;
-use inim_ipc::agents::{CAPABILITIES, Need, need};
+use inim_ipc::agents::{CAPABILITIES, Form, Need, need};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_inimd");
@@ -245,12 +245,18 @@ impl Drop for Daemon {
     }
 }
 
+/// The right as `agents.create` takes it, for all conversations if it is for
+/// any. `?` before the name: one that asks, as the export always is.
 fn give(capability: &str) -> Value {
-    if ["read", "send"].contains(&capability) {
-        json!({"capability": capability, "conv": "all"})
-    } else {
-        json!({"capability": capability})
+    let name = capability.trim_start_matches('?');
+    let mut c = json!({"capability": name});
+    if ["read", "send"].contains(&name) {
+        c["conv"] = json!("all");
     }
+    if name != capability || name == "identity.export" {
+        c["ask"] = json!(true);
+    }
+    c
 }
 
 fn every() -> Vec<&'static str> {
@@ -541,6 +547,16 @@ fn ag4_closed_by_default() {
             (vec![], d.token("none", &[]).1),
             (every(), d.token("all", &every()).1),
         ])
+        // a right that asks opens the same methods
+        .chain(
+            CAPABILITIES
+                .iter()
+                .filter(|c| c.form() == Form::Either)
+                .map(|c| {
+                    let asks = format!("?{}", c.as_str());
+                    (vec![c.as_str()], d.token(&asks, &[&asks]).1)
+                }),
+        )
         .collect();
     let before = (lists(&mut o), o.ok("agents.list", json!({})));
     let mut calls = 0;

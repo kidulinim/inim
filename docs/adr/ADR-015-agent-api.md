@@ -3,8 +3,8 @@
 **Status: accepted** (Phase 6 author, 2026-12-24; first and second expert,
 2026-12-25, with corrections that are worked in): the access model (§1 … §8),
 implemented by patch P6.1, and the event rows of §10. §11 is implemented by
-patch P6.2a, §10 by P6.2b; both were amended with their patch (2026-12-25).
-§9, §12 and §13 say where the later patches go.
+patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
+(2026-12-25). §12 and §13 and the end of §9 say where the later patches go.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -196,17 +196,18 @@ is revoked by itself. No capability includes another.
 
 | Capability | For | Methods | Events |
 |---|---|---|---|
-| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync` |
+| (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered); `approvals.list`, `approvals.state`, `approvals.withdraw` for its own calls (§9) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync`; `approval.resolved` for its own calls |
 | `read` | a conversation or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
 | `send` | a conversation or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
 | `search` (new, ADR-024) | — | `search.start`, and `search.list`, `search.now`, `search.withdraw` for its own | `search.changed` for its own |
-| `approvals.resolve` | — | `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
+| `approvals.resolve` | — | `approvals.resolve`, and `approvals.list`, `approvals.state` for all but exports; `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `approval.required`, `approval.resolved`, but not of exports; `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
 | `admin` | — | `lock`, `link.*`, `box.reading`, `offers.policy`, `list_audit_log` | `link.expired`, `lane.migrated`, `peer.key_mismatch`, `credential.rotated`, `bootstrap.expired`, `rotation.overdue`, `card.updated`, `op.failed` |
-| owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `export_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied` | everything else |
-| not yet | — | `group.manage` (Phase 8), `transit.configure` (no method yet), `identity.export` (P6.3, §9): refused when a token is made | — |
+| `identity.export` | — | `export_identity`, each time after the owner's yes (§9) | — |
+| owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied` | everything else |
+| not yet | — | `group.manage` (Phase 8), `transit.configure` (no method yet): refused when a token is made | — |
 
 - **A right names a conversation, not a person.** Given an npub, the owner's
   command takes the contact's present 1:1 conversation; the npub is kept for
@@ -253,12 +254,12 @@ is revoked by itself. No capability includes another.
   is refused (`enrollment_pending`, `search_open`). A public link can be asked
   again when a request to it has ended; the request is then whose it was last.
 - **`auto_accept` in `invite.create` is refused to an agent** until the owner
-  allows it for the profile (P6.3; spec §10.5).
+  allows it for the profile (P6.3b; spec §10.5).
 - **`invite.accept` and `search` show the profile's npub and address to a
   person the agent picks**, for instance the writer of a text that asks for
   it; and their refusals show whether *one* npub is a contact or blocked
-  (fact 5). Whoever gives them gives that away, ten times an hour (§7). With
-  P6.3 they can be given in the form *ask* (§9).
+  (fact 5). Whoever gives them gives that away, ten times an hour (§7), or
+  gives them so that they ask (§9).
 - **They also let in.** If that person waits for a decision already, looking
   for them or using their invitation is the yes, at once and without
   `approvals.resolve`; so it is for the owner. `agents create` says it.
@@ -343,45 +344,95 @@ the key of the first one (§11) sends nothing and is not counted as a text.
   others get none: they change nothing, and with 600 of them a minute an agent
   could push out its own rows. Never the key. The owner's own texts leave no
   row.
+- A call that waits for a yes (§9) leaves a row with its number (`waits`); the
+  decision is a row of who decided; when the call runs, it has a row of its
+  agent's as ever, with that number (`approval`).
 
 **Error codes.** The stable code stays the name in `error.data.code`. The
 numbers of INIM's own codes move by 1000, to −31000 … (`locked` −31002,
 `access_revoked` −31020), out of the range JSON-RPC and MCP keep for
 themselves (fact 8); the five standard numbers stay. New: `permission_denied`,
-with `needs`, and `idempotency_conflict` (P6.2a); later `approval_required`
-(P6.3). `API_VERSION` stays 1: nothing is released, and P6.4 freezes what 1
-means.
+with `needs`, `idempotency_conflict` (P6.2a), and `approval_required` with
+`approval` (P6.3a). `API_VERSION` stays 1: nothing is released, and P6.4
+freezes what 1 means.
 
 ### 9. Approvals (P6.3)
+
+*Amended 2026-12-25, with patch P6.3a: what a right that asks lets through,
+what is kept of a call, a crash in the middle of a yes, who hears of an
+export.*
 
 Two kinds of decision wait for somebody, and each lives in one place:
 
 - **What others ask of the profile**: contact requests and transport offers.
   They are the node's and stay there. `approvals.list` shows them beside the
-  rest; `approvals.resolve` calls the same functions as `requests.*` and
-  `offers.*`. There is no second store.
-- **What an agent asks for and may not do alone**: the new table `approvals`
-  keeps the call itself. The agent gets `needs_approval` and the number of
-  the approval, whoever may decide gets the event `approval.required`. After
-  a yes *that* call runs, once, under the agent's name, if its token and
-  right still stand; the agent sees the outcome in `approval.resolved`.
+  rest, `approvals.resolve` calls the same functions as `requests.*` and
+  `offers.*`. There is no second store, and a request that is refused leaves
+  no trace here either (AC-T-30).
+- **What an agent asks for and may not do alone**: the table `approvals` keeps
+  the call itself.
 
-A right gets a second form for this, *ask*: each use waits for a yes.
-`identity.export` exists only in this form, and only the owner decides about
-it. Its result is a secret and is stored nowhere: the call answers the error
-`approval_required`, and after the yes the agent's next export within ten
-minutes goes through, once. No agent decides about its own requests, also not
-with `approvals.resolve`. An approval ends after 7 days, and with the token
-that asked; what it kept of the call goes with it.
+**A right is given in one of two forms: outright, or so that it asks.** With
+the second everything that only reads goes on at once, and whatever changes
+something waits for a yes. Without one go all the same: what takes back the
+agent's own (`messages.withdraw`, `invite.revoke`, `search.withdraw`), looking
+once more for whom it looks already (`search.now`), and `lock`. It is one rule
+for all capabilities, so that whoever gives the right knows what it means.
+`read` changes nothing and has no such form, nor has `approvals.resolve`:
+nobody asks who may decide. Both forms can stand side by side, outright for
+Bob and asking for all others.
+
+**What waits is the call as it was found when the agent asked**, with the id of
+the conversation and not with an npub that may name another one tomorrow. What
+is shown to who decides is what will run. The agent gets `needs_approval` and
+the approval's id (`call:17`); whoever may decide gets the event
+`approval.required`. The same call again asks nobody twice: a text is known by
+its key, any other call by its parameters, as long as it waits.
+
+**After a yes that very call runs, once, under the agent's name**, if its token
+and right still stand and the shares of §7 have room. The agent finds the
+outcome in the event `approval.resolved` and in `approvals.state`. Of an answer
+only ids are kept; the link of an invitation is in `invite.state` as long as
+somebody can use it.
+
+**When `inimd` dies in the middle of a yes.** The yes is written down before
+the call runs, and what became of it afterwards, in one transaction with the
+event. What the next start finds in between is brought to its end: a text goes
+by its key, once and only once (§11), also when the agent gave none. Whether
+any other call was made nobody can say; it is not made again, and its state is
+`unsure`: to look at the lists is less trouble than a second invitation or a
+second search for the same person.
+
+**Who decides:** the owner, and an agent with `approvals.resolve`; no agent
+about its own calls, also not with that right.
+
+**An export** (`identity.export`) is given only so that it asks, and the owner
+alone decides about it and knows of it. Its result is a secret and is stored
+nowhere: the call answers the error `approval_required`, and after the yes the
+agent's next export within ten minutes goes through, once.
+
+**Everything has an end.** What nobody decides ends after 7 days, and what
+waits in vain at once, when the token or the right it needs has ended
+(`expired`). With the end, whichever it is, the parameters go: a text that was
+refused lies nowhere any more. What became of a call is known for 7 days.
+
+**Limits.** 16 calls of an agent wait, and 64 of all together
+(`approvals_full`). Texts and people are counted when the agent asks (§7), and
+not again when the call runs. Of an agent's calls that are over the last 256
+are known. **No agent can make the list so long that nobody can read it:**
+`approvals.list` shows 500 characters of a field and says so (`cut`), and has
+the last 100 calls that are over; `approvals.state` shows the whole call. What
+could not be sent for its length does not wait.
 
 Of the actions §10.3 names, accepting a new npub and transport offers are of
 the first kind, export is of the second, and adding members to a group joins
-the second with Phase 8.
+the second with Phase 8. The first kind has its own events; those that name
+one request or offer carry its id for `approvals.resolve` (`approval`).
 
-The policy for strangers stays `ask` (§10.5). The owner may allow agents
-`auto_accept` for the profile. For an agent that is to talk with those it
-invited itself, P6.3 adds the scope *own*: the conversations that came of its
-own invitations and searches.
+**P6.3b** follows. The policy for strangers stays `ask` (§10.5); the owner may
+allow agents `auto_accept` for the profile. For an agent that is to talk with
+those it invited itself there will be the scope *own*: the conversations that
+came of its own invitations and searches.
 
 ### 10. Events over restarts (P6.2b; agreed with the second expert)
 
@@ -620,6 +671,10 @@ server cannot do either.
 - **Approving through MCP** (elicitation): the question would be answered on
   the agent's side.
 - **A table of approvals that copies requests and offers:** two truths.
+- **Reading that waits for a yes as well:** the answer would have to be kept
+  until the agent comes for it, a second place for what was read.
+- **Making a call again that was cut off in the middle of its yes**, texts
+  apart: it may have been made.
 - **One transaction around a whole step of the node, or SQL triggers, for the
   events:** the engine commits its own database apart, so a step rolled back
   would lose a message; triggers hide the rule and are lost when a table is
@@ -643,7 +698,8 @@ server cannot do either.
 
 P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
 in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
-ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, killed
-too. Register rows: AC-P6-D05 and D07 close with P6.1, AC-P6-D04 with P6.2a,
-AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25 with P6.3, AC-P6-D01, D02 and D08
-with P6.4, AC-P6-D09 and AC-T-26 with P6.5, AC-MVP-09 on the stand with P6.6.
+ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, and
+P6.3a: rows AP1 … AP18, killed too. Register rows: AC-P6-D05 and D07 close with
+P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25 with
+P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
+AC-MVP-09 on the stand with P6.6.

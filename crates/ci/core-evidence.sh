@@ -14,7 +14,7 @@
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
-#       AG23, ON1 … ON14, EL1 … EL14), is listed as "... ok"
+#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18), is listed as "... ok"
 #       (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -39,7 +39,7 @@
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
-#       p5-test-matrix.md; the AG, ON and EL lines of p6-test-matrix.md,
+#       p5-test-matrix.md; the AG, ON, EL and AP lines of p6-test-matrix.md,
 #       among them "AG18 another user: ok", so that this row is never skipped
 #       in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
@@ -53,7 +53,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=499
+MIN_TESTS=529
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -554,6 +554,34 @@ el11_a_long_way_back
 el12_cli
 el13_existing_profile
 el14_a_node_that_cannot_run
+ap1_what_waits
+ap1_nothing_happens_before_the_yes
+ap2_a_yes
+ap3_a_no
+ap3_what_is_left
+ap4_only_while_the_right_stands
+ap5_a_crash_in_a_yes
+ap5_killed_at_a_yes
+ap6_who_decides
+ap7_one_list
+ap8_who_hears
+ap8_with_the_state
+ap9_an_end
+ap9_to_the_second
+ap10_counted_once
+ap10_how_many_wait
+ap11_export
+ap12_asked_again
+ap13_audit
+ap14_cli
+ap15_existing_profile
+ap16_form
+ap17_over_a_restart
+ap18_long_calls
+ap18_the_last_hundred
+ap18_how_many_are_known
+ap18_with_the_conversation
+ap18_a_part_says_so
 "
 
 overall="$OVERALL"
@@ -631,7 +659,7 @@ if [ -f p3-report.txt ]; then
            '^SY5 360 ' '^SY6 120 .* true' '^SY6 a change' '^SY8 21 ' '^SY8 700 .* true' '^SY9 .* true' '^SY10 ' '^SY11 ' '^SY12 fourteen ' '^SY12 stopped in epoch 4 ' '^SY12 with nobody .* true' '^SY12 stopped .* true' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
-           '^ON3 ' '^ON8 ' '^EL2 '; do
+           '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

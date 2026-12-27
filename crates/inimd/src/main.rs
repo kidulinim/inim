@@ -26,6 +26,7 @@
 mod agent_gate;
 mod agent_socket;
 mod agents;
+mod approvals;
 mod events;
 mod node_api;
 mod node_host;
@@ -459,8 +460,9 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let router = router_opts.map(|o| router::Router::new(o, router_paths));
         let core = Arc::new(Mutex::new(core));
         let events = Arc::new(events::EventLog::new(core.clone()));
-        let node =
-            net.map(|n| Arc::new(node_host::NodeHost::new(n, paths.clone(), events.clone())));
+        let agents = Arc::new(agents::Agents::new(agent_socket.clone()));
+        let gate = agent_gate::Gate::of(agents.clone(), core.clone(), events.clone());
+        let node = net.map(|n| Arc::new(node_host::NodeHost::new(n, paths.clone(), gate)));
         let daemon = Arc::new(server::Daemon {
             core,
             token,
@@ -472,7 +474,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             events,
             life: tokio::sync::Mutex::new(()),
             serving: std::sync::atomic::AtomicUsize::new(0),
-            agents: Arc::new(agents::Agents::new(agent_socket.clone())),
+            agents,
         });
         // unlocked at start with an identity: the node starts now
         daemon.reconcile_node().await;

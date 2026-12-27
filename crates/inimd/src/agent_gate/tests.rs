@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use inim_ipc::WaitEventsParams;
+use inim_ipc::agents::{CAPABILITIES, Form};
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 
 use super::*;
@@ -878,9 +879,15 @@ fn ag12_auto_accept() {
 
 /// A token with every capability.
 fn one_each_capability(w: &mut World, sends_per_min: u32) -> AgentId {
-    let rights: Vec<(&str, &str)> = inim_ipc::agents::CAPABILITIES
+    let rights: Vec<(&str, &str)> = CAPABILITIES
         .iter()
-        .map(|c| (c.as_str(), if c.is_scoped() { "all" } else { "" }))
+        .map(|c| {
+            let name = match c.form() {
+                Form::Ask => "?identity.export",
+                _ => c.as_str(),
+            };
+            (name, if c.is_scoped() { "all" } else { "" })
+        })
         .collect();
     w.token("every", &rights, sends_per_min)
 }
@@ -1175,6 +1182,8 @@ async fn ag14_audit() {
     }
     let locked = Err(crate::agents::locked());
     assert!(owner_row("invite.create", None, &locked).is_none());
+    // what is written of approvals: row AP13
+    methods.extend(["approvals.resolve", "approvals.withdraw"]);
     // none is missing, also not one that comes later
     let gate = Gate::new(&w.d);
     for m in inim_ipc::METHODS {
@@ -1257,14 +1266,14 @@ fn ag15_row_before_the_action() {
         json!({"interrupted": true}).to_string(),
     );
     let gate = Gate::new(&w.d);
-    gate.written_down(1, &a, "send_message", None, || {
+    gate.written_down(1, &a, "send_message", None, None, || {
         assert_eq!(last(&w), begun);
         Ok(json!({"group": "ab", "app_event_id": "cd"}))
     })
     .expect("done");
     assert_eq!(last(&w).1, "ok");
     let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        gate.written_down(1, &a, "send_message", None, || panic!("on purpose"))
+        gate.written_down(1, &a, "send_message", None, None, || panic!("on purpose"))
     }));
     assert!(died.is_err());
     assert_eq!(last(&w), begun);
@@ -1283,7 +1292,7 @@ fn ag15_row_before_the_action() {
     let r = w.agent(&a, "send_message", text.clone());
     assert_eq!(refusal(&r).0, "storage");
     let mut ran = false;
-    let r = gate.written_down(1, &a, "send_message", None, || {
+    let r = gate.written_down(1, &a, "send_message", None, None, || {
         ran = true;
         Ok(Value::Null)
     });

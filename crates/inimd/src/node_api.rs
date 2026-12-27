@@ -26,6 +26,7 @@ use inim_node::{
     SearchView,
 };
 use inim_transport_api::{LocalId, Role};
+use inim_wire::contact::Invitation;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
@@ -90,11 +91,21 @@ pub fn parse_id16(s: &str) -> Result<[u8; 16], RpcError> {
         .map_err(|_| RpcError::invalid_params("an id is 32 hex digits"))
 }
 
-fn untrusted(t: &Option<String>) -> Value {
+pub fn untrusted(t: &Option<String>) -> Value {
     match t {
         Some(t) => json!({ "text": t, "untrusted": true }),
         None => Value::Null,
     }
+}
+
+/// What waits for a decision, as `approvals.list` and `approvals.resolve` name
+/// it: a contact request and a transport offer.
+pub fn request_name(id: &[u8; 16], npub: &[u8; 32]) -> String {
+    format!("request:{}:{}", hex::encode(id), npub_str(npub))
+}
+
+pub fn offer_name(npub: &[u8; 32]) -> String {
+    format!("offer:{}", npub_str(npub))
 }
 
 pub fn node_err(e: NodeError) -> RpcError {
@@ -338,9 +349,10 @@ pub fn event_json(e: &NodeEvent) -> Value {
             "type": "rejoin.offered", "group": h(group), "welcome_id": h(welcome_id),
             "welcomer": npub_opt(welcomer), "epoch": epoch,
         }),
-        NodeEvent::EnrollRequest { id, npub } => {
-            json!({ "type": "enrollment.request", "invitation_id": h(id), "npub": n(npub) })
-        }
+        NodeEvent::EnrollRequest { id, npub } => json!({
+            "type": "enrollment.request", "invitation_id": h(id), "npub": n(npub),
+            "approval": request_name(id, npub),
+        }),
         NodeEvent::ContactAdded { npub, local } => {
             json!({ "type": "contact.added", "npub": n(npub), "local": local })
         }
@@ -386,9 +398,10 @@ pub fn event_json(e: &NodeEvent) -> Value {
             json!({ "type": "lane.migrated", "lane": lane, "old": old, "new": new })
         }
         NodeEvent::CardUpdated { npub } => json!({ "type": "card.updated", "npub": n(npub) }),
-        NodeEvent::OfferRequest { group, npub } => {
-            json!({ "type": "offer.request", "group": h(group), "npub": n(npub) })
-        }
+        NodeEvent::OfferRequest { group, npub } => json!({
+            "type": "offer.request", "group": h(group), "npub": n(npub),
+            "approval": offer_name(npub),
+        }),
         NodeEvent::OfferCompleted { npub, local } => {
             json!({ "type": "offer.completed", "npub": n(npub), "local": local })
         }
@@ -581,7 +594,13 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     .invitation_state(&id)
                     .map_err(node_err)?
                     .ok_or_else(|| not_found("invitation"))?;
-                Ok(json!({ "id": hex::encode(id), "state": st }))
+                // Whoever made it and lost the answer, or had to wait for a
+                // yes, finds it here as long as somebody can use it.
+                let row = n.db().invite_out(&id).map_err(node_err)?;
+                let uri = row
+                    .filter(|r| r.state == "outstanding" && r.sought.is_none())
+                    .and_then(|r| Invitation::decode(&r.invitation?).ok()?.to_uri().ok());
+                Ok(json!({ "id": hex::encode(id), "state": st, "uri": uri }))
             })
         })(),
         "invite.revoke" => (|| {

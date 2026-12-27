@@ -82,6 +82,7 @@ inim send --to … --text … --idempotency-key K   # the same again sends nothi
 inim withdraw npub1… MESSAGE            # it goes to nobody any more
 inim messages npub1… [--ids]            # JSON marks others' texts untrusted
 inim events [--last N] | --follow       # what happened; each as it comes
+inim approvals list | accept ID | reject ID     # what waits for a yes
 ```
 
 `--format json` on any command gives machine output; errors then carry

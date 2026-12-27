@@ -196,13 +196,15 @@ impl World {
             .expect("node")
     }
 
-    /// A token for Alice's profile: `(capability, conversation)`.
+    /// A token for Alice's profile: `(capability, conversation)`; `?` before
+    /// the capability: whatever changes something waits for a yes.
     pub fn token(&mut self, name: &str, rights: &[(&str, &str)], sends_per_min: u32) -> AgentId {
         let give: Vec<GiveCapability> = rights
             .iter()
             .map(|(c, conv)| GiveCapability {
-                capability: (*c).to_owned(),
+                capability: c.trim_start_matches('?').to_owned(),
                 conv: (!conv.is_empty()).then(|| (*conv).to_owned()),
+                ask: c.starts_with('?'),
                 ttl_s: None,
             })
             .collect();

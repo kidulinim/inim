@@ -10,6 +10,7 @@
 //! app through UniFFI (Phase 7).
 
 pub mod agents;
+pub mod approvals;
 pub mod audit;
 pub mod core;
 pub mod error;

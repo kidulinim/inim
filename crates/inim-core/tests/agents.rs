@@ -45,6 +45,7 @@ fn right(capability: &str, scope: Scope) -> NewRight {
     NewRight {
         capability: capability.into(),
         scope,
+        ask: false,
         npub: None,
         expires_at: None,
     }
@@ -351,6 +352,17 @@ fn el13_existing_profile() {
         versions,
         "one for each profile, and it stays"
     );
+}
+
+/// AP15: one with rights: none of them asks, and nothing waits.
+#[test]
+fn ap15_existing_profile() {
+    opens("approvals", |c| {
+        assert_eq!(count(c, "approvals"), 0);
+        // from version 13 on `fill` made a right
+        let asks = "SELECT count(*) FROM agent_permissions WHERE ask <> 0";
+        assert_eq!(c.query_row(asks, [], |r| r.get(0)), Ok(0));
+    });
 }
 
 fn count(c: &Connection, table: &str) -> i64 {

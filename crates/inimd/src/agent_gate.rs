@@ -27,10 +27,12 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, Reach, View, Why};
+use crate::approvals::{EXPORT, REQUIRED, RESOLVED, Subject, Waiting};
+use crate::events::EventLog;
 use crate::node_api::{node_err, node_job, not_found, parse_id16, parse_npub, resolve};
 use crate::node_host::Job;
 use crate::server::{Daemon, core_err};
-use crate::texts::{Asked, key_conflict, parse_send, parse_withdraw};
+use crate::texts::{Asked, contact_of, key_conflict, parse_send, parse_withdraw};
 
 #[cfg(test)]
 mod tests;
@@ -38,8 +40,9 @@ mod tests;
 /// Takes an agent's calls to the node.
 #[derive(Debug, Clone)]
 pub struct Gate {
-    agents: Arc<Agents>,
+    pub agents: Arc<Agents>,
     core: Arc<Mutex<Core>>,
+    pub events: Arc<EventLog>,
 }
 
 // ---- conversations -------------------------------------------------------------
@@ -116,6 +119,18 @@ struct Passed {
     job: Option<Job>,
     /// It changes nothing, and the audit log has what it asks about.
     quiet: bool,
+    /// Nothing new is asked for, so it needs no yes.
+    known: bool,
+    /// A new text, and where it goes.
+    text: Option<Subject>,
+}
+
+/// Whether what is limited is counted: not when a call runs after a yes, for
+/// it was counted when the agent asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Count {
+    Yes,
+    No,
 }
 
 /// Whether the call changes something; two methods only read without their
@@ -134,9 +149,14 @@ pub fn changes(method: &str, raw: Option<&RawValue>) -> bool {
 
 impl Gate {
     pub fn new(d: &Daemon) -> Gate {
+        Gate::of(d.agents.clone(), d.core.clone(), d.events.clone())
+    }
+
+    pub fn of(agents: Arc<Agents>, core: Arc<Mutex<Core>>, events: Arc<EventLog>) -> Gate {
         Gate {
-            agents: d.agents.clone(),
-            core: d.core.clone(),
+            agents,
+            core,
+            events,
         }
     }
 
@@ -194,19 +214,51 @@ impl Gate {
     ) -> Result<Value, RpcError> {
         // Its form first: a call that is not well-formed asked for nothing.
         let unknown = || RpcError::method_not_found(method);
-        drop(self.owner_job(method, raw).ok_or_else(unknown)??);
+        if method != EXPORT {
+            drop(self.owner_job(method, raw).ok_or_else(unknown)??);
+        }
         let view = self.agents.view(id, now / 1000).map_err(Gone::error)?;
         let needs = need(method);
-        let Passed { params, job, quiet } = if view.may(needs) {
-            self.look(n, now, &view, method, raw)
+        let looked = if view.may(needs) {
+            // what waits already is not asked for again
+            if let Some(answer) = self.asked_before(now, &view, method, raw)? {
+                return Ok(answer);
+            }
+            self.look(n, now, &view, method, raw, Count::Yes)
         } else {
             Err(RpcError::permission_denied(needs.name()))
+        };
+        let passed = looked.map_err(|e| self.refused(id, method, e))?;
+        let waits = match &passed.text {
+            Some(t) => view.text_waits(&t.conversation),
+            None => !passed.known && self.must_wait(&view, method, raw),
+        };
+        if waits {
+            let ask = || self.ask(n, now, &view, method, raw, passed.text.as_ref());
+            return self.written_down(now / 1000, id, method, raw, None, ask);
         }
-        .map_err(|e| self.refused(id, method, e))?;
-        let params = params.as_deref().or(raw);
-        let job = match job {
+        self.act(n, now, &view, method, raw, passed, None)
+    }
+
+    /// Runs what the gate has let pass.
+    #[allow(clippy::too_many_arguments)] // the call, and what was found out of it
+    fn act(
+        &self,
+        n: &mut Node,
+        now: u64,
+        view: &View,
+        method: &str,
+        raw: Option<&RawValue>,
+        passed: Passed,
+        approval: Option<i64>,
+    ) -> Result<Value, RpcError> {
+        let id = &view.id;
+        let params = passed.params.as_deref().or(raw);
+        let job = match passed.job {
             Some(job) => job,
-            None => node_job(method, params).ok_or_else(unknown)??,
+            None => {
+                node_job(method, params).ok_or_else(|| RpcError::method_not_found(method))??
+            }
         };
         let act = || {
             let v = job(n, now)?;
@@ -218,12 +270,27 @@ impl Gate {
             }
             Ok(v)
         };
-        let answer = if changes(method, raw) && !quiet {
-            self.written_down(now / 1000, id, method, params, act)?
+        let answer = if (changes(method, raw) || method == EXPORT) && !passed.quiet {
+            self.written_down(now / 1000, id, method, params, approval, act)?
         } else {
             act()?
         };
-        Ok(self.cut(&view, method, answer))
+        Ok(self.cut(view, method, answer))
+    }
+
+    /// Runs a call after a yes. Its rights are looked at once more; what was
+    /// counted when the agent asked is not counted again.
+    pub fn with_a_yes(
+        &self,
+        n: &mut Node,
+        now: u64,
+        view: &View,
+        method: &str,
+        raw: &RawValue,
+        approval: i64,
+    ) -> Result<Value, RpcError> {
+        let passed = self.look(n, now, view, method, Some(raw), Count::No)?;
+        self.act(n, now, view, method, Some(raw), passed, Some(approval))
     }
 
     /// Acts with a row in the audit log. The row comes first: without it
@@ -234,11 +301,15 @@ impl Gate {
         id: &AgentId,
         method: &str,
         params: Option<&RawValue>,
+        approval: Option<i64>,
         act: impl FnOnce() -> Result<Value, RpcError>,
     ) -> Result<Value, RpcError> {
         let row = self.core(|c| audit::begin(c.for_agents()?, now, id, method))?;
         let result = act();
-        let (outcome, detail) = record_of(method, params, &result);
+        let (outcome, mut detail) = record_of(method, params, &result);
+        if let Some(no) = approval {
+            detail["approval"] = json!(no);
+        }
         if let Err(e) = self.core(|c| audit::finish(c.for_agents()?, row, outcome, Some(detail))) {
             tracing::error!(error = %e, "a row of the audit log is not completed");
         }
@@ -254,6 +325,7 @@ impl Gate {
         v: &View,
         method: &str,
         raw: Option<&RawValue>,
+        count: Count,
     ) -> Result<Passed, RpcError> {
         let own = |kind, object: &[u8]| self.agents.made_by(&v.id, kind, object);
         let agents = |kind, object: &[u8]| self.agents.made_by_an_agent(kind, object);
@@ -270,6 +342,7 @@ impl Gate {
             }
             "send_message" => {
                 let mut p = parse_send(raw)?;
+                let mut text = None;
                 let (g, quiet, job) = match self.asked(n, now, Some(&v.id), &p)? {
                     Asked::Before(k) => {
                         if !v.send.covers(&k.group) {
@@ -295,7 +368,13 @@ impl Gate {
                                 RpcError::permission_denied("send")
                             });
                         }
-                        self.agents.take_text(v, self.agents.clock())?;
+                        if count == Count::Yes {
+                            self.agents.take_text(v, self.agents.clock())?;
+                        }
+                        text = Some(Subject {
+                            peer: contact_of(n, &g)?,
+                            conversation: g.clone(),
+                        });
                         let send = parse_send(raw)?;
                         (g.clone(), false, self.send_job(v.id, g, send))
                     }
@@ -305,6 +384,8 @@ impl Gate {
                     params: Some(raw_of(&p)?),
                     job: Some(job),
                     quiet,
+                    known: text.is_none(),
+                    text,
                 });
             }
             "messages.withdraw" => {
@@ -321,7 +402,7 @@ impl Gate {
                         app_event_id: hex::encode(id),
                     })?),
                     job: Some(self.withdraw_job(g, id)),
-                    quiet: false,
+                    ..Passed::default()
                 });
             }
             "invite.create" => {
@@ -352,9 +433,14 @@ impl Gate {
                     && own(Made::Request, &request_key(&i.id, &i.npub))
                 {
                     // its own, again: the node answers with the first one
-                    return Ok(Passed::default());
+                    return Ok(Passed {
+                        known: true,
+                        ..Passed::default()
+                    });
                 }
-                self.agents.take_approach(&v.id, self.agents.clock())?;
+                if count == Count::Yes {
+                    self.agents.take_approach(&v.id, self.agents.clock())?;
+                }
                 // Somebody else's request is not to become this agent's: the
                 // node would answer with that one.
                 if contact {
@@ -375,7 +461,9 @@ impl Gate {
                 let p: SearchStartParams = parse_params(raw)?;
                 let who = parse_npub(&p.npub)?;
                 // before any answer: each says something about that person
-                self.agents.take_approach(&v.id, self.agents.clock())?;
+                if count == Count::Yes {
+                    self.agents.take_approach(&v.id, self.agents.clock())?;
+                }
                 let mut open = n.searches().map_err(node_err)?;
                 open.retain(is_open);
                 match open.iter().find(|s| s.npub == who) {
@@ -398,7 +486,23 @@ impl Gate {
                     return Err(not_found("search"));
                 }
             }
-            _ => {}
+            EXPORT => {
+                if let Some(yes) = self.export_allowed(now, v, raw)? {
+                    return Ok(Passed {
+                        job: Some(self.export_job(yes)),
+                        known: true,
+                        ..Passed::default()
+                    });
+                }
+            }
+            _ => {
+                if let Some(job) = self.approval_job(Some(v), method, raw) {
+                    return Ok(Passed {
+                        job: Some(job?),
+                        ..Passed::default()
+                    });
+                }
+            }
         }
         Ok(Passed::default())
     }
@@ -406,6 +510,9 @@ impl Gate {
     /// The owner's job for `method`; `None`: it is not one of the node's.
     pub fn owner_job(&self, method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
         if let Some(job) = self.text_job(method, raw) {
+            return Some(job);
+        }
+        if let Some(job) = self.approval_job(None, method, raw) {
             return Some(job);
         }
         let job = node_job(method, raw)?;
@@ -537,7 +644,14 @@ pub fn record_of(
     let p: Value = raw
         .and_then(|r| serde_json::from_str(r.get()).ok())
         .unwrap_or(Value::Null);
-    let a = result.as_ref().unwrap_or(&Value::Null);
+    let answer = result.as_ref().unwrap_or(&Value::Null);
+    // one that waits has made nothing yet; of a text it is known where to
+    let waits = answer["state"] == "needs_approval";
+    let a = if waits && method != "send_message" {
+        &Value::Null
+    } else {
+        answer
+    };
     let short = |v: &Value| {
         v.as_str()
             .and_then(|s| parse_npub(s).ok())
@@ -604,7 +718,28 @@ pub fn record_of(
         "invite.revoke" | "link.revoke" | "search.now" | "search.withdraw" => put("id", id(&p)),
         "box.reading" => put("reading", Some(p["reading"].clone())),
         "offers.policy" => put("policy", Some(p["policy"].clone())),
+        "approvals.resolve" | "approvals.withdraw" => {
+            let yes = p["approve"].as_bool();
+            // of a request that is refused its id alone, as with
+            // `requests.reject`
+            match p["id"].as_str().map(Waiting::parse) {
+                Some(Ok(Waiting::Call(no))) => put("approval", Some(json!(no))),
+                Some(Ok(Waiting::Request(id, k))) => {
+                    put("id", Some(json!(hex::encode(id))));
+                    if yes == Some(true) {
+                        put("npub", Some(json!(hex::encode(&k[..4]))));
+                    }
+                }
+                Some(Ok(Waiting::Offer(k))) => put("npub", Some(json!(hex::encode(&k[..4])))),
+                _ => {}
+            }
+            put("approve", yes.map(|y| json!(y)));
+            put("state", Some(a["state"].clone()));
+        }
         _ => {}
+    }
+    if waits {
+        put("waits", call_no(answer["approval"].as_str()));
     }
     let outcome = match result {
         Ok(_) => Outcome::Ok,
@@ -617,6 +752,8 @@ pub fn record_of(
                     .and_then(|x| x.reason.as_deref())
                     .map(|r| json!(r)),
             );
+            let waits = e.data.as_ref().and_then(|x| x.approval.as_deref());
+            put("waits", call_no(waits));
             if e.app_code() == Some("refused") {
                 Outcome::Refused
             } else {
@@ -627,7 +764,20 @@ pub fn record_of(
     (outcome, Value::Object(d))
 }
 
+/// The number in the id of a call that waits.
+fn call_no(id: Option<&str>) -> Option<Value> {
+    match Waiting::parse(id?).ok()? {
+        Waiting::Call(no) => Some(json!(no)),
+        _ => None,
+    }
+}
+
 // ---- events ------------------------------------------------------------------------
+
+/// Whether the event is about a call of this agent.
+fn asked_it(e: &Value, v: &View) -> bool {
+    e["agent"].as_str() == Some(&*hex::encode(v.id))
+}
 
 /// The event as an agent sees it, if it may (ADR-015 §4). `made`: whether
 /// this agent made an object. **A type that is not named here is hidden.**
@@ -680,6 +830,9 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
         "search.changed" => v.has(ContactsManage) || own(Search, Made::Search, "search_id"),
         "link.requests" | "box.requests" | "offer.request" | "offer.completed"
         | "offer.expired" => v.has(ApprovalsResolve),
+        // of an export only the owner knows, and who asked for it
+        REQUIRED => v.has(ApprovalsResolve) && e["method"] != EXPORT && !asked_it(e, v),
+        RESOLVED => asked_it(e, v) || (v.has(ApprovalsResolve) && e["method"] != EXPORT),
         "link.expired" | "lane.migrated" | "peer.key_mismatch" | "credential.rotated"
         | "bootstrap.expired" | "rotation.overdue" | "card.updated" | "op.failed" => v.has(Admin),
         _ => false,

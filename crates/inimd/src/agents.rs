@@ -23,7 +23,7 @@ use inim_core::core::now_unix;
 use inim_core::{Core, CoreError};
 use inim_ipc::agents::{
     AgentCreateParams, AgentGrantParams, AgentRenewParams, AgentRevokeParams, CAPABILITIES_LATER,
-    Capability, GiveCapability, Need, need,
+    Capability, Form, GiveCapability, Need, need,
 };
 use inim_ipc::{AuditParams, NoParams, RpcError, WaitEventsParams, parse_params};
 use serde_json::value::RawValue;
@@ -174,15 +174,30 @@ impl Reach {
     pub fn covers(&self, group: &[u8]) -> bool {
         self.all || self.groups.contains(group)
     }
+
+    /// Reaches as far as `s` as well. False: that names no conversation.
+    fn add(&mut self, s: &Scope) -> bool {
+        match s {
+            Scope::All => self.all = true,
+            Scope::Conversation(g) => {
+                self.groups.insert(g.clone());
+            }
+            Scope::None => return false,
+        }
+        true
+    }
 }
 
-/// What an agent may do at one moment.
+/// What an agent may do at one moment, in either form of a right.
 #[derive(Debug, Clone)]
 pub struct View {
     pub id: AgentId,
     caps: HashSet<Capability>,
     pub read: Reach,
     pub send: Reach,
+    /// What it may without a yes: the capabilities, and where it may write.
+    outright: HashSet<Capability>,
+    send_outright: Reach,
     /// When the token ends (unix s).
     pub ends: u64,
     sends_per_min: u32,
@@ -193,6 +208,20 @@ pub struct View {
 impl View {
     pub fn has(&self, c: Capability) -> bool {
         self.caps.contains(&c)
+    }
+
+    /// Whether a change that needs `n` waits for a yes. Of texts:
+    /// [`Self::text_waits`].
+    pub fn waits(&self, n: Need) -> bool {
+        match n {
+            Need::Of(list) => !list.iter().any(|c| self.outright.contains(c)),
+            _ => false,
+        }
+    }
+
+    /// Whether a text into `group` waits for a yes.
+    pub fn text_waits(&self, group: &[u8]) -> bool {
+        !self.send_outright.covers(group)
     }
 
     /// Whether the agent may call a method that needs `n`; the scope is
@@ -220,6 +249,7 @@ fn right_json(r: &Right) -> Value {
         "capability": r.capability,
         "conversation": scope_json(&r.scope),
         "npub": r.npub.as_ref().map(crate::node_api::npub_str),
+        "ask": r.ask,
         "expires_at": r.expires_at,
     })
 }
@@ -241,32 +271,44 @@ fn view_of(a: &Agent, now: u64) -> View {
         caps: HashSet::new(),
         read: Reach::default(),
         send: Reach::default(),
+        outright: HashSet::new(),
+        send_outright: Reach::default(),
         ends: a.expires_at,
         sends_per_min: a.sends_per_min,
         json: agent_json(a, now),
     };
     for r in a.rights.iter().filter(|r| r.holds(now)) {
-        // a capability of a later version gives nothing here
-        let Some(c) = Capability::parse(&r.capability) else {
+        // a capability of a later version gives nothing here, nor does one in
+        // a form it is not given in
+        let Some(c) = Capability::parse(&r.capability).filter(|c| fits(*c, r.ask)) else {
             continue;
         };
-        let reach = match c {
-            Capability::Read => Some(&mut v.read),
-            Capability::Send => Some(&mut v.send),
-            _ => None,
-        };
-        match (reach, &r.scope) {
-            (Some(x), Scope::All) => x.all = true,
-            (Some(x), Scope::Conversation(g)) => {
-                x.groups.insert(g.clone());
+        match (c, &r.scope) {
+            (Capability::Read, s) if v.read.add(s) => {}
+            (Capability::Send, s) if v.send.add(s) => {
+                if !r.ask {
+                    v.send_outright.add(s);
+                }
             }
-            (None, Scope::None) => {}
+            (c, Scope::None) if !c.is_scoped() => {}
             // a scope where none belongs, or none where one does: no right
             _ => continue,
         }
         v.caps.insert(c);
+        if !r.ask {
+            v.outright.insert(c);
+        }
     }
     v
+}
+
+/// Whether `c` is given in this form.
+fn fits(c: Capability, ask: bool) -> bool {
+    match c.form() {
+        Form::Either => true,
+        Form::Ask => ask,
+        Form::Outright => !ask,
+    }
 }
 
 // ---- state -----------------------------------------------------------------------
@@ -412,6 +454,13 @@ impl Agents {
         }
     }
 
+    /// The name of an agent whose token was not revoked.
+    pub fn name_of(&self, id: &AgentId) -> Option<String> {
+        let g = self.inner();
+        let agents = g.live.as_ref().map(|l| &l.agents)?;
+        agents.get(id).map(|a| a.name.clone())
+    }
+
     /// Whether `id` made `object`.
     pub fn made_by(&self, id: &AgentId, kind: Made, object: &[u8]) -> bool {
         self.inner()
@@ -501,7 +550,7 @@ impl Agents {
 
     /// What is left (s), as it stood at the last call.
     #[cfg(test)]
-    fn node_time_left(&self, id: &AgentId) -> f64 {
+    pub fn node_time_left(&self, id: &AgentId) -> f64 {
         self.inner().meters[id].node.level
     }
 
@@ -848,6 +897,13 @@ fn parse_capability(g: &GiveCapability) -> Result<(Capability, Option<&str>), Rp
             },
         ));
     };
+    if !fits(c, g.ask) {
+        return Err(RpcError::invalid_params(if g.ask {
+            format!("{} cannot ask: it changes nothing itself", c.as_str())
+        } else {
+            format!("{} is given in the form ask only", c.as_str())
+        }));
+    }
     match (&g.conv, c.is_scoped()) {
         (Some(v), true) => Ok((c, Some(v.trim()))),
         (None, false) => Ok((c, None)),
@@ -902,6 +958,7 @@ pub fn make_rights(
             Ok(NewRight {
                 capability: c.as_str().to_owned(),
                 scope,
+                ask: g.ask,
                 npub,
                 expires_at: g
                     .ttl_s
@@ -1059,6 +1116,7 @@ async fn grant(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErro
     let give = [GiveCapability {
         capability: p.capability,
         conv: p.conv,
+        ask: p.ask,
         ttl_s: p.ttl_s,
     }];
     let Some(new) = rights(d, &give, now).await?.pop() else {
@@ -1092,7 +1150,7 @@ async fn revoke(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErr
     let p: AgentRevokeParams = parse_params(raw)?;
     let id = parse_agent(&p.id)?;
     let right = p.right;
-    let reg = d.agents.clone();
+    let (reg, gate) = (d.agents.clone(), Gate::new(d));
     with_core_t(d, move |c| {
         let now = now_unix();
         let conn = c.for_owner()?;
@@ -1107,7 +1165,9 @@ async fn revoke(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErr
             Outcome::Ok,
             Some(json!({ "agent": hex::encode(id), "right": right })),
         )?;
-        reg.load(c)
+        reg.load(c)?;
+        // what it asked for with that right
+        gate.end_approvals(c, crate::node_host::now_ms())
     })
     .await?;
     // From here on no call of the token passes; now its connections end.

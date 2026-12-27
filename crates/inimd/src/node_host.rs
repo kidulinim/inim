@@ -27,6 +27,7 @@ use inim_transport::{Config, Output, StatsReader, Transport};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::agent_gate::Gate;
 use crate::events::{self, EventLog, Owed, Stop};
 
 /// How long a stop waits for the node thread to finish its current step.
@@ -136,6 +137,8 @@ pub struct NodeHost {
     net: NetConfig,
     paths: ProfilePaths,
     shared: Arc<Shared>,
+    /// Calls of agents that were cut off are finished when the node is there.
+    gate: Gate,
     running: Mutex<Option<Running>>,
 }
 
@@ -148,7 +151,7 @@ impl std::fmt::Debug for NodeHost {
 }
 
 impl NodeHost {
-    pub fn new(net: NetConfig, paths: ProfilePaths, events: Arc<EventLog>) -> NodeHost {
+    pub fn new(net: NetConfig, paths: ProfilePaths, gate: Gate) -> NodeHost {
         NodeHost {
             net,
             paths,
@@ -164,9 +167,10 @@ impl NodeHost {
                     counters: BTreeMap::new(),
                     ways: None,
                 }),
-                events,
+                events: gate.events.clone(),
                 told: AtomicBool::new(true),
             }),
+            gate,
             running: Mutex::new(None),
         }
     }
@@ -263,10 +267,10 @@ impl NodeHost {
             control: self.net.control.clone(),
             session_options: self.net.session_options.clone(),
         };
-        let shared = self.shared.clone();
+        let (shared, gate) = (self.shared.clone(), self.gate.clone());
         let spawned = std::thread::Builder::new()
             .name("inim-node".into())
-            .spawn(move || node_thread(opts, cfg, rx, shared, rt));
+            .spawn(move || node_thread(opts, cfg, rx, shared, gate, rt));
         match spawned {
             Ok(thread) => *running = Some(Running { tx, thread }),
             Err(e) => self
@@ -384,6 +388,7 @@ fn node_thread(
     cfg: Config,
     mut rx: mpsc::UnboundedReceiver<Cmd>,
     shared: Arc<Shared>,
+    gate: Gate,
     rt: tokio::runtime::Handle,
 ) {
     let mut guard = ExitGuard {
@@ -422,6 +427,7 @@ fn node_thread(
         s.ways = Some(node.ways_reader());
     }
     shared.events.started(&npub);
+    gate.finish_approvals(&mut node, now_ms());
     tracing::info!("node running");
 
     let mut owed = Owed::default();
@@ -432,6 +438,7 @@ fn node_thread(
         owed.pay(now, |why| shared.events.read_again(why));
         if drop_at <= now {
             let more = shared.events.drop_old();
+            gate.tidy_approvals(now_ms());
             drop_at = now + if more { DROP_ON } else { DROP_EVERY };
         }
         // the node's counters as of this pass (a small map; `info.node`

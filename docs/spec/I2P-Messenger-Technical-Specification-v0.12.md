@@ -744,8 +744,9 @@ inim messages <conv> [--ids] [--since CURSOR]
 inim events [--last N | --since CURSOR] [--wait SECONDS] [--follow]
 inim group create|add|remove|leave …
 inim transit show|set --enabled --share 20
-inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow <capability>]… [--ttl 90d] [--token-file <file>]
+inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow <capability>]… [--ask-send <conv|all>]… [--ask <capability>]… [--ttl 90d] [--token-file <file>]
 inim agents list | grant <id> … | revoke <id> [--right N] | renew <id>   # tokens and rights of agents (ADR-015)
+inim approvals list [--all] | show <id> | accept <id> | reject <id> | withdraw <id>   # what waits for a yes (ADR-015 §9)
 inim --token-file <file> [--socket <path>] <any command>   # as that agent
 inim --format json <any command>
 ```
@@ -763,7 +764,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.
 - **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `idempotency_conflict`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
 - **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by conversation, with rate limits), `contacts.manage`, `invite.create`, `invite.accept`, `search` (looking for a person by npub, §6.5; added 2026-12-25), `approvals.resolve`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability. A right is for a conversation, not for a person: a contact that comes back is a new acquaintance (§6.5), and the owner gives it anew (ADR-015).
-- **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy.
+- **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy. A capability can be given so that it asks: whatever changes something then waits for a yes and runs afterwards, once, as it was asked for; export is given only so, and only the owner decides about it (added 2026-12-25, ADR-015 §9).
 - **Two operating modes:** *owner mode* (the agent holds the identity and runs unattended; policies `auto_accept` allowed) and *delegate mode* (the agent acts on a human's profile under limited capabilities).
 - **Audit:** security-relevant actions are logged without plaintext or secrets.
 - **Rate limiting and input validation** on every method.

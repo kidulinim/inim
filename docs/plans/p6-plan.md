@@ -2,11 +2,12 @@
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
-run 51695187946), **P6.2a** (51812659886) **and P6.2b** (51832974688) **complete**.
+run 51695187946), **P6.2a** (51812659886) **and P6.2b** (51832974688) **complete**,
+**P6.3a implemented**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
-first CI run (those of P6.1 … P6.2b are there); results into
+first CI run (those of P6.1 … P6.3a are there); results into
 `p6-results.md`.
 
 Phase 4 gave `inimd` the methods of the node; the CLI uses them with the
@@ -53,6 +54,7 @@ found by the expert named, and measured again here.
 | R-23 | `invite.accept` with an invitation that somebody else has used already answers with that request, `search.start` ends another's open search for the same person: an agent would take over what is not its own | read: `enroll.rs`, `search.rs` | ADR §4 |
 | R-24 | A text whose call had no answer is there twice when a program sends it again. A key written down after the text was sent, as MDK's connector does it, does not help when the program dies in between | measured: `inimd` killed 24 times while it sent; read: MDK v0.23.0 | ADR §11 (P6.2a) |
 | R-25 | Whether there is a message can be asked of the node after any crash: it stores its own messages first. So neither the event nor its tag has to be kept for a repetition, and a withdrawn text lies nowhere | read: `delivery.rs`; measured at each point of a send | ADR §11 (P6.2a) |
+| R-26 | Six texts of 200 000 characters from a contact make the answer of `messages.list` longer than a line that `inim` reads (1.2 MB; 1 MiB): the conversation cannot be shown as long as they are on the page. Found while the same was kept away from `approvals.list` | measured | P6.4: a page is limited by size too |
 
 ## 3. Patches
 
@@ -61,13 +63,15 @@ found by the expert named, and measured again here.
 | **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
 | **P6.2a one text, once** (**complete**) | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
 | **P6.2b events that last** (**complete**) | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
-| **P6.3 approvals** | `approvals.*`, rights in the form *ask*, `auto_accept` for agents, scope *own*, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
-| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
+| **P6.3a approvals** | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
+| **P6.3b an agent with contacts of its own** | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a; where a conversation came from (§5) | its part of AC-MVP-09 |
+| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3b; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
-The order is the first expert's, with P6.2 in two parts: sending once and only
-once does not wait for the event rows. The node's own changes of a
+The order is the first expert's, with P6.2 and P6.3 in two parts each: sending
+once and only once does not wait for the event rows, nor what waits for a yes
+for the scope *own*. The node's own changes of a
 group (`Node::changes`, `cancel_change`, Phase 5) get methods with the group
 methods of Phase 8. A patch that changes this list says so here.
 
@@ -239,7 +243,8 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | second expert | the node stores a message of its own before anything else happens to it (rows DL12, DL15), and can be asked whether it has it; one withdrawn before it left it forgets: his remark, ADR §11 is built on both | P6.2a |
 | second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
 | second expert | the events of a text of one's own, in the transaction that stores it or takes it back: `message.queued` and `message.withdrawn` with `group` and `app_event_id`, the second with `gone`; none for the messages of the nodes. With P5.5 | P6.4 (ADR §10) |
-| second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget` is called there | when it comes (ADR §10, §11) |
+| second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget` and `approvals::forget` are called there | when it comes (ADR §9, §10, §11) |
+| second expert | asked for: where a conversation came from (`invite_id` and `inviter` of `peer_lane`) in the table `conversation` too, when the node writes the row; the contact's own row goes with the contact | P6.3b |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
 | first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
@@ -480,3 +485,114 @@ inim events [--last 50 | --since N [--run ID]] [--wait SECONDS] [--follow]
   it leaves is no `gap` (row EL6): that looks at `dropped` alone.
 - Where the log ends is known from memory while the profile is locked, and
   only if the last event of the run was written.
+
+## 10. P6.3a — design
+
+Decision and reasons: ADR-015 §9. Rows AP1 … AP18.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-core/migrations/0018_approvals.sql` | new | the table below; the column `ask` of a right |
+| `inim-core/src/approvals.rs` | new | the calls that wait: asked, decided, settled, each with its event in one transaction; how many, how long |
+| `inim-core/src/agents.rs`, `events.rs`, `core.rs` | changed | `ask` in a right; an event about a conversation; the export for an agent, which is no activity |
+| `inimd/src/approvals.rs` | new | keeping a call, running it after a yes, bringing to its end what was cut off, `approvals.*` |
+| `inimd/src/agent_gate.rs` | changed | whether a call waits; running one after a yes without counting it again; the two events in the filter; the rows of the audit log |
+| `inimd/src/agents.rs` | changed | the two forms of a right; a right that is taken away ends what waits for it |
+| `inimd/src/node_api.rs` | changed | `invite.state` gives `uri` as long as somebody can use it; `approval` in `enrollment.request` and `offer.request` |
+| `inimd/src/node_host.rs` | changed | the start of the node finishes what was cut off; every hour what is over is ended and forgotten |
+| `inim-ipc` | changed | `approvals.*`, `ask`, what waits (`asks` in `describe`), `approval_required` (−31024) |
+| `inim-cli` | changed, new | `inim approvals`, `--ask-send` and `--ask` in `inim agents` |
+
+No new dependency.
+
+### Table
+
+```sql
+ALTER TABLE agent_permissions ADD COLUMN ask INTEGER NOT NULL DEFAULT 0 CHECK (ask IN (0, 1));
+
+CREATE TABLE approvals (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent         BLOB    NOT NULL REFERENCES agent_tokens (id) ON DELETE CASCADE,
+    method        TEXT    NOT NULL,
+    capability    TEXT    NOT NULL,
+    conversation  BLOB,                 -- of a text, as it was found
+    peer          BLOB,                 -- whose npub names that conversation
+    params        TEXT,                 -- the call; NULL once it is settled
+    key           TEXT,                 -- of a text
+    state         TEXT    NOT NULL,     -- see below
+    outcome       TEXT,                 -- JSON: ids and codes
+    decided_by    TEXT,                 -- 'owner' or 'agent:<id>'
+    created_at    INTEGER NOT NULL,
+    expires_at    INTEGER NOT NULL,
+    settled_at    INTEGER
+) STRICT;
+```
+
+| State | |
+|---|---|
+| `open` | nobody has decided |
+| `running` | the yes is there and it runs, or `inimd` died in between |
+| `allowed` | the yes to an export, good for ten minutes |
+| `done`, `failed` | it ran; with the ids, or the error and its reason |
+| `unsure` | `inimd` died while it ran: it may have been done |
+| `rejected`, `withdrawn` | a no; the agent took it back |
+| `expired` | `too_late`, `token_ended`, `right_ended` |
+
+### Methods and shapes
+
+| Method | Who | Answer |
+|---|---|---|
+| `approvals.list` {`settled?`} | the owner and `approvals.resolve`: all; else its own calls | what waits, the oldest first, a long field with its first 500 characters and `cut`; with `settled` also the last 100 calls that are over |
+| `approvals.state` {`id`} | the same | one row, the call whole |
+| `approvals.resolve` {`id`, `approve`} | the owner, `approvals.resolve` | `approval`, `state`, and what came of it |
+| `approvals.withdraw` {`id`} | the agent that asked | the same |
+
+A call that waits answers
+
+```json
+{"state": "needs_approval", "approval": "call:17", "group": "5f0c…",
+ "expires_at": 1798800000, "repeated": false}
+```
+
+and in `approvals.list` it is a row; what others ask has `kind` `request` or
+`offer`, and `id` `request:<id>:<npub>` or `offer:<npub>`:
+
+```json
+{"id": "call:17", "kind": "call", "state": "open", "method": "send_message",
+ "agent": "9f3a5c7e1b2d4f60", "agent_name": "helper", "group": "5f0c…", "npub": "npub1…",
+ "call": {"text": "shall I?", "untrusted": true},
+ "created_at": 1798195200, "expires_at": 1798800000, "settled_at": null, "decided_by": null}
+```
+
+```text
+inim approvals list [--all] | show ID | accept ID | reject ID | withdraw ID
+inim agents create NAME … [--ask-send CONV|all]… [--ask CAPABILITY]…
+inim agents grant ID (… | --ask-send CONV | --ask CAPABILITY)
+```
+
+### The steps
+
+1. A call whose right asks passes the same checks as any other (P6.1, §4): its
+   form, the right, the conversation or object, the limits, the shares. Then it
+   is kept instead of run, with a row in the audit log and the event.
+2. A yes: what waits in vain or too long is ended first. The state is `running`,
+   committed. The checks once more, without counting; the call runs with a row
+   of its agent's. State and event, in one transaction.
+3. The start of the node: a text that is `running` and that the node has is
+   `done`; one it has not runs now; any other call is `unsure`.
+
+### Traps
+
+- Whoever runs the call must not count it: it was counted when it was asked.
+- A text without a key gets one when it is kept; without it a crash after the
+  yes would send it twice.
+- An error does not say that a text was not stored (P6.2a). As long as its key
+  is written down the call stays `running`, and the next start finds out.
+- The link of an invitation is a secret of the two. It is in no event, no row
+  of the audit log and no outcome.
+- Whatever deletes a conversation one day also has to forget the calls that wait
+  for it: `approvals::forget` is there for that (§5).
+- A long text is no reason to refuse a call, but 64 of them in one answer are
+  more than `inim` reads (`MAX_LINE`, 1 MiB): the list shows their beginning.

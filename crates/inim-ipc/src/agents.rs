@@ -25,6 +25,8 @@ pub enum Capability {
     Search,
     ApprovalsResolve,
     Admin,
+    /// The `nsec` itself: only in the form *ask*, and the owner alone decides.
+    IdentityExport,
 }
 
 /// Every capability that can be given.
@@ -37,11 +39,12 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability::Search,
     Capability::ApprovalsResolve,
     Capability::Admin,
+    Capability::IdentityExport,
 ];
 
 /// Named in spec §10.3, not to be had yet: groups come with Phase 8, transit
-/// has no method, an export waits for approvals (P6.3).
-pub const CAPABILITIES_LATER: &[&str] = &["group.manage", "transit.configure", "identity.export"];
+/// has no method.
+pub const CAPABILITIES_LATER: &[&str] = &["group.manage", "transit.configure"];
 
 impl Capability {
     pub fn as_str(self) -> &'static str {
@@ -54,6 +57,7 @@ impl Capability {
             Capability::Search => "search",
             Capability::ApprovalsResolve => "approvals.resolve",
             Capability::Admin => "admin",
+            Capability::IdentityExport => "identity.export",
         }
     }
 
@@ -65,6 +69,26 @@ impl Capability {
     pub fn is_scoped(self) -> bool {
         matches!(self, Capability::Read | Capability::Send)
     }
+
+    /// In which form it is given (ADR-015 §9).
+    pub fn form(self) -> Form {
+        match self {
+            // reading changes nothing; and one who decides is not asked
+            // whether he may
+            Capability::Read | Capability::ApprovalsResolve => Form::Outright,
+            Capability::IdentityExport => Form::Ask,
+            _ => Form::Either,
+        }
+    }
+}
+
+/// How a right may be given: outright, or so that whatever changes something
+/// waits for a yes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Outright,
+    Ask,
+    Either,
 }
 
 /// Who may call a method.
@@ -123,11 +147,27 @@ pub fn need(method: &str) -> Need {
         "search.start" | "search.now" | "search.withdraw" => Need::Of(&[Search]),
         "search.list" => Need::Of(&[Search, ContactsManage]),
         "requests.list" | "requests.accept" | "requests.reject" | "offers.list"
-        | "offers.accept" | "offers.refuse" => Need::Of(&[ApprovalsResolve]),
+        | "offers.accept" | "offers.refuse" | "approvals.resolve" => Need::Of(&[ApprovalsResolve]),
+        // its own calls without `approvals.resolve`
+        "approvals.list" | "approvals.state" | "approvals.withdraw" => Need::Any,
+        "export_identity" => Need::Of(&[IdentityExport]),
         "lock" | "link.create" | "link.list" | "link.revoke" | "box.reading" | "offers.policy"
         | "list_audit_log" => Need::Of(&[Admin]),
         _ => Need::Owner,
     }
+}
+
+/// Whether `method` waits for a yes when the agent's right for it is one that
+/// asks: whatever changes something, but for taking back what the agent made
+/// itself, looking once more for whom it looks already, and the lock.
+pub fn waits(method: &str) -> bool {
+    let at_once = matches!(
+        method,
+        "messages.withdraw" | "invite.revoke" | "search.withdraw" | "search.now" | "lock"
+    );
+    let mine = matches!(need(method), Need::Of(c) if c.iter().all(|c| c.form() != Form::Outright));
+    mine && !at_once
+        && (method == "export_identity" || crate::method_spec(method).is_some_and(|m| m.mutating))
 }
 
 // ---- parameters ------------------------------------------------------------------
@@ -140,6 +180,9 @@ pub struct GiveCapability {
     pub capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conv: Option<String>,
+    /// Whatever changes something waits for a yes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
     /// Seconds; absent: as long as the token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_s: Option<u64>,
@@ -168,6 +211,8 @@ pub struct AgentGrantParams {
     pub capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conv: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_s: Option<u64>,
 }
@@ -188,6 +233,30 @@ pub struct AgentRenewParams {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_s: Option<u64>,
+}
+
+/// `approvals.list`: with `settled` also those that are decided or over.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalsParams {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settled: bool,
+}
+
+/// `approvals.state` and `approvals.withdraw`: an id as `approvals.list`, an
+/// event or the answer to the call named it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalParams {
+    pub id: String,
+}
+
+/// `approvals.resolve`: yes or no.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveParams {
+    pub id: String,
+    pub approve: bool,
 }
 
 // ---- token file --------------------------------------------------------------------
@@ -218,7 +287,7 @@ mod tests {
             assert_eq!(Capability::parse(c.as_str()), Some(*c));
             assert!(!CAPABILITIES_LATER.contains(&c.as_str()));
         }
-        for bad in ["", "Read", "owner", "all", "identity.export"] {
+        for bad in ["", "Read", "owner", "all", "group.manage"] {
             assert_eq!(Capability::parse(bad), None, "{bad}");
         }
     }
@@ -260,6 +329,10 @@ mod tests {
             ("offers.list", &["approvals.resolve"]),
             ("offers.accept", &["approvals.resolve"]),
             ("offers.refuse", &["approvals.resolve"]),
+            ("approvals.resolve", &["approvals.resolve"]),
+            ("approvals.list", &[]),
+            ("approvals.state", &[]),
+            ("approvals.withdraw", &[]),
             ("lock", &["admin"]),
             ("link.create", &["admin"]),
             ("link.list", &["admin"]),
@@ -271,7 +344,7 @@ mod tests {
             ("unlock", &["owner"]),
             ("generate_identity", &["owner"]),
             ("import_identity", &["owner"]),
-            ("export_identity", &["owner"]),
+            ("export_identity", &["identity.export"]),
             ("get_own_profile", &["owner"]),
             ("shutdown", &["owner"]),
             ("box.screen", &["owner"]),
@@ -293,6 +366,39 @@ mod tests {
             );
         }
         assert_eq!(need("a.method.of.tomorrow"), Need::Owner);
+    }
+
+    /// AP1: what waits when the right asks, written once more. Every other
+    /// method does not: it only reads, takes back, or is not for agents.
+    #[test]
+    fn ap1_what_waits() {
+        const WAITS: &[&str] = &[
+            "send_message",
+            "contacts.rename",
+            "contacts.revoke",
+            "blocklist.add",
+            "blocklist.remove",
+            "invite.create",
+            "invite.accept",
+            "search.start",
+            "link.create",
+            "link.revoke",
+            "box.reading",
+            "offers.policy",
+            "export_identity",
+        ];
+        for m in METHODS {
+            assert_eq!(waits(m.name), WAITS.contains(&m.name), "{}", m.name);
+        }
+        assert!(!waits("a.method.of.tomorrow"));
+        for c in CAPABILITIES {
+            let want = match c.as_str() {
+                "read" | "approvals.resolve" => Form::Outright,
+                "identity.export" => Form::Ask,
+                _ => Form::Either,
+            };
+            assert_eq!(c.form(), want, "{}", c.as_str());
+        }
     }
 
     #[test]

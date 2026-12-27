@@ -21,6 +21,11 @@ pub const NOTE_FILES: &str = "note: rights do not hold back a program that can r
 const NOTE_LETS_IN: &str = "note: search and invite.accept also let in a person who already waits \
      for your decision, when the agent looks for that person or uses their invitation";
 
+const EXPORT: &str = "identity.export";
+/// The key cannot be taken back (ADR-015 §9).
+const NOTE_EXPORT: &str = "note: whoever has the exported key is you, for good. Each export waits \
+     for your yes (inim approvals); no agent can give it";
+
 #[derive(Debug, Subcommand)]
 pub enum AgentsCmd {
     /// A token for a program: a script, a bot, an AI agent. Without options it
@@ -41,6 +46,15 @@ pub enum AgentsCmd {
         /// approvals.resolve or admin. Repeatable.
         #[arg(long, value_name = "CAPABILITY")]
         allow: Vec<String>,
+        /// It may ask to write to this conversation, or to `all`: each text
+        /// waits for a yes (inim approvals). Repeatable.
+        #[arg(long, value_name = "CONV|all")]
+        ask_send: Vec<String>,
+        /// The same for one of the capabilities of --allow: whatever changes
+        /// something waits for a yes. identity.export is given only so.
+        /// Repeatable.
+        #[arg(long, value_name = "CAPABILITY")]
+        ask: Vec<String>,
         /// How long the token lives: 24h, 30d (default 90d; at most 366d).
         #[arg(long, value_parser = parse_ttl)]
         ttl: Option<u64>,
@@ -51,7 +65,8 @@ pub enum AgentsCmd {
     /// Agents, their rights and connections.
     List,
     /// Give an agent one more right.
-    #[command(group(ArgGroup::new("right").required(true).args(["read", "send", "allow"])))]
+    #[command(group(ArgGroup::new("right").required(true)
+        .args(["read", "send", "allow", "ask_send", "ask"])))]
     Grant {
         /// The agent's id.
         id: String,
@@ -61,6 +76,10 @@ pub enum AgentsCmd {
         send: Option<String>,
         #[arg(long, value_name = "CAPABILITY")]
         allow: Option<String>,
+        #[arg(long, value_name = "CONV|all")]
+        ask_send: Option<String>,
+        #[arg(long, value_name = "CAPABILITY")]
+        ask: Option<String>,
         /// How long it holds (default: as long as the token).
         #[arg(long, value_parser = parse_ttl)]
         ttl: Option<u64>,
@@ -81,10 +100,11 @@ pub enum AgentsCmd {
     },
 }
 
-fn right(capability: &str, conv: Option<&str>) -> GiveCapability {
+fn right(capability: &str, conv: Option<&str>, ask: bool) -> GiveCapability {
     GiveCapability {
         capability: capability.to_owned(),
         conv: conv.map(str::to_owned),
+        ask,
         ttl_s: None,
     }
 }
@@ -96,14 +116,18 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             read,
             send,
             allow,
+            ask_send,
+            ask,
             ttl,
             sends_per_minute,
         } => {
             let capabilities = read
                 .iter()
-                .map(|v| right("read", Some(v)))
-                .chain(send.iter().map(|v| right("send", Some(v))))
-                .chain(allow.iter().map(|v| right(v, None)))
+                .map(|v| right("read", Some(v), false))
+                .chain(send.iter().map(|v| right("send", Some(v), false)))
+                .chain(allow.iter().map(|v| right(v, None, false)))
+                .chain(ask_send.iter().map(|v| right("send", Some(v), true)))
+                .chain(ask.iter().map(|v| right(v, None, true)))
                 .collect();
             let p = AgentCreateParams {
                 name: name.clone(),
@@ -116,6 +140,9 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             if allow.iter().any(|a| a == "search" || a == "invite.accept") {
                 eprintln!("{NOTE_LETS_IN}");
             }
+            if ask.iter().any(|a| a == EXPORT) {
+                eprintln!("{NOTE_EXPORT}");
+            }
             v
         }
         AgentsCmd::List => c.call("agents.list", &NoParams {})?,
@@ -124,23 +151,40 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             read,
             send,
             allow,
+            ask_send,
+            ask,
             ttl,
         } => {
-            let (capability, conv) = match (read, send, allow) {
-                (Some(v), _, _) => ("read", Some(v)),
-                (_, Some(v), _) => ("send", Some(v)),
-                (_, _, Some(a)) => (a.as_str(), None),
-                _ => return Err(Fail::Usage("give --read, --send or --allow".into())),
+            let given = [
+                ("read", read, true, false),
+                ("send", send, true, false),
+                ("", allow, false, false),
+                ("send", ask_send, true, true),
+                ("", ask, false, true),
+            ];
+            let Some((name, value, for_conv, ask)) = given
+                .into_iter()
+                .find_map(|(n, v, c, a)| v.as_deref().map(|v| (n, v, c, a)))
+            else {
+                return Err(Fail::Usage(
+                    "give --read, --send, --allow, --ask-send or --ask".into(),
+                ));
             };
-            c.call(
+            let capability = if for_conv { name } else { value };
+            let v = c.call(
                 "agents.grant",
                 &AgentGrantParams {
                     id: id.clone(),
                     capability: capability.to_owned(),
-                    conv: conv.cloned(),
+                    conv: for_conv.then(|| value.to_owned()),
+                    ask,
                     ttl_s: *ttl,
                 },
-            )?
+            )?;
+            if capability == EXPORT {
+                eprintln!("{NOTE_EXPORT}");
+            }
+            v
         }
         AgentsCmd::Revoke { id, right } => c.call(
             "agents.revoke",
@@ -197,6 +241,9 @@ fn right_line(r: &Value) -> String {
                 line += &format!(" ({n})");
             }
         }
+    }
+    if r["ask"] == true {
+        line += "  asks";
     }
     if let Some(t) = r["expires_at"].as_u64() {
         line += &format!("  until {t}");

@@ -97,10 +97,20 @@ pub fn up_to(conn: &Connection, seq: u64, n: usize) -> Result<Vec<Event>> {
 }
 
 /// Writes an event that is not the node's. Its number.
-pub fn write(conn: &Connection, at: u64, (kind, body): Said<'_>) -> Result<u64> {
+pub fn write(conn: &Connection, at: u64, said: Said<'_>) -> Result<u64> {
+    write_about(conn, at, None, said)
+}
+
+/// The same about a conversation: the event goes with it.
+pub fn write_about(
+    conn: &Connection,
+    at: u64,
+    conversation: Option<&[u8]>,
+    (kind, body): Said<'_>,
+) -> Result<u64> {
     conn.execute(
-        "INSERT INTO events (at, type, body) VALUES (?1, ?2, ?3)",
-        params![at as i64, kind, body],
+        "INSERT INTO events (at, type, conversation, body) VALUES (?1, ?2, ?3, ?4)",
+        params![at as i64, kind, conversation, body],
     )?;
     Ok(conn.last_insert_rowid() as u64)
 }

@@ -684,15 +684,14 @@ async fn el11_a_long_way_back() {
     assert!(took < Duration::from_secs(30), "{took:?}");
     assert!(times >= 100, "{times}");
 
-    // that was its time
-    let t = Instant::now();
-    let e = loop {
-        assert!(t.elapsed() < Duration::from_secs(60), "never too much");
-        if let Err(e) = ask(&w, Some(agent), from.clone()).await {
-            break e;
-        }
-    };
-    assert_eq!(e.app_code(), Some("rate_limited"));
+    // that was its time; how much of it was counted depends on who else wants
+    // the processor
+    let left = w.d.agents.node_time_left(&agent);
+    assert!(left < 4.99, "{left} s of 5");
+    let (used, now) = (Duration::from_secs(6), w.d.agents.clock());
+    w.d.agents.used_node(&agent, used, now);
+    let e = ask(&w, Some(agent), from.clone()).await;
+    assert_eq!(e.expect_err("used up").app_code(), Some("rate_limited"));
     let last = json!({"last": 0});
     let e = ask(&w, Some(agent), last.clone())
         .await

@@ -13,6 +13,7 @@
 //! 3 daemon not running / unreachable · 4 confirmation not given.
 
 mod agents;
+mod approvals;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -33,6 +34,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::agents::AgentsCmd;
+use crate::approvals::ApprovalsCmd;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Format {
@@ -221,6 +223,12 @@ enum Cmd {
     Agents {
         #[command(subcommand)]
         action: AgentsCmd,
+    },
+    /// What waits for a yes: contact requests, transport offers, and calls of
+    /// agents whose rights ask.
+    Approvals {
+        #[command(subcommand)]
+        action: ApprovalsCmd,
     },
 }
 
@@ -1086,6 +1094,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             let mut c = access.connect()?;
             agents::run(action, &mut c, cli.token_file.as_deref())
         }
+        Cmd::Approvals { action } => approvals::run(action, &mut access.connect()?),
         Cmd::Identity { action } => {
             let mut c = access.connect()?;
             match action {
@@ -1508,10 +1517,14 @@ fn render_box(action: &BoxCmd, v: &Value) -> String {
 }
 
 fn render_text(cmd: &Cmd, v: &Value) -> String {
+    if let Some(t) = approvals::waits(v) {
+        return t;
+    }
     match cmd {
         Cmd::Info if v["agent"].is_object() => agents::render_info(v),
         Cmd::Info => render_info(v),
         Cmd::Agents { action } => agents::render(action, v),
+        Cmd::Approvals { action } => approvals::render(action, v),
         Cmd::Invite {
             action: InviteCmd::Create { .. },
         }

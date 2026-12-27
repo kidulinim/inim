@@ -310,3 +310,94 @@ NE1 … NE3 and NE5 pass with it.
   AC-T-29).
 - Two names for one thing (`conversation_closed`, `former_conversation`), and
   sizes instead of numbers in the limits: P6.4.
+
+## P6.3a — approvals: what an agent may do after a yes
+
+**Status:** implemented 2026-12-25 on P6.2b; CI run pending. It is to close
+AC-P6-D06, and AC-T-25 with it.
+
+### What a program can do now
+
+Its owner gives it a right that asks. What only reads goes on at once; a text,
+an invitation, a search, a new petname wait for a yes, and the program hears
+`needs_approval` with a number. Whoever decides sees the call as it will run:
+the text itself, where it goes and who wrote it. After the yes it runs, once,
+as that program's, and the program hears what came of it. So an agent can write
+to everybody and send nothing its owner has not read.
+
+A supervisor can be a program too: `approvals.resolve` decides about others,
+never about itself. It finds contact requests, transport offers and calls in
+one list and answers each with yes or no.
+
+The key to the identity can be asked for as well. Only the owner says yes, to
+one export, within ten minutes.
+
+For the owner: `inim approvals list`, `accept`, `reject`, and `--ask-send`,
+`--ask` in `inim agents`.
+
+| Part | Change |
+|---|---|
+| `inim-core` | migration `0018_approvals.sql`; `approvals.rs`; `ask` in a right; an event can belong to a conversation |
+| `inim-ipc` | `approvals.*`, `ask`, `asks` in `describe`, `approval_required` (−31024) |
+| `inimd` | `approvals.rs`; the gate keeps a call or runs it; the node's start brings to its end what was cut off |
+| `inimd`, `node_api.rs` (the second expert was told) | `uri` in `invite.state`; `approval` in `enrollment.request` and `offer.request` |
+| `inim-cli` | `inim approvals`; `--ask-send`, `--ask` |
+
+### Findings while building it
+
+1. **A yes is a promise about words, not about a person.** Kept with an npub,
+   a text that waited while the contact was removed and added again would have
+   gone to the new acquaintance. It is kept with the conversation, and the node
+   refuses the former one (M111).
+2. **A crash in the middle of a yes has two answers.** A text can be asked for
+   by its key whether it was sent, also when the agent gave none, because the
+   gate makes one when it keeps the call. An invitation cannot be asked for: it
+   is not made again, and the state says `unsure`.
+3. **A right that is taken away has to end what waits for it at that moment.**
+   Looked at only when somebody decides, the text would have lain in the
+   database, and the agent would have waited for days.
+4. **The agent has to find what it was given.** The link of an invitation was
+   in the answer to `invite.create` alone, and that answer goes to whoever says
+   yes. `invite.state` has it now, for its owner too, as long as somebody can
+   use it.
+5. **A list of what waits can be made unreadable by what waits.** Five texts as
+   long as a text may be, and the answer of `approvals.list` is longer than the
+   line `inim` reads: the owner could not have seen what he is asked, nor said
+   no to it by its number. The list shows the beginning of a long text and says
+   so; how many calls it has at most is fixed. `messages.list` has the same
+   fault, and a contact can bring it about (R-26 of the plan); it goes with the
+   pages of P6.4.
+6. **What can never be sent is not to wait.** A text the node refuses for its
+   length would have been read, approved and only then refused.
+7. **An error grew too large.** With one more field `RpcError` passed the 128
+   bytes from which clippy warns. Its data are on the heap now.
+8. **A row of P6.2b measured the machine.** EL11 asked on until the agent's time
+   was used up. With five other processes on two processors that did not happen
+   within its 60 s, for what a thread waits for a processor is not counted. The
+   row looks at what was counted now, and uses the rest up itself; its criterion
+   is what it was. Found by running the rows again and again on a busy machine.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| `inimd` killed 37 times while it carried out a yes (which takes about 14 ms) | 24 calls without an answer; twice the yes was not in yet and was given again; each of the 29 texts reached Bob once; 3 invitations stayed `unsure`, none was made twice |
+| 64 texts of 30 000 control characters that wait | the answer of `approvals.list` has less than 262 kB; with the texts whole it had 11.5 MB, and `inim` reads 1 MiB |
+| the new tests | 30 of 582; about a minute of job `core` |
+| the tests of the four crates it touches as root, those of `inimd` also as a user with `sudo`, as on the runner | passed |
+| the stand's rows through `inimd`, locally with the router of F-14: NE1 … NE9, WE1 … WE13 with the audit WA1 … WA5 | PASS |
+
+### Broken on purpose
+
+Each of the 32 faults M107 … M138 in a copy of the tree, one at a time: **with
+the tests as delivered the row named failed every time.** One row was made
+better before: AP7 refused its request as the owner, whose rows `inimd` writes
+elsewhere; it does so as a supervising agent now (M131).
+
+### What it does not do yet
+
+- The scope *own* and `auto_accept` for agents: P6.3b.
+- Limits are by number, not by size: 64 calls that wait may hold 16 MiB of
+  texts in the database (P6.4).
+- A text that waits cannot be changed, neither by its agent nor by who decides:
+  the one says no, the other asks again.
