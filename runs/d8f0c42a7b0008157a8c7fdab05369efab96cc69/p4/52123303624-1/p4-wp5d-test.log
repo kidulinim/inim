@@ -1,0 +1,39 @@
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.23s
+     Running tests/e2e_box.rs (target/debug/deps/e2e_box-4544dc9fd0606202)
+
+running 1 test
+test stand_wp5d ... FAILED
+
+failures:
+
+---- stand_wp5d stdout ----
+WP5d NE8 PASS box off at first=true; the request at its owner after 6.5 s=true, as written=true; contacts 16.6 s after her yes=true; a text each way Ok(0.56290202) s; the search is over=true, no request left waiting=true
+NE8 alice copies=2 done=1 get=2 no_floodfills=1 bob copies=2 done=10 get=5 no_floodfills=1 put=6 sent=12
+WP5d NE9 FAIL wiped 30.6 s later=true; cells and records left on eight days Ok((0, 6)); no step errors=true
+NE9 alice copies=2 done=1 get=2 no_floodfills=1 bob copies=14 done=22 get=11 no_floodfills=1 put=12 sent=24
+
+thread 'stand_wp5d' (29839) panicked at inimd/tests/e2e_box.rs:514:5:
+failed rows: ["NE9"]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: e2e_box::stand_wp5d
+             at ./tests/e2e_box.rs:514:5
+   3: e2e_box::stand_wp5d::{closure#0}
+             at ./tests/e2e_box.rs:392:16
+   4: <e2e_box::stand_wp5d::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    stand_wp5d
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 71.16s
+
+error: test failed, to rerun pass `-p inimd --test e2e_box`
