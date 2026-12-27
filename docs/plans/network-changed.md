@@ -192,6 +192,8 @@ Machine: 2 cores, loopback, 25 December 2026.
 |---|---|
 | [51983215973](https://github.com/kidulinim/inim/actions/runs/51983215973) (`5c7601e`) | everything passed but mode `lsq1`, whose probe counted too late ([i2cp-ls-update.md](i2cp-ls-update.md), amendment of 2026-12-26) |
 | [52006483813](https://github.com/kidulinim/inim/actions/runs/52006483813) (`b34fac3`) | red in the unit tests: `test-network-changed`, regular image, the child with names (NC8, NC9). The router's code was that of the run before |
+| [52020755082](https://github.com/kidulinim/inim/actions/runs/52020755082) (`194f291`) | `build-i2pd-fork`: passed, 31 patches, both images, all modes, none repeated |
+| [52020755074](https://github.com/kidulinim/inim/actions/runs/52020755074) (`194f291`) | `build-core`: C1 ... C9 passed with 507 tests, P1 ... P18 but P14: row TN5, a record that runs out at 23:10 UTC ([p4-test-matrix.md](p4-test-matrix.md), 2026-12-27) |
 
 **The second one** was the test's fault. It polled two things a change does one
 after another. A pause first says that the transports do not run, then ends the

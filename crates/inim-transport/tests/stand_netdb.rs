@@ -333,13 +333,16 @@ async fn run(
     );
 
     // TN5: what others may put: another length; another time under today's
-    // key is the node's to judge, a wrong signature is no copy
+    // key is the node's to judge, a wrong signature is no copy. The longest
+    // term, as above: with ten minutes from 23:00 UTC on they had run out at
+    // 23:10, and no floodfill has a record that has run out (INIM's run
+    // 52020755074 came to this row at 23:23)
     let mut c = ctl(dir, "srv").await?;
     let k = SlotDay::new(&seeds[2], today).map_err(|e| e.to_string())?;
-    let (short, _) =
-        seal(&seeds[2], late(today), 600, b"short", &mut OsRandom).map_err(|e| e.to_string())?;
-    let (mut bad, _) =
-        seal(&seeds[3], late(today), 600, &body(), &mut OsRandom).map_err(|e| e.to_string())?;
+    let (short, _) = seal(&seeds[2], late(today), u16::MAX, b"short", &mut OsRandom)
+        .map_err(|e| e.to_string())?;
+    let (mut bad, _) = seal(&seeds[3], late(today), u16::MAX, &body(), &mut OsRandom)
+        .map_err(|e| e.to_string())?;
     bad[1_000] ^= 1;
     let p1 = c
         .netdb_put(&short, "i2pd", 4)

@@ -665,6 +665,26 @@ and on four routers that burst also cost Alice's first link its new tunnel,
 so its LeaseSet ended 15 s before the next one. SD4's longer way had moved
 the burst into the half minute in which that link renews.
 
+### TN5 and the last hour of a day (2026-12-27)
+
+No criterion changes. Run
+[52020755074](https://github.com/kidulinim/inim/actions/runs/52020755074)
+(`194f291`) had TN5 FAIL alone: both floodfills took the record and had none a
+second later. TN5 dates its record 23:00 UTC of its day, as the core does, but
+gave it ten minutes where the core gives 18.2 h. From 23:10 UTC on it had run
+out before it was put, and a floodfill has no record that has run out. The row
+came at 23:23; none of the fifteen runs with these rows before came to it
+between 23:10 and midnight. Now it has the longest term as the others have, the
+one with the wrong signature too: it was no copy after 23:10 for the wrong
+reason.
+
+`stand_wp3n` with the clock of all its programs set to another time:
+
+| Clock at the start | TN5 before | now |
+|---|---|---|
+| 23:15 UTC | FAIL, `read [0:0/2/2 1:0/2/2]` as in the run | eight rows PASS |
+| 00:03 UTC | | eight rows PASS |
+
 ### LN4 and the shared stand code (2026-12-21, with WP4 patch D's stand wiring)
 
 Criteria fixed on 2026-12-21, before the first run of this patch.
