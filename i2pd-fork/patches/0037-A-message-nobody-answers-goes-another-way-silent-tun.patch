@@ -1,0 +1,1252 @@
+From 911801a10dd21a3c324c7642dae6d5a7c63db4ad Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:07:29 +0000
+Subject: [PATCH] A message nobody answers goes another way, silent tunnels are
+ replaced
+
+INIM fork patch 0037 (INIM docs/plans/silent-path.md).
+
+A sender used one tunnel of theirs and one of ours until four requests for an
+acknowledgement were lost, two minutes at most. An I2CP client that sends rarely, and sends
+again only because nothing has come, lost every attempt where the first one was lost. Now
+the next message goes another way when nothing has come for 0.95 s, or when an
+acknowledgement is overdue; after two ways and three seconds the present LeaseSet of the
+other side is asked for. One from a floodfill does not replace a later one we have.
+
+A hidden router asks through the inbound tunnels that end at a neighbour as soon as there is
+a new session with it: i2pd up to 3.0.1 may go on sending to the session that has ended, and
+a neighbour that was started again knows nothing of them. Destinations nobody is talking with
+leave it to the usual tests. Any router does the same for all inbound tunnels of a destination
+when nobody answers it. A tunnel without an answer in four seconds is replaced and leaves the
+LeaseSet, unless there is no other.
+
+After network.changed the new LeaseSet reaches also those whose own LeaseSet has ended here:
+theirs is asked for first. They were left out, and wrote to where we had been for up to ten
+minutes (INIM run 52160710655, row HD4).
+
+tests/test-silent-path.cpp, SP1-SP12.
+---
+ libi2pd/Destination.cpp                   |  72 ++++-
+ libi2pd/Destination.h                     |   8 +-
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |   7 +
+ libi2pd/ECIESX25519AEADRatchetSession.h   |   3 +
+ libi2pd/Garlic.h                          |   6 +
+ libi2pd/Transports.cpp                    |   2 +-
+ libi2pd/Tunnel.cpp                        |  17 +
+ libi2pd/Tunnel.h                          |   8 +
+ libi2pd/TunnelPool.cpp                    | 152 ++++++++-
+ libi2pd/TunnelPool.h                      |  27 ++
+ libi2pd_client/I2CP.cpp                   |  97 +++++-
+ libi2pd_client/I2CP.h                     |  19 +-
+ tests/Makefile                            |   7 +-
+ tests/test-silent-path.cpp                | 373 ++++++++++++++++++++++
+ 14 files changed, 756 insertions(+), 42 deletions(-)
+ create mode 100644 tests/test-silent-path.cpp
+
+diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
+index 541bac75..1c2e99ca 100644
+--- a/libi2pd/Destination.cpp
++++ b/libi2pd/Destination.cpp
+@@ -306,6 +306,11 @@ namespace client
+ 		return true;
+ 	}
+ 
++	void LeaseSetDestination::RefreshRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls)
++	{
++		if (!RefreshBlindedRemote (ls) && IsOpenHashLookupAllowed ()) RequestDestination (ls->GetIdentHash (), nullptr);
++	}
++
+ 	// INIM fork patch 0026: any thread; at most one line a minute, without the hash
+ 	void LeaseSetDestination::CountOpenHashRefusal ()
+ 	{
+@@ -654,8 +659,9 @@ namespace client
+ 							leaseSet = ls2;
+ 							{
+ 								std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex);
+-								m_RemoteLeaseSets[ls2->GetIdentHash ()] = ls2; // ident is not key
+-								m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
++								leaseSet = GetNewerRemoteLeaseSet (ls2); // INIM fork patch 0037
++								m_RemoteLeaseSets[ls2->GetIdentHash ()] = leaseSet; // ident is not key
++								m_RemoteLeaseSets[key] = leaseSet; // also store as key for next lookup
+ 							}
+ 							// INIM F-1 (spec v0.10): track which blindedIdent backs cache keys so that
+ 							// RemoveKeyRingKey can evict both (real ident and daily store hash).
+@@ -703,6 +709,15 @@ namespace client
+ 		}
+ 	}
+ 
++	// INIM fork patch 0037: one that came encrypted is asked for while there is one, and what a floodfill
++	// has may be older than what its owner told us since. m_RemoteLeaseSetsMutex is locked
++	std::shared_ptr<i2p::data::LeaseSet> LeaseSetDestination::GetNewerRemoteLeaseSet (std::shared_ptr<i2p::data::LeaseSet> ls) const
++	{
++		auto it = m_RemoteLeaseSets.find (ls->GetIdentHash ());
++		return it != m_RemoteLeaseSets.end () && !it->second->IsExpired () &&
++			it->second->GetPublishedTimestamp () > ls->GetPublishedTimestamp () ? it->second : ls;
++	}
++
+ 	void LeaseSetDestination::HandleDatabaseSearchReplyMessage (const uint8_t * buf, size_t len)
+ 	{
+ 		if (len < 33)
+@@ -818,9 +833,34 @@ namespace client
+ 			if (ts >= next || ts < m_LastInboundCreated) return random (MOVE_QUIET_MIN_DELAY, MOVE_QUIET_MAX_DELAY);
+ 			return next - ts + random (0, i2p::tunnel::TUNNEL_POOL_RENEWAL_INTERVAL);
+ 		}
++		return IsInConversation () ? 0 : random (MOVE_MIN_DELAY, MOVE_MAX_DELAY);
++	}
++
++	bool LeaseSetDestination::IsInConversation ()
++	{
++		auto ts = i2p::util::GetSecondsSinceEpoch ();
+ 		for (const auto& it: GetECIESx25519Sessions ())
+-			if (it.second->IsEstablished () && ts <= it.second->GetLastActivityTimestamp () + MOVE_ACTIVE_INTERVAL) return 0;
+-		return random (MOVE_MIN_DELAY, MOVE_MAX_DELAY);
++			if (it.second->IsEstablished () && ts <= it.second->GetLastActivityTimestamp () + MOVE_ACTIVE_INTERVAL) return true;
++		return false;
++	}
++
++	// INIM fork patch 0037. As above: destinations whose tunnels end at the same neighbour would all have
++	// their next LeaseSet in the same second. Only those somebody is talking with ask at once
++	void LeaseSetDestination::OnNeighbourConnected (const i2p::data::IdentHash& ident)
++	{
++		boost::asio::post (m_Service, [s = shared_from_this (), ident]()
++			{
++				if (!s->m_IsQuietMove && s->m_Pool && s->IsInConversation ()) s->m_Pool->TestLinks (&ident);
++			});
++	}
++
++	void LeaseSetDestination::OnSilentTunnel ()
++	{
++		boost::asio::post (m_Service, [s = shared_from_this ()]()
++			{
++				s->m_IsPushWanted = true; // whoever talks with us sends through that tunnel
++				s->UpdateLeaseSet ();
++			});
+ 	}
+ 
+ 	void LeaseSetDestination::PushLeaseSet ()
+@@ -847,7 +887,7 @@ namespace client
+ 		}
+ 	}
+ 
+-	void LeaseSetDestination::PushLeaseSetTo (std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session)
++	void LeaseSetDestination::PushLeaseSetTo (std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session, bool isAsked)
+ 	{
+ 		if (!m_Pool || !session->IsLeaseSetUpdated ()) return; // sent with a message meanwhile
+ 		std::shared_ptr<i2p::data::LeaseSet> remote;
+@@ -856,10 +896,24 @@ namespace client
+ 			auto it = m_RemoteLeaseSets.find (*session->GetDestinationPtr ());
+ 			if (it != m_RemoteLeaseSets.end ()) remote = it->second;
+ 		}
+-		if (!remote || remote->IsExpired ()) return; // nobody is asked for it now
+-		auto leases = remote->GetNonExpiredLeases (false);
+-		if (leases.empty ()) leases = remote->GetNonExpiredLeases (true);
+-		if (leases.empty ()) return;
++		std::vector<std::shared_ptr<const i2p::data::Lease> > leases;
++		if (remote && !remote->IsExpired ())
++		{
++			leases = remote->GetNonExpiredLeases (false);
++			if (leases.empty ()) leases = remote->GetNonExpiredLeases (true);
++		}
++		if (leases.empty ())
++		{
++			// INIM fork patch 0037: theirs has ended, and ours that they have may be a later one: they had it
++			// with our last message, and do not tell us their next before their own. They would go on
++			// sending to where we have left, for up to ten minutes
++			if (!isAsked && (GetBlindedRemote (*session->GetDestinationPtr ()) || IsOpenHashLookupAllowed ()))
++				RequestDestination (*session->GetDestinationPtr (), [s = shared_from_this (), session](std::shared_ptr<i2p::data::LeaseSet> ls)
++					{
++						if (ls) s->PushLeaseSetTo (session, true);
++					});
++			return;
++		}
+ 		auto lease = leases[GetRng ()() % leases.size ()];
+ 		auto gateway = i2p::data::netdb.FindRouter (lease->tunnelGateway);
+ 		auto outbound = m_Pool->GetNextOutboundTunnel (nullptr, gateway ? gateway->GetCompatibleTransports (false) :
+diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
+index 4e7e0f42..bf9bb104 100644
+--- a/libi2pd/Destination.h
++++ b/libi2pd/Destination.h
+@@ -200,6 +200,12 @@ namespace client
+ 			// ourselves, as to look whether floodfills have our LeaseSet. From different thread
+ 			void WantsTunnels () { if (m_Pool && m_Pool->IsHeld ()) m_Pool->SetHold (0); };
+ 			void OnTunnelPoolChanged () override; // INIM fork F-5: posts the readiness check
++			void OnNeighbourConnected (const i2p::data::IdentHash& ident) override; // INIM fork patch 0037
++			// INIM fork patch 0037: asks for the present one, although this one has not ended
++			virtual void RefreshRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls);
++			std::shared_ptr<i2p::data::LeaseSet> GetNewerRemoteLeaseSet (std::shared_ptr<i2p::data::LeaseSet> ls) const;
++			void OnSilentTunnel () override; // INIM fork patch 0037
++			virtual bool IsInConversation (); // destination's thread
+ 
+ 			// INIM fork F-5: state handed to a new event subscriber (destination thread);
+ 			// also makes the next OnReady a change against this state
+@@ -290,7 +296,7 @@ namespace client
+ 			// INIM fork patch 0035: in another network the LeaseSet that others keep for up to ten
+ 			// minutes leads nowhere. Those we talked with lately get the new ones at once
+ 			void PushLeaseSet ();
+-			void PushLeaseSetTo (std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session);
++			void PushLeaseSetTo (std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session, bool isAsked = false);
+ 			uint64_t m_PushLeaseSetUntil = 0; // monotonic seconds
+ 			bool m_IsPushWanted = false; // from the next LeaseSet on
+ 			bool m_IsQuietMove = false; // inim.quietMove
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index d57dc8ae..4252e53a 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -262,6 +262,12 @@ namespace garlic
+ 		return false;
+ 	}
+ 
++	// INIM fork patch 0037
++	bool ECIESX25519AEADRatchetSession::IsAckOverdue () const
++	{
++		return m_AckRequestMsgID && i2p::util::GetMillisecondsSinceEpoch () > m_LastAckRequestSendTime + LEASESET_CONFIRMATION_TIMEOUT;
++	}
++
+ 	void ECIESX25519AEADRatchetSession::CleanupReceiveNSRKeys ()
+ 	{
+ 		m_EphemeralKeys = nullptr;
+@@ -1065,6 +1071,7 @@ namespace garlic
+ 		std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index)
+ 	{
+ 		m_LastActivityTimestamp = i2p::util::GetSecondsSinceEpoch ();
++		m_LastReceivedTime = i2p::util::GetMonotonicMicroseconds (); // INIM fork patch 0037
+ 		switch (m_State)
+ 		{
+ 			case eSessionStateNewSessionReplySent:
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
+index ac24ed51..b99e1660 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.h
++++ b/libi2pd/ECIESX25519AEADRatchetSession.h
+@@ -212,6 +212,8 @@ namespace garlic
+ 			bool IsDroppedByPolicy () const { return m_IsDroppedByPolicy; } // INIM F-4
+ 			bool IsNewSessionReceived () const { return m_State == eSessionStateNewSessionReceived; } // INIM F-5: inbound, just added
+ 			uint64_t GetLastActivityTimestamp () const override { return m_LastActivityTimestamp; };
++			uint64_t GetLastReceivedTime () const override { return m_LastReceivedTime; }; // INIM fork patch 0037
++			bool IsAckOverdue () const override; // INIM fork patch 0037: called from I2CP
+ 			void SetAckRequestInterval (int interval) override { m_AckRequestInterval = interval; };
+ 			bool CleanupUnconfirmedTags () override; // return true if unanswered Ack requests, called from I2CP
+ 
+@@ -274,6 +276,7 @@ namespace garlic
+ 			std::unique_ptr<DHRatchet> m_NextReceiveRatchet, m_NextSendRatchet;
+ 
+ 			uint64_t m_LastAckRequestSendTime = 0; // milliseconds
++			uint64_t m_LastReceivedTime = 0; // INIM fork patch 0037: monotonic microseconds
+ 			uint32_t m_AckRequestMsgID = 0;
+ 			int m_AckRequestNumAttempts = 0;
+ 			int m_AckRequestInterval = ECIESX25519_DEFAULT_ACK_REQUEST_INTERVAL; // milliseconds
+diff --git a/libi2pd/Garlic.h b/libi2pd/Garlic.h
+index 0c8ff14a..2a367ade 100644
+--- a/libi2pd/Garlic.h
++++ b/libi2pd/Garlic.h
+@@ -99,6 +99,7 @@ namespace garlic
+ 		// for streaming only
+ 		int rtt; // RTT
+ 		uint32_t updateTime; // seconds since epoch
++		uint64_t unansweredSince = 0; // INIM fork patch 0037: monotonic microseconds, the first message since something came from there
+ 	};
+ 
+ 	class GarlicDestination;
+@@ -128,6 +129,8 @@ namespace garlic
+ 			virtual bool IsInactive (uint64_t ts) const { return false; }; // override in ECIESX25519AEADRatchetSession
+ 			virtual uint64_t GetLastActivityTimestamp () const { return 0; }; // non-zero for rathets only
+ 			virtual void SetAckRequestInterval (int interval) {}; // in milliseconds, override in ECIESX25519AEADRatchetSession
++			virtual uint64_t GetLastReceivedTime () const { return 0; }; // INIM fork patch 0037: monotonic microseconds, ratchets only
++			virtual bool IsAckOverdue () const { return false; }; // INIM fork patch 0037: ratchets only
+ 			virtual std::vector<std::shared_ptr<I2NPMessage> > WrapMultipleMessages (const std::vector<std::shared_ptr<const I2NPMessage> >& msgs);
+ 
+ 			void SetLeaseSetUpdated ()
+@@ -369,6 +372,9 @@ namespace garlic
+ 			std::shared_ptr<DestinationEventListener> GetEventListener () const { return m_EventListener; };
+ 			// INIM fork F-5: the tunnel pool gained or lost a tunnel; any thread
+ 			virtual void OnTunnelPoolChanged () {};
++			// INIM fork patch 0037
++			virtual void OnNeighbourConnected (const i2p::data::IdentHash& ident) {}; // a hidden router has a new session
++			virtual void OnSilentTunnel () {}; // one is out of the LeaseSet, or in it again
+ 
+ 			virtual void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
+ 			virtual void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg);
+diff --git a/libi2pd/Transports.cpp b/libi2pd/Transports.cpp
+index 4d269d49..0bf0e432 100644
+--- a/libi2pd/Transports.cpp
++++ b/libi2pd/Transports.cpp
+@@ -1107,7 +1107,7 @@ namespace transport
+ 				session->SendI2NPMessages (peer->delayedMessages); // send and clear
+ 				// INIM fork patch 0035: the pools of a hidden router wait for a neighbour
+ 				if (i2p::context.IsHidden ())
+-					i2p::tunnel::tunnels.ManageTunnelPoolsSoon ();
++					i2p::tunnel::tunnels.NeighbourConnected (ident); // patch 0037: and the tunnels that end there are asked
+ 			}
+ 			else // incoming connection or peer test
+ 			{
+diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
+index cdfbd03e..2bfd7352 100644
+--- a/libi2pd/Tunnel.cpp
++++ b/libi2pd/Tunnel.cpp
+@@ -1168,12 +1168,29 @@ namespace tunnel
+ 	void Tunnels::ManageTunnelPools (uint64_t ts)
+ 	{
+ 		LinkInboundTunnels ();
++		std::vector<i2p::data::IdentHash> connected; // INIM fork patch 0037
++		{
++			std::lock_guard<std::mutex> l(m_ConnectedMutex);
++			connected.swap (m_Connected);
++		}
+ 		std::unique_lock<std::mutex> l(m_PoolsMutex);
+ 		for (auto& pool : m_Pools)
+ 		{
+ 			if (pool && pool->IsActive ())
++			{
++				for (const auto& it: connected) pool->NeighbourConnected (it);
+ 				pool->ManageTunnels (ts);
++			}
++		}
++	}
++
++	void Tunnels::NeighbourConnected (const i2p::data::IdentHash& ident)
++	{
++		{
++			std::lock_guard<std::mutex> l(m_ConnectedMutex);
++			m_Connected.push_back (ident);
+ 		}
++		ManageTunnelPoolsSoon ();
+ 	}
+ 
+ 	void Tunnels::PostTunnelData (std::shared_ptr<I2NPMessage> msg)
+diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
+index 1cb30178..01d38320 100644
+--- a/libi2pd/Tunnel.h
++++ b/libi2pd/Tunnel.h
+@@ -189,6 +189,10 @@ namespace tunnel
+ 			// INIM fork F-14: nobody can open a session to a hidden router; without one its last
+ 			// router has nowhere to pass on what comes through
+ 			bool IsLinked () const;
++			// INIM fork patch 0037: nothing asked through it came back. It is replaced, and in the LeaseSet
++			// only if there is no other; any answer ends this
++			bool IsSilent () const { return m_IsSilent; };
++			bool SetSilent (bool isSilent) { return m_IsSilent.exchange (isSilent) != isSilent; }; // true if it was not
+ 
+ 			// override TunnelBase
+ 			void Cleanup () override { m_Endpoint.Cleanup (); };
+@@ -203,6 +207,7 @@ namespace tunnel
+ 		private:
+ 
+ 			TunnelEndpoint m_Endpoint;
++			std::atomic<bool> m_IsSilent{false}; // INIM fork patch 0037
+ 	};
+ 
+ 	class ZeroHopsInboundTunnel: public InboundTunnel
+@@ -269,6 +274,7 @@ namespace tunnel
+ 			void DeleteTunnelPool (std::shared_ptr<TunnelPool> pool);
+ 			void StopTunnelPool (std::shared_ptr<TunnelPool> pool);
+ 			void ManageTunnelPoolsSoon () { m_IsManagePoolsRequested = true; }; // INIM fork F-13: within a second
++			void NeighbourConnected (const i2p::data::IdentHash& ident); // INIM fork patch 0037: a hidden router's
+ 
+ 			std::shared_ptr<I2NPMessage> NewI2NPTunnelMessage (bool endpoint);
+ 
+@@ -343,6 +349,8 @@ namespace tunnel
+ 			mutable std::mutex m_PoolsMutex;
+ 			std::list<std::shared_ptr<TunnelPool>> m_Pools;
+ 			std::atomic<bool> m_IsManagePoolsRequested{false}; // INIM fork F-13
++			std::mutex m_ConnectedMutex;
++			std::vector<i2p::data::IdentHash> m_Connected; // INIM fork patch 0037: neighbours since the last pass over the pools
+ 			std::mutex m_DropMutex;
+ 			std::unique_ptr<std::packaged_task<void ()> > m_DropTask; // INIM fork patch 0035
+ 			FirstRouters m_FirstRouters; // INIM fork patch 0035
+diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
+index 48cd505d..62140e87 100644
+--- a/libi2pd/TunnelPool.cpp
++++ b/libi2pd/TunnelPool.cpp
+@@ -120,6 +120,7 @@ namespace tunnel
+ 		{
+ 			std::unique_lock<std::mutex> l(m_TestsMutex);
+ 			m_Tests.clear ();
++			m_LinkTests.clear (); // INIM fork patch 0037
+ 		}
+ 	}
+ 
+@@ -158,7 +159,7 @@ namespace tunnel
+ 			int num = 0;
+ 			std::shared_ptr<InboundTunnel> oldest;
+ 			for (auto& it: m_InboundTunnels)
+-				if (it->IsEstablished () && !it->IsRecreated ())
++				if (it->IsEstablished () && !it->IsRecreated () && !it->IsSilent ()) // patch 0037
+ 				{
+ 					num++;
+ 					oldest = it;
+@@ -229,7 +230,7 @@ namespace tunnel
+ 		for (const auto& it : m_InboundTunnels)
+ 		{
+ 			if (i >= num) break;
+-			if (it->IsEstablished ())
++			if (it->IsEstablished () && !it->IsSilent ()) // INIM fork patch 0037
+ 			{
+ 				if (it->IsSlow () && !slowTunnel)
+ 					slowTunnel = it;
+@@ -242,6 +243,9 @@ namespace tunnel
+ 		}
+ 		if (slowTunnel && (int)v.size () < (num/2+1))
+ 			v.push_back (slowTunnel);
++		if (v.empty ()) // INIM fork patch 0037: silent ones are better than none
++			for (const auto& it : m_InboundTunnels)
++				if (it->IsEstablished () && (int)v.size () < num) v.push_back (it);
+ 		return v;
+ 	}
+ 
+@@ -290,6 +294,8 @@ namespace tunnel
+ 
+ 	static bool IsLinked (const std::shared_ptr<InboundTunnel>& tunnel) { return tunnel->IsLinked (); } // INIM fork F-14
+ 	static bool IsLinked (const std::shared_ptr<OutboundTunnel>&) { return true; }
++	static bool IsSilent (const std::shared_ptr<InboundTunnel>& tunnel) { return tunnel->IsSilent (); } // INIM fork patch 0037
++	static bool IsSilent (const std::shared_ptr<OutboundTunnel>&) { return false; }
+ 
+ 	template<class TTunnels>
+ 	typename TTunnels::value_type TunnelPool::GetNextTunnel (TTunnels& tunnels,
+@@ -303,7 +309,7 @@ namespace tunnel
+ 		{
+ 			if (it->IsEstablished () && it != excluded && (compatible & it->GetFarEndTransports ()) && IsLinked (it))
+ 			{
+-				if (it->IsSlow () || (HasLatencyRequirement() && it->LatencyIsKnown() &&
++				if (it->IsSlow () || IsSilent (it) || (HasLatencyRequirement() && it->LatencyIsKnown() &&
+ 					!it->LatencyFitsRange(m_MinLatency, m_MaxLatency)))
+ 				{
+ 					i++; skipped = true;
+@@ -355,6 +361,13 @@ namespace tunnel
+ 		return std::make_pair(tunnel, freshTunnel);
+ 	}
+ 
++	int TunnelPool::GetNumInboundEstablished () const
++	{
++		std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
++		return std::count_if (m_InboundTunnels.begin (), m_InboundTunnels.end (),
++			[](const auto& it) { return it->IsEstablished () && !it->IsSilent (); });
++	}
++
+ 	void TunnelPool::CreateTunnels ()
+ 	{
+ 		CreateTunnels (i2p::util::GetSecondsSinceEpoch ());
+@@ -376,13 +389,7 @@ namespace tunnel
+ 				CreateOutboundTunnel (ts);
+ 		}
+ 
+-		num = 0;
+-		{
+-			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
+-			for (const auto& it : m_InboundTunnels)
+-				if (it->IsEstablished ()) num++;
+-		}
+-		num = m_NumInboundTunnels - num;
++		num = m_NumInboundTunnels - GetNumInboundEstablished (); // INIM fork patch 0037
+ 		if (num > 0)
+ 		{
+ 			if (num > TUNNEL_POOL_MAX_NUM_BUILD_REQUESTS) num = TUNNEL_POOL_MAX_NUM_BUILD_REQUESTS;
+@@ -557,7 +564,7 @@ namespace tunnel
+ 		{
+ 			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
+ 			for (const auto& it: m_InboundTunnels) // recent first
+-				if (it->IsEstablished ())
++				if (it->IsEstablished () && !it->IsSilent ()) // patch 0037
+ 				{
+ 					if (!newest) newest = it;
+ 					if (!it->IsRecreated () || it == renewed) oldest = it;
+@@ -591,6 +598,8 @@ namespace tunnel
+ 			SetHold (0);
+ 		}
+ 		RenewInboundTunnel (ts);
++		if (ManageLinkTests (i2p::util::GetMonotonicMilliseconds ())) // INIM fork patch 0037
++			tunnels.ManageTunnelPoolsSoon ();
+ 		if (m_IsQuickBuild)
+ 		{
+ 			if (ts >= m_NextQuickBuildTime || ts + 2*TUNNEL_POOLS_MANAGE_INTERVAL < m_NextQuickBuildTime)
+@@ -658,6 +667,15 @@ namespace tunnel
+ 				test = it->second;
+ 				m_Tests.erase (it);
+ 			}
++			else // INIM fork patch 0037
++				for (auto it1 = m_LinkTests.begin (); it1 != m_LinkTests.end (); ++it1)
++					if (std::find (it1->msgIDs.begin (), it1->msgIDs.end (), msgID) != it1->msgIDs.end ())
++					{
++						found = true;
++						test.second = it1->tunnel;
++						m_LinkTests.erase (it1);
++						break;
++					}
+ 		}
+ 		if (found)
+ 		{
+@@ -687,11 +705,123 @@ namespace tunnel
+ 				if (numHops) latency = dlt*test.second->GetNumHops ()/numHops;
+ 				if (!latency) latency = dlt/2;
+ 				test.second->AddLatencySample (latency);
++				if (test.second->SetSilent (false)) SilentChanged (test.second); // INIM fork patch 0037
+ 			}
+ 		}
+ 		return found;
+ 	}
+ 
++	// INIM fork patch 0037. The last router of an inbound tunnel of ours may have kept the session that
++	// has ended for it (i2pd up to 3.0.1), or may have been started again and knows nothing of it. What
++	// comes through the tunnel ends there then, and everybody who has our LeaseSet sends through it
++	void TunnelPool::NeighbourConnected (const i2p::data::IdentHash& ident)
++	{
++		if (m_IsQuickBuild || IsHeld () || !m_LocalDestination) return;
++		if (IsExploratory ())
++			TestLinks (&ident);
++		else
++			m_LocalDestination->OnNeighbourConnected (ident);
++	}
++
++	void TunnelPool::TestLinks (const i2p::data::IdentHash * ident)
++	{
++		if (m_IsQuickBuild) return; // for one short use
++		std::vector<std::shared_ptr<InboundTunnel> > inboundTunnels;
++		{
++			std::unique_lock<std::mutex> l(m_InboundTunnelsMutex);
++			for (const auto& it: m_InboundTunnels)
++			{
++				auto router = it->IsEstablished () ? it->GetLastRouter () : nullptr;
++				if (router && (!ident || router->GetIdentHash () == *ident)) inboundTunnels.push_back (it);
++			}
++		}
++		if (inboundTunnels.empty ()) return;
++		{
++			std::unique_lock<std::mutex> l(m_TestsMutex);
++			for (const auto& it: inboundTunnels)
++			{
++				m_LinkTests.remove_if ([&it](const auto& t) { return t.tunnel == it; }); // that session is over
++				m_LinkTests.push_back ({ it, i2p::util::GetMonotonicMilliseconds () });
++			}
++		}
++		tunnels.ManageTunnelPoolsSoon ();
++	}
++
++	bool TunnelPool::ManageLinkTests (uint64_t now)
++	{
++		std::vector<std::shared_ptr<InboundTunnel> > silent;
++		struct Message { std::shared_ptr<OutboundTunnel> outbound; std::shared_ptr<InboundTunnel> inbound; uint32_t msgID; };
++		std::vector<Message> messages;
++		bool isLeft = false;
++		{
++			std::unique_lock<std::mutex> l(m_TestsMutex);
++			if (m_LinkTests.empty ()) return false;
++			auto outboundTunnels = GetConnectedOutboundTunnels ();
++			for (auto it = m_LinkTests.begin (); it != m_LinkTests.end ();)
++			{
++				if (!it->sent && it->tunnel->IsEstablished () && !outboundTunnels.empty ()) // else at the next pass
++				{
++					it->sent = now;
++					std::shuffle (outboundTunnels.begin (), outboundTunnels.end (), tunnels.GetRng ());
++					for (int i = 0; i < TUNNEL_LINK_TEST_NUM_MESSAGES && i < (int)outboundTunnels.size (); i++)
++					{
++						uint32_t msgID;
++						RAND_bytes ((uint8_t *)&msgID, 4);
++						it->msgIDs.push_back (msgID);
++						messages.push_back ({ outboundTunnels[i], it->tunnel, msgID });
++					}
++				}
++				if (it->sent && now >= it->sent + TUNNEL_LINK_TEST_TIMEOUT && it->tunnel->SetSilent (true))
++					silent.push_back (it->tunnel);
++				if (!it->tunnel->IsEstablished () || (it->sent ? now >= it->sent + TUNNEL_LINK_TEST_EXPIRATION :
++					now >= it->created + TUNNEL_LINK_TEST_MAX_WAIT))
++					it = m_LinkTests.erase (it);
++				else
++				{
++					++it;
++					isLeft = true;
++				}
++			}
++		}
++		for (const auto& it: silent) SilentChanged (it);
++		if (m_LocalDestination)
++			for (const auto& it: messages)
++			{
++				uint8_t key[32]; RAND_bytes (key, 32);
++				uint64_t tag; RAND_bytes ((uint8_t *)&tag, 8);
++				m_LocalDestination->SubmitECIESx25519Key (key, tag);
++				it.outbound->SendTunnelDataMsgTo (it.inbound->GetNextIdentHash (), it.inbound->GetNextTunnelID (),
++					i2p::garlic::WrapECIESX25519Message (CreateTunnelTestMsg (it.msgID), key, tag));
++			}
++		return isLeft;
++	}
++
++	std::vector<std::shared_ptr<OutboundTunnel> > TunnelPool::GetConnectedOutboundTunnels () const
++	{
++		std::vector<std::shared_ptr<OutboundTunnel> > outboundTunnels;
++		std::unique_lock<std::mutex> l(m_OutboundTunnelsMutex);
++		for (const auto& it: m_OutboundTunnels)
++		{
++			auto router = it->GetNeighbour ();
++			if (it->IsEstablished () && (!router || i2p::transport::transports.HasSession (router->GetIdentHash ())))
++				outboundTunnels.push_back (it);
++		}
++		return outboundTunnels;
++	}
++
++	void TunnelPool::SilentChanged (std::shared_ptr<InboundTunnel> tunnel)
++	{
++		bool isSilent = tunnel->IsSilent ();
++		LogPrint (isSilent ? eLogInfo : eLogDebug, "Tunnels: Inbound tunnel ", tunnel->GetTunnelID (),
++			isSilent ? " is silent, replaced" : " answers again");
++		if (isSilent)
++		{
++			m_IsRetrySoon = true;
++			tunnels.ManageTunnelPoolsSoon ();
++		}
++		if (m_LocalDestination) m_LocalDestination->OnSilentTunnel (); // other leases
++	}
++
+ 	bool TunnelPool::IsExploratory () const
+ 	{
+ 		return i2p::tunnel::tunnels.GetExploratoryPool () == shared_from_this ();
+diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
+index e5fcc0e2..8723d41f 100644
+--- a/libi2pd/TunnelPool.h
++++ b/libi2pd/TunnelPool.h
+@@ -40,6 +40,11 @@ namespace tunnel
+ 	const int TUNNEL_POOL_RENEWAL_AGE = 450; // in seconds, of the newest inbound tunnel
+ 	const int TUNNEL_POOL_RENEWAL_INTERVAL = 15; // in seconds, between two attempts
+ 	const int TUNNEL_POOL_RENEWAL_SAME_PEERS_ATTEMPTS = 2; // then other routers
++	// INIM fork patch 0037, in milliseconds
++	const int TUNNEL_LINK_TEST_TIMEOUT = 4000; // no answer: the tunnel is silent
++	const int TUNNEL_LINK_TEST_EXPIRATION = 15000; // a later answer is not waited for any more
++	const int TUNNEL_LINK_TEST_MAX_WAIT = 10000; // for an outbound tunnel to ask through
++	const int TUNNEL_LINK_TEST_NUM_MESSAGES = 2; // through as many outbound tunnels
+ 
+ 	class Tunnel;
+ 	class InboundTunnel;
+@@ -106,6 +111,19 @@ namespace tunnel
+ 			bool IsQuickBuild () const { return m_IsQuickBuild; };
+ 			void DetachTunnels ();
+ 			void RetrySoon () { m_IsRetrySoon = true; }; // INIM fork patch 0035: at the next pass over the pools
++			// INIM fork patch 0037: there is a new session with a neighbour. The inbound tunnels that end there
++			// are asked at once, instead of twice in 20 to 30 seconds: TestLinks if the destination wants it now
++			void NeighbourConnected (const i2p::data::IdentHash& ident); // tunnels' thread
++			void TestLinks (const i2p::data::IdentHash * ident); // null: all inbound tunnels. Any thread
++			bool ManageLinkTests (uint64_t now); // monotonic ms, returns true if there are any left. Tunnels' thread
++			int GetNumInboundEstablished () const; // without silent ones
++			std::vector<uint32_t> GetLinkTestsForTest (std::shared_ptr<InboundTunnel> tunnel) const
++			{
++				std::unique_lock<std::mutex> l(m_TestsMutex);
++				for (const auto& it: m_LinkTests)
++					if (it.tunnel == tunnel) return it.msgIDs;
++				return {};
++			}
+ 			// INIM fork patch 0035: no tunnels before that many seconds have passed (0: now). SetHold
+ 			// changes it only as long as it holds
+ 			void Hold ();
+@@ -167,6 +185,15 @@ namespace tunnel
+ 			std::set<std::shared_ptr<OutboundTunnel>, TunnelCreationTimeCmp> m_OutboundTunnels;
+ 			mutable std::mutex m_TestsMutex;
+ 			std::map<uint32_t, std::pair<std::shared_ptr<OutboundTunnel>, std::shared_ptr<InboundTunnel> > > m_Tests;
++			struct LinkTest // INIM fork patch 0037
++			{
++				std::shared_ptr<InboundTunnel> tunnel;
++				uint64_t created, sent = 0; // monotonic ms, 0: not yet
++				std::vector<uint32_t> msgIDs = {};
++			};
++			std::list<LinkTest> m_LinkTests; // m_TestsMutex
++			std::vector<std::shared_ptr<OutboundTunnel> > GetConnectedOutboundTunnels () const; // a session with the first router
++			void SilentChanged (std::shared_ptr<InboundTunnel> tunnel);
+ 			bool m_IsActive, m_IsHighBandwidth;
+ 			uint64_t m_NextManageTime; // in seconds
+ 			std::mutex m_CustomPeerSelectorMutex;
+diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
+index 7a8648c9..89cd0f57 100644
+--- a/libi2pd_client/I2CP.cpp
++++ b/libi2pd_client/I2CP.cpp
+@@ -444,6 +444,7 @@ namespace client
+ 			LogPrint (eLogError, "I2CP: Failed to create remote session");
+ 			return false;
+ 		}
++		LeaveSilentPath (remoteSession); // INIM fork patch 0037
+ 		auto garlic = remoteSession->WrapSingleMessage (msg); // shared routing path mitgh be dropped here
+ 		auto path = remoteSession->GetSharedRoutingPath ();
+ 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
+@@ -460,30 +461,87 @@ namespace client
+ 		}
+ 		if (!outboundTunnel || !remoteLease)
+ 		{
+-			auto leases = remote->GetNonExpiredLeases (false); // without threshold
+-			if (leases.empty ())
+-				leases = remote->GetNonExpiredLeases (true); // with threshold
+-			if (!leases.empty ())
++			path = NewPath (remote, remoteSession); // INIM fork patch 0037
++			remoteSession->SetSharedRoutingPath (path); // drops it if there is none
++			if (path)
+ 			{
+-				remoteLease = leases[GetRng ()() % leases.size ()];
+-				auto leaseRouter = i2p::data::netdb.FindRouter (remoteLease->tunnelGateway);
+-				auto pool = GetTunnelPool ();
+-				if (pool)
+-					outboundTunnel = pool->GetNextOutboundTunnel (nullptr,
+-						leaseRouter ? leaseRouter->GetCompatibleTransports (false) : (i2p::data::RouterInfo::CompatibleTransports)i2p::data::RouterInfo::eAllTransports);
+-				else
+-					outboundTunnel = nullptr;
++				outboundTunnel = path->outboundTunnel;
++				remoteLease = path->remoteLease;
+ 			}
+-			if (remoteLease && outboundTunnel)
+-				remoteSession->SetSharedRoutingPath (std::make_shared<i2p::garlic::GarlicRoutingPath> (
+-					i2p::garlic::GarlicRoutingPath{outboundTunnel, remoteLease, 10000, 0})); // 10 secs RTT
+-			else
+-				remoteSession->SetSharedRoutingPath (nullptr);
+ 		}
++		SentOverPath (remoteSession); // INIM fork patch 0037
+ 		m_Owner->AddRoutingSession (remote->GetIdentity ()->GetStandardIdentity ().signingKey + 96, remoteSession); // last 32 bytes
+ 		return SendMsg (garlic, outboundTunnel, remoteLease);
+ 	}
+ 
++	// INIM fork patch 0037. Messages are rare here, and one is sent again because nobody has answered
++	// it. All attempts went the same way until four requests for an acknowledgement were lost, for two
++	// minutes at most; a hop of that way may be gone. Now the first attempt after a silence goes another
++	void I2CPDestination::LeaveSilentPath (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
++	{
++		auto path = session->GetSharedRoutingPath ();
++		if (!path) return;
++		bool isSilent = path->unansweredSince && path->unansweredSince > session->GetLastReceivedTime () &&
++			i2p::util::GetMonotonicMicroseconds () >= path->unansweredSince + I2CP_PATH_SILENCE*1000;
++		if (isSilent || session->IsAckOverdue ()) // what comes from there may answer something else
++		{
++			LogPrint (eLogDebug, "I2CP: No answer through tunnel ", path->remoteLease->tunnelID, ", another way now");
++			session->SetSharedRoutingPath (nullptr);
++		}
++	}
++
++	std::shared_ptr<i2p::garlic::GarlicRoutingPath> I2CPDestination::NewPath (std::shared_ptr<const i2p::data::LeaseSet> remote,
++		std::shared_ptr<const i2p::garlic::GarlicRoutingSession> session)
++	{
++		auto leases = remote->GetNonExpiredLeases (false); // without threshold
++		if (leases.empty ())
++			leases = remote->GetNonExpiredLeases (true); // with threshold
++		auto pool = GetTunnelPool ();
++		if (leases.empty () || !pool) return nullptr;
++		auto now = i2p::util::GetMonotonicMilliseconds ();
++		auto& last = m_LastPaths[remote->GetIdentHash ()];
++		std::shared_ptr<i2p::tunnel::OutboundTunnel> lastTunnel;
++		bool isUnanswered = false;
++		if (last.path && now < last.time + I2CP_LAST_PATH_TIMEOUT)
++		{
++			lastTunnel = last.path->outboundTunnel;
++			if (leases.size () > 1)
++				leases.erase (std::remove_if (leases.begin (), leases.end (), [&last](const auto& l)
++					{ return l->tunnelID == last.path->remoteLease->tunnelID && l->tunnelGateway == last.path->remoteLease->tunnelGateway; }),
++					leases.end ());
++			isUnanswered = last.path->unansweredSince > session->GetLastReceivedTime ();
++		}
++		if (last.silentSince*1000 <= session->GetLastReceivedTime ()) last.silentSince = 0; // that was before
++		if (!isUnanswered)
++			last.silentSince = 0;
++		else if (!last.silentSince)
++			last.silentSince = last.path->unansweredSince/1000;
++		else if (now >= last.silentSince + I2CP_REFRESH_SILENCE && (!last.refreshed || now >= last.refreshed + I2CP_REFRESH_INTERVAL))
++		{
++			// it may have moved and what it told us of that is lost; the LeaseSet we have is good for ten minutes
++			last.refreshed = now;
++			LogPrint (eLogDebug, "I2CP: No answer for ", (now - last.silentSince)/1000, " s, asking for the present LeaseSet");
++			RefreshRemoteLeaseSet (remote);
++			pool->TestLinks (nullptr); // or it has answered, and that is lost on its way to us
++		}
++		auto lease = leases[GetRng ()() % leases.size ()];
++		auto leaseRouter = i2p::data::netdb.FindRouter (lease->tunnelGateway);
++		auto outboundTunnel = pool->GetNextOutboundTunnel (lastTunnel, // that one only if there is no other
++			leaseRouter ? leaseRouter->GetCompatibleTransports (false) : (i2p::data::RouterInfo::CompatibleTransports)i2p::data::RouterInfo::eAllTransports);
++		if (!outboundTunnel) return nullptr;
++		last.path = std::make_shared<i2p::garlic::GarlicRoutingPath> (
++			i2p::garlic::GarlicRoutingPath{outboundTunnel, lease, 10000, 0}); // 10 secs RTT
++		last.time = now;
++		return last.path;
++	}
++
++	void I2CPDestination::SentOverPath (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
++	{
++		auto path = session->GetSharedRoutingPath ();
++		if (path && path->unansweredSince <= session->GetLastReceivedTime ())
++			path->unansweredSince = i2p::util::GetMonotonicMicroseconds ();
++	}
++
+ 	bool I2CPDestination::SendMsg (std::shared_ptr<I2NPMessage> garlic,
+ 	    std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel, std::shared_ptr<const i2p::data::Lease> remoteLease)
+ 	{
+@@ -514,6 +572,7 @@ namespace client
+ 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, uint32_t nonce)
+ 	{
+ 		if (!remoteSession) return false;
++		LeaveSilentPath (remoteSession); // INIM fork patch 0037
+ 		auto path = remoteSession->GetSharedRoutingPath ();
+ 		if (!path) return false;
+ 		// get tunnels
+@@ -545,6 +604,7 @@ namespace client
+ 		auto garlic = remoteSession->WrapSingleMessage (msg);
+ 		// send
+ 		bool sent = SendMsg (garlic, outboundTunnel, remoteLease);
++		SentOverPath (remoteSession); // INIM fork patch 0037
+ 		m_Owner->SendMessageStatusMessage (nonce, sent ? eI2CPMessageStatusGuaranteedSuccess : eI2CPMessageStatusGuaranteedFailure);
+ 		if (!sent)
+ 			remoteSession->SetSharedRoutingPath (nullptr);
+@@ -555,6 +615,9 @@ namespace client
+ 	{
+ 		m_I2NPMsgsPool.CleanUpMt ();
+ 		if (m_Owner) m_Owner->CleanupRoutingSessions ();
++		auto now = i2p::util::GetMonotonicMilliseconds (); // INIM fork patch 0037
++		for (auto it = m_LastPaths.begin (); it != m_LastPaths.end ();)
++			if (now >= it->second.time + I2CP_LAST_PATH_TIMEOUT) it = m_LastPaths.erase (it); else ++it;
+ 	}
+ 
+ 	RunnableI2CPDestination::RunnableI2CPDestination (std::shared_ptr<I2CPSession> owner,
+diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
+index e3feac78..795ac7c5 100644
+--- a/libi2pd_client/I2CP.h
++++ b/libi2pd_client/I2CP.h
+@@ -41,7 +41,12 @@ namespace client
+ 	const size_t I2CP_MAX_NUM_SESSIONS = 32768; // INIM fork (patch 0036): half of all ids
+ 	const int I2CP_LEASESET_CREATION_TIMEOUT = 10; // in seconds
+ 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
+-	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
++	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 5100; // in milliseconds, INIM fork patch 0037: 12100 before
++	// INIM fork patch 0037, in milliseconds
++	const int I2CP_PATH_SILENCE = 950; // then the next message goes another way; a node sends again after a second
++	const int I2CP_LAST_PATH_TIMEOUT = 120000; // for that long a new way is not the one before
++	const int I2CP_REFRESH_SILENCE = 3000; // two ways, and silence for that long: is there a newer LeaseSet?
++	const int I2CP_REFRESH_INTERVAL = 30000; // between two such questions
+ 	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
+ 	// INIM fork F-12 (ADR-018): the session accepts only an Encrypted LeaseSet2 (type 5) with
+ 	// per-client DH auth; any other LeaseSet from the client is refused and never published
+@@ -154,6 +159,11 @@ namespace client
+ 			// I2CP
+ 			void HandleDataMessage (const uint8_t * buf, size_t len, i2p::garlic::ECIESX25519AEADRatchetSession * from) override;
+ 			void CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> >& tunnels) override;
++			// INIM fork patch 0037, destination's thread (one thread with i2cp.singlethread)
++			void LeaveSilentPath (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session);
++			std::shared_ptr<i2p::garlic::GarlicRoutingPath> NewPath (std::shared_ptr<const i2p::data::LeaseSet> remote,
++				std::shared_ptr<const i2p::garlic::GarlicRoutingSession> session);
++			void SentOverPath (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session);
+ 
+ 		private:
+ 
+@@ -162,7 +172,6 @@ namespace client
+ 			bool SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote);
+ 			bool SendMsg (std::shared_ptr<I2NPMessage> garlic,
+ 				std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel, std::shared_ptr<const i2p::data::Lease> remoteLease);
+-
+ 			void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> > tunnels);
+ 			// INIM fork F-9: true if the payload goes to the client; counts and reports
+ 			bool CheckDatagramSenderAndCount (const uint8_t * payload, size_t len,
+@@ -183,6 +192,12 @@ namespace client
+ 			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
+ 			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
+ 			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
++			struct LastPath // INIM fork patch 0037
++			{
++				std::shared_ptr<i2p::garlic::GarlicRoutingPath> path;
++				uint64_t time = 0, silentSince = 0, refreshed = 0; // monotonic milliseconds
++			};
++			std::unordered_map<i2p::data::IdentHash, LastPath> m_LastPaths; // by the remote destination
+ 			// INIM fork F-9, destination thread (the counters are read from any thread)
+ 			bool m_RequireDatagramSender = false;
+ 			std::array<std::atomic<uint64_t>, (size_t)DatagramSenderCheck::Count> m_DatagramChecks{};
+diff --git a/tests/Makefile b/tests/Makefile
+index a75a37c6..07579eb2 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -35,7 +35,8 @@ TESTS = \
+ 	test-hidden-router \
+ 	test-first-routers \
+ 	test-network-changed \
+-	test-leaseset-publish
++	test-leaseset-publish \
++	test-silent-path
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -211,6 +212,10 @@ test-first-routers: test-first-routers.cpp $(LIBI2PD)
+ test-network-changed: test-network-changed.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0037: also I2CPDestination (libi2pdclient)
++test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ test-leaseset-publish: test-leaseset-publish.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+diff --git a/tests/test-silent-path.cpp b/tests/test-silent-path.cpp
+new file mode 100644
+index 00000000..452824cc
+--- /dev/null
++++ b/tests/test-silent-path.cpp
+@@ -0,0 +1,373 @@
++// INIM fork patch 0037: a message nobody answers (INIM docs/plans/silent-path.md, rows SP1-SP12).
++// With real routers: hr1 row 10 and INIM's rows HD2, HD4, HD5.
++//  the sender (I2CPDestination):
++//  SP1) an answer has come, or none for less than I2CP_PATH_SILENCE: the next message goes the
++//       same way;
++//  SP2) none for that long: another tunnel of theirs and another one of ours;
++//  SP3) something has come, but not the acknowledgement asked for: another way too;
++//  SP4) with one tunnel of theirs only ours changes, with one each nothing does;
++//  SP5) a new session does not begin with the way the last one was silent on;
++//  SP6) no answer through two ways and for I2CP_REFRESH_SILENCE: their present LeaseSet is asked
++//       for, once in I2CP_REFRESH_INTERVAL, and through all our own inbound tunnels something;
++//       an answer in between begins anew;
++//  the tunnels of ours (TunnelPool):
++//  SP7) those that end at the neighbour with a new session are asked, through as many of our
++//       outbound tunnels as there are, two at most; no others;
++//  SP8) no outbound tunnel with a session: later, or not at all after ten seconds;
++//  SP9) no answer: silent, not in the LeaseSet, no next hop for replies, replaced; if there is no
++//       other one it stays in;
++//  SP10) a late answer, or one to a usual test: as if nothing had been;
++//  SP11) the exploratory pool asks at once, a destination only if somebody talks with it, one with
++//       inim.quietMove never;
++//  the LeaseSets:
++//  SP12) a floodfill's LeaseSet that is older than the one we have changes nothing.
++#include <algorithm>
++#include <cstdlib>
++#include <filesystem>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++#include <unistd.h>
++#include <openssl/rand.h>
++#include "Config.h"
++#include "FS.h"
++#include "I2CP.h"
++#include "Identity.h"
++#include "LeaseSet.h"
++#include "Log.h"
++#include "RouterContext.h"
++#include "Timestamp.h"
++#include "Tunnel.h"
++#include "TunnelPool.h"
++
++using namespace i2p::data;
++using namespace i2p::tunnel;
++using i2p::garlic::GarlicRoutingPath;
++
++static int g_Checks = 0;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x << std::endl; _exit (1); } g_Checks++; } while (0)
++
++static PrivateKeys NewKeys ()
++{
++	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++}
++
++struct TestLeaseSet: public LeaseSet2
++{
++	using LeaseSet2::LeaseSet2;
++	using LeaseSet2::SetExpirationTime;
++};
++
++// a standard LeaseSet2 as it comes from its owner
++static std::shared_ptr<TestLeaseSet> NewLeaseSet (const PrivateKeys& keys, int numLeases, uint32_t published)
++{
++	std::vector<uint8_t> b (keys.GetPublic ()->GetFullLen ());
++	keys.GetPublic ()->ToBuffer (b.data (), b.size ());
++	auto put16 = [&b](uint16_t v) { b.push_back (v >> 8); b.push_back (v); };
++	auto put32 = [&](uint32_t v) { put16 (v >> 16); put16 (v); };
++	put32 (published); put16 (600); put16 (0); put16 (0);
++	uint8_t key[32]; RAND_bytes (key, 32); key[31] &= 0x7F;
++	b.push_back (1); put16 (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD); put16 (32);
++	b.insert (b.end (), key, key + 32);
++	b.push_back (numLeases);
++	for (int i = 0; i < numLeases; i++)
++	{
++		uint8_t gw[32]; RAND_bytes (gw, 32);
++		b.insert (b.end (), gw, gw + 32);
++		put32 (1000 + i); put32 (published + 600);
++	}
++	std::vector<uint8_t> sb (1, NETDB_STORE_TYPE_STANDARD_LEASESET2), sig (keys.GetSignatureLen ());
++	sb.insert (sb.end (), b.begin (), b.end ());
++	keys.Sign (sb.data (), sb.size (), sig.data ());
++	b.insert (b.end (), sig.begin (), sig.end ());
++	auto ls = std::make_shared<TestLeaseSet> (NETDB_STORE_TYPE_STANDARD_LEASESET2, b.data (), b.size (), true, nullptr, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
++	CHECK (ls->IsValid () && (int)ls->GetNonExpiredLeases (false).size () == numLeases);
++	return ls;
++}
++
++struct Session: public i2p::garlic::GarlicRoutingSession
++{
++	uint64_t received = 0;
++	bool isOverdue = false;
++	std::shared_ptr<i2p::I2NPMessage> WrapSingleMessage (std::shared_ptr<const i2p::I2NPMessage>) override { return nullptr; }
++	uint64_t GetLastReceivedTime () const override { return received; }
++	bool IsAckOverdue () const override { return isOverdue; }
++};
++
++struct Dest: public i2p::client::I2CPDestination
++{
++	using I2CPDestination::I2CPDestination;
++	int numRefreshed = 0;
++	bool isInConversation = false;
++	std::vector<std::shared_ptr<InboundTunnel> > leases; // of the last LeaseSet
++	bool IsInConversation () override { return isInConversation; }
++	void CreateNewLeaseSet (const std::vector<std::shared_ptr<InboundTunnel> >& tunnels) override { leases = tunnels; }
++	void RefreshRemoteLeaseSet (std::shared_ptr<const LeaseSet>) override { numRefreshed++; }
++	// a message as SendMsg sends it: the way it goes
++	std::shared_ptr<GarlicRoutingPath> Send (std::shared_ptr<Session> s, std::shared_ptr<const LeaseSet> remote)
++	{
++		LeaveSilentPath (s);
++		if (!s->GetSharedRoutingPath ()) s->SetSharedRoutingPath (NewPath (remote, s));
++		SentOverPath (s);
++		return s->GetSharedRoutingPath ();
++	}
++};
++
++static uint64_t Now () { return i2p::util::GetMonotonicMicroseconds (); }
++static const uint64_t SILENCE = i2p::client::I2CP_PATH_SILENCE*1000ULL;
++
++static std::shared_ptr<OutboundTunnel> NewOutbound (std::shared_ptr<TunnelPool> pool, std::shared_ptr<const IdentityEx> firstHop = nullptr)
++{
++	auto t = std::make_shared<ZeroHopsOutboundTunnel> ();
++	if (firstHop) t->AddHopForTest (firstHop);
++	t->SetTunnelPool (pool);
++	t->SetState (eTunnelStateEstablished);
++	pool->TunnelCreated (std::static_pointer_cast<OutboundTunnel>(t));
++	return t;
++}
++
++static std::shared_ptr<InboundTunnel> NewInbound (std::shared_ptr<TunnelPool> pool, std::shared_ptr<const IdentityEx> last)
++{
++	auto t = std::make_shared<InboundTunnel> (std::make_shared<ZeroHopsTunnelConfig> ());
++	t->AddHopForTest (last);
++	t->SetTunnelPool (pool);
++	t->SetState (eTunnelStateEstablished);
++	pool->TunnelCreated (t);
++	return t;
++}
++
++static i2p::util::Mapping Params (bool isQuiet = false)
++{
++	i2p::util::Mapping p;
++	for (auto it: { "inbound.length", "outbound.length", "inbound.quantity", "outbound.quantity" }) p.Insert (it, "2");
++	if (isQuiet) p.Insert ("inim.quietMove", "true");
++	return p;
++}
++
++static void Sender (boost::asio::io_context& service)
++{
++	auto dest = std::make_shared<Dest> (service, nullptr, NewKeys ().GetPublic (), false, true, Params ());
++	auto pool = dest->GetTunnelPool ();
++	std::vector<std::shared_ptr<OutboundTunnel> > ours;
++	for (int i = 0; i < 3; i++) ours.push_back (NewOutbound (pool));
++	uint32_t ts = i2p::util::GetSecondsSinceEpoch ();
++	auto silent = [](std::shared_ptr<Session> s) { s->GetSharedRoutingPath ()->unansweredSince = Now () - SILENCE; };
++	auto differs = [](std::shared_ptr<GarlicRoutingPath> a, std::shared_ptr<GarlicRoutingPath> b)
++	{
++		return a != b && a->remoteLease->tunnelID != b->remoteLease->tunnelID && a->outboundTunnel != b->outboundTunnel;
++	};
++	for (int n = 0; n < 40; n++) // the choice is random
++	{
++		auto keys = NewKeys ();
++		auto remote = NewLeaseSet (keys, 3, ts);
++		auto s = std::make_shared<Session> ();
++		// SP1
++		auto way = dest->Send (s, remote);
++		CHECK (way && way->unansweredSince);
++		auto since = way->unansweredSince;
++		CHECK (dest->Send (s, remote) == way && way->unansweredSince == since); // of the first one
++		way->unansweredSince = Now () - SILENCE + 200000;
++		CHECK (dest->Send (s, remote) == way);
++		s->received = Now (); // and long after that nothing
++		way->unansweredSince = s->received - SILENCE;
++		CHECK (dest->Send (s, remote) == way && way->unansweredSince >= s->received && way->unansweredSince > since);
++		// SP2
++		s->received = Now () - 2*SILENCE;
++		silent (s);
++		auto way1 = dest->Send (s, remote);
++		CHECK (differs (way, way1) && Now () - way1->unansweredSince < SILENCE/2);
++		// SP3
++		s->received = Now ();
++		s->isOverdue = true;
++		auto way2 = dest->Send (s, remote);
++		CHECK (differs (way1, way2));
++		s->isOverdue = false;
++		CHECK (dest->Send (s, remote) == way2);
++		// SP5
++		auto s1 = std::make_shared<Session> ();
++		auto way3 = dest->Send (s1, remote);
++		CHECK (differs (way2, way3));
++		CHECK (!dest->numRefreshed);
++	}
++	{
++		// SP4
++		auto remote = NewLeaseSet (NewKeys (), 1, ts);
++		auto s = std::make_shared<Session> ();
++		auto way = dest->Send (s, remote);
++		silent (s);
++		auto way1 = dest->Send (s, remote);
++		CHECK (way1->remoteLease->tunnelID == way->remoteLease->tunnelID && way1->outboundTunnel != way->outboundTunnel);
++		for (int i = 0; i < 2; i++) ours[i]->SetState (eTunnelStateFailed);
++		auto s1 = std::make_shared<Session> ();
++		CHECK (dest->Send (s1, remote)->outboundTunnel == ours[2]);
++		silent (s1);
++		CHECK (dest->Send (s1, remote)->outboundTunnel == ours[2]);
++		for (int i = 0; i < 2; i++) ours[i]->SetState (eTunnelStateEstablished);
++	}
++	{
++		// SP6
++		const uint64_t REFRESH = i2p::client::I2CP_REFRESH_SILENCE*1000ULL;
++		auto s = std::make_shared<Session> ();
++		std::shared_ptr<const LeaseSet> remote;
++		auto begin = [&]() // somebody else, long ago something came from there
++		{
++			dest->numRefreshed = 0;
++			remote = NewLeaseSet (NewKeys (), 3, ts);
++			s = std::make_shared<Session> ();
++			s->received = Now () - 100*REFRESH;
++			dest->Send (s, remote);
++		};
++		auto fails = [&](uint64_t us) { s->GetSharedRoutingPath ()->unansweredSince = Now () - us; dest->Send (s, remote); };
++		auto in = NewInbound (pool, NewKeys ().GetPublic ()), in1 = NewInbound (pool, NewKeys ().GetPublic ());
++		auto isAsked = [&]()
++		{
++			pool->ManageLinkTests (i2p::util::GetMonotonicMilliseconds ());
++			return !pool->GetLinkTestsForTest (in).empty () && !pool->GetLinkTestsForTest (in1).empty ();
++		};
++		begin ();
++		fails (2*REFRESH);
++		CHECK (!dest->numRefreshed && !isAsked ()); // one way only
++		fails (SILENCE);
++		CHECK (dest->numRefreshed == 1 && isAsked ());
++		for (int i = 0; i < 5; i++) fails (SILENCE);
++		CHECK (dest->numRefreshed == 1);
++		begin ();
++		fails (REFRESH - 500000); fails (SILENCE);
++		CHECK (!dest->numRefreshed); // two ways, but not for that long
++		begin ();
++		fails (2*REFRESH);
++		s->received = Now () - SILENCE - 1000; // an answer to the second
++		fails (SILENCE); fails (SILENCE);
++		CHECK (!dest->numRefreshed);
++	}
++	// SP12
++	auto keys = NewKeys ();
++	auto older = NewLeaseSet (keys, 2, ts - 100), present = NewLeaseSet (keys, 2, ts - 50), newer = NewLeaseSet (keys, 2, ts);
++	CHECK (dest->GetNewerRemoteLeaseSet (older) == older);
++	IdentHash h; h.Randomize ();
++	dest->InsertRemoteLeaseSetForTest (h, h, present);
++	CHECK (dest->GetNewerRemoteLeaseSet (older) == present && dest->GetNewerRemoteLeaseSet (newer) == newer);
++	present->SetExpirationTime (1);
++	CHECK (dest->GetNewerRemoteLeaseSet (older) == older);
++}
++
++struct Outbound: public ZeroHopsOutboundTunnel // asks nobody, remembers whom
++{
++	std::vector<uint32_t> sent;
++	void SendTunnelDataMsgs (const std::vector<TunnelMessageBlock>& msgs) override
++	{
++		for (auto& it: msgs) sent.push_back (it.tunnelID);
++	}
++};
++
++static void OurTunnels (boost::asio::io_context& service)
++{
++	auto run = [&service]() { service.restart (); service.poll (); };
++	auto x = NewKeys ().GetPublic (), y = NewKeys ().GetPublic ();
++	for (int numOutbound: { 1, 2, 5 })
++	{
++		auto dest = std::make_shared<Dest> (service, nullptr, NewKeys ().GetPublic (), false, true, Params ());
++		dest->isInConversation = true;
++		auto pool = dest->GetTunnelPool ();
++		pool->SetLocalDestination (dest);
++		pool->SetActive (true);
++		auto a = NewInbound (pool, x), b = NewInbound (pool, x), c = NewInbound (pool, y);
++		auto far = std::make_shared<Outbound> (); // no session with its first router
++		far->AddHopForTest (y);
++		std::vector<std::shared_ptr<Outbound> > ours;
++		auto add = [&](std::shared_ptr<Outbound> t)
++		{
++			t->SetTunnelPool (pool);
++			t->SetState (eTunnelStateEstablished);
++			pool->TunnelCreated (std::static_pointer_cast<OutboundTunnel>(t));
++		};
++		add (far);
++		uint64_t now = i2p::util::GetMonotonicMilliseconds ();
++		// SP8
++		pool->NeighbourConnected (x->GetIdentHash ()); run ();
++		CHECK (pool->ManageLinkTests (now) && pool->ManageLinkTests (now + TUNNEL_LINK_TEST_MAX_WAIT - 1000));
++		CHECK (pool->GetLinkTestsForTest (a).empty () && !a->IsSilent () && far->sent.empty ());
++		CHECK (!pool->ManageLinkTests (now + TUNNEL_LINK_TEST_MAX_WAIT + 1000) && !a->IsSilent ());
++		// SP7
++		for (int i = 0; i < numOutbound; i++) { ours.push_back (std::make_shared<Outbound> ()); add (ours.back ()); }
++		pool->NeighbourConnected (x->GetIdentHash ()); run ();
++		CHECK (pool->ManageLinkTests (now) && pool->ManageLinkTests (now + 1000));
++		size_t num = std::min (numOutbound, TUNNEL_LINK_TEST_NUM_MESSAGES);
++		auto ids = pool->GetLinkTestsForTest (a), ids1 = pool->GetLinkTestsForTest (b);
++		CHECK (ids.size () == num && ids1.size () == num && pool->GetLinkTestsForTest (c).empty () && far->sent.empty ());
++		std::map<uint32_t, int> asked;
++		for (auto& it: ours)
++		{
++			CHECK (std::set<uint32_t> (it->sent.begin (), it->sent.end ()).size () == it->sent.size ()); // each through another one
++			for (auto t: it->sent) asked[t]++;
++		}
++		CHECK (asked.size () == 2 && asked[a->GetNextTunnelID ()] == (int)num && asked[b->GetNextTunnelID ()] == (int)num);
++		// SP9
++		dest->leases.clear ();
++		CHECK (pool->ProcessTunnelTest (ids1.back (), i2p::util::GetMonotonicMicroseconds ()));
++		CHECK (pool->ManageLinkTests (now + TUNNEL_LINK_TEST_TIMEOUT - 1) && !a->IsSilent () && pool->GetNumInboundEstablished () == 3);
++		CHECK (pool->ManageLinkTests (now + TUNNEL_LINK_TEST_TIMEOUT) && a->IsSilent () && !b->IsSilent () && !c->IsSilent ());
++		run ();
++		CHECK (dest->leases.size () == 2 && pool->GetNumInboundEstablished () == 2);
++		auto has = [&](std::shared_ptr<InboundTunnel> t) { return std::find (dest->leases.begin (), dest->leases.end (), t) != dest->leases.end (); };
++		CHECK (!has (a) && has (b) && has (c));
++		for (int i = 0; i < 50; i++) CHECK (pool->GetNextInboundTunnel () != a);
++		b->SetSilent (true); c->SetSilent (true);
++		CHECK (pool->GetInboundTunnels (4).size () == 3 && pool->GetNextInboundTunnel () && !pool->GetNumInboundEstablished ());
++		b->SetSilent (false); c->SetSilent (false);
++		// SP10
++		CHECK (pool->ProcessTunnelTest (ids.front (), i2p::util::GetMonotonicMicroseconds ()) && !a->IsSilent ());
++		run ();
++		CHECK (dest->leases.size () == 3 && has (a) && !pool->ManageLinkTests (now + 5000));
++		CHECK (!pool->ProcessTunnelTest (ids.front (), 0));
++		pool->NeighbourConnected (x->GetIdentHash ()); run ();
++		CHECK (pool->ManageLinkTests (now) && !pool->ManageLinkTests (now + TUNNEL_LINK_TEST_EXPIRATION)); // given up, silent
++		CHECK (a->IsSilent () && b->IsSilent () && pool->GetLinkTestsForTest (a).empty ());
++		pool->NeighbourConnected (x->GetIdentHash ()); run ();
++		CHECK (pool->ManageLinkTests (now) && a->IsSilent ()); // asked anew, silent until it answers
++		CHECK (pool->ProcessTunnelTest (pool->GetLinkTestsForTest (a).front (), 0) && !a->IsSilent ());
++		// SP11
++		dest->isInConversation = false;
++		auto left = [&](std::shared_ptr<TunnelPool> p) { p->ManageLinkTests (now + TUNNEL_LINK_TEST_EXPIRATION); return p->ManageLinkTests (now); };
++		left (pool);
++		pool->NeighbourConnected (x->GetIdentHash ()); run ();
++		CHECK (!pool->ManageLinkTests (now));
++		tunnels.SetExploratoryPoolForTest (pool);
++		pool->NeighbourConnected (x->GetIdentHash ());
++		CHECK (pool->ManageLinkTests (now));
++		tunnels.SetExploratoryPoolForTest (nullptr);
++		pool->SetLocalDestination (nullptr);
++	}
++	auto dest = std::make_shared<Dest> (service, nullptr, NewKeys ().GetPublic (), false, true, Params (true));
++	dest->isInConversation = true;
++	auto pool = dest->GetTunnelPool ();
++	pool->SetLocalDestination (dest);
++	NewInbound (pool, x);
++	pool->NeighbourConnected (x->GetIdentHash ()); run ();
++	CHECK (!pool->ManageLinkTests (i2p::util::GetMonotonicMilliseconds ()));
++	pool->SetLocalDestination (nullptr);
++}
++
++int main ()
++{
++	i2p::log::Logger ().SetLogLevel ("none");
++	char d[] = "/tmp/silent-pathXXXXXX";
++	CHECK (mkdtemp (d));
++	std::string dir = "--datadir=" + std::string (d);
++	const char * argv[] = { "test", dir.c_str (), "--host=127.0.0.1", "--port=23456" };
++	i2p::config::Init ();
++	i2p::config::ParseCmdline (sizeof (argv)/sizeof (argv[0]), (char **)argv);
++	i2p::config::Finalize ();
++	i2p::fs::DetectDataDir (d, false);
++	i2p::fs::Init ();
++	i2p::context.Init ();
++	std::filesystem::remove_all (d);
++	boost::asio::io_context service;
++	Sender (service);
++	OurTunnels (service);
++	std::cout << "test-silent-path: all checks passed (" << g_Checks << ")" << std::endl;
++	_exit (0);
++}
+-- 
+2.43.0
+

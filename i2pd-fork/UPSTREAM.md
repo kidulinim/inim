@@ -120,6 +120,12 @@ A patch keeps its number for good; a missing number is in the base (below).
   belongs in i2pd-hardened.
 - `0036` — the ids of I2CP sessions are different ones, and a session that ends removes only
   itself; unit test. The fault is in upstream's 3.0.0.1; belongs in i2pd-hardened.
+- `0037` — a message nobody answers goes another way (I2CP), silent inbound tunnels of a
+  hidden router, the LeaseSet after a move; unit test
+  ([silent-path.md](../docs/plans/silent-path.md)). On a rebase: every place in
+  `TunnelPool` that counts or gives out inbound tunnels leaves out silent ones. The
+  constants fit a client that sends rarely and waits for an answer to everything, so its
+  first part is INIM's and not one for i2pd-hardened.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

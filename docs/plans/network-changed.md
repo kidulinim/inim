@@ -74,7 +74,8 @@ In this order:
    first routers are opened, tunnels are built, each Destination's in its time
    (§3a).
 5. Its new LeaseSet: published at once, and sent to everybody it has heard from
-   in the last ten minutes, spread over two seconds.
+   in the last ten minutes, spread over two seconds. Since `0037` also to those
+   whose own LeaseSet has ended here ([silent-path.md](silent-path.md) §4).
 
 Destinations, their keys and their sessions with contacts stay.
 

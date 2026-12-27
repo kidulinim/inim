@@ -64,7 +64,7 @@
 #       audit's selftest passed, no violation shown; p4-run.txt: its stand
 #       started in 1 or 2 attempts, "wp6 rc=0", "wp6_audit rc=0" and
 #       "wp6_leftover_routers 0"
-#   P18 F-14: p4-out/p4-hidden.txt exactly the rows HD1 … HD4, PASS;
+#   P18 F-14: p4-out/p4-hidden.txt exactly the rows HD1 … HD5, PASS;
 #       p4-hidden-test.log: stand_hidden "... ok", "1 passed", no FAILED;
 #       p4-run.txt: its network started in 1 or 2 attempts and "hidden rc=0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
@@ -341,7 +341,7 @@ grep -q -E '^wp6_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P17:l
 
 # P18
 if [ -f "$O/p4-hidden.txt" ]; then
-  [ "$(sed -n -E 's/^F14 (HD[0-9]+) (PASS|FAIL) .*/\1 \2/p' "$O/p4-hidden.txt" | tr '\n' ' ')" = "HD1 PASS HD2 PASS HD3 PASS HD4 PASS " ] || fail "P18:rows"
+  [ "$(sed -n -E 's/^F14 (HD[0-9]+) (PASS|FAIL) .*/\1 \2/p' "$O/p4-hidden.txt" | tr '\n' ' ')" = "HD1 PASS HD2 PASS HD3 PASS HD4 PASS HD5 PASS " ] || fail "P18:rows"
 else
   fail "P18:no-p4-hidden.txt"
 fi

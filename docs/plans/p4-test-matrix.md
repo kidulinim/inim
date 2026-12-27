@@ -1733,6 +1733,7 @@ four of them stock i2pd 2.61.0 and 3.0.0.1; netid 79; tunnels of two hops).
 | HD2 | his connections end, his network is gone for five minutes |
 | HD3 | first peers he cannot use: `info` says why |
 | HD4 | he goes to the office, home, to the office and home again, his router with a new identity each time and never stopped; at home he only listens, the second time after a silence ([network-changed.md](network-changed.md), fork patch `0035`) |
+| HD5 | six of his neighbours, one after another, take his new connection and nothing comes back from them ([silent-path.md](silent-path.md), fork patch `0037`) |
 
-Evidence, `p4-evidence.sh` **P18**: `p4-hidden.txt` exactly HD1 … HD4, each PASS;
+Evidence, `p4-evidence.sh` **P18**: `p4-hidden.txt` exactly HD1 … HD5, each PASS;
 `stand_hidden ... ok`, `1 passed`, no FAILED; `hidden rc=0` (`validation: P1-P18 ok`).

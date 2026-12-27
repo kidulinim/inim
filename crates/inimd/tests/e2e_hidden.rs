@@ -1,13 +1,15 @@
 //! inimd with a hidden router (F-14, docs/plans/f14-hidden-router.md section 8,
-//! rows HD1 … HD3; docs/plans/network-changed.md, HD4). Ignored: needs the network of
+//! rows HD1 … HD3; docs/plans/network-changed.md, HD4; docs/plans/silent-path.md,
+//! HD5). Ignored: needs the network of
 //! `i2pd-fork/scripts/hr1-stand.py net` (crates/ci/p4-stand.sh, part `hidden`).
 //!
 //! Alice's router is an ordinary one, Bob's is hidden (`--router-hidden`). They
 //! meet by an invitation and write; Bob's inimd stops and starts again, with
 //! another router identity; they write again. Then his connections end, and his
 //! network is gone for a while. Then he goes to the office, home and to the
-//! office again, and nothing of his is stopped for it. Carol's hidden router
-//! knows floodfills only.
+//! office again, and nothing of his is stopped for it. Then one
+//! of his neighbours after another takes what is for him and passes nothing on.
+//! Carol's hidden router knows floodfills only.
 //!
 //!   INIM_TEST_ROUTER   the fork's router
 //!   INIM_HIDDEN_NET    the network's directory (reseed.zip, floodfills.zip,
@@ -21,8 +23,8 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use e2e_support::{Daemon, env, out_dir, router_hash, wait};
@@ -48,6 +50,8 @@ const MOVED_QUIET_S: u64 = 180;
 const SILENCE_S: u64 = 140;
 /// HD4: routers that may learn one identity of his (six at a time).
 const NEIGHBOURS: usize = 7;
+/// HD5: how many of his neighbours fall silent, one after another.
+const SILENT: usize = 6;
 /// HD3: until `info` says why nothing gets through.
 const PROBLEM_S: u64 = 120;
 /// Texts each way, before and after the restart.
@@ -131,6 +135,10 @@ struct WayState {
     cut: AtomicBool,
     /// Counts the times all connections ended.
     drops: AtomicU32,
+    /// The ports he has connections to.
+    open: Mutex<Vec<u16>>,
+    /// The router with this port is not heard any more; 0: all are.
+    silent: AtomicU16,
 }
 
 impl Way {
@@ -152,6 +160,20 @@ impl Way {
     /// goes from one network to another.
     fn drop_all(&self) {
         self.state.drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// All connections end; on the next one to his `k`th neighbour its greeting
+    /// comes back and nothing after it, as from an i2pd up to 3.0.1 that goes on
+    /// sending to the connection that has ended. None: all are heard again.
+    fn drop_all_silent(&self, k: Option<usize>) {
+        let port = k.map_or(0, |k| {
+            let mut open = self.state.open.lock().expect("open").clone();
+            open.sort_unstable();
+            open.dedup();
+            open.get(k % open.len().max(1)).copied().unwrap_or(0)
+        });
+        self.state.silent.store(port, Ordering::Relaxed);
+        self.drop_all();
     }
 
     /// Nothing passes for so long; `during` runs in the middle of it.
@@ -187,12 +209,20 @@ impl Way {
         s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).ok()?;
         let (s2, t2) = (s.try_clone().ok()?, t.try_clone().ok()?);
         let st2 = Arc::clone(st);
-        std::thread::spawn(move || Self::pass(s2, t2, &st2, n));
-        Self::pass(t, s, st, n);
+        std::thread::spawn(move || Self::pass(s2, t2, &st2, n, false));
+        let silent = st.silent.load(Ordering::Relaxed) == to.port();
+        st.open.lock().expect("open").push(to.port());
+        Self::pass(t, s, st, n, silent);
+        let mut open = st.open.lock().expect("open");
+        if let Some(i) = open.iter().position(|p| *p == to.port()) {
+            open.swap_remove(i);
+        }
         Some(())
     }
 
-    fn pass(mut from: TcpStream, mut to: TcpStream, st: &WayState, n: u32) {
+    /// `silent`: only the first piece, NTCP2's answer; the others are lost.
+    fn pass(mut from: TcpStream, mut to: TcpStream, st: &WayState, n: u32, silent: bool) {
+        let mut greeted = false;
         let _ = from.set_read_timeout(Some(Duration::from_millis(50)));
         let mut b = vec![0; 1 << 16];
         while st.drops.load(Ordering::Relaxed) == n {
@@ -202,7 +232,9 @@ impl Way {
             }
             match from.read(&mut b) {
                 Ok(0) => break,
+                Ok(_) if silent && greeted => {}
                 Ok(k) => {
+                    greeted = true;
                     if to.write_all(&b[..k]).is_err() {
                         break;
                     }
@@ -548,7 +580,8 @@ fn stand_hidden() {
     // where to; does he write himself; how long nobody has written before
     let ways = [
         ("office", true, 30),
-        ("home", false, 30),
+        // by then the LeaseSet of hers that he has has ended, most often
+        ("home", false, 60),
         ("office_again", true, 30),
         ("home_after_a_silence", false, SILENCE_S),
     ];
@@ -633,8 +666,39 @@ fn stand_hidden() {
         ff_know == 0 && same_router == 0,
         format!(" {ff_know}, router restarts {same_router}"),
     );
+
+    let mut hd5 = Row::new("HD5");
+    let mut silent = Vec::new();
+    for k in 0..SILENT {
+        std::thread::sleep(Duration::from_secs(20));
+        way.drop_all_silent(Some(k));
+        let t0 = Instant::now();
+        let tag = format!("silent {k}");
+        let sent = write_pair(&alice, &bob, &tag);
+        silent.push((sent, pair(&alice, &bob, &tag, DROP_TEXT_S, t0)));
+    }
+    hd5.must(
+        "a_silent_neighbour",
+        silent
+            .iter()
+            .all(|(s, at)| *s && at.iter().all(Option::is_some)),
+        format!(
+            " a text to bob, to alice after {:?} s",
+            silent.iter().map(|d| d.1).collect::<Vec<_>>()
+        ),
+    );
+    way.drop_all_silent(None);
+    let fifth = talk(&alice, &bob, "heard");
+    hd5.must("texts", fifth.is_ok(), format!(" {fifth:?}"));
+
     let ended = (alice.stop(), bob.stop());
     hd2.must("ended", ended == (Some(0), Some(0)), format!(" {ended:?}"));
-    let ok = [hd1.report(), hd2.report(), hd3.report(), hd4.report()];
-    assert_eq!(ok, [true; 4], "HD1 … HD4");
+    let ok = [
+        hd1.report(),
+        hd2.report(),
+        hd3.report(),
+        hd4.report(),
+        hd5.report(),
+    ];
+    assert_eq!(ok, [true; 5], "HD1 … HD5");
 }

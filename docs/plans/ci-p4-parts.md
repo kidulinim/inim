@@ -15,7 +15,7 @@ job runs which (`P4_PARTS`).
 | Job | Parts | Minutes on the stand (run 51602249037; `box`: local) |
 |---|---|---|
 | 1 | `wp1` (S1 … S11), `els` (W6, W7, the four `els*` modes), `wp4` (SD1 … SD11) | 4 + 12 + 19 |
-| 2 | `wp3` (TS1 … TS23, TN1 … TN8), `wp5` (RD1 … RD9), `wp5b` (NE1 … NE9), `hidden` (HD1 … HD4; since F-14) | 19 + 7 + 9 + 17 (local) |
+| 2 | `wp3` (TS1 … TS23, TN1 … TN8), `wp5` (RD1 … RD9), `wp5b` (NE1 … NE9), `hidden` (HD1 … HD5; since F-14) | 19 + 7 + 9 + 17 (local) |
 | 3 | `box` (SB1 … SB10), `wp6` (WE1 … WE13, WA1 … WA5; since WP6 patch 6a) | 29 + 11 |
 
 Each job builds the router (3 minutes) and the tests (9 minutes) itself. So
