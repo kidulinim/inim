@@ -1,0 +1,45 @@
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+     Running tests/e2e_hidden.rs (target/debug/deps/e2e_hidden-3be033e791e12036)
+
+running 1 test
+test stand_hidden ... FAILED
+
+failures:
+
+---- stand_hidden stdout ----
+F14 HD1 PASS up=true in 38 s; info=true ((Bool(false), Bool(true), Bool(true)), (Bool(true), Bool(false), Bool(true))); met=true in 20 s; texts=true Ok(0); rotated=true 28 s after they met; stopped=true Some(0) router_restarts=0 left on the disk []; up_again=true in 0 s; texts=true Ok(28); floodfills_know_alice_only=true [1, 1, 1]; bobs_identities=true 2
+F14 HD2 PASS connections_ended=true a text to bob, to alice after [[Some(2.6), Some(0.6)], [Some(6.6), Some(0.6)], [Some(0.1), Some(0.1)]] s; network_gone=true for 300 s; the texts written then [Some(46.8), Some(46.8)] s after its return; texts=true Ok(0); one_router=true restarts 0; floodfills were asked for his identity 12 times, none had it; ended=true (Some(0), Some(0))
+F14 HD3 PASS problem=true "no_neighbours" 61 s after the start; routers=true {"connected":0,"known":3,"reachable":0}; said=true; others_have_none=true [Null, Null]; stopped=true
+F14 HD4 FAIL office=true new identity=true, a text to him and from him after [Some(4.6), Some(5.7)] s; one_identity=true [6] relays know it; home=false new identity=true, a text to him, who wrote nothing, after [None] s; one_identity=true [5] relays know it; office_again=true new identity=true, a text to him and from him after [Some(9.2), Some(9.2)] s; one_identity=true [6] relays know it; home_after_a_silence=true new identity=true, a text to him, who wrote nothing, after [Some(18.0)] s; one_identity=true [5] relays know it; same_at_the_office=true 6 of 6 and 6; same_at_home=true 5 of 5 and 5; texts=true Ok(0); floodfills_know_none=true 0, router restarts 0
+
+thread 'stand_hidden' (31145) panicked at inimd/tests/e2e_hidden.rs:639:5:
+assertion `left == right` failed: HD1 … HD4
+  left: [true, true, true, false]
+ right: [true, true, true, true]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:434:23
+   3: core::panicking::assert_failed::<[bool; 4], [bool; 4]>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:394:5
+   4: e2e_hidden::stand_hidden
+             at ./tests/e2e_hidden.rs:639:5
+   5: e2e_hidden::stand_hidden::{closure#0}
+             at ./tests/e2e_hidden.rs:310:18
+   6: <e2e_hidden::stand_hidden::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    stand_hidden
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 956.82s
+
+error: test failed, to rerun pass `-p inimd --test e2e_hidden`
