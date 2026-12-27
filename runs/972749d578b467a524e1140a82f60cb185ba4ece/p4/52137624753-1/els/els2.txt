@@ -1,0 +1,28 @@
+ADR-018 els2: b33=ifo67mjz42iszngpkoiy4sl76lodbf2v4grwuvlahvvjip5dkajjxhdl.b32.i2p
+srv_identity=h7qjfaawcqhjpr2vnz2q2jje65ed3cus74dd6soi6v2bqie27i3q
+  [owner] -> CreateLeaseSet2 (1 leases)
+  [owner] session status=1 sessionID=30490 ls_sent=True
+owner_published=1798390024
+  [owner] -> CreateLeaseSet2 (3 leases)
+owner_f12_line=16:47:04@342/[1;36minfo[0m - I2CP: F-12: Encrypted LeaseSet2 accepted: store hash jgv63zswwx577xbf7oouvvdeh6hdiw3ohy54gnovak3ytajqoula, published 1798390024, expires 1798390624
+type5_on_floodfills=2/2 store_hash=jgv63zswwx577xbf7oouvvdeh6hdiw3ohy54gnovak3ytajqoula
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] session status=1 sessionID=41857 ls_sent=True
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] <- HostReply result=1 ident_len=0 (resolve1)
+resolve1_time_local=16:47:17 result=1
+  PASS (scenario expectations; srv-side criteria checked in e1-run.sh)
+
+---- ADR-018 srv-side criteria (adr018-test-matrix.md) ----
+  f12: accept 1798390024 jgv63zswwx577xbf7oouvvdeh6hdiw3ohy54gnovak3ytajqoula
+  f12: accept 1798390025 jgv63zswwx577xbf7oouvvdeh6hdiw3ohy54gnovak3ytajqoula
+  f12: refused 0
+  f12: noinner 0
+srv_store_hash=jgv63zswwx577xbf7oouvvdeh6hdiw3ohy54gnovak3ytajqoula
+  OK(els2): C1: 2 accepted LeaseSet(s), each under srv.keys' store hash of its day; no refusal, no unreadable inner layer
+  OK(els2): C2: I2CP session allowlist enabled with 1 key
+  OK(els2): C3: type-5 LeaseSet on every floodfill (2/2)
+  OK(els2): 1: resolve fail-closed (HostReply result=1)
+  OK(els2): 2: cli.log 'Client cookie DH not found' after the resolve (LeaseSet fetched, client excluded)
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
