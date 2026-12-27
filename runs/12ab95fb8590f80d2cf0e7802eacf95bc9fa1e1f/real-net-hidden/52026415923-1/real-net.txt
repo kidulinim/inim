@@ -1,0 +1,13 @@
+RN0 ok at=5 alice transit off
+RN0 ok at=5 bob transit off
+RN1 ok at=350 start router_ready_s=5,5 leaseset_verified_s=350,134
+RN2 ok at=715 invitation established_s=305 conversation_s=306 rotated_s=366
+RN6 ok at=1016 texts each_way lost=0 twice=0 s=[n=20 min=0.3 median=0.5 p90=1.0 max=2.7]
+RN7 ok at=1200 link request_s=139 after_yes: established_s=42 conversation_s=42
+RN8 ok at=1884 npub placed_s=617 found_s=620 after_yes: established_s=64 conversation_s=64 search="found"
+RN9 no at=1884 midnight not_in_reach
+RN10 ok at=1933 revocation router_confirmed_s=50
+RN11 ok at=4406 texts at_the_end lost=0 twice=0 s=[n=6 min=0.5 median=0.7 p90=1.1 max=3.2]
+RN13 ok at=4415 alice hidden=true knows_after_5_30_60_min=[450, 1207, 1632] neighbours_in_an_hour=35 routers_seen=1892 not_reachable=646 relay_nothing_too=59 no_introducer_too=1
+RN13 ok at=4425 bob hidden=true knows_after_5_30_60_min=[331, 1027, 1622] neighbours_in_an_hour=78 routers_seen=1994 not_reachable=648 relay_nothing_too=58 no_introducer_too=2
+RN12 ok at=4427 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
