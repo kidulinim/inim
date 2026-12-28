@@ -49,12 +49,15 @@ use crate::{
 mod card;
 mod changes;
 mod conversation;
+mod damage;
 mod delivery;
 mod dests;
 mod enroll;
 mod hello;
 mod links;
 mod offer;
+mod protocol;
+mod read;
 mod recovery;
 mod request_box;
 mod revoke;
@@ -64,8 +67,11 @@ mod standing;
 mod sync;
 
 pub use changes::{Change, ChangeState};
+pub(crate) use damage::CORE as CORE_DB;
+pub use damage::FILES_EVERY_MS;
 pub use delivery::{Delivery, DeliveryState, Withdrawn};
 pub use offer::{OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S};
+pub use protocol::{HELLO_AGAIN_MS, ProtocolMismatch};
 pub use sync::{Rift, RiftKind};
 
 /// The `RemoteRef` a card names (the simulator's `card_hash`).
@@ -83,7 +89,8 @@ pub use enroll::{
 };
 use enroll::{CLAIM_ACCEPTED, CLAIM_ANSWERED, CLAIM_PENDING, IN_ACCEPTED, IN_ACK, IN_REQUESTED};
 pub use links::{
-    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, LinkView, MAX_LINK_QUEUE, MAX_LINKS,
+    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, LinkView, MAX_LINK_LIFETIME_S, MAX_LINK_QUEUE,
+    MAX_LINKS,
 };
 pub use recovery::RecoveryStatus;
 pub use request_box::{
@@ -175,6 +182,15 @@ pub enum CrashPoint {
     /// A member cannot read a message of mine: stored as to be encrypted
     /// again, its old copy not given up yet.
     MessageAfterUnreadable,
+    /// A message of mine is to be withdrawn and does not go out any more; that
+    /// it is taken back is not told yet (Phase 5 patch P5.5).
+    MessageBeforeWithdrawn,
+    /// What the user has read is stored, no receipt says it yet (Phase 5 patch
+    /// P5.5).
+    ReadBeforeReceipt,
+    /// A read receipt is stored, the engine has not got it (Phase 5 patch
+    /// P5.5).
+    ReceiptAfterStored,
     /// A change of a group is stored, the engine has not got it (Phase 5
     /// patch 2).
     ChangeAfterStored,
@@ -230,6 +246,37 @@ pub enum NodeEvent {
         app_event_id: String,
         kind: u64,
     },
+    /// A message of mine (not one of INIM's own payloads) is stored and will
+    /// go, now or when its turn comes: written with the message itself
+    /// (Phase 5 patch P5.5).
+    MessageQueued {
+        group: Vec<u8>,
+        app_event_id: String,
+    },
+    /// The contact `npub` speaks a version of the protocol that this node does
+    /// not, or needs of it what it cannot do ([`Node::protocol_of`]): told
+    /// once, until something of it is understood again, which `None` says
+    /// (Phase 5 patch P5.5, AC-T-28).
+    ContactProtocol {
+        npub: Npub,
+        mismatch: Option<ProtocolMismatch>,
+    },
+    /// The user took a message of mine back ([`Node::cancel_message`]).
+    /// `gone`: nobody has it and nobody will, and it is forgotten; else
+    /// whoever has it keeps it.
+    MessageWithdrawn {
+        group: Vec<u8>,
+        app_event_id: String,
+        gone: bool,
+    },
+    /// The state of `group` in the engine's database cannot be read: nothing
+    /// is sent there, and what others write cannot be read, until this device
+    /// is given a new copy ([`GroupStatus::Damaged`]). Told once a run (Phase
+    /// 5 patch P5.5).
+    GroupDamaged {
+        group: Vec<u8>,
+        reason: &'static str,
+    },
     /// A message is on a branch of its group that lost: nobody reads it any
     /// more, or it is sent again. `message_id`: what the engine calls it.
     MessageInvalidated {
@@ -254,8 +301,8 @@ pub enum NodeEvent {
         reason: &'static str,
     },
     /// A message of mine (not one of INIM's own payloads) got further at
-    /// one recipient: it holds it (`Received`), stored it (`Delivered`), or
-    /// will not get it (`Failed`, with the `reason` of
+    /// one recipient: it holds it (`Received`), stored it (`Delivered`), its
+    /// user has read it (`Read`), or it will not get it (`Failed`, with the `reason` of
     /// [`Delivery::reason`]). [`Node::deliveries`] has all of them.
     Delivery {
         group: Vec<u8>,
@@ -524,6 +571,9 @@ pub enum GroupStatus {
     Recovering,
     /// `Unrecoverable`: sending halts (spec `FORKED`).
     Forked,
+    /// Its state in the database cannot be read (Phase 5 patch P5.5): it needs
+    /// a new copy.
+    Damaged,
 }
 
 /// Where a node keeps its state and with which keys.
@@ -735,6 +785,11 @@ pub struct Node {
     deliveries: delivery::Deliveries,
     /// Own changes of groups (Phase 5 patch 2).
     changes: changes::Changes,
+    /// Contacts to look at: whether they are to be told what was read (Phase
+    /// 5 patch P5.5).
+    reading: read::Reading,
+    /// Contacts that speak another version (Phase 5 patch P5.5).
+    protocols: protocol::Protocols,
     /// Comparing groups with other members (Phase 5 patch P5.4).
     syncs: sync::Syncs,
     /// Frames the engine failed at, and how often.
@@ -754,6 +809,9 @@ pub struct Node {
     last_maintain: u64,
     crash: Option<CrashPoint>,
     dead: bool,
+    /// The databases and the lock of the profile (Phase 5 patch P5.5): the
+    /// last field, for the lock is let go when all else is closed.
+    files: damage::Files,
 }
 
 impl std::fmt::Debug for Node {
@@ -769,7 +827,11 @@ impl Node {
     /// Opens a node (H4): both encrypted databases, hydrated groups, the
     /// engine's pending events projected, frozen fanouts and owed Welcomes
     /// resumed with all their fragments.
+    ///
+    /// Not on a damaged database ([`NodeError::Damaged`]), nor while another
+    /// node has the profile (`profile_in_use`).
     pub fn open(opts: &NodeOptions, now: u64) -> Result<Node> {
+        let files = damage::Files::take(opts)?;
         let mut db = Db::open(&opts.inim_db, &opts.root, now / 1000)?;
         db.keep_events(opts.event_row.clone());
         db.time_is(now);
@@ -843,6 +905,8 @@ impl Node {
             hello: hello::Hello::default(),
             deliveries: delivery::Deliveries::default(),
             changes: changes::Changes::default(),
+            reading: read::Reading::default(),
+            protocols: protocol::Protocols::default(),
             syncs: sync::Syncs::default(),
             untaken: BTreeMap::new(),
             #[cfg(feature = "sim")]
@@ -855,6 +919,7 @@ impl Node {
             last_maintain: now,
             crash: None,
             dead: false,
+            files,
         };
         // ADR-025 decision 3: the local Destinations and their complete
         // desired state, before anything is sent.
@@ -882,6 +947,7 @@ impl Node {
         node.delivery_resume(now)?;
         node.changes_resume(now)?;
         node.conversations_resume(now)?;
+        node.read_resume()?;
         let mut w = Collect::default();
         node.host.resume(now, &mut w)?;
         node.dispatch(w, now)?;
@@ -893,6 +959,8 @@ impl Node {
         for g in node.host.engine.unrecoverable_group_ids() {
             node.forked_due.insert(g.as_slice().to_vec());
         }
+        node.tell_damaged_groups();
+        node.withdraw_resume(now)?;
         node.pump(now)?;
         node.enroll_resume(now)?;
         node.link_resume(now)?;
@@ -1060,7 +1128,9 @@ impl Node {
     }
 
     fn alive(&self) -> Result<()> {
-        if self.dead {
+        if let Some(e) = self.files.damaged() {
+            Err(e)
+        } else if self.dead {
             Err(NodeError::Refused("node_crashed"))
         } else {
             Ok(())
@@ -1349,6 +1419,7 @@ impl Node {
     }
 
     fn pump(&mut self, now: u64) -> Result<()> {
+        self.look_at_files(now)?;
         self.record_frozen(now)?;
         // what the engine makes again of my changes that lost comes before
         // the messages written after them
@@ -1356,6 +1427,7 @@ impl Node {
             self.reissue_superseded(now, false)?;
         }
         self.changes_pump(now)?;
+        self.read_pump(now)?;
         self.delivery_pump(now)?;
         self.supply_wanted()?;
         self.record_sent_welcomes(now)?;
@@ -1375,6 +1447,7 @@ impl Node {
         }
         // a `HELLO` due goes first in its contact's queue (patch D3)
         self.send_hellos(now)?;
+        self.shut_lanes();
         self.send_answers(now);
         let crash_between =
             self.crash == Some(CrashPoint::BetweenFragments) && self.link.fragmented_queued();
@@ -1942,6 +2015,9 @@ impl Node {
     }
 
     pub fn group_status(&self, group: &[u8]) -> Result<GroupStatus> {
+        if let Some(s) = self.damaged_status(group) {
+            return Ok(s);
+        }
         let a = self
             .host
             .engine
@@ -2266,9 +2342,17 @@ impl Node {
             Ok(f) => f,
             Err(e) => {
                 self.bump_wire(&e);
+                if let WireError::ProtocolMismatch(v) = e {
+                    self.frame_of_another_version(peer, v, now);
+                    return self.pump(now);
+                }
                 return Ok(());
             }
         };
+        if frame.t != FrameType::Hello {
+            // (a `HELLO` says itself what its sender speaks)
+            self.understood(&peer, protocol::Of::Frames);
+        }
         if frame.frag.is_some() {
             if let Some(d) = self.done.get(&(peer, frame.id)) {
                 let (level, diag) = (d.level, d.diag);
@@ -2402,6 +2486,7 @@ impl Node {
             Ok(r) => r,
             Err(e) => {
                 self.bump("ingest_error");
+                self.engine_failed(&e);
                 return self.not_taken(peer, id, &tid, &ev, &e, now);
             }
         };
@@ -2506,6 +2591,9 @@ impl Node {
     ) -> Result<()> {
         if self.untaken.len() >= 4_096 {
             self.untaken.clear();
+        }
+        if let EventKind::Welcome = &ev.kind {
+            self.make_room_for_copy(&peer, e)?;
         }
         let n = self.untaken.entry(id).or_default();
         *n += 1;
@@ -3462,7 +3550,8 @@ impl Node {
                         relays.push((author, o.to));
                     }
                     if app.kind == INIM_APP_KIND
-                        && (d_tag == inim_wire::contact::D_TAG_ROTATE
+                        && (d_tag == inim_wire::read::D_TAG_READ
+                            || d_tag == inim_wire::contact::D_TAG_ROTATE
                             || d_tag == inim_wire::contact::D_TAG_CARD_UPDATE
                             || (d_tag == inim_wire::contact::D_TAG_OFFER
                                 && inim_wire::contact::Offer::from_content(&app.content)
@@ -3675,6 +3764,7 @@ impl Node {
                 }
                 Err(e) => {
                     self.bump("advance_error");
+                    self.engine_failed(&e);
                     let reason = match e {
                         inim_mls::host::HostError::Engine(e) => e.privacy_safe_kind().to_owned(),
                         _ => "storage".to_owned(),

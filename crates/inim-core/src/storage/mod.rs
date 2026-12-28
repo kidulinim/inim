@@ -93,6 +93,41 @@ fn integrity(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Whether the database at `path` is whole, every page and as one, read with
+/// `key` through a connection of its own while others have it open (Phase 5
+/// patch P5.5). [`CoreError::Integrity`]: it is damaged. `key` is known to be
+/// the right one, so a first page that it does not open is damage too. Any
+/// other error says only that it could not be read now.
+pub fn verify(path: &Path, key: &Key32) -> Result<()> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    apply_key(&conn, key)?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    let looked = check_key(&conn).and_then(|()| integrity(&conn));
+    looked.map_err(|e| match damage(e) {
+        CoreError::BadSecret => CoreError::Integrity(FIRST_PAGE.into()),
+        e => e,
+    })
+}
+
+/// What is said of a database whose first page the right key does not open.
+pub const FIRST_PAGE: &str = "the first page cannot be read";
+
+/// An error with which SQLite says that the file is damaged is one of its
+/// integrity.
+fn damage(e: CoreError) -> CoreError {
+    match e {
+        CoreError::Storage(rusqlite::Error::SqliteFailure(f, why))
+            if f.code == rusqlite::ffi::ErrorCode::DatabaseCorrupt =>
+        {
+            CoreError::Integrity(why.unwrap_or_else(|| f.to_string()))
+        }
+        e => e,
+    }
+}
+
 /// True if the file starts with the plain SQLite header (i.e. NOT encrypted).
 pub fn is_plaintext_sqlite(path: &Path) -> Result<bool> {
     use std::io::Read;
@@ -128,7 +163,7 @@ impl Storage {
     /// Opens (or creates, if `create`) the database with `key`, verifies it
     /// and brings the schema to the latest version.
     pub fn open(path: &Path, key: &Key32, create: bool, now: u64) -> Result<(Self, OpenReport)> {
-        Self::open_with(path, key, create, now, MIGRATIONS)
+        Self::open_with(path, key, create, now, MIGRATIONS).map_err(damage)
     }
 
     pub(crate) fn open_with(

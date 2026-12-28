@@ -3,12 +3,13 @@
 //! events only. Rows HL1 … HL3 of docs/plans/p4-test-matrix.md (ADR-005
 //! "Implementation notes (patch D3)"); no register row closes here.
 //!
-//! All four run with routers that take one New Session per 200 ms at a
+//! They run with routers that take one New Session per 200 ms at a
 //! Destination (`ns_limit`).
 //!
 //! HL1: after a start and after a restart of the router (`bounce`), each
-//! lane's first E3 sends one `HELLO` to each contact placed in it, one every
-//! 250 ms for the node, but none to a contact heard on the lane before.
+//! lane, when it opens, sends one `HELLO` to each contact placed in it, one
+//! every 250 ms for the node; its first E3 sends another to those not heard
+//! on it since (Phase 5 patch P5.5; until then there was only that one).
 //! HL2: a contact's `HELLO` brings A6 and A5 for its lane, then its `ACK`,
 //! then every frame waiting for it, one unit per 250 ms; at most one reset
 //! in 5 s (a `HELLO` within them is not answered, its retry after them
@@ -21,12 +22,15 @@
 //! after the previous one, the `HELLO` first; a `HELLO` lost is sent again
 //! with the frame layer's delays until it is acknowledged or its contact
 //! is heard, at most five times; after a restart of its router a running
-//! node sends a contact only the `HELLO` until the contact answers.
+//! node sends a contact the `HELLO` first.
+//! HL5, HL6 (docs/plans/p5-test-matrix.md, "P5.5"): a lane that is not open;
+//! what the `HELLO` at its opening is worth.
 mod support;
 
 use inim_node::sim::{Sent, SimNet};
 use inim_node::{
-    COLD_GAP_MS, FIRST_RETRY_MS, HELLO_ATTEMPTS, HELLO_GAP_MS, InviteOptions, Npub, RevocationState,
+    COLD_GAP_MS, DeliveryState, FIRST_RETRY_MS, HELLO_ATTEMPTS, HELLO_GAP_MS, HELLO_RESET_MIN_MS,
+    InviteOptions, Npub, RevocationState,
 };
 use inim_transport_api::{Action, ActionKind, Event, Kind, LocalId, Role};
 use inim_wire::{AckBody, AckLevel, FRAME_SIZE, Frame, FrameType, HelloBody};
@@ -355,53 +359,64 @@ fn hl1_hello_after_a_start() {
     assert_eq!(net.n("erin").stat("hello"), 0, "Erin");
     talk(&mut net, "alice", "bob", "HL1");
 
-    // (d) Alice's router restarts with her E3s 5 s after her lanes are up
-    // again, and Carol writes to her once they are: heard before the E3,
-    // Carol gets no HELLO
+    // (d) Alice's router restarts, her E3s come 8 s after her lanes are up
+    // again, and nothing of Bob reaches her before: he gets another `HELLO`
+    // then, a new one; Carol and Dave, heard after the first, do not (Phase 5
+    // patch P5.5)
     net.run_for(61_000).expect("run");
-    net.publish_delay_ms = 5_000;
-    let g_ac = one_to_one(&mut net, "alice", "carol");
+    net.publish_delay_ms = 8_000;
     let (s3, t3) = (net.log.len(), net.now);
+    let deaf = std::rc::Rc::new(std::cell::Cell::new(true));
+    let d = deaf.clone();
+    net.drop_filter = Some(Box::new(move |s| d.get() && s.from == bi));
     net.bounce("alice").expect("bounce");
-    net.run_for(1_500).expect("run");
-    say_now(&mut net, "carol", &g_ac, "HL1 before the E3");
-    assert!(run_until(&mut net, 60_000, |n| n
-        .n("alice")
-        .stat("hello_sent")
-        == 8));
-    net.run_for(5_000).expect("run");
-    let heard_c = first_heard(&net, ci, ai, t3).expect("Carol heard");
+    assert!(run_until(&mut net, 60_000, |n| {
+        e3_after(n, "alice", l1, t3 + 1).is_some() && e3_after(n, "alice", l2, t3 + 1).is_some()
+    }));
     let e3_d = e3_after(&net, "alice", l1, t3 + 1).expect("E3 of lane 1");
-    assert!(heard_c < e3_d, "Carol heard at {heard_c}, the E3 at {e3_d}");
+    deaf.set(false);
+    net.run_for(60_000).expect("run");
     let h: Vec<HelloSent> = hellos(&net, s3).into_iter().filter(|x| x.1 == ai).collect();
-    let to: Vec<usize> = h.iter().map(|x| x.2).collect();
-    assert!(
-        to.contains(&bi) && to.contains(&di) && !to.contains(&ci),
-        "HELLOs to {to:?}"
-    );
-    assert_eq!(net.n("alice").stat("hello_not_needed"), 1);
-    assert!(run_until(&mut net, 60_000, |n| has_text(
-        n,
-        "alice",
-        &g_ac,
-        "HL1 before the E3"
-    ) > 0));
-    assert_eq!(has_text(&mut net, "alice", &g_ac, "HL1 before the E3"), 1);
+    let to = |who: usize| -> Vec<(u64, [u8; 16])> {
+        let mut v: Vec<(u64, [u8; 16])> = Vec::new();
+        for x in h.iter().filter(|x| x.2 == who) {
+            if !v.iter().any(|(_, f)| *f == x.5) {
+                v.push((x.0, x.5));
+            }
+        }
+        v
+    };
+    let up = t3 + 1_000;
+    for w in [ci, di] {
+        let v = to(w);
+        assert_eq!(v.len(), 1, "one HELLO to node {w}: {h:?}");
+        assert!(
+            (up..up + 1_000).contains(&v[0].0),
+            "{} after the bounce",
+            v[0].0 - t3
+        );
+    }
+    let v = to(bi);
+    assert_eq!(v.len(), 2, "two HELLOs to Bob: {h:?}");
+    assert!((up..up + 1_000).contains(&v[0].0) && v[1].0 >= e3_d);
+    assert!(v[1].0 < e3_d + 1_000, "{} ms after the E3", v[1].0 - e3_d);
+    assert_eq!(net.n("alice").stat("hello_not_needed"), 2);
     assert_eq!(
-        net.n("carol").stat("hello_reset"),
-        2,
-        "Carol: no third reset"
+        net.n("bob").stat("hello_reset"),
+        4,
+        "Bob: one reset for each"
     );
+    assert_eq!(net.n("carol").stat("hello_reset"), 3);
+    talk(&mut net, "alice", "bob", "HL1 after the second");
     net.publish_delay_ms = 0;
     quiet_but(&net, 0, "HL1");
     report(&format!(
-        "HL1 HELLO after a start: {} to Bob, Carol (lane 1) and Dave (lane 2) after each lane's first E3, none to the revoked Erin, gaps ≥ {HELLO_GAP_MS} ms (at {:?} ms after the start, {again_a} sent again); after a bounce again {} (at {:?} ms, {again_b} sent again); none from a placement's lane or a revocation's E3; resets at the peers 2 each; after another restart of the router with the E3s 5 s late, Carol heard {} ms after it and the E3 {} ms: HELLOs to Bob and Dave only; New Sessions dropped {}",
+        "HL1 HELLO after a start: {} to Bob, Carol (lane 1) and Dave (lane 2) when each lane opens, none to the revoked Erin, gaps ≥ {HELLO_GAP_MS} ms (at {:?} ms after the start, {again_a} sent again); after a bounce again {} (at {:?} ms, {again_b} sent again); none from a placement's lane or a revocation's E3; resets at the peers 2 each; after another restart of the router with the E3s 8 s late and Bob not heard until then: one HELLO each when the lanes opened, and another to Bob alone {} ms after the E3; New Sessions dropped {}",
         at_a.len(),
         at_a.iter().map(|t| t - t0).collect::<Vec<_>>(),
         at_b.len(),
         at_b.iter().map(|t| t - t1).collect::<Vec<_>>(),
-        heard_c - t3,
-        e3_d - t3,
+        v[1].0 - e3_d,
         net.ns_dropped,
     ));
 }
@@ -940,8 +955,9 @@ fn hl4_hello_paced_and_retried() {
     quiet_but(&net, 0, "HL4 (d)");
 
     // (e) Bob's router restarts while he writes three texts: his node runs
-    // on, warm towards Alice before; from his lane's E3 on only his HELLO
-    // goes until she answers
+    // on, warm towards Alice before; nothing leaves while his lane is not
+    // open (Phase 5 patch P5.5), then his HELLO goes first and the texts
+    // behind it, one gap apart, until she answers
     let mut net = hl4_net(609);
     let (ai, bi) = (net.idx("alice"), net.idx("bob"));
     let g = one_to_one(&mut net, "alice", "bob");
@@ -967,21 +983,207 @@ fn hl4_hello_paced_and_retried() {
     for x in &texts_e {
         assert_eq!(has_text(&mut net, "alice", &g, x), 1, "{x}");
     }
-    // the rule for a silent peer (B6) holds his texts behind the HELLO
-    // until Alice answers
+    let all_e = datagrams(&net, s0, bi, ai);
+    let opened = t0 + 1_000;
+    assert!(
+        all_e.iter().all(|(at, _)| *at >= opened),
+        "nothing before the lane opened: {all_e:?}"
+    );
     let cold_e: Vec<FrameType> = cold_sends(&net, s0, bi, ai, e3_e)
         .into_iter()
         .map(|(_, f)| f.t)
         .collect();
-    assert_eq!(
-        cold_e,
-        vec![FrameType::Hello],
-        "Bob to Alice from his E3 until he heard her"
+    assert!(
+        cold_e[0] == FrameType::Hello
+            && cold_e.iter().filter(|t| **t == FrameType::Hello).count() == 1,
+        "Bob to Alice until he heard her: {cold_e:?}"
     );
+    let gaps_e = cold_gaps(&net, s0, bi, ai, opened);
+    assert!(gaps_e.iter().all(|g| *g >= COLD_GAP_MS), "{gaps_e:?}");
     assert_eq!(net.ns_dropped, 0, "no New Session dropped");
     assert_eq!(net.n("alice").stat("hello_reset"), 1);
     quiet_but(&net, 0, "HL4 (e)");
     report(&format!(
-        "HL4 HELLO paced and retried: Bob back writing at once, his HELLO at most {COLD_GAP_MS} ms after his lane's E3 ahead of {behind} frames, his {n_b} datagrams to Alice until he heard her ≥ {COLD_GAP_MS} ms apart (gaps {gaps_b:?}), Alice's {n_a} after her reset likewise (gaps {gaps_a:?}), New Sessions dropped 0, both texts {both_ms} ms after the E3; first HELLO lost: the same frame {again} ms later, one reset; every HELLO lost: {attempts} attempts {delays:?} ms apart, then given up; Alice's ACKs lost: Bob heard her text and sent no second HELLO; Bob's router restarted while he wrote three texts: from his lane's E3 on only his HELLO until he heard Alice, the texts delivered once, New Sessions dropped 0"
+        "HL4 HELLO paced and retried: Bob back writing at once, his HELLO at most {COLD_GAP_MS} ms after his lane opened, ahead of {behind} frames, his {n_b} datagrams to Alice until he heard her ≥ {COLD_GAP_MS} ms apart (gaps {gaps_b:?}), Alice's {n_a} after her reset likewise (gaps {gaps_a:?}), New Sessions dropped 0, both texts {both_ms} ms after the E3; first HELLO lost: the same frame {again} ms later, one reset; every HELLO lost: {attempts} attempts {delays:?} ms apart, then given up; Alice's ACKs lost: Bob heard her text and sent no second HELLO; Bob's router restarted while he wrote three texts: nothing before his lane opened, then his HELLO first and the texts behind it, delivered once, New Sessions dropped 0"
+    ));
+}
+
+// ------------------------------------------------------------- HL5, HL6
+
+/// What Alice's node says of her message `id` at Bob.
+fn state_at(net: &mut SimNet, g: &[u8], id: &str, at: &str) -> DeliveryState {
+    let p = net.npub(at);
+    net.n("alice")
+        .deliveries(g, id)
+        .expect("deliveries")
+        .into_iter()
+        .find(|d| d.npub == p)
+        .map(|d| d.state)
+        .expect("a recipient")
+}
+
+/// HL5 (P5.5): while a lane is not open nothing is handed over for it, and
+/// nobody is blamed for the silence.
+#[test]
+fn hl5_a_lane_that_is_not_open() {
+    let mut net = SimNet::unpaired(&["alice", "bob"], 610).expect("net");
+    net.stale_sessions = true;
+    net.ns_limit = true;
+    enroll(&mut net, "alice", "bob");
+    talk(&mut net, "alice", "bob", "HL5 before");
+    let (ai, bi) = (net.idx("alice"), net.idx("bob"));
+    let g = one_to_one(&mut net, "alice", "bob");
+    let bn = net.npub("bob");
+    let mut took = Vec::new();
+    // her router restarts under her, and she starts with a router that is not
+    // there yet
+    for start in [false, true] {
+        net.up_delay_ms = 600_000;
+        // one is on its way, and lost, when that happens
+        let deaf = std::rc::Rc::new(std::cell::Cell::new(true));
+        let d = deaf.clone();
+        net.drop_filter = Some(Box::new(move |_| d.get()));
+        let lost = format!("HL5 on its way {start}");
+        say_now(&mut net, "alice", &g, &lost);
+        net.run_for(300).expect("run");
+        let (s0, t0, dropped) = (net.log.len(), net.now, net.down_dropped);
+        assert!(net.log.last().is_some_and(|s| s.from == ai), "it left");
+        if start {
+            net.restart(ai).expect("restart");
+        } else {
+            net.bounce("alice").expect("bounce");
+        }
+        let text = format!("HL5 waits {start}");
+        let id = say_now(&mut net, "alice", &g, &text);
+        let mind = say_now(&mut net, "alice", &g, "HL5 never mind");
+        net.run_for(5_000).expect("run");
+        assert_eq!(state_at(&mut net, &g, &id, "bob"), DeliveryState::Queued);
+        let w = net
+            .call("alice", |n, now| n.cancel_message(&g, &mind, now))
+            .expect("cancel");
+        assert!(w.gone, "it never left: {w:?}");
+        net.run_for(500_000).expect("run");
+        assert_eq!(state_at(&mut net, &g, &id, "bob"), DeliveryState::Queued);
+        assert_eq!(net.log.len(), s0, "not one datagram");
+        assert_eq!(net.down_dropped, dropped, "nor one the transport dropped");
+        let ways = net.n("alice").ways_reader().read();
+        let way = ways.iter().find(|w| w.npub == bn);
+        assert!(start || way.is_none_or(|w| w.asked == 0), "{way:?}");
+        deaf.set(false);
+        assert!(run_until(&mut net, 200_000, |n| {
+            has_text(n, "bob", &g, &text) > 0 && has_text(n, "bob", &g, &lost) > 0
+        }));
+        let up = t0 + 600_000;
+        took.push(net.now - up);
+        assert!(net.now - up <= 1_500, "{} ms after it opened", net.now - up);
+        net.run_for(60_000).expect("run");
+        assert_eq!(has_text(&mut net, "bob", &g, &text), 1);
+        assert_eq!(has_text(&mut net, "bob", &g, "HL5 never mind"), 0);
+        assert_eq!(state_at(&mut net, &g, &id, "bob"), DeliveryState::Delivered);
+        net.up_delay_ms = 0;
+    }
+    assert!(net.n("alice").stat("message_cancelled") >= 1);
+    let _ = bi;
+    quiet_but(&net, 0, "HL5");
+    report(&format!(
+        "HL5 no router for ten minutes, twice (it restarts; she starts without it): a text waits as `queued`, not one datagram is handed over, one taken back is gone; there {took:?} ms after the lane opened"
+    ));
+}
+
+/// HL6 (P5.5): the contact's router holds the session of before, and the list
+/// is read back 32 s after the lane opened: the text comes long before.
+#[test]
+fn hl6_hello_when_it_opens() {
+    let mut said = Vec::new();
+    // when the floodfills have her list: at once, 2 s and 10 s after she
+    // opened, and only when it is read back
+    for (k, stored) in [300, 2_000, 10_000, 32_000].into_iter().enumerate() {
+        let mut net = SimNet::unpaired(&["alice", "bob"], 620 + k as u64).expect("net");
+        net.stale_sessions = true;
+        net.ns_limit = true;
+        enroll(&mut net, "alice", "bob");
+        talk(&mut net, "alice", "bob", "HL6 before");
+        let (ai, bi) = (net.idx("alice"), net.idx("bob"));
+        let g = one_to_one(&mut net, "alice", "bob");
+        net.crash(ai);
+        say_now(&mut net, "bob", &g, "HL6 while she was away");
+        net.run_for(120_000).expect("run");
+        net.up_delay_ms = 4_000;
+        net.stored_delay_ms = Some(stored);
+        net.publish_delay_ms = 32_000;
+        let (s0, up) = (net.log.len(), net.now + 4_000);
+        net.start(ai).expect("start");
+        assert!(run_until(&mut net, 120_000, |n| has_text(
+            n,
+            "alice",
+            &g,
+            "HL6 while she was away"
+        ) > 0));
+        let at = net.now - up;
+        said.push((stored, at));
+        net.run_for(120_000).expect("run");
+        let mut ids: Vec<[u8; 16]> = Vec::new();
+        for h in hellos(&net, s0).into_iter().filter(|h| h.1 == ai) {
+            assert!(h.0 >= up, "none before it opened");
+            if !ids.contains(&h.5) {
+                ids.push(h.5);
+            }
+        }
+        if stored == 32_000 {
+            assert!(at <= 32_000 + 3_000, "{at}");
+            assert_eq!(ids.len(), 2, "one when it opened, one when it was read");
+        } else {
+            assert!(
+                at <= stored + 7_000,
+                "{at} with the list there after {stored}"
+            );
+            assert_eq!(ids.len(), 1, "she heard him before the list was read");
+        }
+        if stored == 300 {
+            assert!(at <= 3_000, "{at}");
+        }
+        assert_eq!(has_text(&mut net, "alice", &g, "HL6 while she was away"), 1);
+        assert_eq!(net.n("bob").stat("hello_reset"), ids.len() as u64);
+        let _ = bi;
+        quiet_but(&net, 0, "HL6");
+    }
+    // the list is read back 2 s after the opening, and nobody was heard yet:
+    // another `HELLO`, but not before it can bring a reset, and the first is
+    // not said again sooner for it
+    let mut net = SimNet::unpaired(&["alice", "bob"], 640).expect("net");
+    enroll(&mut net, "alice", "bob");
+    talk(&mut net, "alice", "bob", "HL6 before");
+    let (ai, bi) = (net.idx("alice"), net.idx("bob"));
+    net.crash(ai);
+    net.run_for(120_000).expect("run");
+    net.publish_delay_ms = 2_000;
+    let until = net.now + 9_000;
+    net.drop_filter = Some(Box::new(move |s| s.from == bi && s.at < until));
+    let (s0, up) = (net.log.len(), net.now);
+    net.start(ai).expect("start");
+    net.run_for(60_000).expect("run");
+    let all: Vec<(u64, [u8; 16])> = (hellos(&net, s0).into_iter())
+        .filter(|h| h.1 == ai)
+        .map(|h| (h.0 - up, h.5))
+        .collect();
+    let first = all[0].1;
+    let second = all.iter().find(|h| h.1 != first).expect("another");
+    assert!(second.0 >= all[0].0 + HELLO_RESET_MIN_MS, "{all:?}");
+    assert!(second.0 <= all[0].0 + HELLO_RESET_MIN_MS + 500, "{all:?}");
+    let again: Vec<u64> = (all.iter().skip(1))
+        .filter(|h| h.1 == first)
+        .map(|h| h.0 - all[0].0)
+        .collect();
+    assert!(
+        again.iter().all(|t| *t >= FIRST_RETRY_MS * 4 / 5),
+        "{all:?}"
+    );
+    assert_eq!(net.n("bob").stat("hello_reset"), 2);
+    report(&format!(
+        "HL6 she starts, her list is read back 32 s after the lane opened, and his router holds the session of before: his text is there {} after it opened",
+        said.iter()
+            .map(|(s, a)| format!("{a} ms (floodfills have the list after {s} ms)"))
+            .collect::<Vec<_>>()
+            .join(", ")
     ));
 }

@@ -567,6 +567,8 @@ impl Node {
     fn box_consent(&self, npub: &Npub, id: &[u8; 16], created_at: u64, now: u64) -> Result<bool> {
         match self.standing_in_box(npub, created_at, now / 1000)? {
             Standing::New => {}
+            // each of us wants the other again (patch P5.5)
+            Standing::LostMe if self.wanted_again(npub)? => {}
             s => return Ok(s == Standing::GivenUp),
         }
         Ok(match self.asked_at(npub)? {
@@ -664,7 +666,7 @@ impl Node {
         {
             self.end_request(&old, Some(REPLACED), now)?;
         }
-        self.use_checked(r.invitation(), None, None, now)?;
+        self.use_checked(r.invitation(), None, None, false, now)?;
         self.db.tx(|c| Db::settle_box_request(c, npub, id, USED))?;
         self.bump("box_request_accepted");
         self.box_queue_changed()?;

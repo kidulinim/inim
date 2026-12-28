@@ -330,7 +330,14 @@ impl NodeHost {
     }
 
     fn not_running(&self) -> RpcError {
-        let s = self.shared.status.lock();
+        self.shared.why_not()
+    }
+}
+
+impl Shared {
+    /// Why there is no node to ask.
+    fn why_not(&self) -> RpcError {
+        let s = self.status.lock();
         match s.as_ref().map(|s| (s.state, s.detail.clone())) {
             Ok((NodeState::Failed, d)) => RpcError::app(
                 "node_failed",
@@ -472,13 +479,30 @@ fn node_thread(
                 gate.settle();
                 let r = job(&mut node, now_ms());
                 let code = r.as_ref().err().and_then(|e| e.app_code());
-                if matches!(code, Some("storage" | "engine" | "node_failed")) {
+                let failed = matches!(code, Some("storage" | "engine" | "node_failed"));
+                if failed {
                     owed.note(NODE_ERROR);
                 }
-                let _ = reply.send(r);
+                // it may have met a damaged database: whoever asked is told
+                // that, and nobody is asked again
+                let dead = if failed {
+                    let e = NodeError::Db(code.unwrap_or_default().to_owned());
+                    node.step_failed(&e, now_ms()).err()
+                } else {
+                    None
+                };
+                let _ = reply.send(match &dead {
+                    Some(d) => Err(RpcError::app("node_failed", d.to_string())),
+                    None => r,
+                });
+                if let Some(d) = dead {
+                    stopped_by(&d, &shared);
+                    break 'run;
+                }
             }
             Wake::Output(Some(o)) => {
-                if step_failed(on_output(&mut node, o), &shared, &mut owed) {
+                let r = on_output(&mut node, o);
+                if step_failed(r, &mut node, &shared, &mut owed) {
                     break 'run;
                 }
             }
@@ -489,14 +513,16 @@ fn node_thread(
             Wake::Timer => {}
         }
         while let Some(o) = tr.try_output() {
-            if step_failed(on_output(&mut node, o), &shared, &mut owed) {
+            let r = on_output(&mut node, o);
+            if step_failed(r, &mut node, &shared, &mut owed) {
                 break 'run;
             }
         }
-        if node.next_wake().is_some_and(|t| t <= now_ms())
-            && step_failed(node.on_tick(now_ms()), &shared, &mut owed)
-        {
-            break 'run;
+        if node.next_wake().is_some_and(|t| t <= now_ms()) {
+            let r = node.on_tick(now_ms());
+            if step_failed(r, &mut node, &shared, &mut owed) {
+                break 'run;
+            }
         }
     }
     // Nothing more is handed to the transport: dropping it closes every
@@ -507,10 +533,7 @@ fn node_thread(
     rx.close();
     while let Ok(c) = rx.try_recv() {
         if let Cmd::Job(_, reply) = c {
-            let _ = reply.send(Err(RpcError::app(
-                "locked",
-                "the node stopped (the profile is locked)",
-            )));
+            let _ = reply.send(Err(shared.why_not()));
         }
     }
     drop(tr);
@@ -547,8 +570,21 @@ fn flush(node: &mut Node, tr: &Transport, shared: &Shared, owed: &mut Owed) -> b
 const NODE_ERROR: &str = "node_error";
 const NOT_WRITTEN: &str = "not_written";
 
-/// Logs a failed step; true when the node must stop (`Crashed`).
-fn step_failed(r: Result<(), NodeError>, shared: &Shared, owed: &mut Owed) -> bool {
+/// The node cannot go on, and why is what `info`, the event `node.failed` and
+/// every call say.
+fn stopped_by(e: &NodeError, shared: &Shared) {
+    tracing::error!(error = %e, "the node stops");
+    shared.failed(e.to_string());
+}
+
+/// Logs a failed step; true when the node must stop: it crashed, or one of its
+/// databases is damaged (Phase 5 patch P5.5): what it had to send stays here.
+fn step_failed(
+    r: Result<(), NodeError>,
+    node: &mut Node,
+    shared: &Shared,
+    owed: &mut Owed,
+) -> bool {
     let Err(e) = r else {
         return false;
     };
@@ -565,7 +601,13 @@ fn step_failed(r: Result<(), NodeError>, shared: &Shared, owed: &mut Owed) -> bo
         }
         e => {
             tracing::warn!(error = %e, "node step failed");
-            false
+            match node.step_failed(&e, now_ms()) {
+                Ok(()) => false,
+                Err(d) => {
+                    stopped_by(&d, shared);
+                    true
+                }
+            }
         }
     }
 }
@@ -689,5 +731,45 @@ mod tests {
             shared.set(end, None);
             assert!(shared.status.lock().expect("status").ways.is_none());
         }
+    }
+
+    /// DS6 (Phase 5 patch P5.5), under a node that runs: whoever's call meets a
+    /// damaged database is told that, and the node stops.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ds6_a_call_that_meets_it() {
+        let t = tempfile::tempdir().expect("tmp");
+        let d = crate::server::Daemon::for_tests(t.path(), None, true);
+        let engine_db = {
+            let mut core = d.core.lock().expect("core");
+            core.generate_identity().expect("identity");
+            core.paths().engine_db()
+        };
+        d.reconcile_node().await;
+        let call = |r: Result<Value, RpcError>| {
+            crate::server::node_call(&d, Box::new(move |_, _| r.clone()))
+        };
+        // an error of a database that is whole: the node goes on
+        let r = call(Err(RpcError::app("storage", "a full disk"))).await;
+        let e = r.expect_err("as the job says");
+        assert_eq!(
+            (e.app_code(), &*e.message),
+            (Some("storage"), "a full disk")
+        );
+        assert_eq!(call(Ok(json!(1))).await.expect("it runs"), json!(1));
+        let host = d.node.as_ref().expect("node");
+        host.stop("test").await;
+        d.reconcile_node().await;
+        call(Ok(json!(1))).await.expect("it runs");
+        let len = std::fs::metadata(&engine_db).expect("file").len();
+        std::fs::write(&engine_db, vec![0x55; len as usize]).expect("write");
+        for _ in 0..2 {
+            // the call that meets it, and one after it
+            let r = call(Err(RpcError::app("engine", "x"))).await;
+            let e = r.expect_err("damaged");
+            assert_eq!(e.app_code(), Some("node_failed"));
+            assert!(e.message.contains("engine database is damaged"), "{e:?}");
+        }
+        host.ended().await;
+        assert_eq!(host.state(), NodeState::Failed);
     }
 }

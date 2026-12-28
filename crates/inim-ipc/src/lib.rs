@@ -493,6 +493,16 @@ pub const METHODS: &[MethodSpec] = &[
         "take back a message of mine: it goes to nobody any more; says who has it or may have it",
     ),
     m(
+        "messages.read",
+        true,
+        "the user has read a conversation, up to a message; its authors are told if the user wants that",
+    ),
+    m(
+        "receipts.policy",
+        true,
+        "read or set whether contacts are told what was read (on, off; for all or for one)",
+    ),
+    m(
         "wait_events",
         false,
         "events after a cursor, which outlives inimd; long-polls up to timeout_ms; last: where to begin",

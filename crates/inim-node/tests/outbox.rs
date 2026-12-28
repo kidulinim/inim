@@ -14,6 +14,7 @@ use inim_mls::cgka_traits::storage::{
 use inim_mls::cgka_traits::types::{EpochId, GroupId, MessageId};
 use inim_mls::cgka_traits::{CgkaEngine, engine::KeyPackage, group::ProtocolProfile};
 use inim_node::db::{Direction, MessageState};
+use inim_node::profile::ProfileFields;
 use inim_node::sim::{Faults, Partition, Rng, Sent, SimNet};
 use inim_node::{
     ChangeKind, ChangeState, CrashPoint, DeliveryState, GATHER_MS, NodeError, NodeEvent, Npub,
@@ -2397,4 +2398,258 @@ fn ob19_random() {
         "OB19 {runs} random histories: {} messages, {} asked to be withdrawn; changes {:?}; deliveries that failed {:?}",
         did.messages, did.cancelled, did.changes, did.why
     ));
+}
+
+/// What the kept events of `who` say of my message `app`: of its place in
+/// the queue, and that it was taken back.
+fn told_of(net: &mut SimNet, who: &str, app: &str) -> Vec<String> {
+    inim_node::sim::kept_events(net.n(who))
+        .into_iter()
+        .filter(|(kind, _, about)| {
+            ["MessageQueued", "MessageWithdrawn"].contains(&kind.as_str()) && about[0] == app
+        })
+        .map(|(kind, _, about)| match about.get(1) {
+            Some(gone) => format!("{kind} {gone}"),
+            None => kind,
+        })
+        .collect()
+}
+
+/// OB28 (P5.5): every text of mine is told of when it is stored, in the
+/// transaction that stores it.
+#[test]
+fn ob28_told_that_it_waits() {
+    let (mut net, g) = group_of(&["alice", "bob"], &["alice"], 52_280);
+    let quick = say_now(&mut net, "alice", &g, "quick");
+    let me = ProfileFields {
+        name: Some("Alice".into()),
+        ..ProfileFields::default()
+    };
+    net.call("alice", |n, now| n.set_profile(&me, now))
+        .expect("profile");
+    net.run_for(5_000).expect("run");
+    crash(&mut net, &["bob"]);
+    let left = say_now(&mut net, "alice", &g, "left");
+    rename(&mut net, "alice", &g, "a change");
+    let behind = say_now(&mut net, "alice", &g, "behind it");
+    for id in [&quick, &left, &behind] {
+        assert_eq!(told_of(&mut net, "alice", id), ["MessageQueued"]);
+        let one = net.events("alice");
+        assert!(
+            one.is_empty()
+                || one.iter().any(
+                    |e| matches!(e, NodeEvent::MessageQueued { app_event_id, .. } if app_event_id == id)
+                ) ,
+            "{one:?}"
+        );
+    }
+    // INIM's own payloads are none of the user's business
+    let own = rows(&mut net, "alice", &g)
+        .iter()
+        .filter(|r| r.direction == Direction::Out && r.kind != 9)
+        .map(|r| r.app_event_id.clone())
+        .collect::<Vec<_>>();
+    assert!(!own.is_empty(), "this tests nothing");
+    for id in &own {
+        assert!(told_of(&mut net, "alice", id).is_empty());
+    }
+    // the node dies right after it is stored, and before
+    net.n("alice").arm_crash(CrashPoint::MessageAfterStored);
+    let t = net.now / 1000;
+    let r = net.call("alice", |n, now| n.send_text(&g, "dies", t, now));
+    assert!(r.is_err());
+    up(&mut net, "alice");
+    let dies = rows(&mut net, "alice", &g)
+        .iter()
+        .rev()
+        .find(|r| r.kind == 9)
+        .expect("row")
+        .app_event_id
+        .clone();
+    assert_eq!(told_of(&mut net, "alice", &dies), ["MessageQueued"]);
+    // a text that is refused at once is not there, nor any word of it
+    let n = inim_node::sim::kept_events(net.n("alice")).len();
+    let before = rows(&mut net, "alice", &g).len();
+    net.events("alice");
+    let long = "x".repeat(200_000);
+    let t = net.now / 1000;
+    for text in ["", long.as_str()] {
+        let _ = net.call("alice", |n, now| n.send_text(&g, text, t, now));
+    }
+    let r = net.call("alice", |n, now| n.send_text(&[7; 16], "nowhere", t, now));
+    assert!(r.is_err());
+    let rows_now = rows(&mut net, "alice", &g).len();
+    let new = inim_node::sim::kept_events(net.n("alice")).split_off(n);
+    assert_eq!(new.len(), rows_now - before, "{new:?}");
+    assert_eq!(net.events("alice").len(), rows_now - before);
+    // refused when it is there already: to somebody whose access I took away
+    let mut two = SimNet::new(&["alice", "bob"], 52_281).expect("net");
+    let h = found(&mut two, "alice", &["bob"], &[]);
+    let bob = two.npub("bob");
+    two.call("alice", |n, now| n.set_access(bob, false, now))
+        .expect("access");
+    let n = inim_node::sim::kept_events(two.n("alice")).len();
+    two.events("alice");
+    let t = two.now / 1000;
+    let r = two.call("alice", |n, now| n.send_text(&h, "no", t, now));
+    assert!(matches!(r, Err(NodeError::AccessRevoked)), "{r:?}");
+    assert!(rows(&mut two, "alice", &h).iter().all(|r| r.kind != 9));
+    assert_eq!(inim_node::sim::kept_events(two.n("alice")).len(), n);
+    assert!(two.events("alice").is_empty());
+    start(&mut net, &["bob"]);
+    assert!(net.settle(2 * HOUR).expect("settle"));
+    assert_eq!(net.check_events(), Vec::<String>::new());
+    g0(&net, "ob28");
+    report(
+        "OB28 a text that goes at once, one to a contact that is away, one behind a change, one with a crash right after: each told once, with the row; of INIM's own payloads, and of a text refused at once, nothing",
+    );
+}
+
+/// OB29 (P5.5): what was taken back is told once, as the call said it.
+#[test]
+fn ob29_told_that_it_is_taken_back() {
+    let (mut net, g) = group_of(&["alice", "bob"], &["alice"], 52_290);
+    let cancel = |net: &mut SimNet, id: &str| {
+        let (id, g) = (id.to_owned(), g.clone());
+        net.call("alice", move |n, now| n.cancel_message(&g, &id, now))
+    };
+    let there = say_now(&mut net, "alice", &g, "there");
+    net.run_for(5_000).expect("run");
+    crash(&mut net, &["bob"]);
+    let left = say_now(&mut net, "alice", &g, "left");
+    let left_too = say_now(&mut net, "alice", &g, "left too");
+    net.run_for(10 * MIN).expect("run");
+    rename(&mut net, "alice", &g, "a change");
+    let behind = say_now(&mut net, "alice", &g, "behind it");
+    let behind_too = say_now(&mut net, "alice", &g, "behind it too");
+    // everybody has it: there is nothing to take back
+    assert!(!cancel(&mut net, &there).expect("cancel").gone);
+    assert_eq!(told_of(&mut net, "alice", &there), ["MessageQueued"]);
+    for (id, gone) in [(&left, false), (&behind, true)] {
+        assert_eq!(cancel(&mut net, id).expect("cancel").gone, gone);
+        let want = [
+            "MessageQueued".to_owned(),
+            format!("MessageWithdrawn {gone}"),
+        ];
+        assert_eq!(told_of(&mut net, "alice", id), want);
+        // and again: nothing new
+        assert_eq!(cancel(&mut net, id).is_err(), gone);
+        assert_eq!(told_of(&mut net, "alice", id), want);
+    }
+    assert!(net.events("alice").iter().any(
+        |e| matches!(e, NodeEvent::MessageWithdrawn { app_event_id, gone: true, .. } if *app_event_id == behind)
+    ));
+    // the node dies in the middle: when it starts, that is finished, and told
+    for (id, waits) in [(left_too, false), (behind_too, true)] {
+        net.n("alice").arm_crash(CrashPoint::MessageBeforeWithdrawn);
+        assert!(cancel(&mut net, &id).is_err());
+        up(&mut net, "alice");
+        let want = [
+            "MessageQueued".to_owned(),
+            format!("MessageWithdrawn {waits}"),
+        ];
+        assert_eq!(told_of(&mut net, "alice", &id), want);
+        let kept = (rows(&mut net, "alice", &g).iter()).any(|r| r.app_event_id == id);
+        assert_eq!(kept, !waits);
+        // asked again: nothing new, also after another start
+        assert_eq!(cancel(&mut net, &id).is_err(), waits);
+        crash(&mut net, &["alice"]);
+        up(&mut net, "alice");
+        assert_eq!(told_of(&mut net, "alice", &id), want);
+    }
+    let open: i64 = (net.n("alice").db().storage().conn())
+        .query_row("SELECT count(*) FROM withdrawing", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(open, 0, "nothing is left to finish");
+    // what was on its way when it was taken back is lost with the rest
+    net.run_for(1_000).expect("run");
+    start(&mut net, &["bob"]);
+    assert!(net.settle(2 * HOUR).expect("settle"));
+    assert_eq!(read(&mut net, "bob", &g), ["there"]);
+    assert_eq!(net.check_events(), Vec::<String>::new());
+    g0(&net, "ob29");
+    report(
+        "OB29 taken back: told once with `gone` as the call says; of a text everybody has, nothing; the node dies in the middle: finished by its start, told once",
+    );
+}
+
+/// OB30 (P5.5): what is taken back after it had failed stays taken back: the
+/// user cannot send it again, and it does not go by itself when the branch it
+/// was lost with is selected again.
+#[test]
+fn ob30_taken_back_after_it_failed() {
+    let (mut net, g) = group_of(&["alice", "bob", "carol"], &["alice"], 52_300);
+    let (bob, carol) = (net.npub("bob"), net.npub("carol"));
+    let cancel = |net: &mut SimNet, id: &str| {
+        let (id, g) = (id.to_owned(), g.clone());
+        net.call("alice", move |n, now| n.cancel_message(&g, &id, now))
+            .expect("cancel")
+    };
+    let again = |net: &mut SimNet, id: &str| {
+        let (id, g) = (id.to_owned(), g.clone());
+        net.call("alice", move |n, now| n.send_again(&g, &id, now))
+    };
+    let failed = |r: &str| (DeliveryState::Failed, Some(r.to_owned()));
+    crash(&mut net, &["bob"]);
+    let old = say_now(&mut net, "alice", &g, "too old");
+    let other = say_now(&mut net, "alice", &g, "too old as well");
+    let lost = say_now(&mut net, "alice", &g, "lost with its branch");
+    net.run_for(SYNC_WINDOW_MS + DAY).expect("fifteen days");
+    let now_s = net.now / 1000;
+    let n = (net.n("alice").db().storage().conn())
+        .execute(
+            "UPDATE delivery SET reason = 'superseded' WHERE app_event_id = ?1 AND npub = ?2",
+            (&lost, &bob[..]),
+        )
+        .expect("update");
+    assert_eq!(n, 1);
+    for (id, why) in [
+        (&old, "expired"),
+        (&other, "expired"),
+        (&lost, "superseded"),
+    ] {
+        assert_eq!(fates(&mut net, "alice", &g, id)["bob"], failed(why));
+    }
+    for id in [&old, &lost] {
+        let w = cancel(&mut net, id);
+        assert_eq!(
+            (w.gone, w.has.as_slice(), w.maybe.as_slice()),
+            (false, &[carol][..], &[bob][..])
+        );
+        assert_eq!(
+            told_of(&mut net, "alice", id).last().map(String::as_str),
+            Some("MessageWithdrawn false")
+        );
+    }
+    for _ in 0..2 {
+        for id in [&old, &lost] {
+            let f = fates(&mut net, "alice", &g, id);
+            assert_eq!(f["bob"], failed("cancelled"));
+            assert_eq!(f["carol"], (DeliveryState::Delivered, None));
+            assert!(matches!(
+                again(&mut net, id),
+                Err(NodeError::Refused("message_withdrawn"))
+            ));
+        }
+        restart(&mut net, "alice");
+    }
+    // the branch it was lost with is selected again
+    let wire = net.n("alice").db().own_wires(&g, &lost).expect("wires")[0];
+    let own = net.n("alice").db().own_event(&wire).expect("own_event");
+    let own = own.expect("an own event");
+    assert!(
+        !(net.n("alice").db())
+            .superseded_again(&own, now_s)
+            .expect("again")
+    );
+    // one that failed and was not taken back can be sent again
+    again(&mut net, &other).expect("send again");
+    start(&mut net, &["bob"]);
+    assert!(net.settle(2 * HOUR).expect("settle"));
+    assert_eq!(read(&mut net, "bob", &g), ["too old as well"]);
+    assert_eq!(net.check_events(), Vec::<String>::new());
+    g0(&net, "ob30");
+    report(
+        "OB30 taken back after it had failed, too old or lost with its branch: `cancelled`, told once, `message_withdrawn` when it is to be sent again, and Bob never gets it; one that only failed is sent again and arrives",
+    );
 }

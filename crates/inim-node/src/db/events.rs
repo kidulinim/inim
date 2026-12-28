@@ -45,12 +45,22 @@ impl std::fmt::Debug for Log {
     }
 }
 
-/// The request a row goes with, if it is one that waits for a decision.
+/// The request a row goes with, if it is one that waits for a decision; the
+/// message that was taken back.
 fn subject_of(ev: &NodeEvent) -> Option<Vec<u8>> {
     match ev {
         NodeEvent::EnrollRequest { id, npub } => Some(request_subject(id, npub)),
+        NodeEvent::MessageWithdrawn {
+            group,
+            app_event_id,
+            ..
+        } => Some(withdrawn_subject(group, app_event_id)),
         _ => None,
     }
+}
+
+fn withdrawn_subject(group: &[u8], app_event_id: &str) -> Vec<u8> {
+    [b"withdrawn", group, app_event_id.as_bytes()].concat()
 }
 
 fn request_subject(id: &[u8; 16], npub: &Npub) -> Vec<u8> {
@@ -84,6 +94,15 @@ impl Db {
                 row.body,
             ])?;
         Ok(Some(self.c().last_insert_rowid()))
+    }
+
+    /// Whether an event says already that this message was taken back.
+    pub(super) fn told_withdrawn(&self, group: &[u8], app_event_id: &str) -> Result<bool> {
+        Ok(self.c().query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE subject = ?1)",
+            params![withdrawn_subject(group, app_event_id)],
+            |r| r.get(0),
+        )?)
     }
 
     /// A request that was refused leaves nothing (AC-T-30).

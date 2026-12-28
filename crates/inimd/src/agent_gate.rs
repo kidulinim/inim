@@ -185,6 +185,7 @@ pub fn changes(method: &str, raw: Option<&RawValue>) -> bool {
     match method {
         "box.reading" => given("reading"),
         "offers.policy" => given("policy"),
+        "receipts.policy" => given("receipts"),
         m => inim_ipc::method_spec(m).is_some_and(|s| s.mutating),
     }
 }
@@ -585,6 +586,11 @@ impl Gate {
             }
             "invite.accept" => {
                 let p: InviteAcceptParams = parse_params(raw)?;
+                // the new contact takes the place of the one there is, and
+                // that ends a conversation: the owner's to say, as the yes
+                if p.again {
+                    return Err(RpcError::permission_denied("owner"));
+                }
                 let i = n.preview_invitation(&p.uri, now).map_err(node_err)?;
                 let state = n.enrollment_state(&i.id, &i.npub).map_err(node_err)?;
                 let contact = n.db().is_active_peer(&i.npub).map_err(node_err)?;
@@ -619,6 +625,9 @@ impl Gate {
             }
             "search.start" => {
                 let p: SearchStartParams = parse_params(raw)?;
+                if p.again {
+                    return Err(RpcError::permission_denied("owner"));
+                }
                 let who = parse_npub(&p.npub)?;
                 // before any answer: each says something about that person
                 if count == Count::Yes {
@@ -762,6 +771,17 @@ impl Gate {
 
     /// The answer as far as the agent may see it.
     fn cut(&self, v: &View, method: &str, mut answer: Value) -> Value {
+        // what the owner has read is the owner's alone (Phase 5 patch P5.5)
+        let (rows, field) = match method {
+            "contacts.list" => (answer.as_array_mut(), "unread"),
+            "messages.list" => (answer["messages"].as_array_mut(), "read"),
+            _ => (None, ""),
+        };
+        for r in rows.into_iter().flatten() {
+            if let Some(r) = r.as_object_mut() {
+                r.remove(field);
+            }
+        }
         if v.has(Capability::ContactsManage) {
             return answer;
         }
@@ -831,7 +851,12 @@ pub fn owner_row(
 ) -> Option<(Outcome, Value)> {
     let quiet = matches!(
         method,
-        "send_message" | "messages.withdraw" | "contacts.rename" | "box.screen" | "box.npub_copied"
+        "send_message"
+            | "messages.withdraw"
+            | "messages.read"
+            | "contacts.rename"
+            | "box.screen"
+            | "box.npub_copied"
     );
     let unheard = result.as_ref().is_err_and(|e| {
         matches!(
@@ -945,6 +970,10 @@ pub fn record_of(
             }
             put("approve", yes.map(|y| json!(y)));
             put("state", Some(a["state"].clone()));
+        }
+        "receipts.policy" => {
+            put("npub", short(&p["npub"]));
+            put("receipts", Some(p["receipts"].clone()));
         }
         _ => {}
     }

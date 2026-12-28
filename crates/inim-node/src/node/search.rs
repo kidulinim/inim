@@ -155,6 +155,29 @@ impl Node {
     /// accepted instead. A search for the same person that is still open is
     /// replaced.
     pub fn search(&mut self, npub: &Npub, o: &SearchOptions, now: u64) -> Result<SearchStart> {
+        self.search_for(npub, o, false, now)
+    }
+
+    /// [`Self::search`] for a person that is a contact already and has me no
+    /// more. Nothing changes until it answers; then it takes the place of the
+    /// contact I have, whose conversation is only read from then on (Phase 5
+    /// patch P5.5).
+    pub fn search_again(
+        &mut self,
+        npub: &Npub,
+        o: &SearchOptions,
+        now: u64,
+    ) -> Result<SearchStart> {
+        self.search_for(npub, o, true, now)
+    }
+
+    fn search_for(
+        &mut self,
+        npub: &Npub,
+        o: &SearchOptions,
+        again: bool,
+        now: u64,
+    ) -> Result<SearchStart> {
         self.begin(now)?;
         let now_s = now / 1000;
         if *npub == self.npub {
@@ -169,9 +192,11 @@ impl Node {
         if self.db.is_blocked(npub)? {
             return Err(NodeError::Refused("blocked"));
         }
-        if self.db.is_active_peer(npub)? {
+        let contact = self.db.is_active_peer(npub)?;
+        if contact && !again {
             return Err(NodeError::Refused("already_contact"));
         }
+        let again = again && contact;
         let name = clean_text(o.name.as_deref(), TextKind::Name)?;
         let note = clean_text(o.note.as_deref(), TextKind::Note)?;
         if name.as_ref().map_or(0, String::len) + note.as_ref().map_or(0, String::len)
@@ -179,7 +204,7 @@ impl Node {
         {
             return Err(NodeError::Refused("text_too_long"));
         }
-        if self.accept_waiting(npub, now)? {
+        if self.accept_waiting(npub, again, now)? {
             self.refresh_enroll_wake()?;
             self.pump(now)?;
             return Ok(SearchStart::Accepted);
@@ -237,6 +262,7 @@ impl Node {
                         checked_day: None,
                         live_until: now + LIVE_SEARCH_MS,
                         to_wipe: false,
+                        again,
                     },
                     now_s,
                 )

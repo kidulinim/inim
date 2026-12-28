@@ -897,20 +897,20 @@ fn on14_added_again() {
     assert_eq!(row(&mut w, Some(two)), want);
     let r = w.send(None, keyed(&bob, "anew", "new")).expect("sent");
     assert_eq!((&r["group"], &r["repeated"]), (&new, &json!(false)));
-    // both can be taken back: of one nothing is left, one he may have, and
-    // that one had failed before
+    // both can be taken back: of one nothing is left, one he may have; that
+    // it had failed before does not matter any more
     for (k, by) in [None, Some(a)].into_iter().enumerate() {
-        for (say, key, first, maybe, stands) in [
-            ("it left", "left", &left, json!([bob]), "failed"),
-            ("it waits", "waits", &waits, json!([]), "withdrawn"),
+        for (say, key, first, maybe, gone) in [
+            ("it left", "left", &left, json!([bob]), false),
+            ("it waits", "waits", &waits, json!([]), true),
         ] {
             let r = w
                 .call(by, "messages.withdraw", taking_back(&old, &first[k]))
                 .expect("taken back");
-            assert_eq!((&r["maybe"], &r["state"]), (&maybe, &json!(stands)));
-            assert_eq!(r["gone"], stands == "withdrawn");
+            assert_eq!((&r["maybe"], &r["state"]), (&maybe, &json!("withdrawn")));
+            assert_eq!(r["gone"], gone);
             let r = w.send(by, keyed(&bob, say, key)).expect("again");
-            assert_eq!(r["state"], stands);
+            assert_eq!(r["state"], "withdrawn");
         }
     }
     // the group is one to write to as before, by its id alone
@@ -999,7 +999,7 @@ fn on14_met_in_a_group() {
 /// Where a message stands, in one word.
 #[test]
 fn on1_one_word() {
-    use DeliveryState::{Delivered, Failed, Queued, Received, Sent};
+    use DeliveryState::{Delivered, Failed, Queued, Read, Received, Sent};
     let d = |states: &[DeliveryState]| -> Vec<Delivery> {
         states
             .iter()
@@ -1019,6 +1019,9 @@ fn on1_one_word() {
         (&[Sent, Queued, Delivered], "queued"),
         (&[Failed, Delivered], "failed"),
         (&[Failed, Sent, Delivered], "sent"),
+        (&[Read, Read], "read"),
+        (&[Read, Delivered], "delivered"),
+        (&[Read, Failed], "failed"),
     ] {
         assert_eq!(standing(&d(states), false), word, "{states:?}");
     }

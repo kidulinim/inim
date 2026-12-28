@@ -155,6 +155,21 @@ impl Alice {
         }
     }
 
+    /// A text of hers that left for Bob, who was away: its id.
+    pub fn left(&mut self, text: &str) -> String {
+        let g = hex::decode(&self.conv).expect("hex");
+        self.net.crash(1);
+        self.net.start(0).expect("alice");
+        let id = self
+            .net
+            .call("alice", |n, now| n.send_text(&g, text, now / 1000, now))
+            .expect("send");
+        self.net.run_for(5_000).expect("run");
+        self.net.crash(0);
+        self.net.start(1).expect("bob");
+        id
+    }
+
     /// inimd on her profile; its node runs.
     pub fn inimd(&self) -> Daemon {
         let d = self.starts();

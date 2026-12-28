@@ -138,17 +138,19 @@ impl Frame {
         }
         let v = inim_cbor::decode(buf)?;
         let m = v.as_map().ok_or(WireError::Shape("frame is not a map"))?;
-        for k in m.keys() {
-            if !matches!(k.0.as_str(), "v" | "t" | "id" | "fr" | "b") {
-                return Err(WireError::Shape("unknown frame key"));
-            }
-        }
+        // The version first: whatever a frame of another one looks like, it is
+        // of another one.
         let ver = m
             .get(&Key::from("v"))
             .and_then(Value::as_uint)
             .ok_or(WireError::Shape("v missing or not a uint"))?;
         if ver != WIRE_VERSION {
             return Err(WireError::ProtocolMismatch(ver));
+        }
+        for k in m.keys() {
+            if !matches!(k.0.as_str(), "v" | "t" | "id" | "fr" | "b") {
+                return Err(WireError::Shape("unknown frame key"));
+            }
         }
         let t = m
             .get(&Key::from("t"))

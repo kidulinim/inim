@@ -175,7 +175,9 @@ fn on8_killed_while_taking_back() {
 /// `inim withdraw`.
 #[test]
 fn on12_cli() {
-    let a = Alice::new(121);
+    let mut a = Alice::new(121);
+    // one that left for Bob, who was away
+    let left = a.left("on its way");
     let d = a.inimd();
     let (dir, bob) = (a.paths.dir.as_path(), a.bob.as_str());
     let ok = |args: &[&str]| said(inim(dir, args), 0);
@@ -205,16 +207,19 @@ fn on12_cli() {
     }
     assert!(!ok(&["messages", bob]).contains(&id(&one)));
 
-    // the first one went out at once: inimd cannot know that nobody took it
-    let w = ok(&["withdraw", bob, &id(&one)]);
+    // one went out before: nobody can know that he did not get it
+    let w = ok(&["withdraw", bob, &left]);
     assert_eq!(w, format!("it goes to nobody any more\nmay have it: {bob}"));
-    // and these wait
+    // there is no router here, so this one never left (P5.5)
+    let nobody = "taken back: nobody has it, and nobody will";
+    assert_eq!(ok(&["withdraw", bob, &id(&one)]), nobody);
+    // nor do these, for they wait
     a.pile(&d);
     for conv in [bob, &a.conv] {
         let late = id(&ok(&send));
         let args = ["withdraw", conv, &late];
         if conv == bob {
-            assert_eq!(ok(&args), "taken back: nobody has it, and nobody will");
+            assert_eq!(ok(&args), nobody);
         } else {
             let w = ok(&[&args[..], &["--format", "json"]].concat());
             let w: Value = serde_json::from_str(&w).expect("json");

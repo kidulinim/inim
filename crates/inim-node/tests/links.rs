@@ -13,8 +13,8 @@ use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::sim::{SimNet, SimSession, key_of};
 use inim_node::{
-    CrashPoint, LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, MAX_LINK_QUEUE, MAX_LINKS,
-    NodeError, NodeEvent, Npub, RevocationState,
+    CrashPoint, LINK_RATE_PER_HOUR, LINK_REQUEST_S, LinkOptions, MAX_LINK_LIFETIME_S,
+    MAX_LINK_QUEUE, MAX_LINKS, NodeError, NodeEvent, Npub, RevocationState,
 };
 use inim_transport_api::{
     Action, ActionKind, DestKeys, ENC_TYPE_X25519, EncKey, Event, LocalId, Refusal, RemoteRef,
@@ -1005,6 +1005,15 @@ fn lk4_revoke_and_expire_link() {
     assert_eq!(link_local(&mut net, "alice", &id), None, "keys deleted");
     assert_eq!(waiting(&mut net, "alice", &id), 0);
     // An expiring link: it ends by itself; its queue is still answered.
+    // (a term there can be: ten years at most)
+    for t in [0, MAX_LINK_LIFETIME_S + 1, u64::MAX] {
+        let o = LinkOptions {
+            lifetime_s: Some(t),
+            name: None,
+        };
+        let made = net.call("alice", |n, now| n.create_link(&o, now));
+        assert!(matches!(made, Err(NodeError::Refused("link_lifetime"))));
+    }
     let (id2, uri2) = new_link(&mut net, "alice", Some(600));
     let (lid2, _) = link_session(&net, "alice", &id2).expect("link 2");
     // (Carol's rejected request still waits on her side: one request per

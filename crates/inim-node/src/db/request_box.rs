@@ -56,6 +56,9 @@ pub struct SearchRow {
     /// Milliseconds.
     pub live_until: u64,
     pub to_wipe: bool,
+    /// The person was a contact, and I agreed that whoever answers may take
+    /// the place of that (Phase 5 patch P5.5).
+    pub again: bool,
 }
 
 impl std::fmt::Debug for SearchRow {
@@ -108,7 +111,7 @@ fn health_of(s: &str) -> Health {
 }
 
 const SEARCH_COLS: &str = "id, npub, request, created_at, expires_at, state, health, \
-     checked_day, live_until, to_wipe";
+     checked_day, live_until, to_wipe, again";
 
 fn search_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRow> {
     Ok(SearchRow {
@@ -122,6 +125,7 @@ fn search_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRow> {
         checked_day: r.get::<_, Option<i64>>(7)?.map(|v| v as u32),
         live_until: r.get::<_, i64>(8)? as u64,
         to_wipe: r.get::<_, i64>(9)? != 0,
+        again: r.get(10)?,
     })
 }
 
@@ -145,8 +149,8 @@ impl Db {
     pub(crate) fn insert_search(c: &Connection, s: &SearchRow, now_secs: u64) -> Result<()> {
         c.execute(
             "INSERT INTO box_search (id, npub, request, created_at, expires_at, state, health,
-                 checked_day, live_until, to_wipe, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'open', 'placing', NULL, ?6, 0, ?7)",
+                 checked_day, live_until, to_wipe, updated_at, again)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'open', 'placing', NULL, ?6, 0, ?7, ?8)",
             params![
                 &s.id[..],
                 &s.npub[..],
@@ -154,7 +158,8 @@ impl Db {
                 s.created_at as i64,
                 s.expires_at as i64,
                 s.live_until as i64,
-                now_secs as i64
+                now_secs as i64,
+                s.again
             ],
         )?;
         Ok(())

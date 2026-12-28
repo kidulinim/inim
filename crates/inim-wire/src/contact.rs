@@ -1082,7 +1082,7 @@ impl EnrollResp {
 
 // --------------------------------------------------- MLS app payloads
 
-fn payload_content(v: &Value) -> Result<String> {
+pub(crate) fn payload_content(v: &Value) -> Result<String> {
     let s = b64url_encode(&encode_checked(v)?);
     if s.len() > MAX_PAYLOAD_CONTENT {
         return Err(ContactError::TooLarge);
@@ -1090,7 +1090,7 @@ fn payload_content(v: &Value) -> Result<String> {
     Ok(s)
 }
 
-fn payload_value(content: &str) -> Result<Value> {
+pub(crate) fn payload_value(content: &str) -> Result<Value> {
     if content.len() > MAX_PAYLOAD_CONTENT {
         return Err(ContactError::TooLarge);
     }

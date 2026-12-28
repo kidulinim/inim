@@ -90,7 +90,19 @@ pub fn event_row() -> MakeRow {
                 group,
                 app_event_id,
                 ..
+            }
+            | NodeEvent::MessageQueued {
+                group,
+                app_event_id,
             } => (Some(group.clone()), vec![app_event_id.clone()]),
+            NodeEvent::MessageWithdrawn {
+                group,
+                app_event_id,
+                gone,
+            } => (
+                Some(group.clone()),
+                vec![app_event_id.clone(), gone.to_string()],
+            ),
             NodeEvent::Delivery {
                 group,
                 app_event_id,
@@ -158,12 +170,21 @@ pub fn check_events(node: &Node) -> Vec<String> {
     use crate::profile::INIM_APP_KIND;
     use inim_mls::cgka_traits::storage::GroupStorage;
     let mut came: BTreeMap<(Vec<u8>, String), u32> = BTreeMap::new();
+    let mut waits: BTreeMap<(Vec<u8>, String), u32> = BTreeMap::new();
     let mut off: BTreeMap<(Vec<u8>, String), bool> = BTreeMap::new();
     let mut fate: BTreeMap<(Vec<u8>, String, String), String> = BTreeMap::new();
+    let mut bad = Vec::new();
     for (kind, group, about) in kept_events(node) {
         let key = || (group.clone().unwrap_or_default(), about[0].clone());
         match kind.as_str() {
             "Message" => *came.entry(key()).or_default() += 1,
+            "MessageQueued" => *waits.entry(key()).or_default() += 1,
+            "MessageWithdrawn" if about[1] == "true" => {
+                // it waited, and is forgotten
+                if waits.remove(&key()) != Some(1) {
+                    bad.push(format!("{} is gone, and never waited", &about[0][..8]));
+                }
+            }
             "MessageInvalidated" => {
                 off.insert(key(), true);
             }
@@ -177,7 +198,6 @@ pub fn check_events(node: &Node) -> Vec<String> {
             _ => {}
         }
     }
-    let mut bad = Vec::new();
     let groups = node.host().storage.list_groups().expect("groups");
     for g in groups {
         for m in node.db().messages(g.as_slice()).expect("messages") {
@@ -198,10 +218,17 @@ pub fn check_events(node: &Node) -> Vec<String> {
                 bad.push(format!("{id} is {:?}, the last event says {said}", m.state));
             }
             if m.direction == Direction::Out {
+                let n = waits.remove(&key).unwrap_or(0);
+                if n != 1 {
+                    bad.push(format!("{id} was written, and {n} events say so"));
+                }
                 for d in node.db().deliveries(&key.0, &key.1).expect("deliveries") {
                     let k = (key.0.clone(), key.1.clone(), hex::encode(d.npub));
                     let said = fate.get(&k).map(String::as_str);
                     let ok = match d.fate {
+                        Fate::Delivered if d.read_at.is_some() => {
+                            matches!(said, Some("Read" | "Delivered"))
+                        }
                         Fate::Delivered => said == Some("Delivered"),
                         Fate::Failed => said == Some("Failed"),
                         Fate::Received => said == Some("Received"),
@@ -220,6 +247,12 @@ pub fn check_events(node: &Node) -> Vec<String> {
     for (_, id) in came.keys() {
         bad.push(format!(
             "an event says that {} came: it is not there",
+            &id[..8]
+        ));
+    }
+    for (_, id) in waits.keys() {
+        bad.push(format!(
+            "an event says that {} was written: it is not there",
             &id[..8]
         ));
     }
@@ -469,7 +502,15 @@ struct InFlight {
 enum Timer {
     /// The session's first lease: E5 up.
     Up { node: usize, id: LocalId },
-    /// A client list published: lookups see it, E3.
+    /// The floodfills have a client list: lookups see it
+    /// ([`SimNet::stored_delay_ms`]).
+    Stored {
+        node: usize,
+        id: LocalId,
+        version: Version,
+        keys: Vec<ClientKey>,
+    },
+    /// A client list read back: lookups see it, E3.
     Publish {
         node: usize,
         id: LocalId,
@@ -513,6 +554,8 @@ pub struct SimNet {
     pub drop_filter: Option<DropFilter>,
     /// See [`Self::without_sync`].
     no_sync: bool,
+    /// See [`Self::go_on_after_errors`].
+    goes_on: bool,
     /// Returns `true` to withhold one of the router's immediate answers
     /// from node `i` (a lost control answer: tests of the typed revocation
     /// result).
@@ -528,6 +571,10 @@ pub struct SimNet {
     /// The delay between A3 and the publication of its list (E3); 0: at
     /// once. The stand measured 6–7 s.
     pub publish_delay_ms: u64,
+    /// When the floodfills have the list, if that is before the router has
+    /// read it back (E3): a publication takes a second or two, its check five
+    /// more, and at a start half a minute (Phase 5 patch P5.3).
+    pub stored_delay_ms: Option<u64>,
     /// The delay between A1 and the session's first lease (E5).
     pub up_delay_ms: u64,
     /// Every action handed to the transport, without secrets.
@@ -708,10 +755,12 @@ impl SimNet {
             lost: 0,
             drop_filter: None,
             no_sync: false,
+            goes_on: false,
             answer_filter: None,
             revoked: BTreeSet::new(),
             status5: 0,
             publish_delay_ms: 0,
+            stored_delay_ms: None,
             up_delay_ms: 0,
             actions: Vec::new(),
             refusals: Vec::new(),
@@ -928,7 +977,9 @@ impl SimNet {
         self.nodes[i].crashes += 1;
         self.nodes[i].sessions.clear();
         self.timers.retain(|_, t| match t {
-            Timer::Up { node, .. } | Timer::Publish { node, .. } => *node != i,
+            Timer::Up { node, .. } | Timer::Stored { node, .. } | Timer::Publish { node, .. } => {
+                *node != i
+            }
             Timer::Netdb { node, action, .. } => {
                 *node != i || matches!(action, NetdbAction::Publish { .. })
             }
@@ -1064,12 +1115,11 @@ impl SimNet {
         version: Version,
         keys: Vec<ClientKey>,
     ) -> Option<Event> {
-        let s = self.nodes[i].sessions.get_mut(&id)?;
+        let s = self.nodes[i].sessions.get(&id)?;
         if version < s.published_version {
             return None;
         }
-        s.published = keys.clone();
-        s.published_version = version;
+        self.store(i, id, version, keys.clone());
         self.publications.push(Publication {
             at: self.now,
             node: i,
@@ -1078,6 +1128,42 @@ impl SimNet {
             keys,
         });
         Some(Event::LeaseSetVerified { id, version })
+    }
+
+    /// The floodfills have the list, unless they have a newer one.
+    fn store(&mut self, i: usize, id: LocalId, version: Version, keys: Vec<ClientKey>) {
+        if let Some(s) = self.nodes[i].sessions.get_mut(&id)
+            && version >= s.published_version
+        {
+            s.published = keys;
+            s.published_version = version;
+        }
+    }
+
+    /// A client list goes out: when the floodfills have it, and when it is
+    /// read back.
+    fn publishes(&mut self, node: usize, id: LocalId, version: Version, keys: Vec<ClientKey>) {
+        if let Some(d) = self.stored_delay_ms {
+            let keys = keys.clone();
+            self.schedule(
+                self.now + d,
+                Timer::Stored {
+                    node,
+                    id,
+                    version,
+                    keys,
+                },
+            );
+        }
+        self.schedule(
+            self.now + self.publish_delay_ms,
+            Timer::Publish {
+                node,
+                id,
+                version,
+                keys,
+            },
+        );
     }
 
     /// A state action (A1 … A6) applied to node `i`'s sessions; the
@@ -1199,16 +1285,7 @@ impl SimNet {
                         answers.push(e);
                     }
                 } else if up {
-                    let at = now + self.publish_delay_ms;
-                    self.schedule(
-                        at,
-                        Timer::Publish {
-                            node: i,
-                            id,
-                            version,
-                            keys,
-                        },
-                    );
+                    self.publishes(i, id, version, keys);
                 }
                 // Not up yet: published with the first lease (ADR-025
                 // amendment item 3).
@@ -1656,8 +1733,35 @@ impl SimNet {
                 self.crash(i);
                 Err(NodeError::Crashed(p))
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                self.has_failed(i, &e)?;
+                if self.goes_on {
+                    self.collect(i);
+                    return Ok(());
+                }
+                Err(e)
+            }
         }
+    }
+
+    /// A step or a call of node `i` ended with `e`, and whoever runs it does
+    /// what `inimd` does: a node on a damaged database is stopped, and what it
+    /// had to send goes nowhere.
+    fn has_failed(&mut self, i: usize, e: &NodeError) -> Result<()> {
+        let now = self.now;
+        if let Some(n) = self.nodes[i].node.as_mut()
+            && let Err(d) = n.step_failed(e, now)
+        {
+            self.crash(i);
+            return Err(d);
+        }
+        Ok(())
+    }
+
+    /// From now on an error of a step is no end of the run: the node goes on,
+    /// as it does in `inimd`.
+    pub fn go_on_after_errors(&mut self) {
+        self.goes_on = true;
     }
 
     /// Runs a user operation on node `name` and collects its output.
@@ -1680,6 +1784,7 @@ impl SimNet {
                 Err(NodeError::Crashed(p))
             }
             Err(e) => {
+                self.has_failed(i, &e)?;
                 self.collect(i);
                 Err(e)
             }
@@ -1725,18 +1830,18 @@ impl SimNet {
                     s.up = true;
                     let (version, keys) = (s.clients_version, s.clients.clone());
                     if version > 0 {
-                        let at = self.now + self.publish_delay_ms;
-                        self.schedule(
-                            at,
-                            Timer::Publish {
-                                node,
-                                id,
-                                version,
-                                keys,
-                            },
-                        );
+                        self.publishes(node, id, version, keys);
                     }
                     (node, Event::DestinationState { id, up: true })
+                }
+                Timer::Stored {
+                    node,
+                    id,
+                    version,
+                    keys,
+                } => {
+                    self.store(node, id, version, keys);
+                    continue;
                 }
                 Timer::Publish {
                     node,

@@ -766,3 +766,112 @@ Writing them found findings 10, 11 and 12, which no row had asked about.
 | every row that works with groups, contacts or lanes, three times each, on `eb80e489` | 666 runs, none red. Four passes before this one found what a single run had not shown: findings 13 and 16, a group of three that became one of two and stood still (row `sy12_two_of_them_by_then`), and two rows that were red by chance for what they asked (DL11, SY2) |
 | random histories, a seed at a time, on `eb80e489` | sync (SY10) 678, five red: findings 14 and 15, and a text of a branch that lost, which the row had counted; none of the last 242, of which 101 on the code as it is. The outbox (OB19) 61, deliveries (DL15, DL16) 62: one red, seed 4027, a split as in finding 19 of P5.3, now taken for one |
 | the stand with the router of F-14 and this node: parts `wp4`, `wp5b`, `wp6`, `hidden` | exit 0, every stand up at its first attempt: SD1 … SD11, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD3 PASS, and `wp5b` as before |
+
+## P5.5 — receipts, faults
+
+**Status:** implemented 2026-12-28 (second expert), on P6.3 and fork patches
+0038 to 0041; CI run pending. It is to close AC-P5-D04 (`READ`), AC-T-24 and AC-T-28; AC-T-12 and
+AC-MVP-08 have their rows here and are closed with P5.6 on the stand.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-core` migration 0020 | how far the user has read each group, whom that is told, what is still to be told; `delivery.read_at`; `withdrawing`: messages being taken back; `invite_in.again`, `box_search.again` |
+| `inim-core` `storage` | `verify`: a database read page by page and as a whole through a connection of its own, while others have it open |
+| `inim-wire` `read.rs` (new), `body.rs`, `frame.rs` | `inim.read.v1`; a `HELLO` that nodes of all versions can read; the version of a frame before anything else in it |
+| `inim-node` `node/read.rs`, `db/read.rs` (new) | receipts |
+| `inim-node` `node/protocol.rs` (new) | a contact of another version |
+| `inim-node` `node/damage.rs` (new) | damaged databases and groups; one node on a profile |
+| `inim-node` `node/enroll.rs`, `node/search.rs`, `node/standing.rs` | *again* |
+| `inim-node` `node/hello.rs`, `node/dests.rs`, `link.rs` | nothing is handed over for a lane that is not open; `HELLO` when it opens; `Node::network_changed` |
+| `inim-node` `node/delivery.rs`, `db/delivery.rs` | events for a text that waits and one that is taken back; taking back is finished at the next start |
+| `inim-ipc`, `inimd`, `inim` | `messages.read`, `receipts.policy`, `again`; events `message.queued`, `message.withdrawn`, `group.damaged`, `contact.protocol`; what a list says of unread messages and of a contact's version; `inimd` stops a node whose database is damaged and says why |
+
+A node of before shows no receipt and ignores one, reads the new `HELLO` as it
+did, and drops nothing it took before. A database of before counts what it
+holds as read.
+
+### Before and after
+
+The same on the code before this patch (`before`), and as it is.
+
+| | before | after |
+|---|---|---|
+| one page of the engine's database spoiled, 41 pages one at a time (R-15) | in 33 cases the node opened and sent | 0 of 26 and, for the core's, 0 of 27 (DS1) |
+| the state of one group cannot be read (R-16) | nothing is told; a text there "unknown group" | told once a start, `group_damaged`; invited again it works (DS4) |
+| a contact of version 2 (R-17) | counted | told once, with its versions (PM1) |
+| a text while there is no router (R-19) | `sent`; taken back "somebody may have it"; the contact is away after 45 s | `queued`; taken back it is gone; there 0.5 s after the lane opened (HL5) |
+| after a start, a text of somebody whose router holds the session of before (R-20) | when the list has been read back, here 32 s | 0.8 s if a floodfill has the list 0.3 s after the opening, 3.7 s if after 2 s, 14 s if after 10 s (HL6) |
+| another network, seven contacts away for 1 minute to 23 hours, a text for each | the last one after 55 s | 0.7 s (PC13) |
+| 300 texts read one after the other | — | 7 receipts; read while the author was away: 3 (RC4) |
+| a contact that removed me gives me a new invitation | remove it, then use it: if it never answers it is lost | nothing changes before its yes (AA1, AA2) |
+
+### Findings while building it
+
+1. **An error of SQLite that means damage came as any other.** `Storage::open`
+   said `Integrity` for what its own check found, and passed on what SQLite
+   itself called corrupt. It is one word now, or a node would have called a
+   spoiled file "a database error" half of the time.
+2. **The engine takes no invitation to a group it holds rows of**, readable or
+   not. What the user would do to repair a damaged group (be invited again, add
+   the contact again) failed for ever. Forgetting the group in the engine's own
+   way (`forget_group_local`) does not help: after that it wants a Welcome that
+   says when it was made, and ours carry no time. So the rows are deleted when
+   the Welcome is there, and it is taken when it comes again.
+3. **A text to a group that is none** was stored first and refused later, and
+   stayed in the outbox for good. It is refused before.
+4. **A `HELLO` too early is worse than none.** At an inviter that has not got my
+   request yet it came from a stranger. It was refused there, and the row that
+   counts refusals (RQ1) saw it. That one waits for the list as before.
+5. **`HELLO`s of the opening and the proof must not meet**: when the list is
+   read back within a second of the opening, two of them would be two resets.
+6. **Forgetting that somebody is away costs.** The first version of
+   `network_changed` forgot everything, so a hundred contacts that had been
+   gone for days were asked as if they had gone a minute ago: six times the
+   datagrams for hours.
+7. **A start could have made the old contact the new one.** What an enrollment
+   established just before a crash leaves behind is looked for among the
+   contacts there are, and whoever asks a contact *again* has one all along.
+8. **Taking a text back was not one step.** Killed in the middle, `inimd` left a
+   text that would go to nobody, was in the list for good, and of which no
+   event said that it was taken back. That it was begun is noted first now, and
+   whether anything had left by then: the engine forgets that with the rest
+   (rows OB29, EL2).
+9. **A call to a node that has failed starts it once more** (since P6.2b, so
+   that a cause that is gone needs nobody's hand). With a damaged database each
+   call reads both files again, 10 ms a megabyte, and tells `node.failed` once
+   more. Left as it is.
+10. **A bench of its own has to say that its lanes are open.** Row C2 runs nodes
+    over files, without a transport, and never did.
+11. **A call that came while the node was ending was told that the profile is
+    locked**, also when the node had failed. It is told why now.
+12. **A text taken back after it had failed could still go** (found by L3 with
+    P6.4). Its delivery kept the reason it had failed for, so "send it again"
+    sent it. The node did that by itself too, when the branch it was lost with
+    was selected again. Whatever is not delivered is `cancelled` when a text is
+    taken back, the event is told, and `send_again` is refused
+    (`message_withdrawn`, row OB30).
+13. **The term of a public link had no upper limit** (found by L3): a number near
+    2^64 ran over. It is ten years at most, else `link_lifetime` (row LK4).
+
+### Mutations
+
+84, each in a copy of the tree, run against the rows named for it: 77 killed,
+twenty of them only after a row was written or sharpened for them. Seven live,
+and each because something else does the same: what is read while receipts are
+off is not noted, and would be forgotten when the next receipt is made; a frame
+the contact has is taken from the queue twice; a node on a damaged database is
+dead by two marks and hands out nothing by two ways; a frame to a lane that is
+not open could count one attempt more; a request to a contact never lives as
+long as its KeyPackage. One stands for a case no row can make: a receipt that
+is lost with its branch, in a conversation of two. What came of it besides: two
+pieces of code that did nothing were taken out.
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| every test of the workspace, on `a71a6d71` | 651 pass, none fails (CI runs one more, of root's file permissions); every name of C1 and every line of C8 there; clippy and formatting clean. OB29 was red in the first of two runs: it started Bob while a frame of the text was on its way to him (0.25 s of every 55), and he had it, as `maybe` said he might; the row lets a second pass now, as OB10 does |
+| every test program of `inim-node` over and over, optimised build, on `6cf00e2f` | 179 runs of 27 programs, none red. Before that this is how P5.4's finding 19 was found, and 18 a second time |
+| the stand with the routers of fork patches 0037 and 0040 and this node | parts `wp4`, `wp5b`, `wp6`, `hidden`: exit 0, SD1 … SD11, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD5 PASS. In NE7 the contact is heard before the list is read back, 16.6 s after the start, and gets no second `HELLO` |

@@ -332,7 +332,7 @@ struct Frame {
 
 | Type | Body |
 |---|---|
-| `HELLO` | protocol versions, features, max frame size |
+| `HELLO` | protocol versions, features, max frame size; readable for nodes of every version (§12) |
 | `EVENT` | one Marmot transport message of the INIM I2P binding (group message or Welcome delivery), bytes as the binding defines them (ADR-021): a group message is wrapped under its epoch's group-event exporter key, as Marmot's transports do |
 | `ACK` | list of frame ids + level (`RECEIVED` per fragment, or of a whole message that is held unopened; `DELIVERED` when it is stored; `UNREADABLE` when it will never be read as it was encrypted, §8.2) + optional `(epoch, 8-byte exporter digest)` for diagnostics |
 | `KP_FETCH` / `KP_RESP` | request/response for a KeyPackage |
@@ -342,7 +342,7 @@ struct Frame {
 | `OFFER_STATE` | the state (`current` / `withdrawn`, with a sequence number) of a rejoin offer: the author of a re-issued invite tells the invitee whether the commit its Welcome came from is still on the author's selected branch; the invitee asks before consenting (ADR-021 item 9) |
 | `RECOVERY` | the recovery handshake of a halted (`FORKED`) copy with one admin: request (the hash of the copy's MLS signature key), challenge (the exact leaf on the admin's branch), grant (a fresh KeyPackage signed with the old leaf key); the admin's engine commits the recovery and its Welcome replaces the halted copy (ADR-021 item 10) |
 
-INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, read receipts; v0.13 adds `inim.stream.key.v1`, `inim.file.state.v1`, `inim.services.v1`, `inim.service.ask.v1`, `inim.clip.v1`, §7.11, §6.9, §6.12, §6.13). A payload is frozen in ADR-003 with vectors before the code that uses it.
+INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, `inim.read.v1`; v0.13 adds `inim.stream.key.v1`, `inim.file.state.v1`, `inim.services.v1`, `inim.service.ask.v1`, `inim.clip.v1`, §7.11, §6.9, §6.12, §6.13). A payload is frozen in ADR-003 with vectors before the code that uses it.
 
 Requirements:
 
@@ -799,7 +799,7 @@ Direct peer-to-peer delivery. No offline delivery promise without a relay (§19)
 | SENT | Handed to the transport |
 | RECEIVED | Peer core holds the whole message and has not opened it (it lacks a change of the group) |
 | DELIVERED | Peer core persisted the message durably — it is in its timeline — and ACKed |
-| READ | Application-level read receipt, optional, carried **inside MLS** |
+| READ | The peer's user has read it, and says so: an optional receipt **inside MLS**, to the author alone, off by default and mutual (ADR-021 item 15, 2026-12-27) |
 | FAILED | Terminal, with diagnostic reason: the recipient cannot read it (after 5 encryptions), left the group, was revoked, had 14 days; the sender is out of the group; its branch of the group lost; the group has members it was not written for; it could not join; a member the user had asked to remove is still in the group; the user withdrew it |
 
 These are states of a message **at one recipient**; in a group each member has its own (§8.5). In CREATED the message is already stored, before the engine gets it, and waits there while the engine cannot take it.
@@ -846,7 +846,7 @@ The engine opens its database with SQLCipher **memory security on** (locking and
 
 ### 9.2 MLS state integrity
 
-- Rust core only; MLS state and messages atomic inside the engine storage (§8.4); verify on load; stop on corruption; never roll back an epoch silently.
+- Rust core only; MLS state and messages atomic inside the engine storage (§8.4); verify on load; stop on corruption; never roll back an epoch silently. Both databases are verified before anything is read, and again when one fails while the node runs; the node stops for good on a damaged one and says which. A group whose state alone cannot be read is shown as damaged, and the others go on (ADR-021 item 17, 2026-12-27).
 - Follow OpenMLS rules for deleting obsolete secrets; document the limits of real deletion on flash storage and in backups.
 - Crash-injection tests around commit, message persistence, ACK and revocation.
 - Run blocking DB access on dedicated threads; serialize mutations per group in the core.
@@ -862,7 +862,7 @@ The engine opens its database with SQLCipher **memory security on** (locking and
 
 ### 9.4 Process ownership
 
-One owner per profile (§3). The owner serializes all mutations; frontends are clients; events are published after commit. Detect stale locks and recover after crashes. Tests: simultaneous send/receive/commit/restart.
+One owner per profile (§3), kept by a lock of the profile and one of the node beside the engine's database. The owner serializes all mutations; frontends are clients; events are published after commit. Detect stale locks and recover after crashes. Tests: simultaneous send/receive/commit/restart.
 
 ### 9.5 Backup and recovery
 
@@ -900,13 +900,15 @@ inim identity show | import | export       # export needs explicit confirmation
 inim profile show | set --name … --about … | import-kind0 <json>
 inim contacts rename <npub> <petname>      # local only
 inim invite create [--ttl 10m] | list | revoke <id>
-inim invite accept <inim://i/...>
+inim invite accept <inim://i/...> [--again]   # --again: of a contact that has me no more
 inim search start <npub> [--ttl 30d] [--name …] [--note …] | list | now <id> | withdraw <id>   # discovery by npub (ADR-024)
 inim box reading [off|daily|hourly] | watch            # my own request box; off until switched on
 inim contacts list | show <npub> | revoke <npub>
 inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
 inim withdraw <conv> <message>             # goes to nobody any more; says who has it or may have it
 inim messages <conv> [--ids] [--since CURSOR]
+inim read <conv> [<message>]               # I have read it, up to there
+inim receipts [on|off [--contact <npub>]]  # whether contacts are told; off until switched on
 inim events [--last N | --since CURSOR] [--wait SECONDS] [--follow]
 inim group create|add|remove|leave …
 inim transit show|set --enabled --share 20
@@ -1004,7 +1006,7 @@ Mutating MLS state or transport authorization returns explicit typed outcomes; l
 
 Version independently: wire protocol (Frame), the INIM I2P binding (ADR-021), ContactCard/Invitation/profile formats, INIM database schema, Core/Agent API, Marmot profile (MDK tag + commit, Marmot spec commit), fork configuration contract. An MDK upgrade follows the tag's upgrade guide; its storage migrations are one-way, so an upgrade is tested on a copy of a real profile first.
 
-Capability negotiation in `HELLO`. Unsupported mandatory features produce an explicit error. **No downgrade** to public LeaseSets or clearnet. Migrations preserve identity, Destination keys, conversations and MLS state. Upstream changes (MDK, MIPs, OpenMLS, i2pd base) need a compatibility review and tests before adoption.
+Capability negotiation in `HELLO`, the one frame whose form never changes: version 1, with the versions and features its sender speaks; keys that are not known are skipped, and a feature whose name ends in `!` is mandatory. Unsupported versions and mandatory features produce an explicit error that names them, at the contact and for an invitation (ADR-021 item 17, 2026-12-27); nothing is tried in another version. **No downgrade** to public LeaseSets or clearnet. Migrations preserve identity, Destination keys, conversations and MLS state. Upstream changes (MDK, MIPs, OpenMLS, i2pd base) need a compatibility review and tests before adoption.
 
 ---
 

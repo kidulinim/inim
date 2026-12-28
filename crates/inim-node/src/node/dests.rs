@@ -637,7 +637,7 @@ impl Node {
                 sessions_closed,
             } => self.on_allowlist_applied(id, version, sessions_closed, now),
             Event::DestinationState { id, up } => {
-                self.on_destination_state(id, up);
+                self.on_destination_state(id, up, now)?;
                 if up {
                     self.boxes_ready(now)?;
                 }
@@ -730,18 +730,55 @@ impl Node {
         )
     }
 
-    /// E5.
-    pub fn on_destination_state(&mut self, id: LocalId, up: bool) {
-        self.up.insert(id, up);
-        if !up {
-            // the lane opens again: its next E3 sends `HELLO`s (patch D3)
-            self.hello_opened(id);
-        }
+    /// E5. While a Destination is not up nothing is handed over for it (the
+    /// transport would drop it, ADR-025): the frames keep their place and
+    /// their attempts, a message is `queued`. When it is, whatever is due
+    /// leaves at once (Phase 5 patch P5.5).
+    pub fn on_destination_state(&mut self, id: LocalId, up: bool, now: u64) -> Result<()> {
+        self.begin(now)?;
+        let was = self.up.insert(id, up) == Some(true);
         self.bump(if up {
             "destination_up"
         } else {
             "destination_down"
         });
+        if !up {
+            // the lane opens again: then `HELLO`s go (patch D3)
+            self.hello_opened(id);
+        } else if !was {
+            // what waits for those of it leaves with their `HELLO`s
+            self.hello_on_open(id, now)?;
+        }
+        self.pump(now)
+    }
+
+    /// This device is in another network, or the way out of it is another one:
+    /// whoever knows says so once the router does (`network.changed`,
+    /// docs/plans/network-changed.md §3). Destinations and sessions are the
+    /// same, the ways are not: nothing measured on the old ones counts, and
+    /// everybody something waits for is asked now, as if for the first time.
+    /// A contact nothing waits for hears nothing, so a lane that was quiet
+    /// stays so (§3a there). (Phase 5 patch P5.5)
+    pub fn network_changed(&mut self, now: u64) -> Result<()> {
+        self.begin(now)?;
+        self.link.network_changed(now);
+        self.elink.network_changed(now);
+        self.bump("network_changed");
+        self.pump(now)
+    }
+
+    /// Tells the frame layers whose lane is not open.
+    pub(super) fn shut_lanes(&mut self) {
+        let shut = |id: Option<LocalId>| id.is_none_or(|id| self.up.get(&id) != Some(&true));
+        let peers = (self.dest_of.keys().copied())
+            .filter(|p| shut(self.lane_of(p)))
+            .collect();
+        let pairs = (self.pairs.iter())
+            .filter(|(_, (id, _))| shut(Some(*id)))
+            .map(|(k, _)| *k)
+            .collect();
+        self.link.set_shut(peers);
+        self.elink.set_shut(pairs);
     }
 
     /// E6 (§7.6): nothing was sent to that remote.

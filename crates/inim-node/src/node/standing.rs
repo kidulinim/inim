@@ -9,10 +9,15 @@
 //! asks to be added again, and I decide). One not later than the card is an
 //! old copy ([`Standing::Met`]). Rule of the first expert, 2026-12-23.
 //!
+//! Since Phase 5 patch P5.5 a person may ask a contact all the same, when it
+//! says so itself (`again`): it thinks that the other has it no more. For the
+//! other, if that is not so, it is the same question.
+//!
 //! Its two exceptions are taken care of where they arise. My card in an
 //! answer is not older than my own open request to, or search for, that
 //! person ([`Node::answer_time`]); and a request is neither renewed nor
-//! rebuilt for a lane migration while the person asked is a contact.
+//! rebuilt for a lane migration while the person asked is a contact, unless
+//! it was asked `again`.
 
 use inim_mls::cgka_traits::engine::CgkaEngine;
 use inim_mls::cgka_traits::types::GroupId;
@@ -322,11 +327,52 @@ impl Node {
         }
         self.bump("enroll_asks_again");
         self.emit_credential(dest, card_remote(&req.card), req.kab_priv);
-        if link {
-            self.link_queue_changed(&req.id, now)
-        } else {
-            self.tell(NodeEvent::EnrollRequest { id: req.id, npub });
+        if self.wanted_again(&npub)? {
+            // nobody has to be asked: see `asked_again_by_both`
             self.refresh_enroll_wake()
+        } else {
+            self.tell_asked_again(link, &req.id, &npub, now)
+        }
+    }
+
+    fn tell_asked_again(&mut self, link: bool, id: &[u8; 16], npub: &Npub, now: u64) -> Result<()> {
+        if link {
+            self.link_queue_changed(id, now)
+        } else {
+            self.tell(NodeEvent::EnrollRequest {
+                id: *id,
+                npub: *npub,
+            });
+            self.refresh_enroll_wake()
+        }
+    }
+
+    /// Whether I agreed that `npub`, a contact, is made one again: my open
+    /// request to it, or my search for it, says so (Phase 5 patch P5.5).
+    pub(super) fn wanted_again(&self, npub: &Npub) -> Result<bool> {
+        Ok(self.open_request(npub)?.is_some_and(|r| r.again)
+            || self.db.open_search(npub)?.is_some_and(|s| s.again))
+    }
+
+    /// A contact that lost me asks to be added again: if I asked it the same,
+    /// that is no question any more. If its request cannot be accepted by
+    /// itself, it waits for me as any other.
+    pub(super) fn asked_again_by_both(&mut self, npub: &Npub, now: u64) -> Result<()> {
+        if !self.wanted_again(npub)? {
+            return Ok(());
+        }
+        match self.accept_asked_again(npub, now) {
+            Ok(()) => {
+                self.bump("enroll_consented");
+                Ok(())
+            }
+            Err(NodeError::Refused(_)) => {
+                match self.db.asked_again(npub)?.and_then(|r| r.waiting) {
+                    Some(w) => self.tell_asked_again(w.link, &w.id, npub, now),
+                    None => Ok(()),
+                }
+            }
+            Err(e) => Err(e),
         }
     }
 

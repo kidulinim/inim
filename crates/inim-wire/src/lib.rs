@@ -24,13 +24,14 @@ pub mod contact;
 pub mod frag;
 pub mod frame;
 pub mod ids;
+pub mod read;
 pub mod request_box;
 pub mod sync;
 pub mod text;
 
 pub use body::{
-    AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult, OfferState,
-    OfferStateBody, RecoveryBody, RecoverySource, RecoveryStep,
+    AckBody, AckEntry, AckLevel, EventBody, EventKind, HelloBody, KpResp, KpResult, NEEDED,
+    OfferState, OfferStateBody, RecoveryBody, RecoverySource, RecoveryStep,
 };
 pub use frag::{Insert, Reassembler, ReassemblyLimits, split};
 pub use frame::{Frame, FrameType};

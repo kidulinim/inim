@@ -95,16 +95,17 @@ pub fn is_there(n: &Node, group: &[u8], id: &MessageId) -> Result<bool, NodeErro
 }
 
 /// Where a message of mine stands, in one word: how far it got where it got
-/// least far; `delivered` when everybody has it, `failed` when it is on its
+/// least far; `delivered` when everybody has it, `read` when everybody said
+/// that it was read, `failed` when it is on its
 /// way to nobody and somebody will not get it, `withdrawn` when I took it
 /// back (one that had failed before stays `failed`). `waits`: the node has
 /// not made it for anybody yet.
 fn standing(d: &[Delivery], waits: bool) -> &'static str {
-    use DeliveryState::{Delivered, Failed, Queued, Received, Sent};
+    use DeliveryState::{Delivered, Failed, Queued, Read, Received, Sent};
     if d.iter().any(|x| x.reason.as_deref() == Some("cancelled")) {
         return "withdrawn";
     }
-    match [Queued, Sent, Received, Failed, Delivered]
+    match [Queued, Sent, Received, Failed, Delivered, Read]
         .into_iter()
         .find(|s| d.iter().any(|x| x.state == *s))
     {

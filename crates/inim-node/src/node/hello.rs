@@ -7,9 +7,15 @@
 //! session. A contact's router may still hold a session with the lane's
 //! static key from before and send on it: nothing of that reaches the lane
 //! until that session ends (i2pd replaces it only when a New Session comes
-//! and the old one is older than 120 s). After such a lane's first E3 each
-//! contact placed in it that has not been heard on the lane since it opened
-//! is owed a `HELLO`, one every [`HELLO_GAP_MS`] for the whole node: a
+//! and the old one is older than 120 s). When such a lane opens (E5) each
+//! contact placed in it
+//! is owed a `HELLO`, one every [`HELLO_GAP_MS`] for the whole node. Its
+//! reset makes the contact look for the lane's list, which is on its way to
+//! the floodfills by then; so whoever was not heard when the router has read
+//! the list back (the first E3 after it) is owed another, at the earliest
+//! [`HELLO_RESET_MIN_MS`] after the first left (Phase 5 patch P5.5; until
+//! then there was only the one after E3, which may be half a minute later).
+//! Nobody who was heard gets one: a
 //! contact heard since then reaches the new lane, and a reset would end a
 //! session that works while our side of it lives on (p4-results D3 finding
 //! 12). A `HELLO` is a frame of the frame layer that goes first in its
@@ -54,18 +60,18 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use inim_transport_api::{LocalId, Role};
 use inim_wire::contact::EnrollReq;
-use inim_wire::{AckEntry, AckLevel, FRAME_SIZE, FrameType, HelloBody};
+use inim_wire::{AckEntry, AckLevel, FrameType, HelloBody};
 
 use super::dests::card_remote;
 use super::{CLAIM_ACCEPTED, CLAIM_ANSWERED, IN_ACCEPTED, IN_ACK, IN_REQUESTED, Node, random16};
 use crate::link::{Tries, What};
 use crate::{
-    Dest, HELLO_ATTEMPTS, HELLO_GAP_MS, HELLO_RESET_MAX_MS, HELLO_RESET_MIN_MS,
-    HELLO_RESET_REST_MS, HELLO_VERSION, Npub, Result,
+    Dest, HELLO_ATTEMPTS, HELLO_FRESH_MS, HELLO_GAP_MS, HELLO_RESET_MAX_MS, HELLO_RESET_MIN_MS,
+    HELLO_RESET_REST_MS, Npub, Result,
 };
 
 /// Who is owed a `HELLO`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Owed {
     Contact(Npub),
     /// The other end of an enrollment, by its Destination.
@@ -98,7 +104,8 @@ enum Taken {
 /// The `HELLO` state of a node (memory only).
 #[derive(Debug, Default)]
 pub(super) struct Hello {
-    /// Local Destinations that opened: their next E3 sends `HELLO`s.
+    /// Local Destinations that opened, or are to: their E5, and the next E3
+    /// after it, send `HELLO`s.
     due: BTreeSet<LocalId>,
     /// Contacts of a lane that opened not heard on it since.
     quiet: BTreeSet<Npub>,
@@ -107,8 +114,10 @@ pub(super) struct Hello {
     /// Those who ask and were not heard since the Destination opened: the
     /// answer brings them a `HELLO` first.
     before_answer: BTreeSet<(LocalId, Dest)>,
-    /// In the order they go.
-    queue: VecDeque<(LocalId, Owed)>,
+    /// In the order they go, and not before when.
+    queue: VecDeque<(u64, LocalId, Owed)>,
+    /// When the one of a lane's opening left, until its E3.
+    first: BTreeMap<(LocalId, Owed), u64>,
     /// When the next `HELLO` may go.
     at: u64,
     /// The last reset by a `HELLO`, by `(local Destination, remote)`.
@@ -124,7 +133,8 @@ impl Hello {
     }
 
     pub(super) fn wake(&self) -> Option<u64> {
-        (!self.queue.is_empty()).then_some(self.at)
+        let first = self.queue.iter().map(|(t, _, _)| *t).min()?;
+        Some(first.max(self.at))
     }
 
     /// Whether the `HELLO` `frame` from `remote` may reset now; if so the
@@ -148,8 +158,8 @@ impl Hello {
 }
 
 impl Node {
-    /// A local Destination opened (the start, or the transport reported it
-    /// down): its next E3 sends `HELLO`s to those not heard before it.
+    /// A local Destination is to open (the start, or the transport reported it
+    /// down): `HELLO`s go when it is.
     pub(super) fn hello_opened(&mut self, id: LocalId) {
         let role = self.role_of(id);
         if matches!(role, Some(Role::Lane { .. })) {
@@ -168,6 +178,8 @@ impl Node {
             self.hello.due.insert(id);
             self.hello.heard.retain(|(d, _)| *d != id);
             self.hello.before_answer.retain(|(d, _)| *d != id);
+            self.hello.queue.retain(|(_, d, _)| *d != id);
+            self.hello.first.retain(|(d, _), _| *d != id);
         }
     }
 
@@ -192,14 +204,34 @@ impl Node {
         }
     }
 
-    /// E3 of `id`: if it opened since its last E3, each contact placed in
-    /// it, and each other end of an enrollment under way at it, that was not
-    /// heard on it since is cold again, what waits for it goes out anew, and
-    /// it is owed a `HELLO`.
-    pub(super) fn hello_on_verified(&mut self, id: LocalId, now: u64) -> Result<()> {
-        if !self.hello.due.remove(&id) {
-            return Ok(());
+    /// E5 of `id`, after a start or after it was down: everybody of it is
+    /// owed a `HELLO`.
+    pub(super) fn hello_on_open(&mut self, id: LocalId, now: u64) -> Result<()> {
+        if self.hello.due.contains(&id) {
+            self.hello_round(id, now)?;
         }
+        Ok(())
+    }
+
+    /// E3 of `id`, the first since it opened: whoever was not heard meanwhile
+    /// is owed another.
+    pub(super) fn hello_on_verified(&mut self, id: LocalId, now: u64) -> Result<()> {
+        if self.hello.due.remove(&id) {
+            self.hello_round(id, now)?;
+            self.hello.heard.retain(|(d, _)| *d != id);
+            self.hello.first.retain(|(d, _), _| *d != id);
+        }
+        Ok(())
+    }
+
+    /// Each contact placed in `id`, and each other end of an enrollment under
+    /// way at it, that was not heard on it since it opened is cold again,
+    /// what waits for it goes out anew, and it is owed a `HELLO`.
+    fn hello_round(&mut self, id: LocalId, now: u64) -> Result<()> {
+        let fresh: BTreeSet<Owed> = (self.hello.first.iter())
+            .filter(|((d, _), t)| *d == id && now < **t + HELLO_FRESH_MS)
+            .map(|((_, to), _)| *to)
+            .collect();
         let peers: Vec<Npub> = self
             .dest_of
             .keys()
@@ -207,8 +239,11 @@ impl Node {
             .filter(|p| self.hello_peer_of(p, id))
             .collect();
         for p in peers {
-            if !self.hello.quiet.remove(&p) {
+            if !self.hello.quiet.contains(&p) {
                 self.bump("hello_not_needed");
+                continue;
+            }
+            if fresh.contains(&Owed::Contact(p)) {
                 continue;
             }
             self.link.fresh_session(&p);
@@ -216,9 +251,25 @@ impl Node {
             self.owe_hello(id, Owed::Contact(p));
         }
         let answered = self.answered_at(id)?;
+        // A request that has not been acknowledged leaves after the E3, and
+        // its `HELLO` with it: whoever it goes to may not know of me yet.
+        let not_yet: BTreeSet<Dest> = if self.hello.due.contains(&id) {
+            (self.db.invite_ins()?.iter())
+                .filter(|r| r.local_id == id && r.state == IN_REQUESTED)
+                .filter_map(super::enroll::enroll_dest_of)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for to in self.enrolling_at(id)? {
-            if self.hello.heard.remove(&(id, to)) {
+            if not_yet.contains(&to) {
+                continue;
+            }
+            if self.hello.heard.contains(&(id, to)) {
                 self.bump("hello_not_needed");
+                continue;
+            }
+            if fresh.contains(&Owed::Enrolling(to)) {
                 continue;
             }
             let pk = self.pair(id, to);
@@ -230,13 +281,16 @@ impl Node {
                 self.hello.before_answer.insert((id, to));
             }
         }
-        self.hello.heard.retain(|(d, _)| *d != id);
         Ok(())
     }
 
+    /// `to` gets a `HELLO`; if one left when the lane opened, not before the
+    /// contact may reset again.
     fn owe_hello(&mut self, id: LocalId, to: Owed) {
-        if !self.hello.queue.contains(&(id, to)) {
-            self.hello.queue.push_back((id, to));
+        let q = &mut self.hello.queue;
+        if !q.iter().any(|(_, d, t)| (*d, *t) == (id, to)) {
+            let first = self.hello.first.get(&(id, to));
+            q.push_back((first.map_or(0, |t| t + HELLO_RESET_MIN_MS), id, to));
         }
     }
 
@@ -292,23 +346,24 @@ impl Node {
     /// Puts the next owed `HELLO` first in its queue when its time has come
     /// (from `pump`, before the frame layer hands out units).
     pub(super) fn send_hellos(&mut self, now: u64) -> Result<()> {
-        while let Some(&(id, to)) = self.hello.queue.front() {
-            if now < self.hello.at {
-                return Ok(());
-            }
-            self.hello.queue.pop_front();
+        while now >= self.hello.at
+            && let Some(i) = self.hello.queue.iter().position(|(t, _, _)| *t <= now)
+            && let Some((_, id, to)) = self.hello.queue.remove(i)
+        {
+            // Nobody who was heard while it waited for its turn.
+            let first = self.hello.first.get(&(id, to)).copied();
             let wanted = match to {
-                Owed::Contact(peer) => self.hello_peer_of(&peer, id),
-                Owed::Enrolling(dest) => self.enrolling_at(id)?.contains(&dest),
+                Owed::Contact(p) => self.hello_peer_of(&p, id) && self.hello.quiet.contains(&p),
+                Owed::Enrolling(dest) => {
+                    let pk = self.pair_key(id, dest);
+                    self.enrolling_at(id)?.contains(&dest)
+                        && first.is_none_or(|t| !self.elink.heard_after(&pk, t))
+                }
             };
             if !wanted || !self.open_dests.contains(&id) {
                 continue;
             }
-            let body = HelloBody {
-                versions: vec![HELLO_VERSION],
-                features: Vec::new(),
-                max_frame: FRAME_SIZE as u64,
-            };
+            let body = super::protocol::my_hello();
             let (peer, link) = match to {
                 Owed::Contact(peer) => (peer, &mut self.link),
                 Owed::Enrolling(dest) => (self.pair(id, dest), &mut self.elink),
@@ -323,6 +378,9 @@ impl Node {
                     Owed::Enrolling(_) => "hello_sent_enrolling",
                 }),
                 Err(e) => self.bump_wire(&e),
+            }
+            if self.hello.due.contains(&id) {
+                self.hello.first.insert((id, to), now);
             }
             self.hello.at = now + HELLO_GAP_MS;
         }
@@ -392,9 +450,12 @@ impl Node {
         body: &[u8],
         now: u64,
     ) -> Result<()> {
-        if let Err(e) = HelloBody::decode(body) {
-            self.bump_wire(&e);
-            return Ok(());
+        match HelloBody::decode(body) {
+            Ok(h) => self.hello_says(peer, &h),
+            Err(e) => {
+                self.bump_wire(&e);
+                return Ok(());
+            }
         }
         self.bump("hello");
         let (Some(lane), Some(dest)) = (

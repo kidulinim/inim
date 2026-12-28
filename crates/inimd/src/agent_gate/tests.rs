@@ -149,7 +149,12 @@ fn ag5_read_scope() {
     let l = w
         .agent(&auditor, "contacts.list", json!({}))
         .expect("contacts");
-    assert_eq!(line(Ok(l)), line(w.owner("contacts.list", json!({}))));
+    // (but for how much of it the owner has not read, P5.5)
+    let mut hers = w.owner("contacts.list", json!({})).expect("contacts");
+    for c in hers.as_array_mut().expect("list") {
+        assert!(c.as_object_mut().expect("one").remove("unread").is_some());
+    }
+    assert_eq!(l, hers);
 }
 
 /// AG6: a right to send is for one conversation; a refused text goes nowhere.
@@ -467,6 +472,10 @@ const OWNER_ONLY: &[&str] = &[
     "rejoin.offer_changed",
     "rejoin.offered",
     "engine.trouble",
+    "message.queued",
+    "message.withdrawn",
+    "group.damaged",
+    "contact.protocol",
     "something.new",
 ];
 

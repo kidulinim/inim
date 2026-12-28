@@ -27,8 +27,9 @@ use inim_ipc::{
     AuditParams, BoxReadingParams, BoxScreenParams, Client, ClientError, EnrollmentParams,
     ExportIdentityParams, IdParams, ImportIdentityParams, InitializeParams, InviteAcceptParams,
     InviteCreateParams, LinkCreateParams, MAX_EVENTS, MAX_WAIT_MS, MessagesParams, NoParams,
-    NpubParams, OfferPolicyParams, RejectParams, RenameParams, RequestParams, SearchStartParams,
-    SendParams, UnlockParams, UriParams, WaitEventsParams, WithdrawParams,
+    NpubParams, OfferPolicyParams, ReadParams, ReceiptsPolicyParams, RejectParams, RenameParams,
+    RequestParams, SearchStartParams, SendParams, UnlockParams, UriParams, WaitEventsParams,
+    WithdrawParams,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -191,6 +192,20 @@ enum Cmd {
         #[arg(long)]
         ids: bool,
     },
+    /// I have read a conversation, up to a message or to its end.
+    Read {
+        conv: String,
+        /// The last one I read: its id (`inim messages --ids`).
+        message: Option<String>,
+    },
+    /// Whether contacts are told what I have read: `on` or `off` (as it is
+    /// until you say otherwise). Off, I am not told what they read either.
+    Receipts {
+        receipts: Option<String>,
+        /// For this contact alone; `default`: as for all.
+        #[arg(long, value_name = "NPUB", requires = "receipts")]
+        contact: Option<String>,
+    },
     /// What happened: the last events, those after a number, or each as it
     /// comes.
     Events {
@@ -259,6 +274,11 @@ enum InviteCmd {
         /// A short note to the inviter (unverified).
         #[arg(long)]
         note: Option<String>,
+        /// The inviter is a contact already and has me no more: when it
+        /// accepts, it takes the place of the contact I have, and our
+        /// conversation until now is only read.
+        #[arg(long)]
+        again: bool,
     },
     /// Revoke one of my one-time invitations before it is used.
     Revoke { id: String },
@@ -312,6 +332,11 @@ enum SearchCmd {
         /// A few words to that person (unverified).
         #[arg(long)]
         note: Option<String>,
+        /// That person is a contact already and has me no more: when it
+        /// answers, it takes the place of the contact I have, and our
+        /// conversation until now is only read.
+        #[arg(long)]
+        again: bool,
     },
     /// The people I look for.
     List,
@@ -865,12 +890,18 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 InviteCmd::Preview { uri } => {
                     c.call("invite.preview", &UriParams { uri: uri.clone() })?
                 }
-                InviteCmd::Accept { uri, name, note } => c.call(
+                InviteCmd::Accept {
+                    uri,
+                    name,
+                    note,
+                    again,
+                } => c.call(
                     "invite.accept",
                     &InviteAcceptParams {
                         uri: uri.clone(),
                         name: name.clone(),
                         note: note.clone(),
+                        again: *again,
                     },
                 )?,
                 InviteCmd::Revoke { id } => {
@@ -934,6 +965,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                     ttl,
                     name,
                     note,
+                    again,
                 } => c.call(
                     "search.start",
                     &SearchStartParams {
@@ -941,6 +973,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         ttl_s: *ttl,
                         name: name.clone(),
                         note: note.clone(),
+                        again: *again,
                     },
                 )?,
                 SearchCmd::List => c.call("search.list", &NoParams {})?,
@@ -1038,6 +1071,20 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 conv: conv.clone(),
                 limit: Some(*limit),
                 service: None,
+            },
+        )?),
+        Cmd::Read { conv, message } => Ok(access.connect()?.call(
+            "messages.read",
+            &ReadParams {
+                conv: conv.clone(),
+                app_event_id: message.clone(),
+            },
+        )?),
+        Cmd::Receipts { receipts, contact } => Ok(access.connect()?.call(
+            "receipts.policy",
+            &ReceiptsPolicyParams {
+                receipts: receipts.clone(),
+                npub: contact.clone(),
             },
         )?),
         Cmd::Events {
@@ -1310,7 +1357,8 @@ fn render_messages(v: &Value, ids: bool) -> String {
             false => String::new(),
         };
         out.push(format!(
-            "{id}{} {:<9} {}: {}",
+            "{}{id}{} {:<9} {}: {}",
+            if m["read"] == false { "* " } else { "" },
             s(&m["created_at"]),
             s(&m["state"]),
             who,
@@ -1346,6 +1394,12 @@ fn render_contacts(v: &Value) -> String {
                 None => shown(&c["name"]),
             };
             let mut line = format!("{}  lane {}  {}", s(&c["npub"]), s(&c["lane"]), label);
+            if let Some(n) = c["unread"].as_u64().filter(|n| *n > 0) {
+                line += &format!("  {n} unread");
+            }
+            if c["protocol"].is_object() {
+                line += "\n  speaks another version of INIM: one of you has to update";
+            }
             for g in c["former"].as_array().into_iter().flatten() {
                 line += &format!("\n  before it was added again, only read: {}", s(g));
             }
@@ -1539,7 +1593,7 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         Cmd::Invite {
             action: InviteCmd::Preview { .. },
         } => format!(
-            "inviter {}\nname    {}\nexpires {}\n{}",
+            "inviter {}\nname    {}\nexpires {}\n{}{}",
             s(&v["inviter"]),
             shown(&v["name"]),
             s(&v["expires_at"]),
@@ -1547,6 +1601,11 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
                 "a public link"
             } else {
                 "a one-time invitation"
+            },
+            if v["contact"] == true {
+                "\na contact already: --again, if it has you no more"
+            } else {
+                ""
             }
         ),
         Cmd::Invite {
@@ -1579,6 +1638,14 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         }
         Cmd::Withdraw { .. } => render_withdrawn(v),
         Cmd::Messages { ids, .. } => render_messages(v, *ids),
+        Cmd::Read { .. } => format!("{} read, {} unread", s(&v["read"]), s(&v["unread"])),
+        Cmd::Receipts { .. } => {
+            let mut out = vec![s(&v["receipts"])];
+            for c in v["contacts"].as_array().into_iter().flatten() {
+                out.push(format!("{}  {}", s(&c["npub"]), s(&c["receipts"])));
+            }
+            out.join("\n")
+        }
         Cmd::Contacts {
             action: ContactsCmd::List,
         } => render_contacts(v),

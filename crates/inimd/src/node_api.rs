@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use inim_ipc::{
     BoxReadingParams, BoxScreenParams, EnrollmentParams, IdParams, InviteAcceptParams,
     InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
-    RejectParams, RenameParams, RequestParams, RpcError, SearchStartParams, UriParams,
-    parse_params,
+    ReadParams, ReceiptsPolicyParams, RejectParams, RenameParams, RequestParams, RpcError,
+    SearchStartParams, UriParams, parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
@@ -22,8 +22,8 @@ use inim_node::db::{BoxReading, Direction, MessageState, OfferPolicy};
 use inim_node::profile::INIM_APP_KIND;
 use inim_node::{
     ChangeState, Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent,
-    OfferCheck, RevocationState, RevocationStatus, SearchOptions, SearchStart, SearchState,
-    SearchView,
+    OfferCheck, ProtocolMismatch, RevocationState, RevocationStatus, SearchOptions, SearchStart,
+    SearchState, SearchView,
 };
 use inim_transport_api::{LocalId, Role};
 use inim_wire::contact::Invitation;
@@ -43,6 +43,7 @@ pub fn delivery_str(s: DeliveryState) -> &'static str {
         DeliveryState::Sent => "sent",
         DeliveryState::Received => "received",
         DeliveryState::Delivered => "delivered",
+        DeliveryState::Read => "read",
         DeliveryState::Failed => "failed",
     }
 }
@@ -114,12 +115,19 @@ pub fn node_err(e: NodeError) -> RpcError {
         NodeError::AccessRevoked => RpcError::app("access_revoked", e.to_string()),
         NodeError::Db(_) => RpcError::app("storage", e.to_string()),
         NodeError::Host(_) => RpcError::app("engine", e.to_string()),
-        NodeError::Crashed(_) => RpcError::app("node_failed", e.to_string()),
+        NodeError::Crashed(_) | NodeError::Damaged { .. } => {
+            RpcError::app("node_failed", e.to_string())
+        }
     }
 }
 
 pub fn not_found(what: &str) -> RpcError {
     RpcError::app("not_found", format!("no such {what}"))
+}
+
+/// What a contact speaks that this node does not.
+fn protocol_json(p: &ProtocolMismatch) -> Value {
+    json!({ "theirs": p.theirs, "needs": p.needs })
 }
 
 fn revocation_json(s: &RevocationStatus) -> Value {
@@ -266,6 +274,20 @@ pub fn event_json(e: &NodeEvent) -> Value {
             "type": "message.delivery", "group": h(group), "app_event_id": app_event_id,
             "npub": n(npub), "state": delivery_str(*state), "reason": reason,
         }),
+        NodeEvent::MessageQueued {
+            group,
+            app_event_id,
+        } => json!({
+            "type": "message.queued", "group": h(group), "app_event_id": app_event_id,
+        }),
+        NodeEvent::MessageWithdrawn {
+            group,
+            app_event_id,
+            gone,
+        } => json!({
+            "type": "message.withdrawn", "group": h(group), "app_event_id": app_event_id,
+            "gone": gone,
+        }),
         NodeEvent::Change {
             change,
             group,
@@ -283,6 +305,13 @@ pub fn event_json(e: &NodeEvent) -> Value {
             json!({ "type": "welcome.unusable", "from": n(from), "reason": reason })
         }
         NodeEvent::GroupEnded { group } => json!({ "type": "group.ended", "group": h(group) }),
+        NodeEvent::GroupDamaged { group, reason } => {
+            json!({ "type": "group.damaged", "group": h(group), "reason": reason })
+        }
+        NodeEvent::ContactProtocol { npub, mismatch } => json!({
+            "type": "contact.protocol", "npub": n(npub),
+            "mismatch": mismatch.as_ref().map(protocol_json),
+        }),
         NodeEvent::GroupReturned { group } => {
             json!({ "type": "group.returned", "group": h(group) })
         }
@@ -567,6 +596,8 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     "link": v.link,
                     "expires_at": v.expires_at,
                     "auto_accept": v.auto_accept,
+                    // using it takes `again` then
+                    "contact": v.contact,
                     "name": untrusted(&v.name),
                 }))
             })
@@ -575,9 +606,13 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
             let p: InviteAcceptParams = parse_params(raw)?;
             job(move |n, now| {
                 let v = n.preview_invitation(&p.uri, now).map_err(node_err)?;
-                let id = n
-                    .use_invitation(&p.uri, p.name.as_deref(), p.note.as_deref(), now)
-                    .map_err(node_err)?;
+                let (name, note) = (p.name.as_deref(), p.note.as_deref());
+                let id = if p.again {
+                    n.use_invitation_again(&p.uri, name, note, now)
+                } else {
+                    n.use_invitation(&p.uri, name, note, now)
+                }
+                .map_err(node_err)?;
                 Ok(json!({
                     "id": hex::encode(id),
                     "inviter": npub_str(&v.npub),
@@ -738,15 +773,20 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
             if let Some(t) = p.ttl_s {
                 o.lifetime_s = t;
             }
-            job(
-                move |n, now| match n.search(&pk, &o, now).map_err(node_err)? {
+            job(move |n, now| {
+                let s = if p.again {
+                    n.search_again(&pk, &o, now)
+                } else {
+                    n.search(&pk, &o, now)
+                };
+                match s.map_err(node_err)? {
                     SearchStart::Placed(id) => search_view(n, &id),
                     // that person had asked me already: a contact in a moment
                     SearchStart::Accepted => Ok(json!({
                         "id": Value::Null, "npub": npub_str(&pk), "state": "accepted",
                     })),
-                },
-            )
+                }
+            })
         })(),
         "search.list" => (|| {
             let _: NoParams = parse_params(raw)?;
@@ -844,6 +884,11 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     let name = profile
                         .as_ref()
                         .and_then(|p| p.fields.display_name.clone().or(p.fields.name.clone()));
+                    let conversation = n.conversation_with(&r.npub).map_err(node_err)?;
+                    let unread = match &conversation {
+                        Some(g) => n.unread(g).map_err(node_err)?.len(),
+                        None => 0,
+                    };
                     out.push(json!({
                         "npub": npub_str(&r.npub),
                         "lane": lanes.get(&r.local_id),
@@ -852,10 +897,11 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                         "automated": profile.as_ref().and_then(|p| p.fields.automated),
                         "bootstrap": r.bootstrap_until.is_some_and(|t| t > now / 1000),
                         // the one the npub names
-                        "conversation": n
-                            .conversation_with(&r.npub)
-                            .map_err(node_err)?
-                            .map(hex::encode),
+                        "conversation": conversation.map(hex::encode),
+                        // messages there that the user has not read
+                        "unread": unread,
+                        // null: we understand each other, as far as is known
+                        "protocol": n.protocol_of(&r.npub).map(protocol_json),
                         // those from before the contact was added again: only read
                         "former": former
                             .iter()
@@ -914,6 +960,8 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                     rows.retain(|r| r.kind != INIM_APP_KIND);
                 }
                 let skip = rows.len().saturating_sub(limit);
+                let unread: BTreeSet<String> =
+                    n.unread(&g).map_err(node_err)?.into_iter().collect();
                 let mut out: Vec<Value> = Vec::new();
                 for r in rows.iter().skip(skip) {
                     // what became of a message of mine at each recipient
@@ -941,11 +989,76 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                             },
                             "text": text,
                             "untrusted": incoming,
+                            // of others' messages: whether the user has read it
+                            "read": (incoming && r.kind != INIM_APP_KIND)
+                                .then(|| !unread.contains(&r.app_event_id)),
                             "delivery": delivery,
                         })
                     });
                 }
                 Ok(json!({ "group": hex::encode(&g), "messages": out }))
+            })
+        })(),
+        "messages.read" => (|| {
+            let p: ReadParams = parse_params(raw)?;
+            job(move |n, now| {
+                let g = resolve(n, &p.conv)?;
+                let id = match p.app_event_id {
+                    Some(id) => Some(id.trim().to_lowercase()),
+                    None => {
+                        let rows = n.db().messages(&g).map_err(node_err)?;
+                        rows.last().map(|r| r.app_event_id.clone())
+                    }
+                };
+                let read = match &id {
+                    Some(id) => n.mark_read(&g, id, now).map_err(node_err)?,
+                    None => 0,
+                };
+                Ok(json!({
+                    "group": hex::encode(&g),
+                    // of others' messages, by this call
+                    "read": read,
+                    "unread": n.unread(&g).map_err(node_err)?.len(),
+                }))
+            })
+        })(),
+        "receipts.policy" => (|| {
+            let p: ReceiptsPolicyParams = parse_params(raw)?;
+            let who = p.npub.as_deref().map(parse_npub).transpose()?;
+            let set = match (p.receipts.as_deref(), &who) {
+                (None, _) => None,
+                (Some("on"), _) => Some(Some(true)),
+                (Some("off"), _) => Some(Some(false)),
+                (Some("default"), Some(_)) => Some(None),
+                (Some(o), _) => {
+                    return Err(RpcError::invalid_params(format!(
+                        "receipts {o:?}: on or off, for one contact also default"
+                    )));
+                }
+            };
+            job(move |n, now| {
+                match (set, &who) {
+                    (Some(told), Some(k)) => {
+                        if !n.db().is_active_peer(k).map_err(node_err)? {
+                            return Err(not_found("contact"));
+                        }
+                        n.set_read_receipts_for(k, told, now).map_err(node_err)?;
+                    }
+                    (Some(told), None) => n
+                        .set_read_receipts(told == Some(true), now)
+                        .map_err(node_err)?,
+                    (None, _) => {}
+                }
+                let word = |on: bool| if on { "on" } else { "off" };
+                let (all, but) = n.read_receipts().map_err(node_err)?;
+                Ok(json!({
+                    "receipts": word(all),
+                    // those for whom it was set by itself
+                    "contacts": but
+                        .iter()
+                        .map(|(k, on)| json!({ "npub": npub_str(k), "receipts": word(*on) }))
+                        .collect::<Vec<_>>(),
+                }))
             })
         })(),
         "offers.policy" => (|| {
@@ -1023,5 +1136,192 @@ mod tests {
         assert!(check_petname("a\nb").is_err());
         assert!(check_petname(&"x".repeat(PETNAME_MAX + 1)).is_err());
         assert!(check_petname(&"ж".repeat(PETNAME_MAX)).is_ok());
+    }
+
+    use crate::world::{MIN, World, refusal};
+
+    fn there(w: &mut World, who: &str, conv: &str) -> Vec<Value> {
+        let p = json!({"conv": conv, "service": false});
+        let v = w.of(who, "messages.list", p).expect("messages");
+        v["messages"].as_array().expect("rows").clone()
+    }
+
+    /// RC10 (P5.5): what was read, over the API: `messages.read`,
+    /// `receipts.policy`, and where it is seen.
+    #[test]
+    fn rc10_read_over_the_api() {
+        let mut w = World::with_contacts(&["bob"], 5_510);
+        let (alice, bob) = (w.npub("alice"), w.npub("bob"));
+        let policy = |w: &mut World, who: &str, p: Value| w.of(who, "receipts.policy", p);
+        let v = policy(&mut w, "alice", json!({})).expect("read");
+        assert_eq!(v, json!({"receipts": "off", "contacts": []}));
+        let v = policy(&mut w, "alice", json!({"receipts": "on", "npub": bob})).expect("set");
+        assert_eq!(
+            v,
+            json!({"receipts": "off", "contacts": [{"npub": bob, "receipts": "on"}]})
+        );
+        for bad in [
+            json!({"receipts": "yes"}),
+            json!({"receipts": "default"}),
+            json!({"receipts": "on", "npub": "npub1"}),
+        ] {
+            let r = policy(&mut w, "alice", bad.clone());
+            assert_eq!(refusal(&r).0, "invalid_params", "{bad}");
+        }
+        let r = policy(
+            &mut w,
+            "alice",
+            json!({"receipts": "on", "npub": crate::world::stranger(3)}),
+        );
+        assert_eq!(refusal(&r).0, "not_found");
+        policy(&mut w, "bob", json!({"receipts": "on"})).expect("set");
+
+        let since = w.last_event();
+        let mut ids = Vec::new();
+        for t in ["one", "two", "three"] {
+            let r = w
+                .owner("send_message", json!({"to": bob, "text": t}))
+                .expect("sent");
+            ids.push(r["app_event_id"].as_str().expect("id").to_owned());
+            w.run(1_000);
+        }
+        w.run(10_000);
+        let of_bob = |w: &mut World| {
+            w.of("bob", "contacts.list", json!({})).expect("list")[0]["unread"].clone()
+        };
+        assert_eq!(of_bob(&mut w), 3);
+        let read = |w: &mut World, p: Value| w.of("bob", "messages.read", p);
+        let r = read(&mut w, json!({"conv": alice, "app_event_id": ids[1]})).expect("read");
+        assert_eq!((&r["read"], &r["unread"]), (&json!(2), &json!(1)));
+        let seen: Vec<Value> = there(&mut w, "bob", &alice)
+            .iter()
+            .map(|m| m["read"].clone())
+            .collect();
+        assert_eq!(seen, [json!(true), json!(true), json!(false)]);
+        w.run(10_000);
+        let states: Vec<Value> = there(&mut w, "alice", &bob)
+            .iter()
+            .map(|m| m["delivery"][0]["state"].clone())
+            .collect();
+        assert_eq!(states, ["read", "read", "delivered"]);
+        assert!(
+            there(&mut w, "alice", &bob)
+                .iter()
+                .all(|m| m["read"].is_null())
+        );
+        // to the end, and again
+        for n in [1, 0] {
+            let r = read(&mut w, json!({"conv": alice})).expect("read");
+            assert_eq!((&r["read"], &r["unread"]), (&json!(n), &json!(0)));
+        }
+        let r = read(
+            &mut w,
+            json!({"conv": alice, "app_event_id": "00".repeat(32)}),
+        );
+        assert_eq!(refusal(&r), ("refused", Some("no_such_message")));
+
+        // what the owner's events say of one text, and that no agent is told
+        w.run(10_000);
+        let of_one: Vec<(String, Value)> = w
+            .events_after(since)
+            .iter()
+            .filter(|e| e["app_event_id"] == ids[0].as_str())
+            .map(|e| {
+                (
+                    e["type"].as_str().expect("type").to_owned(),
+                    e["state"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            of_one,
+            [
+                ("message.queued".to_owned(), Value::Null),
+                ("message.delivery".to_owned(), json!("delivered")),
+                ("message.delivery".to_owned(), json!("read")),
+            ]
+        );
+        let a = w.token("reads", &[("read", "all"), ("send", "all")], 20);
+        for (m, p) in [
+            ("messages.read", json!({"conv": bob})),
+            ("receipts.policy", json!({})),
+        ] {
+            assert_eq!(refusal(&w.agent(&a, m, p)).0, "permission_denied", "{m}");
+        }
+        // nor does it see what she has read
+        let b = w.token("contacts", &[("contacts.manage", ""), ("read", "all")], 20);
+        for t in [&a, &b] {
+            let l = w.agent(t, "contacts.list", json!({})).expect("list");
+            assert!(l[0]["npub"].is_string() && l[0].get("unread").is_none());
+            let l = w.agent(t, "messages.list", json!({"conv": bob}));
+            let l = l.expect("list")["messages"].clone();
+            let l = l.as_array().expect("rows");
+            assert!(!l.is_empty() && l.iter().all(|m| m.get("read").is_none()));
+        }
+        // the policy is written down, what was read is not
+        let row = |m: &str, p: Value| {
+            crate::agent_gate::owner_row(m, Some(&crate::world::raw(&p)), &Ok(json!({})))
+        };
+        assert!(row("messages.read", json!({"conv": bob})).is_none());
+        assert!(row("receipts.policy", json!({})).is_none());
+        let (_, facts) =
+            row("receipts.policy", json!({"receipts": "on", "npub": bob})).expect("a row");
+        assert_eq!(facts["receipts"], "on");
+        assert_eq!(facts["npub"].as_str().map(str::len), Some(8));
+    }
+
+    /// AA7 (P5.5): `again` over the API; an agent does not say it.
+    #[test]
+    fn aa7_again_over_the_api() {
+        let mut w = World::with_contacts(&["bob"], 5_511);
+        let (alice, bob) = (w.npub("alice"), w.npub("bob"));
+        let old = w.conversations("alice", "bob")[0].clone();
+        w.of("bob", "contacts.revoke", json!({"npub": alice}))
+            .expect("revoke");
+        w.run(MIN);
+        let uri = w
+            .of("bob", "invite.create", json!({"ttl_s": 3600}))
+            .expect("invite")["uri"]
+            .clone();
+        w.run(MIN);
+        let v = w
+            .owner("invite.preview", json!({"uri": uri}))
+            .expect("view");
+        assert_eq!(v["contact"], true);
+        for (m, p) in [
+            ("invite.accept", json!({"uri": uri})),
+            ("search.start", json!({"npub": bob})),
+        ] {
+            let r = w.owner(m, p.clone());
+            assert_eq!(refusal(&r), ("refused", Some("already_contact")), "{m}");
+            let a = w.token(m, &[("invite.accept", ""), ("search", "")], 20);
+            let mut p = p;
+            p["again"] = json!(true);
+            let r = w.agent(&a, m, p);
+            assert_eq!(refusal(&r), ("permission_denied", Some("owner")), "{m}");
+        }
+        let r = w
+            .owner("invite.accept", json!({"uri": uri, "again": true}))
+            .expect("again");
+        assert_eq!(r["state"], "requested");
+        w.run(MIN);
+        let q = w.of("bob", "requests.list", json!({})).expect("requests")[0].clone();
+        w.of(
+            "bob",
+            "requests.accept",
+            json!({"id": q["id"], "npub": alice}),
+        )
+        .expect("accept");
+        w.run(5 * MIN);
+        let c = w.owner("contacts.list", json!({})).expect("list")[0].clone();
+        assert_eq!(c["former"], json!([old]));
+        assert_ne!(c["conversation"], json!(old));
+        w.owner("send_message", json!({"to": bob, "text": "here again"}))
+            .expect("sent");
+        w.run(MIN);
+        assert_eq!(
+            there(&mut w, "bob", &alice).last().expect("one")["text"],
+            "here again"
+        );
     }
 }

@@ -122,6 +122,9 @@ pub struct InviteInRow {
     pub until: u64,
     pub enroll_open: bool,
     pub updated_at: u64,
+    /// The inviter was a contact, and I agreed that this may take the place
+    /// of that (Phase 5 patch P5.5).
+    pub again: bool,
 }
 
 impl std::fmt::Debug for InviteInRow {
@@ -179,7 +182,7 @@ fn claim_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ClaimRow> {
 }
 
 const IN_COLS: &str = "id, inviter, invitation, local_id, kab_pub, kba_priv, kp_ref, kp, request, \
-     req_frame, state, until, enroll_open, updated_at";
+     req_frame, state, until, enroll_open, updated_at, again";
 
 fn in_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteInRow> {
     Ok(InviteInRow {
@@ -197,6 +200,7 @@ fn in_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InviteInRow> {
         until: r.get::<_, i64>(11)? as u64,
         enroll_open: r.get::<_, i64>(12)? != 0,
         updated_at: r.get::<_, i64>(13)? as u64,
+        again: r.get(14)?,
     })
 }
 
@@ -385,6 +389,13 @@ impl Db {
                 now_secs as i64
             ],
         )?;
+        // whatever I agreed to for the contact before, this is it
+        for t in [
+            "invite_in SET again = 0 WHERE inviter",
+            "box_search SET again = 0 WHERE npub",
+        ] {
+            c.execute(&format!("UPDATE {t} = ?1"), params![&row.npub[..]])?;
+        }
         Ok(())
     }
 
@@ -594,8 +605,8 @@ impl Db {
     pub(crate) fn insert_invite_in(c: &Connection, row: &InviteInRow, now_secs: u64) -> Result<()> {
         c.execute(
             "INSERT INTO invite_in (id, inviter, invitation, local_id, kab_pub, kba_priv, kp_ref,
-                 kp, request, req_frame, state, until, enroll_open, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+                 kp, request, req_frame, state, until, enroll_open, created_at, updated_at, again)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15)",
             params![
                 &row.id[..],
                 &row.inviter[..],
@@ -610,7 +621,8 @@ impl Db {
                 &row.state,
                 row.until as i64,
                 i64::from(row.enroll_open),
-                now_secs as i64
+                now_secs as i64,
+                row.again
             ],
         )?;
         Ok(())

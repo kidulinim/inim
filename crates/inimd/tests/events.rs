@@ -208,8 +208,7 @@ fn el2_killed() {
     let a = Alice::new(812);
     let mut d = a.inimd();
     let agent = d.agent("a", json!([{"capability": "send", "conv": a.bob}]));
-    // Texts that may have left: what becomes of one is an event, written with
-    // it.
+    // Texts: that one was taken back is an event, written with it.
     let text = |n: usize| json!({"to": a.bob, "text": format!("t{n:03}"), "idempotency_key": format!("k{n}")});
     let texts: Vec<Value> = (0..inim_node::ORDER_WINDOW as usize)
         .map(|n| d.owner().ok("send_message", text(n))["app_event_id"].clone())
@@ -272,7 +271,10 @@ fn el2_killed() {
     assert_eq!(owner, log);
     let may_see = |e: &&Value| {
         let t = e["type"].as_str().expect("type");
-        t.starts_with("node.") || t.starts_with("message.") || t == "resync"
+        // (that a text of one's own waits, or is taken back, agents are not
+        // told yet)
+        let own = ["message.queued", "message.withdrawn"].contains(&t);
+        t.starts_with("node.") || (t.starts_with("message.") && !own) || t == "resync"
     };
     let its: Vec<Value> = log.iter().filter(may_see).cloned().collect();
     assert_eq!(agents, its);
@@ -282,10 +284,17 @@ fn el2_killed() {
     let mut taken_back = 0;
     for (n, id) in texts.iter().enumerate() {
         let is = o.ok("send_message", text(n))["state"] == "withdrawn";
-        let of = |e: &&Value| e["type"] == "message.delivery" && e["app_event_id"] == *id;
-        let last = log.iter().rfind(of);
-        let last = last.map(|e| json!([e["state"], e["reason"]]));
-        assert_eq!(last, is.then(|| json!(["failed", "cancelled"])), "{n}");
+        let of = log.iter().filter(|e| e["app_event_id"] == *id);
+        let said: Vec<Value> = of
+            .map(|e| json!([e["type"], e["state"], e["reason"], e["gone"]]))
+            .collect();
+        let mut want = vec![json!(["message.queued", null, null, null])];
+        if is {
+            want.push(json!(["message.delivery", "failed", "cancelled", null]));
+            // (there is no router here, so none has left)
+            want.push(json!(["message.withdrawn", null, null, true]));
+        }
+        assert_eq!(said, want, "{n}");
         taken_back += u32::from(is);
     }
     assert!(taken_back > kills.done / 4, "{taken_back}");

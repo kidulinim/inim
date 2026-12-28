@@ -192,7 +192,14 @@ fn ap1_nothing_happens_before_the_yes() {
         ("offers.policy", json!({})),
     ] {
         let its = w.agent(&a, method, p.clone());
-        assert_eq!(line(its), line(w.owner(method, p)), "{method}");
+        let mut hers = w.owner(method, p);
+        if method == "contacts.list" {
+            // (what the owner has read is the owner's alone, P5.5)
+            for c in hers.as_mut().expect("list").as_array_mut().expect("list") {
+                c.as_object_mut().expect("one").remove("unread");
+            }
+        }
+        assert_eq!(line(its), line(hers), "{method}");
     }
 
     // outright for Bob, asking for the others; and without the right nothing

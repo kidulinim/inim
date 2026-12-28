@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use inim_core::keystore::{DB_LABEL_CORE, DB_LABEL_ENGINE, derive_db_key};
 use inim_core::storage::{Storage, is_plaintext_sqlite};
 use inim_mls::cgka_traits::storage::{GroupStorage, MessageStorage};
-use inim_node::db::MessageState;
+use inim_node::db::{MessageState, PageFrom};
 use inim_node::sim::{Partition, SimNet, key_of};
 use inim_node::{CrashPoint, NodeError, NodeEvent, Npub};
 use support::*;
@@ -598,4 +598,85 @@ fn p3_own_message_on_losing_branch() {
         hex::encode(&wire[..4])
     ));
     g0(&net, "p3");
+}
+
+/// MP1 (P5.5): a page of a conversation, from its end, before a place and
+/// after one, by number and by bytes.
+#[test]
+fn mp1_a_page_of_messages() {
+    let mut net = SimNet::new(&["alice", "bob"], 5_590).expect("net");
+    let g = found(&mut net, "alice", &["bob"], &[]);
+    let other = found(&mut net, "alice", &["bob"], &[]);
+    net.call("alice", |n, now| {
+        n.set_profile(&inim_node::profile::ProfileFields::default(), now)
+    })
+    .expect("profile");
+    let long = "x".repeat(30_000);
+    for k in 0..40 {
+        let text = if k == 20 {
+            long.clone()
+        } else {
+            format!("t{k}")
+        };
+        say_now(&mut net, "alice", &g, &text);
+        say_now(&mut net, "alice", &other, "elsewhere");
+    }
+    net.run_for(60_000).expect("run");
+    let db = net.n("alice").db();
+    let all = db.messages(&g).expect("messages");
+    let texts: Vec<_> = all.iter().filter(|m| m.kind == 9).cloned().collect();
+    assert_eq!(texts.len(), 40);
+    assert!(all.len() > 40, "nothing of the node's own");
+    let page = |from, service, max, bytes| {
+        let p = db
+            .messages_page(&g, from, service, max, bytes)
+            .expect("page");
+        let (at, rows): (Vec<i64>, Vec<_>) = p.rows.into_iter().unzip();
+        assert!(at.windows(2).all(|w| w[0] < w[1]));
+        (at, rows, p.more)
+    };
+    // all of it, with the node's own and without
+    let big = usize::MAX;
+    assert_eq!(page(PageFrom::End, true, big, big).1, all);
+    let (places, rows, more) = page(PageFrom::After(0), false, big, big);
+    assert_eq!((&rows, more), (&texts, false));
+    // seven at a time, from either end: each once, in order
+    for back in [true, false] {
+        let mut got = Vec::new();
+        let mut from = if back {
+            PageFrom::End
+        } else {
+            PageFrom::After(0)
+        };
+        loop {
+            let (at, rows, more) = page(from, false, 7, big);
+            assert!(rows.len() == 7 || !more);
+            if back {
+                from = PageFrom::Before(at[0]);
+                got.splice(0..0, rows);
+            } else {
+                from = PageFrom::After(at[at.len() - 1]);
+                got.extend(rows);
+            }
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(got, texts, "{back}");
+    }
+    // by bytes: a long one ends the page before it, and is one of its own
+    let short = texts[0].payload.len() + 8;
+    let (_, rows, more) = page(PageFrom::After(places[17]), false, 50, 4 * short);
+    assert_eq!((rows.len(), more), (2, true));
+    for from in [PageFrom::After(places[19]), PageFrom::Before(places[21])] {
+        let (at, rows, more) = page(from, false, 50, 4 * short);
+        assert_eq!((at, rows.len(), more), (vec![places[20]], 1, true));
+    }
+    // nothing there
+    let end = PageFrom::After(places[39]);
+    assert_eq!(page(end, false, 7, big), (Vec::new(), Vec::new(), false));
+    assert!(db.read_to(&g).expect("read") < places[0]);
+    report(
+        "MP1 forty texts by sevens from either end: each once, in order; a page ends at so many bytes, and a longer message is one of its own",
+    );
 }

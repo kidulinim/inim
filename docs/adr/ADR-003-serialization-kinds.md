@@ -58,7 +58,7 @@ per value.
 ## Frame type registry (Phase 3)
 | Code | Type | Status |
 |---|---|---|
-| 1 | `HELLO` | defined; body `{vs, fs, mf}` |
+| 1 | `HELLO` | defined; body `{vs, fs, mf}`; always sent as a frame of `v` = 1, and a key its reader does not know is skipped, so that nodes of all versions can read it; a name in `fs` that ends in `!` is a feature its sender cannot do without (2026-12-27, ADR-021 item 17) |
 | 2 | `EVENT` | defined; body `{k, g?, m}` |
 | 3 | `ACK` | defined; body `{a: [{i, l, f?}], d?}`; `l` = 0 RECEIVED (the only one that may carry `f`; an empty `f`, allowed since 2026-12-24, says that nothing is held and the sender is to try again, ADR-021 item 12), 1 DELIVERED, 2 UNREADABLE (added 2026-12-24, ADR-021 item 11; of a Welcome: it can never be joined, item 12); another level is refused |
 | 4 | `KP_FETCH` | defined; empty body |
@@ -80,7 +80,10 @@ INIM's own application payloads are Marmot app events of **kind 30078**
 (NIP-78 application data) told apart by their `d` tag: `inim.profile.v1`
 (content = the signed kind-0 event JSON, spec §5.4), later
 `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`,
-`inim.read.v1`; since 2026-12-24 `inim.blank.v1`, a message that says nothing
+`inim.read.v1` (defined 2026-12-27: content base64url without padding of a CBOR
+map `{v, g?, m}`; `g` the group the messages are of, left out for the
+conversation it is told in; `m` the first 8 bytes of the app event id of each
+message, up to 256, in a row; ADR-021 item 15); since 2026-12-24 `inim.blank.v1`, a message that says nothing
 to read, which stands where a withdrawn one was (ADR-021 item 12; its content,
 since 2026-12-25: the transport ids of the withdrawn messages, lowercase hex, a
 line each, item 14; before, its epoch). One kind for all of them, so no collision with the kinds

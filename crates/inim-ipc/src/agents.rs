@@ -360,6 +360,8 @@ mod tests {
             ("shutdown", &["owner"]),
             ("box.screen", &["owner"]),
             ("box.npub_copied", &["owner"]),
+            ("messages.read", &["owner"]),
+            ("receipts.policy", &["owner"]),
             ("agents.create", &["owner"]),
             ("agents.list", &["owner"]),
             ("agents.grant", &["owner"]),

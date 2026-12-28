@@ -32,6 +32,8 @@ pub const MAX_LINK_QUEUE: usize = 100;
 /// How long a queued request lives, and the requester's bootstrap key with
 /// it (ADR-005, ADR-025 "Capacity of a lane"): 14 days.
 pub const LINK_REQUEST_S: u64 = 14 * 86_400;
+/// The longest term of a link that has one: ten years.
+pub const MAX_LINK_LIFETIME_S: u64 = 3_650 * 86_400;
 const HOUR_S: u64 = 3_600;
 
 pub(super) const LINK_ACTIVE: &str = "active";
@@ -67,7 +69,7 @@ impl Node {
     pub fn create_link(&mut self, o: &LinkOptions, now: u64) -> Result<([u8; 16], String)> {
         self.begin(now)?;
         let now_s = now / 1000;
-        if o.lifetime_s == Some(0) {
+        if (o.lifetime_s).is_some_and(|l| l == 0 || l > MAX_LINK_LIFETIME_S) {
             return Err(NodeError::Refused("link_lifetime"));
         }
         let active = self
@@ -369,7 +371,7 @@ impl Node {
             })?;
             self.ask_again(lid, true, req, body, now)?;
             self.pair_ack(lid, from, frame);
-            return Ok(());
+            return self.asked_again_by_both(&claimant, now);
         }
         self.end_earlier(&earlier, now)?;
         if let Some(c) = &roll_back {
@@ -442,7 +444,7 @@ impl Node {
         // I asked for it too (patch D4), or we had both agreed and it gave
         // that up under way (patch D10): no decision to wait for
         if given_up || self.asked(&claimant)? {
-            self.accept_waiting(&claimant, now)?;
+            self.accept_waiting(&claimant, false, now)?;
         }
         Ok(())
     }

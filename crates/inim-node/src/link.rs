@@ -243,6 +243,16 @@ pub(crate) struct Outbound {
 }
 
 impl Outbound {
+    /// Its retries begin anew: nothing of the silence so far counts.
+    fn start_anew(&mut self) {
+        self.attempt = 0;
+        self.since = None;
+        self.ignored = Tries::default();
+        self.silent = 0;
+        self.grown = 0;
+        self.tried = 0;
+    }
+
     /// A frame that has not left, without its bytes.
     fn new(what: What, seq: u64, order: Option<Order>) -> Outbound {
         Outbound {
@@ -379,6 +389,9 @@ pub(crate) struct Link {
     absent: u64,
     /// What the application may read of the ways.
     ways: WaysReader,
+    /// Peers whose lane is not open: nothing is handed out for them, and no
+    /// attempt begins (Phase 5 patch P5.5).
+    shut: BTreeSet<Npub>,
     /// Every attempt as Datagram2: the enrollment link, whose first unit
     /// goes to a peer that may not hold the sender's LeaseSet (§7.4).
     d2_only: bool,
@@ -565,12 +578,31 @@ impl Link {
             .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
         {
             if !matches!(o.what, What::Hello { .. }) {
-                o.attempt = 0;
-                o.since = None;
-                o.ignored = Tries::default();
-                o.silent = 0;
-                o.grown = 0;
-                o.tried = 0;
+                o.start_anew();
+            }
+        }
+    }
+
+    /// This device is in another network (Phase 5 patch P5.5): what was
+    /// measured of the ways, and all silence so far, says nothing any more.
+    /// Everybody something waits for is asked now, and from the beginning
+    /// ([`FIRST_RETRY_MS`], doubled each time); whoever is away with one unit,
+    /// as always, and whoever has been for a day as much more seldom after
+    /// that as before. Nobody else hears a word. The sessions stay: a `HELLO`
+    /// keeps its attempts, and what a peer holds unopened its time.
+    pub fn network_changed(&mut self, now: u64) {
+        for pl in self.peers.values_mut() {
+            pl.pace = Pace::default();
+            pl.in_flight.clear();
+        }
+        for ((peer, _), o) in &mut self.out {
+            if matches!(o.what, What::Hello { .. }) {
+                continue;
+            }
+            o.start_anew();
+            let away = self.peers.get(peer).is_some_and(|p| p.away);
+            if let Some(d) = o.next_due.as_mut().filter(|_| away || !o.held) {
+                *d = (*d).min(now);
             }
         }
     }
@@ -776,13 +808,15 @@ impl Link {
         }
     }
 
-    /// Every frame to `peer` waiting for a retry is due now (patch D3: the
-    /// peer's `HELLO` reset its sessions, so what left before it is lost).
-    /// A frame whose attempt is still being paced out goes with it anyway.
+    /// Every frame to `peer` waiting for a retry is due now, but a `HELLO`
+    /// (patch D3: the peer's `HELLO` reset its sessions, so what left before
+    /// it is lost). A frame whose attempt is still being paced out goes with
+    /// it anyway.
     pub fn due_now(&mut self, peer: &Npub, now: u64) {
         for (_, o) in self
             .out
             .range_mut((*peer, [0u8; 16])..=(*peer, [0xffu8; 16]))
+            .filter(|(_, o)| !matches!(o.what, What::Hello { .. }))
         {
             if let Some(d) = o.next_due.as_mut() {
                 *d = (*d).min(now);
@@ -1168,10 +1202,18 @@ impl Link {
         );
     }
 
+    /// The peers whose lane is not open, all of them. Their frames keep their
+    /// place, as they are: a transport that is down would only lose them.
+    pub fn set_shut(&mut self, shut: BTreeSet<Npub>) {
+        self.shut = shut;
+    }
+
     /// Hands out every unit the windows allow, at most `limit`.
     pub fn pump(&mut self, now: u64, limit: usize, out: &mut Vec<Unit>) {
         let mut handed = 0;
-        let peers: Vec<Npub> = self.peers.keys().copied().collect();
+        let peers: Vec<Npub> = (self.peers.keys().copied())
+            .filter(|p| !self.shut.contains(p))
+            .collect();
         let away = (self.peers.values()).filter(|p| p.away && p.prober.is_some());
         self.absent = away.clone().count() as u64;
         let heard = away.filter(|p| p.heard_ms.is_some()).count() as u64;
@@ -1306,7 +1348,7 @@ impl Link {
         let mut due: Vec<(Npub, (bool, u64), [u8; 16])> = self
             .out
             .iter()
-            .filter(|(_, o)| o.next_due.is_some_and(|d| d <= now))
+            .filter(|((p, _), o)| o.next_due.is_some_and(|d| d <= now) && !self.shut.contains(p))
             .map(|((p, f), o)| (*p, o.rank(), *f))
             .collect();
         due.sort();
@@ -1630,7 +1672,7 @@ impl Link {
         let mut arm = |t: u64| wake = Some(wake.map_or(t, |w| w.min(t)));
         let heads = self.silent_heads();
         for ((peer, _), o) in &self.out {
-            if let Some(d) = o.next_due {
+            if let Some(d) = o.next_due.filter(|_| !self.shut.contains(peer)) {
                 // A silent peer's retries wait for its oldest frame's.
                 arm(heads.get(peer).map_or(d, |h| d.max(*h)));
             }
@@ -1638,6 +1680,9 @@ impl Link {
         // When each peer's window next lets a unit go: the same conditions
         // as `pump`, so a wake always makes progress.
         for (peer, pl) in &self.peers {
+            if self.shut.contains(peer) {
+                continue;
+            }
             let soon = pl.pace.overtaken();
             for ((f, i), t) in &pl.in_flight {
                 // (as in `again`)
@@ -1707,6 +1752,110 @@ mod tests {
         l.pump(t, 100, &mut out);
         for u in out {
             sent.push((t, inim_wire::Frame::decode(&u.bytes).expect("frame").id));
+        }
+    }
+
+    /// PC13, the other half (Phase 5 patch P5.5): a hundred contacts that are
+    /// really away, texts for each, and the device goes to another network.
+    /// Each is asked at once (one datagram, and one with another text, as
+    /// always), and after an hour it is no more than if nobody had said
+    /// anything.
+    #[test]
+    fn pc13_another_network_and_nobody_there() {
+        const HOUR: u64 = 3_600_000;
+        let run = |told: bool| -> Vec<u64> {
+            let mut l = Link::default();
+            let mut sent = Vec::new();
+            for k in 0..100u8 {
+                let peer = [k + 1; 32];
+                l.heard(&peer, 0);
+                for f in 0..3u8 {
+                    l.enqueue(
+                        peer,
+                        FrameType::Event,
+                        [k + 1, f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                        &[1; 100],
+                        What::KpFetch,
+                    )
+                    .expect("a frame");
+                }
+            }
+            // one that is away and is owed nothing
+            l.heard(&[200; 32], 0);
+            let step = |l: &mut Link, t: u64, sent: &mut Vec<(u64, [u8; 16])>| {
+                tick(l, t, sent);
+                l.next_wake().map_or(t + HOUR, |w| w.max(t + 50))
+            };
+            let mut t = 0;
+            while t < 30 * HOUR {
+                t = step(&mut l, t, &mut sent);
+            }
+            assert!((1..=100u8).all(|k| l.is_away(&[k; 32])));
+            if told {
+                l.network_changed(t);
+            }
+            let (from, end) = (t, t + 6 * HOUR);
+            sent.clear();
+            while t < end {
+                t = step(&mut l, t, &mut sent);
+            }
+            // in the first second, minute, hour, and in the five after it
+            let until = |a: u64, b: u64| {
+                sent.iter()
+                    .filter(|s| s.0 >= from + a && s.0 < from + b)
+                    .count() as u64
+            };
+            vec![
+                until(0, 1_000),
+                until(0, 60_000),
+                until(0, HOUR),
+                until(HOUR, 6 * HOUR),
+            ]
+        };
+        let (told, not) = (run(true), run(false));
+        println!("PC13 a hundred away: told {told:?}, not told {not:?}");
+        assert_eq!(told[0], 200, "{told:?}");
+        assert!(told[1] <= 3 * 200, "{told:?}");
+        assert!(told[2] <= 10 * 200, "{told:?}");
+        assert!(told[3] <= not[3] * 11 / 10, "{told:?} {not:?}");
+    }
+
+    /// PC13: everybody is asked from the beginning, and nothing measured on
+    /// the way of before counts (Phase 5 patch P5.5).
+    #[test]
+    fn pc13_another_network_from_the_beginning() {
+        let run = |l: &mut Link, from: u64, to: u64| -> Vec<(u64, [u8; 16])> {
+            let (mut t, mut sent) = (from, Vec::new());
+            while t < to {
+                tick(l, t, &mut sent);
+                t = l.next_wake().map_or(to, |w| w.clamp(t + 50, to));
+            }
+            sent
+        };
+        // the answers of the one take 14 s
+        let (mut l, near, t) = known_way(14_000);
+        assert!(l.peers[&near].pace.timeout() > 14_000);
+        // the other has been away for hours, and a text waits for it
+        let far = [2; 32];
+        l.heard(&far, t);
+        put(&mut l, far, 31, 1, true);
+        run(&mut l, t, t + 10_000_000);
+        assert!(l.is_away(&far));
+        // one for the first is on its way when the network is another one
+        let t = t + 10_000_000;
+        put(&mut l, near, 32, 1, true);
+        assert_eq!(run(&mut l, t, t + 500).len(), 1);
+        let t = t + 500;
+        l.network_changed(t);
+        let sent = run(&mut l, t, t + 12_000);
+        for no in [31, 32] {
+            let at: Vec<u64> = (sent.iter())
+                .filter(|(_, f)| *f == frame_of(no))
+                .map(|(at, _)| at - t)
+                .collect();
+            // now, and in a few seconds again
+            assert!(at.len() >= 2 && at[0] == 0, "{no}: {at:?}");
+            assert!((2_000..=9_000).contains(&at[1]), "{no}: {at:?}");
         }
     }
 

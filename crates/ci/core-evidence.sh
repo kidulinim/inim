@@ -34,7 +34,9 @@
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT6,
 #       CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
-#       PC4 … PC12, SY1 … SY13 (RT6, CU6, PC and SY: p5-test-matrix.md),
+#       PC4 … PC13, SY1 … SY13, RC1 … RC9, MP1, AA1 … AA6, OB28 … OB30, HL5, HL6,
+#       PM1 … PM4, DS1 … DS6, CC1, CC2 (all these and RT6, CU6:
+#       p5-test-matrix.md),
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
@@ -53,7 +55,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=559
+MIN_TESTS=599
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -480,6 +482,46 @@ sy_u2_what_is_asked_for_first
 sy_u3_how_many_are_asked
 the_epoch_of_an_mls_message
 a_door_for_changes
+rc1_read
+rc2_off_until_said
+rc3_for_one_contact
+rc4_one_at_a_time
+rc5_in_a_group
+rc6_crashes
+rc7_said_wrongly
+rc8_before_the_ack
+rc9_forgotten
+rc10_read_over_the_api
+mp1_a_page_of_messages
+w5_read
+ob28_told_that_it_waits
+ob29_told_that_it_is_taken_back
+ob30_taken_back_after_it_failed
+aa1_added_again
+aa2_he_does_not_want
+aa3_he_had_not_removed_her
+aa4_crashes_and_starts
+aa5_both_ask
+aa6_random
+aa7_again_over_the_api
+hl5_a_lane_that_is_not_open
+hl6_hello_when_it_opens
+pc13_another_network
+pc13_another_network_and_nobody_there
+pc13_another_network_from_the_beginning
+pm1_another_version
+pm2_what_a_hello_says
+pm3_a_later_invitation
+pm4_a_later_payload
+ds1_found_at_the_start
+ds2_found_while_it_runs
+ds3_not_every_error
+ds4_one_group
+ds5_one_node
+ds6_the_daemon_says_so
+ds6_a_call_that_meets_it
+cc1_many_clients
+cc2_locked_in_between
 rt6_restart_and_write_before_e3
 cu6_a_new_address_behind_a_queue
 ag1_tokens
@@ -683,10 +725,13 @@ if [ -f p3-report.txt ]; then
            '^LN1 ' '^LN2 ' '^LN3 ' '^LN4 ' \
            '^DL1 ' '^DL2 ' '^DL4 ' '^DL5 ' '^DL6 ' '^DL8 ' '^DL15 ' '^DL16 ' '^DL21 ' \
            '^OB4 ' '^OB11 ' '^OB12 ' '^OB13 ' '^OB19 ' '^OB20 ' '^OB21 ' '^OB23 ' '^OB24 ' '^OB26 ' '^OB27 ' '^BX17 ' \
-           '^PC4 ' '^PC5 ' '^PC6 ' '^PC7 ' '^PC8 ' '^PC9 ' '^PC10 ' '^PC11 ' '^PC12 ' \
+           '^PC4 ' '^PC5 ' '^PC6 ' '^PC7 ' '^PC8 ' '^PC9 ' '^PC10 ' '^PC11 ' '^PC12 ' '^PC13 ' \
            '^SY1 true: 27 of 27' '^SY1 12 texts' '^SY1 missed .* true' '^SY2 out ' '^SY2 true: removed' '^SY2 true: dave' '^SY3 6 and 6 ' '^SY3 invited .* true' '^SY3 without .* true' \
            '^SY3 a copy that ' '^SY3 three of six ' '^SY3 brought back ' '^SY3 the invitation .* true' '^SY4 of 81 ' '^SY7 a message ' '^SY7 back .* true' '^SY7 carol ' '^SY9 bob, alone' \
            '^SY5 360 ' '^SY6 120 .* true' '^SY6 a change' '^SY8 21 ' '^SY8 700 .* true' '^SY9 .* true' '^SY10 ' '^SY11 ' '^SY12 fourteen ' '^SY12 stopped in epoch 4 ' '^SY12 with nobody .* true' '^SY12 stopped .* true' '^SY13 ' \
+           '^RC1 ' '^RC2 ' '^RC3 ' '^RC4 ' '^RC5 ' '^RC6 ' '^RC7 ' '^RC8 ' '^RC9 ' '^MP1 ' '^OB28 ' '^OB29 ' '^OB30 ' \
+           '^AA1 ' '^AA2 ' '^AA3 ' '^AA4 ' '^AA5 ' '^AA6 ' '^HL5 ' '^HL6 ' \
+           '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^CC1 ' '^CC2 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
            '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 '; do

@@ -318,12 +318,22 @@ fn check_code(e: &str) -> Result<(), WireError> {
 }
 
 /// `HELLO` body: `{vs: [versions], fs: [features], mf: max frame size}`.
+///
+/// The one frame that stays as it is for ever (Phase 5 patch P5.5): always of
+/// wire version 1, whatever versions its sender speaks, so that two nodes that
+/// have none in common can still tell each other so (RFC 8999 keeps QUIC's
+/// version negotiation in the same way). A later node may say more in it: keys
+/// it adds are skipped. A feature the other side has to know, or the two do not
+/// understand each other, has a name that ends in [`NEEDED`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelloBody {
     pub versions: Vec<u64>,
     pub features: Vec<String>,
     pub max_frame: u64,
 }
+
+/// The end of the name of a feature that has to be known (`"name!"`).
+pub const NEEDED: char = '!';
 
 impl HelloBody {
     pub fn encode(&self) -> Result<Vec<u8>, WireError> {
@@ -346,7 +356,8 @@ impl HelloBody {
     }
 
     pub fn decode(buf: &[u8]) -> Result<HelloBody, WireError> {
-        let m = map_of(buf, &["vs", "fs", "mf"])?;
+        let v = inim_cbor::decode(buf)?;
+        let m = v.as_map().ok_or(WireError::Shape("body is not a map"))?;
         let versions = m
             .get(&Key::from("vs"))
             .and_then(Value::as_array)

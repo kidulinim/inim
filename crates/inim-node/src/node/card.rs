@@ -224,7 +224,7 @@ impl Node {
         for r in self.db.invite_ins()? {
             if r.local_id == id
                 && [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str())
-                && (!rebuildable_request(&r) || self.db.is_active_peer(&r.inviter)?)
+                && (!rebuildable_request(&r) || (self.db.is_active_peer(&r.inviter)? && !r.again))
             {
                 return Ok(true);
             }
@@ -274,7 +274,7 @@ impl Node {
     /// The 1:1 group of me and `peer`, if any: their conversation, else the
     /// first there is.
     pub(super) fn group_of_two(&self, peer: &Npub) -> Result<Option<Vec<u8>>> {
-        if let Some(g) = self.conversation_with(peer)? {
+        if let Some(g) = (self.conversation_with(peer)?).filter(|g| !self.is_damaged(g)) {
             return Ok(Some(g));
         }
         for g in self.host.storage.list_groups()? {
@@ -325,7 +325,9 @@ impl Node {
         content: &str,
         now: u64,
     ) -> Result<()> {
-        let Ok(u) = CardUpdate::from_content(content) else {
+        let u = CardUpdate::from_content(content);
+        self.payload_of(author, u.as_ref().err());
+        let Ok(u) = u else {
             self.bump("card_update_invalid");
             return Ok(());
         };
@@ -480,8 +482,9 @@ impl Node {
         let keep = self.keeps_log(g);
         let received = match self.host.receive(msg) {
             Ok(r) => r,
-            Err(_) => {
+            Err(e) => {
                 self.bump("ingest_error");
+                self.engine_failed(&e);
                 return Ok(());
             }
         };

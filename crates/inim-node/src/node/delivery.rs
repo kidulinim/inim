@@ -31,6 +31,7 @@ use inim_mls::cgka_traits::types::{GroupId, MessageId};
 use inim_mls::cgka_traits::{FanoutTargetStatus, app_event::MarmotAppEvent};
 use inim_mls::host::{HostError, Received};
 use inim_wire::contact::{D_TAG_CARD_UPDATE, D_TAG_ROTATE};
+use inim_wire::read::D_TAG_READ;
 use inim_wire::{AckEntry, AckLevel, frame_id_of};
 
 use super::*;
@@ -54,6 +55,9 @@ pub enum DeliveryState {
     Received,
     /// The recipient stored it.
     Delivered,
+    /// The recipient says that it was read (Phase 5 patch P5.5): only one that
+    /// tells it, and only while I tell it too.
+    Read,
     /// It will not get there; see the reason.
     Failed,
 }
@@ -77,7 +81,7 @@ pub struct Delivery {
     /// `cancelled` (I withdrew it), `engine_refused`, `conversation_closed`
     /// (the contact was added again, and this was its conversation before).
     pub reason: Option<String>,
-    /// When it got there, in seconds.
+    /// When it got there, or was said to be read, in seconds.
     pub at: u64,
 }
 
@@ -596,13 +600,18 @@ impl Node {
     /// never got them.
     pub(super) fn submit(&mut self, own: &MessageRow, now: u64) -> Result<()> {
         let group = own.group_id.clone();
-        if !self.db.insert_own_pending(own, now / 1000)? {
+        // for a group that is none nothing is kept
+        self.group_status(&group)?;
+        let told = self.db.insert_own_pending(own, now / 1000)?;
+        if told.is_none() {
             if own.kind != INIM_APP_KIND {
                 self.bump("message_repeated");
                 return Ok(());
             }
             self.db.set_pending(&group, &own.app_event_id, true)?;
         }
+        let told = told.unwrap_or_default();
+        self.events.extend(told.iter().cloned());
         self.hit(CrashPoint::MessageAfterStored)?;
         // One that says how to reach a device waits behind nobody: the
         // others may wait for the answers it makes possible.
@@ -629,7 +638,9 @@ impl Node {
                 Ok(())
             }
             Handed::Refused(e) => {
-                self.db.drop_own_pending(&group, &own.app_event_id)?;
+                // as if it had never been written
+                self.db.drop_own_pending(&group, &own.app_event_id, &told)?;
+                self.events.retain(|t| !told.contains(t));
                 self.db.set_pending(&group, &own.app_event_id, false)?;
                 Err(e)
             }
@@ -904,14 +915,15 @@ impl Node {
             let since = (now / 1000).saturating_sub(SYNC_WINDOW_MS / 1000);
             for m in self.db.lost_own(&group, since)? {
                 let again = if m.kind == INIM_APP_KIND {
-                    // of INIM's own payloads only a profile has nobody else
-                    // who sends it again
-                    let profile = MarmotAppEvent::decode(&m.payload)
-                        .is_ok_and(|e| e.first_tag_value("d") == Some(PROFILE_D_TAG));
-                    if profile {
+                    // of INIM's own payloads only a profile and a receipt have
+                    // nobody else who sends them again
+                    let alone = MarmotAppEvent::decode(&m.payload).is_ok_and(|e| {
+                        [Some(PROFILE_D_TAG), Some(D_TAG_READ)].contains(&e.first_tag_value("d"))
+                    });
+                    if alone {
                         self.db.set_pending(&group, &m.app_event_id, true)?;
                     }
-                    profile
+                    alone
                 } else {
                     self.db.again_after_loss(
                         &group,
@@ -1182,7 +1194,10 @@ impl Node {
             Fate::Waiting | Fate::Again => None,
         };
         let mut events = Vec::new();
-        if self.db.own_kind(group, app)? != Some(INIM_APP_KIND) {
+        if self.db.own_kind(group, app)? == Some(INIM_APP_KIND) {
+            // it may be the receipt others wait for
+            self.reading.due.insert(*npub);
+        } else {
             events.extend(state.map(|state| NodeEvent::Delivery {
                 group: group.to_vec(),
                 app_event_id: app.to_owned(),
@@ -1293,6 +1308,7 @@ impl Node {
         // places older than anything that is still retried
         let before = (now / 1000).saturating_sub(4 * SYNC_WINDOW_MS / 1000);
         self.db.prune_own_events(before)?;
+        self.prune_receipts(now)?;
         for wire in self.db.old_commits(before)? {
             if self
                 .host
@@ -1384,6 +1400,7 @@ impl Node {
             .map(|d| Delivery {
                 npub: d.npub,
                 state: match d.fate {
+                    Fate::Delivered if d.read_at.is_some() => DeliveryState::Read,
                     Fate::Delivered => DeliveryState::Delivered,
                     Fate::Failed => DeliveryState::Failed,
                     Fate::Received => DeliveryState::Received,
@@ -1398,8 +1415,11 @@ impl Node {
                         }
                     }
                 },
+                at: match (d.fate, d.read_at) {
+                    (Fate::Delivered, Some(t)) => t,
+                    _ => d.updated_at,
+                },
                 reason: d.reason,
-                at: d.updated_at,
             })
             .collect())
     }
@@ -1411,6 +1431,9 @@ impl Node {
     pub fn send_again(&mut self, group: &[u8], app_event_id: &str, now: u64) -> Result<()> {
         self.begin(now)?;
         self.may_write(group)?;
+        if self.db.taken_back(group, app_event_id)? {
+            return Err(NodeError::Refused("message_withdrawn"));
+        }
         let lost = self.db.own_invalidated(group, app_event_id)? == Some(true);
         if self.db.send_again(group, app_event_id, lost, now / 1000)? == 0 {
             return Err(NodeError::Refused("nothing_failed"));
@@ -1452,19 +1475,9 @@ impl Node {
                 unsent.push(MessageId::new(w.to_vec()));
             }
         }
-        for w in &wires {
-            self.db.log_withdraw(w)?;
-            self.syncs.gone(w);
-        }
-        if let Some(i) = self.db.own_intent(group, app_event_id)? {
-            // the engine keeps it for later; if it made a message of it
-            // already, it is one of those below
-            self.host
-                .withdraw_intent(&GroupId::new(group.to_vec()), &MessageId::new(i))?;
-        }
-        self.db.stop_own(group, app_event_id)?;
         let mut out = Withdrawn::default();
-        for d in self.db.deliveries(group, app_event_id)? {
+        let deliveries = self.db.deliveries(group, app_event_id)?;
+        for d in &deliveries {
             if d.fate == Fate::Delivered {
                 out.has.push(d.npub);
                 continue;
@@ -1477,7 +1490,27 @@ impl Node {
             if left {
                 out.maybe.push(d.npub);
             }
-            if d.fate != Fate::Failed {
+        }
+        // It can be done, so it will be: a crash from here on, and the next
+        // start finishes it (`withdraw_resume`). The engine forgets then what
+        // never left, so that was said when it was begun.
+        out.gone = out.has.is_empty() && out.maybe.is_empty();
+        if self.db.begin_withdraw(group, app_event_id, out.gone)? && out.has.is_empty() {
+            out.maybe.clear();
+            out.gone = true;
+        }
+        for w in &wires {
+            self.db.log_withdraw(w)?;
+            self.syncs.gone(w);
+        }
+        if let Some(i) = self.db.own_intent(group, app_event_id)? {
+            // the engine keeps it for later; if it made a message of it
+            // already, it is one of those below
+            self.host
+                .withdraw_intent(&GroupId::new(group.to_vec()), &MessageId::new(i))?;
+        }
+        for d in &deliveries {
+            if d.fate != Fate::Delivered {
                 self.give_up(group, app_event_id, &d.npub, "cancelled", now)?;
             }
         }
@@ -1485,16 +1518,33 @@ impl Node {
             self.host.forget_unsent(id)?;
         }
         self.bump("message_cancelled");
-        out.gone = out.has.is_empty() && out.maybe.is_empty();
+        self.hit(CrashPoint::MessageBeforeWithdrawn)?;
+        let told = self.db.withdraw_own(group, app_event_id, out.gone)?;
+        self.events.extend(told);
         if !out.gone && blanks == self.stat("blank") && self.keeps_log(group) {
             self.say_withdrawn(group, &wires, out.has.len(), now)?;
-        }
-        if out.gone {
-            self.db.delete_own(group, app_event_id)?;
         }
         self.look_at_outbox(group);
         self.pump(now)?;
         Ok(out)
+    }
+
+    /// At open: a message that was being taken back when the node died is
+    /// taken back.
+    pub(super) fn withdraw_resume(&mut self, now: u64) -> Result<()> {
+        for (group, app) in self.db.withdrawing()? {
+            match self.cancel_message(&group, &app, now) {
+                Ok(_) => self.bump("message_cancelled_late"),
+                // it is with some, and the group has moved on since: whoever
+                // had it not yet does not get it, for that was begun
+                Err(NodeError::Refused(_)) => {
+                    let told = self.db.withdraw_own(&group, &app, false)?;
+                    self.events.extend(told);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// The copy `wire` of my message `app` is to be withdrawn. `false`: it
@@ -1625,7 +1675,7 @@ impl Node {
         Ok(self
             .db
             .insert_own_pending(&row, now / 1000)?
-            .then_some(blank.id))
+            .map(|_| blank.id))
     }
 
     /// Somebody has a message of mine that is withdrawn, and somebody else

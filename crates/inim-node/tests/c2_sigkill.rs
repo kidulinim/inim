@@ -115,6 +115,9 @@ impl World {
             for p in NAMES.iter().filter(|p| **p != n) {
                 node.add_peer(npub(p), dest(p), now).expect("peer");
             }
+            // its lane is open: the bus takes what is sent from it
+            node.on_destination_state(node.lane1(), true, now)
+                .expect("E5");
             nodes.push(node);
         }
         let mut w = World {

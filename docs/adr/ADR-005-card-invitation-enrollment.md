@@ -804,6 +804,19 @@ Sessions).
    device starts for as long as the owner does not answer. A sender's five
    attempts are given up only after the time they took at the old pace (93 s
    less the jitter; ADR-021 item 13).
+   *Changed 2026-12-27 (Phase 5 patch 5; ADR-021 item 16):* the `HELLO`s leave
+   **when the lane is open** (E5) and not when its list has been read back
+   (E3), which takes half a minute after a start; the list is on its way to the
+   floodfills by then. The contact's router drops the session and the list of
+   before and looks for the new one. If it does not find it yet its answer goes
+   nowhere; so at the first E3 whoever has not been heard since the lane opened
+   is owed a `HELLO` once more, 5 s after the first at the earliest
+   (`HELLO_RESET_MIN_MS`: sooner it would bring no reset), and not at all when
+   the first left less than a second before. **A request of mine that has not
+   arrived yet** says nothing at E5: at an inviter that has not heard of this
+   device a `HELLO` means nothing. Measured: a contact's text is there 0.7 to
+   3 s after the start for lists that a floodfill has within 2 s of the
+   opening, and 0.5 s after the list is read back otherwise (rows HL5, HL6).
 2. **The reset a `HELLO` brings.** On a `HELLO` from a contact of the lane
    it came to, for which it holds a credential, the node hands, for that
    lane, A6 for the contact's lane
@@ -1108,6 +1121,21 @@ What it changes for enrollment:
      not arrive.
 
    The old device's place in groups is not taken away by this: Phase 8.
+
+   **The other side of it** (added 2026-12-27, Phase 5 patch 5): the one who
+   asks still has the other as a contact, for it was removed there. An
+   invitation, a link and a search for a contact are refused
+   (`already_contact`) unless the user says *again*
+   (`Node::use_invitation_again`, `Node::search_again`). **Nothing changes
+   until the other says yes**: contact and conversation stay as they are, texts
+   go on. The yes replaces them, the old access first, in the same order as
+   above. Refused, or never answered: nothing was lost. The word is kept with
+   the request (`invite_in.again`, `box_search.again`) and used up by the
+   contact it makes. If the other asks meanwhile, that is no question any more:
+   both want it. If the other had not removed me, it is asked with
+   `again`, and a no leaves both with what they had. After a start the request
+   goes on as any other; it never replaces a contact made in the meantime. An
+   agent of the API cannot say it. Rows AA1 … AA7.
 6. **Removing a contact ends its enrollment too.** `revoke_contact` while an
    enrollment was not finished left it running: an answer still went out, a
    group was made with a person that is no contact, and its Welcome went out

@@ -65,7 +65,7 @@ timeout of 9 s and adapts it (RFC 6298).
 | **P5.2b conversations, events** — **complete** (CI run 51725210865) | a contact that was added again has one conversation, the one before is only read (p6-plan R-7, R-8); the node writes its events with what they report (ADR-015 §10); events of messages name their group | closes no row; Phase 6 builds on it |
 | **P5.3 pace** — **complete** (CI run 51812659886) | the wait for an answer from the measured round trip, a window that grows, what was overtaken goes again at once (R-5); one `ACK` for many frames; a limit for resets by `HELLO` that grows; an enrollment goes on at once after a restart; what says how to reach a device goes ahead of all texts | AC-P5-D06, AC-MVP-05 |
 | **P5.4 sync** | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 5 changes further while they were apart (P5.2, finding 1) are found and told, and an admin can bring them together | AC-P5-D07 |
-| P5.5 receipts, faults | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17); a node that is told that the network changed asks everybody it owes something at once (agreed with the first expert); events for a message that waits and one that was withdrawn (asked for by the third) | AC-P5-D04, AC-T-24, AC-T-28 |
+| **P5.5 receipts, faults** | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17); a node that is told that the network changed asks everybody it owes something at once (agreed with the first expert); events for a message that waits and one that was withdrawn (asked for by the third) | AC-P5-D04, AC-T-24, AC-T-28 |
 | P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, 10; AC-P5-D02 closes with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
@@ -470,7 +470,140 @@ nobody to ask. It gives a new member nothing from before its time: it has no
 keys for it. A member can be made to believe a comparison by somebody who lies
 in it; it then lacks what it lacked before, until it asks the next one.
 
-## 9. Risks
+## 9. P5.5 — design
+
+Two halves: what the user is told and can say (**a**), and what happens when
+something is broken (**b**). Measured or read on `353ee1e2`.
+
+| # | Finding | |
+|---|---|---|
+| R-15 | **A damaged database of the engine is not noticed.** `inimd` checks its own on every start (§9.2); the engine's, which holds the MLS state, nobody does. One page of 40 spoiled at a time: in 33 of 41 cases the node opened and sent; an error in the middle of a step was counted, and it went on | measured |
+| R-16 | **A group whose state cannot be read is silent.** The engine puts it aside at the start. The user is told nothing, a text there is refused as "unknown group", what the others write stays `received` for ever | measured |
+| R-17 | A frame of another version, and a `HELLO` that does not name ours, are counted and nobody is told. A newer invitation is called invalid | read |
+| R-18 | Two nodes on one profile are kept apart by `inimd`'s lock alone; a program that has the node inside it (Phase 7) could open it twice | read |
+| R-19 | With no router the frame layer hands its datagrams to a transport that drops them: a text is `sent` though it never left this machine, taking it back says "somebody may have it", and after 45 s the contact is taken to be away | read; the third expert |
+| R-20 | After a start the others go on writing to the Destination of before until my `HELLO` makes them stop, and that waits until the router has read my list back from a floodfill: 36 s of 61 | measured with P5.3 |
+
+### a. Said and heard
+
+**Read.** `READ` travels inside MLS (§8.2), and it goes **to the author alone**:
+in the conversation of the two, also for a message of a group. Said in the
+group itself it would go to everybody: nine times the datagrams of the message
+in a group of ten, one more message of an epoch at each member, and all would
+see who has read what. Whoever has no conversation with the author says
+nothing. The payload `inim.read.v1` names a group, unless it is this
+conversation, and the first eight bytes of the ids of up to 256 messages. It
+names them one by one: "all up to this one" would count one that never arrived.
+
+- **Off until the user says otherwise**, for all or for one contact. It tells
+  when somebody looks at the screen, and with a public link contacts are
+  strangers. Signal and WhatsApp have it on; Threema can be told for each
+  contact; White Noise has none.
+- **Both or neither**: what a contact says is kept only while I tell it too.
+- **What was read while it was off is not told later.**
+- **One on its way at a time.** Until the author has it, what is read meanwhile
+  collects, and goes with the next one. So somebody who scrolls through three
+  hundred messages sends a handful, and to one that is away one waits, however
+  much is read. No timer.
+- How far the user has read is kept for each group (`read_to`), by the place
+  the messages came in: whatever arrives later is unread, also if it was
+  written before. All programs of one daemon share it.
+- A receipt is a message like any other underneath, so nothing is lost with a
+  crash. It is no event, and its rows go after 56 days.
+
+**A text of one's own that waits, or is taken back,** is an event now:
+`MessageQueued` in the transaction that stores it, `MessageWithdrawn` (with
+`gone`) in the one that ends it. A text that is refused at once leaves neither.
+Asked for by the third expert (ADR-015 §10). **What was begun is finished:**
+taking a text back has several steps in two databases; that it was begun, and
+whether anything had left then, is noted first (`withdrawing`), and a node that
+died in the middle does the rest when it starts. Before, such a text stayed in
+the list as failed, and nobody was told.
+
+**Somebody who removed me gives me a new invitation.** Until now
+`already_contact`: remove him first, then use it. Now I can say *again*, with an
+invitation, a link or a search. **Nothing changes until he says yes**: my
+contact and our conversation stay as they are; his yes replaces them, in the
+order of ADR-005 (patch D10, note 5): the old access is revoked, the
+conversation so far closed, the new one begins. If he refuses, or nobody
+answers, or the invitation was an old one that somebody else passed on, I have
+lost nothing. Without the word it is refused as before: whoever holds a stolen
+`nsec` makes invitations too. If he asks me again meanwhile, that is no question
+any more. The word is kept with the request (`invite_in.again`,
+`box_search.again`) and is used up by the contact it makes. It has calls of its
+own (`use_invitation_again`, `search_again`; in the API the parameter `again`,
+which an agent cannot use: it would give away its owner's conversation).
+
+**Another network** (`Node::network_changed`, for the command of
+[network-changed.md](network-changed.md) §3). Destinations and sessions stay,
+the way does not: what was measured is forgotten, and everybody something waits
+for is asked at once and then as at the beginning (6 s later, ×2), whoever is taken
+to be away with one unit as always. Nobody else hears a word: a lane that has nothing to
+send keeps its quiet (§3a there). How long somebody has been away is not
+forgotten: with it a hundred contacts that have been gone for more than a day
+would have cost six times the datagrams for an hour.
+
+**A lane that is not open.** The transport says when a Destination is ready
+(E5). Until then nothing is handed over for it: no attempt is counted, the text
+is `queued`, and taken back it is gone. When it opens everything leaves at once.
+
+**`HELLO` when the lane opens** and not when its list has been read back. The
+list is on its way to the floodfills by then (fork patch `0034`: 3 to 4 s after a
+start). The contact's router forgets the session and the list of before and
+looks for the new one. If the floodfill it asks does not have it yet, the answer
+goes nowhere; so whoever has not been heard when the list is verified gets
+another `HELLO`, as before, five seconds after the first at the earliest
+(`HELLO_RESET_MIN_MS`). An inviter that has not got my request yet is told
+nothing at the opening: a `HELLO` of somebody it does not know means nothing.
+
+### b. Broken
+
+**Another protocol** (AC-T-28). A frame says its version first. The one frame
+that stays the same for ever is `HELLO`: always of version 1, always with the
+versions its sender speaks (QUIC keeps its version negotiation apart from its
+versions in the same way, RFC 8999). Then:
+
+- a frame of another version is not looked at. Its sender gets my `HELLO`, once
+  an hour at most;
+- a `HELLO` without a version I speak, or with a feature I do not know whose
+  name ends in `!`, and a payload (card, key, offer) of a later version: we do
+  not understand each other;
+- `ProtocolMismatch` names the contact and what it speaks, once, until
+  something of it is understood again. Nothing is tried in another version:
+  there is no way back to an older one, only the ones a node speaks;
+- a payload of a later version is kept apart from a frame of one: a contact
+  whose frames I understand can still send a card I do not. What was there
+  before it stays in force;
+- an invitation or a link of a later version is refused as `protocol_mismatch`,
+  and a request whose answer is of one ends with that reason. A stranger who
+  asks at my link in a later version gets no word, as before.
+
+**A damaged database** (AC-T-12). Both are checked before anything is read, page
+by page and as a whole: 10 ms a megabyte. The node does not open on a damaged
+one (`NodeError::Damaged`). An error of a database while the node runs makes it
+look at both files, once in ten minutes at most: whole, it goes on (a full disk
+is no damage); damaged, it stops for good, and nothing leaves it any more.
+`inimd` says `failed` and which of the two is damaged, in `info`, as an event
+and to every call.
+
+**One group that cannot be read** is `GroupStatus::Damaged`, told once a start
+(`GroupDamaged`). Nothing is sent there, everything else goes on. It is replaced
+like any copy that is lost: invited again, or the contact added again. The
+engine takes no Welcome for a group it holds rows of; so what is left of the
+damaged copy is deleted from its storage when the Welcome comes, not before.
+
+**One profile, one node** (AC-T-24). `Node::open` holds a lock beside the
+engine's database; a second one is refused (`profile_in_use`). Clients of one
+`inimd` cannot collide, since one thread owns the node; a test with a dozen of
+them at once, and a kill in the middle, says so.
+
+**A text to a group that is none** was stored and waited for ever; it is refused
+now before anything is stored. (Found with DS4.)
+
+**Not here.** That both databases are of one moment (a copy of one restored
+without the other) is for Phase 11 with the backup (AC-T-29).
+
+## 10. Risks
 
 | Risk | Handling |
 |---|---|
@@ -484,3 +617,7 @@ in it; it then lacks what it lacked before, until it asks the next one.
 | The window slows a contact that catches up | 64 messages in flight; P5.3 set the pace |
 | A contact answers to frames it did not get, or never, to change this device's pace | it changes only the way to itself: 1 s to 60 s between attempts, 64 units |
 | The short wait sends more than a slow tunnel carries | a second answer lengthens the wait at once; a queue on the way halves the window |
+| A receipt says when somebody looks at the screen | off until the user says otherwise, for each contact apart; to the author alone |
+| Whoever stole an `nsec` gives an invitation in that person's name | *again* is the user's word, never an agent's; nothing is replaced before the other says yes; the safety number is another one, and a comparison belongs to the enrollment (ADR-005, D10 note 5) |
+| A contact pretends to be of a later version | it is shown as such, and costs one `HELLO` an hour; nothing is tried in another version |
+| Reading both files at every start takes time | 10 ms a megabyte; a call to a node that has failed tries to open it again, as before, and reads them again |

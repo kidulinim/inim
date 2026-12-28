@@ -308,7 +308,9 @@ impl Node {
 
     /// A `inim.transport.rotate.v1` payload from `author` (its MLS sender).
     fn on_rotate(&mut self, group: &[u8], author: Npub, content: &str, now: u64) -> Result<()> {
-        let r = match Rotate::from_content(content) {
+        let r = Rotate::from_content(content);
+        self.payload_of(author, r.as_ref().err());
+        let r = match r {
             Ok(r) => r,
             Err(_) => {
                 self.bump("rotate_invalid");
@@ -356,6 +358,8 @@ impl Node {
                 self.on_card_update(&group_id, author, &content, now)?;
             } else if d_tag == inim_wire::contact::D_TAG_OFFER {
                 self.on_offer(&group_id, author, &content, now)?;
+            } else if d_tag == inim_wire::read::D_TAG_READ {
+                self.on_read(&group_id, author, &content, now)?;
             }
             self.db.inbox_done(&group_id, &app_event_id)?;
         }

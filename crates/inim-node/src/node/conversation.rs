@@ -28,7 +28,9 @@ impl Node {
     /// the only group of the two that was not there before.
     pub fn conversation_with(&self, npub: &Npub) -> Result<Option<Vec<u8>>> {
         if let Some(g) = self.db.conversation(npub)? {
-            return Ok(Some(g).filter(|g| self.two_of_us(g, npub)));
+            // (who is in one whose state cannot be read, nobody can say: it is
+            // the one it was, patch P5.5)
+            return Ok(Some(g).filter(|g| self.is_damaged(g) || self.two_of_us(g, npub)));
         }
         let before = self.db.groups_before(npub)?;
         let mut only = None;
@@ -59,6 +61,9 @@ impl Node {
         if self.is_former(group) {
             self.bump("former_refused");
             return Err(NodeError::Refused(CLOSED));
+        }
+        if self.is_damaged(group) {
+            return Err(NodeError::Refused("group_damaged"));
         }
         Ok(())
     }

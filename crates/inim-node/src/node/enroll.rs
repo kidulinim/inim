@@ -129,6 +129,9 @@ pub struct InvitationView {
     pub link: bool,
     pub expires_at: Option<u64>,
     pub auto_accept: bool,
+    /// Its inviter is a contact already: to use it takes
+    /// [`Node::use_invitation_again`].
+    pub contact: bool,
     /// Unverified (text rule); display isolated.
     pub name: Option<String>,
 }
@@ -994,7 +997,7 @@ impl Node {
         if standing == Standing::LostMe && answer.is_none() {
             self.ask_again(eid, false, &req, body, now)?;
             self.pair_ack(eid, from, frame);
-            return Ok(());
+            return self.asked_again_by_both(&claimant, now);
         }
         // Only a request that is taken ends the earlier ones.
         self.end_earlier(&earlier, now)?;
@@ -1330,7 +1333,7 @@ impl Node {
     /// my box (patch D10); whether there was one. One that cannot be
     /// accepted (its invitation ended, its KeyPackage expired, no lane)
     /// stays as it is.
-    pub(super) fn accept_waiting(&mut self, npub: &Npub, now: u64) -> Result<bool> {
+    pub(super) fn accept_waiting(&mut self, npub: &Npub, again: bool, now: u64) -> Result<bool> {
         for c in self.db.claims()? {
             if c.claimant != *npub || c.state != CLAIM_PENDING {
                 continue;
@@ -1344,8 +1347,9 @@ impl Node {
                 Err(e) => return Err(e),
             }
         }
-        // it asked to be added again, and I have removed it meanwhile
-        if !self.db.is_active_peer(npub)?
+        // it asked to be added again, and so did I now (`again`, patch P5.5),
+        // or I have removed it meanwhile
+        if (again || !self.db.is_active_peer(npub)?)
             && self
                 .db
                 .asked_again(npub)?
@@ -1463,9 +1467,10 @@ impl Node {
                 .claim(&id, npub)?
                 .is_some_and(|c| c.state == CLAIM_ESTABLISHED)
         } else {
+            // or it was, and I asked again by the same link since
             self.db
                 .invite_in(&id, &inviter)?
-                .is_some_and(|r| r.state == IN_ESTABLISHED)
+                .is_some_and(|r| r.state == IN_ESTABLISHED || r.again)
         })
     }
 
@@ -1563,8 +1568,13 @@ impl Node {
     // ------------------------------------------------------------ invitee
 
     fn checked_invitation(&self, uri: &str, now: u64) -> Result<Invitation> {
-        let inv =
-            Invitation::from_uri(uri).map_err(|_| NodeError::Refused("invitation_invalid"))?;
+        let inv = Invitation::from_uri(uri).map_err(|e| {
+            NodeError::Refused(match e {
+                // it may be fine, and this program too old for it
+                ContactError::ProtocolMismatch(_) => super::protocol::REASON,
+                _ => "invitation_invalid",
+            })
+        })?;
         inv.verify()
             .map_err(|_| NodeError::Refused("invitation_invalid"))?;
         match inv.check_time(now / 1000) {
@@ -1583,6 +1593,7 @@ impl Node {
             link: inv.mode == InviteMode::Link,
             expires_at: inv.expires_at,
             auto_accept: inv.policy == Policy::AutoAccept,
+            contact: self.db.is_active_peer(&inv.npub)?,
             name: inv.name,
         })
     }
@@ -1603,7 +1614,24 @@ impl Node {
     ) -> Result<[u8; 16]> {
         self.begin(now)?;
         let inv = self.checked_invitation(uri, now)?;
-        self.use_checked(inv, name, note, now)
+        self.use_checked(inv, name, note, false, now)
+    }
+
+    /// [`Self::use_invitation`] of a person that is a contact already and has
+    /// me no more: it removed me, or has a new device. Nothing changes until
+    /// it accepts; then it takes the place of the contact I have, whose
+    /// conversation is only read from then on (Phase 5 patch P5.5). For one
+    /// that is no contact it is the same as [`Self::use_invitation`].
+    pub fn use_invitation_again(
+        &mut self,
+        uri: &str,
+        name: Option<&str>,
+        note: Option<&str>,
+        now: u64,
+    ) -> Result<[u8; 16]> {
+        self.begin(now)?;
+        let inv = self.checked_invitation(uri, now)?;
+        self.use_checked(inv, name, note, true, now)
     }
 
     /// [`Self::use_invitation`] with an invitation whose signature and term
@@ -1613,6 +1641,7 @@ impl Node {
         inv: Invitation,
         name: Option<&str>,
         note: Option<&str>,
+        again: bool,
         now: u64,
     ) -> Result<[u8; 16]> {
         let now_s = now / 1000;
@@ -1621,8 +1650,11 @@ impl Node {
         }
         let before = self.db.invite_in(&inv.id, &inv.npub)?;
         let contact = self.db.is_active_peer(&inv.npub)?;
+        // `again` has something to say only about a contact
+        let again = again && contact;
         if let Some(r) = &before {
-            if r.state == IN_REQUESTED || r.state == IN_ACK || contact {
+            let open = [IN_REQUESTED, IN_ACK, IN_ACCEPTED].contains(&r.state.as_str());
+            if (open && (contact || r.state != IN_ACCEPTED)) || (contact && !again) {
                 return Ok(inv.id);
             }
             if inv.mode == InviteMode::Once {
@@ -1635,7 +1667,7 @@ impl Node {
         if self.db.is_blocked(&inv.npub)? {
             return Err(NodeError::Refused("blocked"));
         }
-        if contact {
+        if contact && !again {
             return Err(NodeError::Refused("already_contact"));
         }
         // one `accepted` whose inviter is no contact any more was removed
@@ -1695,6 +1727,7 @@ impl Node {
             },
             enroll_open: true,
             updated_at: now_s,
+            again,
         };
         if let Some(r) = before.filter(|r| r.enroll_open) {
             self.forget_enroll_dest(&r, now)?;
@@ -1729,7 +1762,7 @@ impl Node {
         }
         drop(row);
         self.send_ready_requests()?;
-        self.accept_waiting(&inv.npub, now)?;
+        self.accept_waiting(&inv.npub, again, now)?;
         self.refresh_enroll_wake()?;
         self.pump(now)?;
         Ok(inv.id)
@@ -1833,6 +1866,9 @@ impl Node {
             Ok(r) => r,
             Err(e) => {
                 self.bump(enroll_stat(&e));
+                if let ContactError::ProtocolMismatch(_) = e {
+                    return self.answer_of_another_version(lane, from, now);
+                }
                 return Ok(());
             }
         };
@@ -1866,7 +1902,18 @@ impl Node {
                     self.bump("enroll_future");
                     return Ok(());
                 }
-                if !self.crossed_resolved(&r.inviter, resp.own_request, card.created_at, now)? {
+                if r.again && self.db.is_active_peer(&r.inviter)? {
+                    // It said yes: the contact I had goes, in the order of
+                    // D10. After a crash its answer comes again.
+                    self.revoke_and(&r.inviter, true, now)?;
+                    self.bump("enroll_old_contact_revoked");
+                    self.hit(CrashPoint::AgainAfterOldRevoked)?;
+                } else if !self.crossed_resolved(
+                    &r.inviter,
+                    resp.own_request,
+                    card.created_at,
+                    now,
+                )? {
                     return self.refresh_enroll_wake();
                 }
                 let remote = card_remote(&card);
@@ -2085,6 +2132,9 @@ impl Node {
             Ok(f) => f,
             Err(e) => {
                 self.bump_wire(&e);
+                if matches!(e, inim_wire::WireError::ProtocolMismatch(_)) && !owner {
+                    return self.answer_of_another_version(id, from, now);
+                }
                 return Ok(());
             }
         };
@@ -2429,7 +2479,7 @@ impl Node {
     /// fresh one (patch D10); the same invitation, card, keys, name and note.
     fn renew_request(&mut self, r: &InviteInRow, now: u64) -> Result<()> {
         let now_s = now / 1000;
-        if self.db.is_active_peer(&r.inviter)? {
+        if self.db.is_active_peer(&r.inviter)? && !r.again {
             // Its inviter asked me too and I accepted: that one goes on, and
             // a request made after it would take it back.
             return self
@@ -2606,12 +2656,18 @@ impl Node {
                 _ => {}
             }
         }
-        // what an enrollment established just before a crash leaves behind
+        for a in self.db.asked_again_all()? {
+            if a.waiting.is_some() {
+                self.asked_again_by_both(&a.npub, now)?;
+            }
+        }
+        // what an enrollment established just before a crash leaves behind;
+        // a contact that is to be made again is not met by the one there is
         let met: BTreeSet<Npub> = self
             .db
             .invite_ins()?
             .into_iter()
-            .filter(|r| r.state == IN_REQUESTED || r.state == IN_ACK)
+            .filter(|r| (r.state == IN_REQUESTED || r.state == IN_ACK) && !r.again)
             .map(|r| r.inviter)
             .chain(
                 self.db

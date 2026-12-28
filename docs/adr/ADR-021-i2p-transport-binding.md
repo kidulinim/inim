@@ -382,7 +382,13 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      the asker's copy began, so that the asker may have been added since. It
      counts for nothing; UNREADABLE says that the asker is no member as far as
      this device sees, and twice of it that this one takes it for removed. At
-     most 60 questions of one peer are looked at in a minute.
+     most 60 questions of one peer are looked at in a minute. **What that
+     gives away**: a former member who still knows the group's id, with a
+     changed program, can tell of a contact whether it is in the group
+     (UNREADABLE) or not (`RECEIVED`), also when it joined after the former
+     member had left. Without the difference nobody added on another branch
+     (`sy3_invited_on_the_wrong_side`) would hear the truth. Accepted; to be
+     looked at again in the security review (Phase 11).
    - **When.** 1 to 2 minutes after something new came to the group, not more
      often than every 5 minutes, with others by turns: up to five all of them,
      of `n` more than that `3 + log2(n)`, 10 s apart, one only while something
@@ -418,6 +424,57 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    - **Access is between two** (item 8). A member whom one other refuses still
      has the group's messages from the rest.
    - Rows SY1 … SY13.
+15. **Read receipts** (added 2026-12-27, Phase 5 patch 5; spec §8.2,
+   [p5-plan.md](../plans/p5-plan.md) §9). A message inside MLS, `d` =
+   `inim.read.v1` (ADR-003), told **to the author alone**, in the conversation
+   of the two, also about a message of a group. Whoever has no conversation
+   with the author tells nothing.
+   - **Off until the user says otherwise**, for everybody or for one contact;
+     and mutual: what a contact tells is kept only while this device tells it
+     too. What was read while it was off is not told later.
+   - It names up to 256 messages, each by the first 8 bytes of its app event
+     id. A name counts only if it is that of a message of this device that went
+     to whoever says it, in the group it says; anything else is counted
+     (`read_of_none`, `read_elsewhere`) and changes nothing.
+   - **One on its way to a contact.** What is read before the contact has it
+     goes with the next. A contact that is away has one waiting.
+   - `READ` implies `DELIVERED`: when it comes before the `ACK` the message is
+     not sent again.
+   - Receipts are no events, are shown nowhere, and go after 56 days.
+   - Rows RC1 … RC10.
+16. **A lane that is not open, and another network** (added 2026-12-27, Phase 5
+   patch 5). While the transport has not said that a Destination is up (E5,
+   ADR-025) nothing is handed over for it: no attempt is counted, a message
+   there is `queued`, and taken back it is gone. When it opens, what is due
+   leaves. When the device has come into another network
+   (`Node::network_changed`), the round trips measured and the attempts made are
+   forgotten and everybody something waits for is asked at once; whoever has
+   nothing waiting hears nothing. How long a peer has been away is not
+   forgotten: one that has been away for more than a day is asked once at once
+   and then as seldom as before (item 12). Rows HL5, HL6, PC13.
+17. **What is broken is told** (added 2026-12-27, Phase 5 patch 5; AC-T-12,
+   AC-T-28; plan §9 b).
+   - **Another protocol.** A frame says its version before anything else, and
+     one of another version is not looked at. What stays the same for ever is
+     `HELLO`: of version 1, with the versions its sender speaks, and names in
+     `fs` whose last character is `!` are features the sender cannot do without.
+     Whoever sends a frame of another version gets this device's `HELLO`, once
+     an hour. `ContactProtocol` names what the contact speaks, once, until a
+     frame of it is understood again. Nothing is tried in another version. A
+     payload inside MLS of a later version (card, key, offer) is told in the
+     same way, and what was there before it stays in force.
+   - **A damaged database.** Both are checked page by page (the page codes of
+     SQLCipher) and as a whole (`quick_check`) before the node opens; an error
+     of a database while it runs makes it look at both files, once in ten
+     minutes at most. Damaged: the node does not open, or stops for good, and
+     nothing leaves it any more (`NodeError::Damaged`). A full disk is no
+     damage.
+   - **One group whose state cannot be read** is `Damaged` and told once a
+     start (`GroupDamaged`); the others go on. A Welcome for a new copy of it
+     takes its place.
+   - **One node on a profile**: `Node::open` holds a lock beside the engine's
+     database (`profile_in_use`).
+   - Rows PM1 … PM4, DS1 … DS6, CC1, CC2.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

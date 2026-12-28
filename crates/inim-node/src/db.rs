@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use inim_core::CoreError;
 use inim_core::Key32;
 use inim_core::keystore::{DB_LABEL_CORE, derive_db_key};
 use inim_core::storage::Storage;
@@ -32,6 +33,7 @@ mod enroll;
 mod events;
 mod links;
 mod offer;
+mod read;
 mod request_box;
 mod rotate;
 mod standing;
@@ -55,8 +57,8 @@ impl From<rusqlite::Error> for NodeError {
     }
 }
 
-impl From<inim_core::CoreError> for NodeError {
-    fn from(e: inim_core::CoreError) -> Self {
+impl From<CoreError> for NodeError {
+    fn from(e: CoreError) -> Self {
         NodeError::Db(e.to_string())
     }
 }
@@ -74,6 +76,54 @@ pub struct MessageRow {
     pub epoch: Option<u64>,
     pub payload: Vec<u8>,
     pub state: MessageState,
+}
+
+/// Where a page of messages begins, by the place of a message in its group: a
+/// number that grows and is never given again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageFrom {
+    /// The last ones.
+    End,
+    /// The last ones before this place.
+    Before(i64),
+    /// The first ones after this place.
+    After(i64),
+}
+
+/// Messages of a group with their places, the oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessagePage {
+    pub rows: Vec<(i64, MessageRow)>,
+    /// There are more in the direction it was asked for.
+    pub more: bool,
+}
+
+/// What [`message_row`] reads, in its order.
+const MESSAGE: &str = "message_id, group_id, app_event_id, author, direction, kind, created_at,
+                       epoch, payload, state";
+
+fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRow> {
+    let mid: Option<Vec<u8>> = r.get(0)?;
+    Ok(MessageRow {
+        message_id: mid.map(arr32).transpose()?,
+        group_id: r.get(1)?,
+        app_event_id: r.get(2)?,
+        author: arr32(r.get(3)?)?,
+        direction: if r.get::<_, String>(4)? == "in" {
+            Direction::In
+        } else {
+            Direction::Out
+        },
+        kind: r.get::<_, i64>(5)? as u64,
+        created_at: r.get::<_, i64>(6)? as u64,
+        epoch: r.get::<_, Option<i64>>(7)?.map(|e| e as u64),
+        payload: r.get(8)?,
+        state: match r.get::<_, String>(9)?.as_str() {
+            "delivered" => MessageState::Delivered,
+            "sent" => MessageState::Sent,
+            _ => MessageState::Invalidated,
+        },
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,7 +224,18 @@ impl Db {
     pub fn open(path: &Path, root: &Key32, now_secs: u64) -> Result<Db> {
         let key = derive_db_key(root, DB_LABEL_CORE);
         let create = !path.exists();
-        let (s, _) = Storage::open(path, &key, create, now_secs)?;
+        let (s, _) = Storage::open(path, &key, create, now_secs).map_err(|e| {
+            let detail = match e {
+                CoreError::Integrity(d) => d,
+                // the key is the profile's: it is the first page
+                CoreError::BadSecret => inim_core::storage::FIRST_PAGE.into(),
+                e => return e.into(),
+            };
+            NodeError::Damaged {
+                what: crate::node::CORE_DB,
+                detail,
+            }
+        })?;
         Ok(Db {
             s,
             log: events::Log::default(),
@@ -467,35 +528,53 @@ impl Db {
     }
 
     pub fn messages(&self, group: &[u8]) -> Result<Vec<MessageRow>> {
-        let mut st = self.c().prepare(
-            "SELECT message_id, group_id, app_event_id, author, direction, kind, created_at,
-                    epoch, payload, state
-             FROM messages WHERE group_id = ?1 ORDER BY seq",
-        )?;
-        let rows = st.query_map(params![group], |r| {
-            let mid: Option<Vec<u8>> = r.get(0)?;
-            Ok(MessageRow {
-                message_id: mid.map(arr32).transpose()?,
-                group_id: r.get(1)?,
-                app_event_id: r.get(2)?,
-                author: arr32(r.get(3)?)?,
-                direction: if r.get::<_, String>(4)? == "in" {
-                    Direction::In
-                } else {
-                    Direction::Out
-                },
-                kind: r.get::<_, i64>(5)? as u64,
-                created_at: r.get::<_, i64>(6)? as u64,
-                epoch: r.get::<_, Option<i64>>(7)?.map(|e| e as u64),
-                payload: r.get(8)?,
-                state: match r.get::<_, String>(9)?.as_str() {
-                    "delivered" => MessageState::Delivered,
-                    "sent" => MessageState::Sent,
-                    _ => MessageState::Invalidated,
-                },
-            })
-        })?;
+        let mut st = self.c().prepare(&format!(
+            "SELECT {MESSAGE} FROM messages WHERE group_id = ?1 ORDER BY seq"
+        ))?;
+        let rows = st.query_map(params![group], message_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Some messages of `group`, the oldest first: the last ones, those before
+    /// a place, or those after one ([`PageFrom`]). At most `max`, and no more
+    /// than `bytes` of payload: the page ends with whatever comes first, but
+    /// one message is always there, however long. `service`: INIM's own
+    /// payloads too. Nothing behind the page is read (Phase 5 patch P5.5).
+    pub fn messages_page(
+        &self,
+        group: &[u8],
+        from: PageFrom,
+        service: bool,
+        max: usize,
+        bytes: usize,
+    ) -> Result<MessagePage> {
+        let (at, back) = match from {
+            PageFrom::End => (i64::MAX, true),
+            PageFrom::Before(p) => (p, true),
+            PageFrom::After(p) => (p, false),
+        };
+        let (cmp, order) = if back { ("<", "DESC") } else { (">", "ASC") };
+        let mut st = self.c().prepare_cached(&format!(
+            "SELECT {MESSAGE}, seq, length(payload) FROM messages
+             WHERE group_id = ?1 AND seq {cmp} ?2 AND (?3 OR kind <> ?4)
+             ORDER BY seq {order}"
+        ))?;
+        let mut found = st.query(params![group, at, service, INIM_APP_KIND as i64])?;
+        let mut page = MessagePage::default();
+        let mut room = bytes;
+        while let Some(r) = found.next()? {
+            let long = r.get::<_, i64>(11)? as usize;
+            if page.rows.len() >= max.max(1) || (long > room && !page.rows.is_empty()) {
+                page.more = true;
+                break;
+            }
+            room = room.saturating_sub(long);
+            page.rows.push((r.get(10)?, message_row(r)?));
+        }
+        if back {
+            page.rows.reverse();
+        }
+        Ok(page)
     }
 
     // ---- profiles / petnames ----

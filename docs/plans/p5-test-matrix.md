@@ -236,3 +236,66 @@ its last crash point, which needs a message that comes too late to be read. DL15
 on two sides of a split. OB25: the message that cannot be withdrawn
 any more is another one, of an epoch in which nothing else was withdrawn,
 because the word that one is withdrawn stands for the next as well.
+
+## P5.5 — receipts, faults
+
+Design: [p5-plan.md](p5-plan.md) §9. In the simulated network the way takes
+250 ms unless a row says otherwise.
+
+### a. Said and heard
+
+`crates/inim-node/tests/receipts.rs` (RC), `tests/again.rs` (AA),
+`tests/outbox.rs` (OB28 to OB30), `tests/hello.rs` (HL5, HL6), `tests/pace.rs`
+(PC13); W5 of `crates/inim-wire` has the payload, RC10 and AA7 are rows of
+`crates/inimd/src/node_api.rs`.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| RC1 (AC-P5-D04) | `rc1_read` | both tell it: of three texts the second is read: within 2 s the first two are `read` at the author, the third `delivered`; each is told once, after `delivered`; one is unread at the reader, also after a start; nothing appears in the conversation of either |
+| RC2 | `rc2_off_until_said` | nobody has said anything: 20 texts are read and not one datagram more is sent. Only the reader tells it, or only the author: the author is told nothing. Switched on later: what was read before stays `delivered`, what is read then is `read` |
+| RC3 | `rc3_for_one_contact` | off for all and on for Bob; on for all and off for Carol: exactly those are told |
+| RC4 | `rc4_one_at_a_time` | 300 texts read one after the other, 10 ms apart: 8 receipts at most, all `read` 5 s after the last. 300 read while the author is away: one waits, and when she is back all are `read` within 10 s, with 3 receipts at most |
+| RC5 | `rc5_in_a_group` | six members; Alice writes ten texts, four read them, of whom one has no conversation with her: `read` at the three others, and at those two only `delivered`; no member but Alice gets a receipt, and none of the group's epoch is one |
+| RC6 | `rc6_crashes` | the reader dies when it is stored what was read and no receipt is made, and after the receipt is stored, before it is handed over; the author after the engine took it, before it is stored, and before the `ACK`: all is `read`, told once each |
+| RC7 | `rc7_said_wrongly` | a receipt for a message that is not the author's, one that did not go to who says it, one of another group, one said in a group or in a conversation of before, one of a later version, of 257 ids, or that is no CBOR: nothing changes, each is counted |
+| RC8 | `rc8_before_the_ack` | every `ACK` of a text is lost and its receipt arrives: `delivered`, then `read`, and the text is not sent again |
+| RC9 | `rc9_forgotten` | 57 days later the rows of the receipts are gone at both, what they said stays, and texts go on |
+| RC10 | `rc10_read_over_the_api` (`inimd`) | `receipts.policy` for all and for one contact, `messages.read`, `unread` of `contacts.list`, `read` of `messages.list`, the state `read` in `message.delivery`; both methods are the owner's alone, no agent sees `unread` or `read`, and what is read is not in the audit log, a changed policy is |
+| MP1 | `mp1_a_page_of_messages` (`tests/persistence.rs`) | `Db::messages_page`, for `messages.list` with P6.4: forty texts among the node's own payloads, seven at a time from the end and from the beginning: each once, in order; a page ends at so many messages or bytes, whichever comes first, and holds one always |
+| W5 | `w5_read` (`inim-wire`) | the payload there and back, with and without a group; refused: a later version, an unknown key, an empty list, a length that is no multiple of eight, 257 ids |
+| OB28 | `ob28_told_that_it_waits` | each text of mine is told once when it is stored, also one that waits for its turn, and never one of INIM's own payloads; after a crash right after it was stored the event is there exactly if the text is; one refused at once leaves neither |
+| OB29 | `ob29_told_that_it_is_taken_back` | `gone` as the call said, once; refused (`already_sent`, `no_such_message`): nothing; when the node dies in the middle, its next start finishes it, with the same `gone`, and tells it once |
+| OB30 | `ob30_taken_back_after_it_failed` | two texts that failed for a member who was away, as too old and as lost with their branch, are taken back: `cancelled`, `message.withdrawn` once; `send_again` is refused (`message_withdrawn`), also after a start; the branch selected again sends nothing; back again, that member gets neither, and gets a third that failed and was only sent again |
+| AA1 | `aa1_added_again` | he removed her and gives her a new invitation, a new link, the link of before, or can be found by his npub (4 ways, both orders of npub): without the word `already_contact` and nothing changes; with it, until he says yes her contact and conversation are as they were; then one contact each, one conversation, the one before only read, texts both ways, no send refused by the router |
+| AA2 | `aa2_he_does_not_want` | he refuses, or never answers and the request runs out: her contact and conversation are as they were |
+| AA3 | `aa3_he_had_not_removed_her` | she uses an invitation of his with the word though all is well: he is asked, and told that she is a contact already. No: both go on in the conversation they had. Yes: both have the new one |
+| AA4 | `aa4_crashes_and_starts` | either dies at each point between the word and the first text, or starts anew: one contact, one conversation, and the word is not lost. A start never replaces a contact made in the meantime |
+| AA5 | `aa5_both_ask` | he asks her again (link, invitation, npub) while her request to him is open, both orders of npub, 0 to 20 s apart: nobody is asked, one contact, one conversation |
+| AA6 | `aa6_random` | random histories of two: removed by either or both, asked again in any of the four ways, answered yes, no or never, crashes and starts in between: one contact and one conversation a side at the end, the same at both, nobody's contact replaced without a yes of the other |
+| AA7 | `aa7_again_over_the_api` (`inimd`) | `invite.accept` and `search.start` with `again`, `invite.preview` names the contact it is; refused to every agent (`permission_denied`, needs `owner`) |
+| HL5 | `hl5_a_lane_that_is_not_open` | the router is away for ten minutes and a text is written: nothing is handed over, the text is `queued`, one taken back is gone; within 1.5 s of the lane's opening the text is there, and the contact was never taken to be away |
+| HL6 | `hl6_hello_when_it_opens` | the contact's router holds the session of before, and the list is read back 32 s after the lane opened. The floodfills have it 0.3, 2 and 10 s after the opening: his text is there within 3 s of the opening in the first case and 7 s after they have it in the others, with one `HELLO`; only when it is read back: within 3 s of that, with two. None before the lane opened |
+| PC13 | `pc13_another_network` | contacts that went away up to a day ago, texts waiting, the way back: told of the change, the node reaches all of them within 10 s (without it: more than 30 s for one of them); one with nothing to say sends nothing; a hundred that are really away, several texts for each (`pc13_another_network_and_nobody_there`, `link.rs`): two datagrams to each at once, twenty in the first hour at most, and after that no more than a tenth over what it is without the word |
+
+Rows of Phase 4 whose criteria change with this patch: HL1 and HL4 (e); what
+they say now stands with them in [p4-test-matrix.md](p4-test-matrix.md).
+
+### b. Broken
+
+`crates/inim-node/tests/mismatch.rs` (PM), `tests/damage.rs` (DS),
+`crates/inimd/tests/clients.rs` (CC), `crates/inimd` (DS6).
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| PM1 (AC-T-28) | `pm1_another_version` | a contact sends frames of version 2 (and 0) for an hour: told once, with the version; nothing of them is looked at; what we send stays version 1, one `HELLO` more an hour at most; its first frame of version 1 is taken, the mismatch is over, and the next one is told again |
+| PM2 (AC-T-28) | `pm2_what_a_hello_says` | versions without ours: told; with ours among others: not. A feature nobody knows: ignored; one whose name ends in `!`: told, with its name |
+| PM3 | `pm3_a_later_invitation` | an invitation and a link of version 2: `protocol_mismatch` from `preview`, and from using them, nothing stored, nothing sent. The answer to a request is of version 2: the request ends with that reason. A request of version 2 at my link: counted, no word to whoever asks |
+| PM4 | `pm4_a_later_payload` | a card, a key, an offer of version 2 from a contact: told; what we had stays |
+| DS1 (AC-T-12) | `ds1_found_at_the_start` | pages of either database all over the file are spoiled, one at a time, then half a file and an empty one: the node does not open once, says `Damaged` and which, and nothing leaves |
+| DS2 (AC-T-12) | `ds2_found_while_it_runs` | either database is spoiled under a running node: with the first error of a database it stops for good; no datagram after it, every call is refused |
+| DS3 | `ds3_not_every_error` | a full disk and a locked database: errors, and the node goes on when they are over; both files are looked at once in ten minutes at most |
+| DS4 (AC-T-12) | `ds4_one_group` | the state of one of three groups cannot be read, or part of it is not there: `Damaged`, told once a start; a text and a change there are refused (`group_damaged`) and leave nothing; the other two go on. Invited again (a group) and added again (a contact) it works |
+| DS5 (AC-T-24) | `ds5_one_node` | a second node on the same profile is refused (`profile_in_use`) and changes nothing; after the first is gone it opens |
+| DS6 (AC-MVP-08) | `ds6_the_daemon_says_so` (`inimd`) | `node.failed`, `info` and every call name the damage; unlocking again says the same; with the file as it was it runs |
+| CC1 (AC-T-24) | `cc1_many_clients` | twelve clients of one `inimd` at once, six of them agents: 480 texts to a conversation and a group, 96 of them taken back, names given to a contact, messages marked read, lists; then `inimd` is killed. Each answered call holds: every text once at both ends, those of a client in its order, none that is gone; the contact has one of the names asked for; each event once, in order; both databases whole |
+| CC2 (AC-T-24) | `cc2_locked_in_between` | the same while the owner locks and unlocks ten times: each call is done or refused with `locked`, never half; the end as above |

@@ -81,6 +81,8 @@ inim send --to npub1… --text "hello"    # or --stdin; prints the message's id
 inim send --to … --text … --idempotency-key K   # the same again sends nothing
 inim withdraw npub1… MESSAGE            # it goes to nobody any more
 inim messages npub1… [--ids]            # JSON marks others' texts untrusted
+inim read npub1… [MESSAGE]              # I have read it, up to there
+inim receipts on | off [--contact NPUB] # contacts are told what I read (off by default)
 inim events [--last N] | --follow       # what happened; each as it comes
 inim approvals list | accept ID | reject ID     # what waits for a yes
 ```

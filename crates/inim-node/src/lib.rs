@@ -30,10 +30,11 @@ pub use link::{kind_of_attempt, retry_delay_ms};
 pub use node::{
     ANSWER_ATTEMPTS, APART_MS, BOOTSTRAP_EXTRA_S, BOX_RATE_PER_HOUR, Change, ChangeState,
     CrashPoint, Delivery, DeliveryState, ENROLL_CLOSE_S, ENROLL_LINGER_S, EnrollRequestView,
-    GroupStatus, InvitationView, InviteOptions, KP_RENEW_S, LINK_RATE_PER_HOUR, LINK_REQUEST_S,
-    LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE, MAX_CLAIMS, MAX_ENROLL_FRAGMENTS,
-    MAX_LINK_QUEUE, MAX_LINKS, MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions,
-    OFFER_LIFETIME_S, OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, READ_FLOODFILLS,
+    FILES_EVERY_MS, GroupStatus, HELLO_AGAIN_MS, InvitationView, InviteOptions, KP_RENEW_S,
+    LINK_RATE_PER_HOUR, LINK_REQUEST_S, LIVE_SEARCH_MS, LinkOptions, LinkView, MAX_BOX_QUEUE,
+    MAX_CLAIMS, MAX_ENROLL_FRAGMENTS, MAX_LINK_LIFETIME_S, MAX_LINK_QUEUE, MAX_LINKS,
+    MAX_OUTSTANDING_INVITES, MAX_SEARCHES, Node, NodeEvent, NodeOptions, OFFER_LIFETIME_S,
+    OFFER_RETRY_CAP_S, OFFER_RETRY_S, OfferCheck, OpId, ProtocolMismatch, READ_FLOODFILLS,
     READ_FLOODFILLS_JAVA, RecoveryStatus, RejoinOffer, RevocationState, RevocationStatus, Rift,
     RiftKind, SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS,
     WATCH_MS, Withdrawn,
@@ -83,6 +84,10 @@ pub const HELLO_GAP_MS: u64 = COLD_GAP_MS;
 /// restart's `HELLO` is never held back (the stand's TS6, TS7, TS11 restart
 /// Alice's core three times within a few minutes).
 pub const HELLO_RESET_MIN_MS: u64 = 5_000;
+/// A `HELLO` that left less than this before the router had read the lane's
+/// list back arrives after it: its reset finds the list, and no second one is
+/// needed (Phase 5 patch P5.5).
+pub const HELLO_FRESH_MS: u64 = 1_000;
 /// While one reset follows another the time between them doubles, up to this
 /// (Phase 5 patch 3): a contact that says `HELLO` over and over does not
 /// make this device look up its LeaseSet every five seconds.
@@ -315,6 +320,10 @@ pub enum NodeError {
     /// (I2CP `MessageStatus` 5, ADR-021 item 8): nothing was sent or staged.
     #[error("access revoked for every other member")]
     AccessRevoked,
+    /// A database of the profile is damaged (`core` or `engine`): nothing is
+    /// sent on it (Phase 5 patch P5.5, AC-T-12).
+    #[error("the {what} database is damaged: {detail}")]
+    Damaged { what: &'static str, detail: String },
     /// A crash point was hit (feature `sim`): the node must be dropped.
     #[error("crashed at {0:?}")]
     Crashed(CrashPoint),

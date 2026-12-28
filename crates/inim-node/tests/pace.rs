@@ -655,6 +655,87 @@ fn pc12_the_way_is_back() {
     ));
 }
 
+/// PC13 (P5.5): this device is in another network and is told so. Its
+/// contacts were taken to be away for a minute to a day; those something
+/// waits for are reached at once, and nobody else hears a word.
+#[test]
+fn pc13_another_network() {
+    let names = ["alice", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "idle"];
+    let gone = [1, 4, 15, 40, 3 * 60, 9 * 60, 23 * 60];
+    let mut line = Vec::new();
+    for told in [true, false] {
+        let mut net = SimNet::new(&names, 53_190).expect("net");
+        let groups: Vec<Vec<u8>> = names[1..]
+            .iter()
+            .map(|n| found(&mut net, "alice", &[n], &["alice"]))
+            .collect();
+        net.faults.base_delay_ms = 500;
+        net.faults.jitter_ms = 200;
+        for (g, n) in groups.iter().zip(&names[1..]) {
+            say_now(&mut net, "alice", g, "before");
+            say_now(&mut net, n, g, "before");
+        }
+        assert!(net.settle(HOUR).expect("settle"));
+        // the way to each ends at its time
+        let back = net.now + 24 * HOUR;
+        let cut = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::new()));
+        let c = cut.clone();
+        net.drop_filter = Some(Box::new(move |s: &Sent| {
+            c.borrow().contains(&s.from) || s.to.is_some_and(|t| c.borrow().contains(&t))
+        }));
+        for (k, min) in gone.iter().enumerate().rev() {
+            net.run_until(back - min * MIN).expect("run");
+            cut.borrow_mut().insert(k + 1);
+            say_now(&mut net, "alice", &groups[k], "on the way");
+        }
+        net.run_until(back).expect("run");
+        // another network: the ways are there again
+        cut.borrow_mut().clear();
+        let since = net.log.len();
+        if told {
+            net.call("alice", |n, now| n.network_changed(now))
+                .expect("network_changed");
+        }
+        let mut took = Vec::new();
+        for (k, g) in groups[..gone.len()].iter().enumerate() {
+            let who = names[k + 1];
+            assert!(
+                run_until(&mut net, 26 * HOUR, |n| there(n, who, g, "on the way")),
+                "{who}"
+            );
+            took.push((net.now - back) as f64 / 1_000.0);
+        }
+        net.run_for(MIN).expect("run");
+        for (k, g) in groups[..gone.len()].iter().enumerate() {
+            once_each(&mut net, names[k + 1], g, &["on the way".to_owned()]);
+        }
+        let last = took.iter().copied().fold(0.0, f64::max);
+        println!("PC13 told {told}: {took:?}");
+        if told {
+            assert!(last <= 10.0, "{took:?}");
+            assert_eq!(
+                frames(&net, "alice", "idle", since).len(),
+                0,
+                "a word to the idle one"
+            );
+        } else {
+            assert!(last > 30.0, "{took:?}");
+        }
+        line.push(format!(
+            "{} {last:.1} s",
+            if told {
+                "told of it: the last one after"
+            } else {
+                "not told: after"
+            }
+        ));
+    }
+    report(&format!(
+        "PC13 the way out is another one, seven contacts taken to be away for 1 min to 23 h with a text for each, {}; a contact nothing waited for heard nothing",
+        line.join("; ")
+    ));
+}
+
 /// PC9: random histories on ways that change: the delay (50 ms to 6 s one
 /// way), its spread and the loss (up to 30 %) are drawn anew every few
 /// minutes, nodes start again, texts of all lengths. In the end each text is

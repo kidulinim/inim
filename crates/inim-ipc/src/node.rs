@@ -40,6 +40,11 @@ pub struct InviteAcceptParams {
     /// A short note to the inviter, unverified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The inviter is a contact already, and has me no more: when it says yes,
+    /// it takes the place of the contact I have, and our conversation until
+    /// now is only read (Phase 5 patch P5.5). Without it: `already_contact`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// `invite.state`, `invite.revoke`, `link.revoke`, `search.now`,
@@ -110,6 +115,11 @@ pub struct SearchStartParams {
     /// A few words to that person, unverified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// That person is a contact already, and has me no more: when it says yes,
+    /// it takes the place of the contact I have, and our conversation until
+    /// now is only read (Phase 5 patch P5.5). Without it: `already_contact`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// `box.reading`: without `reading` it only reads the setting.
@@ -178,6 +188,31 @@ pub struct MessagesParams {
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<bool>,
+}
+
+/// `messages.read`: the user has read the conversation up to this message (its
+/// `app_event_id`, of whoever), and with it all that came before. Without one:
+/// up to the last there is.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadParams {
+    pub conv: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_event_id: Option<String>,
+}
+
+/// `receipts.policy`: whether contacts are told what was read, and with it
+/// whether what they say of it is taken; it holds for what is read from then
+/// on. `receipts`: `on` or `off` (as it is until somebody says otherwise), for
+/// all, or with `npub` for one contact, where `default` is as for all. Without
+/// `receipts` it only reads.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptsPolicyParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipts: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npub: Option<String>,
 }
 
 /// `wait_events`: events with a number above `since`, waiting up to

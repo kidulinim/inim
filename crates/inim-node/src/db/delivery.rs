@@ -66,6 +66,8 @@ pub struct DeliveryRow {
     pub again: u32,
     /// Seconds.
     pub updated_at: u64,
+    /// When the recipient said that it was read (seconds).
+    pub read_at: Option<u64>,
 }
 
 /// An own row the engine has yet to get.
@@ -103,9 +105,35 @@ pub enum Stored {
 impl Db {
     // ---- own messages before they reach the engine ----
 
-    /// An own message, before the engine has it. `false`: it is stored
-    /// already.
-    pub fn insert_own_pending(&self, m: &MessageRow, now_secs: u64) -> Result<bool> {
+    /// An own message, before the engine has it, and the event that says so
+    /// (not for INIM's own payloads). `None`: it is stored already.
+    pub(crate) fn insert_own_pending(
+        &self,
+        m: &MessageRow,
+        now_secs: u64,
+    ) -> Result<Option<Vec<Told>>> {
+        let tx = self.c().unchecked_transaction()?;
+        if !self.insert_own(m, now_secs)? {
+            return Ok(None);
+        }
+        let mut told = Vec::new();
+        if m.kind != INIM_APP_KIND {
+            let event = NodeEvent::MessageQueued {
+                group: m.group_id.clone(),
+                app_event_id: m.app_event_id.clone(),
+            };
+            told.push(Told {
+                seq: self.note(&event)?,
+                event,
+            });
+        }
+        tx.commit()?;
+        Ok(Some(told))
+    }
+
+    /// The row of an own message that waits for the engine; `false`: it was
+    /// there.
+    pub(super) fn insert_own(&self, m: &MessageRow, now_secs: u64) -> Result<bool> {
         let n = self.c().execute(
             "INSERT OR IGNORE INTO messages (group_id, app_event_id, author, direction, kind,
                 created_at, payload, state, stored_at, pending)
@@ -124,13 +152,23 @@ impl Db {
     }
 
     /// Forgets an own message the engine refused at once: nothing of it was
-    /// ever made.
-    pub fn drop_own_pending(&self, group: &[u8], app_event_id: &str) -> Result<()> {
-        self.c().execute(
+    /// ever made. The events `told` of it go too.
+    pub(crate) fn drop_own_pending(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        told: &[Told],
+    ) -> Result<()> {
+        let tx = self.c().unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM messages WHERE group_id = ?1 AND app_event_id = ?2
                AND direction = 'out' AND pending = 1 AND wire_id IS NULL",
             params![group, app_event_id],
         )?;
+        for seq in told.iter().filter_map(|t| t.seq) {
+            tx.execute("DELETE FROM events WHERE seq = ?1", params![seq])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -475,6 +513,17 @@ impl Db {
             .flatten())
     }
 
+    /// Whether `npub` wrote something in `group`, or was to get something that
+    /// I wrote there.
+    pub(crate) fn wrote_or_got(&self, group: &[u8], npub: &Npub) -> Result<bool> {
+        Ok(self.c().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE group_id = ?1 AND author = ?2)
+                 OR EXISTS (SELECT 1 FROM delivery WHERE group_id = ?1 AND npub = ?2)",
+            params![group, &npub[..]],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The engine has an own message no more, and it goes nowhere.
     pub fn stop_own(&self, group: &[u8], app_event_id: &str) -> Result<()> {
         self.c().execute(
@@ -483,6 +532,83 @@ impl Db {
             params![group, app_event_id],
         )?;
         Ok(())
+    }
+
+    /// An own message is about to be taken back; `gone`: nobody has it, and
+    /// none of it left. What was said of that when it was begun, if it was.
+    pub(crate) fn begin_withdraw(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        gone: bool,
+    ) -> Result<bool> {
+        self.c().execute(
+            "INSERT OR IGNORE INTO withdrawing (group_id, app_event_id, gone)
+             VALUES (?1, ?2, ?3)",
+            params![group, app_event_id, gone],
+        )?;
+        Ok(self.c().query_row(
+            "SELECT gone FROM withdrawing WHERE group_id = ?1 AND app_event_id = ?2",
+            params![group, app_event_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Own messages whose taking back was begun and not finished.
+    pub(crate) fn withdrawing(&self) -> Result<Vec<(Vec<u8>, String)>> {
+        let mut st = self
+            .c()
+            .prepare("SELECT group_id, app_event_id FROM withdrawing")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The user took an own message back, and nothing of it goes out any
+    /// more; `gone`: nobody has it or will, so it is forgotten. The event,
+    /// unless there was nothing to take back, or it was said already.
+    pub(crate) fn withdraw_own(
+        &self,
+        group: &[u8],
+        app_event_id: &str,
+        gone: bool,
+    ) -> Result<Option<Told>> {
+        let tx = self.c().unchecked_transaction()?;
+        // what had failed is not to be tried again either
+        tx.execute(
+            "UPDATE delivery SET reason = 'cancelled'
+             WHERE group_id = ?1 AND app_event_id = ?2 AND state = 'failed'",
+            params![group, app_event_id],
+        )?;
+        let stopped: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND direction = 'out'
+                   AND (pending = 1 OR queued_intent IS NOT NULL))
+                 OR EXISTS (SELECT 1 FROM delivery
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND reason = 'cancelled')",
+            params![group, app_event_id],
+            |r| r.get(0),
+        )?;
+        self.stop_own(group, app_event_id)?;
+        tx.execute(
+            "DELETE FROM withdrawing WHERE group_id = ?1 AND app_event_id = ?2",
+            params![group, app_event_id],
+        )?;
+        if gone {
+            self.forget_own(group, app_event_id)?;
+        }
+        let told = if (gone || stopped) && !self.told_withdrawn(group, app_event_id)? {
+            let event = NodeEvent::MessageWithdrawn {
+                group: group.to_vec(),
+                app_event_id: app_event_id.to_owned(),
+                gone,
+            };
+            let seq = self.note(&event)?;
+            Some(Told { seq, event })
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(told)
     }
 
     /// Whether `npub` has, or is still to get, a message other than `app` that
@@ -514,16 +640,21 @@ impl Db {
     /// Forgets an own message nobody has, or will have.
     pub fn delete_own(&self, group: &[u8], app_event_id: &str) -> Result<()> {
         let tx = self.c().unchecked_transaction()?;
-        tx.execute(
+        self.forget_own(group, app_event_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn forget_own(&self, group: &[u8], app_event_id: &str) -> Result<()> {
+        self.c().execute(
             "DELETE FROM delivery WHERE group_id = ?1 AND app_event_id = ?2",
             params![group, app_event_id],
         )?;
-        tx.execute(
+        self.c().execute(
             "DELETE FROM messages WHERE group_id = ?1 AND app_event_id = ?2
                AND direction = 'out'",
             params![group, app_event_id],
         )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -639,7 +770,7 @@ impl Db {
 
     pub fn deliveries(&self, group: &[u8], app_event_id: &str) -> Result<Vec<DeliveryRow>> {
         let mut st = self.c().prepare(
-            "SELECT npub, state, reason, again, updated_at FROM delivery
+            "SELECT npub, state, reason, again, updated_at, read_at FROM delivery
              WHERE group_id = ?1 AND app_event_id = ?2 ORDER BY npub",
         )?;
         let rows = st.query_map(params![group, app_event_id], |r| {
@@ -649,6 +780,7 @@ impl Db {
                 reason: r.get(2)?,
                 again: r.get::<_, i64>(3)? as u32,
                 updated_at: r.get::<_, i64>(4)? as u64,
+                read_at: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -736,6 +868,16 @@ impl Db {
             params![group, app_event_id, &npub[..], now_secs as i64],
         )?;
         Ok(())
+    }
+
+    /// Whether the user took an own message back while somebody had not got it.
+    pub fn taken_back(&self, group: &[u8], app_event_id: &str) -> Result<bool> {
+        Ok(self.c().query_row(
+            "SELECT EXISTS (SELECT 1 FROM delivery
+                 WHERE group_id = ?1 AND app_event_id = ?2 AND reason = 'cancelled')",
+            params![group, app_event_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// The recipients a message failed at, or with `all` every one of its
