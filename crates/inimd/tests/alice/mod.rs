@@ -8,6 +8,8 @@
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -66,6 +68,12 @@ impl Conn {
 
     pub fn send(&mut self, method: &str, params: &Value) {
         assert!(self.sent(method, params), "write");
+    }
+
+    /// Says that it has nothing more to ask, and still listens.
+    pub fn no_more(&self) {
+        let end = self.0.get_ref().shutdown(Shutdown::Write);
+        end.expect("shutdown");
     }
 
     fn sent(&mut self, method: &str, params: &Value) -> bool {
@@ -213,6 +221,47 @@ impl Alice {
         Daemon::start(self.tmp.path(), &self.paths)
     }
 
+    /// Bob writes these while her node runs in the simulated network: the ids
+    /// of the messages she has now.
+    pub fn hears(&mut self, texts: &[String]) -> Vec<String> {
+        let conv = hex::decode(&self.conv).expect("hex");
+        self.net.start(0).expect("alice");
+        for text in texts {
+            self.net
+                .call("bob", |n, now| {
+                    let (by, at) = (hex::encode(n.npub()), now / 1_000);
+                    let text = MarmotAppEvent::new(by, at, 9, vec![], text.clone());
+                    n.send_app_event(&conv, &text, now).map(|_| ())
+                })
+                .expect("sent");
+            self.net.run_for(60_000).expect("run");
+        }
+        self.net.crash(0);
+        let core = open(&self.paths);
+        let conn = core.for_agents().expect("db");
+        let mut st = conn
+            .prepare("SELECT app_event_id FROM messages WHERE direction = 'in' AND kind = 9 ORDER BY seq")
+            .expect("prepare");
+        let rows = st.query_map([], |r| r.get(0)).expect("rows");
+        let ids: Vec<String> = rows.map(|r| r.expect("id")).collect();
+        assert_eq!(ids.len(), texts.len());
+        ids
+    }
+
+    /// What her inimd writes down when these messages come; none runs now.
+    pub fn come<'a>(&self, ids: impl IntoIterator<Item = &'a String>) {
+        let core = open(&self.paths);
+        let conn = core.for_agents().expect("db");
+        for id in ids {
+            let e = json!({"group": self.conv, "author": self.bob, "app_event_id": id, "kind": 9});
+            inim_core::events::write(conn, now_ms(), ("message", &e.to_string())).expect("event");
+        }
+    }
+
+    pub fn token_file(&self, name: &str, token: &str) -> PathBuf {
+        token_file(self.tmp.path(), name, token)
+    }
+
     /// So many texts for Bob that those after them wait here.
     pub fn pile(&self, d: &Daemon) -> Vec<String> {
         let mut o = d.owner();
@@ -241,6 +290,16 @@ impl Alice {
         got.sort();
         got
     }
+}
+
+/// A new file with a token, in place of the one there was.
+pub fn token_file(dir: &Path, name: &str, token: &str) -> PathBuf {
+    let path = dir.join(name);
+    let _ = std::fs::remove_file(&path);
+    let mut f = std::fs::OpenOptions::new();
+    let f = f.write(true).create_new(true).mode(0o600).open(&path);
+    writeln!(f.expect("token file"), "{token}").expect("token");
+    path
 }
 
 /// A new profile `name` with a key file and an identity.
@@ -400,11 +459,16 @@ impl Kills {
 
 // ---- inim ----------------------------------------------------------------------
 
+/// A program of ours, beside `inimd`.
+pub fn program(name: &str) -> PathBuf {
+    let p = Path::new(env!("CARGO_BIN_EXE_inimd")).with_file_name(name);
+    assert!(p.exists(), "run `cargo test --workspace`");
+    p
+}
+
 /// `inim` on a profile, not started yet.
 pub fn inim_with(profile: &Path, args: &[&str]) -> Command {
-    let inim = Path::new(env!("CARGO_BIN_EXE_inimd")).with_file_name("inim");
-    assert!(inim.exists(), "run `cargo test --workspace`");
-    let mut c = Command::new(inim);
+    let mut c = Command::new(program("inim"));
     c.arg("--profile")
         .arg(profile)
         .args(args)

@@ -7,7 +7,7 @@ run 51695187946), **P6.2a** (51812659886), **P6.2b** (51832974688) **and P6.3**
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
-first CI run (those of P6.1 … P6.4 are there); results into
+first CI run (those of P6.1 … P6.5 are there); results into
 `p6-results.md`.
 
 Phase 4 gave `inimd` the methods of the node; the CLI uses them with the
@@ -55,6 +55,10 @@ found by the expert named, and measured again here.
 | R-24 | A text whose call had no answer is there twice when a program sends it again. A key written down after the text was sent, as MDK's connector does it, does not help when the program dies in between | measured: `inimd` killed 24 times while it sent; read: MDK v0.23.0 | ADR §11 (P6.2a) |
 | R-25 | Whether there is a message can be asked of the node after any crash: it stores its own messages first. So neither the event nor its tag has to be kept for a repetition, and a withdrawn text lies nowhere | read: `delivery.rs`; measured at each point of a send | ADR §11 (P6.2a) |
 | R-26 | Six texts of 200 000 characters from a contact make the answer of `messages.list` longer than a line that `inim` reads (1.2 MB; 1 MiB): the conversation cannot be shown as long as they are on the page. Found while the same was kept away from `approvals.list` | measured | P6.4: a page is limited by size too (row SF9) |
+| R-27 | Codex cuts a tool's result of more than 40 000 bytes out in the middle, Claude Code shows the beginning of one with more than 50 000 characters: the marks around somebody else's words may be what is gone | read 2026-12-28: [outflank](https://outflank.nl/blog/2026/09/30/mcp-design), [Claude Code](https://code.claude.com/docs/en/mcp) | ADR §13: 32 KiB at most, in pieces (row MC6) |
+| R-28 | Which part of a result a model sees is another in each program: `structuredContent`, `content`, or the second only of an error | read, the same places | ADR §13: both say the same (row MC5) |
+| R-29 | **`inim approvals` did not show tag characters:** a text with words that only a model reads looked harmless to whoever said yes to it | tried out; [arXiv 2607.05744](https://arxiv.org/abs/2607.05744) | ADR §13: `inim` writes them out, `inim-mcp` counts them (row MC14) |
+| R-30 | A wait that a program gives up would go on until its time is over, and hold one of the eight connections of the token | read: `events.rs` | ADR §13: whoever gives up ends the connection (row MC8) |
 
 ## 3. Patches
 
@@ -66,7 +70,7 @@ found by the expert named, and measured again here.
 | **P6.3a approvals** (**complete**) | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
 | **P6.3b an agent with contacts of its own** (**complete**) | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
 | **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2). It stands on P5.5, whose methods, fields and events are in version 1 from the start | P6.3b | AC-P6-D01, D02, D08 |
-| **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
+| **P6.5 MCP** | crate `inim-mcp`: eleven tools over standard input and output; `inim` shows what nobody sees in a text; the part on MCP in the guide | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
 The order is the first expert's, with P6.2 and P6.3 in two parts each: sending
@@ -249,7 +253,7 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | second expert | the owner's consent to use a new invitation of a contact (P5.5) is a parameter of its own, `again`, and `agent_gate.rs` refuses it to an agent. Done with P5.5 (row AA7) | ADR §4 |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
-| first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
+| first expert | `inim-mcp` in the list of job `msrv`: it builds on 1.90, and with his consent the patch puts it there itself | P6.5 |
 | first expert | the stand | P6.6 |
 
 ## 6. Risks
@@ -721,3 +725,64 @@ inim resend CONV MESSAGE
   changes nothing is asked again.
 - A debug build of `inimd` refuses its own answer when the tables do not have
   it. A new field, word, reason or event is added to `api.rs` first.
+
+## 13. P6.5 — design
+
+Decision and reasons: ADR-015 §13. Rows MC1 … MC15.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-mcp/src/main.rs` | new | the options, the token at the start, standard input that says when it ends |
+| `inim-mcp/src/server.rs` | new | a call of a tool to `inimd` and back; the waits; errors |
+| `inim-mcp/src/tools.rs` | new | the table of the tools, what a model reads of them, which parameters they take |
+| `inim-mcp/src/shape.rs` | new | how long an answer may be |
+| `inim-ipc/src/program.rs` | new | the connection of a program with a token: out of `inim agent`, which uses it now, as the commands with `--token-file` do |
+| `inim-ipc/src/unseen.rs` | new | the characters of a text that nobody sees |
+| `inim-ipc/src/schema.rs`, `agents.rs` | changed | the schema of parameters alone; the form of a token |
+| `inim-cli/src/agent.rs`, `main.rs` | changed | over `program.rs`; what nobody sees is written out |
+| `docs/agent-guide.md` | changed | "From an AI program: MCP", its table of tools written by a test |
+
+`inimd` and the API do not change. No migration.
+
+### Command line
+
+```text
+inim-mcp --token-file FILE [--socket PATH | --profile DIR]
+```
+
+`INIM_TOKEN_FILE`, `INIM_SOCKET` and `INIM_PROFILE` say the same, as for `inim`.
+
+### Limits
+
+| | |
+|---|---|
+| a result | 32 KiB of JSON |
+| a text beside others, a text alone | 8 KiB, 24 KiB of JSON, then `rest_from` |
+| rows if nothing is said, at most | 50, 200; of events 100, 100 |
+| recipients of a text that are shown | 32, those it failed at first |
+| a wait if nothing is said, at most | 25 s, 50 s |
+| waits at a time | 4 |
+| until the list of tools comes without `inimd` | 0.5 s |
+| a line that comes in | 2 MiB |
+| the descriptions: of one tool, of the server, everything | 1000 bytes, 1000 bytes, 12 000 bytes |
+
+### Traps
+
+- A wait that was ended from here must not be made again, though it only reads:
+  the connection ends in the same way when `inimd` dies.
+- `wait_events` without a place begins with the first event there is, up to
+  30 days back. A model that calls the tool so wants what comes: it gets the
+  place where the log ends.
+- `last` of `wait_events` goes with no other parameter, so where there is no
+  room for all of the last events fewer *last* ones are asked for.
+- The place where a text is cut is one of its own bytes, and never inside a
+  character; how much of it fits depends on how JSON writes it.
+- What a program shows its model is not what goes over the pipe. Nothing may
+  be in one of the two places only.
+- `null` for a parameter is left out: some programs send it for whatever their
+  model did not say. A name that the tool does not have is refused with those
+  it has, and the model mends its call.
+- A test that starts `inim-mcp` from another crate finds it beside `inimd`:
+  `cargo test --workspace` builds it, since it has tests of its own.

@@ -130,7 +130,7 @@ impl MethodSpec {
     }
 
     /// The answer, that of a call that waits for a yes included.
-    fn answers(&self) -> Vec<Ty> {
+    pub fn answers(&self) -> Vec<Ty> {
         let mut out = match self.gives {
             Ty::Any(all) => all.to_vec(),
             one => vec![one],
@@ -435,6 +435,11 @@ fn said(v: Value, says: &str) -> Value {
     };
     v["description"] = json!(says);
     v
+}
+
+/// JSON Schema of an object with these fields, as parameters are given.
+pub fn parameters(fields: &[Field]) -> Value {
+    Shapes(BTreeMap::new()).object(fields, Side::Given)
 }
 
 fn error_json(e: &ErrorSpec) -> Value {

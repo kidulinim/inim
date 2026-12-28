@@ -433,6 +433,8 @@ pub struct NoParams {}
 pub mod agents;
 mod node;
 pub mod number;
+pub mod program;
+pub mod unseen;
 pub use node::*;
 
 /// Parses `params` (absent = `{}`) into `T`.
@@ -535,6 +537,41 @@ struct InResponse {
     error: Option<RpcError>,
 }
 
+/// A call as a line. It may hold a secret.
+fn request_line<P: Serialize>(
+    id: u64,
+    method: &str,
+    params: &P,
+) -> Result<Zeroizing<Vec<u8>>, ClientError> {
+    let r = OutRequest {
+        jsonrpc: "2.0",
+        id,
+        method,
+        params,
+    };
+    let line = serde_json::to_vec(&r).map_err(|e| ClientError::Protocol(e.to_string()))?;
+    let mut line = Zeroizing::new(line);
+    line.push(b'\n');
+    if line.len() > MAX_LINE {
+        return Err(ClientError::Protocol("request too large".into()));
+    }
+    Ok(line)
+}
+
+/// What the answer to call `id` says.
+fn read_answer(line: &[u8], id: u64) -> Result<Value, ClientError> {
+    let r: InResponse =
+        serde_json::from_slice(line).map_err(|e| ClientError::Protocol(e.to_string()))?;
+    if r.id.as_u64() != Some(id) {
+        return Err(ClientError::Protocol("response id mismatch".into()));
+    }
+    match (r.result, r.error) {
+        (_, Some(e)) => Err(ClientError::Rpc(e)),
+        (Some(r), None) => Ok(r),
+        (None, None) => Err(ClientError::Protocol("response without result".into())),
+    }
+}
+
 /// The rows of an answer that is a list ([`PageParams`]).
 pub fn list_of(answer: &Value) -> &[Value] {
     let lists = answer.as_object().into_iter().flatten();
@@ -587,30 +624,8 @@ impl Client {
     pub fn call<P: Serialize>(&mut self, method: &str, params: &P) -> Result<Value, ClientError> {
         let id = self.next_id;
         self.next_id += 1;
-        let mut line = Zeroizing::new(
-            serde_json::to_vec(&OutRequest {
-                jsonrpc: "2.0",
-                id,
-                method,
-                params,
-            })
-            .map_err(|e| ClientError::Protocol(e.to_string()))?,
-        );
-        line.push(b'\n');
-        if line.len() > MAX_LINE {
-            return Err(ClientError::Protocol("request too large".into()));
-        }
-        self.send_line(&line)?;
-        let resp: InResponse = serde_json::from_slice(&self.next_line()?)
-            .map_err(|e| ClientError::Protocol(e.to_string()))?;
-        if resp.id.as_u64() != Some(id) {
-            return Err(ClientError::Protocol("response id mismatch".into()));
-        }
-        match (resp.result, resp.error) {
-            (_, Some(e)) => Err(ClientError::Rpc(e)),
-            (Some(r), None) => Ok(r),
-            (None, None) => Err(ClientError::Protocol("response without result".into())),
-        }
+        self.send_line(&request_line(id, method, params)?)?;
+        read_answer(&self.next_line()?, id)
     }
 
     /// A list from its beginning, page after page, up to `most` rows: the

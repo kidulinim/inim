@@ -13,6 +13,7 @@ members = [
     "inim-ipc",
     "inimd",
     "inim-cli",
+    "inim-mcp",
     "inim-mls",
     "inim-wire",
     "inim-node",
@@ -89,6 +90,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time", "process"] }
 clap = { version = "4.5", features = ["derive", "env"] }
+# MCP over standard input and output (inim-mcp, Phase 6 patch P6.5): without
+# its default features there is no HTTP, TLS or socket in it. An exact version:
+# it moves fast (ADR-015 §13).
+rmcp = { version = "=3.17.1", default-features = false, features = ["server", "transport-io"] }
+# CancellationToken, as rmcp hands them out.
+tokio-util = "0.7"
 rpassword = "7"
 rustix = { version = "1", features = ["process", "fs"] }
 tempfile = "3"

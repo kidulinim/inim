@@ -430,7 +430,8 @@ fn sf21_the_guide() {
     for e in ERRORS {
         table += &format!("| `{}` | {} | {} |\n", e.code, e.says, e.then);
     }
-    let (from, to) = ("see api/README.md -->\n", "<!-- end of errors -->");
+    let from = "<!-- errors: written by the test, see api/README.md -->\n";
+    let to = "<!-- end of errors -->";
     let (head, rest) = guide.split_once(from).expect("where it begins");
     let (is, tail) = rest.split_once(to).expect("where it ends");
     if is != table && std::env::var_os("INIM_WRITE_API").is_some() {
@@ -450,8 +451,9 @@ fn sf21_the_guide() {
         .map(str::to_owned)
         .collect();
     known.extend(CAPABILITIES.iter().map(|c| c.as_str().to_owned()));
-    // of the program `inim`, of files, and of JSON-RPC
+    // of the program `inim`, of files, of JSON-RPC, and of `inim-mcp`
     known.extend(["helper.token", "inimd.sock", "own", "error.data.code"].map(str::to_owned));
+    known.extend(["hidden", "rest_from"].map(str::to_owned));
     let mut seen = 0;
     let prose: String = {
         let mut inside = false;
@@ -465,7 +467,8 @@ fn sf21_the_guide() {
     for name in prose.split('`').skip(1).step_by(2) {
         let name = name.trim_end_matches(": 0").trim_end_matches(": true");
         let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.".contains(c);
-        if name.is_empty() || !name.chars().all(is_name) {
+        // the tools: `mc13_the_table` in crates/inim-mcp
+        if name.is_empty() || name.starts_with("inim_") || !name.chars().all(is_name) {
             continue;
         }
         seen += 1;

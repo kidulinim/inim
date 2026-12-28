@@ -91,6 +91,19 @@ pub enum Form {
     Either,
 }
 
+/// What every token of an agent begins with.
+pub const TOKEN_PREFIX: &str = "inim-agent-v1.";
+
+/// Whether `s` has the form of an agent's token: the prefix, 8 and 32 bytes in
+/// hex. The core makes them, and it alone knows whether one is good.
+pub fn is_token(s: &str) -> bool {
+    let hex = |s: &str, n: usize| {
+        s.len() == 2 * n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let parts = s.strip_prefix(TOKEN_PREFIX).and_then(|s| s.split_once('.'));
+    parts.is_some_and(|(id, secret)| hex(id, 8) && hex(secret, 32))
+}
+
 /// Who may call a method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {

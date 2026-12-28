@@ -6,7 +6,8 @@ implemented by patch P6.1, and the event rows of §10. §11 is implemented by
 patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
 (2026-12-25), and an agent's own conversations (§4) by P6.3b, by the rule of
 both experts (2026-12-27). §12 is implemented by patch P6.4 (2026-12-28), which
-also brought the limits by size (§7). §13 says where P6.5 goes.
+also brought the limits by size (§7). §13 is implemented by patch P6.5
+(2026-12-28).
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -82,7 +83,8 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
    them. A trial server builds on Rust 1.90, answers `server/discover` and
    calls without `initialize`, and serves clients that still send
    `initialize` with no extra code. An error number of ours goes out
-   unchanged if it is handed to `rmcp` as an error.
+   unchanged if it is handed to `rmcp` as an error. (P6.5 takes 3.17.1: the
+   same 26 packages.)
 10. **A directory is as safe as what lies above it.** With the directory
     itself right (own, 0750) but its parent writable for a group, a user of
     that group renamed it, put one of his own in its place and got the `hello`
@@ -116,6 +118,28 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
     breaking who reads them ([AIP-158](https://google.aip.dev/158)). Beyond
     2^53 − 1 a JSON number is not safe with every reader
     ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) §2.2).
+16. **What programs do with the tools of a server** (read 2026-12-28).
+    Claude Code shows its model `structuredContent` of a result and `content`
+    of an error, puts more than 50 000 characters into a file of which the
+    model sees the beginning, and cuts descriptions at 2048 characters
+    ([MCP in Claude Code](https://code.claude.com/docs/en/mcp)). Codex cuts a
+    result of more than 40 000 bytes out *in the middle*, keeps 1000 bytes of a
+    description, takes a hint that is missing for the worst case, runs what
+    only reads without asking and side by side, and gives a call up after 60 s
+    ([outflank](https://outflank.nl/blog/2026/09/30/mcp-design),
+    [Codex](https://learn.chatgpt.com/docs/extend/mcp)). Others show `content`
+    alone. All of them allow and forbid tools by name.
+17. **A model reads what no person sees.** Tag characters (U+E0000 … U+E007F)
+    are letters to it and nothing to the reader, and texts with orders in them
+    get past people ([arXiv 2607.05744](https://arxiv.org/abs/2607.05744)).
+    INIM's names and notes cannot hold them (ADR-005); the text of a message
+    can. `inim` showed them as nothing, also in a text that waits for a yes.
+18. **MCP can wake an agent, in some programs.** The extension
+    [Events](https://modelcontextprotocol.io/extensions/events/overview)
+    (SEP-3415, final; the extension is in beta) has a client subscribe to what
+    happens at a server, with cursors, and without the model. In December 2026
+    Claude Code has it behind a switch, and OpenCode and Docker Agent have it
+    ([who has what](https://modelcontextprotocol.io/extensions/client-matrix)).
 
 ## Decision
 
@@ -731,33 +755,79 @@ errors is written from the tables.
 
 ### 13. MCP (P6.5)
 
-A new crate `inim-mcp`: one MCP server over stdio for one token. It is a
-client of the socket like any other, reads the token from a file named in its
-environment, and refuses the owner token. What the token may not do, the
-server cannot do either.
+A crate of its own, `inim-mcp`: one MCP server on standard input and output,
+for one token. It is a client of the socket as `inim agent` is, with the same
+connection (`inim-ipc/src/program.rs`): made when it is needed, and anew after
+a restart of `inimd` with the token that is then in the file. It has no rights
+and no rules of its own. What the token may not do, it cannot do either.
 
-- **Versions**: 2026-07-28 and the older ones with `initialize`. In October
-  2026 the new one was confirmed for two clients only, Claude Code and GitHub
-  Copilot CLI ([overview](https://mcpstepbystep.com/learn/mcp-client-support)),
-  and `rmcp` serves both without code of ours. `server/discover` and
-  `tools/list` answer at once, also when `inimd` does not run or the profile
-  is locked.
-- **Tools**: the eight of spec §10.4; of them those the token allows, and all
-  eight as long as that cannot be asked.
-- **Errors of INIM are results of the tool** (`isError: true`, with our code
-  by name and `retry_after_s`), as MCP has it for what a model can act on
-  ([tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling)).
-  No number of ours leaves through MCP.
-- **Waiting**: `inim_wait_events` waits 25 s by default and 50 at most; a
-  client may cut a call off after 60 (the default of
-  [Codex](https://learn.chatgpt.com/docs/extend/mcp)).
+- **Versions**: 2026-07-28 and the four before it, which begin with
+  `initialize`; `rmcp` serves both without code of ours. Claude Code asks in
+  the new way, most others in the old one.
+- **It answers at once** who it is and what it can, also when `inimd` does not
+  run, does not answer or has a locked profile: some programs wait a second for
+  the list, and all give up at some time. A call then says `unavailable` or
+  `locked`, and when to come back.
+- **One deed, one tool**, because programs allow tools by their names: the
+  eight of spec §10.4, and `inim_message`, `inim_send_again` and
+  `inim_withdraw`, without which a model could not read a long text to its end
+  or do anything about a text that failed. Each is one method of the API with
+  that method's parameters, under their names; the schemas are made of the
+  tables of §12. All eleven take 11 kB of every conversation.
+  - Two parameters are left out: `service`, which no agent may use, and
+    `auto_accept`, because letting in whoever comes is not a model's to decide.
+    One has to be given that the API leaves open: `idempotency_key`. A model
+    that gets no answer calls again. And `inim_wait_events` without a place
+    begins now, where the API begins with the first event there is.
+  - No tool says yes to anything (`approvals.resolve`, `requests.accept`) and
+    none looks after contacts. A program that is to do that uses the API.
+- **A program is shown the tools its token has a right for**, and all of them
+  as long as nobody can say which. The list holds for a minute; a program of
+  the old kind asks again when it connects again.
+- **An answer is the one of `inimd`, word for word**, once in `content` and
+  once in `structuredContent` (fact 16). Four things are added for a model,
+  each in a field of its own: `text_bytes` and `rest_from` beside a text that
+  is cut, `hidden` (below), and how many there are where not all are shown
+  (`recipients`, `rights_not_shown`).
+- **No result is longer than 32 KiB.** Where a program cuts, the marks around
+  somebody else's words may be what is gone. Fewer rows are asked for until
+  they fit, `next` says where to go on, and nothing is lost; a text ends after
+  8 KiB beside others and after 24 KiB alone, and goes on from `rest_from`.
 - **Texts are quoted.** A message, a name, a note is a JSON string in a field
   of its own, never in the running text of an answer, with `untrusted: true`
-  when it came from somebody else; the tool's description says that it is
-  data. Own messages are quoted the same way: `untrusted: false` says only
-  that a text left this profile, not that the owner wrote it.
+  when it came from somebody else; the description of each such tool says that
+  it is data and not an instruction, and so do the instructions of the server.
+  Own messages are quoted the same way: `untrusted: false` says only that a
+  text left this profile, not that the owner wrote it.
+- **What no person sees is counted** (fact 17): `hidden` beside a text says how
+  many characters of it are tags outside a flag, selectors one after the other,
+  joiners where nothing is joined, or without any width. The text itself stays
+  as it was written. And `inim` writes them out where it shows a text, so that
+  whoever says yes to one sees all that goes.
+- **Errors of INIM are results of the tool** (`isError: true`), as MCP has it
+  for what a model can act on
+  ([tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling)):
+  our code by name, the reason, when to come back, and in `then` what the guide
+  says to do. Wrong parameters are such errors too. No number of ours leaves
+  through MCP (fact 8). A call that waits for a yes is no error: its state is
+  `needs_approval`.
+- **Waiting**: `inim_wait_events` waits 25 s if nothing is said and 50 at most
+  (fact 16). Each wait has a connection of its own, four at a time; everything
+  else goes on meanwhile. Whoever gives a wait up ends that connection, so
+  nothing is left waiting in `inimd`.
+- **Once.** A call whose answer was lost with the connection is made once more
+  if that does no harm: whatever reads, a text under its key, taking back.
+  Making an invitation is not, and says `connection_lost`. A call that is given
+  up before its turn is not made.
+- **The hints** say of every tool whether it only reads, takes something away,
+  does nothing the second time, and reaches other people. None is left out.
+- **The token** comes from a file (`--token-file`, `INIM_TOKEN_FILE`). The
+  owner's is refused at the start, with status 2. If the owner's token can be
+  read beside the socket, the server says on its standard error that rights do
+  not hold back a program with a shell (T3).
+- **It ends with its input**, at once, whatever it waits for.
 - **No network**: features `server` and `transport-io` only; a test fails when
-  an HTTP, TLS or socket crate appears in the lock file through it.
+  an HTTP, TLS or socket crate comes into it.
 
 ### 14. Files and services (Phase 9 and 9b; spec v0.13 §10.5)
 
@@ -833,6 +903,9 @@ What a contact's service or file says is that contact's text: `untrusted: true`.
     as well.
 - **Android (Phase 7):** no agent socket; agents there are apps, and need a
   way of their own.
+- **MCP Events** (fact 18): `inim-mcp` could offer the event `message` to
+  programs that subscribe, from INIM's own log with its places. Then no model
+  has to sit in a call to hear of a message. A patch of its own.
 
 ## Rejected
 
@@ -884,6 +957,18 @@ What a contact's service or file says is that contact's text: `untrusted: true`.
 - **Answering a call without an `id`:** the standard forbids it, and libraries
   take the answer for an error of ours.
 - **Searching foreign texts for instructions:** see "Quoting is no wall".
+- **One MCP tool for every method:** programs allow tools by name, so whoever
+  allows reading would have allowed everything; and a model would have to know
+  the API.
+- **Describing the answers of the tools to MCP** (`outputSchema`): as much again
+  in every conversation, and programs that check answers against it would refuse
+  what a later version adds.
+- **Taking out what nobody sees:** a text is what was written, and a program
+  that hands it on would hand on another. It is counted.
+- **Claude Code's channels** for incoming messages: one program's own way, in
+  preview, and open only to servers on its list
+  ([reference](https://code.claude.com/docs/en/channels-reference)). MCP has a
+  common one now (fact 18).
 
 ## Verification
 
@@ -892,7 +977,8 @@ in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
 ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, and
 P6.3a: rows AP1 … AP18, killed too. P6.3b: rows OW1 … OW16, each case with both
 orders of the npubs where that decides. P6.4: rows SF1 … SF22, thousands of
-lines and calls made at random among them. Register rows: AC-P6-D05 and D07 close
+lines and calls made at random among them. P6.5: rows MC1 … MC15, with a client
+written for the test, which sees what goes over the pipe. Register rows: AC-P6-D05 and D07 close
 with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25
 with P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
 AC-MVP-09 on the stand with P6.6.

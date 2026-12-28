@@ -13,7 +13,7 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 |---|---|---|
 | Rust edition | 2024 | PINNED (specification §4) |
 | Rust toolchain | **1.97.1** — the MDK tag's (`rust-toolchain.toml` at `v0.23.0`); `crates/rust-toolchain.toml` | PINNED with the MDK tag (ADR-001) |
-| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inim-i2cp`, `inim-els`, `inim-transport-api`, `inim-transport`, `inim-cli`); `inim-mls`, `inim-node`, `inimd` (hosts the node since Phase 4 WP5b) 1.97 | CI job `msrv` |
+| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inim-i2cp`, `inim-els`, `inim-transport-api`, `inim-transport`, `inim-cli`, `inim-mcp`); `inim-mls`, `inim-node`, `inimd` (hosts the node since Phase 4 WP5b) 1.97 | CI job `msrv` |
 
 ## Marmot / MLS engine (ADR-001, accepted)
 
@@ -82,7 +82,7 @@ dependencies as resolved on 2026-12-14:
 
 | Crate | Version | Use |
 |---|---|---|
-| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous); `inim-i2cp`'s async clients, behind its feature `client` (2026-12-18: without it `inim-i2cp` has no tokio, as `inim-node` and `inim-transport-api` use it); `inim-transport` (2026-12-19, Phase 4 WP3: one task per local Destination; no new package); feature `process` (2026-12-20, Phase 4 WP5a: `inimd` runs the router as its child; no new package) |
+| `tokio` | 1.52.1 | daemon runtime (inimd only; inim-core is synchronous); `inim-i2cp`'s async clients, behind its feature `client` (2026-12-18: without it `inim-i2cp` has no tokio, as `inim-node` and `inim-transport-api` use it); `inim-transport` (2026-12-19, Phase 4 WP3: one task per local Destination; no new package); feature `process` (2026-12-20, Phase 4 WP5a: `inimd` runs the router as its child; no new package); `inim-mcp` (2026-12-28, Phase 6 P6.5) |
 | `clap` | 4.6.1 | CLI / daemon arguments |
 | `serde` / `serde_json` | 1.0.228 / 1.0.157 | JSON-RPC (local IPC) |
 | `argon2` | 0.5.3 | passphrase KDF |
@@ -101,6 +101,8 @@ dependencies as resolved on 2026-12-14:
 | `ed25519-dalek` | 3.0.0 | `inim-i2cp`: the I2P Destination's signing key (sig type 7): SessionConfig, plain LeaseSet2 and Datagram2 signatures; verification of received Datagram2 (added 2026-12-17, Phase 4 WP1; the version OpenMLS's RustCrypto provider locks, no new package in `Cargo.lock`) |
 | `x25519-dalek` | 3.0.0 | `inim-i2cp`: the Destination's and LeaseSet's X25519 keys (crypto type 4), feature `static_secrets` (added 2026-12-17, same lock rule); `inim-els`: DH client authorisation of the Encrypted LeaseSet2; `inim-wire`: the usable-key rule of the contact objects (top bit, small order; added 2026-12-18, Phase 4 WP4) |
 | `curve25519-dalek` | 5.1.0 | `inim-els`: RedDSA key blinding of the Encrypted LeaseSet2 (sig type 11, ADR-018 C-2): scalar arithmetic mod ℓ and point addition; features `alloc`, `zeroize`, `precomputed-tables` (added 2026-12-18, Phase 4 WP2; already locked under `ed25519-dalek`/`x25519-dalek`, no new package in `Cargo.lock`) |
+| `rmcp` | **=3.17.1** | `inim-mcp` only: the MCP server, features `server` and `transport-io` and nothing else, so no HTTP, TLS or socket (row MC12; added 2026-12-28, Phase 6 P6.5, ADR-015 §13). Apache-2.0, Rust 1.88, github.com/modelcontextprotocol/rust-sdk tag `rmcp-v3.17.1`. It moves with the protocol, so an exact version. New in `Cargo.lock` with it, all MIT, Apache-2.0 or Unlicense: `dyn-clone`, `equivalent`, `futures` and its eight parts, `indexmap`, `jiff` and its two, `portable-atomic` and `-util`, `ref-cast` and `-impl`, `schemars` and `_derive`, `serde_derive_internals`, `slab`, `tokio-util`, `unicode-general-category` |
+| `tokio-util` | 0.7.20 | `inim-mcp`: the cancellation tokens `rmcp` hands out (added 2026-12-28, Phase 6 P6.5) |
 | `chacha20` | 0.9.1 | `inim-els`: the two ChaCha20 layers and the client cookies of the Encrypted LeaseSet2 (RFC 7539, counter 1 as i2pd), feature `zeroize` (added 2026-12-18; already locked under `chacha20poly1305`, no new package) |
 
 Test-only tooling: `python3` (standard library only) runs the independent

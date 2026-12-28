@@ -25,6 +25,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
+use inim_ipc::program::{CALL_TIMEOUT, NoWay};
+use inim_ipc::unseen::unseen;
 use inim_ipc::{
     API_VERSION, BoxReadingParams, BoxScreenParams, Client, ClientError, DescribeParams,
     EnrollmentParams, ExportIdentityParams, HelloParams, IdParams, ImportIdentityParams,
@@ -555,10 +557,17 @@ impl From<ClientError> for Fail {
     }
 }
 
+impl From<NoWay> for Fail {
+    fn from(e: NoWay) -> Self {
+        match e {
+            NoWay::Token(e) => Fail::Other(e),
+            NoWay::NotRunning(e) => Fail::NotRunning(e),
+            NoWay::Hello(e) => e.into(),
+        }
+    }
+}
+
 const CLIENT_NAME: &str = concat!("inim-cli/", env!("CARGO_PKG_VERSION"));
-/// Unlock with the default Argon2id parameters takes about a second; a slow
-/// device may take longer.
-const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn profile_dir(cli: &Cli) -> Result<PathBuf, Fail> {
     cli.profile
@@ -612,38 +621,10 @@ impl Access {
                     client: CLIENT_NAME.to_owned(),
                     api_version: Some(API_VERSION),
                 };
-                connect_agent(token, socket, hello).map(|(c, _)| c)
+                Ok(inim_ipc::program::connect(token, socket, hello)?.0)
             }
         }
     }
-}
-
-/// The token in `file`, if it has the form of an agent's: the owner's is not
-/// used by mistake.
-fn token_in(file: &Path) -> Result<Zeroizing<String>, Fail> {
-    let t =
-        inim_ipc::read_token(file).map_err(|e| Fail::Other(format!("{}: {e}", file.display())))?;
-    if !inim_core::agents::is_token(&t) {
-        return Err(Fail::Other(format!(
-            "{}: this is not an agent's token",
-            file.display()
-        )));
-    }
-    Ok(t)
-}
-
-/// A connection with the token in the file `token`, and what inimd answered
-/// to `hello`.
-fn connect_agent(
-    token: &Path,
-    socket: &Path,
-    mut hello: HelloParams,
-) -> Result<(Client, Value), Fail> {
-    hello.token.push_str(&token_in(token)?);
-    let mut c = Client::connect(socket, CALL_TIMEOUT)
-        .map_err(|e| Fail::NotRunning(format!("no inimd at {} ({e})", socket.display())))?;
-    let answer = c.call("hello", &hello)?;
-    Ok((c, answer))
 }
 
 fn connect(dir: &Path) -> Result<Client, Fail> {
@@ -1390,18 +1371,22 @@ fn say_missed(v: &Value) {
 
 // ---- text output -----------------------------------------------------------------
 
-/// Text from others (and anything shown in a terminal) without control or
-/// bidirectional-override characters: they could rewrite the screen.
+/// Text from others (and anything shown in a terminal): control and
+/// bidirectional-override characters, which could rewrite the screen, and
+/// those nobody would see are written out. Whoever says yes to a text sees all
+/// that goes.
 fn clean(t: &str) -> String {
-    t.chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
-                format!("\\u{{{:x}}}", c as u32)
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    let mut unseen = unseen(t).into_iter().map(|(i, _)| i).peekable();
+    let mut out = String::with_capacity(t.len());
+    for (i, c) in t.char_indices() {
+        let turns = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if unseen.next_if_eq(&i).is_some() || c.is_control() || turns {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// An untrusted text field (`{text, untrusted}`) as shown.
@@ -1862,6 +1847,43 @@ mod tests {
         assert_eq!(clean("x\ny\r"), "x\\u{a}y\\u{d}");
         assert_eq!(clean("\u{202e}evil"), "\\u{202e}evil");
         assert_eq!(clean("\u{2066}i\u{2069}"), "\\u{2066}i\\u{2069}");
+    }
+
+    /// MC14: what nobody would see is written out, and nothing else.
+    #[test]
+    fn mc14_shown() {
+        let family = "👩\u{200d}👧 ❤\u{fe0f} می\u{200c}خواهم";
+        assert_eq!(clean(family), family);
+        assert_eq!(
+            clean("ok\u{e006e}\u{e006f} wo\u{200b}rd"),
+            "ok\\u{e006e}\\u{e006f} wo\\u{200b}rd"
+        );
+    }
+
+    /// What `inim-mcp` knows without the core is what the core knows.
+    #[test]
+    fn mc10_the_same_places() {
+        let core = inim_core::profile::default_profile_dir().expect("a home");
+        let core = inim_core::ProfilePaths::new(core);
+        assert_eq!(inim_ipc::program::socket_of(None), Some(core.socket()));
+        let dir = PathBuf::from("/a/b");
+        let core = inim_core::ProfilePaths::new(&dir);
+        assert_eq!(inim_ipc::program::socket_of(Some(dir)), Some(core.socket()));
+        assert_eq!(core.token(), core.socket().with_file_name("ipc.token"));
+        let good = format!("inim-agent-v1.{}.{}", "0a".repeat(8), "9f".repeat(32));
+        for (t, is) in [
+            (good.as_str(), true),
+            (&good[..good.len() - 1], false),
+            (&good.to_uppercase(), false),
+            (&good.replacen('.', "", 1), false),
+            (&good.replace('9', "g"), false),
+            (&format!("{good}0"), false),
+            (&"ab".repeat(32), false),
+            ("", false),
+        ] {
+            assert_eq!(inim_core::agents::is_token(t), is, "{t}");
+            assert_eq!(inim_ipc::agents::is_token(t), is, "{t}");
+        }
         let e = serde_json::json!({ "id": 3, "at": 1, "type": "message", "group": "ab",
                                     "note": "x\u{1b}y" });
         let line = event_line(&e);

@@ -19,7 +19,8 @@ use inim_ipc::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Interest};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use zeroize::Zeroizing;
@@ -589,6 +590,19 @@ fn agent_of(who: &Option<Who>) -> String {
     }
 }
 
+/// Returns when the program at the other end has gone, for a call that only
+/// waits: what it brought would be nobody's, and until its time is over it
+/// would hold a connection. Never, if the next call is there already.
+async fn has_left(r: &mut BufReader<OwnedReadHalf>, w: &OwnedWriteHalf) {
+    if matches!(r.fill_buf().await, Ok(more) if !more.is_empty()) {
+        std::future::pending::<()>().await;
+    }
+    // It may only have said that it has nothing more to ask.
+    while !matches!(w.ready(Interest::WRITABLE).await, Ok(r) if r.is_write_closed()) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn handle_conn(
     stream: UnixStream,
     d: Arc<Daemon>,
@@ -705,21 +719,27 @@ async fn handle_conn(
             Some(Who::Agent(c)) => Some((c.id, c.end.clone())),
         };
         let method = req.method.clone();
-        let (res, end) = match agent {
-            None => (dispatch(&d, &method, req.params).await, false),
-            Some((agent, mut end)) => {
-                let a = tokio::select! {
-                    biased;
-                    // Revoked while it waited. A job the node has begun is
-                    // finished all the same.
-                    _ = end.changed() => agents::Answer {
-                        result: Err(RpcError::unauthorized()),
-                        end: true,
-                    },
-                    a = agents::call(&d, agent, &method, req.params) => a,
-                };
-                (a.result, a.end)
+        let answered = async {
+            match agent {
+                None => (dispatch(&d, &method, req.params).await, false),
+                Some((agent, mut end)) => {
+                    let a = tokio::select! {
+                        biased;
+                        // Revoked while it waited. A job the node has begun is
+                        // finished all the same.
+                        _ = end.changed() => agents::Answer {
+                            result: Err(RpcError::unauthorized()),
+                            end: true,
+                        },
+                        a = agents::call(&d, agent, &method, req.params) => a,
+                    };
+                    (a.result, a.end)
+                }
             }
+        };
+        let (res, end) = tokio::select! {
+            a = answered => a,
+            () = has_left(&mut r, &w), if method == "wait_events" => break,
         };
         // Method name and outcome code only: never parameters or results.
         tracing::debug!(

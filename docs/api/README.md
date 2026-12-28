@@ -42,12 +42,15 @@ Another version is another number in `hello`: a program that says
 2. Write the files:
 
    ```sh
-   INIM_WRITE_API=1 cargo test -p inim-ipc
+   INIM_WRITE_API=1 cargo test -p inim-ipc -p inim-mcp
    ```
 
-   It also writes the table of errors in the guide.
+   It also writes the tables of errors and of tools in the guide.
 3. Look at the difference of `v1.txt`: it may only have grown. The test refuses
    to write a file that lacks a line it had. Until the first release a line can
    be taken out by hand; after it, never.
 4. Let a test see it: `sf6_every_answer` fails as long as a field in the table
    is in no answer, `sf6_every_event` as long as an event is in no node.
+5. A method that agents may call, or a parameter of one that is a tool, is also
+   a question for `inim-mcp`: `mc4_the_tools` asks for a tool, or for a line
+   that says why there is none.

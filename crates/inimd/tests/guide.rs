@@ -1,7 +1,9 @@
-//! Row SF20 of docs/plans/p6-test-matrix.md: the examples of
+//! Rows SF20 and MC13 of docs/plans/p6-test-matrix.md: the examples of
 //! docs/agent-guide.md do what it says.
 
 mod alice;
+#[path = "../../inim-mcp/tests/client/mod.rs"]
+mod client;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -12,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::alice::*;
+use crate::client::Mcp;
 
 const GUIDE: &str = include_str!("../../../docs/agent-guide.md");
 
@@ -165,8 +168,8 @@ fn sf20_the_commands() {
     let stop = || drop(sh("inim daemon stop"));
     let _stop = Stop(&stop);
     let run = |script: &str| said(sh(script), 0);
-    let [begin, alone] = &blocks("sh")[..] else {
-        panic!("two scripts");
+    let [begin, _mcp, alone] = &blocks("sh")[..] else {
+        panic!("three scripts");
     };
     run(alone);
     run(begin);
@@ -224,42 +227,7 @@ impl Drop for Bot {
 #[test]
 fn sf20_the_program() {
     let mut a = Alice::new(942);
-    // Bob writes three times while her node runs in the simulated network
-    let conv = hex::decode(&a.conv).expect("hex");
-    a.net.start(0).expect("alice");
-    for k in 0..3 {
-        a.net
-            .call("bob", |n, now| {
-                let text = MarmotAppEvent::new(
-                    hex::encode(n.npub()),
-                    now / 1_000,
-                    9,
-                    vec![],
-                    format!("text {k}"),
-                );
-                n.send_app_event(&conv, &text, now).map(|_| ())
-            })
-            .expect("sent");
-        a.net.run_for(60_000).expect("run");
-    }
-    a.net.crash(0);
-    let ids: Vec<String> = {
-        let core = open(&a.paths);
-        let conn = core.for_agents().expect("db");
-        let mut st = conn
-            .prepare("SELECT app_event_id FROM messages WHERE direction = 'in' AND kind = 9 ORDER BY seq")
-            .expect("prepare");
-        let rows = st.query_map([], |r| r.get(0)).expect("rows");
-        rows.map(|r| r.expect("id")).collect()
-    };
-    assert_eq!(ids.len(), 3);
-    // what her inimd writes down when one comes
-    let comes = |id: &str| {
-        let core = open(&a.paths);
-        let body = json!({"group": a.conv, "author": a.bob, "app_event_id": id, "kind": 9});
-        let conn = core.for_agents().expect("db");
-        inim_core::events::write(conn, now_ms(), ("message", &body.to_string())).expect("event");
-    };
+    let ids = a.hears(&[0, 1, 2].map(|k| format!("text {k}")));
 
     let d = a.inimd();
     let token = token_file(&a, &d, "bot", &["--read", "all", "--send", "all"]);
@@ -269,7 +237,7 @@ fn sf20_the_program() {
     let begun = json!({"run": end["run"], "next": end["next"], "places": {}});
     std::fs::write(&state, begun.to_string()).expect("state");
     d.shutdown();
-    comes(&ids[2]);
+    a.come([&ids[2]]);
 
     let hers = |d: &Daemon| -> Vec<String> {
         let mut o = d.owner();
@@ -297,7 +265,7 @@ fn sf20_the_program() {
     std::fs::write(&state, older.to_string()).expect("state");
     d.child.kill().expect("kill");
     d.child.wait().expect("wait");
-    comes(&ids[0]);
+    a.come([&ids[0]]);
     let mut bot = Bot::new(&a, &token, &state);
     std::thread::sleep(Duration::from_secs(1));
     // it began without an inimd: it says so by itself when there is one
@@ -322,4 +290,81 @@ fn sf20_the_program() {
     let mut got = a.bobs();
     got.retain(|t| t.starts_with("You said"));
     assert_eq!(got, want, "Bob has each once");
+}
+
+/// MC13: what the guide tells other programs starts a server that has the
+/// tools of the token.
+#[test]
+fn mc13_the_guide() {
+    let a = Alice::new(943);
+    let d = a.inimd();
+    let token = token_file(&a, &d, "helper", &["--read", "all"]);
+    // Claude Code, as far as it goes here: it keeps what comes after `--`
+    let stub = a.tmp.path().join("claude");
+    let kept = a.tmp.path().join("kept");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1 $2 $3 $4\" = 'mcp add inim --' ] || exit 9\nshift 4\n\
+         for a in \"$@\"; do echo \"$a\"; done > '{}'\n",
+        kept.to_str().expect("path")
+    );
+    std::fs::write(&stub, script).expect("stub");
+    said(
+        Command::new("chmod")
+            .arg("755")
+            .arg(&stub)
+            .output()
+            .expect("chmod"),
+        0,
+    );
+    let [_, claude, _] = &blocks("sh")[..] else {
+        panic!("three scripts");
+    };
+    let mut sh = Command::new("sh");
+    let dir = a.tmp.path().to_str().expect("path");
+    sh.args(["-e", "-c", claude]).current_dir(dir);
+    said(
+        sh.env("PATH", format!("{dir}:{}", path()))
+            .output()
+            .expect("sh"),
+        0,
+    );
+    let kept = std::fs::read_to_string(&kept).expect("it was called");
+    let kept: Vec<String> = kept.lines().map(str::to_owned).collect();
+    assert_eq!(kept.last().expect("a file"), token.to_str().expect("path"));
+
+    let [json] = &blocks("json")[..] else {
+        panic!("one file");
+    };
+    let v: Value = serde_json::from_str(json).expect("json");
+    let v = &v["mcpServers"]["inim"];
+    let mut listed = vec![v["command"].as_str().expect("command").to_owned()];
+    let args = v["args"].as_array().expect("args").iter();
+    listed.extend(args.map(|a| a.as_str().expect("text").to_owned()));
+    // TOML writes these two as JSON does
+    let [toml] = &blocks("toml")[..] else {
+        panic!("one file");
+    };
+    for (name, value) in [("command", &v["command"]), ("args", &v["args"])] {
+        let line = toml
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} = ")));
+        let is: Value = serde_json::from_str(line.expect("a line")).expect("json");
+        assert_eq!(is, *value, "{name}");
+    }
+
+    listed.pop();
+    listed.push(kept.last().expect("a file").clone());
+    for run in [kept, listed] {
+        let mut c = Command::new(&run[0]);
+        c.args(&run[1..])
+            .current_dir("/")
+            .env_clear()
+            .env("PATH", path())
+            // where `inim` looks for the profile if nobody says it
+            .env("INIM_PROFILE", &a.paths.dir);
+        let mut m = Mcp::start(c);
+        assert_eq!(m.names().len(), 6);
+        assert_eq!(m.ok("inim_info", json!({}))["agent"]["name"], "helper");
+    }
+    d.shutdown();
 }

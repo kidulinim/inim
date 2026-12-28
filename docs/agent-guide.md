@@ -65,6 +65,67 @@ owner's own token, whatever its rights are.** So there are five ways:
 An agent with a shell belongs in C, D or E. From another machine: `ssh host
 inim agent --token-file …`; INIM itself listens on no network port.
 
+## From an AI program: MCP
+
+`inim-mcp` makes these calls the tools of a program that speaks
+[MCP](https://modelcontextprotocol.io), such as Claude Code, Codex or Cursor.
+The program starts it, one for each token, and talks to it over standard input
+and output. Claude Code:
+
+```sh
+claude mcp add inim -- inim-mcp --token-file "$PWD/helper.token"
+```
+
+Programs that have their servers in a JSON file:
+
+```json
+{"mcpServers": {"inim": {"command": "inim-mcp", "args": ["--token-file", "/home/me/helper.token"]}}}
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.inim]
+command = "inim-mcp"
+args = ["--token-file", "/home/me/helper.token"]
+```
+
+Write the paths in full: such a program starts its servers in a directory of
+its own choice, and may pass on little of the environment. `--profile` names a
+profile that is not the default one, `--socket` the agent socket (ways C and
+D), and from another machine the command is `ssh host inim-mcp --token-file …`.
+
+<!-- tools: written by the test, see api/README.md -->
+| Tool | What for | Right | Call |
+|---|---|---|---|
+| `inim_info` | how things stand | none | `info` |
+| `inim_contacts` | contacts | `read` or `contacts.manage` | `contacts.list` |
+| `inim_read` | read a conversation | `read` | `messages.list` |
+| `inim_message` | one message | `read` | `messages.get` |
+| `inim_send` | send a text | `send` | `send_message` |
+| `inim_send_again` | send a failed text once more | `send` | `messages.send_again` |
+| `inim_withdraw` | take a text back | `send` | `messages.withdraw` |
+| `inim_wait_events` | wait for what happens | none | `wait_events` |
+| `inim_invite_create` | make an invitation | `invite.create` | `invite.create` |
+| `inim_invite_accept` | use an invitation | `invite.accept` | `invite.accept` |
+| `inim_approvals` | calls that wait for a yes | none | `approvals.list` |
+<!-- end of tools -->
+
+- A program is shown the tools its token has a right for, and all of them while
+  `inimd` does not run or the profile is locked. After a new right let it
+  connect again.
+- What a tool answers is what the call answers, as described here. Two things
+  are done for a model: a result is at most 32 KiB long, so fewer rows may come
+  than were asked for, and a long text ends at `rest_from`, from where
+  `inim_message` goes on; and `hidden` says how many characters of a text no
+  person sees, because models read them.
+- `inim_wait_events` waits 25 seconds if nothing else is said and 50 at most:
+  such programs give a call up after a minute.
+- **A model reads what others write, and one of them may talk it into
+  something.** On a person's profile let the owner say yes to each text:
+  `inim agents create helper --read all --ask-send all`. `inim approvals show`
+  has the whole text before it goes, with whatever nobody would see in it.
+
 ## The loop
 
 INIM keeps a log of what happened, for 30 days, over restarts. Reading takes

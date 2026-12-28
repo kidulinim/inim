@@ -16,6 +16,7 @@ MDK engine, evaluated by E-0. Design:
 | `inim-ipc` | JSON-RPC 2.0 over JSON-Lines on the Unix socket; owner token; client |
 | `inimd` | owner daemon (one per profile); with `--router` it runs the fork's router as its child ([p4-router.md](../docs/plans/p4-router.md)); with a router it runs the profile's node and transport while unlocked ([p4-node-host.md](../docs/plans/p4-node-host.md)) |
 | `inim-cli` | `inim` command-line client |
+| `inim-mcp` | the calls of a program with a token as tools of an AI program: an MCP server on standard input and output ([agent guide](../docs/agent-guide.md), ADR-015 §13) |
 | `inim-mls` | Marmot layer: MDK `v0.23.0` engine (`cgka-engine`, `storage-sqlite`), built from INIM's fork `v0.23.0-inim.2` (ADR-022), over INIM's transport binding (ADR-021 stand-in), Nostr-key account proofs, the host contract H1–H5 (`host.rs`, ADR-007); tests E0-1…E0-6, V4, V8 |
 
 ## Build and test
@@ -94,6 +95,7 @@ For programs ([agent guide](../docs/agent-guide.md), the frozen API:
 ```bash
 inim describe [METHOD…]                 # what it takes, what it answers, its errors
 inim agent --token-file FILE            # JSON-RPC over standard input and output
+inim-mcp --token-file FILE              # the same as tools of an AI program (MCP)
 ```
 
 `--format json` on any command gives machine output; errors then carry

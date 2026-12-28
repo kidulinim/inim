@@ -10,24 +10,21 @@
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use inim_ipc::program::{Again, Program, token_in};
 use inim_ipc::{
-    API_VERSION, Client, ClientError, HelloParams, MAX_LINE, NoCall, Request, RpcError,
-    method_spec, parse_params, response_line,
+    API_VERSION, MAX_LINE, NoCall, Request, RpcError, method_spec, parse_params, response_line,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::{Fail, connect_agent, token_in};
+use crate::Fail;
 
 /// Calls that wait here while inimd is busy with another; a program that
 /// writes more waits itself.
 const WAITING: usize = 16;
-/// When to try again, if there is no inimd.
-const RETRY_S: u64 = 5;
-
 /// What a program calls itself, until it says `hello`.
 const NAME: &str = concat!("inim-agent/", env!("CARGO_PKG_VERSION"));
 
@@ -43,91 +40,36 @@ struct Greeting {
     api_version: Option<u32>,
 }
 
-/// One connection to inimd, made when it is needed.
-struct Way<'a> {
-    token: &'a Path,
-    socket: &'a Path,
-    /// What the program calls itself.
-    name: &'a Mutex<String>,
-    client: Option<Client>,
+/// `hello` over this program: a new connection, with the token it has.
+fn hello(p: &mut Program, name: &Mutex<String>, r: &Request) -> Result<Value, RpcError> {
+    let g: Greeting = parse_params(r.params.as_deref())?;
+    if g.token.is_some() {
+        return Err(RpcError::invalid_params(
+            "inim agent has its token: hello without one",
+        ));
+    }
+    if let Some(said) = g.client {
+        *name.lock().unwrap_or_else(PoisonError::into_inner) = said;
+    }
+    p.connect(g.api_version.unwrap_or(API_VERSION))
 }
 
-impl Way<'_> {
-    /// Connects anew. An error is the answer to the call that needed it: the
-    /// one inimd gave (`unauthorized`, `locked`), or that there is none.
-    fn connect(&mut self, version: u32) -> Result<Value, RpcError> {
-        self.client = None;
-        let name = self.name.lock().unwrap_or_else(PoisonError::into_inner);
-        let hello = HelloParams {
-            token: String::new(),
-            client: name.clone(),
-            api_version: Some(version),
+/// Answers one call after another, until there are no more.
+fn serve(mut p: Program, name: &Mutex<String>, calls: &Receiver<Call>, out: &Mutex<impl Write>) {
+    for call in calls {
+        let (id, method) = (&call.request.id, call.request.method.as_str());
+        let line = if method == "hello" {
+            response_line(id, hello(&mut p, name, &call.request))
+        } else {
+            // what changes nothing can be asked for twice
+            let again = match method_spec(method) {
+                Some(m) if m.mutating => Again::Unsent,
+                _ => Again::Unanswered,
+            };
+            p.pass(&call.line, again)
+                .unwrap_or_else(|e| response_line(id, Err(e)))
         };
-        drop(name);
-        match connect_agent(self.token, self.socket, hello) {
-            Ok((c, answer)) => {
-                self.client = Some(c);
-                Ok(answer)
-            }
-            Err(Fail::Rpc(e)) => Err(e),
-            Err(e) => Err(RpcError::unavailable("not_sent", e.said(), RETRY_S)),
-        }
-    }
-
-    /// The answer to a call, as inimd wrote it.
-    fn pass(&mut self, call: &Call) -> Result<Vec<u8>, RpcError> {
-        // what changes nothing can be asked for twice
-        let harmless = method_spec(&call.request.method).is_none_or(|m| !m.mutating);
-        let mut again = true;
-        loop {
-            if self.client.is_none() {
-                self.connect(API_VERSION)?;
-            }
-            let Some(c) = &mut self.client else {
-                return Err(RpcError::unavailable("not_sent", "no connection", RETRY_S));
-            };
-            let (e, sent) = match c.send_line(&call.line) {
-                Err(e) => (ClientError::Io(e), false),
-                Ok(()) => match c.next_line() {
-                    Ok(answer) => return Ok(answer),
-                    Err(e) => (e, true),
-                },
-            };
-            self.client = None;
-            if !again || (sent && !harmless) {
-                let reason = if sent { "connection_lost" } else { "not_sent" };
-                return Err(RpcError::unavailable(reason, e.to_string(), RETRY_S));
-            }
-            again = false;
-        }
-    }
-
-    /// `hello` over this program: a new connection, with the token it has.
-    fn hello(&mut self, r: &Request) -> Result<Value, RpcError> {
-        let g: Greeting = parse_params(r.params.as_deref())?;
-        if g.token.is_some() {
-            return Err(RpcError::invalid_params(
-                "inim agent has its token: hello without one",
-            ));
-        }
-        if let Some(name) = g.client {
-            *self.name.lock().unwrap_or_else(PoisonError::into_inner) = name;
-        }
-        self.connect(g.api_version.unwrap_or(API_VERSION))
-    }
-
-    /// Answers one call after another, until there are no more.
-    fn serve(mut self, calls: &Receiver<Call>, out: &Mutex<impl Write>) {
-        for call in calls {
-            let id = &call.request.id;
-            let line = if call.request.method == "hello" {
-                response_line(id, self.hello(&call.request))
-            } else {
-                self.pass(&call)
-                    .unwrap_or_else(|e| response_line(id, Err(e)))
-            };
-            say(out, &line);
-        }
+        say(out, &line);
     }
 }
 
@@ -185,28 +127,22 @@ pub fn run(
     mut input: impl BufRead,
     out: impl Write + Send,
 ) -> Result<(), Fail> {
-    let (name, out) = (Mutex::new(NAME.to_owned()), Mutex::new(out));
-    let way = || Way {
-        token,
-        socket,
-        name: &name,
-        client: None,
-    };
+    let (name, out) = (Arc::new(Mutex::new(NAME.to_owned())), Mutex::new(out));
     // a token that is none is said once, and not with every call
     token_in(token)?;
-    let mut first = way();
+    let mut first = Program::new(token, socket, &name);
     if let Err(e) = first.connect(API_VERSION)
         && e.app_code() == Some("unauthorized")
     {
         return Err(Fail::Rpc(e));
     }
-    let out = &out;
+    let (name, out) = (&name, &out);
     std::thread::scope(|s| {
         let (calls, taken) = sync_channel(WAITING);
-        s.spawn(move || first.serve(&taken, out));
+        s.spawn(move || serve(first, name, &taken, out));
         let (waits, taken) = sync_channel(WAITING);
-        let second = way();
-        s.spawn(move || second.serve(&taken, out));
+        let second = Program::new(token, socket, name);
+        s.spawn(move || serve(second, name, &taken, out));
         while let Some(line) = next(&mut input)? {
             let read = line
                 .map_err(|e| NoCall::Wrong(RawValue::NULL.to_owned(), e))

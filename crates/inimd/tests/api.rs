@@ -6,9 +6,8 @@ mod alice;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -263,21 +262,6 @@ fn sf1_sf2_lines() {
 }
 
 // ---- inim agent ----------------------------------------------------------------------
-
-fn token_file(dir: &Path, name: &str, token: &str) -> PathBuf {
-    let path = dir.join(name);
-    let _ = std::fs::remove_file(&path);
-    let mut f = std::fs::OpenOptions::new();
-    let f = f.write(true).create_new(true).mode(0o600).open(&path);
-    writeln!(f.expect("token file"), "{token}").expect("token");
-    path
-}
-
-impl Alice {
-    fn token_file(&self, name: &str, token: &str) -> PathBuf {
-        token_file(self.tmp.path(), name, token)
-    }
-}
 
 /// `inim agent`, and the lines it writes.
 struct Pipe {

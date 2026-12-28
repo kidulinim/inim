@@ -14,7 +14,8 @@
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
-#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22),
+#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22,
+#       MC1 … MC15),
 #       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -41,7 +42,7 @@
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
-#       p5-test-matrix.md; the AG, ON, EL, AP and SF lines of
+#       p5-test-matrix.md; the AG, ON, EL, AP, SF and MC lines of
 #       p6-test-matrix.md, among them "AG18 another user: ok", so that this
 #       row is never skipped in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
@@ -55,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=638
+MIN_TESTS=671
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -693,6 +694,39 @@ sf20_the_commands
 sf20_the_program
 sf21_the_guide
 sf22_cli
+mc1_both_ages
+mc2_at_once
+mc2_locked
+mc3_tools_by_rights
+mc4_the_tools
+mc4_once_more
+mc4_parameters
+mc5_quoted
+mc6_a_text_in_pieces
+mc6_no_such_place
+mc6_many_rights
+mc6_many_recipients
+mc6_sizes
+mc7_errors_and_yes
+mc8_waits
+mc8_waits_here
+mc8_nobody_waits
+mc9_once_more
+mc9_given_up
+mc9_once
+mc10_which_token
+mc10_revoked
+mc10_the_same_places
+mc11_the_end
+mc12_no_network
+mc13_the_table
+mc13_the_guide
+mc13_as_the_instructions_say
+mc14_what_belongs_there
+mc14_what_hides
+mc14_counted
+mc14_shown
+mc15_noise
 "
 
 overall="$OVERALL"
@@ -773,7 +807,7 @@ if [ -f p3-report.txt ]; then
            '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^CC1 ' '^CC2 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
-           '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 ' '^SF18 ' '^SF19 '; do
+           '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 ' '^SF18 ' '^SF19 ' '^MC6 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

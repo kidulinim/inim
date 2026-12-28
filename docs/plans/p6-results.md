@@ -610,3 +610,103 @@ methods where it looks at each now (SF4); one fault was a matter of another row
   since P5.5 (`message.queued`) and can be opened to agents in version 1.
 - The API of files and services comes with their phases and is added to
   version 1 (ADR-015 §14); MCP is P6.5.
+
+## P6.5 — MCP: INIM as tools of an AI program
+
+**Status:** implemented 2026-12-28 on P6.4; CI run pending. It is to close
+AC-P6-D09 and AC-T-26.
+
+### What a program can do now
+
+Claude Code, Codex, Cursor and whatever else speaks MCP gets INIM with one
+command or three lines in a file ([guide](../agent-guide.md)): `inim-mcp`, one
+server for one token, on standard input and output. The model has eleven tools:
+how things stand, contacts, a conversation, one message, send, send again, take
+back, wait for what happens, make and use an invitation, what waits for a yes.
+It sees those its token has a right for.
+
+What others write reaches it as JSON in a field of its own, marked, with the
+number of characters in it that no person sees. No result is so long that the
+program would cut it: long texts and lists come in pieces, whole. A text goes
+once, however often the model calls. A call that a person has to allow says so
+and is made after the yes. What goes wrong is said in words, with what to do.
+
+The server is there at once, with or without `inimd`, goes on by itself after a
+restart, waits for events while other calls run, and ends with its program.
+
+For people: `inim` shows in every text, also in one that waits for their yes,
+the characters they would not see.
+
+| Part | Change |
+|---|---|
+| `inim-mcp` | new: `tools.rs` (the table), `server.rs`, `shape.rs` (lengths), `main.rs` |
+| `inim-ipc` | `program.rs`: the connection of a program with a token, out of `inim agent`; `unseen.rs`; the schema of parameters alone |
+| `inimd` | a wait ends when its program has gone |
+| `inim-cli` | `inim agent` and `--token-file` over `program.rs`; what nobody sees is written out |
+| `docs/agent-guide.md` | "From an AI program: MCP" |
+
+26 packages more in `Cargo.lock`, for `inim-mcp` alone. No table, no method, no
+change of the frozen API, none in the node.
+
+### Findings while building it
+
+1. **`inimd` waited for programs that had gone.** It looked at a connection
+   only between two calls. A `wait_events` whose program was killed went on
+   until its time was over, up to a minute, and held one of the eight
+   connections of its token: eight such in a minute, and the token was shut
+   out. For MCP that is daily life, since a person who interrupts a model gives
+   up a wait. Such a wait ends now when nobody can hear its answer. A program
+   that has only said its last still gets it (MC8).
+2. **A wait that was ended from here was made again.** For the connection of
+   `inim agent` an answer that is lost is a reason to ask once more, if asking
+   does no harm. A wait that is given up looks the same from inside. The first
+   run of MC8 found it; when a call is repeated is said with each call now.
+3. **What a person says yes to was not all they saw.** `inim approvals` wrote
+   out control characters and passed tag characters on, which a terminal does
+   not show: a text with a second message inside looked like the first alone.
+   Names and notes cannot hold such characters since Phase 4 (ADR-005); texts
+   can, and `inim` shows them now (MC14).
+4. **The instructions promised an event that there is not.** They said that
+   `message` comes for one's own texts too. The first test that went by them at
+   a real `inimd` waited in vain.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| who it is and all its tools, from the start of the program | 4 ms without `inimd`, 9 to 13 ms with one, whose rights it asks for |
+| a call | 1.5 ms, most of it `inimd`'s |
+| memory while it waits | 7.8 MB |
+| what a model is given of the eleven tools | 10.5 kB |
+| the longest result in all tests | 30 768 bytes, of 32 768 |
+| the new tests | 33 |
+
+### Programs that are not ours
+
+By hand, 2026-12-28, with an `inimd` that has a profile and no router:
+
+| Program | |
+|---|---|
+| Claude Code 2.1.358, configured as the guide says | "Connected"; it asks in the way of 2026-07-28, `server/discover` and then `tools/list` |
+| Codex 0.180.0, with the file of the guide | it starts the server and has all eleven tools |
+| MCP Inspector 2.21.0 | lists and calls the tools |
+| Python SDK of MCP, `mcp` 2.4.1 | begins with `initialize` (2025-11-25); tools, calls, errors, a wait with calls beside it |
+| TypeScript SDK of MCP, `client` 2.6.0 (2025-11-25 and 2026-07-28) and `sdk` 1.32.3 | the same; it gives a wait up after its own time, and the next call is answered at once |
+
+No model has used it here: that takes an account.
+
+### Broken on purpose
+
+Each of the 49 faults M220 … M268 in a copy of the tree, one at a time: **with the
+tests as delivered the row named failed every time.** One was not noticed by the
+row it was first written for: a place in the log that is one too far does no
+harm to a program that is told of one text and stops (M265); the row that reads
+300 events to the end loses one.
+
+### What it does not do yet
+
+- A model has to sit in a call to hear of a message, and each wait that ends
+  without one costs a turn. MCP has a way without the model since this autumn
+  (Events, ADR-015 fact 18), in beta and behind a switch in Claude Code.
+- No tool looks after contacts, searches for people or says yes to anything.
+- Files and services have no tools (ADR-015 §14).

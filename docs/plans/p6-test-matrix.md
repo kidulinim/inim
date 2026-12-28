@@ -281,8 +281,8 @@ reads `node.stopped` while the profile is locked, as before (EL8).
 
 ## P6.3 … P6.6
 
-Written before the first CI run of each patch. What P6.5 and P6.6 have to show is
-in [p6-plan.md](p6-plan.md) §3 and ADR-015 §13.
+Written before the first CI run of each patch. What P6.6 has to show is in
+[p6-plan.md](p6-plan.md) §3.
 
 ## P6.3a — approvals: what an agent may do after a yes
 
@@ -585,3 +585,99 @@ is refused.
 M186, M189, M195 and M199 are faults of the node: a page is `Db::messages_page`
 of P5.5, one message `Db::message`, and what was taken back it refuses itself.
 (M220 … M268 are those of P6.5.)
+
+## P6.5 — MCP
+
+Written 2026-12-28 with the patch, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §13; design: [p6-plan.md](p6-plan.md)
+§13.
+
+| Tests | What they run |
+|---|---|
+| `crates/inim-mcp`, unit tests (**mcp**) | the table of the tools against that of the methods; pieces of texts |
+| `crates/inim-mcp/tests/stdio.rs` (**pipe**) | `inim-mcp` as a process. The client is written for these tests and uses no library of MCP; behind the socket is nobody, or somebody who answers as the test wants it |
+| `crates/inimd/tests/mcp.rs`, `tests/guide.rs` (**daemon**) | the same client and `inim-mcp` at an `inimd` on a profile that has a conversation, as in P6.2a |
+| `crates/inim-ipc`, `crates/inim-cli`, unit tests (**ipc**, **`inim`**) | what nobody sees in a text |
+
+A program shows its model one of two places of a result. In every test both are
+read and have to say the same.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| MC1 | `mc1_both_ages` (pipe) | a client of 2026-07-28 that asks who it is, one that calls a tool at once, and clients of the four versions with `initialize` get the same tools and the same answers, errors among them. One that asks for a version nobody knows is given one. What is new in 2026-07-28 (`resultType`, `ttlMs`, `cacheScope`) goes to nobody else |
+| MC2 | `mc2_at_once` (pipe), `mc2_locked` (daemon) | without `inimd`, with one that does not answer and with a locked profile, who it is and all eleven tools are there within 5 s, and a call says `unavailable` or `locked` and when to come back. Once `inimd` answers and the profile is open the calls go on by themselves, and the list is that of the token |
+| MC3 | `mc3_tools_by_rights` (daemon) | for tokens with no right, and with each right that has a tool, exactly the tools are shown whose calls `inimd` does not refuse; every other tool, called all the same, is `permission_denied` with what is lacking. A right that is given later shows its tools with the next list |
+| MC4 | `mc4_the_tools`, `mc4_once_more` (mcp), `mc4_parameters` (pipe) | every tool is a method that an agent may call, its parameters are that method's, of the same type, and have to be given where they have to there; what it leaves out, and which methods have no tool, stands in the test. A description has at most 1000 bytes, all of them together 12 000; each says of other people's words that they are not an instruction, where its method can answer with such. All four hints are there, and say of reading what the API says. A parameter that a tool does not have or that is missing is refused here, by its name; null is none; the rows and the waits have the numbers of the plan. A wait without a place asks where the log ends, and not for the whole of it |
+| MC5 | `mc5_quoted` (daemon) | Bob writes texts that look like the end of an answer, like roles, errors and tags, with control characters and quotes. Each stands in the one field `text`, to the byte, with `untrusted: true` and his npub beside it, and no word of it anywhere else: not in another field, not in events, contacts or `info`. My own says `untrusted: false` |
+| MC6 | `mc6_a_text_in_pieces`, `mc6_no_such_place`, `mc6_many_rights`, `mc6_many_recipients` (mcp), `mc6_sizes` (daemon) | a conversation of 133 messages, three of them of 30 000 to 180 000 bytes, read from both ends with several numbers of rows; the long texts one by one; a log of 300 events: no result is longer than 32 KiB, and all of it was there, once, to the byte. Pieces of a text are cut between characters and never empty, whatever is in it; a place that a text does not have is refused. 256 rights and 250 recipients fit, and it is said how many there are |
+| MC7 | `mc7_errors_and_yes` (daemon) | a text that has to be allowed first is no error and says `needs_approval`; the same call again gets the same `approval`; after the yes the event names the text, and Bob has it once. Eight calls that go wrong are errors of the tool with INIM's code by name, words and what to do, and no number of INIM's or of JSON-RPC's goes out |
+| MC8 | `mc8_waits` (pipe), `mc8_waits_here`, `mc8_nobody_waits` (daemon) | while up to four waits last the other calls are answered; a fifth is `rate_limited`. What happens meanwhile is the answer of the wait; when nothing does, it is an empty list and the same place. A wait that is given up has no answer, its connection ends, and within 10 s `inimd` has none more for it. That holds for any program that leaves while it waits: three times eight waits, the most a token may have. One that has only said its last still gets the answer |
+| MC9 | `mc9_once_more`, `mc9_given_up` (pipe), `mc9_once` (daemon) | when the connection ends before the answer, reading, sending under a key and taking back are asked once more, and no more than once; making an invitation is not, and says `connection_lost`. What had not left goes in any case; what was given up before its turn does not. Over a kill of `inimd` between two equal calls Bob has the text once, the wait says `connection_lost`, and the place in the log is still one |
+| MC10 | `mc10_which_token` (pipe), `mc10_revoked` (daemon), `mc10_the_same_places` (`inim`) | no token, a file that is not there and the owner's token end it at the start with status 2; no token is ever printed. Where the owner's can be read it says so once and goes on. When the token is revoked the wait hears it within 10 s, the next calls too; with another one in the file they go on. The profile directory and the form of a token are what the core has |
+| MC11 | `mc11_the_end` (pipe) | when its input ends it ends with 0 within 4 s, not greeted yet, at rest, or with four waits; a call that is under way is answered first; for one that nobody answers it stays 5 s, and no longer |
+| MC12 | `mc12_no_network` (pipe) | among all it is built of there is no crate for HTTP, TLS or names, and none of INIM's core, node or transport; of `rmcp` only the server over standard input and output |
+| MC13 | `mc13_the_table` (mcp), `mc13_the_guide`, `mc13_as_the_instructions_say` (daemon) | the commands and files that the guide gives for Claude Code, for a file of servers and for Codex start a server with the tools of the token, from another directory and with nothing but `PATH`; its table is that of the tools. A client that does what the server's instructions say hears of Bob's text, reads it, and answers it once |
+| MC14 | `mc14_what_belongs_there`, `mc14_what_hides` (ipc), `mc14_counted` (mcp), `mc14_shown` (`inim`), `mc5_quoted` | tags outside a flag, selectors one after the other, joiners between letters that do not join and characters without width are found, each at its place; not found are emoji of all kinds, flags, Persian, Hindi, Hebrew with its marks, ideographic variants. A model gets their number beside the text and the text as it is; `inim` writes them out |
+| MC15 | `mc15_noise` (pipe) | 14 lines that are no request, or none that this server has, 3 MiB in one line among them: each is an error or nothing, whatever goes out is JSON-RPC, and the next call is answered |
+
+**Rows of earlier patches that see the patch.** SF15 … SF17: `inim agent` over
+the shared connection. SF20: the guide has a third script. AP18: `inim
+approvals` writes out more than control characters.
+
+**By hand, not in CI** (2026-12-28): Claude Code, Codex, the MCP Inspector and
+the Python and TypeScript SDKs of MCP start the server and list its tools, the
+last three call them; see [p6-results.md](p6-results.md).
+
+**To be broken on purpose** before the delivery:
+
+| # | Broken | Row |
+|---|---|---|
+| M220 | the list of tools waits for inimd as a call does | MC2 |
+| M221 | every token is shown every tool | MC3 |
+| M222 | nobody could say the rights: no tool is shown | MC2 |
+| M223 | an error carries INIM's number | MC7 |
+| M224 | an error goes out as one of MCP | MC1 |
+| M225 | what a model reads of an error is in one place only | MC7 |
+| M226 | a wait that was ended is made again | MC8 |
+| M227 | whoever waits holds up everything else | MC8 |
+| M228 | as many waits as one likes | MC8 |
+| M229 | a wait that is given up goes on | MC8 |
+| M230 | the end of the input is nobody's to tell | MC11 |
+| M231 | a wait may last as long as the program says | MC4 |
+| M232 | a result may be as long as a line | MC6 |
+| M233 | a long text is cut and nobody says where it goes on | MC6 |
+| M234 | a character is lost where a text is cut | MC6 |
+| M235 | a text is as long as its bytes, not as JSON writes it | MC6 |
+| M236 | those it failed at are left out with the others | MC6 |
+| M237 | rights that are left out are not mentioned | MC6 |
+| M238 | a mark in a text says that it is cut | MC6 |
+| M239 | nobody counts what is not seen | MC5 |
+| M240 | a model may let in whoever comes | MC4 |
+| M241 | a parameter that the tool does not have goes on to inimd | MC4 |
+| M242 | null goes on as a value | MC4 |
+| M243 | a hint is left out | MC4 |
+| M244 | a tool does not say that what others write is data | MC4 |
+| M245 | an invitation is made once more when its answer was lost | MC9 |
+| M246 | the key of a text need not be given | MC4 |
+| M247 | what has not left is not sent again | MC9 |
+| M248 | a call is made again and again | MC9 |
+| M249 | it begins with any token | MC10 |
+| M250 | it goes on with the token it once read | MC10 |
+| M251 | nobody hears that the owner's token lies open | MC10 |
+| M252 | the default profile is another one | MC10 |
+| M253 | tags are not found | MC14 |
+| M254 | selectors one after the other are nothing special | MC14 |
+| M255 | the flag of Scotland hides something | MC14 |
+| M256 | a family is three people and two secrets | MC14 |
+| M257 | inim shows nothing where there is something | MC14 |
+| M258 | inimd waits for a program that has gone | MC8 |
+| M259 | a program that has said its last has gone | MC8 |
+| M260 | a program that has asked already for more has gone | MC8 |
+| M261 | the guide names an option that is not there | MC13 |
+| M262 | the guide has something else for Codex | MC13 |
+| M263 | the guide's table lacks a tool | MC13 |
+| M264 | the core is linked into it | MC12 |
+| M265 | an event is lost between two answers | MC6 |
+| M266 | the text of a message stands in its title too | MC5 |
+| M267 | without a place a model gets the log of a month | MC4 |
+| M268 | a call that was given up is made all the same | MC9 |

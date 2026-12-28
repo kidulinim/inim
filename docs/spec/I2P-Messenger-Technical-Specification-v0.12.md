@@ -953,7 +953,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 
 ### 10.4 MCP server (moved up to Phase 6)
 
-Thin layer over the Agent API: same permissions, no bypass. Tools such as `inim_info`, `inim_wait_events`, `inim_read`, `inim_send`, `inim_contacts`, `inim_invite_create`, `inim_invite_accept`, `inim_approvals`. Defaults are conservative (send restricted to allow-listed contacts, rate-limited).
+Thin layer over the Agent API: same permissions, no bypass. Tools such as `inim_info`, `inim_wait_events`, `inim_read`, `inim_send`, `inim_contacts`, `inim_invite_create`, `inim_invite_accept`, `inim_approvals`. Defaults are conservative (send restricted to allow-listed contacts, rate-limited). A program of its own, `inim-mcp`, on standard input and output, for one agent token; each tool is one method, what another person wrote is in a field of its own and marked, and no result is so long that the program would cut it (2026-12-28, ADR-015 §13).
 
 ### 10.5 Agent safety rules (normative)
 
