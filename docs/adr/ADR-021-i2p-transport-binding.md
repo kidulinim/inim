@@ -375,8 +375,14 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
    - **Who may ask**: a member; and somebody who was one, for what was made
      before its removal took effect, so that it learns of it. Its answer has
      `r`, the first epoch without it, in place of `e`, `d`, `n`. Anybody else
-     gets an `ACK` UNREADABLE, whatever the reason. At most 60 questions of one
-     peer are looked at in a minute.
+     gets an `ACK` UNREADABLE, whatever the reason. **Who cannot tell says
+     so** (added 2026-12-27): to a comparison, `RECEIVED` alone answers that
+     this device is not in the group itself, not yet (its Welcome is still to
+     come) or no more, or that it has not got as far as the epoch `f` in which
+     the asker's copy began, so that the asker may have been added since. It
+     counts for nothing; UNREADABLE says that the asker is no member as far as
+     this device sees, and twice of it that this one takes it for removed. At
+     most 60 questions of one peer are looked at in a minute.
    - **When.** 1 to 2 minutes after something new came to the group, not more
      often than every 5 minutes, with others by turns: up to five all of them,
      of `n` more than that `3 + log2(n)`, 10 s apart, one only while something
@@ -397,7 +403,9 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      each other's and are in different states compare the ways they came. Both
      more than 5 changes past the last state they shared (more than either
      goes back, ADR-022), or one that would have to go back behind the state
-     its copy began with: a **split**. On the same way, and nobody reached
+     its copy began with: a **split**. If the other could still come over and
+     does not, only after it has had all of this one's for five minutes, or has
+     not got it in half an hour (2026-12-28). On the same way, and nobody reached
      has the change that leads on, nor anybody who was away and came within a
      day: **behind**. Another says that the asker was removed, and what it can
      see does not convince its copy, twice and at least five minutes apart:
@@ -409,7 +417,7 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      and what it wrote since the two parted goes again (item 12).
    - **Access is between two** (item 8). A member whom one other refuses still
      has the group's messages from the rest.
-   - Rows SY1 … SY12.
+   - Rows SY1 … SY13.
 
 **Found in Phase 3 and fixed in the binding (2026-12-15)**: without the
 group wrap of item 1, a fork whose two commits were applied on opposite

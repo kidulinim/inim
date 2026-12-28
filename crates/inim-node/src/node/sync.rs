@@ -191,10 +191,6 @@ pub(super) struct Syncs {
     grown: BTreeSet<Vec<u8>>,
     /// Groups with a rift.
     rifts: BTreeSet<Vec<u8>>,
-    /// Who was added to a group, and in which epoch, and has not shown yet
-    /// that it has a copy: its invitation may still be on its way. (In
-    /// memory only; of my own invitations the link knows after a start too.)
-    fresh: BTreeMap<(Vec<u8>, Npub), u64>,
     /// Questions of each peer: (minute, how many).
     rate: BTreeMap<Npub, (u64, u32)>,
     /// When it is looked at next, and that of every group.
@@ -660,12 +656,8 @@ impl Node {
         let Some(npub) = npub_of(who) else {
             return Ok(());
         };
-        let key = (group.to_vec(), npub);
         if left {
             self.db.put_left(group, &npub, epoch)?;
-            self.syncs.fresh.remove(&key);
-        } else {
-            self.syncs.fresh.insert(key, epoch);
         }
         self.mended(group, Some(&npub))
     }
@@ -816,25 +808,6 @@ impl Node {
         r.due = Some(r.due.map_or(at, |t| t.min(at)));
     }
 
-    /// `peer` has a copy of `group` that is in `epoch`.
-    fn has_copy(&mut self, group: &[u8], peer: Npub, epoch: u64) {
-        let key = (group.to_vec(), peer);
-        // (one that comes back may have an older one that it was removed from)
-        if self.syncs.fresh.get(&key).is_some_and(|e| *e <= epoch) {
-            self.syncs.fresh.remove(&key);
-        }
-    }
-
-    /// Whether `peer` was invited to `group` and may have no copy yet.
-    fn may_not_have_joined(&self, group: &[u8], peer: &Npub) -> bool {
-        self.syncs.fresh.contains_key(&(group.to_vec(), *peer))
-            || self
-                .link
-                .frames_to(peer)
-                .iter()
-                .any(|(_, w)| matches!(w, What::Welcome { group: g, .. } if g == group))
-    }
-
     /// `peer` named the state of `group` it is in.
     pub(super) fn sync_state(
         &mut self,
@@ -843,7 +816,6 @@ impl Node {
         theirs: State,
         now: u64,
     ) -> Result<()> {
-        self.has_copy(group, peer, theirs.0);
         let Some(mine) = self.diag(group) else {
             return Ok(());
         };
@@ -1193,17 +1165,14 @@ impl Node {
     }
 
     /// `peer` has nothing to say to me about `group`: it is not in it, or not
-    /// yet, or knows me not to be. Of one who has only been invited so far it
-    /// says nothing about me.
+    /// yet, or knows me not to be.
     pub(super) fn sync_refused(&mut self, group: &[u8], peer: Npub, frame: &Fid, now: u64) {
         if !self.sync_live(group, frame) {
             return;
         }
         self.bump("sync_denied");
         self.syncs.round(group).ask = None;
-        if self.may_not_have_joined(group, &peer) {
-            self.bump("sync_denied_early");
-        } else if let Some(mine) = self.diag(group) {
+        if let Some(mine) = self.diag(group) {
             let it = Vain {
                 at: now,
                 mine,
@@ -1216,6 +1185,21 @@ impl Node {
                 self.syncs.round(group).denied.insert(peer);
             }
         }
+        self.sync_done_with(group, peer, now);
+    }
+
+    /// `peer` cannot tell whether I am in `group`: it is not in it itself, or
+    /// not yet, or has not got the change that added me.
+    pub(super) fn sync_cannot_tell(&mut self, group: &[u8], peer: Npub, frame: &Fid, now: u64) {
+        let compares = |a: &Ask| a.frame == *frame && a.want.is_none();
+        if !(self.syncs.rounds.get(group)).is_some_and(|r| r.ask.as_ref().is_some_and(compares)) {
+            return;
+        }
+        self.bump("sync_cannot_tell");
+        let r = self.syncs.round(group);
+        r.ask = None;
+        r.vain.remove(&peer);
+        r.again.remove(&peer);
         self.sync_done_with(group, peer, now);
     }
 
@@ -1359,9 +1343,6 @@ impl Node {
         even: bool,
         now: u64,
     ) -> Result<()> {
-        if let SyncFrom::Member { epoch, .. } = from {
-            self.has_copy(group, peer, *epoch);
-        }
         if let Some(mine) = self.diag(group) {
             let theirs = match from {
                 SyncFrom::Member { epoch, diag, .. } => Some((*epoch, *diag)),
@@ -1449,10 +1430,20 @@ impl Node {
         }
         // (the first epoch the asker is not in any more)
         let Some(end) = self.sync_standing(&req.group, &peer)? else {
-            // the same whether I know the group, am out of it, or the asker
-            // is
-            self.bump("sync_stranger");
-            self.send_ack(&peer, delivery::ack_of(id, AckLevel::Unreadable), None);
+            // Whoever asks takes itself and me for members. UNREADABLE says
+            // that it is none, as far as I can see; where I can see nothing of
+            // it, only that the question came.
+            let level = match req.ask {
+                SyncAsk::Compare { from, .. } if self.cannot_tell(&req.group, &peer, from) => {
+                    self.bump("sync_not_known_here");
+                    AckLevel::Received
+                }
+                _ => {
+                    self.bump("sync_stranger");
+                    AckLevel::Unreadable
+                }
+            };
+            self.send_ack(&peer, delivery::ack_of(id, level), None);
             return Ok(());
         };
         match req.ask {
@@ -1464,7 +1455,6 @@ impl Node {
                 held,
                 after,
             } => {
-                self.has_copy(&req.group, peer, epoch);
                 let mine: Vec<LogEntry> = self
                     .db
                     .log_from(&req.group, from)?
@@ -1511,6 +1501,21 @@ impl Node {
             }
         }
         Ok(())
+    }
+
+    /// Whether I am not in `group` myself (the invitation is still to come, or
+    /// I am out of it, or my copy cannot be read), or am behind the epoch
+    /// `from` in which the copy of `peer` began: it may have been added since.
+    fn cannot_tell(&self, group: &[u8], peer: &Npub, from: u64) -> bool {
+        if self.refused.contains(peer) || self.is_former(group) {
+            return false;
+        }
+        let there = !self.out_of(group)
+            && matches!(
+                self.group_status(group),
+                Ok(GroupStatus::Ok | GroupStatus::Recovering | GroupStatus::Forked)
+            );
+        !there || self.diag(group).is_none_or(|(epoch, _)| epoch < from)
     }
 
     /// `None`: `peer` has no business with `group`; `Some(None)`: it is a

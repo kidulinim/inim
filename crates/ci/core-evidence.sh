@@ -34,7 +34,7 @@
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT6,
 #       CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
-#       PC4 … PC12, SY1 … SY12 (RT6, CU6, PC and SY: p5-test-matrix.md),
+#       PC4 … PC12, SY1 … SY13 (RT6, CU6, PC and SY: p5-test-matrix.md),
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
@@ -53,7 +53,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=557
+MIN_TESTS=559
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -454,6 +454,7 @@ sy9_promises
 sy1_missed_without_knowing
 sy1_as_many_but_others
 sy2_not_told_too_soon
+sy2_not_there_yet
 sy3_not_told_too_soon
 sy3_a_copy_that_began_there
 sy3_none_of_the_other_side
@@ -473,6 +474,7 @@ sy12_who_can_tell
 sy12_two_of_them_by_then
 sy12_nobody_can_tell
 sy12_a_start_meanwhile
+sy13_who_cannot_tell
 sy_u1_only_what_differs_is_listed
 sy_u2_what_is_asked_for_first
 sy_u3_how_many_are_asked
@@ -684,7 +686,7 @@ if [ -f p3-report.txt ]; then
            '^PC4 ' '^PC5 ' '^PC6 ' '^PC7 ' '^PC8 ' '^PC9 ' '^PC10 ' '^PC11 ' '^PC12 ' \
            '^SY1 true: 27 of 27' '^SY1 12 texts' '^SY1 missed .* true' '^SY2 out ' '^SY2 true: removed' '^SY2 true: dave' '^SY3 6 and 6 ' '^SY3 invited .* true' '^SY3 without .* true' \
            '^SY3 a copy that ' '^SY3 three of six ' '^SY3 brought back ' '^SY3 the invitation .* true' '^SY4 of 81 ' '^SY7 a message ' '^SY7 back .* true' '^SY7 carol ' '^SY9 bob, alone' \
-           '^SY5 360 ' '^SY6 120 .* true' '^SY6 a change' '^SY8 21 ' '^SY8 700 .* true' '^SY9 .* true' '^SY10 ' '^SY11 ' '^SY12 fourteen ' '^SY12 stopped in epoch 4 ' '^SY12 with nobody .* true' '^SY12 stopped .* true' \
+           '^SY5 360 ' '^SY6 120 .* true' '^SY6 a change' '^SY8 21 ' '^SY8 700 .* true' '^SY9 .* true' '^SY10 ' '^SY11 ' '^SY12 fourteen ' '^SY12 stopped in epoch 4 ' '^SY12 with nobody .* true' '^SY12 stopped .* true' '^SY13 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
            '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 '; do

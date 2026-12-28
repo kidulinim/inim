@@ -2686,8 +2686,10 @@ impl Node {
                 // it sends them; the answer to a comparison is a `SYNC_RESP`
                 What::Sync { group } => {
                     self.link.remove(&peer, &e.id);
-                    if level == AckLevel::Unreadable {
-                        self.sync_refused(&group, peer, &e.id, now);
+                    match level {
+                        AckLevel::Unreadable => self.sync_refused(&group, peer, &e.id, now),
+                        AckLevel::Received => self.sync_cannot_tell(&group, peer, &e.id, now),
+                        AckLevel::Delivered => {}
                     }
                 }
                 What::Hello { .. } => self.bump("hello_answered"),

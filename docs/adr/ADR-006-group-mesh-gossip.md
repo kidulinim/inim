@@ -65,5 +65,5 @@ member-as-relay; it must be bounded to prevent amplification (§6.8).
   each comparison, though in most of them nothing is missing.
 
 ## Verification
-Rows SY1 … SY12 of [p5-test-matrix.md](../plans/p5-test-matrix.md); in Phase 8
+Rows SY1 … SY13 of [p5-test-matrix.md](../plans/p5-test-matrix.md); in Phase 8
 the caps and 32 members.

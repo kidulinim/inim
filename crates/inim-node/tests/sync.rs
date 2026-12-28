@@ -235,9 +235,9 @@ fn sy2_not_told_too_soon() {
 }
 
 /// SY2: Dave was invited, and his invitation does not get through for twenty
-/// minutes. He says that he knows nothing of the group: that is no word of
-/// the one who asks being out of it, neither for Alice, who invited him, nor
-/// for Carol, who is alone with him after that.
+/// minutes. He cannot tell anything of the group, and that is no word of the
+/// one who asks being out of it, neither for Alice, who invited him, nor for
+/// Carol, who is alone with him after that.
 #[test]
 fn sy2_not_there_yet() {
     for (asks, gone, seed) in [("alice", "carol", 54_023), ("carol", "alice", 54_024)] {
@@ -265,7 +265,7 @@ fn sy2_not_there_yet() {
         }
         net.run_for(19 * MIN).expect("run");
         let n = net.n(asks);
-        assert!(n.stat("sync_denied") >= 1, "this tests nothing");
+        assert!(n.stat("sync_cannot_tell") >= 1, "this tests nothing");
         assert!(n.rifts(&g).expect("rifts").is_empty(), "{asks}");
         let at = |net: &mut SimNet| {
             let all = net.n(asks).deliveries(&g, &id).expect("deliveries");
@@ -288,6 +288,92 @@ fn sy2_not_there_yet() {
             "{asks} was told"
         );
     }
+}
+
+/// SY13: whoever has no copy of the group yet, or none with me in it,
+/// says that it cannot tell, and nobody takes that for the word that it was
+/// removed.
+#[test]
+fn sy13_who_cannot_tell() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let told = |net: &mut SimNet, who: &str| -> usize {
+        let e = net.events(who);
+        e.iter()
+            .filter(|e| matches!(e, NodeEvent::GroupRift { .. }))
+            .count()
+    };
+    // Dave is invited, the change is there, and Alice goes before she could
+    // bring him the invitation
+    let mut net = SimNet::new(&names, 54_130).expect("net");
+    let g = found(&mut net, "alice", &["bob", "carol"], &["alice"]);
+    let dave = net.npub("dave");
+    net.run_for(10 * MIN).expect("run");
+    let (ai, di) = (net.idx("alice"), net.idx("dave"));
+    net.drop_filter = Some(Box::new(move |s| {
+        s.from == ai
+            && s.to == Some(di)
+            && Frame::decode(&s.bytes).is_ok_and(|f| f.t == FrameType::Event)
+    }));
+    net.call("alice", |n, now| n.invite(&g, &[dave], now))
+        .expect("invite");
+    net.run_for(MIN).expect("run");
+    off(&mut net, &["alice"]);
+    net.drop_filter = None;
+    let id = say_now(&mut net, "carol", &g, "for dave too");
+    net.run_for(20 * MIN).expect("run");
+    say_now(&mut net, "bob", &g, "and this");
+    net.run_for(3 * HOUR).expect("run");
+    let asked = net.n("dave").stat("sync_not_known_here");
+    assert!(asked >= 2, "this tests nothing: {asked}");
+    assert_eq!(net.n("dave").stat("sync_stranger"), 0);
+    for w in ["bob", "carol"] {
+        assert_eq!(told(&mut net, w), 0, "{w}");
+    }
+    let state = |net: &mut SimNet, who: &str, of: &str, id: &str| {
+        let p = net.npub(of);
+        let all = net.n(who).deliveries(&g, id).expect("deliveries");
+        all.into_iter().find(|d| d.npub == p).expect("one").state
+    };
+    assert_ne!(state(&mut net, "carol", "dave", &id), DeliveryState::Failed);
+    on(&mut net, &["alice"]);
+    net.run_for(HOUR).expect("run");
+    assert_snapshots_equal(&mut net, &names, &g);
+    // (each as its author sends it to him)
+    let mut got = read(&mut net, "dave", &g);
+    got.sort();
+    assert_eq!(got, ["and this", "for dave too"]);
+
+    // Dave joined while Bob was away, and Alice goes before he is back
+    let mut net = SimNet::new(&names, 54_131).expect("net");
+    let g = found(&mut net, "alice", &["bob", "carol"], &["alice"]);
+    net.run_for(10 * MIN).expect("run");
+    off(&mut net, &["bob"]);
+    net.call("alice", |n, now| n.invite(&g, &[dave], now))
+        .expect("invite");
+    net.run_for(10 * MIN).expect("run");
+    off(&mut net, &["alice", "carol"]);
+    let id = say_now(&mut net, "dave", &g, "hello");
+    on(&mut net, &["bob"]);
+    net.run_for(20 * MIN).expect("run");
+    say_now(&mut net, "dave", &g, "anybody?");
+    net.run_for(3 * HOUR).expect("run");
+    let too = net.n("bob").stat("sync_not_known_here");
+    assert!(too >= 1, "this tests nothing");
+    assert_eq!(told(&mut net, "dave"), 0);
+    let g2 = g.clone();
+    let p = net.npub("bob");
+    let all = net.n("dave").deliveries(&g2, &id).expect("deliveries");
+    assert!(
+        all.iter()
+            .any(|d| d.npub == p && d.state != DeliveryState::Failed),
+        "{all:?}"
+    );
+    on(&mut net, &["alice"]);
+    net.run_for(HOUR).expect("run");
+    assert_eq!(read(&mut net, "bob", &g), ["hello", "anybody?"]);
+    report(&format!(
+        "SY13 invited and not joined yet, asked {asked} times in three hours; one who has not the change that added a member, asked {too} times: nobody is told that it was removed, no text has failed, and each arrives when the one with the change is back"
+    ));
 }
 
 /// SY3: two sides that both went further than the engine goes back never
