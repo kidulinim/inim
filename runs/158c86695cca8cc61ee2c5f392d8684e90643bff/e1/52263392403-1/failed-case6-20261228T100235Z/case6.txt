@@ -1,0 +1,35 @@
+E-1 case6: host=127.0.0.1 port=7654 b33=otggzv5y4scjy7mcw47bcyqra7eq4tlrbtnmus2pb6e4uydawnfy3d2q.b32.i2p
+srv_dest_b64=c3joHiGXpis3sx3NX7Jt894SvNhxdmbEFsTnBGTr3js=
+srv_identity=on4oqhrbs6tcwn5tdxgv7mtn6ppbfpgyof3gnrawyttqizhl3y5q
+  [A] -> CreateLeaseSet2 (1 leases)
+  [A] -> CreateLeaseSet2 (2 leases)
+  [A] -> CreateLeaseSet2 (3 leases)
+  [A] -> CreateLeaseSet2 (5 leases)
+  FAIL: no CreateSession/LS2 exchange in budget
+
+---- case 6 log criteria ----
+  srv_dest_b64=c3joHiGXpis3sx3NX7Jt894SvNhxdmbEFsTnBGTr3js=
+  FAIL(case6): not four 'Remote LeaseSet c3joHiGXpis3sx3NX7Jt894SvNhxdmbEFsTnBGTr3js= expired' lines -- test condition was NOT created
+  FAIL(case6): temporal marker audit failed (see verdicts below)
+case6_time_marker_check: FAIL -- send1_time_local: count=0 (expected exactly 1)
+case6_time_marker_check: FAIL -- ls_expired_time_local: count=0 (expected exactly 1)
+case6_time_marker_check: FAIL -- send2_time_local: count=0 (expected exactly 1)
+case6_time_marker_check: FAIL -- resolve2_start_time_local: count=0 (expected exactly 1)
+case6_time_marker_check: FAIL -- resolve2_time_local: count=0 (expected exactly 1)
+case6_time_marker_check: FAIL -- send3_time_local: count=0 (expected exactly 1)
+  FAIL(case6): per-send status attribution failed (see verdicts below)
+case6[send1]: FAIL -- summary count 0 (expected exactly 1), failing closed
+case6[send2]: FAIL -- summary count 0 (expected exactly 1), failing closed
+case6[send3]: FAIL -- summary count 0 (expected exactly 1), failing closed
+  FAIL(case6): send1_time_local missing -- its delivery not evaluated
+  FAIL(case6): send2_time_local missing -- its delivery not evaluated
+  FAIL(case6): send3_time_local missing -- its delivery not evaluated
+  resolve1: markers missing (start= reply= dates=/)
+  FAIL(case6): resolve1 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated
+  resolve2: markers missing (start= reply= dates=/)
+  FAIL(case6): resolve2 lookup window/hash not evaluable -- DatabaseLookup criterion not evaluated (fail closed)
+  refresh: markers missing (start= reply= dates=/)
+  FAIL(case6): refresh: no client DatabaseLookup for the store hash after send2 (not evaluable)
+  OK(case6): identity hash: 0 DatabaseLookup for srv's at both floodfills in the whole run
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir
