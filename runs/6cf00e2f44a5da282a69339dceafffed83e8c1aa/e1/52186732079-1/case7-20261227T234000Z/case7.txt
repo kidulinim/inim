@@ -1,0 +1,35 @@
+E-1 case: host=127.0.0.1 port=7654 b33=brhcqjcu5q6qs5ykmqg47nq5vgofymf6ldwaynij6qx27rgekj4hp7lq.b32.i2p budget=60s expect=fail
+probe_identity=bgixwkkgnemakfkoq2ejo3enhek5za6fsdr5aell6ltan7p65yma
+srv_identity=dr6dkk2atatngk6hauxbem6lfjatc4b5disq5io4rchkeurea37a
+  <- SetDate type=33 len=15
+  built minimal LS2 payload len=541 (store type 3, unpublished)
+  <- SessionStatus status=1 (/ 1) sessionID=19571
+  -> CreateLeaseSet2 (type 41) len=543 in reply to initial RequestVariableLeaseSet
+  -> HostLookup #1 (reqId=1798414957)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #2 (reqId=1798414964)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #3 (reqId=1798414971)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #4 (reqId=1798414978)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #5 (reqId=1798414985)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #6 (reqId=1798414992)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #7 (reqId=1798414999)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #8 (reqId=1798415006)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #9 (reqId=1798415014)
+  <- HostReply result=1 ident_len=0
+  -> HostLookup #10 (reqId=1798415021)
+  <- HostReply result=1 ident_len=0
+RESULT (negative control): fail-closed -- HostReply result=1 (null identity), no identity resolved
+
+---- case 7 log criteria (round 18 item 2) ----
+  OK(case7): gate: type-5=2/2 (encrypted LS published by srv)
+  OK(case7): rejection with 'no per-client auth' suffix (F-1 path, patch 0001)
+  OK(case7): no 'no key ring entry' and no 'Can't calculate authCookie' (rejection reason is LS format)
+  OK(V7): srv_identity == Local address in srv.log
+  OK: no secret variants in run dir

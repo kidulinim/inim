@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 6cf00e2f44a5da282a69339dceafffed83e8c1aa | 2026-12-28T00:40:09Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52186732079 |
 | 6cf00e2f44a5da282a69339dceafffed83e8c1aa | 2026-12-28T00:37:45Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52186732079 |
 | 6cf00e2f44a5da282a69339dceafffed83e8c1aa | 2026-12-28T00:34:51Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52186732079 |
 | 6cf00e2f44a5da282a69339dceafffed83e8c1aa | 2026-12-28T00:34:14Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52186732079 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 194f29151876d916acde23a20919f94eeb870346 | 2026-12-27T00:34:47Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52020755082 |
 | 194f29151876d916acde23a20919f94eeb870346 | 2026-12-27T00:29:50Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52020755074 |
 | 194f29151876d916acde23a20919f94eeb870346 | 2026-12-27T00:19:36Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52020755082 |
-| 194f29151876d916acde23a20919f94eeb870346 | 2026-12-27T00:17:51Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52020755082 |
