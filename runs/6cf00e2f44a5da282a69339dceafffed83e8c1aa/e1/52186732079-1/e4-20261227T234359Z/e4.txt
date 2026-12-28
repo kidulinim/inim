@@ -1,0 +1,71 @@
+E-4 e4: S=o2hmako26alntckwtmmllyljbhdnnezfjmk4dzen446n4lcu7ywa (srv.keys, no key for C) C=nmtqejau4rgdyzcdujqdvkimuoovhiqgeuku4xdhj7eckg3ftlda (cli.keys, key for S)
+srv_identity=o2hmako26alntckwtmmllyljbhdnnezfjmk4dzen446n4lcu7ywa
+  [S] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (3 leases)
+  [C] -> CreateLeaseSet2 (1 leases)
+  [C] -> CreateLeaseSet2 (3 leases)
+e4_owner_S ident=o2hmako26alntckwtmmllyljbhdnnezfjmk4dzen446n4lcu7ywa store_hash=ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q status=1 f12=accepted floodfills=2/2
+e4_owner_C ident=nmtqejau4rgdyzcdujqdvkimuoovhiqgeuku4xdhj7eckg3ftlda store_hash=lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq status=1 f12=accepted floodfills=2/2
+ctl_keyring_set_S=ok {}
+e4_p1 time_local=00:03:04 result=1 no_key_ring_entry=1
+e4_p2 time_local=00:03:04 result=1 ident_refused=True
+e4_p3 time_local=00:03:04 resolve_result=0 identity_match=True ping_send_local=00:03:06 ping_received=True srv_new_remote_ls=1 c_status=4
+e4_p4 send_local=00:03:06 status=4 pong_received=True srv_lookup_of_c=0
+e4_p5a time_local=00:03:06 result=1 no_key_ring_entry=1
+e4_p5b time_local=00:03:06 result=0 identity_match=True srv_lookup_of_c=0
+  [S] -> CreateLeaseSet2 (4 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+e4_p6_wait silence_start_local=00:03:16 expiry_lo_local=00:13:03 expiry_hi_local=00:13:04 c_leasesets_before_silence=2
+  [C] -> CreateLeaseSet2 (4 leases)
+  [C] -> CreateLeaseSet2 (5 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+  [C] -> CreateLeaseSet2 (5 leases)
+  [S] -> CreateLeaseSet2 (5 leases)
+  [S] -> CreateLeaseSet2 (6 leases)
+  [C] -> CreateLeaseSet2 (5 leases)
+  [C] -> CreateLeaseSet2 (6 leases)
+  [S] -> CreateLeaseSet2 (6 leases)
+  [S] -> CreateLeaseSet2 (7 leases)
+  [C] -> CreateLeaseSet2 (6 leases)
+  [C] -> CreateLeaseSet2 (6 leases)
+e4_p6 silence_start_local=00:03:16 expired_line=True named_ident=True expired_local=00:13:41 in_window=True ls_updates_during_silence=0
+e4_p7 send_local=00:13:41 status=21 ident_refused=True late_received=False
+e4_p8 time_local=00:14:11 resolve_result=0 identity_match=True ping2_received=True srv_new_remote_ls=1 status=4 pong2_received=True
+  PASS (scenario expectations; log criteria checked in e1-run.sh)
+
+---- E-4 criteria (e4-test-matrix.md) ----
+  OK(e4): 0: no test hooks configured (no inim.test.* in srv/cli i2pd.conf)
+  f12 srv: accept 1798416176 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416177 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416191 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416192 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416641 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416751 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416752 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416766 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: accept 1798416767 ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  f12 srv: refused 0
+  f12 srv: noinner 0
+  f12 cli: accept 1798416183 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416184 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416198 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416199 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416648 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416758 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416759 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416773 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: accept 1798416774 lyr5c22anjs2u2d74tpovauyw4lqwzc5ioqdoptdbwf7wa2wxcqq
+  f12 cli: refused 0
+  f12 cli: noinner 0
+  OK(e4): C0: each router accepted only its own owner's LeaseSets; srv: peers=1 covered=1 unknown=0 refused=0 noinner=0 missing=-; cli: peers=1 covered=1 unknown=0 refused=0 noinner=0 missing=-; S floodfills=2/2; C floodfills=2/2; key ring entry for S set over the control channel
+srv_store_hash=ujahudlsjz24whzj7gto2ex3vqsigbvybt4g6s5bdwdgmhreps3q
+  OK(e4): 1: S's b33 lookup of C: result=1, 'no key ring entry' for C's blinded identity
+  OK(e4): 2: S's b32 lookup of C: result=1, refused: the netDb is asked by no identity hash
+  OK(e4): 3: C resolved S and its ping reached S; S stored C's LeaseSet from that message
+  OK(e4): 4: S replied to C's identity: MessageStatus 4, delivered, no netDb request for C
+  OK(e4): 5: after the exchange S still cannot resolve C's b33; C's b32 resolves from the copy
+  OK(e4): 6: no LeaseSet from C during the silence; S dropped C's copy at 00:13:41, within its expiry window
+  OK(e4): 7: after that S cannot reach C: MessageStatus 21 (NoLeaseSet), no lookup by C's identity hash, not delivered
+  OK(e4): 8: C's new message restored the reply path: S stored C's LeaseSet again, pong2 status 4, delivered
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
