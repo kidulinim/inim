@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:05:27Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52363511168 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:05:02Z | success | e1:success | job=e1/part5 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:01:29Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T19:33:44Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/52363511214 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | cca268bd9f7376d88d35740ef0e65be875be2bd5 | 2026-12-28T01:39:05Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52190418114 |
 | 972749d578b467a524e1140a82f60cb185ba4ece | 2026-12-28T01:25:45Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52191223446 |
 | 972749d578b467a524e1140a82f60cb185ba4ece | 2026-12-28T01:14:27Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52191223446 |
-| cca268bd9f7376d88d35740ef0e65be875be2bd5 | 2026-12-28T00:54:07Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52190418114 |
