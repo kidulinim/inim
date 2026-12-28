@@ -314,8 +314,9 @@ NE1 … NE3 and NE5 pass with it.
 
 ## P6.3a — approvals: what an agent may do after a yes
 
-**Status:** implemented 2026-12-25 on P6.2b; CI run pending. It is to close
-AC-P6-D06, and AC-T-25 with it.
+**Status:** **complete** 2026-12-28, on P6.2b; CI run of record
+[52363511168](https://github.com/kidulinim/inim/actions/runs/52363511168) on `a71a6d7`,
+which contains it. It closes AC-P6-D06, and AC-T-25 with it.
 
 ### What a program can do now
 
@@ -404,9 +405,10 @@ elsewhere; it does so as a supervising agent now (M131).
 
 ## P6.3b — an agent with contacts of its own
 
-**Status:** implemented 2026-12-25 on P6.3a, and with the experts' rule on whose
-a conversation is 2026-12-27; CI run pending. It does its part of AC-MVP-09; the
-rest is P6.6.
+**Status:** **complete** 2026-12-28, on P6.3a, with the experts' rule on whose a
+conversation is; CI run of record
+[52363511168](https://github.com/kidulinim/inim/actions/runs/52363511168) on `a71a6d7`,
+which contains it. It does its part of AC-MVP-09; the rest is P6.6.
 
 ### What a program can do now
 

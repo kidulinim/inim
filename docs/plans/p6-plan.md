@@ -63,8 +63,8 @@ found by the expert named, and measured again here.
 | **P6.1 access** (first with code; **complete**) | tokens, rights, agent socket, limits, audit, error numbers, `inim agents` | the review of ADR-015 §1 … §8 and of the criteria | AC-P6-D05, D07; the denial part of AC-T-25 |
 | **P6.2a one text, once** (**complete**) | `idempotency_key`, the random tag, withdrawing a message (`Node::cancel_message`; it spends the key); what an npub names and which conversations are only read, as the node keeps it | P6.1; P5.2b | AC-P6-D04; its part of AC-T-25 |
 | **P6.2b events that last** (**complete**) | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
-| **P6.3a approvals** | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
-| **P6.3b an agent with contacts of its own** | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
+| **P6.3a approvals** (**complete**) | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
+| **P6.3b an agent with contacts of its own** (**complete**) | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
 | **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2). It stands on P5.5, whose methods, fields and events are in version 1 from the start | P6.3b | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |

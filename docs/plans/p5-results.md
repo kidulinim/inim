@@ -584,9 +584,10 @@ published now, not 60.
 
 ## P5.4 — sync
 
-**Status:** implemented 2026-12-27 (second expert), on P6.2b, fork patches
-0034 … 0036 and TU15; CI run pending.
-It is to close AC-P5-D07.
+**Status:** **complete** 2026-12-28 (second expert), on P6.2b, fork patches
+0034 … 0036 and TU15; CI run of record
+[52363511168](https://github.com/kidulinim/inim/actions/runs/52363511168) on `a71a6d7`,
+which contains it and findings 18 and 19. It closes AC-P5-D07.
 
 ### What changed
 
