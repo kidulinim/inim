@@ -143,7 +143,10 @@ fn calls(w: &mut World) -> Vec<(&'static str, Value)> {
             "invite.accept",
             json!({"uri": dave["uri"], "note": "hello"}),
         ),
-        ("search.start", json!({"npub": stranger(1), "note": "hi"})),
+        (
+            "search.start",
+            json!({"npub": stranger(1), "note": "hi", "again": false}),
+        ),
         ("link.create", json!({"name": "all"})),
         ("link.revoke", json!({"id": link["id"]})),
         ("box.reading", json!({"reading": "daily"})),

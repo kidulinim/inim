@@ -839,6 +839,9 @@ fn shown_call(n: &Node, a: &Approval, now: u64) -> Result<Value, RpcError> {
                 }
             }
         }
+        // An agent may say no more than that it does not want it (`Gate`), and
+        // that says nothing to who decides. `Call` has no such field.
+        o.remove("again");
         o.insert("untrusted".into(), json!(true));
     }
     Ok(o)
