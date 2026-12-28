@@ -131,6 +131,9 @@ A patch keeps its number for good; a missing number is in the base (below).
   tests ([ratchet-replies.md](../docs/plans/ratchet-replies.md)). All three faults are in
   upstream's 3.0.0.1 or in i2pd-hardened, and the first one is a security fault: they go
   into i2pd-hardened's next release and leave this list with the base after it.
+- `0041` — the I2CP server's thread stops before its sessions are closed; unit test. The
+  fault is in upstream's 3.0.0.1; belongs in i2pd-hardened, where `SAMBridge::Stop` and
+  `BOBCommandChannel::Stop` have the same order (INIM builds neither).
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

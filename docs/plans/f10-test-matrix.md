@@ -33,10 +33,10 @@ status other than the expected one.
 | E4 | 1 s later, a control connection: `hello` answered with `impl` `i2pd-inim`; `transit.get` (id 7) → `res`, id 7, `ok` true |
 | E5 | The process's listening TCP sockets (`/proc/net/tcp`, `tcp6`, by inode) are exactly the NTCP2 port; no Unix socket of the process is bound to a name; no `i2cp.sock` / `ctl.sock` in the datadir |
 | E6 | `set_online (0)` → `Transports::IsOnline ()` false; `set_online (1)` → true |
-| E7 | `stop` returns in < 30 s; `is_running` 0; the two I2CP and the control connection read EOF with no data; connects → -1; a new start → -1 "new process"; a second `stop` does nothing |
+| E7 | `stop` returns in < 30 s; `is_running` 0; the two I2CP and the control connection read EOF with no data; no thread of the router is left (since patch `0041`); connects → -1; a new start → -1 "new process"; a second `stop` does nothing |
 | E8 | The router log has "I2CP: embedded, no listener; adopted sockets only", "Starting INIM control channel, embedded (adopted sockets only)", "InimEmbed: router running, embedded (INIM fork F-10)", and no "listening on unix socket" |
 
-Last line: `test-embed: all checks passed (73 checks)`.
+Last line: `test-embed: all checks passed (74 checks)`.
 
 ### Mutations (local, before the first CI run; each must fail `test-embed`)
 
