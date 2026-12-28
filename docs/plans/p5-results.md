@@ -734,6 +734,17 @@ The same rows with nobody asking (`before`), and as they are.
     While it does, the five minutes do not begin, and a split is told after half
     an hour of it at the earliest (`SYNC_UNEVEN_MS`): 0 of 60 with each delay. The
     row has both delays now.
+19. **An invited member who had not joined yet was taken for one who says that
+    I am out** (found by L1 on 2026-12-28, after the run 52305321784 was red in
+    `ob14_an_invitation_of_no_use`). Asked for a comparison, a device without a
+    copy of the group answers the same as one that knows the asker not to be in it.
+    Twice within five minutes, with nobody else asked meanwhile, and the user was
+    told `removed`, and every text for that member had failed (`not_a_member`), also
+    after it joined. An invitation takes that long when it is of no use, when it is
+    lost on the way several times, or when whoever sent it is gone. Now such an
+    answer says nothing until the member has shown that it has a copy: it named a
+    state of the group, or asked for a comparison itself. That is kept in memory;
+    after a start it is known of one's own invitations only.
 
 ### Mutations
 

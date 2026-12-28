@@ -191,6 +191,10 @@ pub(super) struct Syncs {
     grown: BTreeSet<Vec<u8>>,
     /// Groups with a rift.
     rifts: BTreeSet<Vec<u8>>,
+    /// Who was added to a group, and in which epoch, and has not shown yet
+    /// that it has a copy: its invitation may still be on its way. (In
+    /// memory only; of my own invitations the link knows after a start too.)
+    fresh: BTreeMap<(Vec<u8>, Npub), u64>,
     /// Questions of each peer: (minute, how many).
     rate: BTreeMap<Npub, (u64, u32)>,
     /// When it is looked at next, and that of every group.
@@ -656,8 +660,12 @@ impl Node {
         let Some(npub) = npub_of(who) else {
             return Ok(());
         };
+        let key = (group.to_vec(), npub);
         if left {
             self.db.put_left(group, &npub, epoch)?;
+            self.syncs.fresh.remove(&key);
+        } else {
+            self.syncs.fresh.insert(key, epoch);
         }
         self.mended(group, Some(&npub))
     }
@@ -808,6 +816,25 @@ impl Node {
         r.due = Some(r.due.map_or(at, |t| t.min(at)));
     }
 
+    /// `peer` has a copy of `group` that is in `epoch`.
+    fn has_copy(&mut self, group: &[u8], peer: Npub, epoch: u64) {
+        let key = (group.to_vec(), peer);
+        // (one that comes back may have an older one that it was removed from)
+        if self.syncs.fresh.get(&key).is_some_and(|e| *e <= epoch) {
+            self.syncs.fresh.remove(&key);
+        }
+    }
+
+    /// Whether `peer` was invited to `group` and may have no copy yet.
+    fn may_not_have_joined(&self, group: &[u8], peer: &Npub) -> bool {
+        self.syncs.fresh.contains_key(&(group.to_vec(), *peer))
+            || self
+                .link
+                .frames_to(peer)
+                .iter()
+                .any(|(_, w)| matches!(w, What::Welcome { group: g, .. } if g == group))
+    }
+
     /// `peer` named the state of `group` it is in.
     pub(super) fn sync_state(
         &mut self,
@@ -816,6 +843,7 @@ impl Node {
         theirs: State,
         now: u64,
     ) -> Result<()> {
+        self.has_copy(group, peer, theirs.0);
         let Some(mine) = self.diag(group) else {
             return Ok(());
         };
@@ -1165,14 +1193,17 @@ impl Node {
     }
 
     /// `peer` has nothing to say to me about `group`: it is not in it, or not
-    /// yet, or knows me not to be.
+    /// yet, or knows me not to be. Of one who has only been invited so far it
+    /// says nothing about me.
     pub(super) fn sync_refused(&mut self, group: &[u8], peer: Npub, frame: &Fid, now: u64) {
         if !self.sync_live(group, frame) {
             return;
         }
         self.bump("sync_denied");
         self.syncs.round(group).ask = None;
-        if let Some(mine) = self.diag(group) {
+        if self.may_not_have_joined(group, &peer) {
+            self.bump("sync_denied_early");
+        } else if let Some(mine) = self.diag(group) {
             let it = Vain {
                 at: now,
                 mine,
@@ -1328,6 +1359,9 @@ impl Node {
         even: bool,
         now: u64,
     ) -> Result<()> {
+        if let SyncFrom::Member { epoch, .. } = from {
+            self.has_copy(group, peer, *epoch);
+        }
         if let Some(mine) = self.diag(group) {
             let theirs = match from {
                 SyncFrom::Member { epoch, diag, .. } => Some((*epoch, *diag)),
@@ -1430,6 +1464,7 @@ impl Node {
                 held,
                 after,
             } => {
+                self.has_copy(&req.group, peer, epoch);
                 let mine: Vec<LogEntry> = self
                     .db
                     .log_from(&req.group, from)?

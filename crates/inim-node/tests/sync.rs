@@ -234,6 +234,62 @@ fn sy2_not_told_too_soon() {
     assert!(told.is_empty(), "{told:?}");
 }
 
+/// SY2: Dave was invited, and his invitation does not get through for twenty
+/// minutes. He says that he knows nothing of the group: that is no word of
+/// the one who asks being out of it, neither for Alice, who invited him, nor
+/// for Carol, who is alone with him after that.
+#[test]
+fn sy2_not_there_yet() {
+    for (asks, gone, seed) in [("alice", "carol", 54_023), ("carol", "alice", 54_024)] {
+        let mut net = SimNet::new(&["alice", "carol", "dave"], seed).expect("net");
+        let g = found(&mut net, "alice", &["carol"], &["alice"]);
+        net.run_for(10 * MIN).expect("run");
+        let dave = net.npub("dave");
+        // (an invitation is the only thing of that size that goes to him)
+        let (d, until) = (net.idx("dave"), net.now + 20 * MIN);
+        net.drop_filter = Some(Box::new(move |s| {
+            s.at < until && s.to == Some(d) && s.bytes.len() > 1_000
+        }));
+        net.call("alice", |n, now| n.invite(&g, &[dave], now))
+            .expect("invite");
+        net.run_for(5 * SEC).expect("run");
+        // (what somebody else writes is what makes one compare)
+        say_now(&mut net, gone, &g, "off now");
+        net.run_for(5 * SEC).expect("run");
+        off(&mut net, &[gone]);
+        let id = say_now(&mut net, asks, &g, "for dave too");
+        if asks == "alice" {
+            // (her invitation is still on its way after a start)
+            off(&mut net, &[asks]);
+            on(&mut net, &[asks]);
+        }
+        net.run_for(19 * MIN).expect("run");
+        let n = net.n(asks);
+        assert!(n.stat("sync_denied") >= 1, "this tests nothing");
+        assert!(n.rifts(&g).expect("rifts").is_empty(), "{asks}");
+        let at = |net: &mut SimNet| {
+            let all = net.n(asks).deliveries(&g, &id).expect("deliveries");
+            all.into_iter()
+                .find(|d| d.npub == dave)
+                .map(|d| (d.state, d.reason))
+        };
+        let waits = at(&mut net).expect("dave is one of them");
+        assert!(waits.0 != DeliveryState::Failed, "{asks}: {waits:?}");
+        on(&mut net, &[gone]);
+        net.run_for(HOUR).expect("run");
+        assert_snapshots_equal(&mut net, &["alice", "carol", "dave"], &g);
+        let got = read(&mut net, "dave", &g);
+        assert!(got.contains(&"for dave too".to_owned()), "{asks}: {got:?}");
+        assert_eq!(at(&mut net), Some((DeliveryState::Delivered, None)));
+        assert!(
+            !net.events(asks)
+                .iter()
+                .any(|e| matches!(e, NodeEvent::GroupRift { .. })),
+            "{asks} was told"
+        );
+    }
+}
+
 /// SY3: two sides that both went further than the engine goes back never
 /// meet (p5-results, P5.2, finding 1). Both are told; an admin of the longer
 /// side brings the others back, if they agree; and what they wrote in the
