@@ -1,0 +1,68 @@
+[e1-stand] WDIR=/home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261228T101246Z/wdir NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 12984)
+[e1-stand]   launched ff2 (pid 12987)
+[e1-stand]   launched srv (pid 12990)
+[e1-stand]   launched cli (pid 12993)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261228T101246Z/wdir/ff1/data/router.info
+  added /home/runner/work/inim/inim/e1-mat/e1-logs/ev2-20261228T101246Z/wdir/ff2/data/router.info
+reseed.zip size: 1020
+reseed-ff1.zip size: 520 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 13091)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 13113)
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 13152)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 13176)
+[e1-stand] mesh wait: session lines=15 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=15 (30/90s)
+[e1-stand] mesh wait: session lines=15 (40/90s)
+[e1-stand] mesh wait: session lines=15 (50/90s)
+[e1-stand] mesh wait: session lines=15 (60/90s)
+[e1-stand] mesh wait: session lines=15 (70/90s)
+[e1-stand] mesh wait: session lines=15 (80/90s)
+[e1-stand] mesh wait: session lines=15 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+10:15:09@756/[1;34mdebug[0m - NTCP2: Next frame sent 167
+10:15:09@756/[1;34mdebug[0m - NTCP2: Sent length 303
+10:15:09@756/[1;34mdebug[0m - NTCP2: Next frame sent 305
+--- ff2 ---
+10:15:09@267/[1;34mdebug[0m - NTCP2: Next frame sent 172
+10:15:09@267/[1;34mdebug[0m - NTCP2: Sent length 760
+10:15:09@267/[1;34mdebug[0m - NTCP2: Next frame sent 762
+--- srv ---
+10:15:09@260/[1;34mdebug[0m - NTCP2: I2NP
+10:15:09@260/[1;34mdebug[0m - NTCP2: Block type 254 of size 36
+10:15:09@260/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+10:15:02@579/[1;34mdebug[0m - NTCP2: I2NP
+10:15:02@579/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+10:15:02@579/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=svf6wdic6blxwbzkzozzcp5oufp6kv4cv4ppqymb5fw3vjyky2lq ident_b64_4=lUvr ident_b64_full=lUvrDQLwV3sHKsuzkT-uoV~lV4KvHvhhgeltuqcKxpc= 
+  ff2: identity full length: 391 ident_b32=pgn54ottbaq7gsfiwgx6a4eymepvluzyl3nfq3mbyt6bd4z6xalq ident_b64_4=eZve ident_b64_full=eZveOnMIIfNIqLGv4HCYYR9V0zhe2lhtgcT8EfM-uBc= 
+  srv: identity full length: 391 ident_b32=obvz2n6ksh2mnbvmzmxyfpmtxywlb4eyb7lw45eqocd6wloadnoa ident_b64_4=cGud ident_b64_full=cGudN8qR9MaGrMsvgr2Tviyw8JgP1250kHCH6y3AG1w= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  cli: identity full length: 391 ident_b32=pvupm3hxys4fs4jyhmefk4mcbkbxcil4fizqe75d4cnuny5sprwa ident_b64_4=fWj2 ident_b64_full=fWj2bPfEuFlxODsIVXGCCoNxIXwqMwJ~o-CbRuOyfGw= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=15
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 10:14:23: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=15 type-5=2/2
+E1_STAND_READY
