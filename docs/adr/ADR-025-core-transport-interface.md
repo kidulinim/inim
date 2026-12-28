@@ -413,3 +413,17 @@ floodfills' code (`inim_node::sim_netdb`); the box is off by default.
 - The first stand run with WP3 and WP4: the same scenarios on the stand
   (AC-T-04 restart scenario, D03, D04, D06, D08, D09, AC-T-05 with a full
   lane, AC-T-30, AC-T-31).
+
+## Amendment of 2026-12-28 (spec v0.13 §7.10, ADR-026)
+
+For streams, implemented with Phase 9. Two actions and one event, for a lane:
+
+| # | | Meaning |
+|---|---|---|
+| A10 | `SetStreamPeer { id, remote, own_seed, peer_key }` | this contact may use streams on this lane; keys in memory only, zeroized. The same values: no-op; new keys: old connections are closed |
+| A11 | `ClearStreamPeer { id, remote_hash }` | forget the keys, close the connections without a packet. A revocation sends it before A4 and A6 |
+| E12 | `StreamPeer { id, remote_hash, state }` | `ready` · `connected` · `idle` · `refused` with a numeric reason, for the status display only |
+
+The bytes of streams do not cross this boundary: they go from the lane's task to
+`inim-stream`. Units on port 1 from a remote without A10 are dropped before they are
+parsed, counted and not answered. A4 … A6 stop stream units like every other.

@@ -680,6 +680,44 @@ server cannot do either.
 - **No network**: features `server` and `transport-io` only; a test fails when
   an HTTP, TLS or socket crate appears in the lock file through it.
 
+### 14. Files and services (Phase 9 and 9b; spec v0.13 §10.5)
+
+*Added 2026-12-28 by the first expert; the methods come with their phases. P6.4 freezes
+what version 1 has now, and these are added to it.*
+
+| Capability | Names | Methods |
+|---|---|---|
+| `files.send` | conversations; directories; the largest file | `files.offer`, `files.cancel` for its own |
+| `files.receive` | conversations; one directory; the largest file | `files.list`, `files.fetch`, `files.decline` |
+| `services.open` | contacts; services by name, or all these contacts offer | `services.remote`, `services.open` |
+| `services.grant` | contacts; services of the profile by name; the longest time | `services.list` cut to them, `services.allow`, `services.deny` |
+| `services.offer` | ports on loopback, directories, names it answers itself with `inim serve` | `services.add`, `services.check`, `services.remove` for its own |
+
+- **The owner sets the bounds once, the agent moves within them.** Contacts are named
+  as in §4, `own` included, so a right does not pass to somebody who comes again. What
+  a path is gets decided when it is opened, relative to the directory the owner
+  named, and not by comparing names.
+- **`inimd` starts no program for a service.** `inim serve` does, as whoever calls it: an
+  agent's program runs in the agent's container and not beside the keys.
+- **Both forms of §9.** Outright, or so that it asks; on a person's profile
+  `agents create` proposes the second. With *ask*, `services.open` and `files.fetch` wait
+  too: they show the profile's activity to a contact.
+- **Its own** services are those this token added. They end with the token, and so do
+  the streams it has open.
+- **Always the owner's:** a target outside loopback, marking a device as "mine".
+- **A connection that becomes a stream.** `inim serve` asks for a guest and `inim pipe`
+  for a service; after the answer the same connection carries the bytes both ways, one
+  stream each. Such connections have a count of their own, apart from the eight of a
+  token and the 32 of all agents, and their bytes are no calls. Not through
+  `inim agent`, which is one pipe for everything.
+- **What was used** (`service_ended`: who, which service, seconds, bytes) goes to the
+  token whose service it is.
+- **Not in MCP at first.** A pipe is bytes in both directions and no answer of a tool.
+  An agent with a shell calls `inim --token-file … pipe`; how a model without one uses
+  a contact's service is decided with Phase 9b.
+
+What a contact's service or file says is that contact's text: `untrusted: true`.
+
 ## What it guarantees and what not
 
 - With a token one can do what its rights say and nothing else, in the

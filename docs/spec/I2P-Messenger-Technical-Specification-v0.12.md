@@ -1,7 +1,7 @@
 # Technical Specification
 **Project:** INIM — I2P-native serverless P2P messenger for humans and agents (working name)
-**Version:** 0.12 (supersedes v0.11)
-**Date:** 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16; the privacy reason of the re-resolution rule (§7.10) and the E-7 and E-9 results (App. C) added 2026-12-17; owner decisions of 2026-12-17 — enrollment Destinations and the public contact link (§6.5), lanes (§7.2, §7.5), one padding bucket (§7.5), App. E — added 2026-12-17; discovery by npub (§6.5, ADR-024) added 2026-12-17; discovery while the owner is offline (helpers, §6.5) added 2026-12-17; discovery by npub through a request box in place of both (§6.5, §13, §14.2, §15.1, §19, App. A F-13 … F-15) added 2026-12-23
+**Version:** 0.13 (supersedes v0.12; the file keeps its name, other documents link to it)
+**Date:** 2026-12-28 (v0.13: streams, files, contact services, own devices, §0.10); v0.12 of 2026-12-13; E-0, E-3 and F-10 results and the E-10 gate decision added 2026-12-14; Phase 3 binding decisions (ADR-021) added 2026-12-14; retry order to a silent peer (§8.3), the group-message wrap (§6.3, §6.7) and own work superseded by branch selection (§6.7) added 2026-12-15; revocation order and E-5 results (§7.9 B, App. A F-4, App. C E-5) added 2026-12-15; INIM's MDK fork, the rejoin-offer state, a member refused by our own policy and the retirement of a regenerated message's queued intent (§6.3, §6.7, §7.9 B; AC-P3-D07) added 2026-12-16; recovery of a `FORKED` copy (§6.3, §6.7; AC-T-17) and the Marmot byte vectors (§15.1; AC-T-22) added 2026-12-16; the privacy reason of the re-resolution rule (§7.10) and the E-7 and E-9 results (App. C) added 2026-12-17; owner decisions of 2026-12-17 — enrollment Destinations and the public contact link (§6.5), lanes (§7.2, §7.5), one padding bucket (§7.5), App. E — added 2026-12-17; discovery by npub (§6.5, ADR-024) added 2026-12-17; discovery while the owner is offline (helpers, §6.5) added 2026-12-17; discovery by npub through a request box in place of both (§6.5, §13, §14.2, §15.1, §19, App. A F-13 … F-15) added 2026-12-23
 **Status:** Implementation specification. Proceed phase by phase. Unresolved consequential behavior requires an ADR or verified upstream behavior. Nothing marked **[TV]** may be relied on before it is verified.
 
 ---
@@ -14,6 +14,7 @@
 - **[V]** = verified against a public upstream source on 2026-11-13 (sources in Appendix F). Re-verify against the pinned revision before implementing.
 - **[TV]** = to verify (Phase 0/1) before relying on it. A coder MUST NOT treat a [TV] statement as fact.
 - **[M]** = measured on the pinned fork or the pinned engine in a recorded experiment or test (report linked in the text). Supersedes [V]/[TV] for that statement.
+- **[P]** = measured with a research prototype on a local stand (four fork routers on loopback, a lane's session options, added delay and loss) by the author of the draft v0.13 on 2026-12-22; the figures of §7.11 were measured again by L1 on 2026-12-28 with the router of the day ([e13-plan.md](../plans/e13-plan.md) §2). It explains a choice; it is not evidence for a criterion. E-13 repeats it on the CI stand and on the real network before anything relies on it.
 - "Peer" = another INIM core instance, human-operated or agent-operated. The protocol does not distinguish them.
 
 ### 0.2 What changed in v0.5
@@ -124,6 +125,23 @@
 | §5.4, §6.5, App. E, ADR-005 | Owner decisions of 2026-12-18: a contact request carries an optional unverified **name** (≤ 64 characters) and **note** (≤ 256), signed with it; one **text rule** for names and notes (and the profile fields). Contact objects' wire formats frozen (ADR-005): cards and invitations name a Destination in compact form (the b33 alone does not give its hash), KeyPackages in `ENROLL_REQ` as TLS bytes. | Owner: a stranger's request is decided with a name and a note; WP4 patch A. |
 | §7.10, §7.9 B, §9.1, App. D, ADR-025 | The async `I2pTransport` trait is replaced, as the shape of the boundary, by **sans-IO actions and events** (ADR-025): the core creates and stores every Destination key, client list, allowlist and credential; the transport holds them in memory and applies them as desired state. | Agreed by the WP3 and WP4 authors, 2026-12-18. |
 
+### 0.10 What changed in v0.13 (2026-12-28)
+
+Owner request: besides messages, contacts exchange files, open each other's services (ssh among them), forward ports and use their own devices, with the anonymity of the messages kept and no clearnet anywhere, not even as a fallback; and an independent agent can do all of it as a person can. Written by an independent expert as a draft on 2026-12-22 (base `58daecf`), checked and brought to the present state by L1. The MVP (§2.2, §15.3) does not need it.
+
+| Area | Change | Reason |
+|---|---|---|
+| §7.11 (new), §3, §4, §7.4, ADR-026 | **Stream plane**: QUIC streams inside the Datagram3 units of the lane a contact is placed in, I2CP port 1, no new Destination, no router change for it. | Files and services need ordered, flow-controlled streams and congestion control, which the frame layer does not have (§7.4 names it as the risk of variant A). |
+| §6.9, ADR-010 | **Files and voice messages** written out: Marmot's encryption with a random key per file that travels in the offer, an INIM locator, fetched by the receiver over a stream, resumable. The [TV] on reuse is closed. | Owner request; Phase 9. |
+| §6.12 (new), §10.7 (new), ADR-027 | **Contact services**: a contact opens a web page, a folder, a TCP service or a program I offered to them, by name; default deny, per contact and per service; web pages only in a browser the operating system keeps off the network. | A page can carry a visitor's request past the tunnel; settings of a normal browser do not stop it [P]. |
+| §6.13 (new) | **Own devices** as separate profiles marked "mine"; clipboard. | No shared key between devices; real multi-device stays Phase 13+. |
+| §6.14 (new), ADR-028 | **Terminal, remote command, copying and synchronizing: ssh through `inim pipe`**, for people and agents alike. INIM has no terminal of its own. | The most dangerous function is not written anew when a proven one runs through the pipe. |
+| §7.6, §7.9, §7.10, §9.1, §9.3 | Port rule for inbound units, revocation covers streams, two actions and one event more (ADR-025: A10, A11, E12), tables and keys. | Consequences of §7.11. |
+| §10.2, §10.3, §10.5, §11, ADR-015 | Commands, API methods, agent capabilities `files.send`, `files.receive`, `services.open`, `services.grant`, `services.offer`, off by default. The owner sets the bounds once (which contacts, ports, directories); within them an agent works without anybody. | An independent agent offers and uses services by itself; a message that talks it into something gets no further than its bounds. |
+| §14.2, §14.3 | Two threats added that exist today, without streams: **online schedule** and **load pattern**; threats of pages, services and files. | Recent work locates I2P services by their schedule (App. F). |
+| §13, §15.1, App. C, App. D, App. E | Phase 9 extended, Phase 9b, tests, experiments E-13 and E-14, ADR-010, 026, 027, 028. | |
+| App. A F-15, App. B | A key of its own for every New Session Reply and two smaller faults (patches `0038`–`0040`); `crypto.ratchet.inboundTags` for lanes. | Found while streams were measured; they concern messages already. |
+
 ---
 
 ## 1. Goal
@@ -142,7 +160,7 @@ Build a privacy-focused messenger, Android first, with:
 
 **Protocol reuse rule:** Reuse the Marmot specification (pinned commit) — identity, credentials, account identity proofs, KeyPackages, Welcome, app components, commit/epoch handling and convergence, message encryption — **as produced by the pinned MDK engine**, unmodified. Do not invent group cryptography, credential formats, or key mechanisms. Anything INIM adds (§5.4, §6.2–6.6) consists of a Marmot transport binding for I2P (the extension point Marmot defines for transports), signatures made with existing keys over domain-separated bytes, and MLS-protected application messages; it adds no new primitives. Adaptations require an ADR.
 
-**Scope of "no clearnet":** The rule applies to the messaging layer and to every application component: no clearnet messaging, push, STUN/TURN, relay, update check, analytics, or fallback. The I2P router's own link layer (NTCP2/SSU2 between routers) and first-run reseed necessarily use the underlying internet; this is documented to users, and an offline reseed path MUST be provided (§7.8). The application never fetches updates over the clearnet: releases are distributed as signed artifacts through GitHub (manual download) and, later, over I2P (§10.1).
+**Scope of "no clearnet":** The rule applies to the messaging layer and to every application component: no clearnet messaging, push, STUN/TURN, relay, update check, analytics, or fallback. The same holds for streams, files and services (§6.9, §6.12, §7.11): no direct connection between peers, no LAN discovery, no Bluetooth, no exit to the internet through a contact, and no way for an opened page to reach anything but the service it belongs to. The I2P router's own link layer (NTCP2/SSU2 between routers) and first-run reseed necessarily use the underlying internet; this is documented to users, and an offline reseed path MUST be provided (§7.8). The application never fetches updates over the clearnet: releases are distributed as signed artifacts through GitHub (manual download) and, later, over I2P (§10.1).
 
 ---
 
@@ -150,7 +168,7 @@ Build a privacy-focused messenger, Android first, with:
 
 ### 2.1 Product scope
 
-1:1 and private group messaging; files; voice messages; real-time voice/video (subject to feasibility); public groups with discovery (later); Android UI; CLI; Agent API; MCP; I2P-only transport; no mandatory server.
+1:1 and private group messaging; files; voice messages; services offered to contacts (web pages, folders, TCP); own devices (files, clipboard); real-time voice/video (subject to feasibility); public groups with discovery (later); Android UI; CLI; Agent API; MCP; I2P-only transport; no mandatory server.
 
 ### 2.2 MVP
 
@@ -161,7 +179,9 @@ Build a privacy-focused messenger, Android first, with:
 | CLI + Agent API (text, contacts, invites, events) | Required | Test harness and first-class user |
 | Private groups (text) | Immediately after 1:1 is stable | Needs §6.6–6.8 |
 | Android UI | Required | After CLI/Agent are working |
-| Files, voice messages | Deferred | Design extension points now |
+| Streams, files, voice messages | Deferred (Phase 9) | §7.11, §6.9; E-13 can run now |
+| Contact services, port forwarding, ssh | Deferred (Phase 9b) | §6.12, §6.14, §10.7 |
+| Own devices, clipboard | Deferred (Phase 9) | §6.13 |
 | Real-time calls | Deferred, experiment-gated | §6.10 |
 | Public groups, multi-device, I2P relays | Deferred | Must not be precluded |
 | Clearnet or public servers | Never | No fallback |
@@ -188,6 +208,8 @@ Build a privacy-focused messenger, Android first, with:
 │  protocol (frames, outbox/inbox, ACK, sync) · enrollment      │
 │  group-mesh · permissions/approvals · api                     │
 │  transport: I2pTransport  ── inim-i2cp client crate           │
+│    port 0 frames │ port 1 stream packets (inim-stream, QUIC)  │
+│  services: grants, gateways, file fetch (inim-services)       │
 └──────────────────────────────┬────────────────────────────────┘
                                │ I2CP — Unix socket or in-process pipe (never open TCP on shared hosts)
 ┌──────────────────────────────▼────────────────────────────────┐
@@ -204,6 +226,8 @@ Build a privacy-focused messenger, Android first, with:
 - All connectivity uses Secret LeaseSets with per-client authorization. No ordinary public LeaseSet, no clearnet fallback.
 - **One core process owns a profile** (desktop/headless: daemon `inimd`; Android: the app's core service). CLI, agents, MCP and other UIs are clients of that owner over authenticated local IPC. They do not open the database themselves. This replaces v0.4's multi-process locking approach.
 - The router is configured with nothing but INIM's own Destination: no HTTP/SOCKS proxies, no SAM/BOB, no `tunnels.conf` client/server tunnels, no address-book subscriptions, no web console exposed beyond a local diagnostic socket (Appendix A, F-7).
+- Stream data never passes the thread that owns the databases. `inim-node` decides who may use streams and with which keys (§7.10); the bytes go from the lane's task to `inim-stream` and from there to `inim-services`. Frames leave a lane before stream packets.
+- INIM opens a local listener only for the user's own explicit command (`inim forward`, §6.12). Everything else uses standard input and output or a Unix socket.
 
 ---
 
@@ -224,7 +248,8 @@ Build a privacy-focused messenger, Android first, with:
 | Android UI | Kotlin + Jetpack Compose, Material 3, minSdk 26 | |
 | I2P router | **INIM i2pd fork**, base pinned (BSD-3-Clause) | Appendix A |
 | I2P control | **I2CP** via our `inim-i2cp` Rust client crate + the INIM control channel (F-8) | SAM not used |
-| I2P data plane | Datagram3 with the router's sender check; Datagram2 for the retry; no streaming | ADR-002 decided (E-3 [M]), §7.4 |
+| I2P data plane | Datagram3 with the router's sender check; Datagram2 for the retry; I2P's own streaming protocol is not used | ADR-002 decided (E-3 [M]), §7.4 |
+| Streams | QUIC v1 (RFC 9000) through `quinn-proto` (no I/O, no clock, no socket of its own) over Datagram3; TLS 1.3 from `rustls` with the `aws-lc-rs` provider | ADR-026, §7.11. MIT / Apache-2.0 / ISC / BSD, compatible with AGPL-3.0. `quinn-proto` 0.11.19 or later: 0.11.18 mends two faults by which a peer ends the process (RUSTSEC-2026-0340, GHSA-465w-v9q3-7j98), and up to 0.11.19 streams must be read in order only (CVE-2026-142232). A CI step checks the lock file against RustSec. Android and Windows builds of `aws-lc-rs` **[TV]** (E-13) |
 | INIM-own wire structures | **CBOR, deterministic profile of ADR-003 (accepted)** | Marmot objects stay byte-for-byte as the engine produces them |
 | Logging | `tracing` | Never log secrets, plaintext, auth keys, invite contents, profiles or contact lists |
 | Agent protocol | JSON-RPC 2.0 over JSON-Lines; MCP server on top | §10 |
@@ -316,7 +341,7 @@ struct Frame {
 | `OFFER_STATE` | the state (`current` / `withdrawn`, with a sequence number) of a rejoin offer: the author of a re-issued invite tells the invitee whether the commit its Welcome came from is still on the author's selected branch; the invitee asks before consenting (ADR-021 item 9) |
 | `RECOVERY` | the recovery handshake of a halted (`FORKED`) copy with one admin: request (the hash of the copy's MLS signature key), challenge (the exact leaf on the admin's branch), grant (a fresh KeyPackage signed with the old leaf key); the admin's engine commits the recovery and its Welcome replaces the halted copy (ADR-021 item 10) |
 
-INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, read receipts).
+INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, read receipts; v0.13 adds `inim.stream.key.v1`, `inim.file.state.v1`, `inim.services.v1`, `inim.service.ask.v1`, `inim.clip.v1`, §7.11, §6.9, §6.12, §6.13). A payload is frozen in ADR-003 with vectors before the code that uses it.
 
 Requirements:
 
@@ -469,12 +494,26 @@ MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own r
 - A former member gets what was made before its removal took effect, and so learns of it.
 - Copies of a group that the engine will not bring together (both sides went more than 5 commits further since they parted; a copy that began on a branch that lost; a commit that no reachable member has any more) are found by the same comparison and shown to the user. A usable copy is replaced only by its user's consent: an admin of the side that leads removes the member and invites it anew.
 
-### 6.9 Files (after text MVP; design now)
+### 6.9 Files and voice messages (Phase 9, ADR-010)
 
-- Transfer negotiation, keys and metadata travel in MLS application messages.
-- Reuse the **encryption and metadata format** of Marmot's encrypted-media component (`marmot.group.encrypted-media.v2`) where compatible **[TV]**, but **never Blossom or any HTTP server**. Content moves over the authorized I2P path as chunks. Profile avatars (§5.4) use the same mechanism.
-- Chunked, resumable, selectively acknowledged transfer at the application layer (this is why datagram-first is viable, §7.4). Per-chunk integrity, whole-file hash, size limits, disk-space checks, safe filenames, cancel/retry/resume. A future relay never sees keys or plaintext. File-transfer ADR (ADR-010) is required before coding.
-- Voice messages are files and ship with this phase.
+**Offer.** A file is announced as a Marmot chat event (kind 9) with one `imeta` tag per file in INIM's format **`inim-media-v1`**: Marmot's `encrypted-media-v2` field by field (ChaCha20-Poly1305 over the whole file, a fresh random nonce, SHA-256 of ciphertext and plaintext, media type and name, all bound to the data [V: Marmot `features/encrypted-media.md`]) with one difference, **the key: 32 random bytes per file, in the offer itself**, tag `["inim-key", <offer id>, <key>]`. Marmot derives it from the secret of the epoch in which the event is delivered. INIM's queue encrypts a message again in a later epoch when it has to (§6.8), and then that key is another one, or the secret does not come with the event at all (measured by L2, ADR-010). With its key inside, an offer is a message like every other: queue, repetition and help among members need nothing new, and its protection is that of a text. INIM's parts:
+
+- **Locator** `inim-stream-v1`, value `inim://f/<base64url of a random 16-byte offer id>`. Any other locator in a received tag (Blossom, HTTP) is never contacted; an attachment without an INIM locator is shown as not available.
+- **Size:** the event tag `["inim-size", <offer id>, <ciphertext bytes>]`, because the format has no size and the receiver decides by it.
+- **The key never leaves INIM:** no API answer, event or export for people contains `inim-key`.
+- The group component `marmot.group.encrypted-media.v2` (`0x800b`) is **never** put into a group: it requires at least one HTTP(S) endpoint [V], which contradicts §6.1 (`relay_list_not_inim` covers it). Marmot wants it for its own format only, which INIM does not send.
+
+**Fetch.** The receiver fetches; the sender never pushes. Accepting a file opens a stream (§7.11, type 1) with the offer id and an offset, so a transfer resumes at the byte it reached, after a restart of either side too. The offer id opens nothing by itself: the sender serves it only to the members of the conversation it was posted in, over their own authenticated stream connection, and to those who hold a right to it now: a removed member and one deleted with its conversation get `refused`, a blocked contact gets no answer (§7.9 B). While the sender's copy of the group is `FORKED` or damaged, it does not know who is in it now: `unavailable` (5) until it is mended.
+
+- Nothing is fetched without the user's acceptance. Two exceptions are settings: voice messages up to 1 MiB from established contacts (on), and everything from own devices (off, §6.13).
+- The partial file holds ciphertext only. After `ciphertext_sha256` matches, the file is decrypted next to its destination under a temporary name (0600), the authentication tag and `plaintext_sha256` are checked, and only then it gets its name. A failure deletes it.
+- Names: UTF-8 base name only, ADR-005's text rule, path parts and leading dots removed, names Windows reserves changed, never an existing file overwritten. The downloaded file is never opened or executed by INIM.
+- Limits: size (default 2 GiB, a setting), free space before the start, partial files deleted after 7 days without progress.
+- **Sender:** the source file is read and encrypted while it is sent (nonce, key and tag are kept in the database), so no second copy lies on the disk. If the file changed since the offer, the offer ends (`gone`). An offer lives 14 days or until withdrawn; withdrawing it and cancelling its message are one action. `inim.file.state.v1` `{v, g, i, s}`, s = `withdrawn` (to the conversation) · `declined` · `received` (to the author alone, in the 1:1 conversation, as read receipts are: a group does not learn who took a file).
+- **Groups:** a member fetches from the sender if both hold each other's stream key (§7.11); members without access to the sender see that they cannot fetch it. Fetching from another member who has the ciphertext is possible later without a format change (the hash is in the event).
+- **What a file gives away:** photos are written anew without EXIF, GPS and author by default; for documents INIM says that they may name their author; only the base name is sent, never a path. Thumbnails: `thumbhash` only.
+- **Voice messages** are files (Opus in Ogg, `audio/ogg`, name `voice.ogg`) with a player. Profile avatars (§5.4) use the same path.
+- Expected speed on the real network is not known yet (E-13). Model and stand [P]: about 100 KiB/s at a round trip of 1.5 s and 0.5 % loss, 100 MB in roughly 14 to 17 minutes.
 
 ### 6.10 Voice/video (after files; experiment-gated)
 
@@ -486,6 +525,60 @@ MLS needs one agreed order of commits per epoch. In v0.11 INIM planned its own r
 - Content and group membership are protected by MLS/Marmot; transport access by Encrypted LeaseSets and per-client authorization; the two layers are complementary.
 - No plaintext message bodies or contact lists on the wire.
 - Do not claim: protection from compromised endpoints, forwarding of received content, all traffic analysis, retroactive erasure, or guaranteed Android background delivery (§14.3).
+
+### 6.12 Contact services (Phase 9b, ADR-027)
+
+The **host** offers something that runs or lies on their computer; the **guest** is an established contact who opens it. Bytes go over streams (§7.11, type 2 for `web`, `tcp` and `serve`, type 5 for `folder` and `text`).
+
+**What can be offered**
+
+| Kind | What the guest gets |
+|---|---|
+| `folder` | a read-only folder, listed and shown by INIM itself, no browser |
+| `text` | one text or Markdown page, shown by INIM itself |
+| `web` | a local web server, opened with `inim open` in the walled browser (§10.7) |
+| `tcp` | any TCP service (ssh, git, rsync, a database): `inim pipe` on standard input and output, or `inim forward` on a local port |
+| `serve` | whatever `inim serve` answers with, on standard input and output: a script, or a program started anew for every guest |
+
+**Default deny.** A contact sees only what the host opened to that contact. The host's rules, per contact and service: `never` · `ask` · `allow`, the last one for good, **until a time**, or **for so many connections** (`once` is one); a right that is sold or lent ends by itself, also when the program that gave it is gone; per contact also one switch each for files and services, and *block* (§7.9 B). A rule that no longer allows a contact ends its open streams at once. Refused and asked attempts are logged locally.
+
+**What the guest learns.** Only the list meant for them, inside MLS: `inim.services.v1` `{v, s, h, l: [{i, n, k, p?, d?, q?, u?, hk?}]}` — a sequence number, and per service a random 16-byte id, a name (≤ 64 characters, text rule), the kind, optionally the protocol that is spoken there (`p`, ≤ 32, such as `ssh`, `mcp`, `http`, `git`, `postgres`: a program has to know before it connects), a description (≤ 256), "asks first", the end of the right (`u`) and, for ssh, the host key (`hk`, §6.14). Every list replaces the one with a lower number; `h` works as in the stream key (§7.11). The id is different for every contact, so two contacts cannot find out that they use the same service. Port, address and program are never told.
+- **No oracle:** no right, an unknown id, a removed service and a contact whose services are switched off get the same answer, `refused`, sent 200 ms after the request and before anything local is touched. A blocked contact gets no answer at all (§7.9 B). "The program behind the service does not answer" (`unavailable`) is said only to a guest who may use it.
+- For a service that asks first the guest may also ask beforehand, by message (`inim.service.ask.v1` `{v, i}`), so that the host can decide while the guest is offline. Either question goes to the approval queue (§10.3), one open question per contact and service; it is one of those others ask of the profile (ADR-015 §9), so a supervisor with `approvals.resolve` may answer it, if the service is one it may grant (§10.5).
+
+**The host's side**
+- The target is a **numeric** address: loopback, or with a second confirmation a private address of the home network. Never a host name (it would go to DNS), never a public address, never `169.254.169.254`. Nothing is offered that the host did not name.
+- `serve`: a program behind a service is started by **`inim serve`, never by the daemon**, which holds the keys: `inim serve tools --max 4 -- /usr/bin/my-mcp-server` runs under whoever called it, a user or a container of an agent's own, takes the connections of that service from the daemon over IPC and starts the program for each with fixed arguments, `INIM_PEER_NPUB` and `INIM_SERVICE` in its environment and nothing of the guest's in its command line. While no `inim serve` runs, the service is `unavailable`.
+- On Linux every contact reaches the service from its own source address `127.x.y.z`, so a program that trusts `127.0.0.1` does not take the guest for the owner. macOS and Windows: **[TV]**; until solved INIM says so when the service is offered.
+- Folders: nothing outside the folder (symbolic links are not followed out of it), hidden files not listed, no writing.
+- **Check before publishing.** INIM opens the service locally the way a guest would and shows what it tells about its owner: public IP addresses, host and user names, paths in error pages, `/server-status` and similar pages, a TLS certificate with a public name, `Server` and `Date` headers, an SSH host key that is also used on the clearnet. The host sees the list and decides.
+- `inim service suggest` names programs listening on this computer from the system's own list, without contacting them; admin interfaces and databases without a login carry a warning.
+- **What was used:** when a stream ends, the host's side learns who used which service, for how long and how many bytes each way (event `service_ended`, kept in the local log). An agent that sells a service bills by it; it goes to nobody else. INIM moves no money: the wallet is the agent's own program.
+- Limits per contact: 32 open streams, new streams per minute, and the shared ceiling of §7.11. Hosting costs the host's tunnels; the switch "offer nothing now" is one click.
+
+**The guest's side**
+- `inim pipe <service>@<contact>` is the main way for programs (`ssh -o ProxyCommand='inim pipe git@maria'`): it opens no port. `--wait <time>` waits until the contact is there instead of failing at once.
+- `inim forward` listens on 127.0.0.1 with a random port. Other users and programs of the computer can reach it, so it needs the explicit command and INIM says so.
+- **Services for programs.** The pipe is one stream of bytes, so whatever speaks over standard input and output can be a contact's service: ssh, git, rsync, a database client, and an **MCP server** (its stdio transport): `inim service add tools --serve` and `inim serve tools -- /usr/bin/my-mcp-server` at one agent, `inim pipe tools@<contact>` as the server's command in the other one's configuration. What comes out of it is a contact's text, untrusted like a message (§10.5).
+- **ssh** offers a server every public key of its user, and code-hosting sites publish those keys. INIM starts ssh with one named key only and without the user's own configuration and agent; `inim ssh` does it (§6.14), also for git and rsync (`GIT_SSH_COMMAND='inim ssh'`, `rsync -e 'inim ssh'`); `inim ssh --write-config FILE` writes a file for `ssh -F`, never a block for the user's own one.
+- One local name can stand for the same service at several contacts; it opens the first that answers and changes only when that one cannot be reached. It is off for services with a login unless the user confirms that every host may see it.
+
+### 6.13 Own devices and clipboard (Phase 9)
+
+- A second computer or phone of the same person is a **profile of its own** with its own npub, enrolled like any contact (§6.5) with the SAS comparison required, and then marked **"mine"** locally on both sides. The mark is never sent and grants nothing alone; it only makes the switches below available. No key is shared between devices, so a stolen one is revoked like a contact.
+- Switches for a device marked "mine", all off at first: receive files without asking into one folder, offer new services to it automatically, clipboard.
+- **Clipboard:** `inim clip <contact>` sends the text on the clipboard as a message (`inim.clip.v1`, ≤ 64 KiB). The receiver sees who sent it and puts it on their clipboard with one action; INIM never reads the clipboard by itself and never overwrites it.
+- History, contacts and groups are not synchronized: that is multi-device (Phase 13+, ADR-014).
+
+### 6.14 Terminal, remote command, copying (Phase 9b, ADR-028)
+
+**It is ssh, through `inim pipe`.** The host offers its ssh server as a `tcp` service to one contact; `inim ssh <service>@<contact>` starts the system's ssh with `ProxyCommand="inim pipe …"`, and with it come the terminal, single commands, `scp`, `sftp`, `rsync` and `git`. The npub's right opens the way, the host's ssh server decides who logs in: two locks, neither replaces the other.
+
+- `inim ssh` starts ssh **without the user's configuration** (`-F none`): `IdentitiesOnly` does not take back an `IdentityFile` from there, so a `Host *` with the key for a code-hosting site would show that key to the host too (tried with OpenSSH 9.6). It sets one named key (`IdentitiesOnly`), no agent (`IdentityAgent=none`), no agent and no X11 forwarding, no `CheckHostIP`, and `HostKeyAlias inim-<first 16 hex digits of the contact's key>-<service id>`, so the host key is remembered for this contact and never beside a clearnet address. **The login name must be given**, by the host in the description of the service or by the guest: without one ssh sends the name of the guest's own account, before any login.
+- **The host key comes with the list** (`hk` in `inim.services.v1`: the public host key, one, Ed25519 if there is one, for a `tcp` service that answers as ssh). MLS has authenticated it, so nobody has to answer "are you sure?", and an agent does not have to switch the check off: `StrictHostKeyChecking=yes`, and ssh asks `inim` for the key (`KnownHostsCommand`, OpenSSH 8.5 and later; tried with 9.6: the right key passes without a question, another one or none ends the connection).
+- The check before publishing (§6.12) warns about a host key that is also used on the clearnet and about password logins, and proposes an ssh server of its own for INIM: a host key of its own, on loopback, keys only.
+- An agent uses it with `services.open` for that service and an ssh key of its own; what it may do there is the ssh server's business (`authorized_keys` with `command=`, a user of its own).
+- INIM has no terminal, no remote command and no screen sharing of its own.
 
 ---
 
@@ -522,6 +615,8 @@ Options:
 
 **Decided (ADR-002, E-3 [M], CI run 49144302859):** A for every unit — messages, control frames, file chunks and, later, calls. B is not implemented; C stays rejected. On the stand a datagram and its `ACK` answered faster than a stream message (warm p95 2–3 ms against ≈ 1 s; a new stream's first answer ≈ 0.3–1.3 s), a window of 8 × 4 KiB Datagram3 chunks moved 1 MiB as fast as streaming (3 768 against 2 766 KiB/s), and revocation stops both alike. Datagram3 with the router's sender check (`inim.requireDatagramSender`, always on) is the default unit; a frame not acknowledged in time is retried once as a Datagram2 (its signature proves the sender even when the receiver's copy of the sender's LeaseSet has expired). Frame-layer requirements [M: E-3]: to a peer without an established session send one unit and wait for its `ACK` (or at least 200 ms) before the next (a burst of first units loses all but one or two to the receiver's New Session limit); every unit has a retry timer (`MessageStatus` 4 means sent, not delivered); revocation is silent and shows only as missing `ACK`s; chunks above 4 KiB wait for E-10. The `I2pTransport` contract (§7.10) is unchanged.
 
+**Streams over variant A (v0.13, ADR-026).** Files and services do not use frames but QUIC packets in the same Datagram3 units (§7.11). The window of 8 frames has no congestion control and carries at most 8 × 6 571 bytes per round trip, about 35 KB/s at 1.5 s even without loss. Variant B stays not implemented: it was slower than datagrams in E-3 and would be INIM's own transport protocol to maintain. "File chunks" in the decision above are read as stream packets from Phase 9 on.
+
 Whatever is chosen, the sender of every inbound unit must be an **authenticated Destination** that maps to an authorized contact (§7.6). With `inim.requireDatagramSender` the router delivers a Datagram2/3 only with a router-proven sender (F-9); the core still checks the contact's static keys (§7.6). A first message to a peer that may not hold the sender's LeaseSet (enrollment) is a Datagram2. Encoding rules for the core: [f9-datagrams.md §3](../plans/f9-datagrams.md).
 
 ### 7.5 Encrypted LeaseSet capacity and metadata
@@ -535,6 +630,7 @@ Whatever is chosen, the sender of every inbound unit must be an **authenticated 
 - The router (fork F-4) and the core both enforce an **allowlist** bound to contacts in `peer_auth`, keyed by the contact's ECIES static public key(s) (the router learns the sender only from the New Session static key). Traffic from non-allowlisted senders is dropped before payload delivery. The server cannot see which client key a peer used, so key authorization alone cannot identify a contact; the static-key binding does (and also gives instant refusal while cached LeaseSets age out).
 - Outbound side of the same binding: before sending to a contact, the core checks that the encryption key(s) of the contact's resolved LeaseSet are in the contact's `ecies_static_pub[]`. On mismatch it fails closed (`peer_key_mismatch`): nothing is sent and the user/agent is asked for a new card version. So every ratchet session is keyed by a key the core knows, and revocation (§7.9 B.3) can close it.
 - Exception: destination migration (§6.5) permits only MLS-protected `EVENT` frames from a credential holder at an unknown Destination.
+- **Ports (v0.13):** I2CP port 0 (source and destination) carries frames, port 1 stream packets; a unit on any other port is dropped and counted. A stream packet is given to the QUIC layer only if its proven sender is a contact of that lane with a stream key on both sides (§7.11); otherwise it is dropped before it is parsed, and nothing is answered. A migrating peer has no streams until its card update is accepted.
 - Connection attempts, auth failures and unknown-Destination drops are rate-limited and counted (diagnostics without secrets).
 
 ### 7.7 Transit tunnels (user option)
@@ -582,6 +678,8 @@ Two separate operations, as in v0.4:
 6. Verify (integration test) that a client using the old credential cannot establish a useful connection. Verified on the pinned fork (patches 0001–0021) in stand mode `e5`, CI run 49534927143 [M].
 7. Report success only after router confirmation; return a typed result (`applied`, `sessions_closed`, `router_confirmed`, `pending`).
 
+**Streams (v0.13):** `ClearStreamPeer` (§7.10) goes out first: the contact's connections are closed without a packet, its stream keys, grants, service ids and open offers are deleted. Steps 3 and 4 stop stream packets like every other unit; no further step is needed. [P]: with a download running, the router answered in 5 ms and no packet passed 3 s later.
+
 Revocation prevents future access only: it cannot erase received data or MLS secrets already held. One owner cannot revoke another owner's Destination. Do not rotate the permanent Destination merely to revoke one client unless E-5 proves selective revocation impossible; if so, document impact and re-invitation in an ADR.
 
 ### 7.10 `I2pTransport` contract
@@ -617,6 +715,69 @@ pub trait I2pTransport: Send + Sync + 'static {
 ```
 
 With lanes (ADR-023) the owner-side calls take the lane, `ensure_destination()` becomes `ensure_lane(LaneId)` plus `lanes()`, and `Incoming` names the lane; enrollment and link Destinations (§6.5) are further sessions of the same transport. **Since 2026-12-18 the trait above is replaced, as the shape of the boundary, by the sans-IO actions and events of ADR-025**: the core creates and stores every key, client list, allowlist and credential and emits them as desired state; the transport holds them in memory only, applies them in the measured order and answers with `LeaseSetVerified`, `AllowlistApplied`, `CredentialCleared`, `Refused` and the other events; `set_transit_policy` and `status` are called by the daemon directly. The rules of this section are unchanged. Result types MUST distinguish "requested", "router-confirmed" and "failed". `revoke_client` returns `router_confirmed` only on `leaseset_verified` (F-5). The client list, padding and the LeaseSet itself are built by the core (ADR-018). A pure-Rust router may replace the fork only if it satisfies this contract and the Phase 1 test suite.
+
+**Streams (v0.13, amendment to ADR-025).** Two actions and one event:
+
+| | Meaning |
+|---|---|
+| A10 `SetStreamPeer { id, remote, own_seed, peer_key }` | this contact may use streams on this lane; the transport holds the keys in memory only. The same values: no-op; new keys: old connections are closed |
+| A11 `ClearStreamPeer { id, remote_hash }` | forget the keys, close the connections without a packet |
+| E12 `StreamPeer { id, remote_hash, state }` | `ready` · `connected` · `idle` · `refused` with a numeric reason, for the status display only |
+
+The node decides; stream bytes do not cross this boundary.
+
+### 7.11 Stream plane (Phase 9, ADR-026)
+
+**One address.** Streams use the Destination of the lane the contact is placed in, the same tunnels and the same LeaseSet as the messages. A separate Destination for streams was measured and rejected: it would publish one more LeaseSet that appears and disappears with a person's transfers (§14.2, online schedule), need keys, rotation, revocation and lanes of its own, and save the messages little.
+
+**Protocol.** QUIC version 1 without a socket: one endpoint per contact, packets are the payload of Datagram3 units on I2CP port 1. The peer's "network address" is the contact; no packet can change it.
+
+- **TLS 1.3 only**, both sides authenticated with raw Ed25519 public keys (RFC 7250), no certificates. Key exchange `X25519MLKEM768` only, ALPN `inim/1`; a peer that offers anything else is refused, there is no fallback. The first flight fits one packet.
+- **Off:** session tickets, 0-RTT, server name, connection migration, version negotiation to other versions, keepalive, QUIC datagrams, `qlog`.
+- This layer is not what hides or authenticates a contact toward I2P (that is §7.6). It gives ordered streams, flow and congestion control, and a second, end-to-end encrypted channel whose keys come from MLS and not from the router.
+
+**Keys.** Each side creates one Ed25519 key **per contact** and sends the public half inside MLS: `inim.stream.key.v1` `{v, k, s, h, to?}` — key, sequence number (Unix milliseconds, never lower than the last one), the highest number of *your* key that I hold (0: none), and in a group the member it is for. The author is the one MLS authenticated. The receiver keeps the highest number per contact; an older or repeated one changes nothing. A new key replaces the old one after its message was delivered; connections with the old key are closed. **Copies find together again by `h`**, also after one side was restored from an old copy or its clock had run ahead: if it is lower than my number, I repeat my key; if it is higher, my copy is the old one, and I make a new key with a number above it. A side whose connection was refused because of the key sends its own with `h`, at most once an hour per contact. The key is sent when a `HELLO` names the feature `streams` (without `!`, an older version passes over it) or when the contact's key arrives and mine has not gone yet; an older version of INIM never sees a stream packet. The keys lie in INIM's database and belong to no epoch: a `FORKED` conversation keeps them, and a key that came on a branch that lost stays valid, for its author was checked. A new enrollment always brings new keys, and one that arrives late from the earlier conversation counts for nothing. (Rejected: deriving the keys from an MLS exporter. Both sides would have to be in the same epoch, and a `FORKED` or recovering copy would lose its streams with its epoch.)
+
+**When a connection may start**
+
+1. With an established, not revoked contact, or a group member both sides gave transport access to (§6.6), when both hold each other's key.
+2. Only to a **warm** contact: heard since this lane opened and since its last reset (ADR-005, `HELLO`). Otherwise a `PING` goes first and its `ACK` is awaited. A Destination accepts one New Session per 200 ms from all senders together, so a burst of first packets would be lost and would take the place of other contacts' first messages.
+3. Each side starts at most one connection per contact; a new one replaces its own old one. Either side may open streams on any live connection, so two connections started at once do no harm.
+4. **A connection without an open stream ends silently after 180 s. An open stream may be silent for as long as it likes**: an ssh session without input, a build without output, a program that thinks. QUIC's own idle limit does not ask whether streams are open, so it is off, and in the silence nothing is sent. A connection ends when something sent has not been acknowledged for 180 s, and when nothing at all has been heard of the contact for 24 h. After a `HELLO` of the contact a connection with open streams sends one QUIC `PING`: a node that has started anew does not know it any more, and whoever only waits would never learn of it. After a router restart the connection is kept; QUIC repeats what was lost.
+5. Only numeric error codes leave the computer (table in ADR-026). A text could hold a local path or address.
+6. **Another network (§7.8, fork patch `0035`) or another way (`0037`)** changes nothing for a connection: its peer is the contact, not a path. After `network.changed` the congestion controller begins anew, since the way is another one. After a mere pause it does not: on a model a page of 300 KB took 9.5 s instead of 5.7 s that way.
+7. While packets are sent, the lane resolves the contact's b33 again every 30 s (§7.10, re-resolution rule), so that a lease running out never makes the router ask for the plain identity hash.
+
+**Streams.** The opener writes a header, `u16` length (≤ 1 024) and a CBOR map (ADR-003); the other side answers with a header of the same form and a status, then bytes follow both ways.
+
+| Type `t` | Request | Then |
+|---|---|---|
+| 1 file | `{v, t, o: offer id, f: offset}` | `{v, s, l: bytes that follow}`, ciphertext from the offset |
+| 2 service | `{v, t, i: service id}` | `{v, s}`, raw bytes both ways; the end of one direction is passed on, not the end of both |
+| 5 folder or text | `{v, t, i: service id, p: path, f: offset}`, the path as an array of names from the folder's root | `{v, s, k, l}`: `k` = 0 a file's bytes from the offset, `k` = 1 a CBOR array `[{n: name, k, l: size}]` of at most 10 000 entries |
+
+Status `s`: 0 ok · 1 refused · 2 waiting for the host's decision (repeated at most every 10 s, ends after 60 s as 1) · 3 gone · 4 busy · 5 unavailable · 6 version. An unknown type is answered 1. The header is read with a time limit of 30 s.
+
+**Limits and settings**
+
+| Setting | Value | Why |
+|---|---|---|
+| Packet | 1 773 bytes of QUIC, no path MTU search | exactly two tunnel messages [M: E-10] |
+| In flight to one contact | ≤ 256 KiB (148 packets) | losing the whole window in a row must not break the ratchet session |
+| In flight per lane, all contacts together | ≤ 384 KiB (222 packets) | 444 tunnel messages; i2pd closes an NTCP2 session with more than 500 queued. Without the ceiling five downloads at once lost 31–44 % of their packets and held messages for over a minute; with it 0.6–0.8 % [P]. For several lanes one router-wide ceiling is needed: **[TV]**, E-13 |
+| Place of the ceilings | in the congestion controller | in a send buffer they would hold small requests until a download ends |
+| `crypto.ratchet.inboundTags` of a lane | 1 024 | the receiver keeps at least 512 keys ahead: 700 messages lost in a row do no harm; with the default 24 a loss of 150 at the start of a session broke the path for two minutes [P]. About 84 KiB per contact (calculated) |
+| Congestion control | BBR; Cubic as the fallback setting | Cubic slows down at every random loss: 1.7 to 3.3 times slower in the path model, but only 101 against 110 KiB/s on the stand at 0.5 % loss [P]. BBR is marked experimental upstream; E-13 decides |
+| Reading | in order only | CVE-2026-142232 (§4) |
+| First window | 32 packets | a 37 KB page in 1.8 s instead of 5.1 s at 1.5 s round trip [P] |
+| Acknowledgements | every 10 packets or 200 ms | return traffic 6 % instead of 28 % (model) |
+| Loss detection | 64 packets or 1.5 round trips | tunnels reorder packets |
+| Streams, buffers | 64 streams per connection, 1 MiB per stream, 4 MiB per connection, 16 connections per profile (4 on Android), a setting: whoever sells a service has more guests at once and pays with memory | memory |
+| `nonce` in `SendMessage` | 0 | no `MessageStatus` per packet |
+
+**Messages come first.** Frames leave the lane before stream packets, and the ceilings keep the queue behind them short. Target: with a download at full speed 90 % of the frames are acknowledged within two round trips [P: 1.65 s at 1.5 s; 3.8 s at 3 s]. If E-13 misses it on the real network, the per-lane ceiling is lowered, not the rule.
+
+**Restarts.** The `HELLO` and reset of ADR-005 are required: without them a transfer needed 107 s after a restart of the receiving node and did not come back within 7 minutes after one of the sending node; with them 14 s and 27 s [P].
 
 ---
 
@@ -674,7 +835,7 @@ Sender fan-out to each reachable member, independent per-member state, gossip/sy
 Two SQLCipher databases per profile, both in the profile directory (0700), keys derived from the profile's root key (§9.3):
 
 - **Engine database** (`storage-sqlite`, schema and migrations owned by the MDK tag): MLS state, groups, KeyPackages, inbound transport records, the message timeline. One-way migrations; downgrades unsupported.
-- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `kp_issued` (KeyPackages issued per peer, §6.4), `messages` (delivered and sent Marmot app payloads), `profiles` (newest valid profile event per npub, §5.4), `petnames`, `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. Migration 0002 (Phase 3) adds `peer_auth` (Destination only), `kp_issued`, `messages`, `profiles`, `petnames`; 0011 (Phase 5) `own_events` and `delivery` (the state of each own message at each recipient), 0012 `changes` (own changes of groups that wait or are under way); 0013 (Phase 6) `agent_tokens`, `agent_permissions`, `agent_made` (what each agent made).
+- **INIM database** (`rusqlite`, INIM migrations): `identity`, `contacts` (card, states of §5.3), `peer_auth` (npub ↔ Destination ↔ credential labels), `kp_issued` (KeyPackages issued per peer, §6.4), `messages` (delivered and sent Marmot app payloads), `profiles` (newest valid profile event per npub, §5.4), `petnames`, `key_ring` (credentials I hold for others), `destination_keys` (§9.3), `invitations`, `group_sync_log` (§6.8), `revocations`, `settings`, `transit_policy`, `agent_permissions`, `approvals`, `audit_log`, `schema_migrations`. Migration 0002 (Phase 3) adds `peer_auth` (Destination only), `kp_issued`, `messages`, `profiles`, `petnames`; 0011 (Phase 5) `own_events` and `delivery` (the state of each own message at each recipient), 0012 `changes` (own changes of groups that wait or are under way); 0013 (Phase 6) `agent_tokens`, `agent_permissions`, `agent_made` (what each agent made). With v0.13: `stream_peers` (own seed, peer key, sequence numbers per contact), `file_offers` and `file_fetches` (keys, nonces, tags, offsets), `services`, `service_grants` (contact, service, id, rule), `remote_services`, `own_devices`, `access_log`.
 
 INIM tables never duplicate engine state (no INIM `mls_state`, `conversations` or `key_packages` tables, and no INIM outbox of ciphertext: the engine's frozen fanout is the outbox, ADR-021; what is not encrypted yet waits in `messages` and `changes`). The engine keeps transport records only for convergence and releases them, so the **delivered app payloads are the application's**: INIM keeps them in `messages`, keyed by the engine's MLS message id and unique by app event id per group (ADR-007, corrected in Phase 3; v0.12 said "no INIM `messages` table").
 
@@ -693,6 +854,7 @@ The engine opens its database with SQLCipher **memory security on** (locking and
 - Lock timeout and explicit lock; best-effort memory clearing; documented behavior after reboot, biometric changes, reinstall, Keystore invalidation.
 - **Headless/agent profiles:** unattended unlock is allowed from a key file (mode 0600), an inherited file descriptor, or an OS keyring; env-var secrets are discouraged. The mode is explicit in the profile and shown in `info`.
 - Credentials in `key_ring` and invitation secrets are encrypted at rest inside the database and never logged.
+- Stream keys and file keys (§7.11, §6.9) are created and kept by the core like the credentials, deleted with the contact, and never written to a log, a diagnostic or a partial file.
 - The profile's LeaseSet encryption key(s) (X25519, one per enc type; the `ecies_static_pub[]` of its ContactCard) are generated and stored by the core (encrypted at rest, included in backup §9.5) and handed to the router in CreateLeaseSet2. They are not left to the router's temporary-key file (`destinations/<b32>.<type>.dat`), which a router data reset regenerates. Rotation is a new ContactCard version.
 
 ### 9.4 Process ownership
@@ -721,6 +883,7 @@ One owner per profile (§3). The owner serializes all mutations; frontends are c
 - No clearnet push: no FCM, no UnifiedPush distributor reached over the clearnet. Be explicit: without a push service, timely notifications depend on the service staying alive; no guarantees under force-stop or OS restrictions.
 - **Optional wake-up service inside I2P (ADR-017):** an ntfy/UnifiedPush-style service hosted as an I2P Secret-LeaseSet service is allowed as a later option. Limits to state in the ADR: it carries content-free wake-ups only; the phone still needs a live router and a persistent connection to it, so it does not by itself remove the foreground-service requirement or the battery cost; it adds a metadata observer (the wake-up host sees when a profile is woken). **It is on by default** (owner decision): onboarding shows this disclosure, lets the user pick the host (their own server or a volunteer-run one), and settings let them turn it off at any time. Failure or absence of a wake-up host never affects message delivery; the foreground service stays the primary path.
 - Handle process death, router restart, network changes and reboot without regenerating Destination keys.
+- Files, voice messages, `folder` and `text` services: shown by INIM itself. `web` services are **not opened on Android** until a viewer exists that the system keeps off the network and that passes the self-test of §10.7 (candidate: a separate viewer app without the INTERNET permission, fed by INIM) **[TV]**. No terminal hosting.
 
 ### 10.2 CLI (`inim`)
 
@@ -748,6 +911,17 @@ inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow
 inim agents list | grant <id> … | revoke <id> [--right N] | renew <id>   # tokens and rights of agents (ADR-015)
 inim approvals list [--all] | show <id> | accept <id> | reject <id> | withdraw <id>   # what waits for a yes (ADR-015 §9)
 inim --token-file <file> [--socket <path>] <any command>   # as that agent
+inim file send --to <npub|conv> <path> | list | accept <id> [--out DIR] | decline <id> | cancel <id>
+inim service add <name> --web 8080 | --tcp 22 | --serve | --folder DIR | --text FILE   # nobody may use it yet
+inim service allow <name> <contact> [--ask|--once] | deny <name> <contact> | list | check <name> | suggest | remove <name>
+inim open <service>@<contact>              # walled browser, or INIM's own view for folder and text
+inim pipe <service>@<contact>              # standard input and output, no port
+inim ssh <service>@<contact> [ssh arguments]   # the system's ssh through `inim pipe`, §6.14
+inim forward <service>@<contact> [--port N]
+inim serve <name> [--max N] [-- PROGRAM ARG…]   # answer guests of a `--serve` service: one from standard input and output, or each with a program started anew
+inim access show | block <contact> | log   # rules and refused attempts
+inim device list | mark-mine <contact> | unmark <contact>
+inim clip <contact>
 inim --format json <any command>
 ```
 
@@ -763,8 +937,8 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.
 - **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.
 - **Structured errors:** stable codes (`locked`, `permission_denied`, `rate_limited`, `idempotency_conflict`, `peer_unreachable`, `group_forked`, `approval_required`, …) with machine-readable detail.
-- **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by conversation, with rate limits), both also for the conversations that came of the agent itself (`own`; added 2026-12-25, ADR-015), `contacts.manage`, `invite.create`, `invite.accept`, `search` (looking for a person by npub, §6.5; added 2026-12-25), `approvals.resolve`, `group.manage`, `transit.configure`, `identity.export` (denied by default), `admin`. "Database unlocked" never implies any capability. A right is for a conversation, not for a person: a contact that comes back is a new acquaintance (§6.5), and the owner gives it anew (ADR-015).
-- **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy. A capability can be given so that it asks: whatever changes something then waits for a yes and runs afterwards, once, as it was asked for; export is given only so, and only the owner decides about it (added 2026-12-25, ADR-015 §9).
+- **Capabilities** (per agent token, expiring, individually revocable): `read` (by conversation), `send` (by conversation, with rate limits), both also for the conversations that came of the agent itself (`own`; added 2026-12-25, ADR-015), `contacts.manage`, `invite.create`, `invite.accept`, `search` (looking for a person by npub, §6.5; added 2026-12-25), `approvals.resolve`, `group.manage`, `transit.configure`, `files.send` and `files.receive` (by conversation; to and from the directories the owner named), `services.open` (by contact and service), `services.grant` (the services the owner named, to contacts within its rights), `services.offer` (services of its own, within the ports, names and directories the owner named), `identity.export` (denied by default), `admin`. The five for files and services are off by default, are not part of `admin`, and each can be given so that it asks (§10.5). "Database unlocked" never implies any capability. A right is for a conversation, not for a person: a contact that comes back is a new acquaintance (§6.5), and the owner gives it anew (ADR-015).
+- **Approval queue:** sensitive actions (accepting enrollment from a new npub, adding group members, transport offers under `ask`, a contact's question for a service whose rule is `ask`, a file above the agent's limits, export) generate `approval_required` events. They can be resolved by a human UI, by a supervising agent with `approvals.resolve`, or auto-resolved by explicit policy. A capability can be given so that it asks: whatever changes something then waits for a yes and runs afterwards, once, as it was asked for; export is given only so, and only the owner decides about it (added 2026-12-25, ADR-015 §9).
 - **Two operating modes:** *owner mode* (the agent holds the identity and runs unattended; policies `auto_accept` allowed) and *delegate mode* (the agent acts on a human's profile under limited capabilities).
 - **Audit:** security-relevant actions are logged without plaintext or secrets.
 - **Rate limiting and input validation** on every method.
@@ -779,6 +953,15 @@ Thin layer over the Agent API: same permissions, no bypass. Tools such as `inim_
 - Agents never receive `nsec` unless explicitly granted `identity.export` by the owner.
 - Autonomous enrollment (`auto_accept`) is off by default and must be enabled per profile (`agents.policy`, by the owner alone); the default for new agent profiles is `ask` resolved by a supervisor.
 - Outgoing rate limits and per-contact send scopes apply by default.
+- **Files and services: the owner sets the bounds, within them the agent is free** (ADR-015 §14). Each right names its contacts or conversations (or `own`, those the agent has made itself) and
+  - `files.send`, `files.receive`: the directories, and the largest file;
+  - `services.open`: the services, or all that these contacts offer;
+  - `services.grant`: the services of the profile it may open to them and close again, and the longest time for which;
+  - `services.offer`: ports on loopback and directories it may make services of, and names it may answer itself (`inim serve`). Such a service is the agent's: it can remove it, and it ends with the token.
+
+  With all five an independent agent in a profile of its own lives without a person: it sells, serves, administers, exchanges files. On a person's profile the recommended form is *ask*, where every use waits for a yes (ADR-015 §9); `inim agents create` says what each right gives away.
+- **The owner alone**: a target outside loopback, everything outside those bounds, marking a device as "mine" and its switches, and opening web pages without the wall, which nobody can. To an agent these answer `permission_denied` with `needs: owner`, as everything else of the owner's.
+- What an agent reads from a contact's service or file is untrusted data like a message.
 - Optional self-declaration: a profile may flag itself `automated` (§5.4); it is informational only.
 
 ### 10.6 Shared-core diagram
@@ -790,13 +973,27 @@ Agent    ─┼──> owner core ───> I2pTransport ───> i2pd fork
 MCP      ─┘
 ```
 
+### 10.7 Opening a contact's web service (Phase 9b, ADR-027)
+
+A page from a contact is code from someone who may want to know who the visitor is. One request past the tunnel gives them the visitor's IP address. In a test with a hostile page [P: Chromium 159, Linux]: a normal browser over a plain port forward sent 10 requests to the outside while loading (HTTP, WebRTC, WebTransport, DNS); with all outside sources and scripts forbidden by policy headers it still sent one after a click on a link; a browser kept off the network by the system sent none, with no settings at all.
+
+1. **The wall comes from the operating system.** Linux: the browser runs in a network namespace with only `lo` and an empty `/run`; the only way out is one Unix socket to INIM's gateway. The empty `/run` matters: with the network closed but `/run` open, a name still went to DNS through the local name service. If the system refuses such a namespace (Ubuntu restricts them), INIM uses `bubblewrap` or an AppArmor profile, otherwise it does not open web services. Windows and macOS: **[TV]**, no opening before the self-test passes there.
+2. **Browser settings are the second layer:** a fresh temporary profile deleted at the end, everything through the gateway, no WebRTC outside it, UTC, English, a common window size, no extensions, no saved passwords, downloads only through INIM's file rules (§6.9).
+3. **One gateway and one browser profile per contact.** With a common gateway one contact's page could test which services of another contact the visitor may use [P].
+4. **Names under `.localhost`:** `http://<service>.localhost/` inside the wall. Such a name never goes to DNS even if it is pasted into a normal browser, and browsers treat it as a secure origin (RFC 6761) [P: Chromium]. The page sees its own address, so the name contains the service's name only, never the visitor's name for the contact.
+5. **The gateway** forwards only to the service opened, refuses requests a page makes to another service, sets a common `Host`, `User-Agent` and `Accept-Language`, removes `Referer`, `Server`, `Date`, `X-Powered-By`, `Alt-Svc`, `Via` and `Forwarded`, and removes `Domain` from cookies. No `CONNECT`, no other protocol.
+6. **No "open in the normal browser".** Links that lead outside show their text and are not opened.
+7. **Self-test.** Before the first use and after every update of the browser INIM opens a hostile page against its own local listener in it. One request past the gateway: web services stay closed in this browser, with the reason shown.
+
+Known remainder: a page can still recognize the browser and roughly the machine through JavaScript, so two services of the same contact can link two visits, as they can through the contact's identity anyway. INIM does not promise that a page learns nothing about the machine.
+
 ---
 
 ## 11. Core API (minimum)
 
 `initialize`, `unlock`, `lock`, `info`, `describe`, `generate_identity`, `import_identity`, `export_identity`, `get_own_profile`, `set_own_profile`, `set_contact_petname`, `create_invitation`, `list_invitations`, `revoke_invitation`, `accept_invitation`, `list_contacts`, `revoke_contact_transport_access`, `rotate_transport_credential`, `create_conversation` (1:1 / group), `group_add_member`, `group_remove_member`, `send_message`, `list_messages`, `wait_events` / `observe_events`, `list_approvals`, `resolve_approval`, `set_transit_policy`, `get_transport_status`, `grant_agent_capability`, `revoke_agent_capability`.
 
-Mutating MLS state or transport authorization returns explicit typed outcomes; local acceptance is not remote delivery or completed revocation. Extend later with file and call APIs without breaking these.
+Mutating MLS state or transport authorization returns explicit typed outcomes; local acceptance is not remote delivery or completed revocation. Extend later with call APIs without breaking these. v0.13 adds `file_offer`, `file_list`, `file_fetch`, `file_cancel`, `service_add`, `service_grant`, `service_check`, `service_list`, `service_open`, `access_log`, `device_mark`, `clipboard_send`, `service_remove`, `service_revoke`; streams reach local clients over the authenticated IPC, never as an address.
 
 ---
 
@@ -828,7 +1025,11 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 
 **Phase 8 — Private groups hardening.** Mesh enrollment, gossip, sync from members, admin commits, member removal and its isolation tests, divergence recovery; the place a contact's lost device keeps in groups after the contact was added again (ADR-005, patch D10).
 
-**Phase 9 — Files and voice messages** (ADR-010); profile avatars.
+**Order (2026-12-28):** Phase 9 and the first part of 9b come after Phase 6 and do not wait for Phases 7 and 8, nor these for them: agents and people at a computer use them from the command line.
+
+**Phase 9 — Streams, files and voice messages** (ADR-026, ADR-010); profile avatars; own devices and clipboard (§6.13). Needs E-13 (App. C), which may run at any time before. *Done when a 100 MB file arrives intact after three interruptions, and the message targets of §7.11 hold beside it.*
+
+**Phase 9b — Contact services** (ADR-027, ADR-028): first grants, `pipe`, `serve`, `forward`, `folder`, `text` and `ssh` with its part of the check before publishing (a host key known on the clearnet, logins by password), with the agents' rights; then `web` with the wall, the gateway, the self-test and the rest of the check before publishing; then home-network targets. *The first part is done when two agents without a person offer and use a service, one of them ssh, and an agent talked into more by a message does not get past its bounds. The second when a hostile page makes no request past the gateway on every system where web services open, a contact without a right cannot tell a closed service from one that does not exist, and the traffic audit (E-9) is repeated with an open service.*
 
 **Phase 10 — Real-time calls** (feasibility experiment first; ADR-011).
 
@@ -850,6 +1051,7 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 - Agent capabilities explicit; approvals auditable; `nsec` only via explicit export.
 - No plaintext, secrets or invitations in logs, crash reports or analytics (there is no analytics).
 - Group removal and transport revocation remain separate.
+- Streams, files and services only for established contacts, default deny, no clearnet path for any of them; contact pages only behind the system's wall (§10.7).
 
 ### 14.2 Threats
 
@@ -880,11 +1082,21 @@ Capability negotiation in `HELLO`. Unsupported mandatory features produce an exp
 | ISP sees I2P usage | Documented; router transports are I2P-typical |
 | Group hub learns metadata (Tier B/C) | Sees member Destinations, timing, sizes, group tag; no content; creator-run hubs; documented |
 | Tier C weaker guarantees misunderstood | Plain-language UI/docs statement per tier |
+| **Online schedule** (v0.13; exists without streams): whoever knows a lane's Destination — a contact, a member of a common group, a revoked contact — can compute where its LeaseSet lies today and see when it is online. Observers with many floodfills can compare that with the publishing times of RouterInfos and find the router's IP; services with irregular hours were found in days (NDSS 2026, App. F) | Streams add no LeaseSet and no online display. A phone's router tells the network database nothing about itself (F-14), which takes the second half of the comparison away. For a computer, E-14 measures the same mode (no transit then, against §7.7's desktop default) and publishing at random intervals; a blinding secret (`i2cp.leaseSetSecret`) needs a fork patch. The owner decides after E-14; until then documented (§14.3) |
+| **Load pattern** (v0.13): a contact sends load in a rhythm (messages, a download, requests to a service) and looks for it in tunnels of its own routers (Herrmann, Grothoff 2011) | Access only by the host's decision, ceilings on rate and streams, no new tunnels per stream. Cannot be removed; services make it easier than messages do, so the host is told when offering the first one |
+| A contact's page or a link in it contacts the internet | Wall by the operating system, gateway per contact, self-test (§10.7) |
+| A page looks for other contacts' services or local programs | One gateway and one browser profile per contact; nothing else exists behind the wall |
+| A service tells who its host is (IP in an error page, certificate, SSH host key, headers) | Check before publishing, header rules of the gateway, numeric targets only (§6.12) |
+| A guest finds out what others may open | Different ids per contact, one answer for everything refused (§6.12) |
+| A program on the guest's computer uses a forwarded port | `pipe` instead of a port; `forward` only by explicit command, random port, warning |
+| ssh or git shows the guest's public keys or account name | One named key, without the user's configuration and agent; the login name must be given (§6.14) |
+| A file carries GPS, author or a path; a file name attacks the receiver | §6.9 |
+| A message talks an agent into sending files or opening access | Capabilities off by default; the owner's bounds say which contacts, ports, names and directories (§10.5), and each right can ask first |
 | Compromised update channel | Signed releases, reproducible builds, verification before install |
 
 ### 14.3 Explicit limitations
 
-No protection against compromised endpoints or malware on an unlocked device; participants who copy content; all traffic-correlation analysis; retroactive erasure; guaranteed Android background delivery; the public `npub` linkage of an imported identity.
+No protection against compromised endpoints or malware on an unlocked device; participants who copy content; all traffic-correlation analysis; retroactive erasure; guaranteed Android background delivery; the public `npub` linkage of an imported identity; that someone who knows a lane's address sees when it is online; that a contact who controls the load and many routers cannot narrow down where the tunnels lead; what a contact's page learns about the browser and the machine through JavaScript.
 
 ---
 
@@ -930,10 +1142,21 @@ No protection against compromised endpoints or malware on an unlocked device; pa
 | Traffic audit | No non-I2P traffic from INIM processes beyond router links and reseed |
 | Protocol mismatch | Explicit error, no downgrade |
 | Database restore / rollback | Detected per policy |
+| Stream identity (v0.13) | A wrong or old stream key refused; a packet from a contact without a key, on another port or from a revoked contact dropped before parsing, nothing answered |
+| Streams beside messages | 90 % of the frames acknowledged within two round trips during a download; five contacts downloading at once: loss ≤ 2 % at 0.5 % path loss |
+| Stream restarts | Transfer continues after a restart of either node within 60 s and over a router restart; 450 units lost in a row do not break the path |
+| Files | Resume after three interruptions; wrong hash, changed source, hostile names, full disk, foreign locator (never contacted); photo without EXIF; ciphertext only in partial files |
+| Service rights | Default deny; no right, unknown, removed and switched off give the same answer in content, size and time, a blocked contact gets none; a rule change ends open streams; `once` works once |
+| Service targets | Host names, public and metadata addresses refused; no path out of a folder (`..`, absolute names, symbolic links, names of 0 bytes) |
+| Contact page wall | Hostile page (HTTP, WebRTC, WebTransport, DNS, links, forms, downloads, other services): no request past the gateway, per system and browser; self-test closes the function when one passes |
+| Agent limits | The five new capabilities off by default; every port, name, directory, contact and service outside the owner's bounds refused, also by link, `..`, another spelling and after a change of the file system between check and use; a target outside loopback and marking a device answer `needs: owner`; the end of the token ends its services and streams |
+| Agents alone (v0.13) | Two agents in profiles of their own: one offers a program (`inim serve`) and an ssh server, the other uses both and fetches a file; nobody says yes to anything |
+| ssh (v0.13) | Host key from the list accepted without a question, another one refused; only the named key offered, with a `Host *` and a key of its own in the user's configuration; a login name demanded; no agent forwarding; an hour of silence and then on, no packet meanwhile; `rsync` and `git` over the pipe |
+| Traffic audit with streams | E-9 repeated with a transfer, an open service and an open page |
 
 ### 15.2 Categories
 
-Unit, transport integration (≥ 2 independent routers), Marmot integration, end-to-end (≥ 3 clients), agent API, property-based, fuzzing (frames, cards, invitations, JSON-RPC), crash injection (commit, persistence, ACK, revocation, rotation), load (fan-out, concurrent sessions, Android resources).
+Unit, transport integration (≥ 2 independent routers), Marmot integration, end-to-end (≥ 3 clients), agent API, property-based, fuzzing (frames, cards, invitations, JSON-RPC, stream headers, service lists, `imeta` tags), crash injection (commit, persistence, ACK, revocation, rotation), load (fan-out, concurrent sessions, Android resources).
 
 ### 15.3 MVP acceptance gate
 
@@ -952,7 +1175,7 @@ Unit, transport integration (≥ 2 independent routers), Marmot integration, end
 
 ## 16. Documentation deliverables
 
-This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I2P transport binding (ADR-021, written to Marmot's transport checklist); Marmot-over-I2P profile (frames, convergence mapping); ContactCard/Invitation/Enrollment formats and state machines; i2pd fork change list and Appendix B verified mapping; authorization creation/rotation/revocation procedure; wire/ACK protocol; CLI and Agent API reference with JSON Schema and agent guide; key management/backup/recovery guide; threat model; two-router dev guide; ADRs (Appendix D).
+This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I2P transport binding (ADR-021, written to Marmot's transport checklist); Marmot-over-I2P profile (frames, convergence mapping); ContactCard/Invitation/Enrollment formats and state machines; i2pd fork change list and Appendix B verified mapping; authorization creation/rotation/revocation procedure; wire/ACK protocol; stream plane and stream types with vectors; service host guide (what a service tells about its owner); CLI and Agent API reference with JSON Schema and agent guide; key management/backup/recovery guide; threat model; two-router dev guide; ADRs (Appendix D).
 
 ---
 
@@ -961,7 +1184,9 @@ This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I
 | Item | Priority |
 |---|---|
 | Private groups | High (right after 1:1) |
-| Files, voice messages | High |
+| Streams, files, voice messages (§7.11, §6.9) | High |
+| Contact services, port forwarding, ssh (§6.12, §6.14) | High |
+| Own devices: clipboard (§6.13) | Medium |
 | I2P-hosted relays (§19) | Medium–high once the user base grows |
 | Real-time calls | Medium (experiment-gated) |
 | Public groups + discovery | Medium |
@@ -985,7 +1210,13 @@ This specification; `DEPENDENCIES.md` with exact pins and provenance; the INIM I
 | Transport | Encrypted LeaseSets + per-client DH auth only |
 | Router | INIM i2pd fork via I2CP; replaceable behind `I2pTransport` |
 | Data plane | Datagram-first (decided, E-3): Datagram3 with sender check, Datagram2 retry; ADR-002 |
-| Destination | One persistent per profile |
+| Streams | QUIC inside Datagram3 on the contact's lane; no Destination of their own; keys per contact from MLS (ADR-026) |
+| Files | Marmot's encryption with a random key per file in the offer (`inim-media-v1`), fetched by the receiver over a stream (ADR-010) |
+| Contact services | Default deny per contact and service; web pages only behind the system's wall (ADR-027) |
+| Own devices | Separate profiles marked "mine" |
+| Terminal | ssh through `inim pipe`; none of INIM's own (ADR-028) |
+| Agents and services | Within bounds the owner sets once, without a person (ADR-015 §14) |
+| Destination | Persistent; one lane per 78 contacts (ADR-023) |
 | Authorization | Per-peer, client-generated keys; bootstrap creds short-lived and rotated |
 | Group transport | MLS-carried `transport.offer`; policy `ask`/`auto`/`never` |
 | Commit ordering | Engine convergence (ADR-004 maps and verifies) |
@@ -1053,6 +1284,7 @@ Not built in v0.5, but the design MUST NOT preclude it:
 | `inim.requireClientAuthLeaseSet` | Owner session (fork) | [M: F-12] | Refuses every LeaseSet that is not a client-built Encrypted LS2 with DH auth |
 | `inim.allowlist`, `inim.allowlist.key.nnn` | Owner session (fork) | [M: F-4, also for I2CP sessions] | Inbound allowlist by ECIES static key; changed at run time over the control channel (F-8) |
 | `inim.requireDatagramSender` | Session (fork) | [M: F-9] | Datagram2/3 only with a router-proven sender |
+| `crypto.ratchet.inboundTags` | Lane session (v0.13) | present [V] | 1 024 on lanes (§7.11); effect on memory with 78 contacts to be measured in E-13 |
 
 Each row requires: observed behavior on the pinned fork, a two-router test, and log evidence that does not expose secrets.
 
@@ -1077,12 +1309,14 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 | E-10 | Does a Datagram path accept ≥ 8 KB reliably; fragmentation thresholds | MTU fixed |
 | E-11 | OpenMLS/MDK cost at 100 / 1 000 / 5 000 / 10 000 members on a mid-range phone and a desktop: tree memory, Welcome size, commit creation/processing time, batched-commit behavior | Tier B cap and commit-window defaults chosen |
 | E-12 | Hub fan-out over I2P: throughput and latency for one hub serving N connected members, and for a tree of hubs; behavior when a hub disappears | Tier B/C distribution design chosen |
+| E-13 (v0.13; [plan and first results](../plans/e13-plan.md)) | Stream plane on the CI stand, then between two machines on the real I2P network: integrity, wrong key, loss, messages beside a download, restarts, lost tags, silence, five contacts, two lanes, 45 minutes, revocation, another network, a hidden router; NTCP2 and SSU2; `aws-lc-rs` on Android and Windows | Rows S1–S18 of [e13-test-matrix.md](../plans/e13-test-matrix.md); real-network speed and round trip recorded; ADR-026 accepted or changed |
+| E-14 (v0.13) | Online schedule: what an outsider sees of a lane and its router in normal mode, in hidden mode (`trust.hidden`) and with random publishing intervals; tunnel build success and speed in hidden mode on the real network | Numbers for the owner's decision (App. E); §14.2 updated |
 
 ---
 
 ## Appendix D — ADR index
 
-001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment and link Destinations, public contact link, migration — decisions accepted 2026-12-17, wire formats frozen 2026-12-18 · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (MIP-04 crypto reuse without Blossom) · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P · 023 Lanes: further Destinations of a profile when one LeaseSet is full — accepted 2026-12-17 · 024 Discovery by npub: the request box — accepted 2026-12-22 (second edition) · 025 Core ↔ transport interface (sans-IO actions and events; replaces the §7.10 trait as the boundary) — accepted 2026-12-18.
+001 Upstream pinning (MDK tag, Marmot spec commit) · 018 Encrypted LeaseSet construction in the core (I2CP) — accepted, Option A · 019 Key-ring fallback policy — accepted · 020 Relay list in Marmot objects (none; I2P routing component for hubs) · 021 INIM I2P transport binding for Marmot · 002 Data plane (datagram vs streaming) · 003 Serialization (deterministic CBOR, accepted) and INIM application kind registry · 004 Commit ordering: mapping to the engine's convergence and its verification · 005 Card/Invitation/Enrollment/profile formats, state machine, enrollment and link Destinations, public contact link, migration — decisions accepted 2026-12-17, wire formats frozen 2026-12-18 · 006 Group mesh and gossip bounds · 007 Storage: engine store of record + INIM database, key management · 008 Router embedding, I2CP access control, Android service type · 009 Transit policy · 010 File transfer (Marmot's encryption, a random key per file in the offer, an INIM locator, no Blossom) — accepted 2026-12-28, wire formats with the patch · 011 Calls · 012 I2P relays · 013 Public group discovery · 014 Multi-device · 015 Agent API, approvals, MCP · 016 Large groups (upstream-first; Tier B hubs, Tier C community mode, Light MLS vs epoch-keyed channels as fallback) · 017 Optional wake-up service hosted inside I2P · 023 Lanes: further Destinations of a profile when one LeaseSet is full — accepted 2026-12-17 · 024 Discovery by npub: the request box — accepted 2026-12-22 (second edition) · 025 Core ↔ transport interface (sans-IO actions and events; replaces the §7.10 trait as the boundary) — accepted 2026-12-18 · 026 Stream plane (QUIC over Datagram3 on the lanes) — accepted 2026-12-28, its numbers after E-13 · 027 Contact services, gateway and browser wall — accepted 2026-12-28 · 028 A terminal of INIM's own — not built; ssh through `inim pipe`.
 
 ---
 
@@ -1104,6 +1338,15 @@ Verified on the pinned fork (patches 0001–0020): every row on two routers in s
 **Also decided (2026-12-17):** enrollment under the F-4 allowlist through a separate enrollment Destination (§6.5, ADR-005); a public contact link, multi-use and revocable, off by default, with a request queue and a blocklist by npub (§6.5, ADR-005); lanes when one LeaseSet is full (§7.2, ADR-023); Phase 4 starts before the Phase 1 gate; LeaseSet padding: one bucket, T = 82 (§7.5), and a cap of 8 lanes (L2's recommendations, confirmed by the owner; the real-network numbers of Phase 4 can reopen the padding); discovery by npub, asked at first start with "yes" preselected, off by default for agents and headless profiles (§6.5, ADR-024; since 2026-12-22 a request box, without the record about oneself and the helpers decided first); a router in Rust is evaluated after the app works end to end (Phase 13+ "pure-Rust router" unchanged).
 
 **Also decided (2026-12-18):** a contact request carries an optional unverified name (≤ 64 characters) and note (≤ 256) under one text rule for names and notes (ADR-005); WP4's register rows close as in p4-plan D10 — formats on their vectors, the state machine's rows (D01, D02, AC-T-02, AC-T-03) on the simulated network, AC-T-04 after one stand scenario, the rows that depend on real authorization and revocation only on the stand.
+
+**Also decided (2026-12-28, v0.13):** files, contact services and ssh are part of the plan, with independent agents as full users of them (owner). With it, on L1's recommendation:
+
+1. Phase 9 and the first part of 9b follow Phase 6 and do not wait for Android; E-13 starts now.
+2. Own devices are separate npubs (§6.13), not one npub on several devices.
+3. Web services do not open on a system without a proven wall, Android included, instead of opening with a warning.
+4. No terminal and no screen sharing of INIM's own; ssh through the pipe (ADR-028).
+
+**Open (v0.13):** after E-14: hidden mode or random publishing intervals for computers, and for whom. Hidden mode means no transit, against the desktop default of 50 % (§7.7).
 
 ---
 
@@ -1127,6 +1370,16 @@ Added in v0.12 (checked 2026-12-13):
 - Marmot specification v2 (identity, transports checklist, app component registry): https://github.com/marmot-protocol/marmot (MIP files removed in `c47436a6`, 2026-07-02)
 - OpenMLS security advisories: https://github.com/openmls/openmls/security/advisories
 - Phase 1 reports in this repository: E-1, E-2, E-4, E-6, F-4…F-9, ADR-018 (`docs/plans/`)
+
+Added in v0.13 (checked 2026-12-22):
+
+- quinn-proto advisories: https://rustsec.org/advisories/RUSTSEC-2026-0340.html, https://github.com/quinn-rs/quinn/security/advisories/GHSA-465w-v9q3-7j98, https://nvd.nist.gov/vuln/detail/CVE-2026-142232 (checked 2026-12-28)
+- Marmot encrypted media v2 and its group component: https://github.com/marmot-protocol/marmot (`features/encrypted-media.md`, `app-components/group-encrypted-media-v2.md` at `2f213a4`); MDK `v0.23.0`, `cgka-engine/src/app_payload.rs`
+- ECIES-X25519-AEAD-Ratchet (New Session Reply, replay protection, confirmation): https://geti2p.net/spec/ecies; i2pd master `fbae70e`
+- QUIC RFC 9000, 9002; raw public keys RFC 7250; `.localhost` RFC 6761
+- Locating I2P services by their online schedule, NDSS 2026: https://www.ndss-symposium.org/wp-content/uploads/2026-f114-paper.pdf
+- Herrmann, Grothoff, "Privacy-Implications of Performance-Based Peer Selection by Onion-Routers", PETS 2011: https://www.net.in.tum.de/fileadmin/bibtex/publications/papers/herrmann2011pet.pdf
+- rustls and its providers: https://github.com/rustls/rustls; quinn: https://github.com/quinn-rs/quinn
 
 ---
 
