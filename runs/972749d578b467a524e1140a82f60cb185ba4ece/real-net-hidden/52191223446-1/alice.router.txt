@@ -1,0 +1,195 @@
+   11594 debug: SSU2 Block type * of size *
+    8090 debug: NTCP2 Block type * of size *
+    5709 debug: I2NP Handling message with type *
+    5536 debug: TunnelMessage Handle fragment of * bytes msg type *
+    4661 debug: SSU2 Padding
+    4640 debug: SSU2 Ack
+    4198 debug: NTCP2 Next frame sent *
+    4198 debug: NTCP2 Sent length *
+    4163 debug: NTCP2 I2NP
+    3885 debug: NTCP2 Padding
+    3885 debug: NTCP2 Received length *
+    3885 debug: NTCP2 Received message decrypted
+    3306 debug: NetDbReq Try * at * floodfill * through tunnels
+    3255 debug: NetDbReq *
+    2887 debug: Garlic Type local
+    2562 debug: Tunnels Test of * successful * microseconds
+    2244 debug: SSU2 I2NP message
+    2103 debug: NetDbReq Found * router Requesting RouterInfo
+    1785 debug: NetDb Got request with type *
+    1785 debug: NetDb Store request RouterInfo *
+    1691 info: NetDb RouterInfo added *
+    1094 warn: Profiling No profile yet for *
+     785 debug: NetDbReq DatabaseSearchReply for *
+     455 debug: Tunnel Build response ret *
+     344 warn: NetDbReq Destination * is requested already or cached
+     171 debug: Tunnel TunnelBuildResponse * records
+     163 debug: Garlic Block type * of size *
+     143 debug: Tunnel Tunnel with id * expired or failed
+     136 info: InimControl * for router * ok
+     135 debug: Destination Publish LeaseSet of *
+     108 info: NetDb RouterInfo updated *
+     102 debug: Tunnels Creating destination outbound tunnel
+     101 debug: Destination Published LeaseSet verified for *
+     101 info: Destination * published LeaseSet verified store hash * published *
+      99 info: NetDbReq Exploring new * routers *
+      94 warn: NetDbReq * not found after * attempts
+      89 debug: Tunnel TunnelBuildReply for tunnel *
+      83 info: Tunnel Outbound tunnel * has been created
+      82 debug: Tunnel ShortTunnelBuild reply for tunnel *
+      81 debug: Tunnels Creating destination inbound tunnel
+      81 info: Tunnel Inbound tunnel * has been created
+      78 debug: NetDb RouterInfo is older *
+      76 debug: Destination Publishing LeaseSet confirmed for *
+      76 info: Destination * LeaseSet store acknowledged store hash * published *
+      71 debug: Garlic * ECIESx25519 tags expired for *
+      71 debug: Tunnel Pending build request * timeout deleted
+      62 info: InimControl subscribe for * ok
+      61 debug: Reseed Processing file * bytes
+      61 info: I2CP * Encrypted LeaseSet2 accepted store hash * published * expires *
+      59 warn: Destination Publish confirmation was not received in * milliseconds or failed will try again
+      57 info: NetDb Saved * routers
+      54 debug: TunnelMessage First fragment of message * not found saved
+      53 debug: Garlic Padding
+      50 warn: Tunnels Test of tunnel * failed
+      48 debug: Garlic Type destination
+      48 info: NetDbReq Unsolicited or late database search reply for *
+      45 info: NetDb Deleting * unreachable routers
+      41 debug: Destination Publishing LeaseSet is too fast Wait for * seconds
+      41 debug: Tunnels * destination inbound tunnel
+      40 debug: Tunnels * destination outbound tunnel
+      35 info: Destination Found new floodfill request it
+      26 debug: Destination LeaseSet is different than just published for *
+      26 info: Destination * floodfill copy differs store hash * published * copy published * publishing again
+      25 debug: Destination DatabaseSearchReply for *
+      23 debug: SSU2 Datetime
+      20 debug: NTCP2 Datetime
+      20 debug: NTCP2 RouterInfo *
+      19 info: Destination Requesting * at *
+      17 debug: Garlic Datetime
+      16 debug: Garlic Ack request
+      15 debug: Destination Remote LeaseSet
+      14 debug: Garlic Ack
+      14 info: InimControl * for * ok
+      11 debug: NTCP2 Connecting to *
+      11 debug: NTCP2 Session with * terminated
+      11 debug: SSU2 RouterInfo
+      11 info: Tunnels First router *
+       9 debug: TunnelMessage * fragment * of message * found
+       8 debug: Destination Remote LeaseSet is older Not updated
+       8 debug: NTCP2 Connected to *
+       8 debug: Tunnel Pending build request * failed deleted
+       7 debug: NTCP2 SessionConfirmed sent
+       7 debug: NTCP2 SessionCreated received *
+       7 debug: SSU2 Address
+       7 info: Destination Key ring entry set for *
+       7 info: SSU2 Our external address is *
+       7 info: SSU2 Our port * received from * is different from *
+       6 debug: I2CP Sending ratchets session response
+       6 info: Tunnel Outbound tunnel * has been declined
+       6 info: Tunnels Hidden router no connected peer for a tunnel yet
+       5 debug: SSU2 Connecting to *
+       5 debug: SSU2 New token
+       5 debug: SSU2 Session * max payload *
+       5 debug: SSU2 Session with * established
+       5 debug: SSU2 Session with * terminated
+       5 warn: Destination Couldn't find request for encrypted LeaseSet2
+       5 warn: Destination Request for * not found
+       4 debug: Destination Remote LeaseSet updated
+       4 debug: TunnelMessage All fragments of message * found
+       4 info: Garlic ECIESx25519 session with static key * already exists
+       4 info: Tunnels First router * is gone another one instead
+       3 debug: Destination New remote LeaseSet added
+       3 debug: Destination Publishing LeaseSet is pending
+       3 debug: Garlic Reply received
+       3 debug: I2CP New unix connection
+       3 debug: I2CP Session * created
+       3 debug: I2CP Session * destroyed
+       3 debug: I2CP Session * terminated
+       3 debug: SSU2 Termination *
+       3 debug: Tunnels LeaseSet ends soon new inbound tunnel attempt *
+       3 error: I2CP Can't receive header
+       3 info: Destination Key ring entry removed for * LeaseSet cache evicted * sessions terminated
+       3 info: Destination Parameters for tunnel set to * inbound * hops * outbound * hops * tags
+       3 info: Destination outbound sessions pinned to the key ring's static keys
+       3 info: Garlic LeaseSet update confirmed
+       3 info: I2CP * datagram sender check on for *
+       3 info: NTCP2 Connect error *
+       3 info: NTCP2 Not connected in * seconds
+       3 warn: TunnelMessage Tunnel endpoint I2NP message size * is not enough
+       2 debug: Destination Remote LeaseSet * expired
+       2 debug: Garlic Session restarted
+       2 debug: NTCP2 Couldn't shutdown socket * endpoint is not connected
+       2 debug: NTCP2 Termination *
+       2 debug: NetDb RouterInfo floodfill status updated *
+       2 debug: Reseed Connected to *
+       2 debug: Tunnel Creating one hop outbound tunnel
+       2 debug: Tunnel Max number of transit tunnels set to *
+       2 error: Garlic Can't handle * message
+       2 info: I2CP LeaseSet is being created update queued
+       2 info: I2CP Queued LeaseSet update requesting a new LeaseSet
+       2 info: I2NP Tunnel * request was not sent
+       2 warn: Transports Session to peer * has not been created in * seconds
+       1 -: * router start *
+       1 debug: FS Certificates directory *
+       1 debug: FS Data directory *
+       1 debug: FS Main config file *
+       1 debug: Reseed Got * bytes of data from *
+       1 debug: Router MTU for ipv4 address * is set to *
+       1 debug: SSU2 Opening IPv4 socket at Start
+       1 debug: Tunnel Creating one hop inbound tunnel
+       1 debug: Tunnel Creating zero hops inbound tunnel
+       1 debug: Tunnel Gateway of * bytes for tunnel * msg type *
+       1 error: Garlic Missing symmetric key for index *
+       1 error: I2CP Accept error *
+       1 info: Clients Starting I2CP on unix socket *
+       1 info: Clients Starting INIM control channel on unix socket *
+       1 info: Clients Stopping AddressBook
+       1 info: Clients Stopping Destinations
+       1 info: Clients Stopping Destinations * Clear
+       1 info: Clients Stopping I2CP
+       1 info: Clients Stopping INIM control channel
+       1 info: Daemon Hidden mode enabled
+       1 info: Daemon Shutting down
+       1 info: Daemon Starting Client
+       1 info: Daemon Starting NetDB
+       1 info: Daemon Starting Router context
+       1 info: Daemon Starting Transports
+       1 info: Daemon Starting Tunnels
+       1 info: Daemon Stopping Client
+       1 info: Daemon Stopping NetDB
+       1 info: Daemon Stopping Router context
+       1 info: Daemon Stopping Transports
+       1 info: Daemon Stopping Tunnels
+       1 info: Daemon Transports started
+       1 info: Daemon Using system limit in * max open files
+       1 info: Daemon bandwidth set to extra
+       1 info: Destination * inbound allowlist enabled *
+       1 info: Destination * was not found on * floodfills
+       1 info: Destination Key ring entry removed for * sessions terminated
+       1 info: Destination Request of LeaseSet * is pending already
+       1 info: Family * certificates loaded
+       1 info: I2CP listening on unix socket *
+       1 info: InimControl listening on unix socket *
+       1 info: InimControl transit policy changed control decline share * max *
+       1 info: Log Logging level set to debug
+       1 info: NTCP2 Proxy is not used
+       1 info: NetDb * routers loaded * floodfils
+       1 info: Reseed * certificates loaded
+       1 info: Reseed Downloading SU3 from *
+       1 info: Router Transit policy decline share * max * tunnels
+       1 info: Router network status v4 changed Unknown * Stan
+       1 info: SSU2 Socket receive buffer size *
+       1 info: SSU2 Socket send buffer size *
+       1 info: SSU2 Start listening on *
+       1 info: Transports Hidden router no session to *
+       1 info: Tunnel Inbound tunnel * has been declined
+       1 info: Tunnels First router * builds no tunnels another one instead
+       1 none: i2pd * starting
+       1 warn: Destination Couldn't find published LeaseSet for *
+       1 warn: Garlic Incoming sessions come too often
+       1 warn: Garlic Payload section AEAD decryption failed
+       1 warn: Garlic Static key section is too short *
+       1 warn: NTCP2 Receive length read error Connection timed out
+       1 warn: NTCP2 SessionCreated read error Connection reset by peer
+       1 warn: Tunnel Tunnel not found *
