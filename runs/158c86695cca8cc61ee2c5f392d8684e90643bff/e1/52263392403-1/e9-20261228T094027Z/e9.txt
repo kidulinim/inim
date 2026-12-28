@@ -1,0 +1,38 @@
+e9_dest S ident=rqfmfthn6o7n5r3vic4yl72y7kxsgnpkxjgrylobbeulyesjsumq store_hash=ibmzbvnksnsp5lwehsemgwhucxyqufx57qvdm6k7soyoxkezq3sa router=srv
+e9_dest C ident=wajsh5qiy25rmmr6pu6uoizegkjbsqhu5y2rekzythouhp7oqzma store_hash=27uztkuwhowiyskwpefxf56muqh2i36bcp6gahxhuvv3odgid4zq router=cli
+srv_identity=rqfmfthn6o7n5r3vic4yl72y7kxsgnpkxjgrylobbeulyesjsumq
+e9_floodfills ff1=Vq4VH1wKuEBd4dvLFkj72sztY5bVRMDroTm-FNnWxyo= ff2=L40wOxlyM-2t5OvZkfDXg5-87MDkVlVtnIuga5n87ac=
+e9_fork_routers srv=zGohOjYFSAe7BEMUm9HCW8XsAbyKnv4CC~awco4~MdE= cli=-na2BJZF61j8y~wqA6uUto5MjUoAxelDbUMPaxNV9ns=
+  [C] -> CreateLeaseSet2 (1 leases)
+  [S] -> CreateLeaseSet2 (1 leases)
+e9_owners S_created=True S_accepted=True S_on_ff1=True S_on_ff2=True S_allowlist=True/1 C_created=True C_accepted=True C_on_ff1=True C_on_ff2=True C_allowlist=True/1 S_verified=True subscribe=True
+e9_resolve S_keyring=True S_resolves_C=0 S_identity=True C_keyring=True C_resolves_S=0 C_identity=True
+e9_datagrams S_to_C_sent=20 S_to_C_delivered=20 C_to_S_sent=20 C_to_S_delivered=20
+e9_explicit srv_adjusted_lines=2 cli_adjusted_lines=2
+DONE (e9: facts recorded; the stand's system calls are audited after it stops, rows by e9-verdict.py)
+
+---- E-9 system calls (e9-audit.py over each router's strace, whole run) ----
+e9_router ff1 version=2.61.0 stock=True sha256=107ad4cc0bd52632 trace_lines=450
+e9_net ff1 calls=450 accept_none=6 link_in=4 listener=4 send_link=434 socket_inet_stream=2 violations=0
+e9_lines ff1 lines=450 calls=450 split=0 unresumed=0 skipped=0
+e9_router ff2 version=3.0.0 stock=True sha256=633da3168cf2b77c trace_lines=432
+e9_net ff2 calls=432 accept_none=3 link_in=1 link_out=2 listener=4 send_link=418 socket_inet_stream=4 violations=0
+e9_lines ff2 lines=432 calls=432 split=0 unresumed=0 skipped=0
+e9_router srv version=3.0.0 stock=False sha256=e4a554785da92b02 trace_lines=253
+e9_net srv calls=243 accept_none=9 link_in=1 link_out=2 listener=4 send_link=136 socket_inet_stream=4 socket_unix=4 unix_own=83 violations=0
+e9_lines srv lines=253 calls=243 split=10 unresumed=0 skipped=0
+e9_router cli version=3.0.0 stock=False sha256=e4a554785da92b02 trace_lines=182
+e9_net cli calls=178 accept_none=8 link_out=3 listener=4 send_link=76 socket_inet_stream=5 socket_unix=4 unix_own=78 violations=0
+e9_lines cli lines=182 calls=178 split=4 unresumed=0 skipped=0
+
+---- E-9 stand rows (e9-test-matrix.md, part A) ----
+srv_store_hash=ibmzbvnksnsp5lwehsemgwhucxyqufx57qvdm6k7soyoxkezq3sa
+  OK(e9): 0: floodfills stock (ff1 i2pd 2.61.0, ff2 3.0.0), srv and cli the fork, no test hooks
+  OK(e9): A1: S's and C's Encrypted LeaseSets stored on both stock floodfills; S's publication verified
+  OK(e9): A2: S's and C's tunnels only through the stock routers (explicit peers: 2/2 adjust lines); transit tunnels at ff1 36, ff2 38; both stock routers hold srv's and cli's RouterInfo
+  OK(e9): A3: S and C resolve each other; datagrams delivered S->C 20/20, C->S 20/20
+  OK(e9): A4: srv and cli, whole run: every network call is a link to a stand router, the own NTCP2 listener, the own I2CP or control socket, or netlink (calls srv 243, cli 178; violations 0)
+  OK(e9): A5: the floodfills got 4 LeaseSet stores, all type 5 for S or C; srv and cli have no other local destination and downloaded no reseed
+  OK(e9): A6: recorded, not a criterion -- stock routers ff1: calls=450 violations=0 ff2: calls=432 violations=0
+  OK(V7): srv_store_hash == F-12 accept line in srv.log
+  OK: no secret variants in run dir
