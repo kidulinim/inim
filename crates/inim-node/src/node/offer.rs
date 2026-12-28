@@ -363,7 +363,7 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         let o = Offer::from_content(content);
-        self.payload_of(author, o.as_ref().err());
+        self.payload_of(author, o.as_ref().err(), now)?;
         let Ok(o) = o else {
             self.bump("offer_invalid");
             return Ok(());

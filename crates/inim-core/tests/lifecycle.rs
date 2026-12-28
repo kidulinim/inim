@@ -93,6 +93,8 @@ fn c4_wrong_passphrase_throttled_and_audited() {
         core.unlock(UnlockSecret::Passphrase(pw("right"))),
         Err(CoreError::RateLimited { .. })
     ));
+    // (that says nothing about the profile: GF4)
+    assert!(core.not_opened().is_none());
     std::thread::sleep(Duration::from_millis(1100));
     let u = core
         .unlock(UnlockSecret::Passphrase(pw("right")))

@@ -20,6 +20,7 @@ use serde_json::json;
 
 use crate::audit::{self, Outcome};
 use crate::identity::{self, IdentityInfo};
+use crate::info::NotOpened;
 use crate::keystore::{self, KdfParams, PlatformKeystore, Protector, UnlockMode};
 use crate::profile::{self, Header, ProfilePaths};
 use crate::secret::{Key32, SecretString};
@@ -252,6 +253,8 @@ pub struct Core {
     state: State,
     throttle: Throttle,
     last_activity: Instant,
+    /// Why it could not be opened when it was tried last.
+    not_opened: Option<NotOpened>,
 }
 
 const DEFAULT_PASSPHRASE_LOCK_S: u64 = 900;
@@ -274,7 +277,14 @@ impl Core {
             state,
             throttle: Throttle::default(),
             last_activity: Instant::now(),
+            not_opened: None,
         })
+    }
+
+    /// Why the profile is locked, when it is not because nobody has opened it
+    /// yet: its database is damaged, its key file is gone.
+    pub fn not_opened(&self) -> Option<&NotOpened> {
+        self.not_opened.as_ref()
     }
 
     pub fn paths(&self) -> &ProfilePaths {
@@ -447,6 +457,27 @@ impl Core {
     // ---- unlock / lock ----------------------------------------------------
 
     pub fn unlock(&mut self, secret: UnlockSecret) -> Result<UnlockOutcome> {
+        let r = self.open_with(secret);
+        match &r {
+            Ok(_) => self.not_opened = None,
+            // what was given is not what opens it: that says nothing about it
+            Err(
+                CoreError::BadSecret
+                | CoreError::RateLimited { .. }
+                | CoreError::WrongUnlockMethod { .. }
+                | CoreError::NotInitialized,
+            ) => {}
+            Err(e) => {
+                self.not_opened = Some(NotOpened {
+                    code: e.code(),
+                    detail: e.to_string(),
+                });
+            }
+        }
+        r
+    }
+
+    fn open_with(&mut self, secret: UnlockSecret) -> Result<UnlockOutcome> {
         let header = match (&self.state, &self.header) {
             (State::Uninitialized, _) | (_, None) => return Err(CoreError::NotInitialized),
             (State::Unlocked(s), _) => {
@@ -514,8 +545,12 @@ impl Core {
             // database that refuses it is not this profile's database.
             Err(CoreError::BadSecret) => {
                 return Err(CoreError::Integrity(
-                    "database does not match the profile key".into(),
+                    "inim.db: the first page cannot be read, or it is of another profile".into(),
                 ));
+            }
+            // (there are two databases)
+            Err(CoreError::Integrity(why)) => {
+                return Err(CoreError::Integrity(format!("inim.db: {why}")));
             }
             Err(e) => return Err(e),
         };
@@ -731,6 +766,7 @@ impl Core {
             lock_timeout_s: h.lock_timeout_s,
             idle_lock_in_s: self.idle_lock_in(now).map(|d| d.as_secs()),
             keyfile: h.unlock.keyfile.clone(),
+            failed: self.not_opened.clone(),
             platform_keystore: match h.unlock.mode {
                 UnlockMode::Platform => self.config.platform_keystore.as_ref().map(|k| k.name()),
                 _ => None,

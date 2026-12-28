@@ -1,15 +1,18 @@
 # ADR-009: Transit policy
 
-Status: draft (Phase 0) — runtime behavior [TV] in Phase 1
+Status: accepted but for a phone's conditions (Phase 7, E-8). Phase 5 patch P5.6 implements it for `inimd`: [p5-plan.md](../plans/p5-plan.md) §10
 
 ## Context
 Transit tunnels are a user option (spec 7.7). Share percentage user-controllable. F-6 allows runtime change; otherwise UI must say a restart is required.
 
-## Decisions (to confirm)
+## Decisions
 - Defaults: enabled=true on desktop/headless (share 50%), enabled=false on Android (if the user enables it: share 20%, unmetered-and-charging-only by default).
-- Map to i2pd `notransit`, `share`, `limits.transittunnels` [TV].
+- Map to i2pd `notransit`, `share`, `limits.transittunnels`; changed in the running router over the control channel (F-6).
 - Tunnel length default 3 hops; below 2 requires explicit expert setting; quantities tuned in E-8.
-- UI MUST explain trade-off: transit adds cover traffic and helps the network but costs battery and data; a router without transit may be distinguishable [TV: router caps in RouterInfo].
+- UI MUST explain trade-off: transit adds cover traffic and helps the network but costs battery and data; a router without transit can be told from others: its RouterInfo has the cap `G`.
+- **Kept outside the encrypted database** (P5.6): the router starts before the profile is unlocked, and would relay by the default until then. What cannot be read means off.
+- **Kept first, then the router is told**, by one task; `router_confirmed` or `saved`. A router counts as ready once it has it so.
+- The owner's alone; an agent's right `transit.configure` (spec §10.3) comes later.
 
 - **On a phone (owner, 2026-12-25; F-14):** a router is hidden or relays, never
   both ([f14-hidden-router.md](../plans/f14-hidden-router.md) §6). Transit is

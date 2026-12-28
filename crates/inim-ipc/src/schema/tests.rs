@@ -249,6 +249,7 @@ fn sf5_parameters() {
     same!(MessageParams: "messages.get", "messages.withdraw", "messages.send_again");
     same!(ReadParams: "messages.read");
     same!(ReceiptsPolicyParams: "receipts.policy");
+    same!(TransitSetParams: "transit.set");
     same!(WaitEventsParams: "wait_events");
     same!(OfferPolicyParams: "offers.policy");
     same!(AgentCreateParams: "agents.create");

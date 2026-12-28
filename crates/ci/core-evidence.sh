@@ -37,7 +37,7 @@
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT6,
 #       CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       PC4 … PC13, SY1 … SY13, RC1 … RC9, MP1, AA1 … AA6, OB28 … OB30, HL5, HL6,
-#       PM1 … PM4, DS1 … DS6, CC1, CC2 (all these and RT6, CU6:
+#       PM1 … PM4, DS1 … DS7, CC1, CC2 (all these and RT6, CU6:
 #       p5-test-matrix.md),
 #       CR1 … CR10, RV1, BF1, BF2 (python ALL OK), BK1 … BK4 and
 #       BX1 … BX16 lines of
@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=758
+MIN_TESTS=767
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -531,6 +531,15 @@ ds6_a_call_that_meets_it
 ds8_free_at_once
 cc1_many_clients
 cc2_locked_in_between
+kept_and_read_again
+what_cannot_be_read_is_off
+gt7_words
+ds7_looked_at_by_itself
+ds7_how_often
+gf4_who_looks_later
+gf4_an_agent
+gf4_a_profile_that_does_not_open
+gf4_contacts_list
 rt6_restart_and_write_before_e3
 cu6_a_new_address_behind_a_queue
 ag1_tokens
@@ -891,7 +900,7 @@ if [ -f p3-report.txt ]; then
            '^SY5 360 ' '^SY6 120 .* true' '^SY6 a change' '^SY8 21 ' '^SY8 700 .* true' '^SY9 .* true' '^SY10 ' '^SY11 ' '^SY12 fourteen ' '^SY12 stopped in epoch 4 ' '^SY12 with nobody .* true' '^SY12 stopped .* true' '^SY13 ' \
            '^RC1 ' '^RC2 ' '^RC3 ' '^RC4 ' '^RC5 ' '^RC6 ' '^RC7 ' '^RC8 ' '^RC9 ' '^MP1 ' '^OB28 ' '^OB29 ' '^OB30 ' \
            '^AA1 ' '^AA2 ' '^AA3 ' '^AA4 ' '^AA5 ' '^AA6 ' '^HL5 ' '^HL6 ' \
-           '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^CC1 ' '^CC2 ' \
+           '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^DS7 ' '^CC1 ' '^CC2 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
            '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 ' '^SF18 ' '^SF19 ' '^MC6 '; do

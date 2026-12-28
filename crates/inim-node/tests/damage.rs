@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use inim_core::keystore::{DB_LABEL_CORE, DB_LABEL_ENGINE, derive_db_key};
 use inim_mls::cgka_traits::storage::GroupStorage;
-use inim_node::sim::SimNet;
+use inim_node::sim::{self, SimNet};
 use inim_node::{
     ChangeState, DeliveryState, FILES_EVERY_MS, GroupStatus, InviteOptions, LinkOptions, Node,
     NodeError, NodeEvent,
@@ -190,6 +190,66 @@ fn ds2_found_while_it_runs() {
     ));
 }
 
+/// DS7 (AC-T-12): a database is spoiled under a node that has all it needs of it
+/// in memory, and so never reads it again.
+#[test]
+fn ds7_looked_at_by_itself() {
+    let mut line = Vec::new();
+    for (k, which) in [CORE, ENGINE].into_iter().enumerate() {
+        for by_itself in [false, true] {
+            let mut net = SimNet::new(&["alice", "bob"], 5_770 + k as u64).expect("net");
+            net.go_on_after_errors();
+            net.nodes[0].opts.look_at_files = by_itself;
+            net.restart(0).expect("restart");
+            let g = found(&mut net, "alice", &["bob"], &[]);
+            say_now(&mut net, "alice", &g, "before");
+            // it is not woken for it
+            net.run_for(HOUR).expect("run");
+            assert!(net.n("alice").stat("files_whole") <= 3);
+            // whole, it goes on
+            for _ in 0..120 {
+                say_now(&mut net, "bob", &g, "a word");
+                net.run_for(30 * SEC).expect("run");
+            }
+            let looks = net.n("alice").stat("files_whole");
+            assert_eq!(looks > 0, by_itself, "{looks}");
+            assert!(looks <= 125, "{looks} in an hour");
+            // the file and its log, all over, and nobody reads it on purpose
+            let p = file_of(&net, 0, which);
+            for f in [p.clone(), p.with_extension("db-wal")] {
+                let mut b = std::fs::read(&f).unwrap_or_default();
+                for at in (100..b.len()).step_by(1_024) {
+                    b[at] ^= 0x55;
+                }
+                std::fs::write(&f, &b).expect("write");
+            }
+            let t0 = net.now;
+            // (30 s from one look to the next, more where one takes long: it is
+            // the time of this machine, which may have other things to do)
+            let next = net.n("alice").next_look_for_test();
+            assert_eq!(next.is_some(), by_itself);
+            // (it may be overdue: nobody wakes the node for it)
+            let until = next.unwrap_or(t0 + 2 * MIN).max(t0);
+            while net.is_up(0) && net.now <= until + 4 * SEC {
+                say_now(&mut net, "bob", &g, "are you there?");
+                let _ = net.run_for(2 * SEC);
+            }
+            let s = (net.now - t0) / SEC;
+            if by_itself {
+                assert!(!net.is_up(0), "{which}: {s} s");
+                line.push(format!("{which}: {s} s"));
+            } else {
+                let still = if net.is_up(0) { "not in" } else { "in" };
+                line.push(format!("{which} without looking: {still} {s} s"));
+            }
+        }
+    }
+    report(&format!(
+        "DS7 both files of a database spoiled under a node that has it in memory: {}",
+        line.join(", ")
+    ));
+}
+
 /// DS3: an error that is no damage.
 #[test]
 fn ds3_not_every_error() {
@@ -290,28 +350,7 @@ fn ds3_not_every_error() {
 fn spoil_group(net: &mut SimNet, g: &[u8], gone: bool) {
     net.crash(0);
     let root = net.nodes[0].opts.root.clone();
-    let c = Connection::open(file_of(net, 0, ENGINE)).expect("open");
-    let key = hex::encode(derive_db_key(&root, DB_LABEL_ENGINE).expose());
-    c.execute_batch(&format!(
-        "PRAGMA key = \"x'{key}'\"; PRAGMA cipher_compatibility = 4;"
-    ))
-    .expect("key");
-    let want: Vec<String> = g.iter().map(u8::to_string).collect();
-    let what = if gone {
-        "DELETE FROM openmls_values"
-    } else {
-        "UPDATE openmls_values SET value = X'00'"
-    };
-    let n = c
-        .execute(
-            &format!(
-                "{what} WHERE instr(CAST(group_key AS TEXT), ?1) > 0
-                    OR instr(CAST(storage_key AS TEXT), ?1) > 0"
-            ),
-            [want.join(",")],
-        )
-        .expect("spoil");
-    assert!(n > 0, "nothing of the group was found");
+    sim::spoil_group(&file_of(net, 0, ENGINE), &root, g, gone);
 }
 
 fn damaged_told(net: &mut SimNet) -> Vec<Vec<u8>> {

@@ -3,7 +3,7 @@
 Owner decision of 2026-12-24: faster runs, provided nothing gets worse. The
 job `p4-stand` ran every stand test one after another: about 80 minutes in run
 51602249037 (2026-12-24), and WP4 patch D10.2 adds about 30. It
-is now three parts side by side, each on a runner of its own, like the job
+is now several parts side by side (three at first, four since P5.6), each on a runner of its own, like the job
 `e1` ([ci-e1-parts.md](ci-e1-parts.md)).
 
 ## Parts
@@ -17,6 +17,7 @@ job runs which (`P4_PARTS`).
 | 1 | `wp1` (S1 … S11), `els` (W6, W7, the four `els*` modes), `wp4` (SD1 … SD11) | 4 + 12 + 19 |
 | 2 | `wp3` (TS1 … TS23, TN1 … TN8), `wp5` (RD1 … RD9), `wp5b` (NE1 … NE9), `hidden` (HD1 … HD5; since F-14) | 19 + 7 + 9 + 17 (local) |
 | 3 | `box` (SB1 … SB10), `wp6` (WE1 … WE13, WA1 … WA5; since WP6 patch 6a) | 29 + 11 |
+| 4 | `gate` (GT1 … GT9, GF1 … GF3; since P5.6) | 18 (local) |
 
 Each job builds the router (3 minutes) and the tests (9 minutes) itself. So
 about 50 minutes in place of about 110, and the longest job of the workflow is
@@ -35,7 +36,7 @@ A new part goes into the job with the fewest minutes; when a job passes about
   only their heads and ends. One thing is different: when the first stand
   does not start, the other parts still run.
 - **One verdict over the whole.** The job `p4-evidence` fetches the output of
-  the three jobs, `crates/ci/p4-collect.sh` puts it together as if one job had
+  the jobs, `crates/ci/p4-collect.sh` puts it together as if one job had
   written it, and `p4-evidence.sh` checks P1 … P18. A part that did
   not run, was cancelled, or whose output is lost fails each of its checks: its
   rows are not there. Two parts that wrote the same file fail the run too. P4

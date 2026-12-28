@@ -28,6 +28,8 @@ mod agent_socket;
 mod agents;
 mod approvals;
 mod events;
+#[cfg(test)]
+mod lasting;
 mod lists;
 mod node_api;
 mod node_host;
@@ -36,6 +38,7 @@ mod reading;
 mod router;
 mod server;
 mod texts;
+mod transit;
 #[cfg(test)]
 mod whole_api;
 #[cfg(test)]
@@ -394,19 +397,16 @@ fn run(args: Args) -> Result<(), (u8, String)> {
     // With an attached router, --test-net only says the router is on a test
     // network (it allows --session-option); it configures no router.
     let attached = matches!(net, NetArgs::Attached(..));
-    let router_opts = router::RouterOptions::from_args(
-        &router::RouterArgs {
-            router: args.router.clone(),
-            certs: args.router_certs.clone(),
-            reseed_file: args.reseed_file.clone(),
-            reseed_proxy: args.reseed_proxy.clone(),
-            test_net: if attached { None } else { args.test_net },
-            loglevel: args.router_loglevel.clone(),
-            log_file: args.router_log.clone(),
-            hidden: args.router_hidden,
-        },
-        platform,
-    )?;
+    let router_opts = router::RouterOptions::from_args(&router::RouterArgs {
+        router: args.router.clone(),
+        certs: args.router_certs.clone(),
+        reseed_file: args.reseed_file.clone(),
+        reseed_proxy: args.reseed_proxy.clone(),
+        test_net: if attached { None } else { args.test_net },
+        loglevel: args.router_loglevel.clone(),
+        log_file: args.router_log.clone(),
+        hidden: args.router_hidden,
+    })?;
 
     let dir = args
         .profile
@@ -436,6 +436,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         _ => (1, e.to_string()),
     })?;
 
+    let transit = transit::Keeper::open(paths.transit(), platform, args.router_hidden);
     let config = CoreConfig {
         platform,
         ..CoreConfig::default()
@@ -461,7 +462,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             inim_ipc::write_token(&paths.token()).map_err(|e| (1, format!("token: {e}")))?;
         let listener = bind_private(&paths.socket()).map_err(|e| (1, format!("socket: {e}")))?;
         let (tx, rx) = watch::channel(false);
-        let router = router_opts.map(|o| router::Router::new(o, router_paths));
+        let router = router_opts.map(|o| router::Router::new(o, router_paths, transit.clone()));
         let core = Arc::new(Mutex::new(core));
         let events = Arc::new(events::EventLog::new(core.clone()));
         let agents = Arc::new(agents::Agents::new(agent_socket.clone()));
@@ -473,6 +474,7 @@ fn run(args: Args) -> Result<(), (u8, String)> {
             profile_dir: dir.clone(),
             shutdown_tx: tx,
             router: router.clone(),
+            transit,
             router_go,
             node,
             events,

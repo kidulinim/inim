@@ -45,16 +45,22 @@
 #   HIDDEN  crates/inimd/tests/e2e_hidden.rs (rows HD1 … HD5, F-14) on a network of
 #        its own (i2pd-fork/scripts/hr1-stand.py: 3 floodfills, 8 relays):
 #        two inimd, one of them with a hidden router
+#   GATE crates/inimd/tests/transit.rs (rows GT1 … GT7, Phase 5 patch P5.6): no
+#        stand, each row's inimd runs a router of its own on test network 77, as
+#        WP5; then crates/inimd/tests/e2e_gate.rs (rows GT8, GT9, GF1 … GF3) on a
+#        fresh stand of its own, started as WP3's: three inimd, two of them run
+#        their own routers (what is left of the MVP gate: transit, and damage that
+#        closes and shows)
 #
 # The parts share nothing: each has its own stand (or none), sockets, keys and
-# profiles. CI runs them in three jobs side by side (P4_PARTS in
+# profiles. CI runs them in four jobs side by side (P4_PARTS in
 # build-core.yml, docs/plans/ci-p4-parts.md) and puts their output together
 # (p4-collect.sh) before p4-evidence.sh reads it.
 #
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
 #       P4_PARTS  the parts to run, of: wp1 els wp3 wp4 box wp5 wp5b (WP5b,
-#                 5c and WP3 patch 7 through inimd) wp6 hidden, in this order
+#                 5c and WP3 patch 7 through inimd) wp6 hidden gate, in this order
 #                 whatever the order given; default all
 #       OUT       output directory (default ./p4-out)
 #       WDIR, E1MAT  stand directories (default /tmp/p4-stand, /tmp/p4-mat)
@@ -86,6 +92,10 @@
 #       hidden-net.log, p4-hidden-test.log, p4-hidden.txt (rows HD1 … HD5),
 #       hidden-logs.tar.gz (the three inimd logs), hidden-routers.tar.gz (router
 #       logs, only when it failed)
+#       gate-build.log, p4-transit-test.log, p4-gate-test.log, p4-gate.txt (rows
+#       GT1 … GT9, GF1 … GF3), gate-stand-start.log, gate-logs.tar.gz (every
+#       inimd log and the logs of their routers), gate-routers.tar.gz (the stand's
+#       router logs, only when it failed)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
 # (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
 # Exit: 0 only when every stand started and every test and mode of the parts
@@ -99,7 +109,7 @@ OUT=${OUT:-$PWD/p4-out}
 WDIR=${WDIR:-/tmp/p4-stand}
 E1MAT=${E1MAT:-/tmp/p4-mat}
 export WDIR E1MAT I2PD
-ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6 hidden"
+ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6 hidden gate"
 P4_PARTS=${P4_PARTS:-$ALL_PARTS}
 for p in $P4_PARTS; do
   case " $ALL_PARTS " in *" $p "*) ;; *) echo "p4-stand.sh: no part $p" >&2; exit 2 ;; esac
@@ -542,8 +552,62 @@ part_hidden() {
   [ -d "$OUT/hidden" ] && tar -czf "$OUT/hidden-logs.tar.gz" -C "$OUT" hidden && rm -rf "$OUT/hidden"
 }
 
+part_gate() {
+  WDIRG="$WDIR-gate"
+  E1MATG="$E1MAT-gate"
+  SOCKG=$(mktemp -d /tmp/inim-p4ga-XXXXXX)
+  rm -rf "$WDIRG" "$E1MATG" "$OUT/gate"
+  mkdir -p "$E1MATG" "$OUT/gate"
+  echo "$SOCKG" > "$E1MATG/ctl.enable"
+  touch "$E1MATG/srv-i2cp.enable"
+  : > "$OUT/p4-gate.txt"
+  rc_gate=1
+  # the program the rows start as a user does
+  ( cd "$ROOT/crates" && cargo build -p inim-cli --locked ) > "$OUT/gate-build.log" 2>&1 \
+    || { log "gate_build FAIL"; return; }
+  CLIG="$ROOT/crates/target/debug/inim"
+  t0=$(date +%s)
+  ( cd "$ROOT/crates" && INIM_TEST_ROUTER="$I2PD" INIM_CLI="$CLIG" INIM_STAND_OUT="$OUT" \
+      cargo test -p inimd --test transit --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-transit-test.log"
+  rc_transit=${PIPESTATUS[0]}
+  log "gate_transit rc=$rc_transit seconds=$(( $(date +%s) - t0 ))"
+  midnight_guard gate 2700
+  startedg=0
+  : > "$OUT/gate-stand-start.log"
+  for attempt in 1 2; do
+    log "gate_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIRG" E1MAT="$E1MATG" bash "$STAND" start 2>&1 | tee -a "$OUT/gate-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/gate-stand-start.log" && [ -S "$SOCKG/cli-i2cp.sock" ] && [ -S "$SOCKG/cli-ctl.sock" ]; then
+      startedg=$attempt
+      break
+    fi
+    WDIR="$WDIRG" E1MAT="$E1MATG" bash "$STAND" stop >> "$OUT/gate-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "gate_stand_started attempts=$startedg"
+  if [ "$startedg" != 0 ]; then
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCKG" INIM_STAND_WDIR="$WDIRG" INIM_STAND_OUT="$OUT" \
+        INIM_TEST_ROUTER="$I2PD" INIM_CLI="$CLIG" \
+        cargo test -p inimd --test e2e_gate --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-gate-test.log"
+    rc_gate=${PIPESTATUS[0]}
+    log "gate rc=$rc_gate seconds=$(( $(date +%s) - t0 ))"
+    WDIR="$WDIRG" E1MAT="$E1MATG" bash "$STAND" stop > "$OUT/gate-stand-stop.log" 2>&1
+    if [ "$rc_gate" != 0 ]; then
+      tar -czf "$OUT/gate-routers.tar.gz" -C "$WDIRG" ff1.stdout ff2.stdout srv.stdout cli.stdout 2>/dev/null
+    fi
+  fi
+  [ "$rc_transit" = 0 ] || rc_gate=1
+  # routers a failed row left (P19 wants 0); only those of these profiles
+  left=$(pgrep -fc -- '--conf=/tmp/(gt|gate)[^ ]*/router/i2pd\.conf' || true)
+  log "gate_leftover_routers ${left:-0}"
+  pkill -f -- '--conf=/tmp/(gt|gate)[^ ]*/router/i2pd\.conf' 2>/dev/null || true
+  rm -rf "$SOCKG"
+  tar -czf "$OUT/gate-logs.tar.gz" -C "$OUT" gate && rm -rf "$OUT/gate"
+}
+
 # a part that is not asked for does not count; one that is sets its own
-rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0 rc_hidden=0
+rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0 rc_hidden=0 rc_gate=0
 for p in $ALL_PARTS; do
   case " $P4_PARTS " in *" $p "*) "part_$p" ;; esac
 done
@@ -551,4 +615,4 @@ done
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp3n" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] \
   && [ "$rc_box" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ] && [ "$rc_wp5d" = 0 ] \
-  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ] && [ "$rc_hidden" = 0 ]
+  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ] && [ "$rc_hidden" = 0 ] && [ "$rc_gate" = 0 ]

@@ -596,6 +596,9 @@ pub struct NodeOptions {
     /// and its keys deleted ([`crate::LANE_IDLE_S`], 24 h; tests set less,
     /// ADR-023 item 6).
     pub lane_idle_s: u64,
+    /// Whether the node looks at its databases every so often without a reason
+    /// (module `damage`); not in a simulation, where a year takes minutes.
+    pub look_at_files: bool,
     /// How an event becomes a row of the table `events`, written with the
     /// state it reports ([`Node::take_numbered_events`]); `None`: events are
     /// told and not kept.
@@ -941,6 +944,7 @@ impl Node {
             }
         }
         node.former = node.former_groups()?;
+        node.protocols_resume()?;
         node.check_branches(now)?;
         node.drain_events()?;
         node.project(now)?;

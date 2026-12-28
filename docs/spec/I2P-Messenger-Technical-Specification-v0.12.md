@@ -645,15 +645,16 @@ transit.enabled              bool   default: false on Android, true on desktop/h
 transit.share_percent        0..100 bandwidth share offered to transit when enabled;
                                     default 50 on desktop/headless, 20 if a mobile user enables transit
                                     (stock i2pd default is [TV]; INIM sets its own)
-transit.max_tunnels          u32    cap on participating tunnels
+transit.max_tunnels          2..100000  cap on participating tunnels; until it is set the router's own
 transit.mobile_conditions    unmetered-and-charging-only (default true on Android when enabled);
                              they pause transit, they never switch it on
 ```
 
 - **On Android a router is hidden (F-14) or relays, never both.** Transit is switched on by hand and by nothing else (owner decision, 2026-12-25): the router then starts anew and is visible in the I2P network, and the app says so before. In another network the router is hidden again until the user switches transit on there.
 
+- Kept outside the encrypted database (`<profile>/transit.cbor`): the router starts before the profile is unlocked, and the setting is public in its RouterInfo. If what was kept cannot be read, nothing is relayed (P5.6).
 - Mapped to i2pd `notransit`, `share` and `limits.transittunnels` [M: F-6]. Runtime change without restart over the control channel (`transit.set`, router-confirmed state; F-6).
-- UI text MUST explain the trade-off: transit helps the network and adds cover traffic, but costs battery and data, and a router that carries no transit may be distinguishable from one that does **[TV: router caps in RouterInfo]**.
+- UI text MUST explain the trade-off: transit helps the network and adds cover traffic, but costs battery and data, and a router that carries no transit can be told from one that does: its RouterInfo has the cap `G`, which the routers it connects to see at once and the network database with the next publishing (P5.6).
 - Tunnel length defaults to 3 hops; values below 2 require an explicit expert setting. Tunnel quantities on Android are tuned in E-8.
 
 ### 7.8 Router and network configuration
@@ -916,7 +917,7 @@ inim read <conv> [<message>]               # I have read it, up to there
 inim receipts [on|off [--contact <npub>]]  # whether contacts are told; off until switched on
 inim events [--last N | --since CURSOR] [--wait SECONDS] [--follow]
 inim group create|add|remove|leave …
-inim transit show|set --enabled --share 20
+inim transit show | set [--enabled[=false]] [--share 0..100] [--max-tunnels N]   # relay for others, or not (§7.7)
 inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow <capability>]… [--ask-send <conv|all>]… [--ask <capability>]… [--ttl 90d] [--token-file <file>]
 inim agents list | grant <id> … | revoke <id> [--right N] | renew <id>   # tokens and rights of agents (ADR-015)
 inim approvals list [--all] | show <id> | accept <id> | reject <id> | withdraw <id>   # what waits for a yes (ADR-015 §9)

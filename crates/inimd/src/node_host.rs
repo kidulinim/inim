@@ -259,6 +259,7 @@ impl NodeHost {
             monotonic: None,
             lane_keys: self.net.lane_keys,
             lane_idle_s: LANE_IDLE_S,
+            look_at_files: true,
             event_row: Some(events::rows()),
         };
         drop(keys);

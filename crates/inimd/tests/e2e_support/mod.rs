@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use inim_i2cp::control::Control;
 use inim_ipc::{Client, ClientError};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
@@ -66,9 +67,78 @@ pub fn wait(secs: u64, mut f: impl FnMut() -> bool) -> bool {
     }
 }
 
-pub fn kill(pid: u32) {
+pub fn signal(pid: u32, s: Signal) {
     let p = Pid::from_raw(pid as i32).expect("pid");
-    kill_process(p, Signal::KILL).expect("kill");
+    kill_process(p, s).expect("signal");
+}
+
+pub fn kill(pid: u32) {
+    signal(pid, Signal::KILL);
+}
+
+/// Something said to a router over a control connection of its own, within
+/// ten seconds.
+pub fn ask_router<T>(
+    socket: &Path,
+    f: impl AsyncFnOnce(&mut Control<tokio::net::UnixStream>) -> Result<T, inim_i2cp::Error>,
+) -> Result<T, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let all = async {
+        let s = tokio::net::UnixStream::connect(socket)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut c = Control::connect(s).await.map_err(|e| e.to_string())?;
+        f(&mut c).await.map_err(|e| e.to_string())
+    };
+    rt.block_on(async { tokio::time::timeout(Duration::from_secs(10), all).await })
+        .unwrap_or_else(|_| Err("no answer".into()))
+}
+
+/// How a router has transit, by its own word: on, share, tunnels at most.
+pub fn transit_of(socket: &Path) -> Result<(bool, u64, u64), String> {
+    let m = ask_router(socket, async |c| c.transit_get().await)?;
+    let u = |k: &str| m.get(&k.into()).and_then(inim_cbor::Value::as_uint);
+    let on = m.get(&"enabled".into()).and_then(inim_cbor::Value::as_bool);
+    on.zip(u("share"))
+        .zip(u("max_tunnels"))
+        .map(|((on, share), max)| (on, share, max))
+        .ok_or_else(|| format!("{m:?}"))
+}
+
+/// The Destinations a router has had since its log begins, as its lines about
+/// their sender check name them (loglevel `info`).
+pub fn dests_in(log: &Path) -> Vec<[u8; 32]> {
+    let text = std::fs::read(log).unwrap_or_default();
+    let mut all: Vec<[u8; 32]> = Vec::new();
+    for l in String::from_utf8_lossy(&text).lines() {
+        let Some((_, b32)) = l.split_once("datagram sender check on for ") else {
+            continue;
+        };
+        let d = inim_i2cp::base::b32_decode(&b32[..52]).expect("base32");
+        let d = d.try_into().expect("32 bytes");
+        if !all.contains(&d) {
+            all.push(d);
+        }
+    }
+    all
+}
+
+/// Which of these Destinations (identity hashes) a router has.
+pub fn known_at(socket: &Path, dests: &[[u8; 32]]) -> Result<Vec<bool>, String> {
+    ask_router(socket, async |c| {
+        let mut known = Vec::new();
+        for d in dests {
+            known.push(match c.status(d).await {
+                Ok(_) => true,
+                Err(inim_i2cp::Error::Refused(why)) if why == "unknown_dest" => false,
+                Err(e) => return Err(e),
+            });
+        }
+        Ok(known)
+    })
 }
 
 /// Whether a process is there and not a zombie.

@@ -19,9 +19,9 @@ use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::storage::GroupStorage;
 use inim_node::db::{BoxReading, OfferPolicy, PageFrom};
 use inim_node::{
-    ChangeState, Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent,
-    OfferCheck, ProtocolMismatch, RevocationState, RevocationStatus, SearchOptions, SearchStart,
-    SearchState, SearchView,
+    ChangeState, Delivery, DeliveryState, GroupStatus, InviteOptions, LinkOptions, Node, NodeError,
+    NodeEvent, OfferCheck, ProtocolMismatch, RevocationState, RevocationStatus, SearchOptions,
+    SearchStart, SearchState, SearchView,
 };
 use inim_transport_api::{LocalId, Role};
 use inim_wire::contact::Invitation;
@@ -122,6 +122,16 @@ pub fn not_found(what: &str) -> RpcError {
 /// What a contact speaks that this node does not.
 fn protocol_json(p: &ProtocolMismatch) -> Value {
     json!({ "theirs": p.theirs, "needs": p.needs })
+}
+
+/// Whether a conversation can be used: for who looks later than its event.
+pub fn conversation_state(s: GroupStatus) -> &'static str {
+    match s {
+        GroupStatus::Ok => "ok",
+        GroupStatus::Recovering => "recovering",
+        GroupStatus::Forked => "forked",
+        GroupStatus::Damaged => "damaged",
+    }
 }
 
 fn revocation_json(s: &RevocationStatus) -> Value {
@@ -879,9 +889,12 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                         .as_ref()
                         .and_then(|p| p.fields.display_name.clone().or(p.fields.name.clone()));
                     let conversation = n.conversation_with(&r.npub).map_err(node_err)?;
-                    let unread = match &conversation {
-                        Some(g) => n.unread(g).map_err(node_err)?.len(),
-                        None => 0,
+                    let (state, unread) = match &conversation {
+                        Some(g) => (
+                            Some(conversation_state(n.group_status(g).map_err(node_err)?)),
+                            n.unread(g).map_err(node_err)?.len(),
+                        ),
+                        None => (None, 0),
                     };
                     out.push(json!({
                         "npub": npub_str(&r.npub),
@@ -892,6 +905,7 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                         "bootstrap": r.bootstrap_until.is_some_and(|t| t > now / 1000),
                         // the one the npub names
                         "conversation": conversation.map(hex::encode),
+                        "conversation_state": state,
                         // messages there that the user has not read
                         "unread": unread,
                         // null: we understand each other, as far as is known

@@ -467,6 +467,64 @@ answer shutdown object
 answer shutdown.state = stopping
 answer shutdown.state must
 answer shutdown.state word
+answer transit.get object
+answer transit.get.applied bool
+answer transit.get.applied must
+answer transit.get.enabled bool
+answer transit.get.enabled must
+answer transit.get.max_tunnels must
+answer transit.get.max_tunnels null
+answer transit.get.max_tunnels number
+answer transit.get.router must
+answer transit.get.router null
+answer transit.get.router object
+answer transit.get.router.enabled bool
+answer transit.get.router.enabled must
+answer transit.get.router.max_tunnels must
+answer transit.get.router.max_tunnels number
+answer transit.get.router.share_percent must
+answer transit.get.router.share_percent number
+answer transit.get.router.transit_tunnels must
+answer transit.get.router.transit_tunnels number
+answer transit.get.share_percent must
+answer transit.get.share_percent number
+answer transit.get.source = default
+answer transit.get.source = router-hidden
+answer transit.get.source = unreadable
+answer transit.get.source = user
+answer transit.get.source must
+answer transit.get.source word
+answer transit.set object
+answer transit.set.applied bool
+answer transit.set.applied must
+answer transit.set.enabled bool
+answer transit.set.enabled must
+answer transit.set.max_tunnels must
+answer transit.set.max_tunnels null
+answer transit.set.max_tunnels number
+answer transit.set.router must
+answer transit.set.router null
+answer transit.set.router object
+answer transit.set.router.enabled bool
+answer transit.set.router.enabled must
+answer transit.set.router.max_tunnels must
+answer transit.set.router.max_tunnels number
+answer transit.set.router.share_percent must
+answer transit.set.router.share_percent number
+answer transit.set.router.transit_tunnels must
+answer transit.set.router.transit_tunnels number
+answer transit.set.share_percent must
+answer transit.set.share_percent number
+answer transit.set.source = default
+answer transit.set.source = router-hidden
+answer transit.set.source = unreadable
+answer transit.set.source = user
+answer transit.set.source must
+answer transit.set.source word
+answer transit.set.state = router_confirmed
+answer transit.set.state = saved
+answer transit.set.state must
+answer transit.set.state word
 answer unlock object
 answer unlock.changed bool
 answer unlock.changed must
@@ -1392,6 +1450,11 @@ method send_message for send
 method shutdown
 method shutdown changes
 method shutdown for owner
+method transit.get
+method transit.get for owner
+method transit.set
+method transit.set changes
+method transit.set for owner
 method unlock
 method unlock changes
 method unlock error bad_secret
@@ -1569,6 +1632,9 @@ param send_message text must
 param send_message text string
 param send_message to must
 param send_message to string
+param transit.set enabled bool
+param transit.set max_tunnels number
+param transit.set share_percent number
 param unlock key_material string
 param unlock passphrase string
 param wait_events last number
@@ -1620,6 +1686,7 @@ reason own_invitation
 reason own_npub
 reason own_request
 reason profile_in_use
+reason router_hidden
 reason search_lifetime
 reason search_open
 reason searches_full
@@ -1770,6 +1837,13 @@ shape Contact.bootstrap must
 shape Contact.conversation hex
 shape Contact.conversation must
 shape Contact.conversation null
+shape Contact.conversation_state = damaged
+shape Contact.conversation_state = forked
+shape Contact.conversation_state = ok
+shape Contact.conversation_state = recovering
+shape Contact.conversation_state must
+shape Contact.conversation_state null
+shape Contact.conversation_state word
 shape Contact.conversations must
 shape Contact.conversations[] hex
 shape Contact.former must

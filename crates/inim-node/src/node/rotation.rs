@@ -309,7 +309,7 @@ impl Node {
     /// A `inim.transport.rotate.v1` payload from `author` (its MLS sender).
     fn on_rotate(&mut self, group: &[u8], author: Npub, content: &str, now: u64) -> Result<()> {
         let r = Rotate::from_content(content);
-        self.payload_of(author, r.as_ref().err());
+        self.payload_of(author, r.as_ref().err(), now)?;
         let r = match r {
             Ok(r) => r,
             Err(_) => {

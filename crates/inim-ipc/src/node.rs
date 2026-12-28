@@ -243,6 +243,29 @@ pub struct ReceiptsPolicyParams {
     pub npub: Option<String>,
 }
 
+/// `transit.set`: whether the router relays other people's traffic, up to
+/// which share of its bandwidth (0 … 100; with 0 it relays nothing) and how
+/// many tunnels at most (2 … 100 000). What is not given stays as it is; one
+/// of them is.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransitSetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub share_percent: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_tunnels: Option<u64>,
+}
+
 /// `wait_events`: events with a number above `since`, waiting up to
 /// `timeout_ms` (at most 60 000) for the first one. `since` and `run` are
 /// `next` and `run` of the last answer, whenever that was; of another log the

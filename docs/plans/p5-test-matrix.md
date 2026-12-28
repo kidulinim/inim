@@ -6,7 +6,7 @@ its first CI run only with an owner decision, recorded here with the date.
 Results: [p5-results.md](p5-results.md).
 
 Job `core` of workflow `build-core`, every test of the workspace, on the
-simulated network with its own clock. The stand gets rows with P5.6.
+simulated network with its own clock. Rows on real routers: P5.6.
 
 ## P5.1 — "delivered means stored"
 
@@ -290,7 +290,7 @@ they say now stands with them in [p4-test-matrix.md](p4-test-matrix.md).
 | PM1 (AC-T-28) | `pm1_another_version` | a contact sends frames of version 2 (and 0) for an hour: told once, with the version; nothing of them is looked at; what we send stays version 1, one `HELLO` more an hour at most; its first frame of version 1 is taken, the mismatch is over, and the next one is told again |
 | PM2 (AC-T-28) | `pm2_what_a_hello_says` | versions without ours: told; with ours among others: not. A feature nobody knows: ignored; one whose name ends in `!`: told, with its name |
 | PM3 | `pm3_a_later_invitation` | an invitation and a link of version 2: `protocol_mismatch` from `preview`, and from using them, nothing stored, nothing sent. The answer to a request is of version 2: the request ends with that reason. A request of version 2 at my link: counted, no word to whoever asks |
-| PM4 | `pm4_a_later_payload` | a card, a key, an offer of version 2 from a contact: told; what we had stays |
+| PM4 | `pm4_a_later_payload` | a card, a key, an offer of version 2 from a contact: told; what we had stays. (With P5.6: known after a start as well, until one of it is read; another build begins anew) |
 | DS1 (AC-T-12) | `ds1_found_at_the_start` | pages of either database all over the file are spoiled, one at a time, then half a file and an empty one: the node does not open once, says `Damaged` and which, and nothing leaves |
 | DS2 (AC-T-12) | `ds2_found_while_it_runs` | either database is spoiled under a running node: with the first error of a database it stops for good; no datagram after it, every call is refused |
 | DS3 | `ds3_not_every_error` | a full disk and a locked database: errors, and the node goes on when they are over; both files are looked at once in ten minutes at most |
@@ -300,3 +300,53 @@ they say now stands with them in [p4-test-matrix.md](p4-test-matrix.md).
 | DS8 | `ds8_free_at_once` | the lock of a profile is let go while a program that is being started still has the file: the next node gets it at once, and the end of that program takes nothing from it |
 | CC1 (AC-T-24) | `cc1_many_clients` | twelve clients of one `inimd` at once, six of them agents: 480 texts to a conversation and a group, 96 of them taken back, names given to a contact, messages marked read, lists; then `inimd` is killed. Each answered call holds: every text once at both ends, those of a client in its order, none that is gone; the contact has one of the names asked for; each event once, in order; both databases whole |
 | CC2 (AC-T-24) | `cc2_locked_in_between` | the same while the owner locks and unlocks ten times: each call is done or refused with `locked`, never half; the end as above |
+
+## P5.6 — the rest of the MVP gate
+
+Design: [p5-plan.md](p5-plan.md) §10. Reviewed by L1 on 2026-12-29, before the
+first run; what that changed is in here (tunnels from 2; `saved` within 5 s from
+a router that hangs as well; whether the router knows a Destination is asked
+before the stop too; how GF2 spoils a database that is open; what `accepted` and
+`declined` are counted from).
+
+### a. Transit
+
+`crates/inimd/tests/transit.rs`: `inimd` with a router of its own and no network,
+as RD1 … RD8; run by the part `gate` of `p4-stand.sh`.
+
+| Row | Test | Pass criterion | Limit |
+|---|---|---|---|
+| GT1 | `gt1_set_and_confirmed` | off; then on with 20 % and 300 tunnels: each answer is `router_confirmed` with what the router read back, `transit.get` on its control channel, the file and `info.transit` say the same (`source` `user`, `applied` true). What is left out stays. The router has the same pid, 0 restarts, and the node's sessions on it stay | 2 s each |
+| GT2 | `gt2_kept` | set to off, then in turn: the router killed, `inimd` killed, both at once, stopped and started. Each new router has `notransit = true` in its configuration and did not have to be told. The same with a profile that waits for its passphrase, and said before there is a profile | ready 60 s |
+| GT3 | `gt3_while_no_router_is_there` | set while the router starts, while a restart is waited for, and while it hangs (SIGSTOP): `saved` each time; the next ready router has it, and the one that hung when it goes on. 100 settings and more from four clients at once, the router killed three times meanwhile: file, configuration, router and `info` agree in the end, on a value that was the last answered to one of the four | `saved` 5 s; ready 60 s |
+| GT4 | `gt4_set_back` | another program changes it over the control channel: set again with the next look, the router the same | 35 s |
+| GT5 | `gt5_unreadable`; `inim-core`: `what_cannot_be_read_is_off` | the file cut off, with a byte changed, empty, a directory in its place, without the right to read (not as root); in `inim-core` at every length, with every byte changed, of a later version, a link: off, `unreadable`, all else runs; a new setting mends it. A file that cannot be written: `io`, and router and `info` stay as they were | ready 60 s |
+| GT6 | `gt6_refused` | a share of 101, 0, 1 or 100 001 tunnels, nothing given, an unknown field, other types: `invalid_params`. A hidden router asked to relay: `refused`, `router_hidden`. An agent with every right: `permission_denied`, needs `owner`. Nothing changes in any case | — |
+| GT7 | `gt7_cli`, `gt7_words` (`inim`) | `inim transit show` and `set`; at the switch it says that running tunnels end within 11 minutes and what `G` gives away | — |
+
+### b. On real routers
+
+`crates/inimd/tests/e2e_gate.rs`, part `gate`, a stand of its own (four routers).
+**Alice** and **Bob** have routers of their own, **Carol** is attached to `cli`;
+all three have met.
+
+| Row | Pass criterion | Limit |
+|---|---|---|
+| GT8 | (`accepted` and `declined` are counted from the answer to the switch, as in `tr1`.) **On**: a session on `cli` whose tunnels may only go through Alice's router (`explicitPeers`, as `tr1`) gets ready, her router's `accepted` grows by 2 at least. **Off**: `router_confirmed`; `G` is in her `router.info`; a second such session is not ready after 60 s, `declined` has grown by 2 at least, `accepted` has not. **On again, 20 %**: it gets ready, `G` is gone. All the while texts each way with Carol, ten at least: each once; Alice's router is the same and its sessions stay | ready 90 s; `G` 10 s; a text 30 s |
+| GT9 | off for good while others have tunnels through it: they end, `transit_tunnels` is 0 | 12 min |
+| GF1 (AC-T-12) | Bob stops; `engine.db` is spoiled all over, he starts; the same with `inim.db`. His router is ready. Of `engine.db` the node says it: `failed`, `node.failed`, every call that needs the node. `inim.db` is the profile's own: it stays locked, and `info` and every call say why. Both name the database, and `inim` ends with an exit code ≠ 0. **From his start on his router knows none of his Destinations** (before he stopped it knew them) and gets no other. Alice's three texts of that time are neither `delivered` nor `failed`. With the file as it was: running, the three are there once each (they leave in order, and one may overtake another on the way), and one each way after them | said 60 s; texts 300 s |
+| GF2 (AC-T-12) | Bob runs and Alice writes a text every 2 s. His `inimd` is held (SIGSTOP), `engine.db` and its `-wal` are copied and then spoiled both, all over, and it goes on: `node.failed`, and his Destinations are gone from the router. His router is killed: the new one does not know them either. With the copy in place: every text he had acknowledged is in his list, all others arrive, none twice | `node.failed` 120 s, the Destinations 5 s after it; texts 300 s |
+| GF3 (AC-T-12) | of Bob's conversation with Alice the state is spoiled, that with Carol is whole: he runs; `group.damaged` once; `conversation_state` `damaged` and `ok`; a text to Alice: `group_damaged`, and nothing leaves for her; texts with Carol both ways. Alice makes an invitation, he uses it with `again`, she says yes: one new conversation, the same at both, the former one only read, texts both ways | established 600 s; texts 300 s |
+
+Check P19 of `p4-evidence.sh`: exactly the rows GT1 … GT9 and GF1 … GF3, each
+PASS; no router left behind.
+
+### c. Who looks later
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| GF4 (AC-MVP-08) | `gf4_who_looks_later` (`crates/inimd`, simulated network) | `contacts.list` says `forked` and `damaged` of the conversation when it is, also after a start and with the events long read; `ok` again after the recovery and after the contact was added again. `protocol` likewise, of a contact whose card is of a later version. `recovering` is checked at the word alone: the engine never shows it |
+| GF4 | `gf4_an_agent` | an agent that keeps a former conversation is told neither the present one nor its state |
+| GF4 | `gf4_a_profile_that_does_not_open` (`tests/clients.rs`) | `inim.db` is spoiled: `info` has the reason and names the file, every call refused with `locked` says it, after another try as well; whole again it opens and nothing is left of it; locked by the owner: no reason |
+| GF4 | `gf4_contacts_list` (`inim`) | the list prints each of them |
+| DS7 (AC-T-12) | `ds7_looked_at_by_itself` (`tests/damage.rs`), `ds7_how_often` | either database, the file and its WAL, is spoiled all over under a node that has what it needs in memory: it stops at the next look, 30 s after the one before where one takes no longer than 30 ms (the quickest of the last three counts). A node that is awake looks at files that are whole 125 times an hour at most and goes on; one that sleeps is not woken |

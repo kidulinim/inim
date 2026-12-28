@@ -264,6 +264,33 @@ pub fn card_hash(card: &inim_wire::contact::ContactCard) -> DestHash {
     crate::node::card_remote_pub(card).hash()
 }
 
+/// What the engine keeps of `group` in the file `engine_db` is not what it was,
+/// or is not there (`gone`). Nobody has the file open.
+pub fn spoil_group(engine_db: &std::path::Path, root: &Key32, group: &[u8], gone: bool) {
+    use inim_core::keystore::{DB_LABEL_ENGINE, derive_db_key};
+    let c = rusqlite::Connection::open(engine_db).expect("open");
+    let key: String = (derive_db_key(root, DB_LABEL_ENGINE).expose().iter())
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    c.execute_batch(&format!(
+        "PRAGMA key = \"x'{key}'\"; PRAGMA cipher_compatibility = 4;"
+    ))
+    .expect("key");
+    // (its keys are JSON: the id is a list of numbers in them)
+    let id: Vec<String> = group.iter().map(u8::to_string).collect();
+    let what = if gone {
+        "DELETE FROM openmls_values"
+    } else {
+        "UPDATE openmls_values SET value = X'00'"
+    };
+    let sql = format!(
+        "{what} WHERE instr(CAST(group_key AS TEXT), ?1) > 0
+            OR instr(CAST(storage_key AS TEXT), ?1) > 0"
+    );
+    let n = c.execute(&sql, [id.join(",")]).expect("spoil");
+    assert!(n > 0, "nothing of the group was found");
+}
+
 /// Deterministic key material for test identities.
 pub fn key_of(label: &str) -> Key32 {
     let d = Sha256::digest(label.as_bytes());
@@ -820,6 +847,7 @@ impl SimNet {
             monotonic: None,
             lane_keys: LANE_KEYS,
             lane_idle_s: crate::LANE_IDLE_S,
+            look_at_files: false,
             event_row: Some(event_row()),
         };
         self.nodes.push(SimNode {

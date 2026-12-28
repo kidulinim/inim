@@ -269,6 +269,7 @@ impl Profile {
             monotonic: None,
             lane_keys: LANE_KEYS,
             lane_idle_s: inim_node::LANE_IDLE_S,
+            look_at_files: true,
             event_row: None,
         };
         Profile {

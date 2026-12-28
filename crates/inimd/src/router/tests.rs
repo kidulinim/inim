@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use inim_core::PlatformKind;
+use inim_core::transit::Policy;
 
 use super::*;
 
@@ -40,17 +41,22 @@ fn args(f: &Fixture) -> RouterArgs {
 }
 
 fn opts(a: &RouterArgs) -> RouterOptions {
-    RouterOptions::from_args(a, PlatformKind::Headless)
-        .expect("valid")
-        .expect("router")
+    RouterOptions::from_args(a).expect("valid").expect("router")
 }
 
 fn err(a: &RouterArgs) -> ArgError {
-    RouterOptions::from_args(a, PlatformKind::Headless).expect_err("refused")
+    RouterOptions::from_args(a).expect_err("refused")
+}
+
+/// The text with transit as nobody has said anything about it.
+fn text(o: &RouterOptions, p: &RouterPaths) -> String {
+    let mut t = Policy::default_for(PlatformKind::Headless);
+    t.enabled &= !o.hidden;
+    config_text(o, p, &t)
 }
 
 fn lines(o: &RouterOptions, p: &RouterPaths) -> Vec<String> {
-    config_text(o, p).lines().map(str::to_owned).collect()
+    text(o, p).lines().map(str::to_owned).collect()
 }
 
 const F7_OFF: [&str; 8] = [
@@ -99,7 +105,7 @@ fn ru1_main_network_config() {
         format!("certsdir = {c}"),
     ]);
     assert_eq!(lines(&o, &p), want, "default reseed");
-    assert_eq!(config_text(&o, &p), config_text(&o, &p), "deterministic");
+    assert_eq!(text(&o, &p), text(&o, &p), "deterministic");
 
     let su3 = f.dir.join("bundle.su3");
     std::fs::write(&su3, b"x").expect("su3");
@@ -151,11 +157,28 @@ fn ru1_main_network_config() {
     w.insert(i + 2, "trust.hidden = true".into());
     assert_eq!(lines(&o, &p), w, "hidden");
 
+    // transit as the user has said it
+    let o = opts(&args(&f));
+    for (enabled, share, max_tunnels, want) in [
+        (false, 50, None, "notransit = true\nshare = 50\nhttp"),
+        (
+            true,
+            7,
+            Some(300),
+            "notransit = false\nshare = 7\nlimits.transittunnels = 300\nhttp",
+        ),
+    ] {
+        let transit = Policy {
+            enabled,
+            share,
+            max_tunnels,
+        };
+        let t = config_text(&o, &p, &transit);
+        assert!(t.contains(want), "{t}");
+    }
+
     // desktop: the same transit defaults; nothing of a test network
-    let o = RouterOptions::from_args(&args(&f), PlatformKind::Desktop)
-        .expect("valid")
-        .expect("router");
-    let t = config_text(&o, &p);
+    let t = config_text(&o, &p, &Policy::default_for(PlatformKind::Desktop));
     assert!(t.contains("notransit = false\nshare = 50\n"));
     for k in [
         "netid",
@@ -245,7 +268,7 @@ fn ru3_refused_options() {
     let f = fixture();
     // without --router: nothing, and no router option alone
     assert!(
-        RouterOptions::from_args(&RouterArgs::default(), PlatformKind::Headless)
+        RouterOptions::from_args(&RouterArgs::default())
             .expect("ok")
             .is_none()
     );
@@ -355,13 +378,10 @@ fn ru3_refused_options() {
     assert_eq!(e.0, 1);
     // … not for an unsigned bundle
     assert!(
-        RouterOptions::from_args(
-            &RouterArgs {
-                reseed_file: Some(zip),
-                ..args(&f)
-            },
-            PlatformKind::Headless
-        )
+        RouterOptions::from_args(&RouterArgs {
+            reseed_file: Some(zip),
+            ..args(&f)
+        },)
         .is_ok()
     );
     // log level
@@ -484,7 +504,8 @@ fn ru6_standing_and_problem() {
         let mut a = args(&f);
         a.hidden = hidden;
         a.certs = Some(f.certs.clone());
-        let r = Router::new(opts(&a), RouterPaths::new(&f.dir));
+        let keeper = Keeper::open(f.dir.join("none"), PlatformKind::Headless, hidden);
+        let r = Router::new(opts(&a), RouterPaths::new(&f.dir), keeper);
         r.update(|s| {
             s.state = State::Ready;
             s.ready_at = Instant::now().checked_sub(Duration::from_secs(ago_s));

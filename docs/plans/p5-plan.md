@@ -66,7 +66,7 @@ timeout of 9 s and adapts it (RFC 6298).
 | **P5.3 pace** — **complete** (CI run 51812659886) | the wait for an answer from the measured round trip, a window that grows, what was overtaken goes again at once (R-5); one `ACK` for many frames; a limit for resets by `HELLO` that grows; an enrollment goes on at once after a restart; what says how to reach a device goes ahead of all texts | AC-P5-D06, AC-MVP-05 |
 | **P5.4 sync** — **complete** (CI run 52363511168) | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 5 changes further while they were apart (P5.2, finding 1) are found and told, and an admin can bring them together | AC-P5-D07 |
 | **P5.5 receipts, faults** — **complete** (CI run 52448860439) | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17); a node that is told that the network changed asks everybody it owes something at once (agreed with the first expert); events for a message that waits and one that was withdrawn (asked for by the third) | AC-P5-D04, AC-T-24, AC-T-28 |
-| P5.6 on the stand | two real routers: what is left of the MVP gate. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, 10; AC-P5-D02 closes with F-14's row HD1 |
+| **P5.6 the rest of the MVP gate** | the transit setting (§10); damage and transit on real routers; what is the matter with a conversation is found by who looks later. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, AC-MVP-10, AC-T-27 but for a phone's conditions; AC-P5-D02 closed with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
 nothing gets stuck, then it is fast. A patch that changes this list says so
@@ -603,7 +603,99 @@ now before anything is stored. (Found with DS4.)
 **Not here.** That both databases are of one moment (a copy of one restored
 without the other) is for Phase 11 with the backup (AC-T-29).
 
-## 10. Risks
+## 10. P5.6 — design
+
+What the MVP gate still lacked on `449807b8`:
+
+| # | Finding | |
+|---|---|---|
+| R-21 | **Transit cannot be set.** The router can do it (F-6, stand mode `tr1`); `inimd` writes the platform's default into `i2pd.conf`, and there is no method, no command, nothing kept | read |
+| R-22 | **The state of a conversation is told once.** `forked` and `damaged` come as an event and with the refusal of a text; who looks later finds them nowhere | read |
+| R-23 | **What a contact's card said of its version is forgotten with the next start.** Of frames the next one says it again; a card may come once in years | measured (GF4) |
+| R-24 | **A profile whose own database is damaged stays locked and does not say why.** `inimd` writes it to its log; `info` and every command say `locked` | measured |
+| R-25 | **A database that is damaged while the node runs is not noticed.** The node stops at the first error of a database (P5.5), and there need not be one: what it uses lies in SQLite's memory. On the stand it went on for as long as the row looked, and acknowledged 43 texts | measured (GF2) |
+
+### a. The transit setting
+
+- `enabled`, `share_percent` 0 … 100, `max_tunnels` 2 … 100 000 (spec §7.7; the
+  router takes 1 over its control channel, but makes 2 of it when it starts with
+  it). Until somebody says something: the platform's default, as before.
+- **Outside the encrypted database**, in `<profile>/transit.cbor` (0600; written
+  to a new file, synced, renamed; with a sum over it). The router starts before
+  the profile is unlocked: out of the database it would relay by the default
+  until somebody unlocks, against what the user said. It is no secret: the
+  router's own RouterInfo shows it.
+- **A file that is there and cannot be read means off**, and `info` says so. What
+  the user chose is not known then, and relaying other people's traffic is the
+  choice that cannot be taken back.
+- **Kept first, then the router is told**, over the control channel, without a
+  restart. The answer says how far it got: `router_confirmed` (the router has
+  read it back so), or `saved` (none is ready, or it does not answer within
+  4 s; the ones after it are then answered at once until it does).
+- **A router is ready only once it has it so.** Its configuration is written of
+  the same setting; when it answers for the first time it is asked, and told if
+  it says otherwise. Only the supervisor's task speaks to it about this, and
+  settings are taken one after the other, so four clients at once cannot leave
+  file and router apart (GT3). It is asked every 30 s as before: if another
+  program has changed it, it is told again.
+- Running tunnels of others are not cut (F-6): they end within 11 minutes, and
+  the answer says how many there are.
+- The owner's alone (`transit.get`, `transit.set`); an agent's right to it is
+  spec §10.3's `transit.configure`, later. A hidden router refuses `enabled`
+  (`router_hidden`); the rest is kept for when it is none.
+- **What the user is told at the switch** (closes the [TV] of spec §7.7): with
+  transit off, or a share of 0, the router's public record carries the mark `G`.
+  The routers it connects to see it at once; in the network database it is there
+  with the next regular publishing, up to 39 minutes later.
+- Phase 7: the conditions of a phone (unmetered, charging), the switch in the app.
+
+### b. Who looks later
+
+- `contacts.list` has `conversation_state` beside `conversation`: `ok`,
+  `recovering`, `forked`, `damaged`; null while there is none, and to an agent
+  that may not see the conversation. (The engine of today never shows
+  `recovering`; the word is there for the one that does.)
+- What a payload of a contact said of its version is kept (`settings`) until one
+  of it is read, the contact is removed, or this node is another build, which may
+  know more.
+- A profile that does not open says why: `info` has `unlock.failed` (a code and a
+  sentence that names the file), and whatever is refused with `locked` says it
+  too. There is no event: the log is in the database that does not open.
+
+- **A running node looks at its files by itself**, without a reason: a thousand
+  times as long after the last look as it takes (the quickest of three, for one
+  that had to wait for the disk says nothing), at least 30 s and at most a day.
+  So it costs a thousandth of the time, whatever the size (10 ms a megabyte). The
+  node is never woken for it: one that sleeps writes nothing either. Damaged, it
+  stops as before. The node waits while it looks, so with a database of a gigabyte
+  10 s in three hours: before anybody has one, this look goes to a thread of its
+  own (the first expert's decision). A look after an error stays where it is.
+
+### c. On real routers
+
+Part `gate` of `p4-stand.sh`: rows GT8, GT9 (transit at Alice's router) and
+GF1 … GF3 (damage at Bob), side by side, since the tunnels of others take ten
+minutes to end.
+
+### d. AC-MVP-08: every failure, one by one
+
+Closed: nothing leaves, nothing is taken for good. Visible: told by an event or
+an answer, and found by who looks later.
+
+| Failure | Closed | Visible |
+|---|---|---|
+| the contact's LeaseSet has another key than its card | TS7 | TS7 (`peer_key_mismatch`) |
+| a stranger, or one without a right, at a lane | TS2, TS3 | to the owner as a count |
+| a contact is revoked; the router has not confirmed it yet | TS12, TS13, WE10 | WE10 (`router_confirmed` or not) |
+| two copies that will not come together (`FORKED`), a split | V11, V12, SY3 | the same, and GF4 |
+| a contact of another version, or with a feature it cannot do without | PM1 … PM4 | PM1, PM4, GF4 |
+| a damaged database, or one damaged conversation | DS1 … DS4, DS7, GF1 … GF3 | DS6, DS7, GF1, GF3, GF4 |
+| the router dies, hangs, or somebody else has its socket | RD4, RD5, RD8, WE7 | `info.transport` |
+| a second node on the profile | DS5 | DS5 (`profile_in_use`) |
+| an agent without the right | AG2 … AG8 | `permission_denied`, the audit log |
+| the transit setting cannot be read | GT5 | GT5 |
+
+## 11. Risks
 
 | Risk | Handling |
 |---|---|
@@ -621,3 +713,6 @@ without the other) is for Phase 11 with the backup (AC-T-29).
 | Whoever stole an `nsec` gives an invitation in that person's name | *again* is the user's word, never an agent's; nothing is replaced before the other says yes; the safety number is another one, and a comparison belongs to the enrollment (ADR-005, D10 note 5) |
 | A contact pretends to be of a later version | it is shown as such, and costs one `HELLO` an hour; nothing is tried in another version |
 | Reading both files at every start takes time | 10 ms a megabyte; a call to a node that has failed tries to open it again, as before, and reads them again |
+| The transit setting is readable without the passphrase | it is public in the router's own RouterInfo; it says nothing about anybody the user writes to |
+| Whoever may write in the profile's directory switches transit | such a program can change the router's configuration and the program itself as well |
+| Looking at the files holds up a node with a large database | a second for 100 MB, once in 17 minutes; ten for a gigabyte, once in three hours |

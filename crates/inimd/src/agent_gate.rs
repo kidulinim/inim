@@ -851,6 +851,7 @@ impl Gate {
                 // conversation is not told that there is a new one.
                 if !covered(&r["conversation"]) {
                     r["conversation"] = Value::Null;
+                    r["conversation_state"] = Value::Null;
                 }
                 let mut any = false;
                 for k in ["conversations", "former"] {

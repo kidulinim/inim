@@ -424,3 +424,55 @@ fn ds6_the_daemon_says_so() {
         "DS6 one byte of the engine's database is another: `info`, `node.failed` and every call name the damage, also after another unlock; whole again, it runs",
     );
 }
+
+/// GF4: the profile does not open since its own database is damaged. There is no
+/// log then to tell it in: `info` and whatever is asked say why it is locked.
+#[test]
+fn gf4_a_profile_that_does_not_open() {
+    let a = Alice::new(5_807);
+    whole(&a.paths);
+    let p = a.paths.db();
+    let good = std::fs::read(&p).expect("read");
+    let mut bad = good.clone();
+    let at = bad.len() / 2;
+    bad[at] ^= 0x55;
+    std::fs::write(&p, &bad).expect("write");
+    let d = a.starts();
+    let mut o = d.owner();
+    let asks = [
+        ("contacts.list", json!({})),
+        ("send_message", json!({"to": a.bob, "text": "x"})),
+        ("wait_events", json!({"last": 5})),
+        ("get_own_profile", json!({})),
+    ];
+    // as it starts, and after somebody tried once more
+    for _ in 0..2 {
+        let i = o.ok("info", json!({}));
+        assert_eq!(i["state"], "locked");
+        let why = i["unlock"]["failed"].clone();
+        assert_eq!(why["code"], "storage_integrity", "{i:#}");
+        assert!(why["detail"].as_str().expect("why").contains("inim.db"));
+        for (m, p) in &asks {
+            let e = o.call(m, p.clone())["error"].clone();
+            assert_eq!(e["data"]["code"], "locked", "{m}: {e}");
+            let says = e["message"].as_str().expect("message");
+            assert!(says.contains("inim.db"), "{m}: {says}");
+        }
+        let e = o.call("unlock", json!({}))["error"].clone();
+        assert_eq!(e["data"]["code"], "storage_integrity", "{e}");
+    }
+    // whole again, it opens, and there is nothing to say
+    std::fs::write(&p, &good).expect("write");
+    o.ok("unlock", json!({}));
+    let i = o.ok("info", json!({}));
+    assert_eq!(
+        (&i["state"], &i["unlock"]["failed"]),
+        (&json!("unlocked"), &json!(null))
+    );
+    // locked because somebody wants it so: no reason
+    o.ok("lock", json!({}));
+    let e = o.call("contacts.list", json!({}))["error"].clone();
+    assert_eq!(e["message"], "the profile is locked");
+    drop(o);
+    d.shutdown();
+}

@@ -36,9 +36,9 @@ name: build-core
 #           (WP6 6a, e2e_full.rs, wp6-audit.py); a hidden router (F-14,
 #           e2e_hidden.rs, on the network of i2pd-fork/scripts/hr1-stand.py).
 #           Three parts side by side.
-#   p4-evidence — puts the output of the three parts together
+#   p4-evidence — puts the output of the parts together
 #           (crates/ci/p4-collect.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P18
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P19
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # A patch runs on a branch l3/<name> before it comes to main
@@ -207,7 +207,7 @@ jobs:
           set -o pipefail
           sh crates/ci/core-evidence.sh
 
-  # Three parts side by side (docs/plans/ci-p4-parts.md): each builds the
+  # Four parts side by side (docs/plans/ci-p4-parts.md): each builds the
   # router and the tests itself and runs its parts of crates/ci/p4-stand.sh on
   # stands of its own; p4-evidence puts their output together and checks it as
   # one. fail-fast is off: a red part does not cancel the others.
@@ -224,6 +224,8 @@ jobs:
             run: wp3 wp5 wp5b hidden
           - part: 3
             run: box wp6
+          - part: 4
+            run: gate
     timeout-minutes: 180  # the router and the tests ~12 min; the stands ~34, ~32, ~42 min (run 51684346316; wp6: local); a slow runner twice that; the midnight guards at most 70 min once a day
     steps:
       - uses: actions/checkout@v4

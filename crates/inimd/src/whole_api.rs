@@ -13,9 +13,7 @@ use inim_node::{
 use serde_json::{Map, Value, json};
 
 use inim_core::agents::AgentId;
-use inim_mls::cgka_traits::app_event::MarmotAppEvent;
-use inim_node::profile::{INIM_APP_KIND, ProfileFields};
-use inim_wire::contact::{D_TAG_CARD_UPDATE, b64url_encode};
+use inim_node::profile::ProfileFields;
 
 use crate::agent_gate::Gate;
 use crate::node_api::event_json;
@@ -450,13 +448,7 @@ fn sf6_every_answer() {
         .expect("profile");
     // and what his program says of him is of a later version: {"v": 3}
     let conv = w.conversations("alice", "bob").remove(0);
-    let card = MarmotAppEvent::new(
-        hex::encode(w.net.npub("bob")),
-        w.net.now / 1000,
-        INIM_APP_KIND,
-        vec![vec!["d".into(), D_TAG_CARD_UPDATE.into()]],
-        b64url_encode(&[0xa1, 0x61, b'v', 3]),
-    );
+    let card = card_to_come(&w, "bob");
     let g = hex::decode(&conv).expect("hex");
     w.net
         .call("bob", |n, now| n.send_app_event(&g, &card, now))

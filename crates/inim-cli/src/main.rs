@@ -16,6 +16,7 @@ mod agent;
 mod agents;
 mod approvals;
 mod describe;
+mod transit;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -40,6 +41,7 @@ use zeroize::Zeroizing;
 
 use crate::agents::AgentsCmd;
 use crate::approvals::ApprovalsCmd;
+use crate::transit::TransitCmd;
 
 /// Every row of a list.
 const ALL: usize = usize::MAX;
@@ -271,6 +273,11 @@ enum Cmd {
     Approvals {
         #[command(subcommand)]
         action: ApprovalsCmd,
+    },
+    /// Whether my router relays other people's traffic, and how much of it.
+    Transit {
+        #[command(subcommand)]
+        action: TransitCmd,
     },
 }
 
@@ -1214,6 +1221,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             agents::run(action, &mut c, cli.token_file.as_deref())
         }
         Cmd::Approvals { action } => approvals::run(action, &mut access.connect()?),
+        Cmd::Transit { action } => transit::run(action, &mut access.connect()?),
         Cmd::Identity { action } => {
             let mut c = access.connect()?;
             match action {
@@ -1482,6 +1490,18 @@ fn render_contacts(v: &Value) -> String {
             if let Some(n) = c["unread"].as_u64().filter(|n| *n > 0) {
                 line += &format!("  {n} unread");
             }
+            line += match c["conversation_state"].as_str() {
+                Some("recovering") => "\n  the conversation is being repaired: texts wait",
+                Some("forked") => {
+                    "\n  the conversation cannot be used: no texts until your copy of it is replaced, \
+                     or one of you adds the other again"
+                }
+                Some("damaged") => {
+                    "\n  what this device has of the conversation is damaged: no texts until one of \
+                     you adds the other again"
+                }
+                _ => "",
+            };
             if c["protocol"].is_object() {
                 line += "\n  speaks another version of INIM: one of you has to update";
             }
@@ -1544,6 +1564,9 @@ fn render_info(v: &Value) -> String {
             }
         }
         out.push(line);
+        if let Some(why) = u["failed"]["detail"].as_str() {
+            out.push(format!("           it does not open: {}", clean(why)));
+        }
     }
     let id = &v["identity"];
     out.push(match id["status"].as_str() {
@@ -1565,21 +1588,11 @@ fn render_info(v: &Value) -> String {
         s(&v["transport"]["detail"])
     ));
     let t = &v["transit"];
-    out.push(format!(
-        "transit    {}, share {} % ({}, {})",
-        if t["enabled"].as_bool() == Some(true) {
-            "enabled"
-        } else {
-            "disabled"
-        },
-        s(&t["share_percent"]),
-        s(&t["source"]),
-        if t["applied"].as_bool() == Some(true) {
-            "applied"
-        } else {
-            "not applied"
-        }
-    ));
+    let mut line = format!("transit    {}", transit::line(t));
+    if t["applied"] == false {
+        line += "; no running router has it so";
+    }
+    out.push(line);
     out.push(format!(
         "groups     {} — {}",
         s(&v["groups"]["count"]),
@@ -1669,6 +1682,7 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         Cmd::Info => render_info(v),
         Cmd::Agents { action } => agents::render(action, v),
         Cmd::Approvals { action } => approvals::render(action, v),
+        Cmd::Transit { .. } => transit::render(v),
         Cmd::Invite {
             action: InviteCmd::Create { .. },
         }
@@ -1917,5 +1931,28 @@ mod tests {
             render_contacts(&c(serde_json::json!(["5f0c"]))),
             "npub1b  lane 3  Bob\n  before it was added again, only read: 5f0c"
         );
+    }
+
+    /// GF4: what is the matter with a contact is in the list.
+    #[test]
+    fn gf4_contacts_list() {
+        let c = |state: Value, protocol: Value| {
+            let bob = serde_json::json!({ "npub": "npub1b", "lane": 3, "petname": "Bob",
+                "former": [], "conversation_state": state, "protocol": protocol });
+            render_contacts(&serde_json::json!({ "contacts": [bob], "next": null }))
+        };
+        let version = serde_json::json!({ "theirs": [3], "needs": [] });
+        for well in ["ok".into(), Value::Null] {
+            assert_eq!(c(well, Value::Null), "npub1b  lane 3  Bob");
+        }
+        for (state, word) in [
+            ("recovering", "is being repaired"),
+            ("forked", "cannot be used"),
+            ("damaged", "is damaged"),
+        ] {
+            let line = c(state.into(), version.clone());
+            assert!(line.contains(word), "{line}");
+            assert!(line.contains("speaks another version of INIM"), "{line}");
+        }
     }
 }

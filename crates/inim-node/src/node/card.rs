@@ -326,7 +326,7 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         let u = CardUpdate::from_content(content);
-        self.payload_of(author, u.as_ref().err());
+        self.payload_of(author, u.as_ref().err(), now)?;
         let Ok(u) = u else {
             self.bump("card_update_invalid");
             return Ok(());

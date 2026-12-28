@@ -13,6 +13,13 @@
 //! full disk or a lock held too long is no damage. Damaged, it is dead: what it
 //! was about to send is not sent, and every call is refused with the reason.
 //!
+//! **No error need ever come**: what a running node uses lies in SQLite's
+//! memory. A file that somebody has written over would be found with the next
+//! start, months later on a server, and nothing of the time since could be
+//! read. So both are looked at without a reason too, as often as costs a
+//! thousandth of the time ([`next_look`], Phase 5 patch P5.6). The node is never
+//! woken for it.
+//!
 //! **One group** whose state cannot be read is put aside by the engine as it
 //! opens. It is [`GroupStatus::Damaged`]: told once a run, nothing is sent
 //! there, everything else goes on. A new copy replaces it, as one that is lost:
@@ -21,11 +28,12 @@
 //! **One node.** A lock beside the engine's database, held while the node
 //! lives; the kernel lets go of it when the process ends.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use inim_core::keystore::{DB_LABEL_CORE, DB_LABEL_ENGINE, derive_db_key};
 use inim_core::{CoreError, Key32, storage};
@@ -40,6 +48,21 @@ use crate::{NodeError, Npub, Result};
 /// The databases are looked at because of an error at most this often.
 pub const FILES_EVERY_MS: u64 = 600_000;
 
+/// Without a reason they are looked at again after a thousand times as long as
+/// it took, and at least and at most this long after it. The quickest of the
+/// last three counts: one that had to wait for the disk says nothing about the
+/// size of the files.
+const LOOK_SHARE: u32 = 1_000;
+const LOOK_LEAST_MS: u64 = 30_000;
+const LOOK_MOST_MS: u64 = 86_400_000;
+
+fn next_look(took: &[Duration]) -> u64 {
+    let took = took.iter().min().copied().unwrap_or_default();
+    u64::try_from(took.saturating_mul(LOOK_SHARE).as_millis())
+        .unwrap_or(LOOK_MOST_MS)
+        .clamp(LOOK_LEAST_MS, LOOK_MOST_MS)
+}
+
 /// The two databases, as [`NodeError::Damaged`] names them.
 pub(crate) const CORE: &str = "core";
 pub(crate) const ENGINE: &str = "engine";
@@ -50,8 +73,14 @@ pub(super) struct Files {
     engine: (PathBuf, Key32),
     /// Held while the node lives.
     _lock: Lock,
-    /// When they were looked at last.
+    /// When they were looked at last for a reason.
     looked: Option<u64>,
+    /// When they are looked at without one; `None`: this node does not do it,
+    /// or has not begun to.
+    next: Option<u64>,
+    by_itself: bool,
+    /// How long it took the last three times.
+    took: VecDeque<Duration>,
     /// An error that may come of them was met since.
     doubt: bool,
     /// Which one is damaged, and how.
@@ -82,6 +111,9 @@ impl Files {
             ),
             _lock: lock,
             looked: None,
+            next: None,
+            by_itself: opts.look_at_files,
+            took: VecDeque::new(),
             doubt: false,
             damaged: None,
             groups: BTreeSet::new(),
@@ -182,22 +214,32 @@ impl Node {
         }
     }
 
-    /// Looks at both databases if there is a reason to, and it was not done
-    /// just before.
+    /// Looks at both databases if there is a reason to and it was not done just
+    /// before, or if it is time to.
     pub(super) fn look_at_files(&mut self, now: u64) -> Result<()> {
         if let Some(e) = self.files.damaged() {
             return Err(e);
         }
         let f = &mut self.files;
-        if !f.doubt
-            || f.looked
-                .is_some_and(|t| now < t.saturating_add(FILES_EVERY_MS))
-        {
+        if f.by_itself && f.next.is_none() {
+            f.next = Some(now + LOOK_LEAST_MS);
+        }
+        let due = f.next.is_some_and(|t| now >= t);
+        let just = f.looked.is_some_and(|t| now < t + FILES_EVERY_MS);
+        if !due && (!f.doubt || just) {
             return Ok(());
         }
+        if f.doubt {
+            f.looked = Some(now);
+        }
         f.doubt = false;
-        f.looked = Some(now);
+        let began = Instant::now();
         let seen = look(CORE, &f.core).and_then(|()| look(ENGINE, &f.engine));
+        if f.by_itself {
+            f.took.push_front(began.elapsed());
+            f.took.truncate(3);
+            f.next = Some(now + next_look(f.took.make_contiguous()));
+        }
         match seen {
             Ok(()) => self.bump("files_whole"),
             Err(NodeError::Damaged { what, detail }) => {
@@ -217,6 +259,12 @@ impl Node {
         }
         self.tell_damaged_groups();
         Ok(())
+    }
+
+    /// When both databases are looked at next without a reason.
+    #[cfg(feature = "sim")]
+    pub fn next_look_for_test(&self) -> Option<u64> {
+        self.files.next
     }
 
     /// Whether the engine cannot read the state of `group`.
@@ -281,12 +329,28 @@ impl Node {
     }
 }
 
-#[cfg(all(test, feature = "sim"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    /// DS7: what it costs is a thousandth of the time.
+    #[test]
+    fn ds7_how_often() {
+        let of = |ms| next_look(&[Duration::from_millis(ms)]);
+        assert_eq!(of(0), 30_000);
+        assert_eq!(of(12), 30_000);
+        assert_eq!(of(1_000), 1_000_000);
+        assert_eq!(of(10_000), 10_000_000);
+        assert_eq!(of(100_000), 86_400_000);
+        assert_eq!(next_look(&[Duration::from_secs(1 << 40)]), 86_400_000);
+        // one that had to wait for the disk
+        let ms = [900, 40, 50].map(Duration::from_millis);
+        assert_eq!(next_look(&ms), 40_000);
+    }
+
     /// DS8: the profile is free as soon as the node is gone, although a program
     /// that is being started still has the file.
+    #[cfg(feature = "sim")]
     #[test]
     fn ds8_free_at_once() {
         let d = tempfile::tempdir().expect("tmp");

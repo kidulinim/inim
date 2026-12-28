@@ -16,7 +16,10 @@
 //!
 //! Known of a contact alone, a router-proven sender at its lane. Whoever asks
 //! at a link in a later version hears nothing, as everybody whose request
-//! cannot be read. In memory: after a start the next frame says it again.
+//! cannot be read. Of frames it is known in memory: after a start the next one
+//! says it again. Of what is said inside our conversation it is kept, for a
+//! card may come once in years: until something of it is read, or this node is
+//! another build, which may know more (Phase 5 patch P5.6).
 
 use std::collections::BTreeMap;
 
@@ -122,9 +125,24 @@ impl Node {
     }
 
     /// The contact is made anew, or is one no more: nothing is known of it.
-    pub(super) fn forget_protocol(&mut self, peer: &Npub) {
+    pub(super) fn forget_protocol(&mut self, peer: &Npub) -> Result<()> {
         self.protocols.not.remove(peer);
         self.protocols.said.remove(peer);
+        self.db.no_unread_version(peer)
+    }
+
+    /// After a start: whose payloads could not be read. It was told then.
+    pub(super) fn protocols_resume(&mut self) -> Result<()> {
+        let contacts: Vec<Npub> = self.dest_of.keys().copied().collect();
+        for (n, theirs) in self.db.unread_versions(&contacts)? {
+            let what = ProtocolMismatch {
+                theirs: vec![theirs],
+                needs: Vec::new(),
+            };
+            let known = self.protocols.not.entry(n).or_default();
+            known.insert(Of::Payload, what);
+        }
+        Ok(())
     }
 
     /// A frame of `peer` is of version `theirs`: it is not looked at, and the
@@ -159,13 +177,23 @@ impl Node {
 
     /// A payload of `peer` in our conversation could not be read: `error` of
     /// its version, or of itself.
-    pub(super) fn payload_of(&mut self, peer: Npub, error: Option<&ContactError>) {
+    pub(super) fn payload_of(
+        &mut self,
+        peer: Npub,
+        error: Option<&ContactError>,
+        now: u64,
+    ) -> Result<()> {
         if !self.dest_of.contains_key(&peer) {
             // an offer of somebody I do not know yet
-            return;
+            return Ok(());
         }
+        let known = (self.protocols.not.get(&peer)).and_then(|k| k.get(&Of::Payload));
+        let known = known.map(|w| w.theirs.clone());
         match error {
             Some(ContactError::ProtocolMismatch(v)) => {
+                if known.as_deref() != Some(&[*v]) {
+                    self.db.put_unread_version(&peer, *v, now / 1000)?;
+                }
                 let what = ProtocolMismatch {
                     theirs: vec![*v],
                     needs: Vec::new(),
@@ -173,8 +201,13 @@ impl Node {
                 self.not_understood(peer, Of::Payload, what);
             }
             Some(_) => {}
-            None => self.understood(&peer, Of::Payload),
+            None if known.is_some() => {
+                self.db.no_unread_version(&peer)?;
+                self.understood(&peer, Of::Payload);
+            }
+            None => {}
         }
+        Ok(())
     }
 
     /// Whoever my request went to answers in another version: it is over, for

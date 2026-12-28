@@ -89,6 +89,7 @@ const APPROVAL_STATES: Ty = Word(&[
     "withdrawn",
     "expired",
 ]);
+const CONVERSATION_STATES: Ty = Word(&["ok", "recovering", "forked", "damaged"]);
 const RIGHT_STATES: Ty = Word(&["active", "former", "expired", "revoked"]);
 const CHANGE_KINDS: Ty = Word(&["found", "invite", "remove", "rename", "refresh"]);
 const CHANGE_STATES: Ty = Word(&[
@@ -435,6 +436,11 @@ const CONTACT: Ty = Shape(&Shape {
             Or(&Hex(0)),
             "the conversation with them; null while there is none",
         ),
+        must(
+            "conversation_state",
+            Or(&CONVERSATION_STATES),
+            "whether it can be used. `recovering`: texts wait until it is repaired; `forked`, `damaged`: this copy takes no texts, and somebody in it has to replace it; null while there is no conversation",
+        ),
         may(
             "unread",
             Num,
@@ -457,6 +463,64 @@ const CONTACT: Ty = Shape(&Shape {
         ),
     ]),
 });
+
+/// What of a setting of transit there is to tell, whoever has it.
+const TRANSIT_SOURCES: Ty = Word(&["default", "user", "router-hidden", "unreadable"]);
+const TRANSIT: [Field; 6] = [
+    must(
+        "enabled",
+        Bool,
+        "whether the router is to relay other people's traffic",
+    ),
+    must(
+        "share_percent",
+        Num,
+        "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
+    ),
+    must(
+        "max_tunnels",
+        Or(&Num),
+        "so many tunnels of others at most; null: as the router has it by itself",
+    ),
+    must(
+        "source",
+        TRANSIT_SOURCES,
+        "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew",
+    ),
+    must("applied", Bool, "whether the running router has it so"),
+    must(
+        "router",
+        Or(&Obj(&[
+            must("enabled", Bool, ""),
+            must("share_percent", Num, ""),
+            must("max_tunnels", Num, ""),
+            must(
+                "transit_tunnels",
+                Num,
+                "tunnels of others that run now; when transit is switched off they end within 11 minutes",
+            ),
+        ])),
+        "what the router has, as it was last asked (every 30 seconds); null while none is ready",
+    ),
+];
+
+const TRANSIT_SET: [Field; 7] = {
+    let [a, b, c, d, e, f] = TRANSIT;
+    let state = Word(&["router_confirmed", "saved"]);
+    [
+        must(
+            "state",
+            state,
+            "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it",
+        ),
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+    ]
+};
 
 const OFFER: Ty = Shape(&Shape {
     name: "Offer",
@@ -1088,6 +1152,17 @@ pub const METHODS: &[MethodSpec] = &[
         .changes()
         .takes(NPUB)
         .gives(Obj(&[must("npub", Npub, ""), must("state", Word(&["refused"]), "")])),
+    // ---- the router ----
+    MethodSpec::new("transit.get", "whether the router relays other people's traffic: what was set, and what the router has")
+        .gives(Obj(&TRANSIT)),
+    MethodSpec::new("transit.set", "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is")
+        .changes()
+        .takes(&[
+            may("enabled", Bool, "a router that relays nothing can be told from others: its public record says so"),
+            may("share_percent", Num, "0 … 100"),
+            may("max_tunnels", Num, "2 … 100000"),
+        ])
+        .gives(Obj(&TRANSIT_SET)),
     // ---- agents ----
     MethodSpec::new("agents.create", "a token for a program, with its rights; it is shown once")
         .changes()
@@ -1877,6 +1952,11 @@ pub const REASONS: &[(&str, &str)] = &[
     ),
     ("not_waiting", "it is decided or over"),
     ("own_request", "nobody decides about their own call"),
+    // the router
+    (
+        "router_hidden",
+        "a hidden router relays nothing (`--router-hidden`)",
+    ),
     // inside
     ("node_crashed", "the node has just failed"),
     (

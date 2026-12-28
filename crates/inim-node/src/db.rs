@@ -33,6 +33,7 @@ mod enroll;
 mod events;
 mod links;
 mod offer;
+mod protocol;
 mod read;
 mod request_box;
 mod rotate;

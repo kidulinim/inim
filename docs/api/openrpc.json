@@ -798,6 +798,29 @@
             ],
             "description": "the conversation with them; null while there is none"
           },
+          "conversation_state": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "ok",
+                      "recovering",
+                      "forked",
+                      "damaged"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "whether it can be used. `recovering`: texts wait until it is repaired; `forked`, `damaged`: this copy takes no texts, and somebody in it has to replace it; null while there is no conversation"
+          },
           "conversations": {
             "description": "every group of just the two",
             "items": {
@@ -878,6 +901,7 @@
           "automated",
           "bootstrap",
           "conversation",
+          "conversation_state",
           "protocol",
           "former",
           "conversations"
@@ -7528,6 +7552,258 @@
       "x-secret-params": false
     },
     {
+      "name": "transit.get",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "answer",
+        "schema": {
+          "properties": {
+            "applied": {
+              "description": "whether the running router has it so",
+              "type": "boolean"
+            },
+            "enabled": {
+              "description": "whether the router is to relay other people's traffic",
+              "type": "boolean"
+            },
+            "max_tunnels": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "so many tunnels of others at most; null: as the router has it by itself"
+            },
+            "router": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "max_tunnels": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "share_percent": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "transit_tunnels": {
+                      "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "share_percent",
+                    "max_tunnels",
+                    "transit_tunnels"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+            },
+            "share_percent": {
+              "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "default",
+                    "user",
+                    "router-hidden",
+                    "unreadable"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
+            }
+          },
+          "required": [
+            "enabled",
+            "share_percent",
+            "max_tunnels",
+            "source",
+            "applied",
+            "router"
+          ],
+          "type": "object"
+        }
+      },
+      "summary": "whether the router relays other people's traffic: what was set, and what the router has",
+      "x-asks": false,
+      "x-capabilities": [
+        "owner"
+      ],
+      "x-changes": false,
+      "x-secret-params": false
+    },
+    {
+      "name": "transit.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "a router that relays nothing can be told from others: its public record says so",
+          "name": "enabled",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "0 … 100",
+          "name": "share_percent",
+          "required": false,
+          "schema": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "2 … 100000",
+          "name": "max_tunnels",
+          "required": false,
+          "schema": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "answer",
+        "schema": {
+          "properties": {
+            "applied": {
+              "description": "whether the running router has it so",
+              "type": "boolean"
+            },
+            "enabled": {
+              "description": "whether the router is to relay other people's traffic",
+              "type": "boolean"
+            },
+            "max_tunnels": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "so many tunnels of others at most; null: as the router has it by itself"
+            },
+            "router": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "max_tunnels": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "share_percent": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "transit_tunnels": {
+                      "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "share_percent",
+                    "max_tunnels",
+                    "transit_tunnels"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+            },
+            "share_percent": {
+              "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "default",
+                    "user",
+                    "router-hidden",
+                    "unreadable"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "router_confirmed",
+                    "saved"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it"
+            }
+          },
+          "required": [
+            "state",
+            "enabled",
+            "share_percent",
+            "max_tunnels",
+            "source",
+            "applied",
+            "router"
+          ],
+          "type": "object"
+        }
+      },
+      "summary": "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is",
+      "x-asks": false,
+      "x-capabilities": [
+        "owner"
+      ],
+      "x-changes": true,
+      "x-secret-params": false
+    },
+    {
       "errors": [
         {
           "$ref": "#/components/errors/no_conversation"
@@ -8360,6 +8636,7 @@
     "own_npub": "that is this profile itself",
     "own_request": "nobody decides about their own call",
     "profile_in_use": "another program has the databases of this profile open",
+    "router_hidden": "a hidden router relays nothing (`--router-hidden`)",
     "search_lifetime": "`ttl_s` is out of bounds",
     "search_open": "somebody else here looks for that person already",
     "searches_full": "too many searches are open: withdraw one",

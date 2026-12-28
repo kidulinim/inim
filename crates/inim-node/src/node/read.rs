@@ -203,7 +203,7 @@ impl Node {
             return Ok(());
         }
         let r = Read::from_content(content);
-        self.payload_of(author, r.as_ref().err());
+        self.payload_of(author, r.as_ref().err(), now)?;
         let r = match r {
             Ok(r) => r,
             Err(e) => {

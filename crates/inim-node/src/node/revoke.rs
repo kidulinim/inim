@@ -302,7 +302,7 @@ impl Node {
             self.by_dest.remove(&d);
         }
         self.lane_of.remove(npub);
-        self.forget_protocol(npub);
+        self.forget_protocol(npub)?;
         self.end_unfinished(npub, now)?;
         self.tell(NodeEvent::RevocationChanged {
             npub: *npub,

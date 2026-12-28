@@ -67,6 +67,11 @@
 #   P18 F-14: p4-out/p4-hidden.txt exactly the rows HD1 … HD5, PASS;
 #       p4-hidden-test.log: stand_hidden "... ok", "1 passed", no FAILED;
 #       p4-run.txt: its network started in 1 or 2 attempts and "hidden rc=0"
+#   P19 Phase 5 patch P5.6: p4-out/p4-gate.txt exactly the rows GT1 … GT9 and
+#       GF1 … GF3, each PASS; p4-transit-test.log: "7 passed", p4-gate-test.log:
+#       stand_gate "... ok", "1 passed", neither with FAILED; p4-run.txt:
+#       "gate_transit rc=0", its stand started in 1 or 2 attempts, "gate rc=0" and
+#       "gate_leftover_routers 0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
 #       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
 #       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
@@ -354,6 +359,27 @@ else
 fi
 grep -q -E '^hidden_net_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P18:net"
 grep -q -E '^hidden rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P18:rc"
+
+# P19 (GT9 is looked at after the damage, so it is the last one written)
+if [ -f "$O/p4-gate.txt" ]; then
+  [ "$(sed -n -E 's/^GATE (G[TF][0-9]+) (PASS|FAIL) .*/\1 \2/p' "$O/p4-gate.txt" | sort | tr '\n' ' ')" = "GF1 PASS GF2 PASS GF3 PASS GT1 PASS GT2 PASS GT3 PASS GT4 PASS GT5 PASS GT6 PASS GT7 PASS GT8 PASS GT9 PASS " ] || fail "P19:rows"
+else
+  fail "P19:no-p4-gate.txt"
+fi
+if [ -f "$O/p4-transit-test.log" ] && [ -f "$O/p4-gate-test.log" ]; then
+  grep -q -E '^test result: ok\. 7 passed' "$O/p4-transit-test.log" || fail "P19:transit-count"
+  grep -q -E '^test stand_gate \.\.\. ok$' "$O/p4-gate-test.log" || fail "P19:stand_gate"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-gate-test.log" || fail "P19:count"
+  grep -q -h -E 'FAILED' "$O/p4-transit-test.log" "$O/p4-gate-test.log" && fail "P19:failed"
+else
+  fail "P19:no-test-log"
+fi
+grep -q -E '^gate_transit rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P19:transit-rc"
+grep -q -E '^gate_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P19:stand"
+grep -q -E '^gate rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P19:rc"
+grep -q -E '^gate_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P19:leftover"
+
+# P6 (the rest)
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
     || fail "P6:builder-line"
@@ -381,7 +407,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   fi
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P18 ok}"
+  echo "validation:${notes:- P1-P19 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -425,6 +451,7 @@ publish_once() {
            wp3-stand-start.log p4-wp3-test.log p4-wp3.txt wp3-stand-ctl.log wp3-routers.tar.gz \
            p4-wp3n-test.log p4-wp3n.txt p4-wp5d-test.log p4-wp5d.txt wp5d-logs.tar.gz \
            hidden-net.log p4-hidden-test.log p4-hidden.txt hidden-logs.tar.gz hidden-routers.tar.gz \
+           gate-stand-start.log p4-transit-test.log p4-gate-test.log p4-gate.txt gate-logs.tar.gz gate-routers.tar.gz \
            wp6-stand-start.log p4-wp6-test.log p4-wp6.txt p4-wp6-audit.log wp6-logs.tar.gz wp6-routers.tar.gz \
            box-stand-start.log p4-box-test.log p4-box.txt box-stand-ctl.log box-routers.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \

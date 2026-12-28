@@ -3,6 +3,7 @@
 mod support;
 
 use inim_cbor::{Key, Map, Value};
+use inim_core::keystore::{DB_LABEL_CORE, derive_db_key};
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_node::profile::INIM_APP_KIND;
 use inim_node::sim::SimNet;
@@ -397,12 +398,16 @@ fn pm4_a_later_payload() {
     for tag in [D_TAG_ROTATE, D_TAG_OFFER, D_TAG_CARD_UPDATE] {
         tell(&mut net, tag, &new);
     }
-    // (the frames they came in were of version 1, and that ends nothing)
+    // (the frames they came in were of version 1, and that ends nothing; nor
+    // does another start, and nothing is told again)
     assert_eq!(told(&mut net), []);
-    assert_eq!(
-        net.n("alice").protocol_of(&bob).cloned(),
-        Some(speaks(&[3], &[]))
-    );
+    for _ in 0..2 {
+        let known = net.n("alice").protocol_of(&bob).cloned();
+        assert_eq!(known, Some(speaks(&[3], &[])));
+        net.restart(0).expect("restart");
+        net.run_for(MIN).expect("run");
+    }
+    assert_eq!(told(&mut net), []);
     // one that is no CBOR is only broken
     tell(&mut net, D_TAG_ROTATE, b"\xff");
     assert_eq!(told(&mut net), []);
@@ -420,11 +425,29 @@ fn pm4_a_later_payload() {
         .protocol_of(&bob)
         .is_none()));
     assert_eq!(told(&mut net), [None]);
+    net.restart(0).expect("restart");
+    assert!(net.n("alice").protocol_of(&bob).is_none(), "it is over");
+    // what another build could not read, this one may
+    tell(&mut net, D_TAG_CARD_UPDATE, &new);
+    assert_eq!(told(&mut net), [Some(speaks(&[3], &[]))]);
+    net.crash(0);
+    let o = &net.nodes[0].opts;
+    let c = rusqlite::Connection::open(&o.inim_db).expect("open");
+    let key = hex::encode(derive_db_key(&o.root, DB_LABEL_CORE).expose());
+    let sql = "UPDATE settings SET value = '[3,\"0\"]' WHERE key LIKE 'protocol.%'";
+    c.execute_batch(&format!(
+        "PRAGMA key = \"x'{key}'\"; PRAGMA cipher_compatibility = 4; {sql};"
+    ))
+    .expect("of another build");
+    assert_eq!(c.changes(), 1);
+    drop(c);
+    net.start(0).expect("start");
+    assert!(net.n("alice").protocol_of(&bob).is_none());
     say_now(&mut net, "alice", &g, "still here");
     net.run_for(MIN).expect("run");
     assert_eq!(texts(&mut net, "bob", &g).len(), 1);
     let _ = alice;
     report(
-        "PM4 a card, a key and an offer of version 3 in our conversation: told once, what we had stays; a card that can be read ends it",
+        "PM4 a card, a key and an offer of version 3 in our conversation: told once, what we had stays, known after a start as well; a card that can be read ends it",
     );
 }

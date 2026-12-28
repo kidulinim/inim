@@ -23,6 +23,7 @@ pub mod profile;
 pub mod secret;
 pub mod storage;
 pub mod texts;
+pub mod transit;
 
 pub use crate::core::{
     Core, CoreConfig, InitRequest, InitUnlock, LockReason, NodeKeys, PlatformKind, StateName,

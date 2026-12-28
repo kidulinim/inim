@@ -877,3 +877,92 @@ pieces of code that did nothing were taken out.
 | every test of the workspace, on `a71a6d71` | 651 pass, none fails (CI runs one more, of root's file permissions); every name of C1 and every line of C8 there; clippy and formatting clean. OB29 was red in the first of two runs: it started Bob while a frame of the text was on its way to him (0.25 s of every 55), and he had it, as `maybe` said he might; the row lets a second pass now, as OB10 does |
 | every test program of `inim-node` over and over, optimised build, on `6cf00e2f` | 179 runs of 27 programs, none red. Before that this is how P5.4's finding 19 was found, and 18 a second time |
 | the stand with the routers of fork patches 0037 and 0040 and this node | parts `wp4`, `wp5b`, `wp6`, `hidden`: exit 0, SD1 … SD11, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD5 PASS. In NE7 the contact is heard before the list is read back, 16.6 s after the start, and gets no second `HELLO` |
+
+## P5.6 — the rest of the MVP gate
+
+**Status:** implemented 2026-12-29 (second expert), on P6.5; CI run pending. It is
+to close AC-T-12, AC-MVP-08 and AC-MVP-10, and AC-T-27 but for a phone's
+conditions (Phase 7). AC-MVP-09 is P6.6's.
+
+### What changed
+
+| Part | Change |
+|---|---|
+| `inim-core` `transit.rs` (new), `profile.rs` | the setting and its file `transit.cbor` |
+| `inim-core` `core.rs`, `info.rs` | why a profile did not open (`Core::not_opened`, `info.unlock.failed`) |
+| `inimd` `transit.rs` (new) | one keeper of the setting; `transit.get`, `transit.set` |
+| `inimd` `router.rs` | the configuration and the running router have what was set; a router is ready only then; a look every 30 s sets it again |
+| `inimd` `server.rs` | whoever is told `locked` is told why, if there is a reason |
+| `inimd` `node_api.rs`, `agent_gate.rs` | `conversation_state` in `contacts.list`; not for an agent that may not see the conversation |
+| `inim-node` `node/damage.rs` | a running node looks at its files by itself |
+| `inim-node` `node/protocol.rs`, `db/protocol.rs` (new) | what a payload said of a contact's version outlives a start (`settings`) |
+| `inim-ipc` | two methods, the reason `router_hidden`, `conversation_state`; all additions to version 1 |
+| `inim` | `inim transit show`, `set`; `info` and `contacts list` say what is the matter |
+| `crates/ci` | part `gate` of `p4-stand.sh`, check P19 of `p4-evidence.sh`, a fourth job of `p4-stand` |
+
+No migration.
+
+### Findings while building it
+
+1. **A node on a spoiled database went on** (GF2, first run on the stand): both
+   files of the engine's database spoiled under it, and 60 s later it ran and had
+   acknowledged 43 of 46 texts. DS2 had shown that it stops at the first error of
+   a database; it did not show that there is one. What a small profile uses fits
+   into SQLite's memory, and is never read again. No text was lost by it (they are
+   in the other database), but the next start would have found the state of every
+   conversation gone, and on a server that may be months later. The node looks at
+   both files by itself now (row DS7).
+2. **`inim.db` damaged was told as "locked".** The log of events is in the
+   database that does not open, so there is no event to tell it by. The reason is
+   kept in memory and is in `info` and in each refusal.
+3. **What a card said of its version was gone after a start** (GF4). Frames say it
+   again each time; a card may be the only one for years.
+4. **A conversation of two has one who may change it**, who invited. If the copy
+   that halts is that one, nobody can help it, and it stays `forked`. Adding each
+   other again is the way out, and `inim contacts list` says so.
+5. **`recovering` never shows.** The engine passes through that state within one
+   step. The word is in the API for the engine that stops there.
+6. **A router that was told to relay to 1 tunnel at most has 2 after its next
+   start** (found by reading; the first expert's review): the limit begins at 2.
+7. **Row AA5 of P5.5 had a limit that was too short** (CI run 52379299286): two who
+   look for each other by npub meet when one of the boxes is read, 50 to 70
+   minutes after the last time, and the row waited an hour. 720 such pairs: all
+   met, 11 of them after more than an hour, the last after 65.5 minutes. The row
+   waits 90 now; the node is as it was.
+8. **Row HL1 let Bob be heard at the wrong moment** (9 of 161 runs red): just as a
+   repeat of the first `HELLO` left. His answer to it arrived, so Alice had heard
+   him and needed no second one, which is right. The row waits a second more.
+9. **Row SY2 of P5.4 kept a node away for too long** (about 1 in 80 runs red). One
+   removed on a branch that is about to lose is told so after five minutes of the
+   same answer. The row cut the other branch off for four, and what got lost
+   needed up to a minute and a half more: he was told, rightly. Two minutes now,
+   300 runs without a red one.
+10. **How long a look at the files takes depends on what else the machine does**
+   (DS7 red in 2 of 30 rounds beside other tests). One slow look put the next one
+   off by a thousand times as much. The quickest of the last three counts now, and
+   the row asks the node when it looks next.
+
+### Before and after
+
+| | before | after |
+|---|---|---|
+| transit off | not to be had: the router relayed by the platform's default | confirmed by the running router in 3 to 5 ms; every router after it starts so, none had to be told (GT1, GT2) |
+| on the stand: a session whose tunnels go through that router | — | on: ready in 28 s. Off: not ready after 60 s, 8 refused, none taken. On again: 13 s (GT8). The 4 tunnels there were ended within 10 minutes (GT9) |
+| the engine's database is spoiled under a running node | it went on; 43 texts acknowledged in the first minute, and until the next start nobody would have known | stopped after 30 s, its Destinations gone with it (GF2) |
+| `inim.db` is damaged | "the profile is locked" | "… and it does not open: database integrity: inim.db: …", in `info` too (GF4) |
+| a conversation is `forked` or `damaged`, a day later | found nowhere | in `contacts.list` (GF4) |
+
+### Mutations
+
+22, each run against the rows named for it: all killed. (The rows on a router
+were first run without one and were red for that: once more with it, after the
+rows as they are had been green.)
+
+### Local runs (2 cores; before the first CI run)
+
+| Run | Result |
+|---|---|
+| part `gate`, router with fork patches 0001 to 0041 | three times, the last one of the final state, on the crate `inim-stream`. The first time GF2 failed (finding 1), and GT2 and GT6 for faults of the rows; after that all twelve PASS both times, no router left; 18 minutes |
+| parts `wp5`, `wp5b`, `wp6`, `hidden`, for what changed in `router.rs` | exit 0: RD1 … RD9, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD5 PASS |
+| the test programs of `inim-node`, 824 runs of them (21 programs 37 times or more, the 6 long ones 7 times) | red: SY2 once, DS7 twice (findings 9 and 10); nothing else |
+| the tests of `inimd`, `inim`, `inim-core`, `inim-ipc`, `inim-mcp` | all pass; clippy and formatting clean |

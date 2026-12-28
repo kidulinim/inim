@@ -48,6 +48,8 @@ pub struct Daemon {
     pub shutdown_tx: watch::Sender<bool>,
     /// The router, when inimd runs one (`--router`).
     pub router: Option<Arc<crate::router::Router>>,
+    /// What the user says of transit, for that router.
+    pub transit: Arc<crate::transit::Keeper>,
     /// Turned true when the profile is initialized: the router may start.
     pub router_go: watch::Sender<bool>,
     /// The node, when inimd has a router (its own or an attached one).
@@ -170,12 +172,19 @@ where
             Ok(g) => g,
             Err(_) => return Err(Err(RpcError::app("internal", "core state poisoned"))),
         };
-        Ok(f(&mut g))
+        // whoever hears that it is locked hears why, if there is a reason
+        Ok(f(&mut g).map_err(|e| match (e, g.not_opened()) {
+            (e @ CoreError::Locked, Some(why)) => RpcError::app(
+                e.code(),
+                format!("{e}, and it does not open: {}", why.detail),
+            ),
+            (e, _) => core_err(e),
+        }))
     })
     .await;
     match joined {
         Ok(Ok(Ok(v))) => Ok(v),
-        Ok(Ok(Err(e))) => Err(core_err(e)),
+        Ok(Ok(Err(e))) => Err(e),
         Ok(Err(poisoned)) => {
             tracing::error!("core mutex poisoned; stopping");
             d.request_shutdown();
@@ -192,9 +201,10 @@ where
     }
 }
 
-/// The `transport` section of `info` is the daemon's: the core has no router.
-/// `transit.applied` is true when the router reads back the policy shown.
+/// The `transport` and `transit` sections of `info` are the daemon's: the core
+/// has no router. `transit.applied` is true when the router has it as shown.
 fn transport_info(d: &Daemon, v: &mut Value) {
+    v["transit"] = d.transit.json(d.router.as_deref());
     let Some(r) = &d.router else {
         v["transport"] = json!({
             "status": "not_configured",
@@ -203,17 +213,6 @@ fn transport_info(d: &Daemon, v: &mut Value) {
         return;
     };
     v["transport"] = r.info_json();
-    if r.hidden() {
-        // a hidden router relays nothing, whatever the platform's default is
-        v["transit"]["enabled"] = json!(false);
-        v["transit"]["source"] = json!("router-hidden");
-    }
-    if let Some(t) = r.transit() {
-        let shown = &v["transit"];
-        let same = shown["enabled"].as_bool() == Some(t.enabled)
-            && shown["share_percent"].as_u64() == Some(t.share);
-        v["transit"]["applied"] = json!(same);
-    }
 }
 
 /// The `node` section of `info`; `events`: where the log ends.
@@ -345,6 +344,9 @@ async fn dispatch(
         return r;
     }
     if let Some(r) = agents::owner_method(d, method, raw).await {
+        return r;
+    }
+    if let Some(r) = crate::transit::method(d, method, raw).await {
         return r;
     }
     match method {
@@ -887,6 +889,8 @@ impl Daemon {
         let core = Arc::new(Mutex::new(core));
         let events = Arc::new(EventLog::new(core.clone()));
         let agents = Arc::new(Agents::new(None));
+        let headless = inim_core::PlatformKind::Headless;
+        let transit = crate::transit::Keeper::open(paths.transit(), headless, false);
         let node = attached.then(|| {
             let net = crate::node_host::NetConfig {
                 i2cp: dir.join("none-i2cp.sock"),
@@ -904,6 +908,7 @@ impl Daemon {
             profile_dir: dir,
             shutdown_tx: watch::channel(false).0,
             router: None,
+            transit,
             router_go: watch::channel(false).0,
             node,
             events,

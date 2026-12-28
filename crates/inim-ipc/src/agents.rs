@@ -43,7 +43,7 @@ pub const CAPABILITIES: &[Capability] = &[
 ];
 
 /// Named in spec §10.3, not to be had yet: groups come with Phase 8, transit
-/// has no method.
+/// is the owner's alone so far.
 pub const CAPABILITIES_LATER: &[&str] = &["group.manage", "transit.configure"];
 
 impl Capability {
@@ -407,6 +407,8 @@ mod tests {
             ("box.npub_copied", &["owner"]),
             ("messages.read", &["owner"]),
             ("receipts.policy", &["owner"]),
+            ("transit.get", &["owner"]),
+            ("transit.set", &["owner"]),
             ("agents.create", &["owner"]),
             ("agents.list", &["owner"]),
             ("agents.grant", &["owner"]),

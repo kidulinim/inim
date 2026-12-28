@@ -65,12 +65,22 @@ pub struct UnlockSection {
     pub unattended: bool,
     pub lock_timeout_s: u64,
     pub idle_lock_in_s: Option<u64>,
+    /// Why the last try did not open it, unless it was what was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<NotOpened>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyfile: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform_keystore: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kdf: Option<KdfSection>,
+}
+
+/// Why a profile could not be opened ([`crate::Core::not_opened`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct NotOpened {
+    pub code: &'static str,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,8 +118,8 @@ impl TransportSection {
     }
 }
 
-/// Transit settings (§7.7). Phase 2 shows the platform defaults; storing and
-/// applying them (F-6 control channel) is Phase 4/7.
+/// Transit settings (§7.7). Here the platform's defaults; what the user said
+/// ([`crate::transit`]) and what the router does are `inimd`'s to say.
 #[derive(Debug, Clone, Serialize)]
 pub struct TransitSection {
     pub enabled: bool,

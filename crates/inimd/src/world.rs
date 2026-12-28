@@ -14,9 +14,12 @@ use inim_core::{Core, CoreConfig, InitRequest, InitUnlock, Key32, ProfilePaths, 
 use inim_core::{audit, events as kept};
 use inim_ipc::RpcError;
 use inim_ipc::agents::{CAPABILITIES, Form, GiveCapability};
+use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::host::Host;
 use inim_node::NodeEvent;
+use inim_node::profile::INIM_APP_KIND;
 use inim_node::sim::{SimNet, key_of};
+use inim_wire::contact::{D_TAG_CARD_UPDATE, b64url_encode};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -444,6 +447,17 @@ impl World {
             })
             .expect("group.created")
     }
+}
+
+/// What the program of `who` says of itself, in a version to come: `{"v": 3}`.
+pub fn card_to_come(w: &World, who: &str) -> MarmotAppEvent {
+    MarmotAppEvent::new(
+        hex::encode(w.net.npub(who)),
+        w.net.now / 1000,
+        INIM_APP_KIND,
+        vec![vec!["d".into(), D_TAG_CARD_UPDATE.into()]],
+        b64url_encode(&[0xa1, 0x61, b'v', 3]),
+    )
 }
 
 /// What was made in [`World::much`].

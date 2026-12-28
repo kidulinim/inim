@@ -8,13 +8,14 @@
 //!   inim.db             SQLCipher database (+ -wal / -shm while open)
 //!   engine.db           the engine's SQLCipher database (inimd's node)
 //!   router/             the router inimd runs (Phase 4 WP5a)
+//!   transit.cbor        whether that router relays, if the user has said so
 //!   inimd.lock          owner lock (flock) + pid, for diagnostics
 //!   inimd.sock          local IPC socket of the owner daemon (mode 0600)
 //!   ipc.token           owner token for the IPC handshake (mode 0600)
 //! ```
 //!
-//! The header is the only file readable while the profile is locked. It is
-//! deterministic CBOR (ADR-003 profile) and written atomically.
+//! The header and `transit.cbor` are readable while the profile is locked. They
+//! are deterministic CBOR (ADR-003 profile) and written atomically.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -49,6 +50,10 @@ impl ProfilePaths {
     /// daemon's node with a key derived from the same profile root.
     pub fn engine_db(&self) -> PathBuf {
         self.dir.join("engine.db")
+    }
+    /// What the user says of transit ([`crate::transit`]).
+    pub fn transit(&self) -> PathBuf {
+        self.dir.join("transit.cbor")
     }
     pub fn lock(&self) -> PathBuf {
         self.dir.join("inimd.lock")
