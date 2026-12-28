@@ -199,7 +199,10 @@ fn hers(p: &mut Pair) -> (bool, Option<Vec<u8>>, Option<String>, bool) {
 fn new_one(p: &mut Pair, what: &str) {
     let (nh, ns) = (p.net.npub(p.he), p.net.npub(p.she));
     let old = p.old.clone();
-    let ok = run_until(&mut p.net, HOUR, |n| {
+    // Who asks by npub is found when the box is read, 50 to 70 minutes after it
+    // was read last. When both ask that way nothing else brings them together,
+    // and with both boxes just read an hour was too short (CI run 52379299286).
+    let ok = run_until(&mut p.net, 90 * MIN, |n| {
         if !n.is_up(0) || !n.is_up(1) {
             return false;
         }
