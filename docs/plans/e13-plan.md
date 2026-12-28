@@ -75,8 +75,25 @@ twice, by the draft's author and by L1 for himself; the figures are L1's, 300 ru
 | The sender's network away for 200 s, it has ended the connection: until the receiver knows, if it does not ask (median) | over an hour | over an hour |
 | if it asks after 60 s without a word (median / 90 %, from the network's return) | 44 / 48 s | 47 / 51 s |
 
-So §7.11 has the reset key, the asking, the `PING` after another network, what counts for
-the 180 s and what does not. The rows S16 and S18 repeat it over routers.
+And where nobody is told of the outage (no `network.changed`), 1000 runs a row:
+
+| | Usual path | Bad path |
+|---|---|---|
+| Download, the way dead for 90 s: until new bytes, only the receiver asks (median / 90 %) | 7.5 / 42 s | 14 / 25 s |
+| a `PING` every 10 s while something is unacknowledged and nothing comes | 4.8 / 5.8 s | 8.2 / 14 s |
+| The way dead for 150 s, connections lost of 1000: only the receiver asks | 208 | 482 |
+| with the `PING` every 20 s | 1 | 46 |
+| with the `PING` every 10 s | 0 | 10 |
+| A program of the host answers while the host's network is away for 290 s, and the host ends the connection: until the guest knows, if nothing more is sent | never | never |
+| the `CONNECTION_CLOSE` again at `network.changed` or the guest's next message (median / 90 % / worst) | 0.7 / 1.0 / 11 s | 1.5 / 2.4 / 32 s |
+| again at doubling intervals only (median / 90 % / worst) | 36 / 75 / 237 s | 37 / 79 / 541 s |
+| the same after an outage of 8 hours (median) | 29 min | 29 min |
+| Datagrams of the host in the first hour after the guest knows, if a reset of the guest counted as a word (median of 30 runs) | 7100 | 5100 |
+| if it ends the sending: packets of both sides in that hour (most of 1000 runs) | 4 | 6 |
+| the same with a reset every 20 ms allowed, as the library has it (300 runs) | 17 | 20 |
+
+So §7.11 has the reset key, the asking, the `PING` after another network and every 10 s,
+the kept `CONNECTION_CLOSE`, what counts for the 180 s and what does not. The rows S16 and S18 repeat it over routers.
 
 ## 3. What was read, not measured
 

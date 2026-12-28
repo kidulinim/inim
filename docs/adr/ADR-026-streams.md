@@ -46,6 +46,17 @@ control. What carries streams, on which Destination, and with which keys?
    generator would need a second lasting key and signs with a hash that is no
    cryptographic one. An endpoint with random ids answers every unknown packet, which
    is right here: only the contact can send one.
+   **Nobody is told of every outage.** Therefore a `PING` every 10 s while something
+   that counts for the 180 s is unacknowledged and nothing comes. And a guest who waits
+   for a program's answer has no reason to ask, so the side that has ended a connection
+   for want of an acknowledgement keeps its last datagram, the `CONNECTION_CLOSE`, and
+   sends it again, for a day at most. The guest's connection is alive and takes it; a
+   second copy is a packet number seen before and is dropped. No frame and no key of our
+   own is needed. What a guest sends that knows the connection no more is a reset, and it
+   ends the sending: as a word of the contact it would keep the two going for a day (on a
+   model 7100 datagrams in the first hour). (All from the draft's author.)
+   `EndpointConfig::min_reset_interval` is 5 s instead of 20 ms, since with random ids a
+   reset is itself a packet of an unknown connection and is answered.
 6. **The library is watched.** `quinn-proto` had 21 published faults by
    2026-12-28, two of them in September with which a peer ends the process
    (mended in 0.11.18). Therefore: at least 0.11.19; streams read in order only
