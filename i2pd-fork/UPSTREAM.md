@@ -126,6 +126,11 @@ A patch keeps its number for good; a missing number is in the base (below).
   `TunnelPool` that counts or gives out inbound tunnels leaves out silent ones. The
   constants fit a client that sends rarely and waits for an answer to everything, so its
   first part is INIM's and not one for i2pd-hardened.
+- `0038`, `0039`, `0040` — a key of its own for every New Session Reply; the key of a
+  tagset's first message; a session received over for as long as the peer uses it; unit
+  tests ([ratchet-replies.md](../docs/plans/ratchet-replies.md)). All three faults are in
+  upstream's 3.0.0.1 or in i2pd-hardened, and the first one is a security fault: they go
+  into i2pd-hardened's next release and leave this list with the base after it.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

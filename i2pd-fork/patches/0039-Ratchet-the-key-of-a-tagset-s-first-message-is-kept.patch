@@ -1,0 +1,134 @@
+From 01286597ca1522bc2abfc6da1e8da92d510ec47f Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:09:15 +0000
+Subject: [PATCH 39/40] Ratchet: the key of a tagset's first message is kept
+
+INIM fork patch 0039 (docs/plans/ratchet-replies.md).
+
+Messages of a session overtake each other, so the receiver keeps the keys of
+those that have not come yet. One was lost, the first of every tagset: when a
+later message came first, GetSymmKey made the first one's key on the way and
+did not keep it. So the first message after the handshake, and the first one
+after every key exchange, could not be read once another had overtaken it.
+
+Found by the author of the specification draft v0.13; the change and the test
+are his.
+
+tests/test-ratchet-order, O1 and O2. The code before fails at O1.
+---
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |  2 +
+ tests/Makefile                            |  6 ++-
+ tests/test-ratchet-order.cpp              | 64 +++++++++++++++++++++++
+ 3 files changed, 71 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test-ratchet-order.cpp
+
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index 1210be5f..0ad5b260 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -66,6 +66,8 @@ namespace garlic
+ 				i2p::crypto::HKDF (m_SymmKeyCK, nullptr, 0, "SymmetricRatchet", m_CurrentSymmKeyCK); // keydata_0 = HKDF(symmKey_ck, SYMMKEY_CONSTANT, "SymmetricRatchet", 64)
+ 				m_NextSymmKeyIndex = 1;
+ 				num--;
++				if (num > 0) // INIM fork patch 0039: a later message came first, the first one's key is kept like the others
++					m_ItermediateSymmKeys.emplace (0, m_CurrentSymmKeyCK + 32);
+ 			}
+ 			for (int i = 0; i < num; i++)
+ 			{
+diff --git a/tests/Makefile b/tests/Makefile
+index ff9482a9..923affe2 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -37,7 +37,8 @@ TESTS = \
+ 	test-network-changed \
+ 	test-leaseset-publish \
+ 	test-silent-path \
+-	test-ratchet-reply-keys
++	test-ratchet-reply-keys \
++	test-ratchet-order
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -221,6 +222,9 @@ test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ test-ratchet-reply-keys: test-ratchet-reply-keys.cpp ratchet-peers.h $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) $(LDLIBS)
+ 
++test-ratchet-order: test-ratchet-order.cpp ratchet-peers.h $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) $(LDLIBS)
++
+ test-leaseset-publish: test-leaseset-publish.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+diff --git a/tests/test-ratchet-order.cpp b/tests/test-ratchet-order.cpp
+new file mode 100644
+index 00000000..f93c0012
+--- /dev/null
++++ b/tests/test-ratchet-order.cpp
+@@ -0,0 +1,64 @@
++// INIM fork patch 0039: messages of a session may overtake each other. Before, the first message of
++// every set of session tags could not be read if a later one had come before it: the key for it
++// was made on the way to the later one's and thrown away.
++//  O1 the first messages after the handshake in any order, both directions
++//  O2 the same after the next key exchange (new sets of tags)
++#include <algorithm>
++#include <random>
++#include "ratchet-peers.h"
++
++static const int NUM_MESSAGES = 8;
++
++// from sends some messages, they arrive in the given order
++static void Shuffled (std::shared_ptr<Peer> from, std::shared_ptr<Peer> to, const std::vector<int>& order)
++{
++	std::vector<Msg> msgs;
++	for (int i = 0; i < NUM_MESSAGES; i++) msgs.push_back (from->Send (*to, "message " + std::to_string (i)));
++	for (auto it: order)
++		CHECK (to->Receive (msgs[it]) && to->received.back () == "message " + std::to_string (it));
++}
++
++static void Test (boost::asio::io_context& service, i2p::data::CryptoKeyType type)
++{
++	std::cout << "Key type " << type << std::endl;
++	std::mt19937 rng (type);
++	std::vector<int> order (NUM_MESSAGES);
++	for (int i = 0; i < NUM_MESSAGES; i++) order[i] = NUM_MESSAGES - 1 - i;
++	for (int i = 0; i < 50; i++) // backwards first
++	{
++		auto alice = Peer::Create (service, type), bob = Peer::Create (service, type);
++		CHECK (bob->ReceiveNewSession (alice->Send (*bob, "request")) && alice->Receive (bob->Send (*alice, "reply")));
++		Shuffled (alice, bob, order);
++		Shuffled (bob, alice, order);
++		std::shuffle (order.begin (), order.end (), rng);
++	}
++	std::cout << "O1 the first messages in any order" << std::endl;
++	if (type != i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD) return; // not different later on
++	for (int first = 0; first < NUM_MESSAGES; first++) // the new set of tags starts at another place among them
++	{
++		auto alice = Peer::Create (service, type), bob = Peer::Create (service, type);
++		CHECK (bob->ReceiveNewSession (alice->Send (*bob, "request")) && alice->Receive (bob->Send (*alice, "reply")));
++		for (int i = 0; i < i2p::garlic::ECIESX25519_TAGSET_MAX_NUM_TAGS - 4*NUM_MESSAGES + first; i++)
++		{
++			CHECK (bob->Receive (alice->Send (*bob, "to Bob")));
++			if (!(i % 100)) CHECK (alice->Receive (bob->Send (*alice, "to Alice")));
++		}
++		for (int i = 0; i < NUM_MESSAGES; i++)
++		{
++			std::shuffle (order.begin (), order.end (), rng);
++			Shuffled (alice, bob, order);
++			Shuffled (bob, alice, order);
++		}
++	}
++	std::cout << "O2 the same after the next key exchange" << std::endl;
++}
++
++int main ()
++{
++	i2p::crypto::InitCrypto (false);
++	boost::asio::io_context service;
++	for (auto type: KeyTypes ())
++		Test (service, type);
++	std::cout << "test-ratchet-order: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

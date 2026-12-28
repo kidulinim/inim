@@ -1,0 +1,370 @@
+From fd97413f611979d758f4eda74b597fe32767e18f Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:09:15 +0000
+Subject: [PATCH 40/40] Ratchet: a session is received over for as long as the
+ peer uses it
+
+INIM fork patch 0040 (docs/plans/ratchet-replies.md).
+
+1. When both sides have opened a session, each may go on sending over its own.
+The one that the peer uses and we do not was received over for 180 s from the
+moment we answered it, however much came over it; then its tags went, and what
+the peer sent was lost until it opened a new session, up to a minute and a
+half later. Now every message over such a session gives it 180 s more.
+
+2. A session that the peer has replaced with a new one was ended at once: what
+it had sent over the old one and what was still on its way was lost at the
+next cleanup. Now it is received over for 180 s, as an unanswered one is.
+
+In random talks between two destinations (40 simulated minutes each, the
+random talk test of the draft v0.13) 99 of 262000 messages could not be read
+before, 0 of 771000 with this patch, with and without losses on the way.
+
+A session of a key taken off the allowlist ends at once, as before.
+
+tests/test-ratchet-talk, P1, P2, T1, T2; SY10 of test-ratchet-sync: a session
+left by a reset goes 180 s after its last message, not after the reset.
+---
+ libi2pd/ECIESX25519AEADRatchetSession.cpp |  10 +
+ libi2pd/ECIESX25519AEADRatchetSession.h   |   1 +
+ libi2pd/Garlic.cpp                        |   6 +-
+ tests/Makefile                            |   6 +-
+ tests/test-ratchet-sync.cpp               |   7 +-
+ tests/test-ratchet-talk.cpp               | 217 ++++++++++++++++++++++
+ 6 files changed, 243 insertions(+), 4 deletions(-)
+ create mode 100644 tests/test-ratchet-talk.cpp
+
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+index 0ad5b260..d4b70796 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
++++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
+@@ -113,6 +113,12 @@ namespace garlic
+ 			m_ExpirationTimestamp = i2p::util::GetSecondsSinceEpoch () + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT;
+ 	}
+ 
++	void ReceiveRatchetTagSet::Prolong ()
++	{
++		if (m_ExpirationTimestamp)
++			m_ExpirationTimestamp = i2p::util::GetSecondsSinceEpoch () + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT;
++	}
++
+ 	bool ReceiveRatchetTagSet::IsExpired (uint64_t ts) const
+ 	{
+ 		return m_ExpirationTimestamp && ts > m_ExpirationTimestamp;
+@@ -1082,7 +1088,11 @@ namespace garlic
+ 					return HandleNewOutgoingSessionReply (buf, len);
+ 				}
+ 				else
++				{
++					// INIM fork patch 0040: the peer goes on sending over it, also if we send over another one
++					receiveTagset->Prolong ();
+ 					return HandleExistingSessionMessage (buf, len, receiveTagset, index);
++				}
+ 			case eSessionStateNew:
+ 				return HandleNewIncomingSession (buf, len);
+ 			case eSessionStateNewSessionSent:
+diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
+index f77545d2..f2fd940b 100644
+--- a/libi2pd/ECIESX25519AEADRatchetSession.h
++++ b/libi2pd/ECIESX25519AEADRatchetSession.h
+@@ -95,6 +95,7 @@ namespace garlic
+ 
+ 			void Expire ();
+ 			void CancelExpiration () { m_ExpirationTimestamp = 0; } // i2pd-hardened
++			void Prolong (); // INIM fork patch 0040: a message has come over it, if it expires then later
+ 			bool IsExpired (uint64_t ts) const;
+ 
+ 			// INIM fork patch 0038, Bob's side: the outbound tagset made with the same New Session Reply
+diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
+index 85f50048..0a2d4fcf 100644
+--- a/libi2pd/Garlic.cpp
++++ b/libi2pd/Garlic.cpp
+@@ -1164,8 +1164,12 @@ namespace garlic
+ 			}
+ 			else if (it->second->CanBeRestarted (ts))
+ 			{
+-				it->second->Terminate (); // detach
++				// INIM fork patch 0040: what the peer has sent over it and has not come yet is still read
++				auto replaced = it->second;
++				replaced->Detach ();
+ 				m_ECIESx25519Sessions.erase (it);
++				for (auto& tag: m_ECIESx25519Tags)
++					if (tag.second.tagset && tag.second.tagset->GetSession () == replaced) tag.second.tagset->Expire ();
+ 				if (m_EventListener) m_EventListener->OnSessionDown (staticKeyTag, "replaced"); // INIM fork F-5
+ 			}
+ 			else
+diff --git a/tests/Makefile b/tests/Makefile
+index 923affe2..e24b2cc9 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -38,7 +38,8 @@ TESTS = \
+ 	test-leaseset-publish \
+ 	test-silent-path \
+ 	test-ratchet-reply-keys \
+-	test-ratchet-order
++	test-ratchet-order \
++	test-ratchet-talk
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -225,6 +226,9 @@ test-ratchet-reply-keys: test-ratchet-reply-keys.cpp ratchet-peers.h $(LIBI2PD)
+ test-ratchet-order: test-ratchet-order.cpp ratchet-peers.h $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) $(LDLIBS)
+ 
++test-ratchet-talk: test-ratchet-talk.cpp ratchet-peers.h $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) $(LDLIBS)
++
+ test-leaseset-publish: test-leaseset-publish.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+diff --git a/tests/test-ratchet-sync.cpp b/tests/test-ratchet-sync.cpp
+index 85bd35cf..11b11db9 100644
+--- a/tests/test-ratchet-sync.cpp
++++ b/tests/test-ratchet-sync.cpp
+@@ -16,7 +16,7 @@
+ //  SY9) the peer lost its session: once its key ring entry is removed and set again, its
+ //       key staying on the allowlist (the node's reset on HELLO), what we send arrives;
+ //  SY10) the same after the peer's new session is established: it goes on being taken for
+-//       180 s, so nothing he sends is lost; taken off the allowlist it ends at once.
++//       180 s after his last message, so nothing he sends is lost; off the allowlist it ends at once.
+ // INIM fork patch 0025:
+ //  SY11) all first replies are lost, more than a New Session has tags for (12): the peer's
+ //       next New Session after 15 s is replied to, not the one it no longer has;
+@@ -394,7 +394,10 @@ int main ()
+ 			if (t % 45 == 40) { alice.CleanupExpiredTags (); bob.CleanupExpiredTags (); }
+ 			assert (Talk (bob, alice) && Talk (alice, bob));
+ 		}
+-		assert (Held (alice, bob) != a && !Send (b, alice)); // gone after 180 s
++		assert (Held (alice, bob) != a);
++		g_shift += 200; // INIM fork patch 0040: 180 s after the last message over it, not after the reset
++		alice.CleanupExpiredTags ();
++		assert (!Send (b, alice)); // gone
+ 		g_shift = 0;
+ 	}
+ 	{
+diff --git a/tests/test-ratchet-talk.cpp b/tests/test-ratchet-talk.cpp
+new file mode 100644
+index 00000000..92760600
+--- /dev/null
++++ b/tests/test-ratchet-talk.cpp
+@@ -0,0 +1,217 @@
++// INIM fork patch 0040: whatever the network delivers is read, also if both sides opened a session and
++// each goes on sending over its own, and if a session has just been replaced.
++//  P1 two sessions, each side sends over another one: both are read for as long as they are used
++//  P2 a message sent over a session that its sender has replaced meanwhile, and that comes last
++//  T1 two destinations talk for 40 minutes of simulated time: quick exchanges, pauses of any length,
++//     only one side talking, both starting at the same moment, messages overtaking each other, on
++//     a network that loses nothing
++//  T2 a network that loses every 20th message, responses included
++#include <queue>
++#include <random>
++#include "ratchet-peers.h"
++
++struct Talk
++{
++	struct Flight
++	{
++		double time;
++		int to;
++		Msg msg;
++		std::string text; // empty if there is no data
++		bool operator< (const Flight& other) const { return time > other.time; } // the earliest is the top
++	};
++
++	std::mt19937 rng;
++	std::shared_ptr<Peer> peers[2];
++	std::priority_queue<Flight> network;
++	double now = 0;
++	int shifted = 0; // seconds the clock was shifted by
++	int delivered = 0, unread = 0;
++
++	Talk (boost::asio::io_context& service, i2p::data::CryptoKeyType type, unsigned seed):
++		rng (seed), peers { Peer::Create (service, type), Peer::Create (service, type) } {}
++
++	int Random (int n) { return rng () % n; }
++
++	void AdvanceTo (double time)
++	{
++		if (time > now) now = time;
++		if ((int)now > shifted)
++		{
++			i2p::util::AdjustTimeOffset ((int)now - shifted);
++			shifted = now;
++		}
++	}
++
++	double NextPause (int pattern)
++	{
++		switch (pattern)
++		{
++			case 0: return 1 + Random (5);
++			case 1: return 5 + Random (60);
++			case 2: return Random (4) ? 1 + Random (3) : 20 + Random (400);
++			default: return 60 + Random (700);
++		}
++	}
++
++	void Put (int from, Msg msg, const std::string& text, int maxDelay, bool isLossy)
++	{
++		CHECK (msg);
++		if (isLossy && !Random (20)) return;
++		network.push ({ now + 0.3 + (maxDelay ? Random (maxDelay*10)/10. : 0), 1 - from, msg, text });
++	}
++
++	void Run (int maxDelay, bool isLossy)
++	{
++		double next[2], cleanup[2], response[2] = { 1e9, 1e9 }, lastDelivery = -1;
++		int pattern[2], num = 0;
++		for (int i: { 0, 1 })
++		{
++			next[i] = Random (2) ? 0 : Random (100); // often both at once
++			cleanup[i] = 44 + Random (31);
++			pattern[i] = Random (4);
++		}
++		while (now < 40*60)
++		{
++			double time = std::min ({ next[0], next[1], cleanup[0], cleanup[1], response[0], response[1] });
++			if (!network.empty () && network.top ().time <= time)
++			{
++				auto flight = network.top (); network.pop ();
++				// a new session is accepted once per 200 milliseconds, the clock here has seconds
++				AdvanceTo (std::max (flight.time, lastDelivery + 1.001));
++				lastDelivery = now;
++				auto& to = peers[flight.to];
++				bool isRead = to->Receive (flight.msg);
++				if (!flight.text.empty ())
++				{
++					delivered++;
++					if (!isRead || to->received.back () != flight.text) unread++;
++				}
++				if (!to->waiting.empty () && response[flight.to] > now + 1) response[flight.to] = now + 1;
++				continue;
++			}
++			AdvanceTo (time);
++			for (int i: { 0, 1 })
++			{
++				if (response[i] <= now)
++				{
++					response[i] = 1e9;
++					for (auto& it: peers[i]->Respond ()) Put (i, it, "", maxDelay, isLossy);
++				}
++				if (cleanup[i] <= now)
++				{
++					peers[i]->CleanupExpiredTags ();
++					cleanup[i] = now + 44 + Random (31);
++				}
++				if (next[i] <= now)
++				{
++					auto text = "message " + std::to_string (num++);
++					Put (i, peers[i]->Send (*peers[1 - i], text), text, maxDelay, isLossy);
++					next[i] = now + NextPause (pattern[i]);
++					if (!Random (40)) pattern[i] = Random (4);
++				}
++			}
++		}
++	}
++};
++
++static void Pass (std::shared_ptr<Peer> a, std::shared_ptr<Peer> b, int seconds)
++{
++	static int clock = 0;
++	for (int i = 0; i < seconds; i++)
++	{
++		i2p::util::AdjustTimeOffset (1);
++		if (!(++clock % 60)) { a->CleanupExpiredTags (); b->CleanupExpiredTags (); }
++	}
++}
++
++static void Deliver (std::shared_ptr<Peer> from, std::shared_ptr<Peer> to, const std::string& text)
++{
++	CHECK (to->Receive (from->Send (*to, text)) && to->received.back () == text);
++	i2p::util::AdjustTimeOffset (1);
++	for (auto& it: to->Respond ()) from->Receive (it);
++	for (auto& it: from->Respond ()) to->Receive (it);
++}
++
++static void TestTwoSessions (boost::asio::io_context& service, i2p::data::CryptoKeyType type)
++{
++	auto alice = Peer::Create (service, type), bob = Peer::Create (service, type);
++	CHECK (bob->ReceiveNewSession (alice->Send (*bob, "request")));
++	auto first = bob->With (*alice);
++	CHECK (alice->Receive (bob->Send (*alice, "reply")) && alice->Respond ().size () == 1); // her confirmation is lost
++	Pass (alice, bob, 16);
++	auto request = bob->Send (*alice, "new session"); // the first one is overdue
++	CHECK (alice->ReceiveNewSession (request) && alice->received.back () == "new session");
++	i2p::util::AdjustTimeOffset (1);
++	for (auto& it: alice->Respond ()) bob->Receive (it);
++	CHECK (IsEstablished (bob->With (*alice)) && bob->With (*alice) != first);
++	std::map<void *, uint64_t> since;
++	uint64_t longest = 0; // how long one side went on receiving over a session it did not send over
++	for (int i = 0; i < 150; i++)
++	{
++		for (auto [from, to]: { std::pair (alice, bob), std::pair (bob, alice) })
++		{
++			Deliver (from, to, "message " + std::to_string (i));
++			auto ts = i2p::util::GetSecondsSinceEpoch ();
++			if (to->receivedFrom != to->With (*from).get ())
++				longest = std::max (longest, ts - since.emplace (to->receivedFrom, ts).first->second);
++		}
++		Pass (alice, bob, 5);
++	}
++	CHECK (longest > 400); // else this has tested nothing: the tags once went after 180 s
++	std::cout << "P1 each side sends over a session of its own for " << longest << " s: all is read" << std::endl;
++}
++
++static void TestReplaced (boost::asio::io_context& service, i2p::data::CryptoKeyType type)
++{
++	auto alice = Peer::Create (service, type), bob = Peer::Create (service, type);
++	CHECK (bob->ReceiveNewSession (alice->Send (*bob, "request")) && alice->Receive (bob->Send (*alice, "reply")));
++	for (int i = 0; i < 4; i++)
++	{
++		Deliver (alice, bob, "to Bob"); Deliver (bob, alice, "to Alice");
++		Pass (alice, bob, 40);
++	}
++	auto old = bob->With (*alice);
++	Pass (alice, bob, 30);
++	auto late = alice->Send (*bob, "late"); // over the old session, slow on the way
++	Pass (alice, bob, 40);
++	auto request = alice->Send (*bob, "new session"); // nothing heard for 90 s
++	CHECK (bob->ReceiveNewSession (request) && bob->received.back () == "new session" && bob->With (*alice) != old);
++	bob->CleanupExpiredTags ();
++	CHECK (bob->Receive (late) && bob->received.back () == "late");
++	CHECK (bob->With (*alice) != old); // and he answers over the new one
++	std::weak_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session = old;
++	old = nullptr;
++	Pass (alice, bob, 300);
++	CHECK (session.expired ()); // nothing is left of it
++	std::cout << "P2 what was sent over a replaced session is read, and it goes" << std::endl;
++}
++
++int main ()
++{
++	i2p::crypto::InitCrypto (false);
++	boost::asio::io_context service;
++	for (auto type: KeyTypes ())
++	{
++		std::cout << "Key type " << type << std::endl;
++		TestTwoSessions (service, type);
++		TestReplaced (service, type);
++		for (bool isLossy: { false, true })
++		{
++			int delivered = 0, unread = 0;
++			for (int maxDelay: { 0, 3 })
++				for (unsigned seed = 0; seed < 60; seed++)
++				{
++					Talk talk (service, type, seed);
++					talk.Run (maxDelay, isLossy);
++					delivered += talk.delivered; unread += talk.unread;
++					if (talk.unread)
++						std::cerr << "delay " << maxDelay << " seed " << seed << ": " << talk.unread << " of " << talk.delivered << " not read" << std::endl;
++				}
++			std::cout << (isLossy ? "T2 every 20th message lost: " : "T1 nothing lost: ") << delivered << " messages delivered, " << unread << " not read" << std::endl;
++			CHECK (!unread);
++		}
++	}
++	std::cout << "test-ratchet-talk: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+
