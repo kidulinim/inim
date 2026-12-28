@@ -344,6 +344,8 @@ struct Frame {
 
 INIM application payloads inside MLS (not frames) are Marmot app events of kind 30078 told apart by a `d` tag registered in ADR-003 (`inim.profile.v1`, `inim.transport.offer.v1`, `inim.transport.rotate.v1`, `inim.card.update.v1`, `inim.read.v1`; v0.13 adds `inim.stream.key.v1`, `inim.file.state.v1`, `inim.services.v1`, `inim.service.ask.v1`, `inim.clip.v1`, §7.11, §6.9, §6.12, §6.13). A payload is frozen in ADR-003 with vectors before the code that uses it.
 
+Texts are Marmot chat events of kind 9. One that answers a certain message names it by its id in Marmot's tags `e` and `q`; the words it answers do not travel with it, each side reads them from its own copy (ADR-003, 2026-12-29).
+
 Requirements:
 
 - No `sender_npub`, conversation id, file name, call type or plaintext in the frame. The sender's identity is established by MLS processing, never by a frame field.

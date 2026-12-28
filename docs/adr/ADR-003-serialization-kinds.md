@@ -92,3 +92,55 @@ registry of the `d` tags. The three transport payloads (frozen 2026-12-18,
 ADR-005) carry as content base64url without padding of a CBOR map in this
 profile: `inim.transport.rotate.v1` `{v, s, q, k?}`,
 `inim.transport.offer.v1` `{v, to, k, c}`, `inim.card.update.v1` `{v, c}`.
+
+## An answer to a message (2026-12-29)
+A text can say which message it answers. That is Marmot's own form (MDK
+`v0.23.0`, `AppMessageIntent::Reply`; the `q` tag as in NIP-C7), and nothing of
+INIM's is added: a chat event, **kind 9**, with the two tags
+
+```
+["e", <id>], ["q", <id>]
+```
+
+`<id>` is the app event id of the message that is answered, 64 lowercase hex
+digits. The other tags of a chat event stay as they are (`salt`, ADR-015); a
+file (ADR-010) can be an answer too, with the same two tags beside its `imeta`.
+
+**Whoever writes it.** The id is of a chat message (kind 9) of the same
+conversation that this device has, one's own or another's; else the call is
+refused (`no_such_message`) and nothing is written. A message of a conversation
+that has ended cannot be answered in the one that came after it.
+
+**Whoever reads it.**
+
+1. The second field of the first `q` tag; without a `q`, that of the first `e`.
+   Not 64 lowercase hex digits: the text is no answer, and is shown as any other.
+2. The id is looked up when it is shown, among the chat messages of the **same
+   conversation** and nowhere else. It may name a message that is not here: one
+   the reader never had (it joined later), one that was taken back, one still on
+   its way, or none at all. Then the text is an answer to a message that is not
+   here. It is stored and acknowledged like every other, and nobody is asked for
+   what it names.
+3. **What was said is read from one's own copy.** An answer carries no words of
+   the message it names, so nobody can put words into another's mouth with it.
+   Whatever its text claims to quote is only text.
+4. It is no receipt: whether a message was read is said by `inim.read.v1` alone.
+
+Order, delivery, receipts, taking back and the largest size are those of a text.
+A version of INIM that does not know the tags shows the text without the
+reference. Answers are one level deep: Marmot's threads (kind 1111) are not
+written, and an `e` or `q` in an event of another kind makes no answer.
+
+An example (`pubkey` stands for the author; ids as MDK computes them):
+
+```
+{"id":"3d961ebd6df1f6328a0a5593d7dc6eab4c29727e727f099724e0766029f838fc","pubkey":"1111111111111111111111111111111111111111111111111111111111111111","created_at":1767225600,"kind":9,"tags":[["salt","0011223344556677"]],"content":"at six?"}
+{"id":"f002415da5f8d396877f147d598bf8652b2b8e73222b1caf5f3f3085befa3046","pubkey":"1111111111111111111111111111111111111111111111111111111111111111","created_at":1767225660,"kind":9,"tags":[["salt","8899aabbccddeeff"],["e","3d961ebd6df1f6328a0a5593d7dc6eab4c29727e727f099724e0766029f838fc"],["q","3d961ebd6df1f6328a0a5593d7dc6eab4c29727e727f099724e0766029f838fc"]],"content":"yes, at six"}
+```
+
+| Alternative | Why not |
+|---|---|
+| The words that are answered, or a part of them, in the event | Whoever answers could change them, and the other side would show it as said; and what was taken back would live on in every answer |
+| A tag or a payload of INIM's own | Marmot has one, and its clients read it |
+| `q` alone, as NIP-C7 has it | MDK writes both; an answer without `e` would be a form of our own |
+| Only the first bytes of the id, as in `inim.read.v1` | It saves 100 bytes, and Marmot's readers take whole ids only |
