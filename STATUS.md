@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 972749d578b467a524e1140a82f60cb185ba4ece | 2026-12-28T01:25:45Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52191223446 |
 | 972749d578b467a524e1140a82f60cb185ba4ece | 2026-12-28T01:14:27Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52191223446 |
 | cca268bd9f7376d88d35740ef0e65be875be2bd5 | 2026-12-28T00:54:07Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52190418114 |
 | 6cf00e2f44a5da282a69339dceafffed83e8c1aa | 2026-12-28T00:53:19Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52186732085 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | d8f0c42a7b0008157a8c7fdab05369efab96cc69 | 2026-12-27T15:29:35Z | invalid | p4:failure | job=p4-stand P15:pass-count P15:stand_wp5d P15:failed P15:count P15:rc | https://github.com/kidulinim/inim/actions/runs/52123303624 |
 | 12ab95fb8590f80d2cf0e7802eacf95bc9fa1e1f | 2026-12-27T01:11:49Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52026415923 |
 | 12ab95fb8590f80d2cf0e7802eacf95bc9fa1e1f | 2026-12-27T01:03:54Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52026415923 |
-| 194f29151876d916acde23a20919f94eeb870346 | 2026-12-27T00:40:13Z | invalid | p4:failure | job=p4-stand P14:pass-count P14:stand_wp3n P14:failed P14:count P14:rc | https://github.com/kidulinim/inim/actions/runs/52020755074 |
