@@ -26,6 +26,7 @@ pub mod frame;
 pub mod ids;
 pub mod read;
 pub mod request_box;
+pub mod stream;
 pub mod sync;
 pub mod text;
 
@@ -64,7 +65,7 @@ pub enum WireError {
     Cbor(#[from] inim_cbor::Error),
     #[error("protocol_mismatch: wire version {0}")]
     ProtocolMismatch(u64),
-    #[error("unknown frame type {0}")]
+    #[error("unknown type {0}")]
     UnknownType(u64),
     #[error("reserved frame type {0}")]
     ReservedType(u64),

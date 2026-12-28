@@ -83,7 +83,12 @@ INIM's own application payloads are Marmot app events of **kind 30078**
 `inim.read.v1` (defined 2026-12-27: content base64url without padding of a CBOR
 map `{v, g?, m}`; `g` the group the messages are of, left out for the
 conversation it is told in; `m` the first 8 bytes of the app event id of each
-message, up to 256, in a row; ADR-021 item 15); since 2026-12-24 `inim.blank.v1`, a message that says nothing
+message, up to 256, in a row; ADR-021 item 15),
+`inim.stream.key.v1` (defined 2026-12-29: content base64url without padding of a
+CBOR map `{v, k, s, h, to?}`; `k` 32 bytes, the public Ed25519 key of its author for
+one contact, `s` its number and `h` that of the receiver's key the author holds,
+0: none, both up to 2^53 − 1 and `s` at least 1; `to` 32 bytes, in a group the npub
+it is for; spec §7.11, vectors in `crates/inim-wire/vectors/stream.v1.json`); since 2026-12-24 `inim.blank.v1`, a message that says nothing
 to read, which stands where a withdrawn one was (ADR-021 item 12; its content,
 since 2026-12-25: the transport ids of the withdrawn messages, lowercase hex, a
 line each, item 14; before, its epoch). One kind for all of them, so no collision with the kinds

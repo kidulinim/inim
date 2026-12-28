@@ -1,0 +1,595 @@
+{
+  "answers": [
+    {
+      "fields": {
+        "l": 0,
+        "s": 0
+      },
+      "hex": "000aa3616c00617300617601",
+      "name": "file",
+      "to": 1
+    },
+    {
+      "fields": {
+        "l": 8589934592,
+        "s": 0
+      },
+      "hex": "0012a3616c1b0000000200000000617300617601",
+      "name": "file_large",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 0
+      },
+      "hex": "0007a2617300617601",
+      "name": "service",
+      "to": 2
+    },
+    {
+      "fields": {
+        "k": 0,
+        "l": 17,
+        "s": 0
+      },
+      "hex": "000da4616b00616c11617300617601",
+      "name": "item_file",
+      "to": 5
+    },
+    {
+      "fields": {
+        "k": 1,
+        "l": 300,
+        "s": 0
+      },
+      "hex": "000fa4616b01616c19012c617300617601",
+      "name": "item_folder",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 1
+      },
+      "hex": "0007a2617301617601",
+      "name": "refused",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 1
+      },
+      "hex": "0007a2617301617601",
+      "name": "refused",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 1
+      },
+      "hex": "0007a2617301617601",
+      "name": "refused",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 2
+      },
+      "hex": "0007a2617302617601",
+      "name": "waiting",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 2
+      },
+      "hex": "0007a2617302617601",
+      "name": "waiting",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 2
+      },
+      "hex": "0007a2617302617601",
+      "name": "waiting",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 3
+      },
+      "hex": "0007a2617303617601",
+      "name": "gone",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 3
+      },
+      "hex": "0007a2617303617601",
+      "name": "gone",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 3
+      },
+      "hex": "0007a2617303617601",
+      "name": "gone",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 4
+      },
+      "hex": "0007a2617304617601",
+      "name": "busy",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 4
+      },
+      "hex": "0007a2617304617601",
+      "name": "busy",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 4
+      },
+      "hex": "0007a2617304617601",
+      "name": "busy",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 5
+      },
+      "hex": "0007a2617305617601",
+      "name": "unavailable",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 5
+      },
+      "hex": "0007a2617305617601",
+      "name": "unavailable",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 5
+      },
+      "hex": "0007a2617305617601",
+      "name": "unavailable",
+      "to": 5
+    },
+    {
+      "fields": {
+        "s": 6
+      },
+      "hex": "0007a2617306617601",
+      "name": "version",
+      "to": 1
+    },
+    {
+      "fields": {
+        "s": 6
+      },
+      "hex": "0007a2617306617601",
+      "name": "version",
+      "to": 2
+    },
+    {
+      "fields": {
+        "s": 6
+      },
+      "hex": "0007a2617306617601",
+      "name": "version",
+      "to": 5
+    }
+  ],
+  "description": "INIM stream headers, listed folders and inim.stream.key.v1 (spec v0.13 §7.11, ADR-026).",
+  "invalid": {
+    "answers": [
+      {
+        "error": "shape",
+        "hex": "0007a2617307617601",
+        "name": "status_7",
+        "to": 1
+      },
+      {
+        "error": "shape",
+        "hex": "000aa3616c00617301617601",
+        "name": "refused_with_length",
+        "to": 1
+      },
+      {
+        "error": "shape",
+        "hex": "0007a2617300617601",
+        "name": "file_without_length",
+        "to": 1
+      },
+      {
+        "error": "shape",
+        "hex": "000aa3616c00617300617601",
+        "name": "service_with_length",
+        "to": 2
+      },
+      {
+        "error": "shape",
+        "hex": "000da4616b02616c00617300617601",
+        "name": "item_kind_2",
+        "to": 5
+      },
+      {
+        "error": "protocol_mismatch",
+        "hex": "0007a2617300617602",
+        "name": "later_version",
+        "to": 2
+      }
+    ],
+    "keys": [
+      {
+        "content": "omF2AmF4AQ",
+        "error": "protocol_mismatch",
+        "name": "later_version"
+      },
+      {
+        "content": "pGFoAGFrWCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGFzAWF2AQ",
+        "error": "shape",
+        "name": "zero_key"
+      },
+      {
+        "content": "pGFoAGFrWCEJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQlhcwFhdgE",
+        "error": "shape",
+        "name": "key_33"
+      },
+      {
+        "content": "pGFoAGFrWCAJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCWFzGwAgAAAAAAAAYXYB",
+        "error": "shape",
+        "name": "number_too_large"
+      },
+      {
+        "content": "pGFoGwAgAAAAAAAAYWtYIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJYXMBYXYB",
+        "error": "shape",
+        "name": "holds_too_large"
+      },
+      {
+        "content": "pGFoAGFrWB8JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJYXMBYXYB",
+        "error": "shape",
+        "name": "key_31"
+      },
+      {
+        "content": "pGFoAGFrWCAJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCWFzAGF2AQ",
+        "error": "shape",
+        "name": "number_0"
+      },
+      {
+        "content": "o2FrWCAJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCWFzAWF2AQ",
+        "error": "shape",
+        "name": "without_holds"
+      },
+      {
+        "content": "pWFoAGFrWCAJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCWFzAWF2AWJ0b1ggAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "error": "shape",
+        "name": "to_nobody"
+      },
+      {
+        "content": "pWFoAGFrWCAJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCWFzAWF2AWF6AA",
+        "error": "shape",
+        "name": "and_more"
+      }
+    ],
+    "listings": [
+      {
+        "error": "shape",
+        "hex": "0008a2616b01616e61620008a2616b01616e6161",
+        "name": "order"
+      },
+      {
+        "error": "shape",
+        "hex": "0008a2616b01616e6161000ba3616b00616c01616e6161",
+        "name": "twice"
+      },
+      {
+        "error": "shape",
+        "hex": "000ba3616b01616c01616e6161",
+        "name": "folder_with_size"
+      },
+      {
+        "error": "shape",
+        "hex": "0008a2616b00616e6161",
+        "name": "file_without_size"
+      },
+      {
+        "error": "shape",
+        "hex": "0008a2616b02616e6161",
+        "name": "kind_2"
+      },
+      {
+        "error": "shape",
+        "hex": "0009a2616b01616e622e2e",
+        "name": "name_up"
+      },
+      {
+        "error": "shape",
+        "hex": "000aa2616b01616e63612f62",
+        "name": "name_with_slash"
+      }
+    ],
+    "requests": [
+      {
+        "error": "shape",
+        "hex": "0000",
+        "name": "empty"
+      },
+      {
+        "error": "too_long",
+        "hex": "0401",
+        "name": "longer_than_1024"
+      },
+      {
+        "error": "shape",
+        "hex": "000180",
+        "name": "not_a_map"
+      },
+      {
+        "error": "cbor",
+        "hex": "0001ff",
+        "name": "not_cbor"
+      },
+      {
+        "error": "shape",
+        "hex": "0017a261695007070707070707070707070707070707617402",
+        "name": "no_version"
+      },
+      {
+        "error": "protocol_mismatch",
+        "hex": "001ca3617409617602636e65775007070707070707070707070707070707",
+        "name": "later_version"
+      },
+      {
+        "error": "unknown_type",
+        "hex": "001aa361695007070707070707070707070707070707617403617601",
+        "name": "type_3"
+      },
+      {
+        "error": "shape",
+        "hex": "0017a261695007070707070707070707070707070707617601",
+        "name": "no_type"
+      },
+      {
+        "error": "shape",
+        "hex": "0007a2617402617601",
+        "name": "service_without_id"
+      },
+      {
+        "error": "shape",
+        "hex": "0019a361694f070707070707070707070707070707617402617601",
+        "name": "service_id_15"
+      },
+      {
+        "error": "shape",
+        "hex": "001da461660061695007070707070707070707070707070707617402617601",
+        "name": "service_and_more"
+      },
+      {
+        "error": "shape",
+        "hex": "001aa3616f5007070707070707070707070707070707617401617601",
+        "name": "file_without_offset"
+      },
+      {
+        "error": "shape",
+        "hex": "001da4616620616f5007070707070707070707070707070707617401617601",
+        "name": "file_negative_offset"
+      },
+      {
+        "error": "shape",
+        "hex": "0025a461661b0020000000000000616f5007070707070707070707070707070707617401617601",
+        "name": "file_offset_too_large"
+      },
+      {
+        "error": "shape",
+        "hex": "0025a5616600616950070707070707070707070707070707076170826161622e2e617405617601",
+        "name": "path_up"
+      },
+      {
+        "error": "shape",
+        "hex": "0022a561660061695007070707070707070707070707070707617081612e617405617601",
+        "name": "path_dot"
+      },
+      {
+        "error": "shape",
+        "hex": "0024a56166006169500707070707070707070707070707070761708163612f62617405617601",
+        "name": "path_slash"
+      },
+      {
+        "error": "shape",
+        "hex": "0024a56166006169500707070707070707070707070707070761708163615c62617405617601",
+        "name": "path_backslash"
+      },
+      {
+        "error": "shape",
+        "hex": "0024a56166006169500707070707070707070707070707070761708163610062617405617601",
+        "name": "path_nul"
+      },
+      {
+        "error": "shape",
+        "hex": "0024a56166006169500707070707070707070707070707070761708163610a62617405617601",
+        "name": "path_newline"
+      },
+      {
+        "error": "shape",
+        "hex": "0021a56166006169500707070707070707070707070707070761708160617405617601",
+        "name": "path_nothing"
+      },
+      {
+        "error": "shape",
+        "hex": "0123a56166006169500707070707070707070707070707070761708179010078787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878617405617601",
+        "name": "path_name_256"
+      },
+      {
+        "error": "shape",
+        "hex": "0063a56166006169500707070707070707070707070707070761709821616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161617405617601",
+        "name": "path_33_names"
+      },
+      {
+        "error": "shape",
+        "hex": "0022a5616600616950070707070707070707070707070707076170814161617405617601",
+        "name": "path_bytes"
+      }
+    ]
+  },
+  "keys": [
+    {
+      "content": "pGFoAGFrWCDX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX12FzGwAAAZtpaEYAYXYB",
+      "h": 0,
+      "k": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "name": "first",
+      "s": 1767000000000,
+      "to": null
+    },
+    {
+      "content": "pGFoGwAAAZtpaEX_YWtYINfX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fXYXMbAAABm2loRgFhdgE",
+      "h": 1766999999999,
+      "k": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "name": "answer",
+      "s": 1767000000001,
+      "to": null
+    },
+    {
+      "content": "pGFoGwAf________YWtYINfX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fXYXMbAB________9hdgE",
+      "h": 9007199254740991,
+      "k": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "name": "the_largest",
+      "s": 9007199254740991,
+      "to": null
+    },
+    {
+      "content": "pWFoAmFrWCDX19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX12FzAWF2AWJ0b1ggMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+      "h": 2,
+      "k": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "name": "in_a_group",
+      "s": 1,
+      "to": "3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  ],
+  "listing": {
+    "entries": [
+      {
+        "k": 1,
+        "l": null,
+        "n": "a folder"
+      },
+      {
+        "k": 0,
+        "l": 0,
+        "n": "a.txt"
+      },
+      {
+        "k": 0,
+        "l": 3141592,
+        "n": "Ёлка.jpg"
+      }
+    ],
+    "hex": "000fa2616b01616e686120666f6c646572000fa3616b00616c00616e65612e747874001aa3616b00616c1a002fefd8616e6cd081d0bbd0bad0b02e6a7067"
+  },
+  "requests": [
+    {
+      "fields": {
+        "f": 0,
+        "o": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        "t": 1
+      },
+      "hex": "001da4616600616f500f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f617401617601",
+      "name": "file_from_the_start"
+    },
+    {
+      "fields": {
+        "f": 5000000000,
+        "o": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        "t": 1
+      },
+      "hex": "0025a461661b000000012a05f200616f500f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f617401617601",
+      "name": "file_goes_on"
+    },
+    {
+      "fields": {
+        "i": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "t": 2
+      },
+      "hex": "001aa36169505e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e617402617601",
+      "name": "service"
+    },
+    {
+      "fields": {
+        "f": 0,
+        "i": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "p": [],
+        "t": 5
+      },
+      "hex": "0020a56166006169505e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e617080617405617601",
+      "name": "item_itself"
+    },
+    {
+      "fields": {
+        "f": 1099511627776,
+        "i": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "p": [
+          "photos 2026",
+          "Ёлка.jpg"
+        ],
+        "t": 5
+      },
+      "hex": "0041a561661b00000100000000006169505e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e6170826b70686f746f7320323032366cd081d0bbd0bad0b02e6a7067617405617601",
+      "name": "item_below"
+    },
+    {
+      "fields": {
+        "f": 0,
+        "i": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "p": [
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a"
+        ],
+        "t": 5
+      },
+      "hex": "0061a56166006169505e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e6170982061616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161617405617601",
+      "name": "item_deep"
+    }
+  ],
+  "version": 1
+}
