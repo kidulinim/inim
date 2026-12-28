@@ -763,25 +763,28 @@ fn sy3_none_of_the_other_side() {
 }
 
 /// SY3: a side that went far does not say that there is a split while the
-/// other can still come to it.
+/// other can still come to it: what leads there takes four minutes, or
+/// twelve, and the answers to questions come through all the while.
 #[test]
 fn sy3_not_told_too_soon() {
     let names = ["alice", "bob", "carol", "dave"];
-    let (mut net, g) = group_of(&names, &["alice", "carol"], 54_032);
-    apart(&mut net, &["alice", "bob"], 10 * MIN);
-    for i in 0..8 {
-        if i < 3 {
-            rename(&mut net, "alice", &g, &format!("a{i}"));
+    for (late, seed) in [(4 * MIN, 54_032), (12 * MIN, 54_039), (12 * MIN, 54_040)] {
+        let (mut net, g) = group_of(&names, &["alice", "carol"], seed);
+        apart(&mut net, &["alice", "bob"], 10 * MIN);
+        for i in 0..8 {
+            if i < 3 {
+                rename(&mut net, "alice", &g, &format!("a{i}"));
+            }
+            rename(&mut net, "carol", &g, &format!("c{i}"));
+            net.run_for(MIN).expect("run");
         }
-        rename(&mut net, "carol", &g, &format!("c{i}"));
-        net.run_for(MIN).expect("run");
-    }
-    net.run_for(2 * MIN).expect("run");
-    no_events(&mut net, &["carol", "dave"], &["alice", "bob"], 4 * MIN);
-    net.run_for(HOUR).expect("run");
-    assert_snapshots_equal(&mut net, &names, &g);
-    for w in names {
-        assert_eq!(net.n(w).stat("rift"), 0, "{w}");
+        net.run_for(2 * MIN).expect("run");
+        no_events(&mut net, &["carol", "dave"], &["alice", "bob"], late);
+        net.run_for(HOUR).expect("run");
+        assert_snapshots_equal(&mut net, &names, &g);
+        for w in names {
+            assert_eq!(net.n(w).stat("rift"), 0, "{w}, {} min", late / MIN);
+        }
     }
 }
 

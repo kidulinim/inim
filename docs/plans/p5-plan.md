@@ -478,7 +478,7 @@ in it; it then lacks what it lacked before, until it asks the next one.
 | A held message is never read (the missing commit never comes) | the state says `received`, not `delivered`; after 14 days `expired`; the change is fetched from any member that has it (P5.4) |
 | A member asks the others over and over | nothing is sent that it did not ask for, it acknowledges each frame, 60 questions a minute at most |
 | The log doubles what a group takes on the disk | 14 days, 5 000 messages, 64 MiB of a group; none for a conversation of two |
-| A split is told that is none | it is counted, not guessed; a copy that could go over and does not is told only after five minutes of the same |
+| A split is told that is none | it is counted, not guessed; a copy that could go over and does not is told only after five minutes of the same, counted from when it has all it needs for that, or after half an hour and more if it does not get it |
 | New keys while two members change the group at once | the self-update waits until no other change is under way; one that is refused is not tried again for a day |
 | A contact that is there and whose answers are lost is taken to be away | it is asked with two units at a time; the first answer that arrives ends it |
 | The window slows a contact that catches up | 64 messages in flight; P5.3 set the pace |

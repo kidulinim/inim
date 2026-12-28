@@ -42,7 +42,7 @@ use crate::{
     PAST_EPOCHS, SWEEP_MS, SYNC_AHEAD, SYNC_ANSWER_MS, SYNC_ASTRAY_MS, SYNC_BACK_MS, SYNC_BYTES,
     SYNC_CHANGES, SYNC_CHANGES_MS, SYNC_DOOR_MS, SYNC_GAP_MS, SYNC_HELD_MS, SYNC_IDLE_MS,
     SYNC_MESSAGES, SYNC_NEXT_MS, SYNC_PER_MIN, SYNC_QUIET_MS, SYNC_REACT_MS, SYNC_SEND_MS,
-    SYNC_SPLIT, SYNC_WINDOW_MS,
+    SYNC_SPLIT, SYNC_UNEVEN_MS, SYNC_WINDOW_MS,
 };
 
 /// A state of a group: its epoch, and the name of the branch there.
@@ -117,6 +117,9 @@ struct Vain {
     theirs: Option<State>,
     /// It said that I am not in the group.
     removed: bool,
+    /// It has all that I have, as far as I know: what it does with it is
+    /// up to its copy, and not to what is still on its way there.
+    even: bool,
 }
 
 /// The comparisons of one group.
@@ -949,6 +952,7 @@ impl Node {
                     mine,
                     theirs: None,
                     removed: false,
+                    even: true,
                 };
                 r.vain.insert(a.peer, vain);
             }
@@ -1174,6 +1178,7 @@ impl Node {
                 mine,
                 theirs: None,
                 removed: true,
+                even: true,
             };
             let before = self.syncs.round(group).vain.insert(peer, it);
             if self.is_so_still(group, peer, before, &it) {
@@ -1273,7 +1278,8 @@ impl Node {
             r.due = Some(now + SYNC_NEXT_MS);
             return Ok(());
         }
-        self.compared(group, peer, &resp.from, now)
+        let even = resp.outcome == SyncOutcome::Same;
+        self.compared(group, peer, &resp.from, even, now)
     }
 
     /// What this answer says about how far nothing is lacking. Only somebody
@@ -1313,7 +1319,15 @@ impl Node {
     }
 
     /// `peer` has nothing (more) that I lack: the next one is asked.
-    fn compared(&mut self, group: &[u8], peer: Npub, from: &SyncFrom, now: u64) -> Result<()> {
+    /// `even`: and I have nothing that it lacks.
+    fn compared(
+        &mut self,
+        group: &[u8],
+        peer: Npub,
+        from: &SyncFrom,
+        even: bool,
+        now: u64,
+    ) -> Result<()> {
         if let Some(mine) = self.diag(group) {
             let theirs = match from {
                 SyncFrom::Member { epoch, diag, .. } => Some((*epoch, *diag)),
@@ -1324,6 +1338,7 @@ impl Node {
                 mine,
                 theirs,
                 removed: theirs.is_none(),
+                even: even || theirs.is_none(),
             };
             let r = self.syncs.round(group);
             let before = r.vain.insert(peer, vain);
@@ -1623,17 +1638,25 @@ impl Node {
     }
 
     /// Whether it was so already some time ago: `peer` has had the time to
-    /// look at what I have. If not, it is asked once more.
+    /// look at what I have. If not, it is asked once more. As long as
+    /// something of mine has not come to it yet, it cannot have looked: then
+    /// it takes longer until it counts.
     fn is_so_still(&mut self, group: &[u8], peer: Npub, before: Option<Vain>, it: &Vain) -> bool {
         let since = before
-            .filter(|b| b.mine == it.mine && b.removed == it.removed)
+            .filter(|b| (b.mine, b.removed, b.even) == (it.mine, it.removed, it.even))
             .map(|b| b.at);
-        if since.is_some_and(|t| it.at >= t.saturating_add(SYNC_GAP_MS)) {
+        let wait = if it.even { SYNC_GAP_MS } else { SYNC_UNEVEN_MS };
+        if since.is_some_and(|t| it.at >= t.saturating_add(wait)) {
             return true;
         }
         let r = self.syncs.round(group);
         let since = since.unwrap_or(it.at);
-        r.again.insert(peer, since.saturating_add(SYNC_GAP_MS));
+        r.again.insert(
+            peer,
+            since
+                .saturating_add(wait)
+                .min(it.at.saturating_add(SYNC_GAP_MS)),
+        );
         if let Some(v) = r.vain.get_mut(&peer) {
             v.at = since;
         }

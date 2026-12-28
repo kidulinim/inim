@@ -722,6 +722,19 @@ The same rows with nobody asking (`before`), and as they are.
     at a parked branch once more, as before; a patch of the fork for that alone
     was not worth another tag.
 
+18. **A split was told that was none, while the other side had not got everything
+    yet** (found by L1 on 2026-12-28, after the run 52263392363 was red in
+    `sy3_not_told_too_soon`; that run's patch did not touch the program). Whoever
+    cannot go over itself waits five minutes for the member who can, and those
+    were counted from the first comparison, also when that member still lacked
+    the changes it was to follow. With them four minutes late and the next
+    attempt two minutes after that, two runs of 60 told Carol of a split and
+    took it back a minute and a half later; with them twelve minutes late, four
+    of six. The answer to a comparison says whether the other lacks something.
+    While it does, the five minutes do not begin, and a split is told after half
+    an hour of it at the earliest (`SYNC_UNEVEN_MS`): 0 of 60 with each delay. The
+    row has both delays now.
+
 ### Mutations
 
 62, each in a copy of the tree, run against the rows named for it: all

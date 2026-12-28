@@ -209,6 +209,9 @@ pub const SYNC_BYTES: u64 = 64 * 1024 * 1024;
 pub const SYNC_QUIET_MS: u64 = 60_000;
 /// … but not again within this time.
 pub const SYNC_GAP_MS: u64 = 300_000;
+/// A member that has not got all of mine yet is given so long to come to the
+/// branch that leads, before the user is told of a split.
+pub const SYNC_UNEVEN_MS: u64 = 6 * SYNC_GAP_MS;
 /// Nothing came to a group: one member is asked all the same, between this
 /// long and twice as long after the last round.
 pub const SYNC_IDLE_MS: u64 = 24 * 3_600 * 1_000;
