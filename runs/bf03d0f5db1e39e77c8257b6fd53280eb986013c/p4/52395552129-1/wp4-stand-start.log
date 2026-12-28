@@ -1,0 +1,69 @@
+[e1-stand] WDIR=/tmp/p4-stand-wp4 NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 31553)
+[e1-stand]   launched ff2 (pid 31556)
+[e1-stand]   launched srv (pid 31559)
+[e1-stand]   launched cli (pid 31562)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /tmp/p4-stand-wp4/ff1/data/router.info
+  added /tmp/p4-stand-wp4/ff2/data/router.info
+reseed.zip size: 1022
+reseed-ff1.zip size: 521 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 31665)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 31687)
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 31731)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 31755)
+[e1-stand] mesh wait: session lines=15 (10/90s)
+[e1-stand] mesh wait: session lines=15 (20/90s)
+[e1-stand] mesh wait: session lines=15 (30/90s)
+[e1-stand] mesh wait: session lines=15 (40/90s)
+[e1-stand] mesh wait: session lines=15 (50/90s)
+[e1-stand] mesh wait: session lines=15 (60/90s)
+[e1-stand] mesh wait: session lines=15 (70/90s)
+[e1-stand] mesh wait: session lines=15 (80/90s)
+[e1-stand] mesh wait: session lines=15 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+22:36:41@350/[1;34mdebug[0m - NTCP2: Next frame sent 362
+22:36:41@350/[1;34mdebug[0m - NTCP2: Sent length 357
+22:36:41@350/[1;34mdebug[0m - NTCP2: Next frame sent 359
+--- ff2 ---
+22:36:41@10/[1;34mdebug[0m - NTCP2: I2NP
+22:36:41@10/[1;34mdebug[0m - NTCP2: Block type 254 of size 11
+22:36:41@10/[1;34mdebug[0m - NTCP2: Padding
+--- srv ---
+22:36:36@583/[1;34mdebug[0m - NTCP2: I2NP
+22:36:36@583/[1;34mdebug[0m - NTCP2: Block type 254 of size 1
+22:36:36@583/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+22:36:37@504/[1;34mdebug[0m - NTCP2: I2NP
+22:36:37@504/[1;34mdebug[0m - NTCP2: Block type 254 of size 5
+22:36:37@504/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+  ff1: identity full length: 391 ident_b32=m3os4dlgi7egxhw27omytcefmm4kx5e5e7emumlj6rehw5orev6q ident_b64_4=Zt0u ident_b64_full=Zt0uDWZHyGue2vuZiYiFYzir9J0nyMoxafRIe3XRJX0= 
+  ff2: identity full length: 391 ident_b32=mfwzvmfv3npxr74oa2tutdu54arq2imhfpakzjj4rey7vtukoyya ident_b64_4=YW2a ident_b64_full=YW2asLXbX3j~jganSY6d4CMNIYcrwKylPIkx-s6KdjA= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  srv: identity full length: 391 ident_b32=qva5r5j6kpy2lyfpk7kd5sm3ox4uptd4fyzum7bjc5l6xuy7ctcq ident_b64_4=hUHY ident_b64_full=hUHY9T5T8aXgr1fUPsmbdflHzHwuM0Z8KRdX69MfFMU= 
+  cli: identity full length: 391 ident_b32=iicg74mvsdf7mxp44j7tm5eakbl3xrwnylmbhdwlh5ycjrtgpbdq ident_b64_4=QgRv ident_b64_full=QgRv8ZWQy~Zd~OJ~NnSAUFe7xs3C2BOOyz9wJMZmeEc= 
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=15
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 22:35:58: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=15 type-5=2/2
+E1_STAND_READY
