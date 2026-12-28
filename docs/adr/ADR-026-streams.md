@@ -34,9 +34,18 @@ control. What carries streams, on which Destination, and with which keys?
    it likes. QUIC's idle limit is off, since it does not ask for open streams: with
    180 s an ssh session without input broke off after 200 s of silence, without it
    the same went on after 8 hours, and no packet was sent meanwhile (tried on a model
-   with `quinn-proto` 0.11.19 by the draft's author). In its place: the end when
-   something sent is not acknowledged for 180 s or the contact has not been heard for
-   24 h, and one `PING` after its `HELLO` when streams are open.
+   with `quinn-proto` 0.11.19 by the draft's author). In its place: the end when bytes
+   of a stream or a `PING` that asks are not acknowledged for 180 s, or the contact has
+   not been heard for 24 h.
+   **Who only waits asks with a `PING`**: after the contact's `HELLO`, and after 60 s
+   without a word when announced bytes are due. The answer of a node that does not know
+   the connection is QUIC's stateless reset, so the key of the resets is derived from the
+   side's stream key for the contact and outlives a restart (`EndpointConfig::reset_key`;
+   by default the library makes a new one at every start, and then nothing is answered).
+   The connection ids stay random (`RandomConnectionIdGenerator`): the library's other
+   generator would need a second lasting key and signs with a hash that is no
+   cryptographic one. An endpoint with random ids answers every unknown packet, which
+   is right here: only the contact can send one.
 6. **The library is watched.** `quinn-proto` had 21 published faults by
    2026-12-28, two of them in September with which a peer ends the process
    (mended in 0.11.18). Therefore: at least 0.11.19; streams read in order only
@@ -49,7 +58,11 @@ control. What carries streams, on which Destination, and with which keys?
 7. **A connection belongs to a contact, not to a path.** Another tunnel (fork
    patch `0037`), another network (`0035`) and a session begun anew change
    nothing for it; after `network.changed` the transport calls
-   `Connection::path_changed`, and round trip and bandwidth are measured anew.
+   `Connection::path_changed`, and round trip and bandwidth are measured anew. A
+   connection with an open stream sends a `PING` then, and so does a side that hears
+   from the contact again after 10 s with something unacknowledged. These go above the
+   window (the controller of decision 4 lets one packet more through), since
+   `Connection::ping` waits for the window like data.
 
 ## Stream header and status
 

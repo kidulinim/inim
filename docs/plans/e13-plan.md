@@ -51,7 +51,32 @@ the rule and with the rule switched off:
 | A page, bad path, after 5 s | 3.83 / 8.56 s | 3.78 / 13.40 s |
 | 12 MiB, bad path | 48 KiB/s | 48 KiB/s |
 
-Few runs, so the 90 % columns say only that nothing got worse.
+Few runs, so the 90 % columns say only that nothing got worse. The draft's author ran it on a
+model whose tunnels differ in delay (up to 50 %) and speed (up to 40 %), 300 runs each: no
+difference for a download or for pages after a pause, and where the tunnel of a running
+download dies the next 300 KB come after 14 s with the rule (90 %: 21 s) and 73 s without
+it (147 s), 4 connections of 200 lost without, none with it.
+
+**Silence, restart, outage**, on a model: `quinn-proto` 0.11.19 without I/O between two
+nodes, tunnel messages lost, delayed and queued one by one as on the paths above. Written
+twice, by the draft's author and by L1 for himself; the figures are L1's, 300 runs a row (restart with the lasting key: 1000).
+
+| | Usual path | Bad path |
+|---|---|---|
+| One node starts anew, the other sends a `PING` after its `HELLO`: until it knows, reset key of every start | 180 s | 180 s |
+| the same, reset key from the stream key (median / 90 % / worst) | 1.5 / 1.9 / 9 s | 3.1 / 4.7 / 15 s |
+| Download, network away for 90 s: until new bytes, no `PING` (median / 90 %) | 51 / 77 s | 45 / 82 s |
+| the receiver sends one, the sender answers with its own | 3.1 / 3.8 s | 6.4 / 11 s |
+| Network away for 150 s, connections lost of 300: no `PING` | 168 | 224 |
+| an ordinary `PING` of the sender (it waits for the window) | 198 | 203 |
+| `PING`s of both above the window, repeated after 10 and 20 s | 0 | 5 |
+| A contact asleep for an hour, the network of the other side changes: silent sessions lost of 300 when that `PING` starts the 180 s | 300 | 300 |
+| and when it does not | 0 | 0 |
+| The sender's network away for 200 s, it has ended the connection: until the receiver knows, if it does not ask (median) | over an hour | over an hour |
+| if it asks after 60 s without a word (median / 90 %, from the network's return) | 44 / 48 s | 47 / 51 s |
+
+So §7.11 has the reset key, the asking, the `PING` after another network, what counts for
+the 180 s and what does not. The rows S16 and S18 repeat it over routers.
 
 ## 3. What was read, not measured
 
@@ -67,7 +92,7 @@ Few runs, so the 90 % columns say only that nothing got worse.
 
 | | What | Result |
 |---|---|---|
-| E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, headers with vectors, unit tests on a link in memory; the RustSec check in `core`. Not used by `inimd` yet | S2, S3, S8 in part, S13's builds |
+| E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, headers with vectors, unit tests on a link in memory, the scenes of the model above among them; the RustSec check in `core`. Not used by `inimd` yet | S2, S3, S8 in part, S13's builds |
 | E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | |
 | E13.3 | Ports 0 and 1, the second queue, A10, A11, E12 in `inim-transport`; a test program with a lane's options | |
 | E13.4 | The rows S1–S12, S15–S17 as a part of `p4` or a job of its own, by its time | the settings of §7.11 decided |
