@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=767
+MIN_TESTS=772
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -540,6 +540,11 @@ gf4_who_looks_later
 gf4_an_agent
 gf4_a_profile_that_does_not_open
 gf4_contacts_list
+rp1_the_example
+rp2_what_it_answers
+rp3_there_and_back
+rp4_refused
+rp5_not_here
 rt6_restart_and_write_before_e3
 cu6_a_new_address_behind_a_queue
 ag1_tokens

@@ -40,6 +40,7 @@ use crate::link::{Answer, Link, Unit, What};
 use crate::profile::{
     self, BLANK_D_TAG, ContactLabel, INIM_APP_KIND, LabelSource, PROFILE_D_TAG, ProfileFields,
 };
+use crate::reply::reply_to;
 use crate::ways::WaysReader;
 use crate::{
     DONE_MEMORY_MS, DatagramKind, Dest, KP_FETCH_ATTEMPTS, MAX_APP_PAYLOAD,
@@ -1857,7 +1858,9 @@ impl Node {
     /// payloads, later the agent API's kinds). The event's pubkey must be
     /// the own npub. Once this returns the message is stored and will go,
     /// now or when the engine can take it, after those before it; the very
-    /// same event again changes nothing (Phase 5 patch 1).
+    /// same event again changes nothing (Phase 5 patch 1). An answer
+    /// ([`crate::reply_tags`]) names a chat message of this conversation that
+    /// is here, else it is refused (`no_such_message`) and nothing is written.
     pub fn send_app_event(&mut self, group: &[u8], event: &MarmotAppEvent, now: u64) -> Result<()> {
         self.begin(now)?;
         if event.pubkey != hex::encode(self.npub) || event.validate_id().is_err() {
@@ -1870,6 +1873,15 @@ impl Node {
         if payload.len() > MAX_APP_PAYLOAD {
             self.bump("frame_too_large");
             return Err(NodeError::Refused("frame_too_large"));
+        }
+        // (one that is written already stays, whatever became of the other)
+        if let Some(id) = reply_to(event)
+            && self.db.message(group, &event.id)?.is_none()
+        {
+            let named = self.db.message(group, id)?;
+            if named.is_none_or(|(_, m)| m.kind != MARMOT_APP_EVENT_KIND_CHAT) {
+                return Err(NodeError::Refused("no_such_message"));
+            }
         }
         let own = MessageRow {
             message_id: None,

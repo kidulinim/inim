@@ -966,3 +966,10 @@ rows as they are had been green.)
 | parts `wp5`, `wp5b`, `wp6`, `hidden`, for what changed in `router.rs` | exit 0: RD1 … RD9, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD5 PASS |
 | the test programs of `inim-node`, 824 runs of them (21 programs 37 times or more, the 6 long ones 7 times) | red: SY2 once, DS7 twice (findings 9 and 10); nothing else |
 | the tests of `inimd`, `inim`, `inim-core`, `inim-ipc`, `inim-mcp` | all pass; clippy and formatting clean |
+
+## An answer to a message
+
+**Status:** implemented 2026-12-29 (second expert), on P5.6; CI run pending. The
+node's part alone: `reply_tags`, `reply_to`, and the check in
+`Node::send_app_event`. No migration: the tags are in the event that is stored
+anyway. The API's `reply_to` is L3's. Rows RP1 … RP5; seven mutations, all killed.

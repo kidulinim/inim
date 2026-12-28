@@ -350,3 +350,17 @@ PASS; no router left behind.
 | GF4 | `gf4_a_profile_that_does_not_open` (`tests/clients.rs`) | `inim.db` is spoiled: `info` has the reason and names the file, every call refused with `locked` says it, after another try as well; whole again it opens and nothing is left of it; locked by the owner: no reason |
 | GF4 | `gf4_contacts_list` (`inim`) | the list prints each of them |
 | DS7 (AC-T-12) | `ds7_looked_at_by_itself` (`tests/damage.rs`), `ds7_how_often` | either database, the file and its WAL, is spoiled all over under a node that has what it needs in memory: it stops at the next look, 30 s after the one before where one takes no longer than 30 ms (the quickest of the last three counts). A node that is awake looks at files that are whole 125 times an hour at most and goes on; one that sleeps is not woken |
+
+## An answer to a message
+
+ADR-003 "An answer to a message"; the node's part, small and by itself: what a
+program is given of it (`reply_to`) is L3's. `crates/inim-node/src/reply.rs` (RP1,
+RP2), `tests/reply.rs`.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| RP1 | `rp1_the_example` | the example of ADR-003 byte for byte, with its id; read back it names the other |
+| RP2 | `rp2_what_it_answers` | the first `q`, without one the first `e`; more fields behind the id are allowed. A first `q` that is no 64 lowercase hex digits: no answer, nor does an `e` stand in for it. Another kind than 9: none |
+| RP3 | `rp3_there_and_back` | in a conversation of two and in a group everybody answers everybody, themselves and an answer: each side finds the message that is answered in its own copy, all are `delivered`; the same event again changes nothing |
+| RP4 | `rp4_refused` | the id of a message of another conversation, of a payload of INIM's own, of none: `no_such_message`, nothing written, nothing sent. Tags of the same names in a payload of another kind are not looked at |
+| RP5 | `rp5_not_here` | who joined later, and everybody once it was taken back, has the answer and the id, and no message by it; it is `delivered` as any text. A new answer to what was taken back is refused |

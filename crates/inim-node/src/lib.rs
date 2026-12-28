@@ -19,6 +19,7 @@ mod link;
 mod node;
 mod pace;
 pub mod profile;
+mod reply;
 #[cfg(feature = "sim")]
 pub mod sim;
 #[cfg(feature = "sim")]
@@ -39,6 +40,7 @@ pub use node::{
     RiftKind, SearchOptions, SearchStart, SearchState, SearchView, WATCH_COPIED_MS, WATCH_EVERY_MS,
     WATCH_MS, Withdrawn,
 };
+pub use reply::{reply_tags, reply_to};
 pub use ways::{WayView, WaysReader};
 
 /// An account id: the 32-byte x-only public key (the npub's bytes).
