@@ -234,9 +234,9 @@ fn e4_stop_frees_the_profile() {
             for method in ["hello", "shutdown"] {
                 let mut line = String::new();
                 r.read_line(&mut line).expect("request");
-                let req: Value = serde_json::from_str(&line).expect("json");
-                assert_eq!(req["method"], method);
-                w.write_all(&inim_ipc::response_line(&req["id"], Ok(json!({}))))
+                let req = inim_ipc::Request::read(line.as_bytes()).expect("json");
+                assert_eq!(req.method, method);
+                w.write_all(&inim_ipc::response_line(&req.id, Ok(json!({}))))
                     .expect("answer");
             }
             std::fs::remove_file(&socket).expect("remove the socket");
@@ -332,6 +332,7 @@ fn nu7_cli_node_commands() {
         "{id_line}"
     );
     let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
+    let list = &list["invitations"];
     assert_eq!(list[0]["id"], id_line[3..]);
     assert_eq!(list[0]["auto_accept"], false);
     // one hour from a moment inside `invite create`, however long that took
@@ -463,6 +464,7 @@ fn nu8_cli_invite_revoke() {
     let o = ok(inim(&p, &["invite", "revoke", &id], None));
     assert_eq!(text(&o).trim(), format!("{id} revoked"));
     let list = json(&inim(&p, &["--format", "json", "invite", "list"], None));
+    let list = &list["invitations"];
     assert_eq!(list[0]["state"], "revoked");
     let o = inim(&p, &["--format", "json", "invite", "revoke", &id], None);
     assert_eq!(o.status.code(), Some(1));
@@ -528,7 +530,7 @@ fn nu13_cli_search_and_box() {
         "nobody (inim search start <npub>)"
     );
     let line = run(&["search", "start", npub, "--ttl", "7d", "--note", "hello"]);
-    let v = as_json(&["search", "list"]);
+    let v = &as_json(&["search", "list"])["searches"];
     let id = v[0]["id"].as_str().expect("id").to_owned();
     let until = v[0]["expires_at"].as_u64().expect("time");
     assert!((unix_now() + 7 * 86_400 - 120..=unix_now() + 7 * 86_400).contains(&until));

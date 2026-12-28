@@ -2,7 +2,7 @@
 //! their nodes on a simulated network. A call takes the way it takes in
 //! inimd, from the node's thread on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -13,7 +13,7 @@ use inim_core::profile::ensure_private_dir;
 use inim_core::{Core, CoreConfig, InitRequest, InitUnlock, Key32, ProfilePaths, UnlockSecret};
 use inim_core::{audit, events as kept};
 use inim_ipc::RpcError;
-use inim_ipc::agents::GiveCapability;
+use inim_ipc::agents::{CAPABILITIES, Form, GiveCapability};
 use inim_mls::host::Host;
 use inim_node::NodeEvent;
 use inim_node::sim::{SimNet, key_of};
@@ -34,6 +34,18 @@ pub const HOUR: u64 = 60 * MIN;
 
 pub const DENIED: &str = "permission_denied";
 
+/// Prints a line and, when `INIM_P3_REPORT` names a file, appends it there
+/// (CI keeps it as evidence: check C8 of `crates/ci/core-evidence.sh`).
+pub fn report(line: &str) {
+    use std::io::Write;
+    println!("{line}");
+    if let Some(path) = std::env::var_os("INIM_P3_REPORT") {
+        let mut f = std::fs::OpenOptions::new();
+        let f = f.create(true).append(true).open(path);
+        writeln!(f.expect("report file"), "{line}").expect("write the report");
+    }
+}
+
 pub fn raw(p: &Value) -> Box<RawValue> {
     RawValue::from_string(p.to_string()).expect("raw")
 }
@@ -47,7 +59,52 @@ pub fn refusal(r: &Answer) -> (&str, Option<&str>) {
 
 /// The bytes a caller gets.
 pub fn line(r: Answer) -> Vec<u8> {
-    inim_ipc::response_line(&json!(1), r)
+    inim_ipc::response_line(&raw(&json!(1)), r)
+}
+
+/// The answer, if it is what the schema says.
+pub fn as_described(method: &str, r: Answer) -> Answer {
+    if let Err(why) = inim_ipc::schema::check(method, &r) {
+        panic!("not as described: {why}");
+    }
+    r
+}
+
+/// The rows of a list, which has to be whole.
+pub fn rows(answer: &Value) -> &Vec<Value> {
+    let o = answer.as_object().expect("a page");
+    assert!(o["next"].is_null(), "there is more: {}", o["next"]);
+    let mut lists = o.values().filter_map(Value::as_array);
+    let list = lists.next().expect("a list");
+    assert!(lists.next().is_none(), "one list");
+    list
+}
+
+/// Numbers that look random and are the same in every run (splitmix64).
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    pub fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next() as u8).collect()
+    }
+
+    pub fn shuffle<T>(&mut self, l: &mut [T]) {
+        for i in (1..l.len()).rev() {
+            l.swap(i, self.below(i + 1));
+        }
+    }
 }
 
 /// A new profile in `dir`, unlocked, with an identity and the database of an
@@ -94,6 +151,8 @@ pub struct World {
     pub d: Arc<Daemon>,
     /// The inimd of the others, once they are asked for something.
     others: BTreeMap<String, Arc<Daemon>>,
+    /// The fields all answers so far had.
+    pub seen: BTreeSet<String>,
     tmp: TempDir,
 }
 
@@ -115,6 +174,7 @@ impl World {
             net,
             d: Daemon::with_core(core, false),
             others: BTreeMap::new(),
+            seen: BTreeSet::new(),
             tmp,
         }
     }
@@ -182,6 +242,15 @@ impl World {
 
     /// All events of Alice's log after the number `since`.
     pub fn events_after(&self, since: u64) -> Vec<Value> {
+        let all = self.log_after(since);
+        for e in &all {
+            inim_ipc::schema::check_event(e).expect("as described");
+        }
+        all
+    }
+
+    /// The same, also those no schema knows.
+    pub fn log_after(&self, since: u64) -> Vec<Value> {
         let c = self.d.core.lock().expect("core");
         let rows = kept::after(c.for_agents().expect("db"), since, usize::MAX >> 1);
         let rows = rows.expect("events");
@@ -194,7 +263,15 @@ impl World {
             .owner_job(method, Some(&raw(&p)))
             .expect("a node method")?;
         self.between_steps();
-        self.net.call(who, |n, now| Ok(job(n, now))).expect("node")
+        let r = self.net.call(who, |n, now| Ok(job(n, now))).expect("node");
+        self.described(method, r)
+    }
+
+    fn described(&mut self, method: &str, r: Answer) -> Answer {
+        let r = as_described(method, r)?;
+        self.seen
+            .append(&mut inim_ipc::schema::answer_fields(method, Some(&r)));
+        Ok(r)
     }
 
     pub fn owner(&mut self, method: &str, p: Value) -> Answer {
@@ -205,11 +282,13 @@ impl World {
     pub fn agent(&mut self, id: &AgentId, method: &str, p: Value) -> Answer {
         let gate = Gate::new(&self.d);
         self.between_steps();
-        self.net
+        let r = self
+            .net
             .call("alice", |n, now| {
                 Ok(gate.run(n, now, id, method, Some(&raw(&p))))
             })
-            .expect("node")
+            .expect("node");
+        self.described(method, r)
     }
 
     /// A token for Alice's profile: `(capability, conversation)`; `?` before
@@ -248,6 +327,31 @@ impl World {
         a.id
     }
 
+    /// The owner lets agents make invitations that accept whoever uses them,
+    /// or not.
+    pub fn auto_accept(&self, on: bool) {
+        let c = self.d.core.lock().expect("core");
+        let conn = c.for_agents().expect("db");
+        inim_core::agents::set_auto_accept(conn, 1, on).expect("policy");
+        self.d.agents.load(&c).expect("load");
+    }
+
+    /// A token with every right an agent can have, the export of the key with
+    /// a yes each time.
+    pub fn token_for_all(&mut self, name: &str, sends_per_min: u32) -> AgentId {
+        let rights: Vec<(&str, &str)> = CAPABILITIES
+            .iter()
+            .map(|c| {
+                let name = match c.form() {
+                    Form::Ask => "?identity.export",
+                    _ => c.as_str(),
+                };
+                (name, if c.is_scoped() { "all" } else { "" })
+            })
+            .collect();
+        self.token(name, &rights, sends_per_min)
+    }
+
     /// `who` becomes a contact of Alice's by an invitation she accepts.
     pub fn enroll(&mut self, who: &str) {
         let i = self
@@ -261,10 +365,7 @@ impl World {
     /// The 1:1 conversations of `who` with `with`, former ones too.
     pub fn conversations(&mut self, who: &str, with: &str) -> Vec<String> {
         let with = self.npub(with);
-        self.of(who, "contacts.list", json!({}))
-            .expect("contacts")
-            .as_array()
-            .expect("list")
+        rows(&self.of(who, "contacts.list", json!({})).expect("contacts"))
             .iter()
             .filter(|c| c["npub"] == with.as_str())
             .flat_map(|c| c["conversations"].as_array().expect("list").clone())
@@ -272,16 +373,53 @@ impl World {
             .collect()
     }
 
+    /// The whole conversation of `who`, page by page, the oldest first.
+    pub fn messages(&mut self, who: &str, conv: &str) -> Vec<Value> {
+        let mut all = VecDeque::new();
+        let mut before = Value::Null;
+        loop {
+            let p = json!({"conv": conv, "limit": 200, "before": before});
+            let v = self.of(who, "messages.list", p).expect("messages");
+            for m in v["messages"].as_array().expect("list").iter().rev() {
+                all.push_front(m.clone());
+            }
+            before = v["next"].clone();
+            if before.is_null() {
+                return all.into();
+            }
+        }
+    }
+
     pub fn texts(&mut self, who: &str, conv: &str) -> Vec<String> {
-        let m = self
-            .of(who, "messages.list", json!({"conv": conv, "limit": 1000}))
-            .expect("messages");
-        m["messages"]
-            .as_array()
-            .expect("list")
+        self.messages(who, conv)
             .iter()
             .filter_map(|m| m["text"].as_str().map(str::to_owned))
             .collect()
+    }
+
+    /// From now on nothing Alice writes in `conv` leaves: a change of the
+    /// group is before it, and `who`, who has to take it, is away.
+    pub fn hold(&mut self, who: &str, conv: &str) {
+        self.away(who);
+        self.rename(conv);
+    }
+
+    pub fn away(&mut self, who: &str) {
+        let i = self.net.idx(who);
+        self.net.crash(i);
+    }
+
+    pub fn back(&mut self, who: &str) {
+        let i = self.net.idx(who);
+        self.net.start(i).expect("start");
+    }
+
+    /// Alice makes a change of the group.
+    pub fn rename(&mut self, conv: &str) {
+        let g = hex::decode(conv).expect("hex");
+        self.net
+            .call("alice", |n, now| n.rename(&g, "a change", now))
+            .expect("rename");
     }
 
     /// A group of Alice's with `members`.

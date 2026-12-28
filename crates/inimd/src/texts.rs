@@ -1,6 +1,7 @@
-//! Texts: sent once and only once, and taken back (ADR-015 §11; Phase 6 patch
-//! P6.2a): `send_message` and `messages.withdraw`, for the owner and for
-//! agents. Everything here runs on the node's thread, one call after another.
+//! Texts: sent once and only once, sent again when they failed, and taken back
+//! (ADR-015 §11): `send_message`, `messages.send_again` and
+//! `messages.withdraw`, for the owner and for agents. Everything here runs on
+//! the node's thread, one call after another.
 //!
 //! A program that got no answer makes the same call again, with the same
 //! idempotency key. The key says which message it was; whether there is that
@@ -10,7 +11,7 @@
 
 use inim_core::agents::AgentId;
 use inim_core::texts::{self, MessageId, NewText};
-use inim_ipc::{RpcError, SendParams, WithdrawParams, parse_params};
+use inim_ipc::{MessageParams, RpcError, SendParams, parse_params};
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_node::profile::INIM_APP_KIND;
 use inim_node::{Delivery, DeliveryState, MAX_APP_PAYLOAD, Node, NodeError, Npub};
@@ -51,8 +52,8 @@ pub fn parse_send(raw: Option<&RawValue>) -> Result<SendParams, RpcError> {
 }
 
 /// The conversation and the message.
-pub fn parse_withdraw(raw: Option<&RawValue>) -> Result<(String, MessageId), RpcError> {
-    let p: WithdrawParams = parse_params(raw)?;
+pub fn parse_message(raw: Option<&RawValue>) -> Result<(String, MessageId), RpcError> {
+    let p: MessageParams = parse_params(raw)?;
     let id = message_id(p.app_event_id.trim())
         .ok_or_else(|| RpcError::invalid_params("an app_event_id is 64 hex digits"))?;
     Ok((p.conv, id))
@@ -319,6 +320,24 @@ impl Gate {
         }))
     }
 
+    /// Sends a text of mine that failed once more to whom it failed at: the
+    /// same text, nobody sees it twice. What was taken back stays so.
+    fn send_again(
+        &self,
+        n: &mut Node,
+        now: u64,
+        group: &[u8],
+        id: &MessageId,
+    ) -> Result<Value, RpcError> {
+        if !is_there(n, group, id).map_err(node_err)? {
+            return Err(not_found("message"));
+        }
+        let app = hex::encode(id);
+        n.send_again(group, &app, now).map_err(node_err)?;
+        let d = n.deliveries(group, &app).map_err(node_err)?;
+        Ok(answer(group, &app, standing(&d, true), false, &d))
+    }
+
     // ---- jobs ----
 
     /// An agent's text.
@@ -337,8 +356,12 @@ impl Gate {
         Box::new(move |n, now| gate.withdraw(n, now, &group, &id))
     }
 
-    /// The owner's `send_message` and `messages.withdraw`; `None`: another
-    /// method.
+    pub fn again_job(&self, group: Vec<u8>, id: MessageId) -> Job {
+        let gate = self.clone();
+        Box::new(move |n, now| gate.send_again(n, now, &group, &id))
+    }
+
+    /// The owner's calls about texts of the profile; `None`: another method.
     pub fn text_job(&self, method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
         let gate = self.clone();
         Some(match method {
@@ -352,10 +375,16 @@ impl Gate {
                     Asked::Otherwise => Err(key_conflict()),
                 })
             }),
-            "messages.withdraw" => parse_withdraw(raw).map(|(conv, id)| -> Job {
+            "messages.withdraw" => parse_message(raw).map(|(conv, id)| -> Job {
                 Box::new(move |n, now| {
                     let group = resolve(n, &conv)?;
                     gate.withdraw(n, now, &group, &id)
+                })
+            }),
+            "messages.send_again" => parse_message(raw).map(|(conv, id)| -> Job {
+                Box::new(move |n, now| {
+                    let group = resolve(n, &conv)?;
+                    gate.send_again(n, now, &group, &id)
                 })
             }),
             _ => return None,

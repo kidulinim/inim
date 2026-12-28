@@ -28,12 +28,16 @@ mod agent_socket;
 mod agents;
 mod approvals;
 mod events;
+mod lists;
 mod node_api;
 mod node_host;
 mod ownership;
+mod reading;
 mod router;
 mod server;
 mod texts;
+#[cfg(test)]
+mod whole_api;
 #[cfg(test)]
 mod world;
 

@@ -12,9 +12,9 @@ use inim_core::{
     UnlockSecret,
 };
 use inim_ipc::{
-    AuditParams, ERROR_CODES, ExportIdentityParams, HelloParams, ImportIdentityParams,
-    IncomingRequest, InitializeParams, MAX_LINE, NoParams, RpcError, UnlockParams, parse_params,
-    response_line, token_eq,
+    API_VERSION, DescribeParams, ExportIdentityParams, HelloParams, ImportIdentityParams,
+    InitializeParams, MAX_LINE, NoCall, NoParams, Request, RpcError, UnlockParams, parse_params,
+    response_line, schema, token_eq,
 };
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 use crate::agent_gate::{self, Gate};
 use crate::agents::{self, AgentConn, Agents};
 use crate::events::{self, EventLog, Stop};
+use crate::lists;
 use crate::node_host::NodeHost;
 
 /// Concurrent connections of the owner's clients; agents have their own
@@ -282,7 +283,7 @@ async fn touch(d: &Arc<Daemon>) -> Result<(), RpcError> {
 fn hello_result(d: &Daemon, core: &Core) -> Value {
     let info = core.info();
     json!({
-        "api_version": inim_ipc::API_VERSION,
+        "api_version": API_VERSION,
         "daemon_version": env!("CARGO_PKG_VERSION"),
         "pid": std::process::id(),
         "profile": { "path": d.profile_dir, "id": info.profile.id },
@@ -292,12 +293,12 @@ fn hello_result(d: &Daemon, core: &Core) -> Value {
 
 /// `describe`: the same for the owner and for agents.
 pub fn describe(raw: Option<&RawValue>) -> Result<Value, RpcError> {
-    let _: NoParams = parse_params(raw)?;
-    Ok(json!({
-        "api_version": inim_ipc::API_VERSION,
-        "methods": inim_ipc::methods_json(),
-        "error_codes": ERROR_CODES,
-    }))
+    let p: DescribeParams = parse_params(raw)?;
+    match p.methods {
+        None => Ok(schema::document().clone()),
+        Some(names) => schema::of_methods(&names)
+            .map_err(|n| RpcError::invalid_params(format!("there is no method {n:?}"))),
+    }
 }
 
 /// Writes a call of the owner to the node down, if it is one of those that
@@ -453,10 +454,7 @@ async fn dispatch(
             let _: NoParams = parse_params(raw)?;
             with_core(d, |c| Ok(json!({ "identity": c.own_identity()? }))).await
         }
-        "list_audit_log" => {
-            let p: AuditParams = parse_params(raw)?;
-            with_core(d, move |c| c.audit_recent(p.limit.unwrap_or(50))).await
-        }
+        "list_audit_log" => audit_log(d, params).await,
         "shutdown" => {
             let _: NoParams = parse_params(raw)?;
             Ok(json!({ "state": "stopping" }))
@@ -466,12 +464,26 @@ async fn dispatch(
     }
 }
 
+/// `list_audit_log`, for the owner or an agent.
+pub async fn audit_log(d: &Arc<Daemon>, params: Option<Box<RawValue>>) -> Result<Value, RpcError> {
+    with_core_t(d, move |c| {
+        Ok(lists::audit_log(c.for_agents()?, params.as_deref()))
+    })
+    .await?
+}
+
 async fn write_line(
     w: &mut tokio::net::unix::OwnedWriteHalf,
-    id: &Value,
+    id: &RawValue,
     r: Result<Value, RpcError>,
 ) -> std::io::Result<()> {
-    let line = Zeroizing::new(response_line(id, r));
+    let mut line = Zeroizing::new(response_line(id, r));
+    if line.len() > MAX_LINE {
+        // whoever reads it would give the connection up
+        tracing::error!(bytes = line.len(), "an answer longer than a line");
+        let e = RpcError::app("internal", "the answer is longer than a line");
+        line = Zeroizing::new(response_line(id, Err(e)));
+    }
     w.write_all(&line).await
 }
 
@@ -497,13 +509,19 @@ enum Who {
 async fn hello(
     d: &Arc<Daemon>,
     door: Door,
-    req: &IncomingRequest,
+    req: &Request,
     slot: &mut Option<OwnedSemaphorePermit>,
 ) -> Result<(Value, Who), RpcError> {
     let mut p: HelloParams = match (req.method.as_str(), parse_params(req.params.as_deref())) {
         ("hello", Ok(p)) => p,
         _ => return Err(RpcError::unauthorized()),
     };
+    if p.api_version.is_some_and(|v| v != API_VERSION) {
+        return Err(RpcError::app(
+            "unsupported",
+            format!("this inimd speaks version {API_VERSION} of the API"),
+        ));
+    }
     if p.token.starts_with(inim_core::agents::TOKEN_PREFIX) {
         let token = std::mem::take(&mut p.token);
         let theirs = match door {
@@ -545,7 +563,7 @@ async fn token_ended(who: &mut Option<Who>) {
 /// for more than a second after its token was revoked.
 async fn answer(
     w: &mut tokio::net::unix::OwnedWriteHalf,
-    id: &Value,
+    id: &RawValue,
     r: Result<Value, RpcError>,
     who: &mut Option<Who>,
 ) -> bool {
@@ -555,6 +573,19 @@ async fn answer(
             token_ended(who).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
         } => false,
+    }
+}
+
+/// A method as the log names it: what is none stays out of it.
+fn known(method: &str) -> &'static str {
+    inim_ipc::method_spec(method).map_or("?", |m| m.name)
+}
+
+/// The agent's id for the log; nothing for the owner and before `hello`.
+fn agent_of(who: &Option<Who>) -> String {
+    match who {
+        Some(Who::Agent(c)) => hex::encode(c.id),
+        Some(Who::Owner) | None => String::new(),
     }
 }
 
@@ -608,42 +639,40 @@ async fn handle_conn(
         if buf.len() > MAX_LINE || buf.last() != Some(&b'\n') {
             let _ = write_line(
                 &mut w,
-                &Value::Null,
+                RawValue::NULL,
                 Err(RpcError::invalid_request("line too long or not terminated")),
             )
             .await;
             break;
         }
-        let req: IncomingRequest = match serde_json::from_slice(&buf) {
+        let req = match Request::read(&buf) {
             Ok(r) => r,
-            Err(_) => {
-                if write_line(&mut w, &Value::Null, Err(RpcError::parse_error()))
-                    .await
-                    .is_err()
-                {
+            Err(NoCall::Notification(method)) => {
+                // Whoever has forgotten the `id` waits for ever: here is why.
+                if door == Door::Owner || d.agents.may_be_logged() {
+                    tracing::warn!(
+                        method = known(&method),
+                        agent = %agent_of(&who),
+                        ?door,
+                        "a call without an id: it is not carried out, and there is no answer"
+                    );
+                }
+                continue;
+            }
+            Err(NoCall::Wrong(id, e)) => {
+                if write_line(&mut w, &id, Err(e)).await.is_err() {
                     break;
                 }
                 continue;
             }
         };
         drop(buf);
-        let id = req.id.clone().unwrap_or(Value::Null);
-        if req.jsonrpc != "2.0" || req.id.is_none() {
-            let _ = write_line(
-                &mut w,
-                &id,
-                Err(RpcError::invalid_request(
-                    "jsonrpc 2.0 request with an id required",
-                )),
-            )
-            .await;
-            continue;
-        }
+        let id = req.id.clone();
         let started = Instant::now();
         let agent = match &who {
             None => {
                 let (res, new) = match hello(&d, door, &req, &mut slot).await {
-                    Ok((v, new)) => (Ok(v), Some(new)),
+                    Ok((v, new)) => (schema::checked("hello", Ok(v)), Some(new)),
                     Err(e) => {
                         let code = e.app_code().unwrap_or("-");
                         match door {
@@ -694,16 +723,14 @@ async fn handle_conn(
         };
         // Method name and outcome code only: never parameters or results.
         tracing::debug!(
-            method = inim_ipc::method_spec(&method).map_or("?", |m| m.name),
-            agent = %who.as_ref().map_or_else(String::new, |w| match w {
-                Who::Owner => String::new(),
-                Who::Agent(c) => hex::encode(c.id),
-            }),
+            method = known(&method),
+            agent = %agent_of(&who),
             ok = res.is_ok(),
             code = res.as_ref().err().and_then(|e| e.app_code()).unwrap_or("-"),
             ms = started.elapsed().as_millis() as u64,
             "ipc"
         );
+        let res = schema::checked(&method, res);
         // the owner's alone: an agent's `shutdown` was refused
         let stop = method == "shutdown" && res.is_ok();
         if !answer(&mut w, &id, res, &mut who).await || end {
@@ -959,5 +986,38 @@ mod tests {
         }
         d.request_shutdown();
         idle.await.expect("idle loop");
+    }
+
+    /// SF18: no answer is longer than a line, whatever it would have been: who
+    /// reads it could not go on after it.
+    #[tokio::test]
+    async fn sf18_a_line_has_an_end() {
+        let (here, there) = UnixStream::pair().expect("pair");
+        let (_, mut w) = here.into_split();
+        let mut lines = BufReader::new(there).lines();
+        let id = RawValue::from_string("7".into()).expect("id");
+        for (bytes, fits) in [
+            (MAX_LINE / 2, true),
+            (MAX_LINE, false),
+            (3 * MAX_LINE, false),
+        ] {
+            let text = "x".repeat(bytes);
+            let read = tokio::spawn(async move {
+                let line = lines.next_line().await.expect("read").expect("a line");
+                (line, lines)
+            });
+            write_line(&mut w, &id, Ok(json!({ "text": text })))
+                .await
+                .expect("write");
+            let (line, rest) = read.await.expect("task");
+            lines = rest;
+            assert!(line.len() < MAX_LINE);
+            let v: Value = serde_json::from_str(&line).expect("json");
+            assert_eq!(
+                (&v["id"], v["error"].is_null()),
+                (&json!(7), fits),
+                "{bytes}"
+            );
+        }
     }
 }

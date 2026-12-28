@@ -87,11 +87,11 @@ impl World {
         .iter()
         .map(|m| self.owner(m, json!({})).expect("list"))
         .collect();
-        let contacts = all[0].as_array().expect("list").clone();
+        let contacts = rows(&all[0]).clone();
         for c in &contacts {
             for g in c["conversations"].as_array().expect("list") {
-                let p = json!({"conv": g, "limit": 1000});
-                all.push(self.owner("messages.list", p).expect("messages"));
+                let g = g.as_str().expect("hex");
+                all.push(json!(self.messages("alice", g)));
             }
         }
         all
@@ -111,7 +111,8 @@ impl World {
 /// What the agent hears: `wait_events` from `since` on.
 async fn hears(w: &World, by: Option<AgentId>, since: u64) -> Vec<Value> {
     let p = parse_params(Some(&raw(&json!({"since": since, "limit": 1000})))).expect("params");
-    let v = events::wait(&w.d, by.as_ref(), p).await.expect("events");
+    let v = events::wait(&w.d, by.as_ref(), p).await;
+    let v = as_described("wait_events", v).expect("events");
     let all = v["events"].as_array().expect("list");
     let of = |e: &&Value| {
         e["type"]
@@ -170,9 +171,7 @@ fn ap1_nothing_happens_before_the_yes() {
     let alice = w.npub("alice");
     assert!(w.texts("bob", &alice).is_empty());
     let list = w.owner("approvals.list", json!({})).expect("list");
-    let got: Vec<&str> = list
-        .as_array()
-        .expect("list")
+    let got: Vec<&str> = rows(&list)
         .iter()
         .map(|r| r["id"].as_str().expect("id"))
         .collect();
@@ -195,7 +194,8 @@ fn ap1_nothing_happens_before_the_yes() {
         let mut hers = w.owner(method, p);
         if method == "contacts.list" {
             // (what the owner has read is the owner's alone, P5.5)
-            for c in hers.as_mut().expect("list").as_array_mut().expect("list") {
+            let hers = &mut hers.as_mut().expect("list")["contacts"];
+            for c in hers.as_array_mut().expect("list") {
                 c.as_object_mut().expect("one").remove("unread");
             }
         }
@@ -267,10 +267,7 @@ fn ap2_a_yes() {
     let (alice, bob) = (w.npub("alice"), w.npub("bob"));
     assert_eq!(w.texts("bob", &alice), ["asked first"]);
     let contacts = w.owner("contacts.list", json!({})).expect("contacts");
-    let of = |npub: &str| {
-        let l = contacts.as_array().expect("list");
-        l.iter().find(|c| c["npub"] == npub).cloned()
-    };
+    let of = |npub: &str| rows(&contacts).iter().find(|c| c["npub"] == npub).cloned();
     assert_eq!(of(&bob).expect("bob")["petname"], "Bobby");
     assert!(of(&w.npub("dave")).is_some(), "his invitation was used");
     let blocked = w
@@ -368,13 +365,8 @@ fn ap3_a_no() {
     w.run(HOUR);
     let alice = w.npub("alice");
     assert!(w.texts("bob", &alice).is_empty());
-    assert_eq!(
-        w.owner("invite.list", json!({}))
-            .expect("list")
-            .as_array()
-            .map(Vec::len),
-        Some(1)
-    );
+    let l = w.owner("invite.list", json!({})).expect("list");
+    assert_eq!(rows(&l).len(), 1);
 }
 
 /// AP4: between the question and the yes the token or the right has ended,
@@ -462,7 +454,7 @@ fn ap4_only_while_the_right_stands() {
     let v = w.yes(&all);
     assert_eq!(
         (&v["state"], &v["reason"]),
-        (&json!("failed"), &json!("former_conversation"))
+        (&json!("failed"), &json!("conversation_closed"))
     );
     let v = w.yes(&one);
     assert_eq!(
@@ -614,7 +606,7 @@ fn ap6_who_decides() {
     assert_eq!(line(r), unknown);
     let ids = |v: Answer| -> Vec<String> {
         let v = v.expect("list");
-        let l = v.as_array().expect("list").iter();
+        let l = rows(&v).iter();
         l.map(|r| r["id"].as_str().expect("id").to_owned())
             .collect()
     };
@@ -701,7 +693,7 @@ fn ap7_one_list() {
         line(w.agent(&decides, "approvals.list", json!({}))),
         line(Ok(list.clone()))
     );
-    let rows = list.as_array().expect("list").clone();
+    let rows = rows(&list).clone();
     let of =
         |kind: &str| -> Vec<Value> { rows.iter().filter(|r| r["kind"] == kind).cloned().collect() };
     let [carol, dave, erin] = ["carol", "dave", "erin"].map(|p| w.npub(p));
@@ -900,7 +892,7 @@ async fn ap9_an_end() {
         let l = w
             .owner("approvals.list", json!({"settled": settled}))
             .expect("list");
-        l.as_array().expect("list").len()
+        rows(&l).len()
     };
     assert_eq!((waiting(&mut w, false), waiting(&mut w, true)), (0, 2));
     gate.tidy_approvals(w.net.now + 14 * DAY * 1000);
@@ -1080,6 +1072,36 @@ fn ap12_asked_again() {
     assert_ne!(i, k);
 }
 
+/// SF13: what waits for a yes takes up 1 MiB for an agent and 4 MiB in all; a
+/// decision makes room.
+#[test]
+fn sf13_bytes_that_wait() {
+    let mut w = World::with_contacts(&["bob"], 923);
+    let bob = w.npub("bob");
+    let text = |bytes: usize| json!({"to": bob, "text": "x".repeat(bytes)});
+    let full = |r: &Answer| assert_eq!(refusal(r), ("refused", Some("approvals_full")));
+    let agents = ["a", "b", "c", "d", "e"].map(|n| w.token(n, &[("?send", "all")], 600));
+    let mut ids = Vec::new();
+    for a in &agents[..4] {
+        for _ in 0..5 {
+            ids.push(w.waits(a, "send_message", text(200_000)));
+        }
+        // the limit of what it writes is another one
+        *w.d.agents.ahead.lock().expect("clock") += std::time::Duration::from_secs(60);
+        full(&w.agent(a, "send_message", text(200_000)));
+    }
+    // four times 1 000 000 and some wait: not one more, whoever asks
+    full(&w.agent(&agents[4], "send_message", text(200_000)));
+    let short = w.waits(&agents[4], "send_message", text(100_000));
+    w.says(&ids[0], false).expect("no");
+    ids[0] = w.waits(&agents[4], "send_message", text(200_000));
+    full(&w.agent(&agents[4], "send_message", text(200_000)));
+    // one of its own: the first agent has room for it, and all have
+    w.says(&short, false).expect("no");
+    w.says(&ids[1], false).expect("no");
+    w.waits(&agents[0], "send_message", text(200_000));
+}
+
 /// AP18: no agent can make the list so long that nobody can read it. It shows
 /// the beginning of a long text and says so; the whole text is shown by its
 /// id. What the node would refuse for its length does not wait.
@@ -1099,9 +1121,8 @@ fn ap18_long_calls() {
     let list = w.owner("approvals.list", json!({})).expect("list");
     let len = serde_json::to_vec(&list).expect("json").len();
     assert!(len < inim_ipc::MAX_LINE / 4, "{len} bytes");
-    let rows = list.as_array().expect("list");
-    assert_eq!(rows.len(), 64);
-    for (k, r) in rows.iter().enumerate() {
+    assert_eq!(rows(&list).len(), 64);
+    for (k, r) in rows(&list).iter().enumerate() {
         let part: String = long(k % 16).chars().take(500).collect();
         let want = json!({"text": part, "untrusted": true, "cut": true});
         assert_eq!((&r["id"], &r["call"]), (&json!(ids[k]), &want));
@@ -1121,8 +1142,9 @@ fn ap18_long_calls() {
     let just = json!({"npub": stranger(9), "note": "п".repeat(500)});
     w.waits(&asks, "search.start", just.clone());
     let list = w.owner("approvals.list", json!({})).expect("list");
-    assert_eq!(list[0]["call"]["note"], just["note"]);
-    assert!(list[0]["call"]["cut"].is_null());
+    let call = &rows(&list)[0]["call"];
+    assert_eq!(call["note"], just["note"]);
+    assert!(call["cut"].is_null());
     // the same answer as to an agent that need not ask
     let text = json!({"to": bob, "text": "x".repeat(inim_node::MAX_APP_PAYLOAD)});
     let note = json!({"npub": stranger(8), "note": "x".repeat(9_000)});
@@ -1157,8 +1179,7 @@ fn ap18_the_last_hundred() {
     let waits = w.waits(&a, "invite.create", json!({}));
     let ids = |v: Answer| -> Vec<Value> {
         let v = v.expect("list");
-        let rows = v.as_array().expect("list");
-        rows.iter().map(|r| r["id"].clone()).collect()
+        rows(&v).iter().map(|r| r["id"].clone()).collect()
     };
     let all = json!({"settled": true});
     let seen = ids(w.owner("approvals.list", all.clone()));

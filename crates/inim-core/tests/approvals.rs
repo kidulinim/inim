@@ -227,6 +227,59 @@ fn ap10_how_many_wait() {
     assert!(live.into_iter().zip(all).all(same));
 }
 
+/// SF13: what waits is as long as the texts are, whatever is in them and
+/// however JSON writes them: to the last byte.
+#[test]
+fn sf13_how_long_they_are() {
+    use inim_core::approvals::{MAX_BYTES, MAX_BYTES_EACH};
+    let c = db();
+    let ask = |a: &AgentId, text: &str| {
+        let params = serde_json::json!({"to": "b", "text": text}).to_string();
+        let ask = Ask {
+            agent: a,
+            method: "send_message",
+            capability: "send",
+            conversation: None,
+            peer: None,
+            params: &params,
+            key: None,
+        };
+        approvals::ask(&c, NOW, &ask, |_| ("approval.required", "{}".into()))
+    };
+    let parts = ["x", "é", "\u{1}", "\u{0}", "\\u0000", "\"", "\u{1f600}\n"];
+    for (k, part) in parts.iter().enumerate() {
+        let a = agent(&c, &format!("a{k}"));
+        let text = |bytes: usize| {
+            let mut t = part.repeat(bytes / part.len());
+            t.push_str(&"y".repeat(bytes - t.len()));
+            t
+        };
+        let first = ask(&a, &text(MAX_BYTES_EACH - 7)).expect("almost all");
+        let second = ask(&a, &text(7)).expect("the rest");
+        let r = ask(&a, "z");
+        assert!(
+            matches!(r, Err(CoreError::Refused("approvals_full"))),
+            "{part:?}"
+        );
+        for id in [first.id, second.id] {
+            assert!(ends(&c, NOW, id, State::Rejected));
+        }
+        ask(&a, "z").expect("room again");
+    }
+    // and of all together: a byte of each of those waits, and four more agents
+    let mut left = MAX_BYTES - parts.len();
+    for k in 0..4 {
+        let a = agent(&c, &format!("b{k}"));
+        let long = left.min(MAX_BYTES_EACH - 1);
+        ask(&a, &"x".repeat(long)).expect("room");
+        left -= long;
+    }
+    assert_eq!(left, 0);
+    let last = agent(&c, "last");
+    let r = ask(&last, "z");
+    assert!(matches!(r, Err(CoreError::Refused("approvals_full"))));
+}
+
 /// AP18: what became of an agent's calls is known of its last 256, however
 /// fast it asks and takes back; what waits stays, and so do those of others.
 #[test]

@@ -41,13 +41,91 @@ pub const MAX_LINE: usize = 1 << 20;
 /// parameters are deserialized once, straight into zeroizing structs.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct IncomingRequest {
-    pub jsonrpc: String,
+struct IncomingRequest {
+    jsonrpc: String,
+    /// `None`: there is none. One that is null is there.
+    #[serde(default, deserialize_with = "there")]
+    id: Option<Box<RawValue>>,
+    method: String,
     #[serde(default)]
-    pub id: Option<Value>,
+    params: Option<Box<RawValue>>,
+}
+
+fn there<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(d).map(Some)
+}
+
+/// A call. Its `id` goes back as it came, to the last digit.
+#[derive(Debug)]
+pub struct Request {
+    pub id: Box<RawValue>,
     pub method: String,
-    #[serde(default)]
     pub params: Option<Box<RawValue>>,
+}
+
+/// A line that is no call.
+#[derive(Debug)]
+pub enum NoCall {
+    /// What to answer, and to which `id`: null if none can be read.
+    Wrong(Box<RawValue>, RpcError),
+    /// Without an `id` it is a notification, here of what method, and JSON-RPC
+    /// allows no answer to one. INIM does nothing that nobody would hear of.
+    Notification(String),
+}
+
+impl Request {
+    /// Reads a line as JSON-RPC 2.0 has it.
+    pub fn read(line: &[u8]) -> Result<Request, NoCall> {
+        /// For the answer to what is JSON and no call.
+        #[derive(Deserialize)]
+        struct OnlyId<'a> {
+            #[serde(borrow, default)]
+            id: Option<&'a RawValue>,
+        }
+        let not = |id: Option<&RawValue>, why: String| {
+            let id = id.filter(|id| is_id(id)).unwrap_or(RawValue::NULL);
+            Err(NoCall::Wrong(id.to_owned(), RpcError::invalid_request(why)))
+        };
+        let why = match serde_json::from_slice::<IncomingRequest>(line) {
+            Ok(r) if r.jsonrpc != "2.0" => {
+                return not(r.id.as_deref(), "jsonrpc has to be \"2.0\"".into());
+            }
+            Ok(r) => {
+                return match r.id {
+                    None => Err(NoCall::Notification(r.method)),
+                    Some(id) if is_id(&id) => Ok(Request {
+                        id,
+                        method: r.method,
+                        params: r.params,
+                    }),
+                    Some(_) => not(
+                        None,
+                        format!("id has to be a string or a number of at most {MAX_ID} bytes"),
+                    ),
+                };
+            }
+            Err(e) => e,
+        };
+        let text = std::str::from_utf8(line).ok();
+        if text.is_none_or(|t| serde_json::from_str::<serde::de::IgnoredAny>(t).is_err()) {
+            let id = RawValue::NULL.to_owned();
+            return Err(NoCall::Wrong(id, RpcError::parse_error()));
+        }
+        if line.trim_ascii_start().starts_with(b"[") {
+            return not(None, "one call a line; there are no batches".into());
+        }
+        let id = serde_json::from_slice::<OnlyId>(line).ok();
+        not(id.and_then(|i| i.id), format!("this is no call: {why}"))
+    }
+}
+
+/// The longest `id`: it goes back with every answer.
+pub const MAX_ID: usize = 256;
+
+/// An `id` is a string or a number.
+fn is_id(id: &RawValue) -> bool {
+    let id = id.get().as_bytes();
+    id.len() <= MAX_ID && matches!(id.first(), Some(b'"' | b'-' | b'0'..=b'9'))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -77,12 +155,21 @@ pub struct RpcError {
     pub data: Option<Box<ErrorData>>,
 }
 
+/// The longest `message`, in bytes: some of them repeat what they are about.
+const MAX_SAID: usize = 1_000;
+
 impl RpcError {
     /// Application error with a stable machine code.
     pub fn app(code: &str, message: impl Into<String>) -> Self {
+        let mut message = message.into();
+        if message.len() > MAX_SAID {
+            let whole = |n: &usize| message.is_char_boundary(*n);
+            message.truncate((0..=MAX_SAID).rfind(whole).unwrap_or(0));
+            message.push('…');
+        }
         RpcError {
             code: rpc_code(code),
-            message: message.into(),
+            message,
             data: Some(Box::new(ErrorData {
                 code: code.to_owned(),
                 retry_after_s: None,
@@ -149,6 +236,16 @@ impl RpcError {
         e
     }
 
+    /// What `inim agent` answers when inimd does not: `not_sent`, or
+    /// `connection_lost` if nobody can say whether the call was carried out.
+    pub fn unavailable(reason: &str, message: impl Into<String>, retry_after_s: u64) -> Self {
+        let mut e = RpcError::retry_after("unavailable", message, retry_after_s);
+        if let Some(d) = e.data.as_mut() {
+            d.reason = Some(reason.to_owned());
+        }
+        e
+    }
+
     /// Too much, too fast; or, with `locked`, come back later.
     pub fn retry_after(code: &str, message: impl Into<String>, seconds: u64) -> Self {
         let mut e = RpcError::app(code, message);
@@ -199,65 +296,27 @@ pub fn rpc_code(app: &str) -> i64 {
         "permission_denied" => -31022,
         "idempotency_conflict" => -31023,
         "approval_required" => -31024,
+        "unavailable" => -31025,
         _ => -31000,
     }
 }
 
-/// Every stable error code this API version can return.
-pub const ERROR_CODES: &[&str] = &[
-    "parse_error",
-    "invalid_request",
-    "method_not_found",
-    "invalid_params",
-    "internal",
-    "unauthorized",
-    "locked",
-    "not_initialized",
-    "already_initialized",
-    "already_unlocked",
-    "bad_secret",
-    "rate_limited",
-    "wrong_unlock_method",
-    "keyfile_insecure",
-    "identity_exists",
-    "no_identity",
-    "confirmation_required",
-    "profile_header_invalid",
-    "schema_too_new",
-    "storage_integrity",
-    "sqlcipher_unavailable",
-    "unsupported",
-    "storage",
-    "io",
-    "no_router",
-    "refused",
-    "not_found",
-    "no_conversation",
-    "ambiguous_conversation",
-    "node_failed",
-    "access_revoked",
-    "engine",
-    "permission_denied",
-    "idempotency_conflict",
-    "approval_required",
-];
-
 #[derive(Debug, Serialize)]
 struct OkResponse<'a> {
     jsonrpc: &'static str,
-    id: &'a Value,
+    id: &'a RawValue,
     result: &'a Value,
 }
 
 #[derive(Debug, Serialize)]
 struct ErrResponse<'a> {
     jsonrpc: &'static str,
-    id: &'a Value,
+    id: &'a RawValue,
     error: &'a RpcError,
 }
 
 /// Serialized response line (with the trailing newline).
-pub fn response_line(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
+pub fn response_line(id: &RawValue, result: Result<Value, RpcError>) -> Vec<u8> {
     let mut v = match &result {
         Ok(r) => serde_json::to_vec(&OkResponse {
             jsonrpc: "2.0",
@@ -280,323 +339,10 @@ pub fn response_line(id: &Value, result: Result<Value, RpcError>) -> Vec<u8> {
 
 // ---- methods ---------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct MethodSpec {
-    pub name: &'static str,
-    pub mutating: bool,
-    /// Parameters carry secrets: never logged, zeroized after use.
-    pub secret_params: bool,
-    pub summary: &'static str,
-}
-
-/// Phase 2 methods (names from spec §11 where it has them).
-pub const METHODS: &[MethodSpec] = &[
-    MethodSpec {
-        name: "hello",
-        mutating: false,
-        secret_params: true,
-        summary: "authenticate with the owner token or an agent's; returns API version and state",
-    },
-    MethodSpec {
-        name: "describe",
-        mutating: false,
-        secret_params: false,
-        summary: "methods and error codes of this API version",
-    },
-    MethodSpec {
-        name: "info",
-        mutating: false,
-        secret_params: false,
-        summary: "app, profile, unlock mode, identity, storage, transport, transit, groups",
-    },
-    MethodSpec {
-        name: "initialize",
-        mutating: true,
-        secret_params: true,
-        summary: "create the profile: unlock mode, database, header",
-    },
-    MethodSpec {
-        name: "unlock",
-        mutating: true,
-        secret_params: true,
-        summary: "open the database (passphrase, key material, or the header's key file)",
-    },
-    MethodSpec {
-        name: "lock",
-        mutating: true,
-        secret_params: false,
-        summary: "close the database and drop key material",
-    },
-    MethodSpec {
-        name: "generate_identity",
-        mutating: true,
-        secret_params: false,
-        summary: "create a new Nostr identity (once per profile)",
-    },
-    MethodSpec {
-        name: "import_identity",
-        mutating: true,
-        secret_params: true,
-        summary: "import an nsec (once per profile; npub becomes linkable)",
-    },
-    MethodSpec {
-        name: "export_identity",
-        mutating: false,
-        secret_params: false,
-        summary: "return the nsec; requires confirm=true; audited",
-    },
-    MethodSpec {
-        name: "get_own_profile",
-        mutating: false,
-        secret_params: false,
-        summary: "the profile's npub and origin",
-    },
-    MethodSpec {
-        name: "list_audit_log",
-        mutating: false,
-        secret_params: false,
-        summary: "recent security-relevant actions (no secrets)",
-    },
-    MethodSpec {
-        name: "shutdown",
-        mutating: true,
-        secret_params: false,
-        summary: "lock the profile and stop the daemon",
-    },
-    // Phase 4 WP5b: the node inside inimd (docs/plans/p4-node-host.md);
-    // names after spec §10.2 / §10.3, frozen in Phase 6.
-    m(
-        "invite.create",
-        true,
-        "a one-time invitation: its id and inim://i/… URI",
-    ),
-    m(
-        "invite.list",
-        false,
-        "my one-time invitations and their states",
-    ),
-    m(
-        "invite.preview",
-        false,
-        "what an inim://i/… URI says (name unverified), before using it",
-    ),
-    m(
-        "invite.accept",
-        true,
-        "use an invitation: the enrollment request goes to its inviter",
-    ),
-    m("invite.state", false, "the state of one of my invitations"),
-    m(
-        "invite.revoke",
-        true,
-        "revoke one of my one-time invitations before it is used",
-    ),
-    m(
-        "enrollment.state",
-        false,
-        "the state of my request on someone's invitation",
-    ),
-    m(
-        "enrollment.sas",
-        false,
-        "the six digits to compare by voice with a new contact",
-    ),
-    m(
-        "requests.list",
-        false,
-        "requests waiting for my decision (ask invitations, link queues)",
-    ),
-    m("requests.accept", true, "accept a waiting request"),
-    m(
-        "requests.reject",
-        true,
-        "reject a waiting request (nothing is sent)",
-    ),
-    m(
-        "link.create",
-        true,
-        "a public contact link (multi-use, revocable)",
-    ),
-    m("link.list", false, "my public links and their queues"),
-    m("link.revoke", true, "revoke a public link"),
-    m(
-        "search.start",
-        true,
-        "look for a person by npub: leaves a request in that person's box",
-    ),
-    m(
-        "search.list",
-        false,
-        "the people I look for, and where my request stands",
-    ),
-    m(
-        "search.now",
-        true,
-        "both are online: my request goes out again, for half an hour also where it is seen at once",
-    ),
-    m("search.withdraw", true, "stop looking for a person"),
-    m(
-        "box.reading",
-        true,
-        "read or set whether my own box is read by itself (off, daily, hourly); off: nobody finds me by npub",
-    ),
-    m(
-        "box.screen",
-        true,
-        "my npub or my requests are on the screen: my box is read at once and every two minutes, for a quarter of an hour",
-    ),
-    m(
-        "box.npub_copied",
-        true,
-        "I copied my npub: my box is read every two minutes for half an hour",
-    ),
-    m(
-        "blocklist.add",
-        true,
-        "block an npub (revokes it if it is a contact)",
-    ),
-    m("blocklist.remove", true, "unblock an npub"),
-    m("blocklist.list", false, "blocked npubs"),
-    m(
-        "contacts.list",
-        false,
-        "contacts: npub, lane, petname, profile name (unverified)",
-    ),
-    m(
-        "contacts.rename",
-        true,
-        "set a contact's petname (local only)",
-    ),
-    m(
-        "contacts.revoke",
-        true,
-        "revoke a contact's access; typed result follows in events",
-    ),
-    m(
-        "contacts.revocation",
-        false,
-        "the typed result of a contact's revocation",
-    ),
-    m(
-        "send_message",
-        true,
-        "send a text to a contact or a group; with an idempotency_key once, however often it is called",
-    ),
-    m(
-        "messages.list",
-        false,
-        "messages of a conversation (never consumed)",
-    ),
-    m(
-        "messages.withdraw",
-        true,
-        "take back a message of mine: it goes to nobody any more; says who has it or may have it",
-    ),
-    m(
-        "messages.read",
-        true,
-        "the user has read a conversation, up to a message; its authors are told if the user wants that",
-    ),
-    m(
-        "receipts.policy",
-        true,
-        "read or set whether contacts are told what was read (on, off; for all or for one)",
-    ),
-    m(
-        "wait_events",
-        false,
-        "events after a cursor, which outlives inimd; long-polls up to timeout_ms; last: where to begin",
-    ),
-    m(
-        "offers.policy",
-        true,
-        "read or set the transport.offer policy (auto, ask, never)",
-    ),
-    m(
-        "offers.list",
-        false,
-        "transport offers waiting for my decision (ask)",
-    ),
-    m("offers.accept", true, "accept a waiting transport offer"),
-    m("offers.refuse", true, "refuse a waiting transport offer"),
-    // Phase 6 patch P6.1 (ADR-015): agents, for the owner alone.
-    m(
-        "agents.create",
-        true,
-        "a token for a program, with its rights; the token is shown once",
-    ),
-    m(
-        "agents.list",
-        false,
-        "agents: rights, ends, connections; never a token",
-    ),
-    m("agents.grant", true, "give an agent one more right"),
-    m(
-        "agents.revoke",
-        true,
-        "revoke one right of an agent, or its token: its connections end",
-    ),
-    m("agents.renew", true, "set a new end for an agent's token"),
-    m(
-        "agents.policy",
-        true,
-        "what agents of this profile may do at all: invitations that accept whoever uses them; without a parameter it only reads",
-    ),
-    // Phase 6 patch P6.3a (ADR-015 §9): what waits for a yes.
-    m(
-        "approvals.list",
-        false,
-        "what waits for a decision: requests, transport offers, calls of agents; an agent sees its own calls",
-    ),
-    m(
-        "approvals.state",
-        false,
-        "what became of a call that had to wait",
-    ),
-    m(
-        "approvals.resolve",
-        true,
-        "yes or no to a request, an offer or a call of an agent",
-    ),
-    m(
-        "approvals.withdraw",
-        true,
-        "an agent takes back a call of its own that still waits",
-    ),
-];
-
-const fn m(name: &'static str, mutating: bool, summary: &'static str) -> MethodSpec {
-    MethodSpec {
-        name,
-        mutating,
-        secret_params: false,
-        summary,
-    }
-}
-
-pub fn method_spec(name: &str) -> Option<&'static MethodSpec> {
-    METHODS.iter().find(|m| m.name == name)
-}
-
-/// The methods as `describe` lists them: with who may call each
-/// (`capabilities`: `["owner"]`, `[]` for every agent, or those of which one
-/// is enough), and whether it waits for a yes when that right is one that asks
-/// (`asks`).
-pub fn methods_json() -> Vec<Value> {
-    METHODS
-        .iter()
-        .map(|m| {
-            serde_json::json!({
-                "name": m.name,
-                "mutating": m.mutating,
-                "secret_params": m.secret_params,
-                "summary": m.summary,
-                "capabilities": agents::need(m.name).names(),
-                "asks": agents::waits(m.name),
-            })
-        })
-        .collect()
-}
+pub mod api;
+pub mod schema;
+pub use api::METHODS;
+pub use schema::{MethodSpec, method_spec};
 
 // ---- parameters --------------------------------------------------------------
 
@@ -606,6 +352,36 @@ pub struct HelloParams {
     pub token: String,
     #[serde(default)]
     pub client: String,
+    /// The version the caller was written for.
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub api_version: Option<u32>,
+}
+
+/// `describe`: these methods alone.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DescribeParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub methods: Option<Vec<String>>,
+}
+
+/// What every list takes, besides what it takes itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageParams {
+    /// `next` of the last answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -618,7 +394,11 @@ pub struct InitializeParams {
     /// keyfile / fd: absolute path of the key file the daemon creates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyfile: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub lock_timeout_s: Option<u64>,
 }
 
@@ -648,22 +428,23 @@ pub struct ExportIdentityParams {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AuditParams {
-    #[serde(default)]
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct NoParams {}
 
 pub mod agents;
 mod node;
+pub mod number;
 pub use node::*;
 
 /// Parses `params` (absent = `{}`) into `T`.
 pub fn parse_params<T: for<'de> Deserialize<'de>>(raw: Option<&RawValue>) -> Result<T, RpcError> {
     let s = raw.map_or("{}", RawValue::get);
+    if !s.starts_with('{') {
+        // serde would take a list by the order of the fields, which nobody
+        // has promised
+        return Err(RpcError::invalid_params(
+            "params is an object: parameters go by their names",
+        ));
+    }
     serde_json::from_str(s).map_err(|e| RpcError::invalid_params(e.to_string()))
 }
 
@@ -754,6 +535,18 @@ struct InResponse {
     error: Option<RpcError>,
 }
 
+/// The rows of an answer that is a list ([`PageParams`]).
+pub fn list_of(answer: &Value) -> &[Value] {
+    let lists = answer.as_object().into_iter().flatten();
+    let mut lists = lists.filter_map(|(_, v)| v.as_array());
+    lists.next().map_or(&[], Vec::as_slice)
+}
+
+fn list_mut(answer: &mut Value) -> Option<&mut Vec<Value>> {
+    let o = answer.as_object_mut()?;
+    o.values_mut().find_map(Value::as_array_mut)
+}
+
 impl Client {
     pub fn connect(socket: &Path, timeout: Duration) -> Result<Self, ClientError> {
         let s = UnixStream::connect(socket).map_err(ClientError::Connect)?;
@@ -765,6 +558,29 @@ impl Client {
             reader: BufReader::new(r),
             next_id: 1,
         })
+    }
+
+    /// Sends a line as it is. If it fails, inimd has not got it whole, and does
+    /// nothing: so it is with a connection inimd has closed.
+    pub fn send_line(&mut self, line: &[u8]) -> std::io::Result<()> {
+        self.writer.write_all(line)
+    }
+
+    /// The next line of inimd, as it is.
+    pub fn next_line(&mut self) -> Result<Vec<u8>, ClientError> {
+        let mut buf = Vec::new();
+        let n = (&mut self.reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            return Err(ClientError::Protocol("daemon closed the connection".into()));
+        }
+        if buf.len() > MAX_LINE || buf.last() != Some(&b'\n') {
+            return Err(ClientError::Protocol(
+                "response line too long or cut".into(),
+            ));
+        }
+        Ok(buf)
     }
 
     /// Sends one request and waits for its response.
@@ -784,21 +600,9 @@ impl Client {
         if line.len() > MAX_LINE {
             return Err(ClientError::Protocol("request too large".into()));
         }
-        self.writer.write_all(&line)?;
-        let mut buf = Vec::new();
-        let n = (&mut self.reader)
-            .take(MAX_LINE as u64 + 1)
-            .read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            return Err(ClientError::Protocol("daemon closed the connection".into()));
-        }
-        if buf.len() > MAX_LINE || buf.last() != Some(&b'\n') {
-            return Err(ClientError::Protocol(
-                "response line too long or cut".into(),
-            ));
-        }
-        let resp: InResponse =
-            serde_json::from_slice(&buf).map_err(|e| ClientError::Protocol(e.to_string()))?;
+        self.send_line(&line)?;
+        let resp: InResponse = serde_json::from_slice(&self.next_line()?)
+            .map_err(|e| ClientError::Protocol(e.to_string()))?;
         if resp.id.as_u64() != Some(id) {
             return Err(ClientError::Protocol("response id mismatch".into()));
         }
@@ -809,10 +613,42 @@ impl Client {
         }
     }
 
+    /// A list from its beginning, page after page, up to `most` rows: the
+    /// answer one page with all of them would be.
+    pub fn list<P: Serialize>(
+        &mut self,
+        method: &str,
+        params: &P,
+        most: usize,
+    ) -> Result<Value, ClientError> {
+        let broken = |e: String| ClientError::Protocol(e);
+        let mut p = serde_json::to_value(params).map_err(|e| broken(e.to_string()))?;
+        let mut whole = Value::Null;
+        loop {
+            if most < usize::MAX {
+                p["limit"] = Value::from(most - list_of(&whole).len());
+            }
+            let mut v = self.call(method, &p)?;
+            let next = v["next"].clone();
+            if let Some(whole) = list_mut(&mut whole) {
+                let page = list_mut(&mut v).ok_or_else(|| broken("no list".into()))?;
+                whole.append(page);
+            } else {
+                whole = v;
+            }
+            whole["next"] = next.clone();
+            if next.is_null() || list_of(&whole).len() >= most {
+                return Ok(whole);
+            }
+            p["after"] = next;
+        }
+    }
+
     pub fn hello(&mut self, token: &str, client: &str) -> Result<Value, ClientError> {
         let p = HelloParams {
             token: token.to_owned(),
             client: client.to_owned(),
+            api_version: Some(API_VERSION),
         };
         self.call("hello", &p)
     }
@@ -829,7 +665,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), METHODS.len());
         for c in ["locked", "bad_secret", "unauthorized", "invalid_params"] {
-            assert!(ERROR_CODES.contains(&c));
+            assert!(api::ERRORS.iter().any(|e| e.code == c));
             assert_ne!(rpc_code(c), -31000);
         }
     }
@@ -840,18 +676,19 @@ mod tests {
     #[test]
     fn ag20_error_numbers() {
         const NAMES: &str = "parse_error invalid_request method_not_found invalid_params internal
-            unauthorized locked not_initialized already_initialized already_unlocked bad_secret
+            unauthorized locked not_initialized already_initialized bad_secret
             rate_limited wrong_unlock_method keyfile_insecure identity_exists no_identity
             confirmation_required profile_header_invalid schema_too_new storage_integrity
             sqlcipher_unavailable unsupported storage io no_router refused not_found
             no_conversation ambiguous_conversation node_failed access_revoked engine
-            permission_denied idempotency_conflict approval_required";
-        assert_eq!(ERROR_CODES, NAMES.split_whitespace().collect::<Vec<_>>());
+            permission_denied idempotency_conflict approval_required unavailable";
+        let codes: Vec<&str> = api::ERRORS.iter().map(|e| e.code).collect();
+        assert_eq!(codes, NAMES.split_whitespace().collect::<Vec<_>>());
         let standard = [-32700, -32600, -32601, -32602, -32603];
-        for (c, want) in ERROR_CODES.iter().zip(standard) {
+        for (c, want) in codes.iter().zip(standard) {
             assert_eq!(rpc_code(c), want, "{c}");
         }
-        for c in &ERROR_CODES[standard.len()..] {
+        for c in &codes[standard.len()..] {
             let n = rpc_code(c);
             assert!(!(-32768..=-32000).contains(&n), "{c}: {n}");
         }
@@ -861,6 +698,7 @@ mod tests {
             ("permission_denied", -31022),
             ("idempotency_conflict", -31023),
             ("approval_required", -31024),
+            ("unavailable", -31025),
         ] {
             assert_eq!(rpc_code(c), n, "{c}");
         }
@@ -868,13 +706,14 @@ mod tests {
 
     #[test]
     fn response_shapes() {
-        let ok = response_line(&Value::from(1), Ok(serde_json::json!({"state":"locked"})));
+        let one = RawValue::from_string("1".into()).expect("raw");
+        let ok = response_line(&one, Ok(serde_json::json!({"state":"locked"})));
         assert_eq!(
             std::str::from_utf8(&ok).expect("utf8"),
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"state\":\"locked\"}}\n"
         );
         let e = response_line(
-            &Value::Null,
+            RawValue::NULL,
             Err(RpcError::app("locked", "the profile is locked")),
         );
         let v: Value = serde_json::from_slice(&e).expect("json");
@@ -892,8 +731,7 @@ mod tests {
 
     #[test]
     fn request_rejects_unknown_fields() {
-        let r: Result<IncomingRequest, _> =
-            serde_json::from_str(r#"{"jsonrpc":"2.0","id":1,"method":"info","x":1}"#);
+        let r = Request::read(br#"{"jsonrpc":"2.0","id":1,"method":"info","x":1}"#);
         assert!(r.is_err());
     }
 

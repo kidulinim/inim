@@ -189,13 +189,9 @@ fn holds(a: &mut Alice, d: Daemon, convs: &[String; 2], told: &[Told]) -> String
     let mut o = d.owner();
     let mut gone = 0;
     for (k, conv) in convs.iter().enumerate() {
-        let l = o.ok(
-            "messages.list",
-            json!({"conv": conv, "limit": 1000, "service": false}),
-        );
-        let hers: Vec<String> = l["messages"]
-            .as_array()
-            .expect("list")
+        let p = json!({"conv": conv, "limit": 200, "service": false, "after": 0});
+        let l = o.rows("messages.list", p, "after");
+        let hers: Vec<String> = l
             .iter()
             .filter(|m| m["direction"] == "out")
             .map(|m| m["text"].as_str().expect("text").to_owned())
@@ -220,7 +216,8 @@ fn holds(a: &mut Alice, d: Daemon, convs: &[String; 2], told: &[Told]) -> String
     // the petname somebody set last, and nobody's half
     let names: BTreeSet<&String> = told.iter().flat_map(|t| &t.petnames).collect();
     let l = o.ok("contacts.list", json!({}));
-    let now = l[0]["petname"].as_str().expect("petname").to_owned();
+    let now = &l["contacts"][0]["petname"];
+    let now = now.as_str().expect("petname").to_owned();
     assert!(names.contains(&now), "{now}");
     // her events: each text once, in order
     let mut since = 0;

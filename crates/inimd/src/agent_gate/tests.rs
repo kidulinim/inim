@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use inim_ipc::WaitEventsParams;
-use inim_ipc::agents::{CAPABILITIES, Form};
+
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 
 use super::*;
@@ -13,8 +13,7 @@ use crate::events;
 use crate::world::*;
 
 fn ids(list: &Value) -> Vec<String> {
-    list.as_array()
-        .expect("list")
+    rows(list)
         .iter()
         .map(|r| r["id"].as_str().expect("id").to_owned())
         .collect()
@@ -121,7 +120,8 @@ fn ag5_read_scope() {
     let l = w
         .agent(&reader, "contacts.list", json!({}))
         .expect("contacts");
-    assert_eq!(l.as_array().map(Vec::len), Some(1), "{l}");
+    let l = rows(&l);
+    assert_eq!(l.len(), 1, "{l:?}");
     assert_eq!(
         (&l[0]["npub"], &l[0]["conversations"]),
         (&json!(bob), &json!([gb]))
@@ -151,7 +151,7 @@ fn ag5_read_scope() {
         .expect("contacts");
     // (but for how much of it the owner has not read, P5.5)
     let mut hers = w.owner("contacts.list", json!({})).expect("contacts");
-    for c in hers.as_array_mut().expect("list") {
+    for c in hers["contacts"].as_array_mut().expect("list") {
         assert!(c.as_object_mut().expect("one").remove("unread").is_some());
     }
     assert_eq!(l, hers);
@@ -246,13 +246,14 @@ fn ag7_contact_added_again() {
             .expect("request");
         w.run(2 * MIN);
         let rs = w.owner("requests.list", json!({})).expect("requests");
-        assert_eq!(rs[0]["npub"], bob.as_str(), "{rs}");
-        w.owner("requests.accept", json!({"id": rs[0]["id"], "npub": bob}))
+        let r = &rows(&rs)[0];
+        assert_eq!(r["npub"], bob.as_str(), "{rs}");
+        w.owner("requests.accept", json!({"id": r["id"], "npub": bob}))
             .expect("accepted");
 
         // Bob is a contact again, his new conversation is not there yet
         let contacts = w.owner("contacts.list", json!({})).expect("contacts");
-        assert_eq!(contacts[0]["npub"], bob.as_str(), "{contacts}");
+        assert_eq!(rows(&contacts)[0]["npub"], bob.as_str(), "{contacts}");
         assert_eq!(w.conversations("alice", "bob"), std::slice::from_ref(&old));
         let text = |to: &str| json!({"to": to, "text": "between"});
         let r = w.agent(&all, "send_message", text(&bob));
@@ -268,7 +269,7 @@ fn ag7_contact_added_again() {
             Some("no_conversation")
         );
         let r = w.agent(&all, "send_message", text(&old));
-        assert_eq!(refusal(&r), ("refused", Some("former_conversation")));
+        assert_eq!(refusal(&r), ("refused", Some("conversation_closed")));
         for to in [&bob, &old] {
             let r = w.agent(&one, "send_message", text(to));
             assert_eq!(refusal(&r), (DENIED, Some("send")));
@@ -292,7 +293,7 @@ fn ag7_contact_added_again() {
         assert!(m.to_string().contains("first life"), "{m}");
         let l = w.agent(&one, "contacts.list", json!({})).expect("contacts");
         assert_eq!(
-            l[0]["conversations"],
+            rows(&l)[0]["conversations"],
             json!([old]),
             "no word of the new one"
         );
@@ -620,7 +621,7 @@ async fn ag9_events() {
     // ever again, the filter is there.
     d.events
         .push(json!({"type": "message", "group": gb, "kind": INIM_APP_KIND}));
-    let all = w.events_after(before);
+    let all = w.log_after(before);
     let own = |who: &str, e: &Value| match who {
         "invites" => e["invitation_id"] == its["id"] || e["invitation_id"] == ends["id"],
         "accepts" => e["invitation_id"] == erins["id"],
@@ -894,7 +895,7 @@ fn ag12_auto_accept() {
     let r = w.agent(&agents, "invite.create", p.clone());
     assert_eq!(refusal(&r), (DENIED, Some("owner")));
     let l = w.owner("invite.list", json!({})).expect("list");
-    assert_eq!(l, json!([]), "none was made");
+    assert!(rows(&l).is_empty(), "none was made");
     let i = w.owner("invite.create", p).expect("the owner's");
     assert_eq!(i["auto_accept"], true);
     let i = w
@@ -905,17 +906,7 @@ fn ag12_auto_accept() {
 
 /// A token with every capability.
 fn one_each_capability(w: &mut World, sends_per_min: u32) -> AgentId {
-    let rights: Vec<(&str, &str)> = CAPABILITIES
-        .iter()
-        .map(|c| {
-            let name = match c.form() {
-                Form::Ask => "?identity.export",
-                _ => c.as_str(),
-            };
-            (name, if c.is_scoped() { "all" } else { "" })
-        })
-        .collect();
-    w.token("every", &rights, sends_per_min)
+    w.token_for_all("every", sends_per_min)
 }
 
 // ---- limits ------------------------------------------------------------------------
@@ -1066,7 +1057,12 @@ async fn ag14_audit() {
         let name = actor.map_or("owner".to_owned(), |a| audit::agent_actor(&a));
         let who = w.npub(contact);
         // texts and petnames of the owner are nobody's business
-        let quiet = ["send_message", "messages.withdraw", "contacts.rename"];
+        let quiet = [
+            "send_message",
+            "messages.send_again",
+            "messages.withdraw",
+            "contacts.rename",
+        ];
         let mut step = |w: &mut World, method: &'static str, p: Value, keys: &[&'static str]| {
             let r = match actor {
                 Some(a) => w.agent(&a, method, p.clone()),
@@ -1117,6 +1113,12 @@ async fn ag14_audit() {
             "send_message",
             json!({"to": who, "text": words("text")}),
             &["bytes", "conversation", "message"],
+        );
+        step(
+            &mut w,
+            "messages.send_again",
+            json!({"conv": who, "app_event_id": m["app_event_id"]}),
+            &["code", "conversation", "message", "reason"],
         );
         step(
             &mut w,

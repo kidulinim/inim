@@ -18,7 +18,8 @@ type By = Option<AgentId>;
 
 /// `wait_events`, as it comes over a socket.
 async fn ask(w: &World, by: By, p: Value) -> Answer {
-    wait(&w.d, by.as_ref(), parse_params(Some(&raw(&p)))?).await
+    let r = wait(&w.d, by.as_ref(), parse_params(Some(&raw(&p)))?).await;
+    as_described("wait_events", r)
 }
 
 fn events(answer: &Value) -> &Vec<Value> {
@@ -45,13 +46,21 @@ impl World {
         hex::encode(kept::log(c.for_agents().expect("db")).expect("log").id)
     }
 
+    /// What everybody hears.
+    fn started(&self) -> bool {
+        let started = json!({"type": "node.started", "npub": self.npub("alice")});
+        self.d.events.push(started)
+    }
+
     /// `n` messages in `group`, as the node would write them.
     fn many(&self, n: u32, group: &str) {
+        let who = self.npub("alice");
         self.change(&format!(
             "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < {n})
              INSERT INTO events (at, type, conversation, body)
              SELECT 1, 'message', x'{group}',
-                    json_object('group', '{group}', 'app_event_id', hex(randomblob(32)), 'kind', 9)
+                    json_object('group', '{group}', 'author', '{who}', 'kind', 9,
+                                'app_event_id', lower(hex(randomblob(32))))
              FROM k"
         ));
     }
@@ -121,9 +130,10 @@ fn as_stored(w: &mut World, groups: &[String], heard: &[Value]) -> usize {
     }
     let mut n = 0;
     for g in groups {
-        let p = json!({"conv": g, "limit": 1000, "service": false});
-        let l = w.owner("messages.list", p).expect("messages");
-        for m in l["messages"].as_array().expect("list") {
+        for m in w.messages("alice", g) {
+            if m["kind"] == inim_node::profile::INIM_APP_KIND {
+                continue;
+            }
             n += 1;
             let id = s(&m["app_event_id"]);
             if m["direction"] == "in" {
@@ -303,8 +313,8 @@ async fn el5_gap() {
     let mut w = World::with_contacts(&["bob"], 35);
     // sees nothing but what everybody may
     let agent = w.token("a", &[], 20);
-    for k in 0..10 {
-        assert!(w.d.events.push(json!({"type": "node.started", "k": k})));
+    for _ in 0..10 {
+        assert!(w.started());
     }
     let end = w.last_event();
     let old = end - 4;
@@ -341,7 +351,7 @@ async fn el5_gap() {
         let v = ask(&w, by, p).await.expect("events");
         assert_eq!((missed(&v), events(&v).len()), ((false, false), 0));
     }
-    assert!(w.d.events.push(json!({"type": "node.started"})));
+    assert!(w.started());
     assert_eq!(w.last_event(), end + 1, "no number is given twice");
 }
 
@@ -411,10 +421,10 @@ async fn el6_a_refused_request() {
     let of = |who: &str| json!({"id": i["id"], "npub": who});
     w.owner("requests.reject", of(&bob)).expect("refused");
     let key = hex::encode(w.net.npub("bob"));
-    let rows = format!(
+    let naming = format!(
         "SELECT count(*) FROM events WHERE instr(body, '{bob}') OR instr(lower(hex(subject)), '{key}')"
     );
-    assert_eq!(w.number(&rows), 0, "a row names him");
+    assert_eq!(w.number(&naming), 0, "a row names him");
     for by in [None, Some(agent)] {
         for p in [json!({}), json!({"last": 1000})] {
             let v = ask(&w, by, p).await.expect("events");

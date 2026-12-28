@@ -29,7 +29,7 @@ fn yes(id: &str) -> Value {
 }
 
 fn list(c: &mut Conn, method: &str) -> Vec<Value> {
-    c.ok(method, json!({})).as_array().expect("list").clone()
+    inim_ipc::list_of(&c.ok(method, json!({}))).to_vec()
 }
 
 /// The invitations that can be used. They are revoked, so that there is room.
@@ -193,7 +193,7 @@ fn ap16_form() {
         .as_array()
         .expect("methods")
         .iter()
-        .filter(|m| m["asks"] == true)
+        .filter(|m| m["x-asks"] == true)
         .map(|m| m["name"].as_str().expect("name"))
         .collect();
     assert_eq!(waits.len(), 13, "{waits:?}");
@@ -370,6 +370,6 @@ fn ap14_cli() {
     let v: Value =
         serde_json::from_str(&said(owner(&["--format", "json", "approvals", "list"]), 0))
             .expect("json");
-    assert_eq!(v[0]["method"], "export_identity");
+    assert_eq!(v["approvals"][0]["method"], "export_identity");
     d.shutdown();
 }

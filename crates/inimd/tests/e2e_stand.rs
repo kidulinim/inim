@@ -160,6 +160,11 @@ impl Daemon {
             .unwrap_or_else(|e| panic!("{}: {method}: {e}", self.name))
     }
 
+    /// The rows of a list.
+    fn list(&self, method: &str) -> Value {
+        json!(inim_ipc::list_of(&self.ok(method, json!({}))))
+    }
+
     fn node(&self) -> Value {
         self.ok("info", json!({}))["node"].clone()
     }
@@ -230,7 +235,7 @@ impl Daemon {
 
     /// Incoming texts from `from` in the 1:1 conversation with them.
     fn texts_from(&self, from: &str) -> Vec<Value> {
-        match self.call("messages.list", json!({ "conv": from, "limit": 1000 })) {
+        match self.call("messages.list", json!({ "conv": from, "limit": 200 })) {
             Ok(v) => v["messages"]
                 .as_array()
                 .cloned()
@@ -310,7 +315,7 @@ fn wait(secs: u64, mut f: impl FnMut() -> bool) -> bool {
 }
 
 fn conversations(d: &Daemon, other: &str) -> usize {
-    d.ok("contacts.list", json!({}))
+    d.list("contacts.list")
         .as_array()
         .into_iter()
         .flatten()
@@ -405,7 +410,7 @@ fn stand_wp5b() {
     });
     let enroll_s = t0.elapsed().as_secs_f64();
     let lane_of = |d: &Daemon, other: &str| {
-        d.ok("contacts.list", json!({}))
+        d.list("contacts.list")
             .as_array()
             .into_iter()
             .flatten()

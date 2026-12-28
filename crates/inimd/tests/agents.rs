@@ -285,6 +285,58 @@ fn stranger() -> String {
 
 const S: Duration = Duration::from_secs(1);
 
+// ---- a call without an id -----------------------------------------------------
+
+/// SF1: whoever forgets the `id` of a call hears nothing; the log says why. It
+/// has the method and whose call it was, nothing else of the line, and at the
+/// agents' socket it says so once a minute, however many they are.
+#[test]
+fn sf1_no_id_in_the_log() {
+    let t = tempfile::tempdir().expect("tmp");
+    let sock = private_dir(t.path(), "agents").join("s");
+    let d = Daemon::start(t.path(), &["--agent-socket", sock.to_str().expect("utf-8")]);
+    let (id, token) = d.token("a", &["send"]);
+    let said = || -> Vec<String> {
+        let l = d.log();
+        let l = l.lines().filter(|l| l.contains("a call without an id"));
+        l.map(str::to_owned).collect()
+    };
+    let lines = |c: &mut UnixStream, lines: &[String]| {
+        let all: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        c.write_all(all.as_bytes()).expect("write");
+    };
+    let hello = json!({"jsonrpc": "2.0", "method": "hello", "params": {"token": token}});
+    let text = json!({"to": stranger(), "text": "not for the log"});
+    let send = json!({"jsonrpc": "2.0", "method": "send_message", "params": text});
+    let none = json!({"jsonrpc": "2.0", "method": "a line\nnot for the log"});
+
+    // at the owner's socket each of them
+    let mut c = d.agent(&token);
+    lines(c.r.get_mut(), &[send.to_string(), none.to_string()]);
+    c.ok("info", json!({}));
+    let l = said();
+    assert_eq!(l.len(), 2, "{l:?}");
+    assert!(l[0].contains("method=\"send_message\""), "{}", l[0]);
+    assert!(l[1].contains("method=\"?\""), "{}", l[1]);
+    for l in &l {
+        assert!(l.contains(" WARN ") && l.contains(&id), "{l}");
+    }
+    // at the agents': the first word of whoever forgets it there is `hello`
+    for _ in 0..5 {
+        let mut c = Conn::open(&sock);
+        lines(c.r.get_mut(), &vec![hello.to_string(); 100]);
+        c.hello(&token).expect("hello, as it has to be");
+        lines(c.r.get_mut(), &vec![send.to_string(); 100]);
+        c.ok("info", json!({}));
+    }
+    let l = said();
+    assert_eq!(l.len(), 3, "{l:?}");
+    assert!(l[2].contains("method=\"hello\""), "{}", l[2]);
+    let log = d.log();
+    assert!(!log.contains("not for the log") && !log.contains(&token));
+    d.stop();
+}
+
 // ---- tokens ----------------------------------------------------------------------
 
 /// AG1 (AC-P6-D05): a token is shown once, ends, and is made whole or not at
@@ -600,12 +652,12 @@ fn ag4_closed_by_default() {
     assert_eq!(table, o.ok("describe", json!({})));
     for m in table["methods"].as_array().expect("methods") {
         let name = m["name"].as_str().expect("name");
-        assert_eq!(m["capabilities"], json!(need(name).names()), "{name}");
+        assert_eq!(m["x-capabilities"], json!(need(name).names()), "{name}");
     }
     // nothing has changed but the audit log
     let mut after = (lists(&mut o), o.ok("agents.list", json!({})));
     let of = |v: &mut Value| {
-        for a in v.as_array_mut().expect("list") {
+        for a in v["agents"].as_array_mut().expect("list") {
             a["connections"] = json!(0);
         }
     };
@@ -617,7 +669,7 @@ fn ag4_closed_by_default() {
     let refused = |r: &&Value| {
         r["outcome"] == "refused" && r["actor"].as_str().is_some_and(|a| a.starts_with("agent:"))
     };
-    let rows = log.as_array().expect("rows").iter().filter(refused).count();
+    let rows = inim_ipc::list_of(&log).iter().filter(refused).count();
     assert!(rows > 200, "{rows} refusals in the audit log");
     d.stop();
 }
@@ -708,11 +760,8 @@ fn ag8_rights_end_at_once() {
     assert!(t0.elapsed() < 2 * S, "{:?}", t0.elapsed());
     let open = |o: &mut Conn| {
         let l = o.ok("agents.list", json!({}));
-        let a = l
-            .as_array()
-            .expect("list")
-            .iter()
-            .find(|a| a["id"] == id.as_str());
+        let mut l = inim_ipc::list_of(&l).iter();
+        let a = l.find(|a| a["id"] == id.as_str());
         a.expect("the agent")["connections"].clone()
     };
     while open(&mut o) != 0 {
@@ -1135,7 +1184,7 @@ fn ag18_another_user() {
         .map(|l| serde_json::from_str(l).expect("json"))
         .collect();
     assert_eq!(v[0]["result"]["agent"]["name"], "theirs", "{r:?}");
-    assert_eq!(v[1]["result"], json!([]), "{r:?}");
+    assert_eq!(v[1]["result"]["searches"], json!([]), "{r:?}");
     assert!(
         d.log().contains(&format!("peer_uid={NOBODY}")),
         "the log names the uid"

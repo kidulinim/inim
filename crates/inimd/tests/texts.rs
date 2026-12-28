@@ -76,20 +76,18 @@ fn on3_killed_while_sending() {
         t.sort();
         t
     };
-    let p = json!({"conv": a.bob, "limit": 1000, "service": false});
-    let l = d.owner().ok("messages.list", p);
-    let mut hers: Vec<String> = l["messages"]
-        .as_array()
-        .expect("list")
+    let p = json!({"conv": a.bob, "limit": 200, "service": false});
+    let l = d.owner().rows("messages.list", p, "before");
+    let mut hers: Vec<String> = l
         .iter()
         .map(|m| m["text"].as_str().expect("text").to_owned())
         .collect();
     hers.sort();
     // whatever was cut off, the audit log names each text of the agent
-    let l = d.owner().ok("list_audit_log", json!({"limit": 1000}));
+    let l = d
+        .owner()
+        .rows("list_audit_log", json!({"limit": 1000}), "after");
     let named: BTreeSet<String> = l
-        .as_array()
-        .expect("list")
         .iter()
         .filter(|r| r["action"] == "send_message" && r["outcome"] == "ok")
         .map(|r| serde_json::from_str(r["detail"].as_str().expect("detail")).expect("json"))
@@ -230,7 +228,7 @@ fn on12_cli() {
         }
         let e = said(inim(dir, &args), 1);
         assert!(e.contains("no such message"), "{e}");
-        let l = ok(&["messages", bob, "--ids", "--limit", "500"]);
+        let l = ok(&["messages", bob, "--ids", "--limit", "200"]);
         assert!(!l.contains(&late), "{l}");
     }
 }

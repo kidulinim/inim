@@ -165,7 +165,7 @@ fn d1_access_control() {
         "invalid_params"
     );
     let desc = c.call("describe", &NoParams {}).expect("describe");
-    assert_eq!(desc["api_version"], 1);
+    assert_eq!(desc["x-api-version"], 1);
     assert!(desc["methods"].as_array().expect("methods").len() >= 10);
     assert!(d.stop().success());
 }

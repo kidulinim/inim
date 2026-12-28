@@ -14,7 +14,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use inim_core::{Core, CoreConfig, InitRequest, InitUnlock, ProfilePaths, UnlockSecret};
-use inim_mls::cgka_traits::app_event::MarmotAppEvent;
+pub use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_node::InviteOptions;
 use inim_node::sim::SimNet;
 use serde_json::{Value, json};
@@ -76,10 +76,21 @@ impl Conn {
 
     /// The whole answer; `None` when the connection ended before it.
     pub fn answer(&mut self) -> Option<Value> {
+        self.line().map(|s| serde_json::from_str(&s).expect("json"))
+    }
+
+    /// The next line; `None` when the connection ended before its end.
+    pub fn line(&mut self) -> Option<String> {
         let mut s = String::new();
         let _ = self.0.read_line(&mut s);
-        s.ends_with('\n')
-            .then(|| serde_json::from_str(&s).expect("json"))
+        s.ends_with('\n').then_some(s)
+    }
+
+    /// The answer to a line that is sent as it is.
+    pub fn said(&mut self, line: &[u8]) -> Option<String> {
+        let w = self.0.get_mut();
+        w.write_all(line).and_then(|()| w.write_all(b"\n")).ok()?;
+        self.line()
     }
 
     /// The answer; `None` when the connection ended.
@@ -98,6 +109,21 @@ impl Conn {
         let v = self.call(method, params);
         assert!(v["error"].is_null(), "{method}: {v}");
         v["result"].clone()
+    }
+
+    /// All rows of a list, page after page; `way`: the parameter that goes on
+    /// with what an answer calls `next`.
+    #[track_caller]
+    pub fn rows(&mut self, method: &str, mut params: Value, way: &str) -> Vec<Value> {
+        let mut all = Vec::new();
+        loop {
+            let v = self.ok(method, params.clone());
+            all.extend_from_slice(inim_ipc::list_of(&v));
+            if v["next"].is_null() {
+                return all;
+            }
+            params[way] = v["next"].clone();
+        }
     }
 }
 

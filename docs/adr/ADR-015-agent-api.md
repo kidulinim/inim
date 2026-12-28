@@ -5,7 +5,8 @@
 implemented by patch P6.1, and the event rows of §10. §11 is implemented by
 patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
 (2026-12-25), and an agent's own conversations (§4) by P6.3b, by the rule of
-both experts (2026-12-27). §12 and §13 say where the later patches go.
+both experts (2026-12-27). §12 is implemented by patch P6.4 (2026-12-28), which
+also brought the limits by size (§7). §13 says where P6.5 goes.
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -102,6 +103,19 @@ Measured or read on 2026-12-24, INIM at `a624338`; 10 … 12 on 2026-12-25.
     (fact 6). MDK's own connector writes a key down when the text is sent, so
     a crash before that sends it twice
     ([send_idempotency.rs](https://github.com/marmot-protocol/mdk/blob/v0.23.0/crates/agent-connector/src/send_idempotency.rs)).
+14. **A description that nothing checks is wrong** (2026-12-28). The first
+    table of all answers was written by reading the code. Held against every
+    answer in the tests it had five mistakes: a field of another type, the
+    length of an id in two places, an error left out, a field no answer has.
+15. **How others describe and freeze an API** (read 2026-12-28).
+    [OpenRPC](https://spec.open-rpc.org) describes JSON-RPC methods; its
+    schemas are JSON Schema Draft 7, its tools check documents up to 1.3.2.
+    Go keeps a file with a line for each promise of a version, to which lines
+    are only added ([api/README](https://github.com/golang/go/blob/master/api/README)).
+    Lists that are not given in pages from the start cannot be later without
+    breaking who reads them ([AIP-158](https://google.aip.dev/158)). Beyond
+    2^53 − 1 a JSON number is not safe with every reader
+    ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) §2.2).
 
 ## Decision
 
@@ -198,8 +212,8 @@ is revoked by itself. No capability includes another.
 | Capability | For | Methods | Events |
 |---|---|---|---|
 | (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered); `approvals.list`, `approvals.state`, `approvals.withdraw` for its own calls (§9) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync`; `approval.resolved` for its own calls; `enrollment.met` for what it began itself (*own*, below) |
-| `read` | a conversation; its *own* (below); or all, those to come as well | `messages.list`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
-| `send` | a conversation; its *own*; or all, those to come as well | `send_message`; `messages.withdraw` for its own | `message.delivery`, `message.not_delivered` |
+| `read` | a conversation; its *own* (below); or all, those to come as well | `messages.list`, `messages.get`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
+| `send` | a conversation; its *own*; or all, those to come as well | `send_message`; `messages.withdraw`, `messages.send_again` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
@@ -207,7 +221,7 @@ is revoked by itself. No capability includes another.
 | `approvals.resolve` | — | `approvals.resolve`, and `approvals.list`, `approvals.state` for all but exports; `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `approval.required`, `approval.resolved`, but not of exports; `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
 | `admin` | — | `lock`, `link.*`, `box.reading`, `offers.policy`, `list_audit_log` | `link.expired`, `lane.migrated`, `peer.key_mismatch`, `credential.rotated`, `bootstrap.expired`, `rotation.overdue`, `card.updated`, `op.failed`; `enrollment.established`, `enrollment.failed` of who came by a link of its own |
 | `identity.export` | — | `export_identity`, each time after the owner's yes (§9) | — |
-| owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied` | everything else |
+| owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied`; since P5.5 `messages.read`, `receipts.policy`, the fields `read` and `unread` (what the user has read is no business of a program), and `again` of `invite.accept` and `search.start` | everything else |
 | not yet | — | `group.manage` (Phase 8), `transit.configure` (no method yet): refused when a token is made | — |
 
 - **A right names a conversation, not a person.** Given an npub, the owner's
@@ -287,9 +301,10 @@ is revoked by itself. No capability includes another.
   that has removed us: that consent is not an agent's either.
 - **Nothing is written into a former conversation**, by nobody: the node
   refuses it (`conversation_closed`), and what waited there has failed. An
-  agent that may send to all hears `former_conversation`; one whose right was
-  for that conversation is refused as anywhere outside its rights. `read`
-  stays: what was given to read was read.
+  agent that may send to all hears the same (until P6.4 it was
+  `former_conversation`); one whose right was for that conversation is refused
+  as anywhere outside its rights. `read` stays: what was given to read was
+  read.
 - **`contacts.list` tells them apart:** `conversation` is the one the npub
   names, or `null`; `former` are those from before, which are only read;
   `conversations` are all groups of just the two. An agent without
@@ -372,7 +387,10 @@ which does not lock by itself.
 | time until `hello`, on both sockets | 10 s |
 | calls of a token | 600 a minute, 100 at once |
 | time of a token on the node's thread and with the event log | 15 s a minute, 5 s at once |
-| texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600; as many taken back, counted apart (P6.2a) |
+| texts of a token, over all conversations | 20 a minute; the owner sets 1 … 600; as many taken back, counted apart (P6.2a); one that is sent again counts as one more (P6.4) |
+| bytes of these texts (P6.4) | 1 MiB at once, that is four of the longest; then 2 KiB a minute for each text a minute: 40 KiB with 20, 57 MiB a day |
+| texts that wait for a yes (P6.4) | 1 MiB of a token, 4 MiB of all (`approvals_full`) |
+| one answer (P6.4) | a line of 1 MiB; a page of a list: 1000 rows and 512 KiB, of messages: 200 and 256 KiB of them, or a single one that is longer |
 | people a token approaches: `invite.accept` and `search.start` together | 10 an hour |
 | open invitations of all agents together | 6 of the node's 8 |
 | open searches of all agents together | 24 of the node's 32 |
@@ -381,8 +399,8 @@ Over a limit: `rate_limited` with `retry_after_s`; over a share: `refused`,
 `invitations_full` or `searches_full`, as from the node. The counts live in
 memory and outlast a lock. The owner has no limits, and what the shares leave
 is the owner's. Spec §10.5 asks for outgoing limits by default; the node's
-time is there because one call may read a long conversation and everybody
-waits for that thread. A person is counted before anything is answered, since
+time is there because a call may be a long one and everybody waits for that
+thread; since P6.4 none reads more than a page of a conversation. A person is counted before anything is answered, since
 a refusal says something about that person too. A call that is made again with
 the key of the first one (§11) sends nothing and is not counted as a text.
 
@@ -418,8 +436,11 @@ numbers of INIM's own codes move by 1000, to −31000 … (`locked` −31002,
 `access_revoked` −31020), out of the range JSON-RPC and MCP keep for
 themselves (fact 8); the five standard numbers stay. New: `permission_denied`,
 with `needs`, `idempotency_conflict` (P6.2a), and `approval_required` with
-`approval` (P6.3a). `API_VERSION` stays 1: nothing is released, and P6.4
-freezes what 1 means.
+`approval` (P6.3a), and `unavailable` with `reason`, which only `inim agent`
+says (§12). `API_VERSION` stays 1: nothing is released, and P6.4 freezes what 1
+means. A conversation from before a contact was added again is
+`conversation_closed` to everybody, as the node has it (owner decision
+2026-12-28); until P6.4 an agent heard `former_conversation`.
 
 ### 9. Approvals (P6.3)
 
@@ -481,8 +502,8 @@ waits in vain at once, when the token or the right it needs has ended
 (`expired`). With the end, whichever it is, the parameters go: a text that was
 refused lies nowhere any more. What became of a call is known for 7 days.
 
-**Limits.** 16 calls of an agent wait, and 64 of all together
-(`approvals_full`). Texts and people are counted when the agent asks (§7), and
+**Limits.** 16 calls of an agent wait, and 64 of all together, and no more than
+§7 says in bytes (`approvals_full`). Texts and people are counted when the agent asks (§7), and
 not again when the call runs. Of an agent's calls that are over the last 256
 are known. **No agent can make the list so long that nobody can read it:**
 `approvals.list` shows 500 characters of a field and says so (`cut`), and has
@@ -553,11 +574,10 @@ be written. It names nothing, so every agent gets it. `reset`, `gap` and
 `resync` ask for the same: read the lists again. The first two are told at
 once, also when there is no event to go with them.
 
-**What no event tells yet:** a text of one's own that another program sent
-(until it has arrived somewhere), or took back before it had gone to anybody.
-Only the node can write that with the text itself. The second expert adds it
-with P5.5, before the API is frozen (P6.4): `message.queued` and
-`message.withdrawn`.
+**A text of one's own** that another program sent, or took back before it had
+gone to anybody, has events since P5.5: `message.queued` and
+`message.withdrawn`, which the node writes with the text itself. The owner is
+told; an agent finds such a text in `messages.list` and is not told of it yet.
 
 **Where a program begins.** `last: 0` answers at once with the end of the log:
 first this, then the lists, then `wait_events` from there, and nothing falls
@@ -608,7 +628,8 @@ things is found by the next call:
 
 - **The answer to a repetition** has the first id, `repeated: true` and where
   the message stands now, in one word and per recipient: `queued`, `sent`,
-  `received`, `delivered`, `failed`, `withdrawn`. The conversation may be named
+  `received`, `delivered`, `read` (since P5.5, from those who want it to be
+  told), `failed`, `withdrawn`. The conversation may be named
   by npub the first time and by its id the second. The npub stands for the
   conversation it named the first time: a contact that was added again since
   has another one, and the repetition sends nothing into it.
@@ -643,12 +664,70 @@ text goes with the message.
 
 ### 12. Schema and freeze (P6.4)
 
-The JSON Schema of all parameters, results, events and errors lies in the
-repository; `describe` returns that very file (it is compiled in). A test
-derives it again from the Rust types and compares. P6.4 comes after Phase 5's
-last delivery states; it freezes names, fields and API version 1, and brings
-`inim agent` (the same API over stdio, for one token) and
-`docs/agent-guide.md`.
+**The description is made of tables, and every answer is held against them.**
+`crates/inim-ipc/src/api.rs` says of each method what it takes and answers, of
+each event and error what it is. The schema cannot be derived from Rust types:
+answers are put together where they are made, most of them by the node's side.
+So the tables are written by hand and the program checks them: in a debug build
+every answer, event and error goes through them, strictly, and one that differs
+becomes an error that says where. So every test of `inimd` is a test of the
+schema (fact 14); two more see to it that each method, event and field in the
+tables is in some answer. The parameters are compared with the types that read
+them.
+
+**One document.** `describe` answers with an OpenRPC 1.3.2 document, whole or
+of the methods named; the same lies in `docs/api/openrpc.json`. OpenRPC because
+there are tools for it and nothing to invent; what it has no place for stands in
+its `x-` fields: who may call a method, whether it waits for a yes, the events,
+the reasons. The schemas use what Draft 7 and 2020-12 have in common, so MCP
+(§13) can take them over.
+
+**What is frozen.** `docs/api/v1.txt` has a line for every promise, as Go has
+it (fact 15). A test refuses a build in which one of them is gone, or a
+parameter has to be given that had not. Version 1 grows: methods, parameters
+that need not be given, fields, events, words, errors and reasons may be added.
+So whoever reads passes over what it does not know, and `inimd` refuses what it
+does not know: nobody is to believe that a wish was heard. What P5.5 brought is
+in it from the start; Phase 8 and §14 add to version 1. A program may say in
+`hello` for which version it was
+written, and is told `unsupported` if there is none.
+
+**Lists go out in pages, all of them, from the first version on** (fact 15):
+an object with the rows under a name and `next`; `after` and `limit` ask for
+more. The place to go on from is made of the last row and not of a number of
+rows, so rows that come and go in between make nobody miss one or see one twice.
+Of a conversation `messages.list` gives a page before or after a `place`, read
+by the index and no further, so its cost does not grow with the conversation
+(R-14), and no text of anybody makes it unreadable (R-26). `messages.get` has
+the message that an event names.
+
+**A text that failed** goes again with `messages.send_again`, the same one, to
+whom it failed at. An agent may do so with its own. It counts as a text and
+does not wait for a yes: the yes was to this very text. What was taken back is
+not sent again, whoever asks: a program that sends again whatever failed would
+undo the owner's withdrawal.
+
+**JSON-RPC 2.0, one object a line.** An `id` is a string or a number of up to
+256 bytes and goes back as it came, to the last digit. A call without one is a
+notification: it gets no answer, as the standard has it, and is not carried
+out, since nobody would hear of it. Whoever forgets the `id` waits for ever; so
+the log of `inimd` says what was called and by whom, and no parameter (asked
+for by the first expert), at the agents' socket once a minute. `id: null` and
+batches are refused.
+Parameters go by their names. Numbers are whole and at most 2^53 − 1.
+
+**`inim agent`** is the same API over standard input and output, for a program
+with a token and without a wish to deal with sockets. It has two connections,
+one for `wait_events`, so a program can wait and work. It connects again by
+itself, with the token that is then in the file, and answers `unavailable` as
+long as it cannot: `not_sent`, or `connection_lost` when the call may have been
+carried out. Only calls that change nothing are made again by itself. It
+refuses the owner's token. Lines pass through it as they are, so an answer is
+the same to the byte as at the socket.
+
+**The guide**, `docs/agent-guide.md`, says how to work with all this. Its
+examples, its commands and its program are run by a test, and its table of
+errors is written from the tables.
 
 ### 13. MCP (P6.5)
 
@@ -732,9 +811,8 @@ What a contact's service or file says is that contact's text: `untrusted: true`.
   that gives one conversation per token.
 - A right to read shows the texts to the agent, and with it to whoever runs
   its model.
-- The limits say how often, not how much: 20 texts a minute, each as long as a
-  text may be (256 KiB), are 7 GB a day on this disk and on the contact's.
-  Limits by size come with the pages of P6.4.
+- The limits say how often and, since P6.4, how much: with 20 texts a minute
+  57 MiB a day on this disk and on the contact's. Before that it was 7 GB.
 - `inimd` cannot tell a person at the keyboard from a program of the owner's
   user (T3, T4). Approvals protect only from agents that cannot reach the
   owner token.
@@ -795,6 +873,16 @@ What a contact's service or file says is that contact's text: `untrusted: true`.
 - **A key made by `inimd`:** whoever lost the answer lost that key as well.
 - **Handing INIM's error numbers through MCP, MCP over HTTP, an MCP server
   written by ourselves:** facts 8 and 9.
+- **Deriving the schema from Rust types** (`schemars`): the answers have none,
+  and giving them some means rewriting every place that makes one; a schema
+  that is derived says what the types are and not what is answered.
+- **A schema language of our own:** nothing would read it.
+- **Waiting with the freeze until everything is there:** something is always
+  still to come. What has to be right from the start is the form: names, pages,
+  that readers pass over what is new.
+- **Numbers of rows as places in a list** (offsets): fact 15, and rows move.
+- **Answering a call without an `id`:** the standard forbids it, and libraries
+  take the answer for an error of ours.
 - **Searching foreign texts for instructions:** see "Quoting is no wall".
 
 ## Verification
@@ -803,7 +891,8 @@ P6.1: rows AG1 … AG23 in [p6-test-matrix.md](../plans/p6-test-matrix.md), all
 in job `core`, the conversations on the simulated network. P6.2a: rows ON1 …
 ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, and
 P6.3a: rows AP1 … AP18, killed too. P6.3b: rows OW1 … OW16, each case with both
-orders of the npubs where that decides. Register rows: AC-P6-D05 and D07 close
+orders of the npubs where that decides. P6.4: rows SF1 … SF22, thousands of
+lines and calls made at random among them. Register rows: AC-P6-D05 and D07 close
 with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25
 with P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
 AC-MVP-09 on the stand with P6.6.

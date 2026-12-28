@@ -118,10 +118,16 @@ pub struct AuditEntry {
 
 /// Most recent entries first.
 pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<AuditEntry>> {
+    before(conn, i64::MAX, limit)
+}
+
+/// The entries before the one with this number, most recent first.
+pub fn before(conn: &Connection, id: i64, limit: u32) -> Result<Vec<AuditEntry>> {
     let mut stmt = conn.prepare(
-        "SELECT id, at, action, actor, outcome, detail FROM audit_log ORDER BY id DESC LIMIT ?1",
+        "SELECT id, at, action, actor, outcome, detail FROM audit_log
+         WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
     )?;
-    let rows = stmt.query_map([limit], |r| {
+    let rows = stmt.query_map(params![id, limit], |r| {
         Ok(AuditEntry {
             id: r.get(0)?,
             at: r.get::<_, i64>(1)?.max(0) as u64,

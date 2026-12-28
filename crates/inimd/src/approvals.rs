@@ -828,6 +828,17 @@ fn shown_call(n: &Node, a: &Approval, now: u64) -> Result<Value, RpcError> {
         }
     };
     if let Some(o) = o.as_object_mut() {
+        if a.method != "invite.accept" {
+            // null is as good as nothing, and 1.0 as 1
+            o.retain(|_, v| !v.is_null());
+            for v in o.values_mut() {
+                if v.as_u64().is_none()
+                    && let Some(n) = v.as_f64()
+                {
+                    *v = json!(n as u64);
+                }
+            }
+        }
         o.insert("untrusted".into(), json!(true));
     }
     Ok(o)

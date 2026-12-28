@@ -80,11 +80,20 @@ inim contacts list | sas NPUB | rename NPUB NAME | revoke NPUB
 inim send --to npub1… --text "hello"    # or --stdin; prints the message's id
 inim send --to … --text … --idempotency-key K   # the same again sends nothing
 inim withdraw npub1… MESSAGE            # it goes to nobody any more
-inim messages npub1… [--ids]            # JSON marks others' texts untrusted
+inim resend npub1… MESSAGE              # once more to whom it failed at
+inim messages npub1… [--ids] [--before PLACE]   # JSON marks others' texts untrusted
 inim read npub1… [MESSAGE]              # I have read it, up to there
 inim receipts on | off [--contact NPUB] # contacts are told what I read (off by default)
 inim events [--last N] | --follow       # what happened; each as it comes
 inim approvals list | accept ID | reject ID     # what waits for a yes
+```
+
+For programs ([agent guide](../docs/agent-guide.md), the frozen API:
+[docs/api](../docs/api/README.md)):
+
+```bash
+inim describe [METHOD…]                 # what it takes, what it answers, its errors
+inim agent --token-file FILE            # JSON-RPC over standard input and output
 ```
 
 `--format json` on any command gives machine output; errors then carry

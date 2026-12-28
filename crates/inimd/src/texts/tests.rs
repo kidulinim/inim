@@ -69,31 +69,6 @@ impl World {
         out
     }
 
-    /// From now on nothing Alice writes in `conv` leaves: a change of the
-    /// group is before it, and `who`, who has to take it, is away.
-    fn hold(&mut self, who: &str, conv: &str) {
-        self.away(who);
-        self.rename(conv);
-    }
-
-    fn away(&mut self, who: &str) {
-        let i = self.net.idx(who);
-        self.net.crash(i);
-    }
-
-    fn back(&mut self, who: &str) {
-        let i = self.net.idx(who);
-        self.net.start(i).expect("start");
-    }
-
-    /// Alice makes a change of the group.
-    fn rename(&mut self, conv: &str) {
-        let g = hex::decode(conv).expect("hex");
-        self.net
-            .call("alice", |n, now| n.rename(&g, "a change", now))
-            .expect("rename");
-    }
-
     /// Alice's node dies and comes back.
     fn dies(&mut self) {
         self.net.restart(0).expect("restart");
@@ -534,7 +509,7 @@ fn on7_withdraw() {
     }
     let of = |w: &mut World, who: &str, dir: &str, kind: u64| {
         let m = w
-            .of(who, "messages.list", json!({"conv": gb, "limit": 1000}))
+            .of(who, "messages.list", json!({"conv": gb, "limit": 200}))
             .expect("list");
         let m = m["messages"].as_array().expect("list").clone();
         m.into_iter()
@@ -828,7 +803,7 @@ fn on14_added_again() {
     };
     let row = |w: &mut World, by: By| {
         let l = w.call(by, "contacts.list", json!({})).expect("contacts");
-        let mut l = l.as_array().expect("list").iter();
+        let mut l = rows(&l).iter();
         let r = l.find(|c| c["npub"] == bob.as_str()).expect("Bob");
         (
             r["conversation"].clone(),
@@ -1030,4 +1005,141 @@ fn on1_one_word() {
     let mut back = d(&[Delivered, Failed, Sent]);
     back[1].reason = Some("cancelled".into());
     assert_eq!(standing(&back, false), "withdrawn");
+}
+
+// ---- again, and how much (ADR-015 §12) -----------------------------------------------
+
+const DAY: u64 = 24 * HOUR;
+
+/// SF12: a text that failed goes out again, the same one, to whom it failed
+/// at: whoever has it sees it once. An agent sends again what it wrote itself,
+/// that counts as a text, and it waits for no yes: the yes was to this very
+/// text. What was taken back stays so.
+#[test]
+fn sf12_sent_again() {
+    let mut w = World::with_contacts(&["bob", "carol"], 921);
+    let (bob, carol) = (w.npub("bob"), w.npub("carol"));
+    let gc = w.with("carol");
+    let three = w.group(&["bob", "carol"]);
+    let a = w.token("a", &[("send", &three)], 3);
+    let asks = w.token("asks", &[("?send", &three)], 3);
+    let again = |w: &mut World, by: By, conv: &str, sent: &Value| {
+        w.call(by, "messages.send_again", taking_back(conv, sent))
+    };
+    let why = |r: &Answer| -> String {
+        let (code, more) = refusal(r);
+        more.unwrap_or(code).to_owned()
+    };
+
+    // Carol has them, and Bob is away for longer than they wait for him
+    w.away("bob");
+    let owners = w.send(None, text(&three, "the owner's")).expect("sent");
+    let its = w.send(Some(a), text(&three, "a's")).expect("sent");
+    let asked = w.send(Some(asks), text(&three, "asked for")).expect("kept");
+    let yes = json!({"id": asked["approval"], "approve": true});
+    let asked = w.owner("approvals.resolve", yes).expect("yes");
+    let taken = w.send(None, text(&three, "taken back")).expect("sent");
+    w.run(MIN);
+    let v = w.owner("messages.withdraw", taking_back(&three, &taken));
+    let v = v.expect("taken back");
+    assert_eq!(
+        (&v["state"], &v["has"]),
+        (&json!("withdrawn"), &json!([carol]))
+    );
+    for (by, sent) in [(None, &owners), (Some(a), &its), (Some(asks), &asked)] {
+        let r = again(&mut w, by, &three, sent);
+        assert_eq!(why(&r), "nothing_failed", "it is on its way");
+    }
+    let since = w.last_event();
+    w.run(15 * DAY);
+    let heard = w.events_after(since);
+    let failed = heard.iter().filter(|e| e["state"] == "failed");
+    let failed: BTreeSet<&str> = failed.map(|e| e["reason"].as_str().expect("why")).collect();
+    assert_eq!(failed, BTreeSet::from(["expired"]));
+
+    // neither the owner's nor another agent's, nor by another conversation
+    for sent in [&owners, &asked, &taken] {
+        assert_eq!(why(&again(&mut w, Some(a), &three, sent)), "not_found");
+    }
+    let r = again(&mut w, Some(a), &gc, &its);
+    assert_eq!(refusal(&r), (DENIED, Some("send")));
+    assert_eq!(why(&again(&mut w, None, &gc, &its)), "not_found");
+    let r = again(&mut w, None, &three, &taken);
+    assert_eq!(why(&r), "message_withdrawn");
+
+    *w.d.agents.ahead.lock().expect("clock") += Duration::from_secs(60);
+    for (by, sent) in [(None, &owners), (Some(a), &its), (Some(asks), &asked)] {
+        let v = again(&mut w, by, &three, sent).expect("again");
+        let state = v["state"].as_str().expect("state");
+        assert!(["queued", "sent"].contains(&state), "{v}");
+        assert_eq!(v["repeated"], false);
+        assert_eq!(v["app_event_id"], sent["app_event_id"]);
+        assert_eq!(why(&again(&mut w, by, &three, sent)), "nothing_failed");
+    }
+    // each of an agent's calls for it was a text: it has one left
+    w.send(Some(a), text(&three, "its third")).expect("sent");
+    let r = again(&mut w, Some(a), &three, &its);
+    assert_eq!(refusal(&r).0, "rate_limited");
+    w.back("bob");
+    w.run(HOUR);
+    for who in ["bob", "carol"] {
+        let mut got = w.texts(who, &three);
+        got.sort();
+        let mut want = vec!["a's", "asked for", "its third", "the owner's"];
+        if who == "carol" {
+            want.insert(3, "taken back");
+        }
+        assert_eq!(got, want, "{who}");
+    }
+    assert_eq!(why(&again(&mut w, None, &three, &owners)), "nothing_failed");
+    let gb = w.with("bob");
+    assert_eq!(
+        why(&again(&mut w, None, &bob, &owners)),
+        "not_found",
+        "{gb}"
+    );
+}
+
+/// SF13: an agent writes four of the longest texts at once, and then as many
+/// bytes as its texts a minute give. It is told when there is room again.
+#[test]
+fn sf13_bytes_of_texts() {
+    let mut w = World::with_contacts(&["bob"], 922);
+    let bob = w.npub("bob");
+    let a = w.token("a", &[("send", &bob)], 20);
+    let b = w.token("b", &[("send", &bob)], 20);
+    let long = |k: usize| json!({"to": bob, "text": format!("{k}{}", "x".repeat(259_999))});
+    for k in 0..4 {
+        w.agent(&a, "send_message", long(k)).expect("one of four");
+    }
+    // 4 · 260 000 of 1 048 576 are gone; 20 · 2 KiB come back in a minute
+    let wait = |r: Answer| {
+        let e = r.expect_err("no room");
+        assert_eq!(e.app_code(), Some("rate_limited"));
+        assert!(e.message.contains("text"), "{e:?}");
+        e.data.expect("data").retry_after_s.expect("when")
+    };
+    let after = wait(w.agent(&a, "send_message", long(5)));
+    assert!((365..=369).contains(&after), "{after} s");
+    // short ones go, and those of others too
+    w.agent(&a, "send_message", text(&bob, "short"))
+        .expect("room");
+    w.agent(&b, "send_message", long(6)).expect("another agent");
+    let ahead = |w: &World, s: u64| {
+        *w.d.agents.ahead.lock().expect("clock") += Duration::from_secs(s);
+    };
+    ahead(&w, after - 10);
+    let left = wait(w.agent(&a, "send_message", long(7)));
+    assert!((5..=15).contains(&left), "{left} s");
+    ahead(&w, left);
+    let sent = w.agent(&a, "send_message", long(8)).expect("room again");
+    // the same call again sends nothing, and one too many does not use up
+    let gb = w.with("bob");
+    for _ in 0..3 {
+        wait(w.agent(&a, "send_message", long(9)));
+    }
+    let r = w.agent(&a, "messages.send_again", taking_back(&gb, &sent));
+    assert_eq!(refusal(&r).0, "rate_limited", "it is as long");
+    ahead(&w, 384);
+    w.agent(&a, "send_message", long(9)).expect("room again");
 }

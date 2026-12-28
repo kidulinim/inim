@@ -906,7 +906,8 @@ inim box reading [off|daily|hourly] | watch            # my own request box; off
 inim contacts list | show <npub> | revoke <npub>
 inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
 inim withdraw <conv> <message>             # goes to nobody any more; says who has it or may have it
-inim messages <conv> [--ids] [--since CURSOR]
+inim resend <conv> <message>               # the same text once more, to whom it failed at
+inim messages <conv> [--ids] [--limit N] [--before PLACE | --after PLACE]
 inim read <conv> [<message>]               # I have read it, up to there
 inim receipts [on|off [--contact <npub>]]  # whether contacts are told; off until switched on
 inim events [--last N | --since CURSOR] [--wait SECONDS] [--follow]
@@ -916,6 +917,8 @@ inim agents create <name> [--read <conv|all>]… [--send <conv|all>]… [--allow
 inim agents list | grant <id> … | revoke <id> [--right N] | renew <id>   # tokens and rights of agents (ADR-015)
 inim approvals list [--all] | show <id> | accept <id> | reject <id> | withdraw <id>   # what waits for a yes (ADR-015 §9)
 inim --token-file <file> [--socket <path>] <any command>   # as that agent
+inim agent --token-file <file> [--socket <path>]   # JSON-RPC over standard input and output, for a program
+inim describe [<method>…]                  # the API: all of it, or what these take, answer and refuse
 inim file send --to <npub|conv> <path> | list | accept <id> [--out DIR] | decline <id> | cancel <id>
 inim service add <name> --web 8080 | --tcp 22 | --serve | --folder DIR | --text FILE   # nobody may use it yet
 inim service allow <name> <contact> [--ask|--once] | deny <name> <contact> | list | check <name> | suggest | remove <name>
@@ -935,7 +938,7 @@ inim --format json <any command>
 Goal: an AI agent or script can run the whole messenger lifecycle reliably, unattended, without a human screen.
 
 - **Protocol:** JSON-RPC 2.0, newline-delimited, over stdio (`inim agent`) or a local Unix socket/named pipe with a strong local token. No network listener by default. A second socket (`inimd --agent-socket`, off by default) is for agents under another user or in a container; it never takes the owner token (added 2026-12-25, ADR-015).
-- **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`.
+- **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`. It is an OpenRPC document, whole or of the methods named (`docs/api/openrpc.json`). Version 1 of the API is frozen: every promise is a line of `docs/api/v1.txt`, methods, fields and words may be added, none goes or changes; a program can say in `hello` for which version it was written. Lists and the messages of a conversation go out in pages (added 2026-12-28, ADR-015 §12).
 - **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively. An event is written with what it reports; where that cannot be promised, after the daemon was killed or a step failed, the event `resync` says that the lists have to be read again. Events are kept for 30 days (added 2026-12-25, ADR-015 §10).
 - **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state. So a program that got no answer calls again with the same key, for seven days, also when the daemon was killed meanwhile; the key of a message that was withdrawn sends nothing any more (added 2026-12-25, ADR-015 §11).
 - **Typed outcomes:** every mutating call returns what happened (`queued`, `delivered`, `pending_router_confirmation`, `needs_approval`), never a bare "ok".

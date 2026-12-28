@@ -19,6 +19,10 @@ pub const ALLOWED_S: u64 = 600;
 /// Calls that wait, of one agent and of all together.
 pub const MAX_OPEN_EACH: usize = 16;
 pub const MAX_OPEN: usize = 64;
+/// The texts of one agent that wait, and those of all, in bytes: one may be
+/// 256 KiB long. What other calls say is short.
+pub const MAX_BYTES_EACH: usize = 1 << 20;
+pub const MAX_BYTES: usize = 4 << 20;
 /// Of how many calls of one agent it is known what became of them.
 pub const MAX_KNOWN_EACH: usize = 256;
 
@@ -167,12 +171,24 @@ pub fn ask(
     tells: impl FnOnce(&Approval) -> Tells,
 ) -> Result<Approval> {
     let tx = conn.unchecked_transaction()?;
-    let (all, its): (i64, i64) = tx.query_row(
-        "SELECT count(*), coalesce(sum(agent = ?1), 0) FROM approvals WHERE settled_at IS NULL",
-        [&a.agent[..]],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+    // as long as the text is, and not as JSON writes it: up to six times that.
+    // The length of a TEXT ends at a zero, that of a BLOB does not.
+    const LONG: &str = "length(CAST(coalesce(json_extract(params, '$.text'), '') AS BLOB))";
+    let [all, its, all_bytes, its_bytes, more]: [i64; 5] = tx.query_row(
+        &format!(
+            "SELECT count(*), coalesce(sum(agent = ?1), 0), coalesce(sum({LONG}), 0),
+                    coalesce(sum((agent = ?1) * {LONG}), 0),
+                    (SELECT {LONG} FROM (SELECT ?2 AS params))
+             FROM approvals WHERE settled_at IS NULL"
+        ),
+        params![&a.agent[..], a.params],
+        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]),
     )?;
-    if its >= MAX_OPEN_EACH as i64 || all >= MAX_OPEN as i64 {
+    if its >= MAX_OPEN_EACH as i64
+        || all >= MAX_OPEN as i64
+        || its_bytes + more > MAX_BYTES_EACH as i64
+        || all_bytes + more > MAX_BYTES as i64
+    {
         return Err(CoreError::Refused("approvals_full"));
     }
     let now_s = now / 1000;

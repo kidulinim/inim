@@ -25,15 +25,6 @@ const ALONE: &[(&str, &str)] = &[
 ];
 
 impl World {
-    /// The owner lets agents make invitations that accept whoever uses them,
-    /// or not.
-    fn auto_accept(&self, on: bool) {
-        let c = self.d.core.lock().expect("core");
-        let conn = c.for_agents().expect("db");
-        inim_core::agents::set_auto_accept(conn, 1, on).expect("policy");
-        self.d.agents.load(&c).expect("load");
-    }
-
     /// `who` uses the invitation or link of `i`.
     fn uses(&mut self, who: &str, i: &Value) {
         self.of(who, "invite.accept", json!({"uri": i["uri"]}))
@@ -45,7 +36,7 @@ impl World {
         let npub = self.npub(whom);
         for _ in 0..40 {
             let l = self.of(who, "requests.list", json!({})).expect("requests");
-            let mut r = l.as_array().expect("list").iter();
+            let mut r = rows(&l).iter();
             if let Some(r) = r.find(|r| r["npub"] == npub.as_str()) {
                 return r.clone();
             }
@@ -145,7 +136,7 @@ impl World {
     fn talks(&mut self, a: &AgentId, whom: &str) -> bool {
         let npub = self.npub(whom);
         let l = self.owner("contacts.list", json!({})).expect("contacts");
-        let l = l.as_array().expect("list").iter();
+        let l = rows(&l).iter();
         let its = l.clone().find(|c| c["npub"] == npub.as_str());
         let group = its.expect("contact")["conversation"].clone();
         let group = group.as_str().expect("a conversation").to_owned();
@@ -171,9 +162,7 @@ impl World {
     /// The contacts the agent is shown.
     fn contacts_of(&mut self, a: &AgentId) -> Vec<String> {
         let l = self.agent(a, "contacts.list", json!({})).expect("contacts");
-        let mut l: Vec<String> = l
-            .as_array()
-            .expect("list")
+        let mut l: Vec<String> = rows(&l)
             .iter()
             .map(|c| c["npub"].as_str().expect("npub").to_owned())
             .collect();
@@ -350,7 +339,7 @@ fn ow13_crossing() {
             assert_eq!(w.told(&a, who, since), std::slice::from_ref(&id), "{what}");
             let v = if how == Sought {
                 let l = w.agent(&a, "search.list", json!({})).expect("searches");
-                let l = l.as_array().expect("list").iter();
+                let l = rows(&l).iter();
                 let mine = l.clone().find(|s| s["id"] == id);
                 assert_eq!(mine.expect("its search")["state"], "found", "{what}");
                 mine.expect("its search").clone()
@@ -612,7 +601,7 @@ fn ow12_asks_again() {
     )
     .expect("no");
     let l = w.owner("requests.list", json!({})).expect("requests");
-    assert_eq!(l, json!([]));
+    assert!(rows(&l).is_empty());
     assert!(!w.talks(&a, "dave"));
 }
 
@@ -675,12 +664,7 @@ fn ow3_found_anew() {
     w.run(10 * MIN);
     assert!(w.talks(&a, "bob"));
     let l = w.agent(&a, "search.list", json!({})).expect("searches");
-    let own: Vec<&Value> = l
-        .as_array()
-        .expect("list")
-        .iter()
-        .map(|s| &s["own"])
-        .collect();
+    let own: Vec<&Value> = rows(&l).iter().map(|s| &s["own"]).collect();
     assert_eq!(own, [&json!(true)]);
     // the conversation there was stays the owner's
     let all = w.conversations("alice", "bob");
@@ -695,7 +679,8 @@ fn ow3_found_anew() {
 /// What the agent hears after `since`, at once.
 async fn hears(w: &World, a: &AgentId, since: u64) -> (Vec<Value>, u64) {
     let p = parse_params(Some(&raw(&json!({"since": since, "limit": 1000})))).expect("params");
-    let v = events::wait(&w.d, Some(a), p).await.expect("events");
+    let v = events::wait(&w.d, Some(a), p).await;
+    let v = as_described("wait_events", v).expect("events");
     let next = v["next"].as_u64().expect("next");
     (v["events"].as_array().expect("list").clone(), next)
 }
@@ -893,10 +878,8 @@ fn ow7_accepting_by_itself() {
     let i = w.agent(&a, "invite.create", p.clone()).expect("invitation");
     w.uses("bob", &i);
     w.meet("alice", "bob");
-    assert_eq!(
-        w.owner("requests.list", json!({})).expect("list"),
-        json!([])
-    );
+    let l = w.owner("requests.list", json!({})).expect("list");
+    assert!(rows(&l).is_empty());
     w.auto_accept(false);
     no(&w.agent(&a, "invite.create", p));
     let v = yes(&mut w, &kept[1]);

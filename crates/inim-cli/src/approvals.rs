@@ -1,11 +1,11 @@
 //! `inim approvals`: what waits for a yes (Phase 6 patch P6.3a, ADR-015 §9).
 
 use clap::Subcommand;
-use inim_ipc::Client;
 use inim_ipc::agents::{ApprovalParams, ApprovalsParams, ResolveParams};
+use inim_ipc::{Client, list_of};
 use serde_json::Value;
 
-use crate::{Fail, clean, s, shown};
+use crate::{ALL, Fail, clean, s, shown};
 
 #[derive(Debug, Subcommand)]
 pub enum ApprovalsCmd {
@@ -34,7 +34,7 @@ pub fn run(action: &ApprovalsCmd, c: &mut Client) -> Result<Value, Fail> {
     };
     Ok(match action {
         ApprovalsCmd::List { all } => {
-            c.call("approvals.list", &ApprovalsParams { settled: *all })?
+            c.list("approvals.list", &ApprovalsParams { settled: *all }, ALL)?
         }
         ApprovalsCmd::Show { id } => c.call("approvals.state", &one(id))?,
         ApprovalsCmd::Accept { id } => c.call("approvals.resolve", &decide(id, true))?,
@@ -129,7 +129,7 @@ fn row(v: &Value) -> String {
 pub fn render(action: &ApprovalsCmd, v: &Value) -> String {
     match action {
         ApprovalsCmd::List { .. } => {
-            let l: Vec<String> = v.as_array().into_iter().flatten().map(row).collect();
+            let l: Vec<String> = list_of(v).iter().map(row).collect();
             if l.is_empty() {
                 "nothing waits for a decision".into()
             } else {

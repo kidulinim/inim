@@ -1,0 +1,2050 @@
+# What version 1 of the API promises, one line each. docs/api/README.md says what may change.
+answer agents.create object
+answer agents.create.created_at must
+answer agents.create.created_at number
+answer agents.create.expires_at must
+answer agents.create.expires_at number
+answer agents.create.id hex8
+answer agents.create.id must
+answer agents.create.name must
+answer agents.create.name string
+answer agents.create.rights must
+answer agents.create.rights[] Right
+answer agents.create.sends_per_min must
+answer agents.create.sends_per_min number
+answer agents.create.token must
+answer agents.create.token string
+answer agents.grant Right
+answer agents.list object
+answer agents.list.agents must
+answer agents.list.agents[] AgentRow
+answer agents.list.next must
+answer agents.list.next null
+answer agents.list.next string
+answer agents.policy object
+answer agents.policy.auto_accept bool
+answer agents.policy.auto_accept must
+answer agents.renew object
+answer agents.renew.expires_at must
+answer agents.renew.expires_at number
+answer agents.renew.id hex8
+answer agents.renew.id must
+answer agents.revoke object
+answer agents.revoke.connections_closed must
+answer agents.revoke.connections_closed number
+answer agents.revoke.id hex8
+answer agents.revoke.id must
+answer agents.revoke.right must
+answer agents.revoke.right null
+answer agents.revoke.right number
+answer agents.revoke.state = revoked
+answer agents.revoke.state must
+answer agents.revoke.state word
+answer approvals.list object
+answer approvals.list.approvals must
+answer approvals.list.approvals[] Approval
+answer approvals.list.next must
+answer approvals.list.next null
+answer approvals.list.next string
+answer approvals.resolve Decided
+answer approvals.state Approval
+answer approvals.withdraw Decided
+answer blocklist.add Waits
+answer blocklist.add object
+answer blocklist.add.blocked bool
+answer blocklist.add.blocked must
+answer blocklist.add.npub must
+answer blocklist.add.npub npub
+answer blocklist.add.revocation Revocation
+answer blocklist.add.revocation must
+answer blocklist.add.revocation null
+answer blocklist.add.revoked bool
+answer blocklist.add.revoked must
+answer blocklist.list object
+answer blocklist.list.blocked must
+answer blocklist.list.blocked[] npub
+answer blocklist.list.next must
+answer blocklist.list.next null
+answer blocklist.list.next string
+answer blocklist.remove Waits
+answer blocklist.remove object
+answer blocklist.remove.blocked bool
+answer blocklist.remove.blocked must
+answer blocklist.remove.npub must
+answer blocklist.remove.npub npub
+answer box.npub_copied Box
+answer box.reading Box
+answer box.reading Waits
+answer box.screen Box
+answer contacts.list object
+answer contacts.list.contacts must
+answer contacts.list.contacts[] Contact
+answer contacts.list.next must
+answer contacts.list.next null
+answer contacts.list.next string
+answer contacts.rename Waits
+answer contacts.rename object
+answer contacts.rename.npub must
+answer contacts.rename.npub npub
+answer contacts.rename.petname must
+answer contacts.rename.petname string
+answer contacts.revocation object
+answer contacts.revocation.npub must
+answer contacts.revocation.npub npub
+answer contacts.revocation.revocation Revocation
+answer contacts.revocation.revocation must
+answer contacts.revoke Waits
+answer contacts.revoke object
+answer contacts.revoke.npub must
+answer contacts.revoke.npub npub
+answer contacts.revoke.revocation Revocation
+answer contacts.revoke.revocation must
+answer contacts.revoke.revocation null
+answer describe free
+answer enrollment.sas object
+answer enrollment.sas.npub must
+answer enrollment.sas.npub npub
+answer enrollment.sas.sas must
+answer enrollment.sas.sas string
+answer enrollment.state object
+answer enrollment.state.id hex16
+answer enrollment.state.id must
+answer enrollment.state.inviter must
+answer enrollment.state.inviter npub
+answer enrollment.state.own bool
+answer enrollment.state.state = accepted
+answer enrollment.state.state = acknowledged
+answer enrollment.state.state = consumed
+answer enrollment.state.state = established
+answer enrollment.state.state = expired
+answer enrollment.state.state = rejected
+answer enrollment.state.state = requested
+answer enrollment.state.state must
+answer enrollment.state.state word
+answer export_identity object
+answer export_identity.nsec must
+answer export_identity.nsec string
+answer generate_identity object
+answer generate_identity.identity Identity
+answer generate_identity.identity must
+answer get_own_profile object
+answer get_own_profile.identity Identity
+answer get_own_profile.identity must
+answer get_own_profile.identity null
+answer hello object
+answer hello.agent Agent
+answer hello.api_version must
+answer hello.api_version number
+answer hello.daemon_version must
+answer hello.daemon_version string
+answer hello.pid number
+answer hello.profile object
+answer hello.profile.id must
+answer hello.profile.id null
+answer hello.profile.id string
+answer hello.profile.path must
+answer hello.profile.path string
+answer hello.state = locked
+answer hello.state = uninitialized
+answer hello.state = unlocked
+answer hello.state must
+answer hello.state word
+answer import_identity object
+answer import_identity.identity Identity
+answer import_identity.identity must
+answer import_identity.warning string
+answer info object
+answer info#1 object
+answer info#1.node must
+answer info#1.node object
+answer info#1.node.events must
+answer info#1.node.events object
+answer info#1.node.events.last must
+answer info#1.node.events.last null
+answer info#1.node.events.last number
+answer info#1.node.events.run hex8
+answer info#1.node.events.run must
+answer info#1.node.events.run null
+answer info#1.node.state = failed
+answer info#1.node.state = not_configured
+answer info#1.node.state = running
+answer info#1.node.state = starting
+answer info#1.node.state = stopped
+answer info#1.node.state must
+answer info#1.node.state word
+answer info#1.state = locked
+answer info#1.state = uninitialized
+answer info#1.state = unlocked
+answer info#1.state must
+answer info#1.state word
+answer info#1.transport must
+answer info#1.transport object
+answer info#1.transport.status = error
+answer info#1.transport.status = not_configured
+answer info#1.transport.status = ready
+answer info#1.transport.status = restarting
+answer info#1.transport.status = starting
+answer info#1.transport.status = stopped
+answer info#1.transport.status = stopping
+answer info#1.transport.status = waiting_for_initialize
+answer info#1.transport.status must
+answer info#1.transport.status word
+answer info.agent Agent
+answer info.agent must
+answer info.api_version must
+answer info.api_version number
+answer info.daemon_version must
+answer info.daemon_version string
+answer info.node = failed
+answer info.node = not_configured
+answer info.node = running
+answer info.node = starting
+answer info.node = stopped
+answer info.node must
+answer info.node word
+answer info.npub must
+answer info.npub npub
+answer info.npub null
+answer info.state = locked
+answer info.state = uninitialized
+answer info.state = unlocked
+answer info.state must
+answer info.state word
+answer initialize object
+answer initialize.keyfile string
+answer initialize.lock_timeout_s must
+answer initialize.lock_timeout_s number
+answer initialize.profile_id must
+answer initialize.profile_id string
+answer initialize.schema_version must
+answer initialize.schema_version number
+answer initialize.state = locked
+answer initialize.state = uninitialized
+answer initialize.state = unlocked
+answer initialize.state must
+answer initialize.state word
+answer initialize.unlock_mode must
+answer initialize.unlock_mode string
+answer invite.accept Waits
+answer invite.accept object
+answer invite.accept.id hex16
+answer invite.accept.id must
+answer invite.accept.inviter must
+answer invite.accept.inviter npub
+answer invite.accept.link bool
+answer invite.accept.link must
+answer invite.accept.state = accepted
+answer invite.accept.state = acknowledged
+answer invite.accept.state = consumed
+answer invite.accept.state = established
+answer invite.accept.state = expired
+answer invite.accept.state = rejected
+answer invite.accept.state = requested
+answer invite.accept.state must
+answer invite.accept.state null
+answer invite.accept.state word
+answer invite.create Waits
+answer invite.create object
+answer invite.create.auto_accept bool
+answer invite.create.auto_accept must
+answer invite.create.expires_at must
+answer invite.create.expires_at number
+answer invite.create.id hex16
+answer invite.create.id must
+answer invite.create.state = consumed
+answer invite.create.state = expired
+answer invite.create.state = outstanding
+answer invite.create.state = revoked
+answer invite.create.state must
+answer invite.create.state null
+answer invite.create.state word
+answer invite.create.uri must
+answer invite.create.uri string
+answer invite.list object
+answer invite.list.invitations must
+answer invite.list.invitations[] Invitation
+answer invite.list.next must
+answer invite.list.next null
+answer invite.list.next string
+answer invite.preview object
+answer invite.preview.auto_accept bool
+answer invite.preview.auto_accept must
+answer invite.preview.contact bool
+answer invite.preview.contact must
+answer invite.preview.expires_at must
+answer invite.preview.expires_at null
+answer invite.preview.expires_at number
+answer invite.preview.id hex16
+answer invite.preview.id must
+answer invite.preview.inviter must
+answer invite.preview.inviter npub
+answer invite.preview.link bool
+answer invite.preview.link must
+answer invite.preview.name Untrusted
+answer invite.preview.name must
+answer invite.preview.name null
+answer invite.revoke object
+answer invite.revoke.id hex16
+answer invite.revoke.id must
+answer invite.revoke.state = consumed
+answer invite.revoke.state = expired
+answer invite.revoke.state = outstanding
+answer invite.revoke.state = revoked
+answer invite.revoke.state must
+answer invite.revoke.state null
+answer invite.revoke.state word
+answer invite.state object
+answer invite.state.id hex16
+answer invite.state.id must
+answer invite.state.state = consumed
+answer invite.state.state = expired
+answer invite.state.state = outstanding
+answer invite.state.state = revoked
+answer invite.state.state must
+answer invite.state.state word
+answer invite.state.uri must
+answer invite.state.uri null
+answer invite.state.uri string
+answer link.create Waits
+answer link.create object
+answer link.create.expires_at must
+answer link.create.expires_at null
+answer link.create.expires_at number
+answer link.create.id hex16
+answer link.create.id must
+answer link.create.uri must
+answer link.create.uri string
+answer link.list object
+answer link.list.links must
+answer link.list.links[] Link
+answer link.list.next must
+answer link.list.next null
+answer link.list.next string
+answer link.revoke Waits
+answer link.revoke object
+answer link.revoke.id hex16
+answer link.revoke.id must
+answer link.revoke.state = active
+answer link.revoke.state = expired
+answer link.revoke.state = revoked
+answer link.revoke.state must
+answer link.revoke.state word
+answer list_audit_log object
+answer list_audit_log.entries must
+answer list_audit_log.entries[] AuditEntry
+answer list_audit_log.next must
+answer list_audit_log.next null
+answer list_audit_log.next string
+answer lock object
+answer lock.changed bool
+answer lock.changed must
+answer lock.reason = explicit
+answer lock.reason = idle
+answer lock.reason = shutdown
+answer lock.reason must
+answer lock.reason word
+answer lock.state = locked
+answer lock.state = uninitialized
+answer lock.state = unlocked
+answer lock.state must
+answer lock.state word
+answer messages.get object
+answer messages.get.group hex
+answer messages.get.group must
+answer messages.get.message Message
+answer messages.get.message must
+answer messages.list object
+answer messages.list.group hex
+answer messages.list.group must
+answer messages.list.messages must
+answer messages.list.messages[] Message
+answer messages.list.next must
+answer messages.list.next null
+answer messages.list.next number
+answer messages.read object
+answer messages.read.group hex
+answer messages.read.group must
+answer messages.read.read must
+answer messages.read.read number
+answer messages.read.unread must
+answer messages.read.unread number
+answer messages.send_again Sent
+answer messages.withdraw object
+answer messages.withdraw.app_event_id hex32
+answer messages.withdraw.app_event_id must
+answer messages.withdraw.gone bool
+answer messages.withdraw.gone must
+answer messages.withdraw.group hex
+answer messages.withdraw.group must
+answer messages.withdraw.has must
+answer messages.withdraw.has[] npub
+answer messages.withdraw.maybe must
+answer messages.withdraw.maybe[] npub
+answer messages.withdraw.state = delivered
+answer messages.withdraw.state = failed
+answer messages.withdraw.state = queued
+answer messages.withdraw.state = read
+answer messages.withdraw.state = received
+answer messages.withdraw.state = sent
+answer messages.withdraw.state = withdrawn
+answer messages.withdraw.state must
+answer messages.withdraw.state word
+answer offers.accept object
+answer offers.accept.npub must
+answer offers.accept.npub npub
+answer offers.accept.state = accepted
+answer offers.accept.state must
+answer offers.accept.state word
+answer offers.list object
+answer offers.list.next must
+answer offers.list.next null
+answer offers.list.next string
+answer offers.list.offers must
+answer offers.list.offers[] Offer
+answer offers.policy Waits
+answer offers.policy object
+answer offers.policy.policy = ask
+answer offers.policy.policy = auto
+answer offers.policy.policy = never
+answer offers.policy.policy must
+answer offers.policy.policy word
+answer offers.refuse object
+answer offers.refuse.npub must
+answer offers.refuse.npub npub
+answer offers.refuse.state = refused
+answer offers.refuse.state must
+answer offers.refuse.state word
+answer receipts.policy object
+answer receipts.policy.contacts must
+answer receipts.policy.contacts[] object
+answer receipts.policy.contacts[].npub must
+answer receipts.policy.contacts[].npub npub
+answer receipts.policy.contacts[].receipts = off
+answer receipts.policy.contacts[].receipts = on
+answer receipts.policy.contacts[].receipts must
+answer receipts.policy.contacts[].receipts word
+answer receipts.policy.receipts = off
+answer receipts.policy.receipts = on
+answer receipts.policy.receipts must
+answer receipts.policy.receipts word
+answer requests.accept object
+answer requests.accept.id hex16
+answer requests.accept.id must
+answer requests.accept.npub must
+answer requests.accept.npub npub
+answer requests.accept.state = accepted
+answer requests.accept.state must
+answer requests.accept.state word
+answer requests.list object
+answer requests.list.next must
+answer requests.list.next null
+answer requests.list.next string
+answer requests.list.requests must
+answer requests.list.requests[] Request
+answer requests.reject object
+answer requests.reject.blocked bool
+answer requests.reject.blocked must
+answer requests.reject.id hex16
+answer requests.reject.id must
+answer requests.reject.npub must
+answer requests.reject.npub npub
+answer requests.reject.state = rejected
+answer requests.reject.state must
+answer requests.reject.state word
+answer search.list object
+answer search.list.next must
+answer search.list.next null
+answer search.list.next string
+answer search.list.searches must
+answer search.list.searches[] Search
+answer search.now Search
+answer search.start Search
+answer search.start Waits
+answer search.withdraw Search
+answer send_message Sent
+answer send_message Waits
+answer shutdown object
+answer shutdown.state = stopping
+answer shutdown.state must
+answer shutdown.state word
+answer unlock object
+answer unlock.changed bool
+answer unlock.changed must
+answer unlock.failed_attempts_before must
+answer unlock.failed_attempts_before number
+answer unlock.migrations_applied must
+answer unlock.migrations_applied[] number
+answer unlock.schema_version must
+answer unlock.schema_version number
+answer unlock.state = locked
+answer unlock.state = uninitialized
+answer unlock.state = unlocked
+answer unlock.state must
+answer unlock.state word
+answer wait_events object
+answer wait_events.events must
+answer wait_events.events[] object
+answer wait_events.events[].at must
+answer wait_events.events[].at number
+answer wait_events.events[].id must
+answer wait_events.events[].id number
+answer wait_events.events[].type must
+answer wait_events.events[].type string
+answer wait_events.gap bool
+answer wait_events.gap must
+answer wait_events.next must
+answer wait_events.next number
+answer wait_events.reset bool
+answer wait_events.reset must
+answer wait_events.run hex8
+answer wait_events.run must
+answer wait_events.run null
+capability admin
+capability approvals.resolve
+capability contacts.manage
+capability identity.export
+capability invite.accept
+capability invite.create
+capability read
+capability search
+capability send
+error access_revoked -31020
+error already_initialized -31004
+error ambiguous_conversation -31018
+error approval_required -31024
+error bad_secret -31005
+error confirmation_required -31009
+error engine -31021
+error idempotency_conflict -31023
+error identity_exists -31007
+error internal -32603
+error invalid_params -32602
+error invalid_request -32600
+error io -31000
+error keyfile_insecure -31011
+error locked -31002
+error method_not_found -32601
+error no_conversation -31017
+error no_identity -31008
+error no_router -31014
+error node_failed -31019
+error not_found -31016
+error not_initialized -31003
+error parse_error -32700
+error permission_denied -31022
+error profile_header_invalid -31000
+error rate_limited -31006
+error refused -31015
+error schema_too_new -31012
+error sqlcipher_unavailable -31012
+error storage -31000
+error storage_integrity -31012
+error unauthorized -31001
+error unavailable -31025
+error unsupported -31013
+error wrong_unlock_method -31010
+event approval.required
+event approval.required agent hex8
+event approval.required agent must
+event approval.required approval must
+event approval.required approval string
+event approval.required at must
+event approval.required at number
+event approval.required group hex
+event approval.required id must
+event approval.required id number
+event approval.required method must
+event approval.required method string
+event approval.resolved
+event approval.resolved agent hex8
+event approval.resolved agent must
+event approval.resolved app_event_id hex32
+event approval.resolved approval must
+event approval.resolved approval string
+event approval.resolved at must
+event approval.resolved at number
+event approval.resolved error null
+event approval.resolved error string
+event approval.resolved group hex
+event approval.resolved id must
+event approval.resolved id number
+event approval.resolved invitation_id hex16
+event approval.resolved invitation_id null
+event approval.resolved link_id hex16
+event approval.resolved method must
+event approval.resolved method string
+event approval.resolved npub npub
+event approval.resolved reason null
+event approval.resolved reason string
+event approval.resolved search_id hex16
+event approval.resolved search_id null
+event approval.resolved state = allowed
+event approval.resolved state = done
+event approval.resolved state = expired
+event approval.resolved state = failed
+event approval.resolved state = open
+event approval.resolved state = rejected
+event approval.resolved state = running
+event approval.resolved state = unsure
+event approval.resolved state = withdrawn
+event approval.resolved state must
+event approval.resolved state word
+event bootstrap.expired
+event bootstrap.expired at must
+event bootstrap.expired at number
+event bootstrap.expired id must
+event bootstrap.expired id number
+event bootstrap.expired npub must
+event bootstrap.expired npub npub
+event box.requests
+event box.requests at must
+event box.requests at number
+event box.requests id must
+event box.requests id number
+event box.requests waiting must
+event box.requests waiting number
+event card.updated
+event card.updated at must
+event card.updated at number
+event card.updated id must
+event card.updated id number
+event card.updated npub must
+event card.updated npub npub
+event change.superseded
+event change.superseded at must
+event change.superseded at number
+event change.superseded group hex
+event change.superseded group must
+event change.superseded id must
+event change.superseded id number
+event change.superseded kind must
+event change.superseded kind string
+event change.superseded outcome must
+event change.superseded outcome string
+event contact.added
+event contact.added at must
+event contact.added at number
+event contact.added id must
+event contact.added id number
+event contact.added local must
+event contact.added local number
+event contact.added npub must
+event contact.added npub npub
+event contact.protocol
+event contact.protocol at must
+event contact.protocol at number
+event contact.protocol id must
+event contact.protocol id number
+event contact.protocol mismatch Protocol
+event contact.protocol mismatch must
+event contact.protocol mismatch null
+event contact.protocol npub must
+event contact.protocol npub npub
+event credential.rotated
+event credential.rotated at must
+event credential.rotated at number
+event credential.rotated id must
+event credential.rotated id number
+event credential.rotated npub must
+event credential.rotated npub npub
+event engine.trouble
+event engine.trouble at must
+event engine.trouble at number
+event engine.trouble group hex
+event engine.trouble group must
+event engine.trouble id must
+event engine.trouble id number
+event engine.trouble reason must
+event engine.trouble reason string
+event engine.trouble what must
+event engine.trouble what string
+event enrollment.established
+event enrollment.established at must
+event enrollment.established at number
+event enrollment.established id must
+event enrollment.established id number
+event enrollment.established invitation_id hex16
+event enrollment.established invitation_id must
+event enrollment.established npub must
+event enrollment.established npub npub
+event enrollment.established own bool
+event enrollment.failed
+event enrollment.failed at must
+event enrollment.failed at number
+event enrollment.failed id must
+event enrollment.failed id number
+event enrollment.failed invitation_id hex16
+event enrollment.failed invitation_id must
+event enrollment.failed npub must
+event enrollment.failed npub npub
+event enrollment.failed reason = closed
+event enrollment.failed reason = consumed
+event enrollment.failed reason = expired
+event enrollment.failed reason = rejected
+event enrollment.failed reason = response_undelivered
+event enrollment.failed reason = timeout
+event enrollment.failed reason must
+event enrollment.failed reason word
+event enrollment.met
+event enrollment.met agent hex8
+event enrollment.met agent must
+event enrollment.met at must
+event enrollment.met at number
+event enrollment.met id must
+event enrollment.met id number
+event enrollment.met invitation_id hex16
+event enrollment.met invitation_id must
+event enrollment.met npub must
+event enrollment.met npub npub
+event enrollment.request
+event enrollment.request approval must
+event enrollment.request approval string
+event enrollment.request at must
+event enrollment.request at number
+event enrollment.request id must
+event enrollment.request id number
+event enrollment.request invitation_id hex16
+event enrollment.request invitation_id must
+event enrollment.request npub must
+event enrollment.request npub npub
+event group.change
+event group.change at must
+event group.change at number
+event group.change change must
+event group.change change number
+event group.change group hex
+event group.change group must
+event group.change group null
+event group.change id must
+event group.change id number
+event group.change kind = found
+event group.change kind = invite
+event group.change kind = refresh
+event group.change kind = remove
+event group.change kind = rename
+event group.change kind must
+event group.change kind word
+event group.change reason must
+event group.change reason null
+event group.change reason string
+event group.change state = applied
+event group.change state = cancelled
+event group.change state = failed
+event group.change state = gathering
+event group.change state = queued
+event group.change state = sent
+event group.change state must
+event group.change state word
+event group.created
+event group.created at must
+event group.created at number
+event group.created group hex
+event group.created group must
+event group.created id must
+event group.created id number
+event group.created op must
+event group.created op number
+event group.damaged
+event group.damaged at must
+event group.damaged at number
+event group.damaged group hex
+event group.damaged group must
+event group.damaged id must
+event group.damaged id number
+event group.damaged reason = ciphersuite
+event group.damaged reason = members
+event group.damaged reason = pending_change
+event group.damaged reason = record
+event group.damaged reason = rewind
+event group.damaged reason = state
+event group.damaged reason = state_missing
+event group.damaged reason must
+event group.damaged reason word
+event group.ended
+event group.ended at must
+event group.ended at number
+event group.ended group hex
+event group.ended group must
+event group.ended id must
+event group.ended id number
+event group.forked
+event group.forked at must
+event group.forked at number
+event group.forked group hex
+event group.forked group must
+event group.forked id must
+event group.forked id number
+event group.invited
+event group.invited at must
+event group.invited at number
+event group.invited group hex
+event group.invited group must
+event group.invited id must
+event group.invited id number
+event group.invited op must
+event group.invited op number
+event group.joined
+event group.joined at must
+event group.joined at number
+event group.joined group hex
+event group.joined group must
+event group.joined id must
+event group.joined id number
+event group.joined welcomer must
+event group.joined welcomer npub
+event group.joined welcomer null
+event group.member_recovered
+event group.member_recovered at must
+event group.member_recovered at number
+event group.member_recovered group hex
+event group.member_recovered group must
+event group.member_recovered id must
+event group.member_recovered id number
+event group.member_recovered member must
+event group.member_recovered member npub
+event group.mended
+event group.mended at must
+event group.mended at number
+event group.mended group hex
+event group.mended group must
+event group.mended id must
+event group.mended id number
+event group.mended npub must
+event group.mended npub npub
+event group.mended npub null
+event group.recovered
+event group.recovered at must
+event group.recovered at number
+event group.recovered coordinator must
+event group.recovered coordinator npub
+event group.recovered coordinator null
+event group.recovered group hex
+event group.recovered group must
+event group.recovered id must
+event group.recovered id number
+event group.recovery_parked
+event group.recovery_parked at must
+event group.recovery_parked at number
+event group.recovery_parked group hex
+event group.recovery_parked group must
+event group.recovery_parked id must
+event group.recovery_parked id number
+event group.returned
+event group.returned at must
+event group.returned at number
+event group.returned group hex
+event group.returned group must
+event group.returned id must
+event group.returned id number
+event group.rift
+event group.rift at must
+event group.rift at number
+event group.rift group hex
+event group.rift group must
+event group.rift id must
+event group.rift id number
+event group.rift kind = behind
+event group.rift kind = removed
+event group.rift kind = split
+event group.rift kind must
+event group.rift kind word
+event group.rift leads bool
+event group.rift leads must
+event group.rift npub must
+event group.rift npub npub
+event invitation.expired
+event invitation.expired at must
+event invitation.expired at number
+event invitation.expired id must
+event invitation.expired id number
+event invitation.expired invitation_id hex16
+event invitation.expired invitation_id must
+event key_package
+event key_package at must
+event key_package at number
+event key_package bytes must
+event key_package bytes number
+event key_package id must
+event key_package id number
+event key_package op must
+event key_package op number
+event key_package peer must
+event key_package peer npub
+event lane.migrated
+event lane.migrated at must
+event lane.migrated at number
+event lane.migrated id must
+event lane.migrated id number
+event lane.migrated lane must
+event lane.migrated lane number
+event lane.migrated new must
+event lane.migrated new number
+event lane.migrated old must
+event lane.migrated old number
+event link.expired
+event link.expired at must
+event link.expired at number
+event link.expired id must
+event link.expired id number
+event link.expired link_id hex16
+event link.expired link_id must
+event link.requests
+event link.requests at must
+event link.requests at number
+event link.requests id must
+event link.requests id number
+event link.requests link_id hex16
+event link.requests link_id must
+event link.requests waiting must
+event link.requests waiting number
+event message
+event message app_event_id hex32
+event message app_event_id must
+event message at must
+event message at number
+event message author must
+event message author npub
+event message group hex
+event message group must
+event message id must
+event message id number
+event message kind must
+event message kind number
+event message.delivery
+event message.delivery app_event_id hex32
+event message.delivery app_event_id must
+event message.delivery at must
+event message.delivery at number
+event message.delivery group hex
+event message.delivery group must
+event message.delivery id must
+event message.delivery id number
+event message.delivery npub must
+event message.delivery npub npub
+event message.delivery reason = access_revoked
+event message.delivery reason = cancelled
+event message.delivery reason = conversation_closed
+event message.delivery reason = engine_refused
+event message.delivery reason = expired
+event message.delivery reason = left
+event message.delivery reason = new_members
+event message.delivery reason = not_a_member
+event message.delivery reason = not_joined
+event message.delivery reason = not_removed
+event message.delivery reason = superseded
+event message.delivery reason = unreadable
+event message.delivery reason must
+event message.delivery reason null
+event message.delivery reason word
+event message.delivery state = delivered
+event message.delivery state = failed
+event message.delivery state = queued
+event message.delivery state = read
+event message.delivery state = received
+event message.delivery state = sent
+event message.delivery state must
+event message.delivery state word
+event message.invalidated
+event message.invalidated app_event_id hex32
+event message.invalidated app_event_id must
+event message.invalidated at must
+event message.invalidated at number
+event message.invalidated group hex
+event message.invalidated group must
+event message.invalidated id must
+event message.invalidated id number
+event message.invalidated message_id hex
+event message.invalidated message_id must
+event message.not_delivered
+event message.not_delivered app_event_id hex32
+event message.not_delivered app_event_id must
+event message.not_delivered at must
+event message.not_delivered at number
+event message.not_delivered group hex
+event message.not_delivered group must
+event message.not_delivered id must
+event message.not_delivered id number
+event message.not_delivered message_id hex
+event message.not_delivered message_id must
+event message.not_delivered reason = access_revoked
+event message.not_delivered reason = cancelled
+event message.not_delivered reason = conversation_closed
+event message.not_delivered reason = engine_refused
+event message.not_delivered reason = expired
+event message.not_delivered reason = left
+event message.not_delivered reason = new_members
+event message.not_delivered reason = not_a_member
+event message.not_delivered reason = not_joined
+event message.not_delivered reason = not_removed
+event message.not_delivered reason = superseded
+event message.not_delivered reason = unreadable
+event message.not_delivered reason must
+event message.not_delivered reason word
+event message.queued
+event message.queued app_event_id hex32
+event message.queued app_event_id must
+event message.queued at must
+event message.queued at number
+event message.queued group hex
+event message.queued group must
+event message.queued id must
+event message.queued id number
+event message.restored
+event message.restored app_event_id hex32
+event message.restored app_event_id must
+event message.restored at must
+event message.restored at number
+event message.restored group hex
+event message.restored group must
+event message.restored id must
+event message.restored id number
+event message.restored message_id hex
+event message.restored message_id must
+event message.withdrawn
+event message.withdrawn app_event_id hex32
+event message.withdrawn app_event_id must
+event message.withdrawn at must
+event message.withdrawn at number
+event message.withdrawn gone bool
+event message.withdrawn gone must
+event message.withdrawn group hex
+event message.withdrawn group must
+event message.withdrawn id must
+event message.withdrawn id number
+event node.failed
+event node.failed at must
+event node.failed at number
+event node.failed detail string
+event node.failed id must
+event node.failed id number
+event node.started
+event node.started at must
+event node.started at number
+event node.started id must
+event node.started id number
+event node.started npub must
+event node.started npub npub
+event node.stopped
+event node.stopped at must
+event node.stopped at number
+event node.stopped id must
+event node.stopped id number
+event node.stopped reason = failed
+event node.stopped reason = idle_lock
+event node.stopped reason = lock
+event node.stopped reason = restart
+event node.stopped reason = shutdown
+event node.stopped reason must
+event node.stopped reason word
+event offer.completed
+event offer.completed at must
+event offer.completed at number
+event offer.completed id must
+event offer.completed id number
+event offer.completed local must
+event offer.completed local number
+event offer.completed npub must
+event offer.completed npub npub
+event offer.expired
+event offer.expired at must
+event offer.expired at number
+event offer.expired id must
+event offer.expired id number
+event offer.expired npub must
+event offer.expired npub npub
+event offer.request
+event offer.request approval must
+event offer.request approval string
+event offer.request at must
+event offer.request at number
+event offer.request group hex
+event offer.request group must
+event offer.request id must
+event offer.request id number
+event offer.request npub must
+event offer.request npub npub
+event op.failed
+event op.failed at must
+event op.failed at number
+event op.failed id must
+event op.failed id number
+event op.failed op must
+event op.failed op number
+event op.failed reason must
+event op.failed reason string
+event peer.key_mismatch
+event peer.key_mismatch at must
+event peer.key_mismatch at number
+event peer.key_mismatch id must
+event peer.key_mismatch id number
+event peer.key_mismatch local must
+event peer.key_mismatch local number
+event peer.key_mismatch remote hex
+event peer.key_mismatch remote must
+event profile.updated
+event profile.updated at must
+event profile.updated at number
+event profile.updated id must
+event profile.updated id number
+event profile.updated npub must
+event profile.updated npub npub
+event rejoin.offer_changed
+event rejoin.offer_changed at must
+event rejoin.offer_changed at number
+event rejoin.offer_changed current bool
+event rejoin.offer_changed current must
+event rejoin.offer_changed group hex
+event rejoin.offer_changed group must
+event rejoin.offer_changed id must
+event rejoin.offer_changed id number
+event rejoin.offer_changed welcome_id hex
+event rejoin.offer_changed welcome_id must
+event rejoin.offer_checked
+event rejoin.offer_checked at must
+event rejoin.offer_checked at number
+event rejoin.offer_checked copy_ahead bool
+event rejoin.offer_checked copy_ahead must
+event rejoin.offer_checked group hex
+event rejoin.offer_checked group must
+event rejoin.offer_checked id must
+event rejoin.offer_checked id number
+event rejoin.offer_checked state = current
+event rejoin.offer_checked state = unconfirmed
+event rejoin.offer_checked state = withdrawn
+event rejoin.offer_checked state must
+event rejoin.offer_checked state word
+event rejoin.offer_checked welcome_id hex
+event rejoin.offer_checked welcome_id must
+event rejoin.offered
+event rejoin.offered at must
+event rejoin.offered at number
+event rejoin.offered epoch must
+event rejoin.offered epoch number
+event rejoin.offered group hex
+event rejoin.offered group must
+event rejoin.offered id must
+event rejoin.offered id number
+event rejoin.offered welcome_id hex
+event rejoin.offered welcome_id must
+event rejoin.offered welcomer must
+event rejoin.offered welcomer npub
+event rejoin.offered welcomer null
+event resync
+event resync at must
+event resync at number
+event resync id must
+event resync id number
+event resync reason must
+event resync reason string
+event revocation.changed
+event revocation.changed at must
+event revocation.changed at number
+event revocation.changed id must
+event revocation.changed id number
+event revocation.changed npub must
+event revocation.changed npub npub
+event revocation.changed status Revocation
+event revocation.changed status must
+event rotation.overdue
+event rotation.overdue at must
+event rotation.overdue at number
+event rotation.overdue id must
+event rotation.overdue id number
+event rotation.overdue npub must
+event rotation.overdue npub npub
+event search.changed
+event search.changed at must
+event search.changed at number
+event search.changed id must
+event search.changed id number
+event search.changed npub must
+event search.changed npub npub
+event search.changed search_id hex16
+event search.changed search_id must
+event search.changed state = blocked
+event search.changed state = expired
+event search.changed state = found
+event search.changed state = kept
+event search.changed state = placing
+event search.changed state = today_only
+event search.changed state = withdrawn
+event search.changed state must
+event search.changed state word
+event welcome.delivered
+event welcome.delivered at must
+event welcome.delivered at number
+event welcome.delivered group hex
+event welcome.delivered group must
+event welcome.delivered id must
+event welcome.delivered id number
+event welcome.delivered to must
+event welcome.delivered to npub
+event welcome.failed
+event welcome.failed at must
+event welcome.failed at number
+event welcome.failed group hex
+event welcome.failed group must
+event welcome.failed id must
+event welcome.failed id number
+event welcome.failed to must
+event welcome.failed to npub
+event welcome.unusable
+event welcome.unusable at must
+event welcome.unusable at number
+event welcome.unusable from must
+event welcome.unusable from npub
+event welcome.unusable id must
+event welcome.unusable id number
+event welcome.unusable reason must
+event welcome.unusable reason string
+given Give object
+given Give.ask bool
+given Give.capability must
+given Give.capability string
+given Give.conv string
+given Give.ttl_s number
+method agents.create
+method agents.create changes
+method agents.create error ambiguous_conversation
+method agents.create error no_conversation
+method agents.create for owner
+method agents.grant
+method agents.grant changes
+method agents.grant error ambiguous_conversation
+method agents.grant error no_conversation
+method agents.grant for owner
+method agents.list
+method agents.list for owner
+method agents.policy
+method agents.policy changes
+method agents.policy for owner
+method agents.renew
+method agents.renew changes
+method agents.renew for owner
+method agents.revoke
+method agents.revoke changes
+method agents.revoke for owner
+method approvals.list
+method approvals.list for every agent
+method approvals.resolve
+method approvals.resolve changes
+method approvals.resolve for approvals.resolve
+method approvals.state
+method approvals.state for every agent
+method approvals.withdraw
+method approvals.withdraw changes
+method approvals.withdraw for every agent
+method blocklist.add
+method blocklist.add changes
+method blocklist.add for contacts.manage
+method blocklist.list
+method blocklist.list for contacts.manage
+method blocklist.remove
+method blocklist.remove changes
+method blocklist.remove for contacts.manage
+method box.npub_copied
+method box.npub_copied changes
+method box.npub_copied for owner
+method box.reading
+method box.reading changes
+method box.reading for admin
+method box.screen
+method box.screen changes
+method box.screen for owner
+method contacts.list
+method contacts.list for contacts.manage
+method contacts.list for read
+method contacts.rename
+method contacts.rename changes
+method contacts.rename for contacts.manage
+method contacts.revocation
+method contacts.revocation for contacts.manage
+method contacts.revoke
+method contacts.revoke changes
+method contacts.revoke for contacts.manage
+method describe
+method describe for every agent
+method enrollment.sas
+method enrollment.sas for contacts.manage
+method enrollment.state
+method enrollment.state for invite.accept
+method export_identity
+method export_identity error approval_required
+method export_identity error confirmation_required
+method export_identity for identity.export
+method generate_identity
+method generate_identity changes
+method generate_identity error identity_exists
+method generate_identity for owner
+method get_own_profile
+method get_own_profile for owner
+method hello
+method hello error unsupported
+method hello for every agent
+method import_identity
+method import_identity changes
+method import_identity error bad_secret
+method import_identity error identity_exists
+method import_identity for owner
+method info
+method info for every agent
+method initialize
+method initialize changes
+method initialize error already_initialized
+method initialize error bad_secret
+method initialize error keyfile_insecure
+method initialize error unsupported
+method initialize for owner
+method invite.accept
+method invite.accept changes
+method invite.accept for invite.accept
+method invite.create
+method invite.create changes
+method invite.create for invite.create
+method invite.list
+method invite.list for contacts.manage
+method invite.list for invite.create
+method invite.preview
+method invite.preview for invite.accept
+method invite.revoke
+method invite.revoke changes
+method invite.revoke for invite.create
+method invite.state
+method invite.state for invite.create
+method link.create
+method link.create changes
+method link.create for admin
+method link.list
+method link.list for admin
+method link.revoke
+method link.revoke changes
+method link.revoke for admin
+method list_audit_log
+method list_audit_log for admin
+method lock
+method lock changes
+method lock for admin
+method messages.get
+method messages.get error ambiguous_conversation
+method messages.get error no_conversation
+method messages.get for read
+method messages.list
+method messages.list error ambiguous_conversation
+method messages.list error no_conversation
+method messages.list for read
+method messages.read
+method messages.read changes
+method messages.read error ambiguous_conversation
+method messages.read error no_conversation
+method messages.read for owner
+method messages.send_again
+method messages.send_again changes
+method messages.send_again error access_revoked
+method messages.send_again error ambiguous_conversation
+method messages.send_again error no_conversation
+method messages.send_again for send
+method messages.withdraw
+method messages.withdraw changes
+method messages.withdraw error ambiguous_conversation
+method messages.withdraw error no_conversation
+method messages.withdraw for send
+method offers.accept
+method offers.accept changes
+method offers.accept for approvals.resolve
+method offers.list
+method offers.list for approvals.resolve
+method offers.policy
+method offers.policy changes
+method offers.policy for admin
+method offers.refuse
+method offers.refuse changes
+method offers.refuse for approvals.resolve
+method receipts.policy
+method receipts.policy changes
+method receipts.policy for owner
+method requests.accept
+method requests.accept changes
+method requests.accept for approvals.resolve
+method requests.list
+method requests.list for approvals.resolve
+method requests.reject
+method requests.reject changes
+method requests.reject for approvals.resolve
+method search.list
+method search.list for contacts.manage
+method search.list for search
+method search.now
+method search.now changes
+method search.now for search
+method search.start
+method search.start changes
+method search.start for search
+method search.withdraw
+method search.withdraw changes
+method search.withdraw for search
+method send_message
+method send_message changes
+method send_message error access_revoked
+method send_message error ambiguous_conversation
+method send_message error idempotency_conflict
+method send_message error no_conversation
+method send_message for send
+method shutdown
+method shutdown changes
+method shutdown for owner
+method unlock
+method unlock changes
+method unlock error bad_secret
+method unlock error keyfile_insecure
+method unlock error profile_header_invalid
+method unlock error schema_too_new
+method unlock error sqlcipher_unavailable
+method unlock error storage_integrity
+method unlock error unsupported
+method unlock error wrong_unlock_method
+method unlock for owner
+method wait_events
+method wait_events for every agent
+param agents.create capabilities[] Give
+param agents.create name must
+param agents.create name string
+param agents.create sends_per_min number
+param agents.create ttl_s number
+param agents.grant ask bool
+param agents.grant capability must
+param agents.grant capability string
+param agents.grant conv string
+param agents.grant id hex8
+param agents.grant id must
+param agents.grant ttl_s number
+param agents.list after string
+param agents.list limit number
+param agents.policy auto_accept bool
+param agents.renew id hex8
+param agents.renew id must
+param agents.renew ttl_s number
+param agents.revoke id hex8
+param agents.revoke id must
+param agents.revoke right number
+param approvals.list after string
+param approvals.list limit number
+param approvals.list settled bool
+param approvals.resolve approve bool
+param approvals.resolve approve must
+param approvals.resolve id must
+param approvals.resolve id string
+param approvals.state id must
+param approvals.state id string
+param approvals.withdraw id must
+param approvals.withdraw id string
+param blocklist.add npub must
+param blocklist.add npub npub
+param blocklist.list after string
+param blocklist.list limit number
+param blocklist.remove npub must
+param blocklist.remove npub npub
+param box.reading reading = daily
+param box.reading reading = hourly
+param box.reading reading = off
+param box.reading reading word
+param box.screen shown bool
+param box.screen shown must
+param contacts.list after string
+param contacts.list limit number
+param contacts.rename npub must
+param contacts.rename npub npub
+param contacts.rename petname must
+param contacts.rename petname string
+param contacts.revocation npub must
+param contacts.revocation npub npub
+param contacts.revoke npub must
+param contacts.revoke npub npub
+param describe methods[] string
+param enrollment.sas npub must
+param enrollment.sas npub npub
+param enrollment.state id hex16
+param enrollment.state id must
+param enrollment.state inviter must
+param enrollment.state inviter npub
+param export_identity confirm bool
+param hello api_version number
+param hello client string
+param hello token must
+param hello token string
+param import_identity nsec must
+param import_identity nsec string
+param initialize keyfile string
+param initialize lock_timeout_s number
+param initialize mode = fd
+param initialize mode = keyfile
+param initialize mode = passphrase
+param initialize mode must
+param initialize mode word
+param initialize passphrase string
+param invite.accept again bool
+param invite.accept name string
+param invite.accept note string
+param invite.accept uri must
+param invite.accept uri string
+param invite.create auto_accept bool
+param invite.create name string
+param invite.create ttl_s number
+param invite.list after string
+param invite.list limit number
+param invite.preview uri must
+param invite.preview uri string
+param invite.revoke id hex16
+param invite.revoke id must
+param invite.state id hex16
+param invite.state id must
+param link.create name string
+param link.create ttl_s number
+param link.list after string
+param link.list limit number
+param link.revoke id hex16
+param link.revoke id must
+param list_audit_log after string
+param list_audit_log limit number
+param messages.get app_event_id hex32
+param messages.get app_event_id must
+param messages.get conv must
+param messages.get conv string
+param messages.list after number
+param messages.list before number
+param messages.list conv must
+param messages.list conv string
+param messages.list limit number
+param messages.list service bool
+param messages.read app_event_id hex32
+param messages.read conv must
+param messages.read conv string
+param messages.send_again app_event_id hex32
+param messages.send_again app_event_id must
+param messages.send_again conv must
+param messages.send_again conv string
+param messages.withdraw app_event_id hex32
+param messages.withdraw app_event_id must
+param messages.withdraw conv must
+param messages.withdraw conv string
+param offers.accept npub must
+param offers.accept npub npub
+param offers.list after string
+param offers.list limit number
+param offers.policy policy = ask
+param offers.policy policy = auto
+param offers.policy policy = never
+param offers.policy policy word
+param offers.refuse npub must
+param offers.refuse npub npub
+param receipts.policy npub npub
+param receipts.policy receipts = default
+param receipts.policy receipts = off
+param receipts.policy receipts = on
+param receipts.policy receipts word
+param requests.accept id hex16
+param requests.accept id must
+param requests.accept npub must
+param requests.accept npub npub
+param requests.list after string
+param requests.list limit number
+param requests.reject block bool
+param requests.reject id hex16
+param requests.reject id must
+param requests.reject npub must
+param requests.reject npub npub
+param search.list after string
+param search.list limit number
+param search.now id hex16
+param search.now id must
+param search.start again bool
+param search.start name string
+param search.start note string
+param search.start npub must
+param search.start npub npub
+param search.start ttl_s number
+param search.withdraw id hex16
+param search.withdraw id must
+param send_message idempotency_key string
+param send_message text must
+param send_message text string
+param send_message to must
+param send_message to string
+param unlock key_material string
+param unlock passphrase string
+param wait_events last number
+param wait_events limit number
+param wait_events run hex8
+param wait_events since number
+param wait_events timeout_ms number
+reason agent_name_taken
+reason agent_revoked
+reason agent_rights_full
+reason agents_full
+reason already_contact
+reason already_sent
+reason approvals_full
+reason blocked
+reason conversation_closed
+reason enrollment_destination
+reason enrollment_pending
+reason frame_too_large
+reason group_damaged
+reason group_forked
+reason invitation_consumed
+reason invitation_expired
+reason invitation_invalid
+reason invitation_lifetime
+reason invitation_used
+reason invitations_full
+reason lanes_full
+reason link_ended
+reason link_lifetime
+reason links_full
+reason message_withdrawn
+reason no_link
+reason no_open_search
+reason no_pending_request
+reason no_such_agent
+reason no_such_message
+reason no_such_offer
+reason no_such_right
+reason node_crashed
+reason not_a_contact
+reason not_a_member
+reason not_outstanding
+reason not_waiting
+reason nothing_failed
+reason npub_invalid
+reason offer_withdrawn
+reason own_invitation
+reason own_npub
+reason own_request
+reason profile_in_use
+reason search_lifetime
+reason search_open
+reason searches_full
+reason text_too_long
+reason unknown_invitation
+shape Agent object
+shape Agent.expires_at must
+shape Agent.expires_at number
+shape Agent.id hex8
+shape Agent.id must
+shape Agent.name must
+shape Agent.name string
+shape Agent.rights must
+shape Agent.rights[] Right
+shape Agent.sends_per_min must
+shape Agent.sends_per_min number
+shape AgentRow object
+shape AgentRow.connections must
+shape AgentRow.connections number
+shape AgentRow.created_at must
+shape AgentRow.created_at number
+shape AgentRow.expires_at must
+shape AgentRow.expires_at number
+shape AgentRow.id hex8
+shape AgentRow.id must
+shape AgentRow.name must
+shape AgentRow.name string
+shape AgentRow.own must
+shape AgentRow.own[] CameOfIt
+shape AgentRow.rights must
+shape AgentRow.rights[] Right
+shape AgentRow.sends_per_min must
+shape AgentRow.sends_per_min number
+shape AgentRow.state = active
+shape AgentRow.state = expired
+shape AgentRow.state = revoked
+shape AgentRow.state must
+shape AgentRow.state word
+shape Approval object
+shape Approval.again bool
+shape Approval.agent hex8
+shape Approval.agent_name null
+shape Approval.agent_name string
+shape Approval.app_event_id hex32
+shape Approval.by_npub bool
+shape Approval.call Call
+shape Approval.created_at number
+shape Approval.decided_by null
+shape Approval.decided_by string
+shape Approval.error null
+shape Approval.error string
+shape Approval.expires_at null
+shape Approval.expires_at number
+shape Approval.group hex
+shape Approval.id must
+shape Approval.id string
+shape Approval.invitation_id hex16
+shape Approval.invitation_id null
+shape Approval.kind = call
+shape Approval.kind = offer
+shape Approval.kind = request
+shape Approval.kind must
+shape Approval.kind word
+shape Approval.link bool
+shape Approval.link_id hex16
+shape Approval.method string
+shape Approval.name Untrusted
+shape Approval.name null
+shape Approval.note Untrusted
+shape Approval.note null
+shape Approval.npub npub
+shape Approval.npub null
+shape Approval.reason null
+shape Approval.reason string
+shape Approval.search_id hex16
+shape Approval.search_id null
+shape Approval.settled_at null
+shape Approval.settled_at number
+shape Approval.state = allowed
+shape Approval.state = done
+shape Approval.state = expired
+shape Approval.state = failed
+shape Approval.state = open
+shape Approval.state = rejected
+shape Approval.state = running
+shape Approval.state = unsure
+shape Approval.state = withdrawn
+shape Approval.state must
+shape Approval.state word
+shape AuditEntry object
+shape AuditEntry.action must
+shape AuditEntry.action string
+shape AuditEntry.actor must
+shape AuditEntry.actor string
+shape AuditEntry.at must
+shape AuditEntry.at number
+shape AuditEntry.detail must
+shape AuditEntry.detail null
+shape AuditEntry.detail string
+shape AuditEntry.id must
+shape AuditEntry.id number
+shape AuditEntry.outcome = failed
+shape AuditEntry.outcome = ok
+shape AuditEntry.outcome = refused
+shape AuditEntry.outcome must
+shape AuditEntry.outcome word
+shape Box object
+shape Box.read_at must
+shape Box.read_at null
+shape Box.read_at number
+shape Box.reading = daily
+shape Box.reading = hourly
+shape Box.reading = off
+shape Box.reading must
+shape Box.reading word
+shape Call object
+shape Call.auto_accept bool
+shape Call.confirm bool
+shape Call.cut bool
+shape Call.id string
+shape Call.inviter npub
+shape Call.inviter null
+shape Call.link bool
+shape Call.link null
+shape Call.name null
+shape Call.name string
+shape Call.note null
+shape Call.note string
+shape Call.npub string
+shape Call.petname string
+shape Call.policy string
+shape Call.reading string
+shape Call.text string
+shape Call.ttl_s number
+shape Call.untrusted bool
+shape Call.untrusted must
+shape CameOfIt object
+shape CameOfIt.group hex
+shape CameOfIt.group must
+shape CameOfIt.npub must
+shape CameOfIt.npub npub
+shape Contact object
+shape Contact.automated bool
+shape Contact.automated must
+shape Contact.automated null
+shape Contact.bootstrap bool
+shape Contact.bootstrap must
+shape Contact.conversation hex
+shape Contact.conversation must
+shape Contact.conversation null
+shape Contact.conversations must
+shape Contact.conversations[] hex
+shape Contact.former must
+shape Contact.former[] hex
+shape Contact.lane must
+shape Contact.lane null
+shape Contact.lane number
+shape Contact.name Untrusted
+shape Contact.name must
+shape Contact.name null
+shape Contact.npub must
+shape Contact.npub npub
+shape Contact.petname must
+shape Contact.petname null
+shape Contact.petname string
+shape Contact.protocol Protocol
+shape Contact.protocol must
+shape Contact.protocol null
+shape Contact.unread number
+shape Decided object
+shape Decided.app_event_id hex32
+shape Decided.approval must
+shape Decided.approval string
+shape Decided.error null
+shape Decided.error string
+shape Decided.expires_at number
+shape Decided.invitation_id hex16
+shape Decided.invitation_id null
+shape Decided.link_id hex16
+shape Decided.npub npub
+shape Decided.reason null
+shape Decided.reason string
+shape Decided.search_id hex16
+shape Decided.search_id null
+shape Decided.state = accepted
+shape Decided.state = allowed
+shape Decided.state = done
+shape Decided.state = expired
+shape Decided.state = failed
+shape Decided.state = refused
+shape Decided.state = rejected
+shape Decided.state = running
+shape Decided.state = unsure
+shape Decided.state = withdrawn
+shape Decided.state must
+shape Decided.state word
+shape Delivery object
+shape Delivery.at must
+shape Delivery.at number
+shape Delivery.npub must
+shape Delivery.npub npub
+shape Delivery.reason = access_revoked
+shape Delivery.reason = cancelled
+shape Delivery.reason = conversation_closed
+shape Delivery.reason = engine_refused
+shape Delivery.reason = expired
+shape Delivery.reason = left
+shape Delivery.reason = new_members
+shape Delivery.reason = not_a_member
+shape Delivery.reason = not_joined
+shape Delivery.reason = not_removed
+shape Delivery.reason = superseded
+shape Delivery.reason = unreadable
+shape Delivery.reason must
+shape Delivery.reason null
+shape Delivery.reason word
+shape Delivery.state = delivered
+shape Delivery.state = failed
+shape Delivery.state = queued
+shape Delivery.state = read
+shape Delivery.state = received
+shape Delivery.state = sent
+shape Delivery.state must
+shape Delivery.state word
+shape Identity object
+shape Identity.created_at must
+shape Identity.created_at number
+shape Identity.npub must
+shape Identity.npub npub
+shape Identity.origin = generated
+shape Identity.origin = imported
+shape Identity.origin must
+shape Identity.origin word
+shape Identity.pubkey_hex hex32
+shape Identity.pubkey_hex must
+shape Invitation object
+shape Invitation.auto_accept bool
+shape Invitation.auto_accept must
+shape Invitation.consumed_by must
+shape Invitation.consumed_by npub
+shape Invitation.consumed_by null
+shape Invitation.expires_at must
+shape Invitation.expires_at number
+shape Invitation.id hex16
+shape Invitation.id must
+shape Invitation.revoked_at must
+shape Invitation.revoked_at null
+shape Invitation.revoked_at number
+shape Invitation.settled_at must
+shape Invitation.settled_at null
+shape Invitation.settled_at number
+shape Invitation.state = consumed
+shape Invitation.state = expired
+shape Invitation.state = outstanding
+shape Invitation.state = revoked
+shape Invitation.state must
+shape Invitation.state word
+shape Link object
+shape Link.expires_at must
+shape Link.expires_at null
+shape Link.expires_at number
+shape Link.id hex16
+shape Link.id must
+shape Link.state = active
+shape Link.state = expired
+shape Link.state = revoked
+shape Link.state must
+shape Link.state word
+shape Link.uri must
+shape Link.uri string
+shape Link.waiting must
+shape Link.waiting number
+shape Message object
+shape Message.app_event_id hex32
+shape Message.app_event_id must
+shape Message.author must
+shape Message.author npub
+shape Message.created_at must
+shape Message.created_at number
+shape Message.delivery must
+shape Message.delivery null
+shape Message.delivery[] Delivery
+shape Message.direction = in
+shape Message.direction = out
+shape Message.direction must
+shape Message.direction word
+shape Message.kind must
+shape Message.kind number
+shape Message.place must
+shape Message.place number
+shape Message.read bool
+shape Message.read null
+shape Message.state = delivered
+shape Message.state = invalidated
+shape Message.state = sent
+shape Message.state must
+shape Message.state word
+shape Message.text must
+shape Message.text null
+shape Message.text string
+shape Message.untrusted bool
+shape Message.untrusted must
+shape Offer object
+shape Offer.group hex
+shape Offer.group must
+shape Offer.npub must
+shape Offer.npub npub
+shape Protocol object
+shape Protocol.needs must
+shape Protocol.needs[] string
+shape Protocol.theirs must
+shape Protocol.theirs[] number
+shape Request object
+shape Request.again bool
+shape Request.again must
+shape Request.by_npub bool
+shape Request.by_npub must
+shape Request.expires_at must
+shape Request.expires_at null
+shape Request.expires_at number
+shape Request.id hex16
+shape Request.id must
+shape Request.link bool
+shape Request.link must
+shape Request.name Untrusted
+shape Request.name must
+shape Request.name null
+shape Request.note Untrusted
+shape Request.note must
+shape Request.note null
+shape Request.npub must
+shape Request.npub npub
+shape Request.received_at must
+shape Request.received_at number
+shape Revocation object
+shape Revocation.applied bool
+shape Revocation.applied must
+shape Revocation.pending bool
+shape Revocation.pending must
+shape Revocation.router_confirmed bool
+shape Revocation.router_confirmed must
+shape Revocation.sessions_closed must
+shape Revocation.sessions_closed number
+shape Revocation.state = applied
+shape Revocation.state = failed
+shape Revocation.state = pending
+shape Revocation.state = router_confirmed
+shape Revocation.state must
+shape Revocation.state word
+shape Right object
+shape Right.ask bool
+shape Right.ask must
+shape Right.capability must
+shape Right.capability string
+shape Right.conversation must
+shape Right.conversation null
+shape Right.conversation string
+shape Right.expires_at must
+shape Right.expires_at null
+shape Right.expires_at number
+shape Right.id must
+shape Right.id number
+shape Right.npub must
+shape Right.npub npub
+shape Right.npub null
+shape Right.state = active
+shape Right.state = expired
+shape Right.state = former
+shape Right.state = revoked
+shape Right.state word
+shape Search object
+shape Search.created_at number
+shape Search.expires_at number
+shape Search.id hex16
+shape Search.id must
+shape Search.id null
+shape Search.npub must
+shape Search.npub npub
+shape Search.own bool
+shape Search.state = accepted
+shape Search.state = blocked
+shape Search.state = expired
+shape Search.state = found
+shape Search.state = kept
+shape Search.state = placing
+shape Search.state = today_only
+shape Search.state = withdrawn
+shape Search.state must
+shape Search.state word
+shape Sent object
+shape Sent.app_event_id hex32
+shape Sent.app_event_id must
+shape Sent.delivery must
+shape Sent.delivery[] Delivery
+shape Sent.group hex
+shape Sent.group must
+shape Sent.repeated bool
+shape Sent.repeated must
+shape Sent.state = delivered
+shape Sent.state = failed
+shape Sent.state = queued
+shape Sent.state = read
+shape Sent.state = received
+shape Sent.state = sent
+shape Sent.state = withdrawn
+shape Sent.state must
+shape Sent.state word
+shape Untrusted object
+shape Untrusted.text must
+shape Untrusted.text string
+shape Untrusted.untrusted bool
+shape Untrusted.untrusted must
+shape Waits object
+shape Waits.approval must
+shape Waits.approval string
+shape Waits.expires_at number
+shape Waits.group hex
+shape Waits.repeated bool
+shape Waits.repeated must
+shape Waits.state = done
+shape Waits.state = expired
+shape Waits.state = failed
+shape Waits.state = needs_approval
+shape Waits.state = rejected
+shape Waits.state = unsure
+shape Waits.state = withdrawn
+shape Waits.state must
+shape Waits.state word

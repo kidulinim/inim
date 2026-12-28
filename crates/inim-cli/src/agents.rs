@@ -8,10 +8,10 @@ use inim_ipc::agents::{
     AgentCreateParams, AgentGrantParams, AgentPolicyParams, AgentRenewParams, AgentRevokeParams,
     GiveCapability, new_token_file, write_agent_token,
 };
-use inim_ipc::{Client, NoParams};
+use inim_ipc::{Client, NoParams, list_of};
 use serde_json::{Value, json};
 
-use crate::{Fail, clean, parse_ttl, s};
+use crate::{ALL, Fail, clean, parse_ttl, s};
 
 /// Rights are no wall for a program that runs as this user (ADR-015 §1, T3).
 pub const NOTE_FILES: &str = "note: rights do not hold back a program that can read your files \
@@ -163,7 +163,7 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             }
             v
         }
-        AgentsCmd::List => c.call("agents.list", &NoParams {})?,
+        AgentsCmd::List => c.list("agents.list", &NoParams {}, ALL)?,
         AgentsCmd::Policy { auto_accept } => c.call(
             "agents.policy",
             &AgentPolicyParams {
@@ -320,7 +320,7 @@ pub fn render(action: &AgentsCmd, v: &Value) -> String {
             format!("{}\n{token}", agent(v))
         }
         AgentsCmd::List => {
-            let l: Vec<String> = v.as_array().into_iter().flatten().map(agent).collect();
+            let l: Vec<String> = list_of(v).iter().map(agent).collect();
             if l.is_empty() {
                 "no agents (inim agents create NAME)".into()
             } else {

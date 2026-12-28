@@ -27,13 +27,14 @@ use inim_ipc::agents::{
     AgentCreateParams, AgentGrantParams, AgentPolicyParams, AgentRenewParams, AgentRevokeParams,
     CAPABILITIES_LATER, Capability, Form, GiveCapability, Need, need,
 };
-use inim_ipc::{AuditParams, NoParams, RpcError, WaitEventsParams, parse_params};
+use inim_ipc::{NoParams, RpcError, WaitEventsParams, parse_params};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::agent_gate::{self, Gate};
 use crate::events;
+use crate::lists;
 use crate::node_host::now_ms;
 use crate::server::{Daemon, core_err, ensure_node, node_call, with_core, with_core_t};
 
@@ -75,6 +76,16 @@ const NODE_TIME: Rate = Rate {
     at_once: 5.0,
     per_s: 0.25,
 };
+
+/// Bytes of texts: four of the longest at once, and as an agent may send more
+/// texts, more of them: 2 KiB for each it may send a minute, 57 MiB a day with
+/// the 20 it has if nobody says otherwise.
+fn text_bytes(sends_per_min: u32) -> Rate {
+    Rate {
+        at_once: 1024.0 * 1024.0,
+        per_s: f64::from(sends_per_min) * 2048.0 / 60.0,
+    }
+}
 
 #[derive(Debug)]
 struct Bucket {
@@ -134,6 +145,7 @@ struct Meter {
     calls: Bucket,
     node: Bucket,
     sends: Window,
+    text_bytes: Bucket,
     withdrawals: Window,
     approaches: Window,
 }
@@ -413,6 +425,8 @@ struct Inner {
     conns: HashMap<AgentId, Conns>,
     meters: HashMap<AgentId, Meter>,
     refusals: HashMap<(AgentId, String, String), Refusals>,
+    /// When the log last said what somebody did at the agents' socket.
+    logged: Option<Duration>,
 }
 
 /// The agent socket as `info` shows it to the owner.
@@ -479,6 +493,18 @@ impl Agents {
         #[cfg(test)]
         let t = t + *self.ahead.lock().expect("clock");
         t
+    }
+
+    /// Whether the log may say what somebody does at the agents' socket: once
+    /// a minute, for whoever may connect there must not fill the disk.
+    pub fn may_be_logged(&self) -> bool {
+        let now = self.clock();
+        let mut g = self.inner();
+        let may = g.logged.is_none_or(|t| now.saturating_sub(t) >= MINUTE);
+        if may {
+            g.logged = Some(now);
+        }
+        may
     }
 
     /// Reads the rights anew; the caller holds the core's lock. Whose the
@@ -621,6 +647,8 @@ impl Agents {
             calls: Bucket::full(CALLS, now),
             node: Bucket::full(NODE_TIME, now),
             sends: Window::default(),
+            // as full whatever the agent may send
+            text_bytes: Bucket::full(text_bytes(0), now),
             withdrawals: Window::default(),
             approaches: Window::default(),
         }))
@@ -660,9 +688,14 @@ impl Agents {
     }
 
     /// One more text, over all conversations.
-    pub fn take_text(&self, v: &View, now: Duration) -> Result<(), RpcError> {
+    pub fn take_text(&self, v: &View, bytes: usize, now: Duration) -> Result<(), RpcError> {
+        let (rate, bytes) = (text_bytes(v.sends_per_min), bytes as f64);
+        self.meter(&v.id, now, |m| m.text_bytes.has(rate, bytes, now))
+            .map_err(|s| too_much("too much text", s))?;
         self.meter(&v.id, now, |m| {
-            m.sends.take(v.sends_per_min as usize, MINUTE, now)
+            m.sends.take(v.sends_per_min as usize, MINUTE, now)?;
+            m.text_bytes.take(bytes);
+            Ok(())
         })
         .map_err(|s| too_much("too many texts", s))
     }
@@ -912,13 +945,7 @@ async fn call_inner(
             let p: WaitEventsParams = parse_params(params.as_deref())?;
             events::wait(d, Some(&id), p).await
         }
-        "list_audit_log" => {
-            let p: AuditParams = parse_params(params.as_deref())?;
-            with_core(d, move |c| {
-                audit::recent(c.for_agents()?, p.limit.unwrap_or(50).min(1000))
-            })
-            .await
-        }
+        "list_audit_log" => crate::server::audit_log(d, params).await,
         "lock" => {
             let _: NoParams = parse_params(params.as_deref())?;
             // The row goes before the lock closes the database.
@@ -1203,7 +1230,8 @@ pub fn list_json(all: &[Agent], former: &[i64], now: u64, reg: &Agents) -> Value
 }
 
 async fn list(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError> {
-    let _: NoParams = parse_params(raw)?;
+    let (page, raw) = lists::split("agents.list", raw)?;
+    let _: NoParams = parse_params(raw.as_deref())?;
     let all = Arc::new(with_core_t(d, |c| agents::load(c.for_owner()?, true)).await?);
     // without its node a daemon knows of no other conversation either
     let left: Vec<i64> = match &d.node {
@@ -1214,7 +1242,8 @@ async fn list(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError
         }
         _ => Vec::new(),
     };
-    Ok(list_json(&all, &left, now_unix(), &d.agents))
+    let all = list_json(&all, &left, now_unix(), &d.agents);
+    lists::page("agents.list", &page, all)
 }
 
 async fn grant(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcError> {
@@ -1389,6 +1418,20 @@ mod tests {
             .expect("the first is an hour ago");
         retry(a.take_approach(&one, HOUR));
         a.take_approach(&two, 10 * MINUTE).expect("another agent");
+    }
+
+    /// SF1: whatever comes in at the agents' socket, the log says so once a
+    /// minute.
+    #[test]
+    fn sf1_once_a_minute() {
+        let a = Agents::new(None);
+        let mut lines = 0;
+        // for an hour, five times a second
+        for k in 0..18_000 {
+            *a.ahead.lock().expect("clock") = k * S / 5;
+            lines += u32::from(a.may_be_logged());
+        }
+        assert_eq!(lines, 60);
     }
 
     /// AG13, time on the node's thread: the gate measures it, and without any

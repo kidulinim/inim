@@ -11,15 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inim_ipc::{
     BoxReadingParams, BoxScreenParams, EnrollmentParams, IdParams, InviteAcceptParams,
-    InviteCreateParams, LinkCreateParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
-    ReadParams, ReceiptsPolicyParams, RejectParams, RenameParams, RequestParams, RpcError,
-    SearchStartParams, UriParams, parse_params,
+    InviteCreateParams, LinkCreateParams, NoParams, NpubParams, OfferPolicyParams, ReadParams,
+    ReceiptsPolicyParams, RejectParams, RenameParams, RequestParams, RpcError, SearchStartParams,
+    UriParams, parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
-use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::storage::GroupStorage;
-use inim_node::db::{BoxReading, Direction, MessageState, OfferPolicy};
-use inim_node::profile::INIM_APP_KIND;
+use inim_node::db::{BoxReading, OfferPolicy, PageFrom};
 use inim_node::{
     ChangeState, Delivery, DeliveryState, InviteOptions, LinkOptions, Node, NodeError, NodeEvent,
     OfferCheck, ProtocolMismatch, RevocationState, RevocationStatus, SearchOptions, SearchStart,
@@ -65,10 +63,6 @@ pub fn delivery_json(d: &Delivery) -> Value {
         "npub": npub_str(&d.npub), "state": delivery_str(d.state), "reason": d.reason, "at": d.at,
     })
 }
-
-/// Default and largest `messages.list` page.
-pub const MESSAGES_DEFAULT: u32 = 50;
-pub const MESSAGES_MAX: u32 = 1000;
 
 // ---- encodings ---------------------------------------------------------------
 
@@ -540,8 +534,8 @@ where
 }
 
 /// The job of a node method, or `None` when `method` is not one. Not here:
-/// `send_message` and `messages.withdraw`, which also need the profile's
-/// database (`crate::texts`).
+/// what is done with texts, which also needs the profile's database
+/// (`crate::texts`, `crate::reading`).
 pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
     Some(match method {
         "invite.create" => (|| {
@@ -950,55 +944,6 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                 Ok(json!({ "npub": npub_str(&pk), "revocation": revocation_json(&st) }))
             })
         })(),
-        "messages.list" => (|| {
-            let p: MessagesParams = parse_params(raw)?;
-            let limit = p.limit.unwrap_or(MESSAGES_DEFAULT).clamp(1, MESSAGES_MAX) as usize;
-            job(move |n, _| {
-                let g = resolve(n, &p.conv)?;
-                let mut rows = n.db().messages(&g).map_err(node_err)?;
-                if p.service == Some(false) {
-                    rows.retain(|r| r.kind != INIM_APP_KIND);
-                }
-                let skip = rows.len().saturating_sub(limit);
-                let unread: BTreeSet<String> =
-                    n.unread(&g).map_err(node_err)?.into_iter().collect();
-                let mut out: Vec<Value> = Vec::new();
-                for r in rows.iter().skip(skip) {
-                    // what became of a message of mine at each recipient
-                    let delivery = if r.direction == Direction::Out {
-                        let d = n.deliveries(&g, &r.app_event_id).map_err(node_err)?;
-                        Some(d.iter().map(delivery_json).collect::<Vec<Value>>())
-                    } else {
-                        None
-                    };
-                    out.push({
-                        let text = (r.kind == 9)
-                            .then(|| MarmotAppEvent::decode(&r.payload).ok().map(|a| a.content))
-                            .flatten();
-                        let incoming = r.direction == Direction::In;
-                        json!({
-                            "app_event_id": r.app_event_id,
-                            "author": npub_str(&r.author),
-                            "direction": if incoming { "in" } else { "out" },
-                            "kind": r.kind,
-                            "created_at": r.created_at,
-                            "state": match r.state {
-                                MessageState::Delivered => "delivered",
-                                MessageState::Sent => "sent",
-                                MessageState::Invalidated => "invalidated",
-                            },
-                            "text": text,
-                            "untrusted": incoming,
-                            // of others' messages: whether the user has read it
-                            "read": (incoming && r.kind != INIM_APP_KIND)
-                                .then(|| !unread.contains(&r.app_event_id)),
-                            "delivery": delivery,
-                        })
-                    });
-                }
-                Ok(json!({ "group": hex::encode(&g), "messages": out }))
-            })
-        })(),
         "messages.read" => (|| {
             let p: ReadParams = parse_params(raw)?;
             job(move |n, now| {
@@ -1006,8 +951,9 @@ pub fn node_job(method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcE
                 let id = match p.app_event_id {
                     Some(id) => Some(id.trim().to_lowercase()),
                     None => {
-                        let rows = n.db().messages(&g).map_err(node_err)?;
-                        rows.last().map(|r| r.app_event_id.clone())
+                        let last = n.db().messages_page(&g, PageFrom::End, true, 1, 0);
+                        let last = last.map_err(node_err)?.rows.pop();
+                        last.map(|(_, m)| m.app_event_id)
                     }
                 };
                 let read = match &id {
@@ -1138,12 +1084,11 @@ mod tests {
         assert!(check_petname(&"ж".repeat(PETNAME_MAX)).is_ok());
     }
 
-    use crate::world::{MIN, World, refusal};
+    use crate::world::{MIN, World, refusal, rows};
 
     fn there(w: &mut World, who: &str, conv: &str) -> Vec<Value> {
         let p = json!({"conv": conv, "service": false});
-        let v = w.of(who, "messages.list", p).expect("messages");
-        v["messages"].as_array().expect("rows").clone()
+        rows(&w.of(who, "messages.list", p).expect("messages")).clone()
     }
 
     /// RC10 (P5.5): what was read, over the API: `messages.read`,
@@ -1187,7 +1132,7 @@ mod tests {
         }
         w.run(10_000);
         let of_bob = |w: &mut World| {
-            w.of("bob", "contacts.list", json!({})).expect("list")[0]["unread"].clone()
+            rows(&w.of("bob", "contacts.list", json!({})).expect("list"))[0]["unread"].clone()
         };
         assert_eq!(of_bob(&mut w), 3);
         let read = |w: &mut World, p: Value| w.of("bob", "messages.read", p);
@@ -1252,11 +1197,16 @@ mod tests {
         let b = w.token("contacts", &[("contacts.manage", ""), ("read", "all")], 20);
         for t in [&a, &b] {
             let l = w.agent(t, "contacts.list", json!({})).expect("list");
-            assert!(l[0]["npub"].is_string() && l[0].get("unread").is_none());
+            let l = &rows(&l)[0];
+            assert!(l["npub"].is_string() && l.get("unread").is_none());
             let l = w.agent(t, "messages.list", json!({"conv": bob}));
-            let l = l.expect("list")["messages"].clone();
-            let l = l.as_array().expect("rows");
+            let l = rows(&l.expect("list")).clone();
             assert!(!l.is_empty() && l.iter().all(|m| m.get("read").is_none()));
+            for m in &l {
+                let p = json!({"conv": bob, "app_event_id": m["app_event_id"]});
+                let one = w.agent(t, "messages.get", p).expect("one");
+                assert_eq!(one["message"], *m);
+            }
         }
         // the policy is written down, what was read is not
         let row = |m: &str, p: Value| {
@@ -1305,7 +1255,7 @@ mod tests {
             .expect("again");
         assert_eq!(r["state"], "requested");
         w.run(MIN);
-        let q = w.of("bob", "requests.list", json!({})).expect("requests")[0].clone();
+        let q = rows(&w.of("bob", "requests.list", json!({})).expect("requests"))[0].clone();
         w.of(
             "bob",
             "requests.accept",
@@ -1313,7 +1263,7 @@ mod tests {
         )
         .expect("accept");
         w.run(5 * MIN);
-        let c = w.owner("contacts.list", json!({})).expect("list")[0].clone();
+        let c = rows(&w.owner("contacts.list", json!({})).expect("list"))[0].clone();
         assert_eq!(c["former"], json!([old]));
         assert_ne!(c["conversation"], json!(old));
         w.owner("send_message", json!({"to": bob, "text": "here again"}))

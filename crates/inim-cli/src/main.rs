@@ -12,8 +12,10 @@
 //! Exit status: 0 ok · 1 error reported by the daemon · 2 usage ·
 //! 3 daemon not running / unreachable · 4 confirmation not given.
 
+mod agent;
 mod agents;
 mod approvals;
+mod describe;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -24,18 +26,21 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use inim_ipc::{
-    AuditParams, BoxReadingParams, BoxScreenParams, Client, ClientError, EnrollmentParams,
-    ExportIdentityParams, IdParams, ImportIdentityParams, InitializeParams, InviteAcceptParams,
-    InviteCreateParams, LinkCreateParams, MAX_EVENTS, MAX_WAIT_MS, MessagesParams, NoParams,
-    NpubParams, OfferPolicyParams, ReadParams, ReceiptsPolicyParams, RejectParams, RenameParams,
-    RequestParams, SearchStartParams, SendParams, UnlockParams, UriParams, WaitEventsParams,
-    WithdrawParams,
+    API_VERSION, BoxReadingParams, BoxScreenParams, Client, ClientError, DescribeParams,
+    EnrollmentParams, ExportIdentityParams, HelloParams, IdParams, ImportIdentityParams,
+    InitializeParams, InviteAcceptParams, InviteCreateParams, LinkCreateParams, MAX_EVENTS,
+    MAX_WAIT_MS, MessageParams, MessagesParams, NoParams, NpubParams, OfferPolicyParams,
+    ReadParams, ReceiptsPolicyParams, RejectParams, RenameParams, RequestParams, SearchStartParams,
+    SendParams, UnlockParams, UriParams, WaitEventsParams, list_of,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::agents::AgentsCmd;
 use crate::approvals::ApprovalsCmd;
+
+/// Every row of a list.
+const ALL: usize = usize::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Format {
@@ -126,8 +131,13 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
-    /// Methods and error codes of the daemon's API.
-    Describe,
+    /// The API for a program with a token: JSON-RPC 2.0, a call a line, over
+    /// standard input and output. It says `hello` itself, and connects again
+    /// after a restart of inimd (docs/agent-guide.md).
+    Agent,
+    /// What programs can call: all methods, or how to call those named. With
+    /// `--format json` the document programs read (OpenRPC).
+    Describe { methods: Vec<String> },
     /// One-time invitations: create, list, preview, accept, status.
     Invite {
         #[command(subcommand)]
@@ -183,11 +193,26 @@ enum Cmd {
         /// The message's id: `inim send` shows it, and `inim messages --ids`.
         message: String,
     },
-    /// Messages of a conversation (npub or group id), oldest first.
+    /// Send a message of mine that failed once more, to whom it failed at.
+    Resend {
+        /// The conversation (npub or group id).
+        conv: String,
+        /// The message's id: `inim send` shows it, and `inim messages --ids`.
+        message: String,
+    },
+    /// Messages of a conversation (npub or group id), oldest first: the last
+    /// ones, or those before or after a place in it.
     Messages {
         conv: String,
+        /// At most 200.
         #[arg(long, default_value_t = 50)]
         limit: u32,
+        /// Those before this place; what is above them says where to go on.
+        #[arg(long, value_name = "PLACE", conflicts_with = "after")]
+        before: Option<u64>,
+        /// Those after this place.
+        #[arg(long, value_name = "PLACE")]
+        after: Option<u64>,
         /// Show the id of each message.
         #[arg(long)]
         ids: bool,
@@ -510,6 +535,16 @@ enum Fail {
     Other(String),
 }
 
+impl Fail {
+    fn said(&self) -> String {
+        match self {
+            Fail::Rpc(r) => r.to_string(),
+            Fail::NotConfirmed => "export not confirmed (use --confirm or type EXPORT)".to_owned(),
+            Fail::Usage(m) | Fail::NotRunning(m) | Fail::Lost(m) | Fail::Other(m) => m.clone(),
+        }
+    }
+}
+
 impl From<ClientError> for Fail {
     fn from(e: ClientError) -> Self {
         match e {
@@ -571,24 +606,44 @@ impl Access {
     fn connect(&self) -> Result<Client, Fail> {
         match self {
             Access::Owner(dir) => connect(dir),
-            Access::Agent { token, socket } => connect_agent(token, socket),
+            Access::Agent { token, socket } => {
+                let hello = HelloParams {
+                    token: String::new(),
+                    client: CLIENT_NAME.to_owned(),
+                    api_version: Some(API_VERSION),
+                };
+                connect_agent(token, socket, hello).map(|(c, _)| c)
+            }
         }
     }
 }
 
-fn connect_agent(token: &Path, socket: &Path) -> Result<Client, Fail> {
-    let t = inim_ipc::read_token(token)
-        .map_err(|e| Fail::Other(format!("{}: {e}", token.display())))?;
+/// The token in `file`, if it has the form of an agent's: the owner's is not
+/// used by mistake.
+fn token_in(file: &Path) -> Result<Zeroizing<String>, Fail> {
+    let t =
+        inim_ipc::read_token(file).map_err(|e| Fail::Other(format!("{}: {e}", file.display())))?;
     if !inim_core::agents::is_token(&t) {
         return Err(Fail::Other(format!(
             "{}: this is not an agent's token",
-            token.display()
+            file.display()
         )));
     }
+    Ok(t)
+}
+
+/// A connection with the token in the file `token`, and what inimd answered
+/// to `hello`.
+fn connect_agent(
+    token: &Path,
+    socket: &Path,
+    mut hello: HelloParams,
+) -> Result<(Client, Value), Fail> {
+    hello.token.push_str(&token_in(token)?);
     let mut c = Client::connect(socket, CALL_TIMEOUT)
         .map_err(|e| Fail::NotRunning(format!("no inimd at {} ({e})", socket.display())))?;
-    c.hello(&t, CLIENT_NAME)?;
-    Ok(c)
+    let answer = c.call("hello", &hello)?;
+    Ok((c, answer))
 }
 
 fn connect(dir: &Path) -> Result<Client, Fail> {
@@ -864,13 +919,27 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
         }
         Cmd::Lock => Ok(access.connect()?.call("lock", &NoParams {})?),
         Cmd::Info => Ok(access.connect()?.call("info", &NoParams {})?),
-        Cmd::Describe => Ok(access.connect()?.call("describe", &NoParams {})?),
-        Cmd::Audit { limit } => Ok(access.connect()?.call(
-            "list_audit_log",
-            &AuditParams {
-                limit: Some(*limit),
+        Cmd::Agent => {
+            let Access::Agent { token, socket } = &access else {
+                return Err(Fail::Usage(
+                    "for a program with a token of its own: --token-file FILE (inim agents create)"
+                        .into(),
+                ));
+            };
+            let (input, out) = (std::io::stdin().lock(), std::io::stdout());
+            agent::run(token, socket, input, out).map(|()| Value::Null)
+        }
+        Cmd::Describe { methods } => Ok(access.connect()?.call(
+            "describe",
+            &DescribeParams {
+                methods: (!methods.is_empty()).then(|| methods.clone()),
             },
         )?),
+        Cmd::Audit { limit } => {
+            Ok(access
+                .connect()?
+                .list("list_audit_log", &NoParams {}, *limit as usize)?)
+        }
         Cmd::Invite { action } => {
             let mut c = access.connect()?;
             Ok(match action {
@@ -886,7 +955,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         name: name.clone(),
                     },
                 )?,
-                InviteCmd::List => c.call("invite.list", &NoParams {})?,
+                InviteCmd::List => c.list("invite.list", &NoParams {}, ALL)?,
                 InviteCmd::Preview { uri } => {
                     c.call("invite.preview", &UriParams { uri: uri.clone() })?
                 }
@@ -925,7 +994,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
         Cmd::Requests { action } => {
             let mut c = access.connect()?;
             Ok(match action {
-                RequestsCmd::List => c.call("requests.list", &NoParams {})?,
+                RequestsCmd::List => c.list("requests.list", &NoParams {}, ALL)?,
                 RequestsCmd::Accept { id, npub } => c.call(
                     "requests.accept",
                     &RequestParams {
@@ -953,7 +1022,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         name: name.clone(),
                     },
                 )?,
-                LinkCmd::List => c.call("link.list", &NoParams {})?,
+                LinkCmd::List => c.list("link.list", &NoParams {}, ALL)?,
                 LinkCmd::Revoke { id } => c.call("link.revoke", &IdParams { id: id.clone() })?,
             })
         }
@@ -976,7 +1045,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         again: *again,
                     },
                 )?,
-                SearchCmd::List => c.call("search.list", &NoParams {})?,
+                SearchCmd::List => c.list("search.list", &NoParams {}, ALL)?,
                 SearchCmd::Now { id } => c.call("search.now", &IdParams { id: id.clone() })?,
                 SearchCmd::Withdraw { id } => {
                     c.call("search.withdraw", &IdParams { id: id.clone() })?
@@ -1001,7 +1070,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             let mut c = access.connect()?;
             let np = |n: &String| NpubParams { npub: n.clone() };
             Ok(match action {
-                ContactsCmd::List => c.call("contacts.list", &NoParams {})?,
+                ContactsCmd::List => c.list("contacts.list", &NoParams {}, ALL)?,
                 ContactsCmd::Rename { npub, petname } => c.call(
                     "contacts.rename",
                     &RenameParams {
@@ -1014,7 +1083,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 ContactsCmd::Sas { npub } => c.call("enrollment.sas", &np(npub))?,
                 ContactsCmd::Block { npub } => c.call("blocklist.add", &np(npub))?,
                 ContactsCmd::Unblock { npub } => c.call("blocklist.remove", &np(npub))?,
-                ContactsCmd::Blocked => c.call("blocklist.list", &NoParams {})?,
+                ContactsCmd::Blocked => c.list("blocklist.list", &NoParams {}, ALL)?,
             })
         }
         Cmd::Send {
@@ -1060,17 +1129,16 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
         }
         Cmd::Withdraw { conv, message } => Ok(access.connect()?.call(
             "messages.withdraw",
-            &WithdrawParams {
+            &MessageParams {
                 conv: conv.clone(),
                 app_event_id: message.clone(),
             },
         )?),
-        Cmd::Messages { conv, limit, .. } => Ok(access.connect()?.call(
-            "messages.list",
-            &MessagesParams {
+        Cmd::Resend { conv, message } => Ok(access.connect()?.call(
+            "messages.send_again",
+            &MessageParams {
                 conv: conv.clone(),
-                limit: Some(*limit),
-                service: None,
+                app_event_id: message.clone(),
             },
         )?),
         Cmd::Read { conv, message } => Ok(access.connect()?.call(
@@ -1087,6 +1155,29 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 npub: contact.clone(),
             },
         )?),
+        Cmd::Messages {
+            conv,
+            limit,
+            before,
+            after,
+            ..
+        } => {
+            let v = access.connect()?.call(
+                "messages.list",
+                &MessagesParams {
+                    conv: conv.clone(),
+                    limit: Some(*limit),
+                    before: *before,
+                    after: *after,
+                    service: None,
+                },
+            )?;
+            if cli.format == Format::Text && !v["next"].is_null() {
+                let way = if after.is_some() { "after" } else { "before" };
+                eprintln!("inim: there are more: --{way} {}", v["next"]);
+            }
+            Ok(v)
+        }
         Cmd::Events {
             last,
             since,
@@ -1128,7 +1219,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                         policy: policy.clone(),
                     },
                 )?,
-                OffersCmd::List => c.call("offers.list", &NoParams {})?,
+                OffersCmd::List => c.list("offers.list", &NoParams {}, ALL)?,
                 OffersCmd::Accept { npub } => {
                     c.call("offers.accept", &NpubParams { npub: npub.clone() })?
                 }
@@ -1384,10 +1475,8 @@ fn render_withdrawn(v: &Value) -> String {
 }
 
 fn render_contacts(v: &Value) -> String {
-    let rows: Vec<String> = v
-        .as_array()
-        .into_iter()
-        .flatten()
+    let rows: Vec<String> = list_of(v)
+        .iter()
         .map(|c| {
             let label = match c["petname"].as_str() {
                 Some(p) => clean(p),
@@ -1621,14 +1710,14 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
         } => format!("{} {}", s(&v["id"]), s(&v["state"])),
         Cmd::Search {
             action: SearchCmd::List,
-        } => v
-            .as_array()
-            .map(|a| a.iter().map(search_line).collect::<Vec<_>>().join("\n"))
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| "nobody (inim search start <npub>)".into()),
+        } => match list_of(v) {
+            [] => "nobody (inim search start <npub>)".into(),
+            l => l.iter().map(search_line).collect::<Vec<_>>().join("\n"),
+        },
         Cmd::Search { .. } => search_line(v),
         Cmd::Box { action } => render_box(action, v),
-        Cmd::Send { .. } => {
+        Cmd::Describe { methods } => describe::render(v, !methods.is_empty()),
+        Cmd::Send { .. } | Cmd::Resend { .. } => {
             let before = if v["repeated"] == true {
                 "sent before, "
             } else {
@@ -1677,24 +1766,20 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
             }
             out
         }
-        Cmd::Audit { .. } => v
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|e| {
-                        format!(
-                            "{}  {:<22} {:<20} {:<8} {}",
-                            s(&e["at"]),
-                            s(&e["actor"]),
-                            s(&e["action"]),
-                            s(&e["outcome"]),
-                            e["detail"].as_str().unwrap_or("")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+        Cmd::Audit { .. } => list_of(v)
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}  {:<22} {:<20} {:<8} {}",
+                    s(&e["at"]),
+                    s(&e["actor"]),
+                    s(&e["action"]),
+                    s(&e["outcome"]),
+                    e["detail"].as_str().unwrap_or("")
+                )
             })
-            .unwrap_or_default(),
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => serde_json::to_string_pretty(v).unwrap_or_default(),
     }
 }
@@ -1702,6 +1787,8 @@ fn render_text(cmd: &Cmd, v: &Value) -> String {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(&cli) {
+        // it has said all it had to say
+        Ok(_) if matches!(cli.cmd, Cmd::Agent) => ExitCode::SUCCESS,
         Ok(v) => {
             let text = match cli.format {
                 Format::Json => serde_json::to_string_pretty(&v).unwrap_or_default(),
@@ -1711,28 +1798,16 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(f) => {
-            let (code, json, msg) = match f {
-                Fail::Usage(m) => (2u8, serde_json::json!({ "code": "usage", "message": m }), m),
-                Fail::NotRunning(m) => (
-                    3,
-                    serde_json::json!({ "code": "daemon_not_running", "message": m }),
-                    m,
-                ),
-                Fail::NotConfirmed => {
-                    let m = "export not confirmed (use --confirm or type EXPORT)".to_string();
-                    (
-                        4,
-                        serde_json::json!({ "code": "confirmation_required", "message": m }),
-                        m,
-                    )
-                }
-                Fail::Rpc(r) => {
-                    let m = r.to_string();
-                    (1, serde_json::to_value(&r).unwrap_or(Value::Null), m)
-                }
-                Fail::Lost(m) | Fail::Other(m) => {
-                    (1, serde_json::json!({ "code": "client", "message": m }), m)
-                }
+            let msg = f.said();
+            let (code, name) = match &f {
+                Fail::Usage(_) => (2, "usage"),
+                Fail::NotRunning(_) => (3, "daemon_not_running"),
+                Fail::NotConfirmed => (4, "confirmation_required"),
+                Fail::Rpc(_) | Fail::Lost(_) | Fail::Other(_) => (1, "client"),
+            };
+            let json = match &f {
+                Fail::Rpc(r) => serde_json::to_value(r).unwrap_or(Value::Null),
+                _ => serde_json::json!({ "code": name, "message": msg }),
             };
             if cli.format == Format::Json {
                 println!("{}", serde_json::json!({ "error": json }));
@@ -1797,7 +1872,10 @@ mod tests {
     /// ON14: where the conversation from before a contact was added again is.
     #[test]
     fn on14_contacts_list() {
-        let c = |former: Value| serde_json::json!([{ "npub": "npub1b", "lane": 3, "petname": "Bob", "former": former }]);
+        let c = |former: Value| {
+            let bob = serde_json::json!({ "npub": "npub1b", "lane": 3, "petname": "Bob", "former": former });
+            serde_json::json!({ "contacts": [bob], "next": null })
+        };
         assert_eq!(
             render_contacts(&c(serde_json::json!([]))),
             "npub1b  lane 3  Bob"

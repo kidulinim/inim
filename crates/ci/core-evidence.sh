@@ -14,8 +14,8 @@
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
-#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16), is listed as
-#       "... ok" (CRITERIA below is generated from those tables;
+#       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22),
+#       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
 #   C2  test.log: no "FAILED", no "test result: FAILED", and the summed
@@ -41,9 +41,9 @@
 #       BX1 … BX16 lines of
 #       p4-test-matrix.md WP4,
 #       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
-#       p5-test-matrix.md; the AG, ON, EL and AP lines of p6-test-matrix.md,
-#       among them "AG18 another user: ok", so that this row is never skipped
-#       in silence)
+#       p5-test-matrix.md; the AG, ON, EL, AP and SF lines of
+#       p6-test-matrix.md, among them "AG18 another user: ok", so that this
+#       row is never skipped in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #
@@ -55,7 +55,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=599
+MIN_TESTS=638
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -654,6 +654,45 @@ ow13_whose_the_conversation_is
 ow14_somebody_else_asks
 ow15_both_look
 ow16_restarts
+sf1_sf2_lines
+sf1_no_id_in_the_log
+sf1_once_a_minute
+sf3_the_version
+sf4_the_files
+sf4_the_document_is_whole
+sf5_parameters
+sf5_numbers
+sf6_the_check_finds_it
+sf6_every_answer
+sf6_every_event
+sf6_sf8_the_life_of_a_profile
+sf7_what_frozen_means
+sf8_for_people
+sf9_page_by_page
+sf9_while_it_changes
+sf9_long_texts
+sf10_lists
+sf10_long_rows
+sf10_places
+sf10_more_than_a_page
+sf11_one
+sf11_one_message
+sf12_sent_again
+sf13_bytes_of_texts
+sf13_bytes_that_wait
+sf13_how_long_they_are
+sf15_waits_and_works
+sf16_while_inimd_comes_and_goes
+sf16_a_call_nobody_answers
+sf17_tokens
+sf18_any_line
+sf18_a_line_has_an_end
+sf19_calls_after_the_schema
+sf20_the_calls
+sf20_the_commands
+sf20_the_program
+sf21_the_guide
+sf22_cli
 "
 
 overall="$OVERALL"
@@ -734,7 +773,7 @@ if [ -f p3-report.txt ]; then
            '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^CC1 ' '^CC2 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
-           '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 '; do
+           '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 ' '^SF18 ' '^SF19 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done
 else

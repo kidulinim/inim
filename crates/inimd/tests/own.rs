@@ -51,7 +51,8 @@ fn ow11_cli() {
     let out = said(agent(&["send", "--to", &a.bob, "--text", "hello"]), 1);
     assert!(out.contains("permission_denied"), "{out}");
     let l = said(agent(&["--format", "json", "contacts", "list"]), 0);
-    assert_eq!(serde_json::from_str::<Value>(&l).expect("json"), json!([]));
+    let l: Value = serde_json::from_str(&l).expect("json");
+    assert_eq!(l, json!({"contacts": [], "next": null}));
 
     let policy = |on: &str| format!("invitations of agents that accept whoever uses them: {on}");
     let invite = &["invite", "create", "--auto-accept"][..];
@@ -72,9 +73,7 @@ fn ow11_cli() {
     assert_eq!(turn("off"), policy("not allowed"));
     said(agent(invite), 1);
     let rows = d.owner().ok("list_audit_log", json!({"limit": 50}));
-    let rows: Vec<&str> = rows
-        .as_array()
-        .expect("rows")
+    let rows: Vec<&str> = inim_ipc::list_of(&rows)
         .iter()
         .filter(|r| r["action"] == "agents.policy" && r["outcome"] == "ok")
         .map(|r| r["detail"].as_str().expect("detail"))

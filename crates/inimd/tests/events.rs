@@ -253,8 +253,7 @@ fn el2_killed() {
         let state = if method == "messages.withdraw" {
             o.ok("send_message", text(k / 2))["state"].clone()
         } else {
-            let l = o.ok("search.list", json!({}));
-            let l = l.as_array().expect("list");
+            let l = o.rows("search.list", json!({}), "after");
             let s = l.iter().find(|s| s["id"] == p["id"]).expect("the search");
             s["state"].clone()
         };
@@ -565,8 +564,8 @@ fn el12_cli() {
         let core = open(&a.paths);
         let conn = core.for_agents().expect("db");
         for k in 0..60 {
-            let body = format!("{{\"k\":{k}}}");
-            inim_core::events::write(conn, 1_800_000_000_123, ("node.started", &body))
+            let body = format!("{{\"waiting\":{k}}}");
+            inim_core::events::write(conn, 1_800_000_000_123, ("box.requests", &body))
                 .expect("write");
         }
     }
@@ -582,7 +581,7 @@ fn el12_cli() {
     let l: Vec<Vec<String>> = ok(&[]).lines().map(words).collect();
     let numbers: Vec<u64> = l.iter().map(|w| w[0].parse().expect("a number")).collect();
     assert_eq!(numbers, (12..=61).collect::<Vec<_>>());
-    assert_eq!(l[0][1..], ["1800000000", "node.started", "k=11"]);
+    assert_eq!(l[0][1..], ["1800000000", "box.requests", "waiting=11"]);
     let lines = |s: String| s.lines().count();
     assert_eq!(lines(ok(&["--last", "2"])), 2);
     assert_eq!(ok(&["--last", "0"]), "no events");

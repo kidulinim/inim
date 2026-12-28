@@ -195,7 +195,7 @@ did before this patch.
   delete anything.
 - For a text into a former conversation the owner hears `conversation_closed`,
   an agent `former_conversation`. One of the two names goes before the API is
-  frozen (P6.4).
+  frozen (P6.4). **P6.4: one name,** `conversation_closed`.
 
 ## P6.2b — events that last
 
@@ -309,7 +309,8 @@ NE1 … NE3 and NE5 pass with it.
   restores one has to give the log a new id (ADR-015, "Later"; AC-P11-D04,
   AC-T-29).
 - Two names for one thing (`conversation_closed`, `former_conversation`), and
-  sizes instead of numbers in the limits: P6.4.
+  sizes instead of numbers in the limits: P6.4. **P6.4: one name,**
+  `conversation_closed`.
 
 ## P6.3a — approvals: what an agent may do after a yes
 
@@ -496,3 +497,114 @@ the tests as delivered the row named failed every time.**
 - Nothing deletes a conversation yet. What agents have in it goes with three
   calls in the transaction that does (`texts::forget_all`, `approvals::forget`,
   `origins::forget`).
+
+## P6.4 — the API described and frozen, pages, `inim agent`, the guide
+
+**Status:** implemented 2026-12-28 on P5.5 (`449807b8`); CI run pending. It is to
+close AC-P6-D01, AC-P6-D02 and AC-P6-D08.
+
+### What a program can do now
+
+It asks `inimd` what there is and is told all of it: every method with what it
+takes, answers and refuses, every event, error and reason, as an OpenRPC
+document, whole or of the methods it names. What it finds there stays: version 1
+is frozen, a line for each promise, and only grows.
+
+It reads a conversation of any length page by page, on from the place where it
+stopped or back from the end, and the one message an event names. Every list
+goes on where the last page ended, whatever comes and goes in between. No text
+of anybody makes a page unreadable.
+
+It need not deal with a socket: `inim agent --token-file FILE` is the same API
+over standard input and output. It waits for events and works meanwhile, and
+connects again by itself; while it cannot, it says so and whether the call may
+have been made.
+
+A text that failed goes once more to whom it failed at (`messages.send_again`).
+
+Whoever writes such a program finds in the [guide](../agent-guide.md) where to
+run it, how to miss nothing and send nothing twice, what to do at each error,
+and a whole bot of a hundred lines that is killed again and again by a test.
+
+For people: `inim describe [METHOD…]`, `inim resend`, `inim messages --before`,
+`--after`; every list of `inim` is whole, however long.
+
+| Part | Change |
+|---|---|
+| `inim-ipc` | `api.rs` (the tables), `schema.rs` (check, document, promises), `number.rs`; a line is read as JSON-RPC 2.0 has it; `Client::list` |
+| `inim-core` | bytes in the limit of what waits |
+| `inim-node` | `Db::message`: one message by its id, beside the pages of P5.5 |
+| `inimd` | `reading.rs`, `lists.rs`; `describe` with `methods`; `hello` with a version; `messages.get`, `messages.send_again`; bytes of texts; no answer longer than a line |
+| `inim-cli` | `inim agent`, `inim describe`, `inim resend` |
+| `docs` | `api/openrpc.json`, `api/v1.txt`, `api/README.md`, `agent-guide.md` |
+
+No table changes. What P5.5 brought is in version 1 from the start: its methods
+`messages.read` and `receipts.policy`, `again`, the state `read`, what a list
+says of unread messages and of a contact's version, four events, two reasons.
+`messages.read` without a message looks for the last one there and no longer
+reads the whole conversation for it.
+
+### Findings while building it
+
+1. **What is written down by hand is wrong until something holds it against the
+   program.** The first run of all tests found five mistakes in tables made with
+   the code beside them: a field of another type, one of another length, one
+   that no answer has, an error nobody says, and one that was missing. Since
+   then every answer of every test is held against them (SF6).
+2. **A number no program had ever sent.** With `ttl_s` of 2^64 − 1 `link.create`
+   adds it to the time of day, and the sum does not fit: the node of a debug
+   build fails, one of a release build makes a link that has ended. Found by
+   calls that are made after the schema (SF19). No parameter is larger than
+   2^53 − 1 now, and the node itself refuses more than ten years since P5.5.
+3. **What was taken back would have been sent again.** For the node a withdrawal
+   is a failure with a reason of its own. An agent that sends again whatever
+   failed would have undone its owner's withdrawal; it is refused
+   (`message_withdrawn`, SF12). Since P5.5 the node itself refuses it, also when
+   the text had failed before it was taken back.
+4. **An old criterion found a new limit wrong.** Counted as JSON writes them, 64
+   texts of control characters are six times as long, and the row of P6.3a that
+   lets them wait failed. A text counts as long as it is.
+5. **Parameters in a list were taken, by the order of the fields in the code.**
+   Nobody had promised that, and the freeze would have. They are refused, as are
+   an `id` twice and a call in a batch (SF1).
+
+### Measured (debug build, two cores)
+
+The patch was finished before P5.5 and laid over it on the day of its delivery.
+Then what this changed was looked at once, the last row; the whole is for CI.
+
+| What | |
+|---|---|
+| a page of 50 messages of a conversation with 1 000, 10 000 and 100 000 | 2.4, 2.3 and 2.5 ms; to read all of it, as before, 1.3, 27 and 285 ms (with a query of this patch; the one of P5.5 in its place is the same) |
+| a call (`info`) at the socket and over `inim agent` | 0.2 … 0.3 ms, the one as the other |
+| `describe` | 119 kB; of one method 11 to 12 kB, most of it the errors and reasons; `inim describe` prints 4.5 kB, of `send_message` 1.4 kB |
+| lines made at random with eight other seeds, 40 000 each | each had its answer |
+| calls made after the schema with eight other seeds, 20 000 each | each answer as described, nothing broke |
+| the new tests | 39; about 190 s of job `core` |
+| the tests of the four crates it touches as root, those of `inimd` also as a user with `sudo`, as on the runner | passed; four times more with both processors busy |
+| the stand's rows through `inimd`, locally with the router of F-14: NE1 … NE9, WE1 … WE13 with the audit WA1 … WA5 | PASS |
+| on P5.5, once: 109 tests, those that what changed goes through (the gate, the approvals, reading, texts, pages, the whole API, `clients`, `api`, `guide`, `inim`), lints and formatting | passed |
+
+### Broken on purpose
+
+Each of the 50 faults M170 … M219 in a copy of the tree, one at a time: **with
+the tests as delivered the row named failed every time.** Ten of them were made
+again on P5.5, under which their place had moved (M176, M177, M180, M186 …
+M189, M195, M196, M199), and M269 with them, which only P5.5 made possible.
+Five were not noticed at first. Two of them showed code that did nothing: a look at the connection
+before every call of `inim agent` (a closed Unix socket takes no line), and a
+detour in the query that counts what waits. It is gone. One test looked at two
+methods where it looks at each now (SF4); one fault was a matter of another row
+(M184), and one did not do what it said (M209).
+
+### What it does not do yet
+
+- No search in the texts, and no way to a message by its time: a program goes by
+  places.
+- The bytes of texts are counted in memory, as the other limits: a new start of
+  `inimd` gives an agent its first megabyte again.
+- An agent that reads a conversation is not told when its owner or another
+  program writes there; it finds the text in `messages.list`. The event is there
+  since P5.5 (`message.queued`) and can be opened to agents in version 1.
+- The API of files and services comes with their phases and is added to
+  version 1 (ADR-015 §14); MCP is P6.5.

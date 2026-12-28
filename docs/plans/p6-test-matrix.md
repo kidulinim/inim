@@ -43,7 +43,7 @@ of all three; a stranger is an npub she never met.
 | AG4 | `ag4_method_table` (ipc), `ag4_closed_by_default` (daemon) | the table of ADR-015 §4 is written once more in the test and is the program's. For each of the 52 methods and each of the 8 capabilities, a token with that capability alone gets past the gate exactly where the table says (its parameters are not well-formed, so that nothing is done: `invalid_params`); everywhere else it is refused with `needs`; the methods of the owner are refused to a token with all eight, `needs` `owner`. A method without an entry is the owner's. A token without rights has `hello`, `describe`, `info`, `wait_events`. `describe` names who may call each method, to the owner and to agents alike. After all refusals the owner's lists (invitations, links, searches, contacts, blocked, agents, settings) are what they were, and the audit log has the refusals |
 | AG5 | `ag5_read_scope` (sim) | an agent that may read Alice's conversation with Bob gets its texts by Bob's npub and by the group id, Bob's with `untrusted: true`, and none of the profiles the two nodes sent each other, which the owner gets: not with `service: true` either, and they do not count for its `limit`. Carol's npub, Carol's group id, the group of three, a stranger's npub and a random id: the same answer, refused, `needs` `read`. `contacts.list`: Bob alone, with this conversation alone. `send_message` to Bob is refused. With `read` for all it reads all, and a stranger and a random id are what they are for the owner |
 | AG6 | `ag6_send_scope` (sim) | an agent that may send to Bob does, by npub and by group id; Bob reads the text; the answer has the fields the owner gets. Carol, the group of three, a stranger, a random id: the same answer, refused; Alice's `messages` has no new row and nobody reads anything within an hour of the network's time. `messages.list` for Bob is refused |
-| AG7 | `ag7_contact_added_again`, `ag7_two_present_conversations` (sim) | Bob comes back in both ways: both had removed each other; or he removed Alice and asks again, and she accepts. **Between her yes and the new conversation** an npub names none: `no_conversation` for the owner, for an agent that may send to all, and for a right; nothing goes into the former one. After it, an agent with `read` and `send` for the former conversation: sending by npub, by the new and by the former id is refused, reading the new one too; reading the former one works, `contacts.list` shows it that one alone; `agents.list` calls both rights `former`. One that may send to all is refused by the former id (`refused`, `former_conversation`). A right given with the npub is for the new conversation, and there it works. For the owner `send_message` by npub goes to the new conversation, at both ends. **A group with Bob and Carol from which Carol was removed:** by Bob's npub `ambiguous_conversation` for the owner, for an agent that may send to all, and for a right; an agent with a right for one of the two is refused as anywhere outside it; by its id each works, and a right can be given. (So until the node keeps which conversation is a contact's own, plan §5; from then on the npub names that one, for all of them) |
+| AG7 | `ag7_contact_added_again`, `ag7_two_present_conversations` (sim) | Bob comes back in both ways: both had removed each other; or he removed Alice and asks again, and she accepts. **Between her yes and the new conversation** an npub names none: `no_conversation` for the owner, for an agent that may send to all, and for a right; nothing goes into the former one. After it, an agent with `read` and `send` for the former conversation: sending by npub, by the new and by the former id is refused, reading the new one too; reading the former one works, `contacts.list` shows it that one alone; `agents.list` calls both rights `former`. One that may send to all is refused by the former id (`refused`, `conversation_closed`). A right given with the npub is for the new conversation, and there it works. For the owner `send_message` by npub goes to the new conversation, at both ends. **A group with Bob and Carol from which Carol was removed:** by Bob's npub `ambiguous_conversation` for the owner, for an agent that may send to all, and for a right; an agent with a right for one of the two is refused as anywhere outside it; by its id each works, and a right can be given. (So until the node keeps which conversation is a contact's own, plan §5; from then on the npub names that one, for all of them). **2026-12-28, owner decision:** the refusal is called `conversation_closed`, before the API is frozen; until P6.4 it was `former_conversation`. |
 | AG8 | `ag8_rights_end_at_once` (daemon) | a right given to an agent that is connected holds from its next call on. One of two rights revoked: the next call for it is refused, the other works. A right that ends in 5 s holds at once and is refused after 6 s; a token that ends in 5 s: a `wait_events` waiting with 60 s ends within 7 s, after 6 s the next call is `unauthorized`, and the connections end. `agents.revoke` of a token with four connections, one waiting in `wait_events` with 60 s, one that asks and never reads its answers: `connections_closed` 4, the others end within 2 s, that one within 5 s, `hello` is `unauthorized`; another agent's connection and its waiting call go on |
 | AG9 | `ag9_events`, `ag9_every_type_of_event` (sim) | messages with two contacts and in the group of three, a group being founded, an enrollment by an agent's invitation and one by an invitation an agent used, a search, a removal, a request that waits, invitations that run out: an agent with no right, and one with each single capability, `read` and `send` for Bob, gets exactly the events ADR-015 §4 gives it, `read` for all those of all conversations; none gets a `message` of kind 30078. The same for each type of event there is, about its own object and about another's. An event of a type the filter does not know reaches the owner and no agent. 500 hidden events while an agent waits 3 s: it waits its time out, gets none, and `next` is the last id; a visible one after them wakes it within 2 s, with its id. `limit` counts visible events. A right revoked while it waits: the next message is not shown |
 | AG10 | `ag10_info` (daemon) | an agent's `info` has exactly `api_version`, `daemon_version`, `state`, `npub`, `node`, `agent`; none of its values holds the profile's path or id, a socket, a number of the node's counters, or the id or name of another agent. The owner's `info` has what it had, and the agent socket, its group and the number of agents and their connections |
@@ -153,7 +153,8 @@ contact's own (P5.2b), so what its criterion says for that case holds: of the
 two groups with Bob his npub names that one, for the owner, for an agent that
 may send to all, for a right, and for the agent with a right for it; two groups
 that nothing tells apart are in row ON14. The reason an agent hears stays
-`former_conversation`. **AG9:** `message.invalidated` and
+`former_conversation` until P6.4, and is `conversation_closed` from then on
+(2026-12-28, owner decision). **AG9:** `message.invalidated` and
 `message.restored` name their conversation, so `read` for one conversation
 shows those of that one, as ADR-015 §4 has it.
 
@@ -280,8 +281,8 @@ reads `node.stopped` while the profile is locked, as before (EL8).
 
 ## P6.3 … P6.6
 
-Written before the first CI run of each patch. What each has to show is in
-[p6-plan.md](p6-plan.md) §3 and ADR-015 §9, §10, §12, §13.
+Written before the first CI run of each patch. What P6.5 and P6.6 have to show is
+in [p6-plan.md](p6-plan.md) §3 and ADR-015 §13.
 
 ## P6.3a — approvals: what an agent may do after a yes
 
@@ -307,7 +308,7 @@ its end in 7 days and `repeated` `false`. A right "asks" when it was given with
 | AP1 | `ap1_what_waits` (ipc), `ap1_nothing_happens_before_the_yes` (sim) | the table of what waits, written once more: 13 methods, the export among them; every other one does not. An agent whose six rights ask: each of the 12 calls that change something waits; an hour later the owner's contacts, blocked, invitations, searches, links, requests, offers, settings and messages are what they were, and Bob has nothing. What only reads answers the same bytes as to the owner. With `send` for Bob outright and for all asking, a text to Bob is sent at once, one to Carol waits. Without the right a call is refused as before; a right that asks reaches no further than its conversation |
 | AP2 | `ap2_a_yes` (sim) | the owner and an agent with `approvals.resolve` take turns: each of the 12 calls runs, `done`; Bob has the text once, the contact its petname, and so on. A second decision, yes or no: `refused`, `not_waiting`. What came of it is the agent's own: it finds the link of its invitation in `invite.state` as long as somebody can use it, and Dave can; it takes back the invitation, the search and the text at once |
 | AP3 | `ap3_a_no` (sim), `ap3_what_is_left` (core) | after a no, or when the agent has taken it back, the text is in no table; nothing was sent or made; no other decision is taken. The call again with its key, whatever text comes with it: `rejected`, and nobody is asked; with a new key it waits. In the database: whatever the end, the parameters are gone, and there is one end |
-| AP4 | `ap4_only_while_the_right_stands` (sim) | between the question and the yes the token was revoked or has ended, the right was revoked or has ended: the yes is `refused`, the state `expired` with `token_ended` or `right_ended`, the text is in no table; what waits for another right of the agent still waits. The agents hold six invitations: `failed`, `invitations_full`. Bob was removed and has come back: nothing goes into the new conversation, `former_conversation` for a right for all, `right_ended` for one that was for the former one |
+| AP4 | `ap4_only_while_the_right_stands` (sim) | between the question and the yes the token was revoked or has ended, the right was revoked or has ended: the yes is `refused`, the state `expired` with `token_ended` or `right_ended`, the text is in no table; what waits for another right of the agent still waits. The agents hold six invitations: `failed`, `invitations_full`. Bob was removed and has come back: nothing goes into the new conversation, `conversation_closed` for a right for all, `right_ended` for one that was for the former one. **2026-12-28, owner decision:** the refusal is called `conversation_closed`, before the API is frozen; until P6.4 it was `former_conversation`. |
 | AP5 | `ap5_a_crash_in_a_yes` (sim), `ap5_killed_at_a_yes` (daemon) | Alice's node dies at each of the four points a text of several datagrams passes, while the yes is carried out: after the next start the state is `done`, that is told once, the key names the message, Bob has the text once. Cut off before the node had the text: it goes. Any other call cut off: `unsure`, `interrupted`, told once to the owner and the agent, and nothing is made. **`inimd` is killed (`SIGKILL`) while it answers a yes, each time a bit later, until 24 calls had no answer**, every third for an invitation, the texts with a key and without one: afterwards the state is `open`, and the yes is given again, or `done`, or for an invitation `unsure`; no text is there twice, none is missing, at most one invitation is made for each; each has one end in the log of events |
 | AP6 | `ap6_who_decides` (sim) | an agent with `approvals.resolve` decides about another's call, not about its own (`refused`, `own_request`) and not about an export; without that right it is refused. For another's call, an export and a number that does not exist, whoever may not know of it gets the same bytes, `not_found`. The agent's list has its own calls, that of who decides all but exports, the owner's all. Only who asked takes a call back. An id that is none: `invalid_params` |
 | AP7 | `ap7_one_list` (sim) | a transport offer, a request by an invitation, one by a public link and two calls are in one list, for the owner and for an agent with `approvals.resolve`; names, notes and calls are `untrusted`; a call shows its text, its conversation and who made it. `approvals.state` shows each as the list does. Yes and no do what `requests.*` and `offers.*` do; then the row is gone, and of who was refused there is nothing in the log of events and the audit log (AC-T-30) |
@@ -471,3 +472,116 @@ invitation; `enrollment.established` says `own`.
 | M167 | who was met in a group is not the owner's contact | OW10 |
 | M168 | what is under way is forgotten when `inimd` ends | OW16 |
 | M169 | the texts of a deleted conversation keep their keys | OW10 |
+
+## P6.4 — schema and freeze
+
+Written 2026-12-28 with the patch, before the first CI run. Decision:
+[ADR-015](../adr/ADR-015-agent-api.md) §12, §7; design:
+[p6-plan.md](p6-plan.md) §12.
+
+| Tests | What they run |
+|---|---|
+| `crates/inim-ipc`, unit tests (**ipc**) | the tables against the files, the types that read parameters, the guide |
+| `crates/inim-core/tests/approvals.rs` (**core**) | how long what waits is |
+| `crates/inim-node/tests/persistence.rs` (**node**) | one message by its id. What a page of messages is: row MP1 of [p5-test-matrix.md](p5-test-matrix.md) (P5.5) |
+| `crates/inimd/src/reading/tests.rs`, `lists/tests.rs`, `texts/tests.rs`, `approvals/tests.rs`, `whole_api.rs`, `agents.rs`, `server.rs` (**sim**) | the methods on the node's thread, as in P6.1. Every answer and every event these tests get is held against the schema |
+| `crates/inimd/tests/api.rs`, `tests/guide.rs`, `tests/agents.rs` (**daemon**) | `inimd` as a process on a profile that has a conversation, at its socket and over `inim agent`; the examples of the guide |
+| `crates/inim-cli`, unit tests (**`inim`**) | what `inim describe` prints |
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| SF1 | `sf1_sf2_lines`, `sf1_no_id_in_the_log` (daemon), `sf1_once_a_minute` (sim) | 38 kinds of lines, each with the code of its answer and the `id` that goes back, byte for byte as it came (`1.50`, `1e2`, 23 digits, an escaped `é`): calls; an `id` that is null, a list, an object, true, longer than 256 bytes, or there twice; JSON that is no call (`invalid_request`, −32600), a batch among it; what is no JSON or not UTF-8 (`parse_error`, −32700); an unknown method, also one with a name of 100 000 letters, whose answer is short; parameters in a list. A call without an `id` gets no answer and is not carried out: after `lock` the profile is open. The log names its method and the agent, nothing else of the line, and a method there is not as `?`; at the agents' socket once a minute, whatever comes in. A line longer than 1 MiB is no call; at the socket it is the last one |
+| SF2 | `sf1_sf2_lines` (daemon) | each of these lines, and a call of every method there is with a token without a right, gets over `inim agent` the same answer as at the socket, to the byte |
+| SF3 | `sf3_the_version` (daemon) | `hello` without `api_version` and with 1 is let in, the owner and an agent; with 0, 2 and 10^12 the answer is `unsupported` and the connection ends |
+| SF4 | `sf4_the_files`, `sf4_the_document_is_whole` (ipc) | `docs/api/openrpc.json` and `docs/api/v1.txt` are what the tables make; in the document, and in that of each method alone, every reference leads somewhere and no shape is there for nothing; every method says what it answers, every error, event and reason has words, no name is there twice, and no error that no method can answer |
+| SF5 | `sf5_parameters`, `sf5_numbers` (ipc) | for each method: the parameters of the document are the ones the program reads, those that have to be given are, and one of another type or that is not known is refused. A number is whole and from 0 to 2^53 − 1; `1.0` and `1e3` are; a larger one is refused, but for `since` (row EL7) |
+| SF6 | `sf6_the_check_finds_it` (ipc), `sf6_every_answer`, `sf6_every_event` (sim), `sf6_sf8_the_life_of_a_profile` (daemon) | the check finds a field too many, too few and of another type, another word, an unknown event, error and reason. Every method is called and answers as described, and between them the answers have every field in the tables, not null; every event the node can make, by a match that names each, is as described, and has every field of its table |
+| SF7 | `sf7_what_frozen_means` (ipc) | of version 1 nothing may go or change: a method, a field, that it is always there, a word, an error, who may call; a parameter that had not to be given may not have to be. A method, a field, a word, a parameter that need not be given may come |
+| SF8 | `sf6_sf8_the_life_of_a_profile` (daemon), `sf8_for_people` (`inim`) | `describe` answers the owner and an agent with the file; with `methods` it describes these, as the whole does, with the shapes they use and no other (SF4); an unknown name is `invalid_params` and named. `inim describe` has a line for each method, and of a named one its parameters, fields and errors |
+| SF9 | `sf9_page_by_page`, `sf9_while_it_changes`, `sf9_long_texts` (sim) | with pages of 1, 2, 7, 50 and 200 a conversation read back from its end, and on from its beginning, is each of its messages once, in the order they came (one of the two has a clock that is a day slow), for the owner; for an agent the same without what the nodes write each other, in pages that are full. While it is read texts come and others are taken back, the one a page ended with among them: nobody misses one or sees one twice, also not one that comes later. Six texts of 200 000 bytes and two of the longest JSON makes are read in pages that fit in a line (R-26), and what is short is together. (That a page is read no further than it goes, R-14: row MP1 of P5.5) |
+| SF10 | `sf10_lists`, `sf10_long_rows`, `sf10_places` (sim), `sf10_more_than_a_page` (daemon) | each of the nine lists with 5000 rows, many of them with the same time, comes whole in pages of at most 1000 rows and 512 KiB, or of one longer row; while the rows change their order, and some come and go in between, each that stays is seen, and none twice. A place that is none is `invalid_params`. 2500 blocked npubs come over the socket, by `inim` too, and as many lines of the audit log as one asks for |
+| SF11 | `sf11_one_message` (sim), `sf11_one` (node) | `messages.get` gives the owner and an agent the message as the page has it, by npub and by group id, and what the event `message` names. One of another conversation, an unknown id and what is no id: `not_found`; without the right `permission_denied`; what the nodes write each other is there for the owner alone |
+| SF12 | `sf12_sent_again` (sim) | three texts to two people, of whom one is away for 15 days: the owner's, an agent's, one that waited for a yes. On their way: `nothing_failed`. Failed (`expired`): each is sent again, at once, by who wrote it, with the same `app_event_id`; another agent, and another conversation: `not_found` or no right. It counts as a text. Both have each text once. One that was taken back from the one who was away: `message_withdrawn`, and he never gets it |
+| SF13 | `sf13_bytes_of_texts`, `sf13_bytes_that_wait` (sim), `sf13_how_long_they_are` (core) | an agent sends four texts of 260 000 bytes, and the fifth is `rate_limited` with the seconds until it goes: then it does; short ones go meanwhile, and those of others; one sent again counts by its length. Of what waits for a yes an agent has at most 1 MiB and all have 4 MiB, to the byte, whatever is in the texts; a no makes room |
+| SF14 | `ag7_contact_added_again`, `ap4_only_while_the_right_stands`, `on14_added_again` (sim) | for a text into the conversation from before, the owner and an agent that may send to all hear the same reason, `conversation_closed` |
+| SF15 | `sf15_waits_and_works` (daemon) | `inim agent` needs no `hello`; while `wait_events` waits 20 calls and a text are answered; the event that then comes is its answer. `hello` over it says who the agent is, needs no token and takes none, and knows another version. 41 calls at once and the end of the input, the last line without its end: each is answered, the calls in their order, and it ends with 0 |
+| SF16 | `sf16_while_inimd_comes_and_goes`, `sf16_a_call_nobody_answers` (daemon) | `inimd` is stopped, killed, locked and started anew under it. Without one a call is `unavailable`, `not_sent`, with the seconds to wait; with one it goes on by itself, also with a call that changes something as the first one after a restart, and no event is missed. When `inimd` dies with a call, one that changes something is `connection_lost` and not made again; one that only asks is asked once more |
+| SF17 | `sf17_tokens` (daemon) | a token that is none, the owner's among them, ends `inim agent` at the start with status 1, no token file with status 2; one that is put into the file later is not used either. When the token is revoked the call that waits hears it at once, the next ones too, until there is another token in the file |
+| SF18 | `sf18_any_line` (daemon), `sf18_a_line_has_an_end` (sim) | 6000 lines, good ones with a few bytes changed, spliced, repeated, 3000 levels deep, and noise: each gets one answer that is JSON-RPC, with the `id` of its line as it came and a code of the table, none that means that something broke; the node has no error, nothing panicked, and the next call is answered. An answer that would be longer than a line is an error of that call |
+| SF19 | `sf19_calls_after_the_schema` (sim) | 2500 calls of the node's methods, by the owner, an agent with every right and one whose rights ask, with parameters made after the schema out of what there is at Alice's, now and then of another type, missing or too many: every answer is as described, no code means that something broke, three methods of four were carried out at least once, and then Alice and Bob write to each other as before |
+| SF20 | `sf20_the_calls`, `sf20_the_commands`, `sf20_the_program` (daemon) | the calls of `docs/agent-guide.md` get the answers it shows; its commands run in a shell that stops at the first that fails; its program answers three texts of Bob once each, though it and `inimd` are killed and its place is an old one, goes on by itself when `inimd` is back, and begun anew answers nothing from before. Bob has each answer once |
+| SF21 | `sf21_the_guide` (ipc) | the guide has every error with what to do, in the words of the table, and names no method, event, right, field or word that there is not |
+| SF22 | `sf22_cli` (daemon) | `inim messages` with `--limit 2` prints the last two and says with which place to go on; with `--before` and `--after` what stands there; both: status 2. `inim resend` says why not. `inim describe` prints all methods, those named, and with `--format json` the document |
+
+**Rows of earlier patches that see the patch.** Every test that reads a list
+reads it out of its page now, those of P5.5 too (RC10, AA7, CC1, CC2); what
+their criteria say stays. RC10 also looks at `messages.get`: an agent is not
+told there either what the owner has read. AG4: two methods
+more, `messages.get` and `messages.send_again`. NU3 of Phase 4: `describe` has
+the errors under `components.errors`. **AG7 and AP4 are amended** (2026-12-28,
+owner decision): the refusal of a text into the conversation from before is
+called `conversation_closed` for an agent too, as the node calls it and as the
+owner hears it. Only the name changes; what they ask for and their faults are
+the same, and both run again. The field `former` of `contacts.list` and the
+state `former` of `agents.list` stay: they say what a conversation is, not what
+is refused.
+
+**To be broken on purpose** before the delivery:
+
+| # | Broken | Row |
+|---|---|---|
+| M170 | a call without an id is carried out | SF1 |
+| M171 | an id goes back as it was read, and not as it came | SF1 |
+| M172 | JSON that is no call is called no JSON | SF1 |
+| M173 | parameters in a list are taken by their order | SF1 |
+| M174 | an error repeats all it was given | SF1 |
+| M175 | another version is let in | SF3 |
+| M176 | a field of the tables has another name in the answer | SF6 |
+| M177 | an answer has a field more | SF6 |
+| M178 | the tables have a field that no answer has | SF6 |
+| M179 | the tables lack an event | SF6 |
+| M180 | a reason that is in no table | SF12 |
+| M181 | a promise is gone and nobody says so | SF4 |
+| M182 | a new parameter may have to be given | SF7 |
+| M183 | a type reads a parameter the tables do not have | SF5 |
+| M184 | a number may be as large as it likes | SF5 |
+| M185 | some methods are described without the shapes they use | SF4 |
+| M186 | the place a page is asked from is on it | SF9 |
+| M187 | what the nodes write each other counts for an agent's page | SF9 |
+| M188 | a page is as long as its texts | SF9 |
+| M189 | a page of a conversation is sorted by its time | SF9 |
+| M190 | a list goes on after a number of rows | SF10 |
+| M191 | rows with the same time are told apart by nothing | SF10 |
+| M192 | a place that is none is the end | SF10 |
+| M193 | a page of a list has no end | SF10 |
+| M194 | whoever asks for a list gets its first page for the whole | SF10 |
+| M195 | a message is found by its id alone | SF11 |
+| M196 | an agent is shown what the nodes write each other | SF11 |
+| M197 | an agent sends the owner's text again | SF12 |
+| M198 | a text that is sent again is not counted | SF12 |
+| M199 | what was taken back is sent again | SF12 |
+| M200 | a text that is sent again waits for a yes | SF12 |
+| M201 | bytes of texts are not counted | SF13 |
+| M202 | one agent may let texts wait without end | SF13 |
+| M203 | a text that waits is as long as SQLite calls a TEXT | SF13 |
+| M204 | the two names for a conversation from before | SF14 |
+| M205 | inim agent waits and does nothing else meanwhile | SF15 |
+| M206 | inim agent ends with its input | SF15 |
+| M207 | inim agent makes a call again that may have been made | SF16 |
+| M208 | inim agent does not make a call again that has not left | SF16 |
+| M209 | inim agent goes on with the token it once read | SF17 |
+| M210 | inim agent takes the owner's token | SF17 |
+| M211 | an answer longer than a line goes out | SF18 |
+| M212 | a parameter that is null is shown as one | SF19 |
+| M213 | the guide shows a field that is not there | SF20 |
+| M214 | the guide's program makes a new key each time | SF20 |
+| M215 | the guide names a method that is not there | SF21 |
+| M216 | inim does not say that there is more | SF22 |
+| M217 | the log has a method as it was sent | SF1 |
+| M218 | the log says nothing of a call without an id | SF1 |
+| M219 | at the agents' socket the log says it of each | SF1 |
+| M269 | an agent is told in one message what the owner has read | RC10 |
+
+M186, M189, M195 and M199 are faults of the node: a page is `Db::messages_page`
+of P5.5, one message `Db::message`, and what was taken back it refuses itself.
+(M220 … M268 are those of P6.5.)

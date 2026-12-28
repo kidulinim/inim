@@ -680,3 +680,30 @@ fn mp1_a_page_of_messages() {
         "MP1 forty texts by sevens from either end: each once, in order; a page ends at so many bytes, and a longer message is one of its own",
     );
 }
+
+/// SF11 of docs/plans/p6-test-matrix.md: one message, by its own id and that
+/// of its group.
+#[test]
+fn sf11_one() {
+    let mut net = SimNet::new(&["alice", "bob"], 706).expect("net");
+    let g = found(&mut net, "alice", &["bob"], &[]);
+    let other = found(&mut net, "alice", &["bob"], &[]);
+    for k in 0..5 {
+        say_now(&mut net, "alice", &g, &format!("t{k}"));
+        say_now(&mut net, "bob", &other, &format!("elsewhere {k}"));
+    }
+    net.run_for(60_000).expect("run");
+    let db = net.n("alice").db();
+    let page = |g: &[u8]| {
+        let p = db.messages_page(g, PageFrom::End, true, usize::MAX, usize::MAX);
+        p.expect("page").rows
+    };
+    let (here, there) = (page(&g), page(&other));
+    assert!(here.len() >= 5 && there.len() >= 5);
+    let one = |g: &[u8], id: &str| db.message(g, id).expect("read");
+    for m in &here {
+        assert_eq!(one(&g, &m.1.app_event_id).as_ref(), Some(m));
+        assert_eq!(one(&other, &m.1.app_event_id), None);
+    }
+    assert_eq!(one(&g, ""), None);
+}

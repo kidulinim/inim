@@ -16,8 +16,9 @@ use inim_core::origins::{self, Asked as Asks, UnderWay};
 use inim_core::{Core, CoreError};
 use inim_ipc::agents::{Capability, ResolveParams, need};
 use inim_ipc::{
-    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessagesParams, NpubParams,
-    RejectParams, RequestParams, RpcError, SearchStartParams, WithdrawParams, parse_params,
+    EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessageParams,
+    MessagesParams, NpubParams, RejectParams, RequestParams, RpcError, SearchStartParams,
+    parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::types::GroupId;
@@ -30,10 +31,12 @@ use serde_json::{Map, Value, json};
 use crate::agents::{AGENT_INVITES, AGENT_SEARCHES, Agents, Gone, MET, New, Reach, View, Why};
 use crate::approvals::{EXPORT, REQUIRED, RESOLVED, Subject, Waiting};
 use crate::events::EventLog;
+use crate::lists;
 use crate::node_api::{node_err, node_job, not_found, parse_id16, parse_npub, resolve};
 use crate::node_host::Job;
+use crate::reading::{length, reading_job};
 use crate::server::{Daemon, core_err};
-use crate::texts::{Asked, contact_of, key_conflict, parse_send, parse_withdraw};
+use crate::texts::{Asked, contact_of, key_conflict, parse_message, parse_send};
 
 #[cfg(test)]
 mod own;
@@ -222,11 +225,12 @@ impl Gate {
         method: &str,
         raw: Option<&RawValue>,
     ) -> Result<Value, RpcError> {
+        let (page, raw) = lists::split(method, raw)?;
         let began = Instant::now();
-        let r = self.checked(n, now, id, method, raw);
+        let r = self.checked(n, now, id, method, raw.as_deref());
         self.agents
             .used_node(id, began.elapsed(), self.agents.clock());
-        r
+        lists::page(method, &page, r?)
     }
 
     /// What the agent may do now, the conversations that came of it included;
@@ -491,13 +495,23 @@ impl Gate {
             return Err(RpcError::permission_denied("owner"));
         }
         match method {
-            "messages.list" => {
-                let mut p: MessagesParams = parse_params(raw)?;
-                p.conv = hex::encode(reached(n, &v.read, &p.conv, "read")?);
-                // what the nodes write each other is nothing to read
-                p.service = Some(false);
+            "messages.list" | "messages.get" => {
+                let given = match method {
+                    "messages.list" => {
+                        let mut p: MessagesParams = parse_params(raw)?;
+                        p.conv = hex::encode(reached(n, &v.read, &p.conv, "read")?);
+                        // what the nodes write each other is nothing to read
+                        p.service = Some(false);
+                        raw_of(&p)?
+                    }
+                    _ => {
+                        let mut p: MessageParams = parse_params(raw)?;
+                        p.conv = hex::encode(reached(n, &v.read, &p.conv, "read")?);
+                        raw_of(&p)?
+                    }
+                };
                 return Ok(Passed {
-                    params: Some(raw_of(&p)?),
+                    job: reading_job(method, Some(&given), false).transpose()?,
                     ..Passed::default()
                 });
             }
@@ -524,13 +538,14 @@ impl Gate {
                         // right was for this one has none for the new one.
                         if n.is_former(&g) {
                             return Err(if v.send.all {
-                                RpcError::refused("former_conversation")
+                                RpcError::refused("conversation_closed")
                             } else {
                                 RpcError::permission_denied("send")
                             });
                         }
                         if count == Count::Yes {
-                            self.agents.take_text(v, self.agents.clock())?;
+                            self.agents
+                                .take_text(v, p.text.len(), self.agents.clock())?;
                         }
                         text = Some(Subject {
                             peer: contact_of(n, &g)?,
@@ -549,20 +564,29 @@ impl Gate {
                     text,
                 });
             }
-            "messages.withdraw" => {
-                let (conv, id) = parse_withdraw(raw)?;
+            "messages.withdraw" | "messages.send_again" => {
+                let (conv, id) = parse_message(raw)?;
                 let g = reached(n, &v.send, &conv, "send")?;
                 // its own: of all others it hears what it hears of none
                 if self.text_by(&id)? != Some(v.id) {
                     return Err(not_found("message"));
                 }
-                self.agents.take_withdrawal(v, self.agents.clock())?;
+                let params = raw_of(&MessageParams {
+                    conv: hex::encode(&g),
+                    app_event_id: hex::encode(id),
+                })?;
+                let job = if method == "messages.withdraw" {
+                    self.agents.take_withdrawal(v, self.agents.clock())?;
+                    self.withdraw_job(g, id)
+                } else {
+                    // it goes to the contact as any text does
+                    let long = length(n, &g, &hex::encode(id))?;
+                    self.agents.take_text(v, long, self.agents.clock())?;
+                    self.again_job(g, id)
+                };
                 return Ok(Passed {
-                    params: Some(raw_of(&WithdrawParams {
-                        conv: hex::encode(&g),
-                        app_event_id: hex::encode(id),
-                    })?),
-                    job: Some(self.withdraw_job(g, id)),
+                    params: Some(params),
+                    job: Some(job),
                     ..Passed::default()
                 });
             }
@@ -690,7 +714,27 @@ impl Gate {
 
     /// The owner's job for `method`; `None`: it is not one of the node's.
     pub fn owner_job(&self, method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
+        let (page, rest) = match lists::split(method, raw) {
+            Ok(x) => x,
+            Err(e) => return Some(Err(e)),
+        };
+        let job = self.whole_job(method, rest.as_deref())?;
+        let Some(method) = inim_ipc::method_spec(method).map(|m| m.name) else {
+            return Some(job);
+        };
+        Some(
+            job.map(|job| -> Job {
+                Box::new(move |n, now| lists::page(method, &page, job(n, now)?))
+            }),
+        )
+    }
+
+    /// The same, a list in one piece.
+    fn whole_job(&self, method: &str, raw: Option<&RawValue>) -> Option<Result<Job, RpcError>> {
         if let Some(job) = self.text_job(method, raw) {
+            return Some(job);
+        }
+        if let Some(job) = reading_job(method, raw, true) {
             return Some(job);
         }
         if let Some(job) = self.approval_job(None, method, raw) {
@@ -772,15 +816,17 @@ impl Gate {
     /// The answer as far as the agent may see it.
     fn cut(&self, v: &View, method: &str, mut answer: Value) -> Value {
         // what the owner has read is the owner's alone (Phase 5 patch P5.5)
-        let (rows, field) = match method {
-            "contacts.list" => (answer.as_array_mut(), "unread"),
-            "messages.list" => (answer["messages"].as_array_mut(), "read"),
-            _ => (None, ""),
+        let rows: &mut [Value] = match method {
+            "contacts.list" => answer.as_array_mut().map_or(&mut [], Vec::as_mut_slice),
+            "messages.list" => answer["messages"]
+                .as_array_mut()
+                .map_or(&mut [], Vec::as_mut_slice),
+            "messages.get" => std::slice::from_mut(&mut answer["message"]),
+            _ => &mut [],
         };
-        for r in rows.into_iter().flatten() {
-            if let Some(r) = r.as_object_mut() {
-                r.remove(field);
-            }
+        for r in rows.iter_mut().filter_map(Value::as_object_mut) {
+            r.remove("unread");
+            r.remove("read");
         }
         if v.has(Capability::ContactsManage) {
             return answer;
@@ -852,6 +898,7 @@ pub fn owner_row(
     let quiet = matches!(
         method,
         "send_message"
+            | "messages.send_again"
             | "messages.withdraw"
             | "messages.read"
             | "contacts.rename"
@@ -902,7 +949,7 @@ pub fn record_of(
     };
     let id = |v: &Value| v["id"].as_str().map(|s| json!(s));
     match method {
-        "send_message" | "messages.withdraw" => {
+        "send_message" | "messages.send_again" | "messages.withdraw" => {
             let conv = p["to"].as_str().or(p["conv"].as_str());
             let g = a["group"].as_str().or(conv);
             put(

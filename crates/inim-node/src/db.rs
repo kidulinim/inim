@@ -577,6 +577,18 @@ impl Db {
         Ok(page)
     }
 
+    /// One message of `group`, with its place: what an event names (Phase 6
+    /// patch P6.4).
+    pub fn message(&self, group: &[u8], app_event_id: &str) -> Result<Option<(i64, MessageRow)>> {
+        let mut st = self.c().prepare_cached(&format!(
+            "SELECT {MESSAGE}, seq FROM messages WHERE group_id = ?1 AND app_event_id = ?2"
+        ))?;
+        let found = |r: &rusqlite::Row<'_>| Ok((r.get(10)?, message_row(r)?));
+        Ok(st
+            .query_row(params![group, app_event_id], found)
+            .optional()?)
+    }
+
     // ---- profiles / petnames ----
 
     pub fn profile(&self, npub: &Npub) -> Result<Option<(String, u64)>> {

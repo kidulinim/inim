@@ -128,9 +128,9 @@ pub fn need(method: &str) -> Need {
     use Capability::*;
     match method {
         "hello" | "describe" | "info" | "wait_events" => Need::Any,
-        "messages.list" => Need::Of(&[Read]),
-        // taking back: its own texts
-        "send_message" | "messages.withdraw" => Need::Of(&[Send]),
+        "messages.list" | "messages.get" => Need::Of(&[Read]),
+        // taking back and sending again: its own texts
+        "send_message" | "messages.withdraw" | "messages.send_again" => Need::Of(&[Send]),
         // cut to the agent's conversations without `contacts.manage`
         "contacts.list" => Need::Of(&[Read, ContactsManage]),
         "contacts.rename"
@@ -159,11 +159,17 @@ pub fn need(method: &str) -> Need {
 
 /// Whether `method` waits for a yes when the agent's right for it is one that
 /// asks: whatever changes something, but for taking back what the agent made
-/// itself, looking once more for whom it looks already, and the lock.
+/// itself, sending once more what it had sent, looking once more for whom it
+/// looks already, and the lock.
 pub fn waits(method: &str) -> bool {
     let at_once = matches!(
         method,
-        "messages.withdraw" | "invite.revoke" | "search.withdraw" | "search.now" | "lock"
+        "messages.withdraw"
+            | "messages.send_again"
+            | "invite.revoke"
+            | "search.withdraw"
+            | "search.now"
+            | "lock"
     );
     let mine = matches!(need(method), Need::Of(c) if c.iter().all(|c| c.form() != Form::Outright));
     mine && !at_once
@@ -185,7 +191,11 @@ pub struct GiveCapability {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask: bool,
     /// Seconds; absent: as long as the token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
 }
 
@@ -197,10 +207,18 @@ pub struct AgentCreateParams {
     #[serde(default)]
     pub capabilities: Vec<GiveCapability>,
     /// Seconds the token lives (default 90 days, at most 366).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
     /// Texts a minute over all conversations (default 20, at most 600).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sends_per_min: Option<u32>,
 }
 
@@ -214,7 +232,11 @@ pub struct AgentGrantParams {
     pub conv: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
 }
 
@@ -223,7 +245,11 @@ pub struct AgentGrantParams {
 #[serde(deny_unknown_fields)]
 pub struct AgentRevokeParams {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub right: Option<i64>,
 }
 
@@ -232,7 +258,11 @@ pub struct AgentRevokeParams {
 #[serde(deny_unknown_fields)]
 pub struct AgentRenewParams {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
 }
 
@@ -313,8 +343,10 @@ mod tests {
             ("info", &[]),
             ("wait_events", &[]),
             ("messages.list", &["read"]),
+            ("messages.get", &["read"]),
             ("send_message", &["send"]),
             ("messages.withdraw", &["send"]),
+            ("messages.send_again", &["send"]),
             ("contacts.list", &["read", "contacts.manage"]),
             ("contacts.rename", &["contacts.manage"]),
             ("contacts.revoke", &["contacts.manage"]),

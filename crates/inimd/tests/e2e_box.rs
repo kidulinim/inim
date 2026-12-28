@@ -162,6 +162,11 @@ impl Daemon {
             .unwrap_or_else(|e| panic!("{}: {method}: {e}", self.name))
     }
 
+    /// The rows of a list.
+    fn list(&self, method: &str) -> Value {
+        json!(inim_ipc::list_of(&self.ok(method, json!({}))))
+    }
+
     fn node(&self) -> Value {
         self.ok("info", json!({}))["node"].clone()
     }
@@ -197,7 +202,7 @@ impl Daemon {
 
     /// Incoming texts from `from` in the 1:1 conversation with them.
     fn texts_from(&self, from: &str) -> Vec<Value> {
-        match self.call("messages.list", json!({ "conv": from, "limit": 1000 })) {
+        match self.call("messages.list", json!({ "conv": from, "limit": 200 })) {
             Ok(v) => v["messages"]
                 .as_array()
                 .cloned()
@@ -266,7 +271,7 @@ fn wait(secs: u64, mut f: impl FnMut() -> bool) -> bool {
 }
 
 fn conversations(d: &Daemon, other: &str) -> usize {
-    d.ok("contacts.list", json!({}))
+    d.list("contacts.list")
         .as_array()
         .into_iter()
         .flatten()
@@ -432,7 +437,7 @@ fn stand_wp5d() {
     alice.ok("box.screen", json!({ "shown": true }));
     let waiting = || {
         alice
-            .ok("requests.list", json!({}))
+            .list("requests.list")
             .as_array()
             .cloned()
             .unwrap_or_default()
@@ -453,10 +458,7 @@ fn stand_wp5d() {
     // days of the eight; then a yes ends the search with the others never
     // written, and NE9 has fewer records to look into than it asks for (INIM's
     // run 52123303624). So she says yes when it is on all of them.
-    let placed = found
-        && wait(PLACED_S, || {
-            bob.ok("search.list", json!({}))[0]["state"] == "kept"
-        });
+    let placed = found && wait(PLACED_S, || bob.list("search.list")[0]["state"] == "kept");
     let placed_s = t0.elapsed().as_secs_f64();
     facts += &format!(", on all its days {placed_s:.1} s after the start={placed}");
     let mut ok8 = off && placing && found && right && placed;
@@ -478,9 +480,9 @@ fn stand_wp5d() {
         } else {
             Err("no contact".into())
         };
-        let list = bob.ok("search.list", json!({}));
+        let list = bob.list("search.list");
         let over = list[0]["state"] == "found" && list.as_array().map(Vec::len) == Some(1);
-        let none = waiting().is_empty() && bob.ok("invite.list", json!({})) == json!([]);
+        let none = waiting().is_empty() && bob.list("invite.list") == json!([]);
         ok8 = met && talk.is_ok() && over && none;
         facts += &format!(
             "; contacts {met_s:.1} s after her yes={met}; a text each way {talk:?} s; the search is over={over}, no request left waiting={none}"

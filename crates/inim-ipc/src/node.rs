@@ -12,7 +12,11 @@ use serde::{Deserialize, Serialize};
 pub struct InviteCreateParams {
     /// Seconds until it expires (default 600: in person; 86 400: remote;
     /// at most 7 days).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
     /// Accept the first request without asking (off by default, §10.5).
     #[serde(default)]
@@ -95,7 +99,11 @@ pub struct RejectParams {
 #[serde(deny_unknown_fields)]
 pub struct LinkCreateParams {
     /// Seconds until it expires; absent: until revoked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -107,7 +115,11 @@ pub struct LinkCreateParams {
 pub struct SearchStartParams {
     pub npub: String,
     /// Seconds until the request ends (default 30 days, at most 365).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub ttl_s: Option<u64>,
     /// My name as that person will see it, unverified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,11 +172,11 @@ pub struct SendParams {
     pub idempotency_key: Option<String>,
 }
 
-/// `messages.withdraw`: `conv` as `send_message`'s `to`, and the message's
-/// `app_event_id`.
+/// One message (`messages.get`, `messages.withdraw`, `messages.send_again`):
+/// `conv` as `send_message`'s `to`, and the message's `app_event_id`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WithdrawParams {
+pub struct MessageParams {
     pub conv: String,
     pub app_event_id: String,
 }
@@ -177,15 +189,31 @@ pub fn new_idempotency_key() -> std::io::Result<String> {
 }
 
 /// `messages.list`: `conv` as `send_message`'s `to`; the last `limit`
-/// messages (default 50, at most 1000), oldest first. `service: false`:
-/// without those INIM's nodes write each other (kind 30078: profiles, new
-/// addresses); an agent never gets them.
+/// messages (default 50, at most 200), oldest first, or those before or after
+/// a `place`. `service: false`: without those INIM's nodes write each other
+/// (kind 30078: profiles, new addresses); an agent never gets them.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MessagesParams {
     pub conv: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub limit: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub before: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub after: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<bool>,
 }
@@ -223,15 +251,27 @@ pub struct ReceiptsPolicyParams {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitEventsParams {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::number::place")]
     pub since: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub timeout_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::number::maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last: Option<u32>,
 }
 

@@ -183,7 +183,7 @@ fn ag21_cli() {
     assert!(out(taken, 1).contains("agent_name_taken"));
     assert!(!free.exists());
     let l = r.json(&["agents", "list"]);
-    assert_eq!(l.as_array().map(Vec::len), Some(2), "{l}");
+    assert_eq!(l["agents"].as_array().map(Vec::len), Some(2), "{l}");
 
     // one right more, one less
     let id = a["id"].as_str().expect("id");
@@ -215,7 +215,7 @@ fn ag21_cli() {
     ] {
         assert!(l.contains(says), "{says:?} in\n{l}");
     }
-    let before = r.json(&["agents", "list"])[1]["expires_at"].as_u64();
+    let before = r.json(&["agents", "list"])["agents"][1]["expires_at"].as_u64();
     let after = r.json(&["agents", "renew", id, "--ttl", "60d"])["expires_at"].as_u64();
     assert!(
         after > before.map(|t| t + 29 * 86_400),
@@ -250,7 +250,8 @@ fn ag21_cli() {
     .expect("npub");
     for how in [&mine[..], &theirs[..]] {
         let l = out(agent(how, &["contacts", "list", "--format", "json"]), 0);
-        assert_eq!(l.trim(), "[]");
+        let l: Value = serde_json::from_str(&l).expect("json");
+        assert_eq!(l, json!({"contacts": [], "next": null}));
         let i = out(agent(how, &["info"]), 0);
         assert!(i.contains("agent      ") && i.contains("helper"), "{i}");
         let m = agent(how, &["messages", &nobody]);

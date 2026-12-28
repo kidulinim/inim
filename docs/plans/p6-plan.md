@@ -2,12 +2,12 @@
 
 **Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
-run 51695187946), **P6.2a** (51812659886) **and P6.2b** (51832974688) **complete**,
-**P6.3a implemented**.
+run 51695187946), **P6.2a** (51812659886), **P6.2b** (51832974688) **and P6.3**
+(52190418114) **complete**, **P6.4 implemented**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
-first CI run (those of P6.1 … P6.3a are there); results into
+first CI run (those of P6.1 … P6.4 are there); results into
 `p6-results.md`.
 
 Phase 4 gave `inimd` the methods of the node; the CLI uses them with the
@@ -42,7 +42,7 @@ found by the expert named, and measured again here.
 | R-11 | The approval queue exists in part (`requests.*`, `offers.*`) and is the node's | read | ADR §9 |
 | R-12 | The audit has only the core's own actions, no actor but the owner, and no end | read: `audit.rs` | ADR §8 |
 | R-13 | Agents could take all 32 connections and shut the owner out; a connection that never says `hello` stays for good | read: `server.rs` | ADR §7 |
-| R-14 | `messages.list` reads the whole conversation from the database and then drops all but the last page; the node's thread waits for it | read: `node_api.rs`, `db.rs` | ADR §7; P6.4 |
+| R-14 | `messages.list` reads the whole conversation from the database and then drops all but the last page; the node's thread waits for it | read: `node_api.rs`, `db.rs` | ADR §7; P6.4: a page is read by the index and no further (row SF9) |
 | R-15 | INIM's error numbers collide with MCP's; `rmcp` passes them on unchanged | measured; MCP 2026-07-28 | ADR §8, §13 |
 | R-16 | `rmcp` 3.17.0 without its HTTP part: 26 packages more, none of them HTTP or TLS; Rust 1.90; old and new clients | measured | ADR §13 |
 | R-17 | The directory of the agent socket can be swapped by whoever may write above it | review (first expert) | ADR §2 |
@@ -54,7 +54,7 @@ found by the expert named, and measured again here.
 | R-23 | `invite.accept` with an invitation that somebody else has used already answers with that request, `search.start` ends another's open search for the same person: an agent would take over what is not its own | read: `enroll.rs`, `search.rs` | ADR §4 |
 | R-24 | A text whose call had no answer is there twice when a program sends it again. A key written down after the text was sent, as MDK's connector does it, does not help when the program dies in between | measured: `inimd` killed 24 times while it sent; read: MDK v0.23.0 | ADR §11 (P6.2a) |
 | R-25 | Whether there is a message can be asked of the node after any crash: it stores its own messages first. So neither the event nor its tag has to be kept for a repetition, and a withdrawn text lies nowhere | read: `delivery.rs`; measured at each point of a send | ADR §11 (P6.2a) |
-| R-26 | Six texts of 200 000 characters from a contact make the answer of `messages.list` longer than a line that `inim` reads (1.2 MB; 1 MiB): the conversation cannot be shown as long as they are on the page. Found while the same was kept away from `approvals.list` | measured | P6.4: a page is limited by size too |
+| R-26 | Six texts of 200 000 characters from a contact make the answer of `messages.list` longer than a line that `inim` reads (1.2 MB; 1 MiB): the conversation cannot be shown as long as they are on the page. Found while the same was kept away from `approvals.list` | measured | P6.4: a page is limited by size too (row SF9) |
 
 ## 3. Patches
 
@@ -65,7 +65,7 @@ found by the expert named, and measured again here.
 | **P6.2b events that last** (**complete**) | the event log in the database, cursors over restarts, `resync`, where to begin (`last`); `inim events` with a cursor | P6.2a; the event rows of the second expert (§5), done with P5.2b | AC-P6-D03 |
 | **P6.3a approvals** | `approvals.*`, rights that ask, `identity.export` | P6.1, P6.2b | AC-P6-D06, AC-T-25 |
 | **P6.3b an agent with contacts of its own** | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
-| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2) | P6.3b; Phase 5's last delivery states (P5.5) | AC-P6-D01, D02, D08 |
+| **P6.4 schema and freeze** | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2). It stands on P5.5, whose methods, fields and events are in version 1 from the start | P6.3b | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** | crate `inim-mcp` | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
@@ -241,11 +241,12 @@ sockets, locking and limits are tested on the daemon as a process, as in
 | second expert | **the former conversation is only read**, as the specification says: the node refuses to write or change there (`conversation_closed`), from the transaction in which the new contact is accepted. It remembers for each contact which conversation is the present one (`Node::conversation_with`). Done with P5.2b; `resolve`, the gate and `contacts.list` ask the node since P6.2a (row ON14) | R-7, R-8, R-20 |
 | second expert | **the events in the node's transactions** (ADR §10), the table `events` with them; the conversation and `app_event_id` in `MessageInvalidated` and `MessageRestored`; no `Message` for kind 30078. Done with P5.2b | P6.2b |
 | second expert | the node stores a message of its own before anything else happens to it (rows DL12, DL15), and can be asked whether it has it; one withdrawn before it left it forgets: his remark, ADR §11 is built on both | P6.2a |
-| second expert | messages of a conversation after a place (`seq`), at most so many, from the database | P6.4 (R-14) |
-| second expert | the events of a text of one's own, in the transaction that stores it or takes it back: `message.queued` and `message.withdrawn` with `group` and `app_event_id`, the second with `gone`; none for the messages of the nodes. With P5.5 | P6.4 (ADR §10) |
+| second expert | messages of a conversation before or after a place (`seq`), at most so many and so long, from the database: `Db::messages_page`, done with P5.5 (row MP1). P6.4 reads through it and puts `Db::message`, one by its id, beside it, as agreed | P6.4 (R-14) |
+| second expert | `Node::create_link` adds `ttl_s` to the clock without a bound (`node/links.rs`): with 2^64 − 1 the sum overflows, a debug build stops there, a release build makes a link that has ended. Found by row SF19; since P6.4 no caller can give more than 2^53 − 1, and since P5.5 the node itself refuses more than ten years (`link_lifetime`, row LK4) | P6.4 (§12) |
+| second expert | the events of a text of one's own, in the transaction that stores it or takes it back: `message.queued` and `message.withdrawn` with `group` and `app_event_id`, the second with `gone`; none for the messages of the nodes. Done with P5.5; the owner is told, agents are not yet | ADR §10 |
 | second expert | deleting a conversation: its events go in the transaction that deletes its messages, one event says so, and `texts::forget_all`, `approvals::forget` and `origins::forget` are called there, by group id and in that transaction: they open none | when it comes (ADR §9, §10, §11) |
 | second expert | nothing for P6.3b: whose a conversation is follows from what the node keeps anyway (`invite_claim`, `link_request`, `asked_again`, `box_request`, `box_search`, `invite_in`, `peer_lane`, `conversation`): the states of each, and when it came and ended. Whoever adds a way for two people to meet, or changes one of these, tells the third expert | P6.3b (§11) |
-| second expert | the owner's consent to use a new invitation of a contact (P5.5) is a parameter of its own, and `agent_gate.rs` refuses it to an agent in the same patch | P5.5 (ADR §4) |
+| second expert | the owner's consent to use a new invitation of a contact (P5.5) is a parameter of its own, `again`, and `agent_gate.rs` refuses it to an agent. Done with P5.5 (row AA7) | ADR §4 |
 | first expert | `sudo -n setpriv` and `python3` stay in job `core` (rows AG17, AG18); the check that `sim` is not in a release build: done with WP4 patch D10.2 | P6.1 |
 | first expert | the register's lane for Phase 6 (S1): done with D10.2 | — |
 | first expert | `inim-mcp` in the list of job `msrv` | P6.5 |
@@ -257,7 +258,8 @@ sockets, locking and limits are tested on the daemon as a process, as in
 |---|---|
 | An agent with a shell is connected the easy way (way A), and its owner believes that rights hold it back | nowhere is way A called safe for it: `agents create`, the guide and the MCP server say what holds and what does not |
 | A method or an event that comes later is open to agents by oversight | closed unless somebody opens it; row AG4 goes through all methods |
-| Phase 5 changes events and delivery states while Phase 6 builds on them | unknown types are hidden; the freeze comes after P5.5 |
+| Phase 5 changes events and delivery states while Phase 6 builds on them | unknown types are hidden from agents; what is new is added to version 1, nothing of it changes |
+| A later patch breaks what programs rely on | `docs/api/v1.txt`: the test fails when a promise is gone (row SF7) |
 | An agent keeps the node's thread busy | time on that thread is limited per token |
 | MCP or `rmcp` moves on | a thin crate, an exact version, an API that is not made after MCP |
 | P6.1 is large | one patch, because each half without the other gives no protection; its parts are in files of their own |
@@ -391,7 +393,7 @@ the text and does not send it twice.
   time nor later.
 - One thing has two names for now: the owner hears `conversation_closed` from
   the node, an agent `former_conversation` (row AG7). P6.4 proposes one of
-  them before the API is frozen.
+  them before the API is frozen. **P6.4: one name,** `conversation_closed`.
 
 ## 9. P6.2b — design
 
@@ -657,3 +659,65 @@ expert, 2026-12-27).
   own request is out of the box here, nobody here knows that they looked: the
   node drops it as no longer needed. That conversation is the agent's. It is
   decided once (first expert).
+
+## 12. P6.4 — design
+
+Decision and reasons: ADR-015 §12. Rows SF1 … SF22.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-ipc/src/api.rs` | new | the tables: methods, events, errors, reasons, rules. `METHODS` comes from `lib.rs` |
+| `inim-ipc/src/schema.rs` | new | what a type is; the check of an answer; the document; the promises |
+| `inim-ipc/src/number.rs` | new | which numbers a parameter can be |
+| `inim-ipc/src/lib.rs` | changed | a line is read as JSON-RPC has it (`Request::read`); `Client::list` goes through the pages; `unavailable` |
+| `inim-node/src/db.rs` | changed | `Db::message`, one message by its id, beside `Db::messages_page` of P5.5 |
+| `inim-core/src/approvals.rs`, `audit.rs` | changed | the bytes that wait; the log before a place |
+| `inimd/src/lists.rs` | new | lists in pages |
+| `inimd/src/reading.rs` | new | `messages.list`, `messages.get`; the arm in `node_api.rs` goes |
+| `inimd/src/texts.rs` | changed | `messages.send_again` |
+| `inimd/src/agent_gate.rs`, `agents.rs` | changed | who may call the new methods; bytes of texts |
+| `inimd/src/server.rs` | changed | `describe` of some methods; `hello` with a version; no answer longer than a line; every answer through the check |
+| `inim-cli/src/agent.rs`, `describe.rs` | new | `inim agent`; what `inim describe` prints |
+| `inim-cli/src/main.rs` | changed | `inim resend`, `inim messages --before`, `--after`; lists from page to page |
+| `docs/api/`, `docs/agent-guide.md` | new | the document, the promises, what may change; the guide |
+
+No migration and no new dependency; of the node one query more.
+
+### Methods and shapes
+
+| Method | Takes | Gives |
+|---|---|---|
+| `describe` | `methods`? | the OpenRPC document, of all or of these |
+| `hello` | `token`, `client`?, `api_version`? | as before; `unsupported` for another version |
+| each list: `invite.list`, `requests.list`, `link.list`, `search.list`, `blocklist.list`, `contacts.list`, `offers.list`, `agents.list`, `approvals.list`, `list_audit_log` | besides its own `after`?, `limit`? | `{"<name>": [rows], "next": null or a place}` |
+| `messages.list` | `conv`, `limit`? (50, at most 200), `before`? or `after`?, `service`? | `group`, `messages` (each with its `place`), `next` |
+| `messages.get` | `conv`, `app_event_id` | `group`, `message` |
+| `messages.send_again` | `conv`, `app_event_id` | as `send_message` |
+
+```text
+inim describe [METHOD…]
+inim agent --token-file FILE [--socket PATH]
+inim messages CONV [--limit 50] [--before PLACE | --after PLACE] [--ids]
+inim resend CONV MESSAGE
+```
+
+### Traps
+
+- **The answers of lists change.** They were arrays, and an array has no room
+  for `next`. It had to be now: after the freeze it would be another version.
+- A place in a list is made of what the rows are ordered by, and that has to
+  tell all rows apart: times alone do not. `call:9` comes before `call:10`.
+- A place that is none is refused. Read as "nothing after it" it would make a
+  long list look finished.
+- A deleted message leaves a gap in the places; the number is not used again
+  (`AUTOINCREMENT`), so whoever goes on from it misses nothing.
+- serde takes a list for an object, by the order of the fields. Parameters in
+  a list are refused, or that order would be a promise nobody knows of.
+- `Option<Box<RawValue>>` reads a null as "not there". An `id` that is null has
+  an answer, one that is not there has none.
+- What was sent with `connection_lost` may have been carried out: only what
+  changes nothing is asked again.
+- A debug build of `inimd` refuses its own answer when the tables do not have
+  it. A new field, word, reason or event is added to `api.rs` first.

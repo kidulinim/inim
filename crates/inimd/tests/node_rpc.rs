@@ -108,6 +108,11 @@ impl Daemon {
             .unwrap_or_else(|e| panic!("{method}: {e:?}\n{}", self.log()))
     }
 
+    /// The rows of a list.
+    fn list(&self, method: &str) -> Value {
+        json!(inim_ipc::list_of(&self.ok(method, json!({}))))
+    }
+
     fn code(&self, method: &str, params: Value) -> String {
         match self.call(method, params) {
             Ok(v) => panic!("{method}: expected an error, got {v}"),
@@ -409,7 +414,7 @@ fn nu2_lifecycle() {
     d.ok("unlock", json!({}));
     let n = d.wait_node("running", 30);
     assert_eq!(n["starts"], 2);
-    assert_eq!(d.ok("invite.list", json!({}))[0]["id"], inv["id"]);
+    assert_eq!(d.list("invite.list")[0]["id"], inv["id"]);
     let log_before = d.log();
     assert_eq!(d.stop().code(), Some(0));
     let log = std::fs::read_to_string(dir.with_extension("log")).expect("log");
@@ -426,7 +431,7 @@ fn nu2_lifecycle() {
     let d = Daemon::start(&dir, &attach_args(tmp));
     let n = d.wait_node("running", 30);
     assert_eq!(n["npub"], npub);
-    assert_eq!(d.ok("invite.list", json!({}))[0]["id"], inv["id"]);
+    assert_eq!(d.list("invite.list")[0]["id"], inv["id"]);
     assert_eq!(d.stop().code(), Some(0));
     println!("NU2 PASS opened in {} ms", opened.as_millis());
 }
@@ -474,7 +479,7 @@ fn nu3_methods_offline() {
         json!({ "ttl_s": 86_400, "auto_accept": true }),
     );
     assert_eq!(auto["auto_accept"], true);
-    let list = a.ok("invite.list", json!({}));
+    let list = a.list("invite.list");
     assert_eq!(list.as_array().map(Vec::len), Some(2));
     assert_eq!(
         a.ok("invite.state", json!({ "id": inv["id"] }))["state"],
@@ -528,7 +533,7 @@ fn nu3_methods_offline() {
     let l = a.ok("link.create", json!({}));
     assert!(l["uri"].as_str().expect("uri").starts_with("inim://i/"));
     assert_eq!(l["expires_at"], Value::Null);
-    let ls = a.ok("link.list", json!({}));
+    let ls = a.list("link.list");
     assert_eq!(ls[0]["id"], l["id"]);
     assert_eq!(ls[0]["state"], "active");
     assert_eq!(ls[0]["waiting"], 0);
@@ -547,9 +552,9 @@ fn nu3_methods_offline() {
         a.ok("blocklist.add", json!({ "npub": nb }))["revoked"],
         false
     );
-    assert_eq!(a.ok("blocklist.list", json!({})), json!([nb]));
+    assert_eq!(a.list("blocklist.list"), json!([nb]));
     a.ok("blocklist.remove", json!({ "npub": nb }));
-    assert_eq!(a.ok("blocklist.list", json!({})), json!([]));
+    assert_eq!(a.list("blocklist.list"), json!([]));
     assert_eq!(
         a.refused("blocklist.add", json!({ "npub": na })),
         "own_npub"
@@ -561,8 +566,8 @@ fn nu3_methods_offline() {
     );
 
     // contacts, conversations
-    assert_eq!(a.ok("contacts.list", json!({})), json!([]));
-    assert_eq!(a.ok("requests.list", json!({})), json!([]));
+    assert_eq!(a.list("contacts.list"), json!([]));
+    assert_eq!(a.list("requests.list"), json!([]));
     assert_eq!(
         a.code("contacts.rename", json!({ "npub": nb, "petname": "B" })),
         "not_found"
@@ -614,7 +619,7 @@ fn nu3_methods_offline() {
         a.code("offers.policy", json!({ "policy": "maybe" })),
         "invalid_params"
     );
-    assert_eq!(a.ok("offers.list", json!({})), json!([]));
+    assert_eq!(a.list("offers.list"), json!([]));
     assert_eq!(
         a.refused("offers.accept", json!({ "npub": nb })),
         "no_such_offer"
@@ -671,10 +676,7 @@ fn nu3_methods_offline() {
         "engine",
     ] {
         assert!(
-            desc["error_codes"]
-                .as_array()
-                .expect("codes")
-                .contains(&json!(c)),
+            desc["components"]["errors"][c].is_object(),
             "describe lacks {c}"
         );
     }
@@ -773,12 +775,12 @@ fn nu5_idle_lock() {
     d.ok("generate_identity", json!({}));
     // a node request: it counts as activity and answers once the node opened
     let t_open = Instant::now();
-    d.ok("contacts.list", json!({}));
+    d.list("contacts.list");
     let opened = t_open.elapsed();
     assert_eq!(d.node()["state"], "running");
     for _ in 0..20 {
         std::thread::sleep(Duration::from_secs(1));
-        d.ok("contacts.list", json!({}));
+        d.list("contacts.list");
     }
     let last = Instant::now();
     assert_eq!(d.ok("info", json!({}))["state"], "unlocked");
@@ -881,7 +883,7 @@ fn nu8_invite_revoke() {
         d.ok("invite.state", json!({ "id": i1["id"] }))["state"],
         "revoked"
     );
-    let list = d.ok("invite.list", json!({}));
+    let list = d.list("invite.list");
     let row = |l: &Value, id: &Value| {
         l.as_array()
             .expect("list")
@@ -925,10 +927,7 @@ fn nu8_invite_revoke() {
         d.ok("invite.state", json!({ "id": i1["id"] }))["state"],
         "revoked"
     );
-    assert_eq!(
-        row(&d.ok("invite.list", json!({})), &i1["id"])["state"],
-        "revoked"
-    );
+    assert_eq!(row(&d.list("invite.list"), &i1["id"])["state"], "revoked");
     assert_eq!(d.stop().code(), Some(0));
     println!(
         "NU8 PASS revoked, listed revoked, refusals not_outstanding and unknown_invitation, revoked after a restart"
@@ -997,7 +996,7 @@ fn nu10_search_and_box_methods() {
     }
 
     // looking for people
-    assert_eq!(a.ok("search.list", json!({})), json!([]));
+    assert_eq!(a.list("search.list"), json!([]));
     for (p, reason) in [
         (json!({ "npub": na }), "own_npub"),
         (json!({ "npub": nb, "ttl_s": 0 }), "search_lifetime"),
@@ -1024,9 +1023,9 @@ fn nu10_search_and_box_methods() {
     );
     assert!((before..=unix_now()).contains(&from));
     assert_eq!(to - from, 30 * DAY_S, "30 days unless chosen otherwise");
-    assert_eq!(a.ok("search.list", json!({})), json!([s1]));
+    assert_eq!(a.list("search.list"), json!([s1]));
     assert_eq!(
-        a.ok("invite.list", json!({})),
+        a.list("invite.list"),
         json!([]),
         "the invitation inside is no invitation to hand out"
     );
@@ -1035,7 +1034,7 @@ fn nu10_search_and_box_methods() {
     let s2 = a.ok("search.start", json!({ "npub": nb, "ttl_s": 365 * DAY_S }));
     assert_ne!(s1["id"], s2["id"]);
     let states = |d: &Daemon| -> BTreeMap<String, String> {
-        d.ok("search.list", json!({}))
+        d.list("search.list")
             .as_array()
             .expect("list")
             .iter()
@@ -1166,13 +1165,13 @@ fn nu11_nu12_request_through_the_box() {
             .any(|((k, ..), n)| k == "i2pd" && *n == 1)
     });
     std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(alice.ok("requests.list", json!({})), json!([]));
+    assert_eq!(alice.list("requests.list"), json!([]));
     // she switches it on: read at once
     alice.ok("box.reading", json!({ "reading": "daily" }));
     let found = wait_for("the request at its owner", 30, &alice, || {
-        alice.ok("requests.list", json!({})) != json!([])
+        alice.list("requests.list") != json!([])
     });
-    let q = alice.ok("requests.list", json!({}));
+    let q = alice.list("requests.list");
     assert_eq!(q.as_array().map(Vec::len), Some(1));
     let q = &q[0];
     assert_eq!((&q["id"], &q["npub"]), (&s["id"], &json!(nb)));
@@ -1197,7 +1196,7 @@ fn nu11_nu12_request_through_the_box() {
     assert!((unix_now() - 60..=unix_now()).contains(&read_at));
     // it is read back, and put for the days ahead
     let kept = wait_for("kept", 180, &bob, || {
-        bob.ok("search.list", json!({}))[0]["state"] == "kept"
+        bob.list("search.list")[0]["state"] == "kept"
     });
     let shelf = shelf_of(&router, &na);
     let today = (unix_now() / DAY_S) as u32;

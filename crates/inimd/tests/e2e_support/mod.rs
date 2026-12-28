@@ -221,10 +221,7 @@ impl Daemon {
     }
 
     pub fn list(&self, method: &str) -> Vec<Value> {
-        self.ok(method, json!({}))
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
+        inim_ipc::list_of(&self.ok(method, json!({}))).to_vec()
     }
 
     pub fn info(&self) -> Value {
@@ -310,21 +307,26 @@ impl Daemon {
 
     /// How often `text` of `from` is in `conv` (an npub or a group id).
     pub fn count_text(&self, conv: &str, from: &str, text: &str) -> usize {
-        match self.call("messages.list", json!({ "conv": conv, "limit": 1000 })) {
-            Ok(v) => v["messages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|m| {
-                    m["direction"] == "in"
-                        && m["author"] == from
-                        && m["text"] == text
-                        && m["untrusted"] == true
-                })
-                .count(),
-            Err(e) => {
-                println!("{}: messages.list: {e}", self.name);
-                0
+        let (mut n, mut before) = (0, Value::Null);
+        loop {
+            let p = json!({ "conv": conv, "limit": 200, "before": before });
+            let v = match self.call("messages.list", p) {
+                Ok(v) => v,
+                Err(e) => {
+                    println!("{}: messages.list: {e}", self.name);
+                    return n;
+                }
+            };
+            let its = |m: &&Value| {
+                m["direction"] == "in"
+                    && m["author"] == from
+                    && m["text"] == text
+                    && m["untrusted"] == true
+            };
+            n += inim_ipc::list_of(&v).iter().filter(its).count();
+            before = v["next"].clone();
+            if before.is_null() {
+                return n;
             }
         }
     }
