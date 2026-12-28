@@ -52,7 +52,9 @@ control. What carries streams, on which Destination, and with which keys?
    for want of an acknowledgement keeps its last datagram, the `CONNECTION_CLOSE`, and
    sends it again, for a day at most. The guest's connection is alive and takes it; a
    second copy is a packet number seen before and is dropped. No frame and no key of our
-   own is needed. What a guest sends that knows the connection no more is a reset, and it
+   own is needed. A packet of the guest that was on its way at that moment carries the
+   connection id he uses, so he still has the connection and is told again (2026-12-29).
+   What a guest sends that knows the connection no more is a reset, and it
    ends the sending: as a word of the contact it would keep the two going for a day (on a
    model 7100 datagrams in the first hour). (All from the draft's author.)
    `EndpointConfig::min_reset_interval` is 5 s instead of 20 ms, since with random ids a
@@ -73,12 +75,31 @@ control. What carries streams, on which Destination, and with which keys?
    connection with an open stream sends a `PING` then, and so does a side that hears
    from the contact again after 10 s with something unacknowledged. These go above the
    window (the controller of decision 4 lets one packet more through), since
-   `Connection::ping` waits for the window like data.
+   `Connection::ping` waits for the window like data. So does the
+   `CONNECTION_CLOSE` in 0.11.19: with a full window nobody empties any more it would
+   never go out (quinn issue #2785, mended upstream after that version only).
+   After an outage the first acknowledgement may be for a packet from before it, and
+   the library takes the outage for a round trip; the plane calls `path_changed` then
+   as well, so that only packets sent since are measured.
+8. **The congestion control is INIM's own** (`Rounds`, `crates/inim-stream`), some 200
+   lines behind the library's interface. A path through tunnels loses packets without
+   being full, has one slow place with seconds of room before it, and is another path
+   every ten minutes. Cubic takes every loss for a full path. The library's BBR looks at
+   arrivals, as one should here, but in 0.11.19 (and upstream in December 2026) its
+   bandwidth is a maximum that only a larger one replaces, and its round trip the
+   shortest of the connection's life (quinn issue #3017): after its start it is a window
+   as large as the ceiling. `Rounds` does what BBR means to: the best speed of the last 8
+   round trips times the shortest of the last 16, 1.6 times that much on the way, and
+   every eighth round 0.75 times, so that what waits runs off and the way without it is
+   seen. No loss makes it slower. Table in [e13-plan.md](../plans/e13-plan.md) §5. BBR
+   and Cubic stay selectable until E-13 has compared the three on the network.
 
 ## Stream header and status
 
-As in the spec: `u16` length, then a CBOR map. Vectors for every type and status
-go into `crates/inim-wire` before the code that uses them.
+As in the spec: `u16` length, then a CBOR map. Vectors for every type and status,
+for the entries of a folder and for `inim.stream.key.v1`:
+`crates/inim-wire/vectors/stream.v1.json`, checked by an independent decoder
+(`crates/ci/stream-vectors.py`).
 
 | Status | Meaning | Sent to |
 |---|---|---|
@@ -101,6 +122,8 @@ QUIC application error codes: 0 closed · 1 protocol · 2 internal · 3 limit ·
 | A larger window for frames | Congestion control, several streams and flow control would have to be written: a QUIC of our own |
 | I2P's streaming protocol in the core | Rejected in ADR-002; slower than datagrams in E-3; ours to maintain |
 | Keys from an MLS exporter | Both sides must be in the same epoch; a forked or recovering copy would lose its streams |
+| BBR as the library has it, behind the ceilings | As fast, and the messages behind it wait 7 s instead of 2 s on a slow path (model) |
+| A fork of the library | Two faults of 0.11.19 concern us, and both can be avoided from outside. `noq`, iroh's fork, is made for several paths and holes in NATs, which streams over I2P have no use for |
 | `ring` instead of `aws-lc-rs` | No post-quantum key exchange; rustls recommends `aws-lc-rs` |
 
 ## Consequences
@@ -123,5 +146,5 @@ QUIC application error codes: 0 closed · 1 protocol · 2 internal · 3 limit ·
 
 A router-wide ceiling for several lanes; a hidden router with its six neighbours
 (F-14); SSU2 (its queue works by age, not by
-count); BBR against Cubic on the real network; `aws-lc-rs` on Android and
-Windows; memory and battery on a phone.
+count); the three ways of congestion control on the real network; memory and battery on
+a phone. (`aws-lc-rs` on Android arm64 and Windows: built and tested with E13.1.)

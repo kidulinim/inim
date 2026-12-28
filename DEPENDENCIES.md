@@ -13,7 +13,7 @@ pinning check (build + tests) before it becomes PINNED · **[TV]** — to verify
 |---|---|---|
 | Rust edition | 2024 | PINNED (specification §4) |
 | Rust toolchain | **1.97.1** — the MDK tag's (`rust-toolchain.toml` at `v0.23.0`); `crates/rust-toolchain.toml` | PINNED with the MDK tag (ADR-001) |
-| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inim-i2cp`, `inim-els`, `inim-transport-api`, `inim-transport`, `inim-cli`, `inim-mcp`); `inim-mls`, `inim-node`, `inimd` (hosts the node since Phase 4 WP5b) 1.97 | CI job `msrv` |
+| Rust MSRV of the engine-free crates | 1.90 (`inim-cbor`, `inim-wire`, `inim-core`, `inim-ipc`, `inim-i2cp`, `inim-els`, `inim-transport-api`, `inim-transport`, `inim-stream`, `inim-cli`, `inim-mcp`); `inim-mls`, `inim-node`, `inimd` (hosts the node since Phase 4 WP5b) 1.97 | CI job `msrv` |
 
 ## Marmot / MLS engine (ADR-001, accepted)
 
@@ -64,6 +64,22 @@ INIM's one change to it lives in its fork (ADR-022), not in this repository.
 | Root-key wrap | XChaCha20-Poly1305 (`chacha20poly1305` 0.10.1), AD = CBOR `INIM/dbkey-wrap/v1` | ADR-007 |
 | CBOR | deterministic encoding for INIM-own structures; `crates/inim-cbor` (vectors shared with `inimctl.py --selftest`) | ADR-003 accepted |
 
+## Streams (Phase 9, ADR-026)
+
+QUIC without a socket, for `inim-stream`. A contact is the only one who reaches this code,
+but he does, so it is watched: the workflow `inim-stream` holds `crates/Cargo.lock` against
+the RustSec database with every change of it and once a day (`cargo-audit` 0.23.0, by its hash).
+
+| Crate | Version | Use |
+|---|---|---|
+| `quinn-proto` | 0.11.19, never lower (RUSTSEC-2026-0523, -0524) | QUIC v1 as a state machine; feature `rustls-aws-lc-rs` only. Apache-2.0 / MIT. Not mended in it: quinn #2785, #3017 and CVE-2026-142232, each kept off in `inim-stream` (ADR-026 decisions 6 to 8) |
+| `rustls` | 0.23.49, at least 0.23.46 (RUSTSEC-2026-0349: a downgrade of the post-quantum key exchange) | TLS 1.3 with raw public keys; features `aws_lc_rs`, `std`. Apache-2.0 / ISC / MIT |
+| `aws-lc-rs` / `aws-lc-sys` | 1.20.0 / 0.48.0 | `X25519MLKEM768`, Ed25519, AEAD. C and assembly: needs a C compiler and `cmake` to build, no `bindgen` for Linux, Android arm64 and Windows. ISC / Apache-2.0, parts BSD-3-Clause and MIT; nothing under the old OpenSSL licence |
+| `bytes` | 1 | what `quinn-proto` hands out |
+
+`ring` is in the lock file through these, but is built for wasm only, so never here. The cross builds of the tests use Ubuntu's mingw-w64 and the Android NDK of
+GitHub's runner.
+
 ## Protocol profile
 
 | Item | Value |
@@ -107,7 +123,7 @@ dependencies as resolved on 2026-12-14:
 
 Test-only tooling: `python3` (standard library only) runs the independent
 decoder of the binding vectors (`crates/ci/wire-vectors.py`, test W3) and
-the independent checker of the contact vectors (`crates/ci/contact-vectors.py`,
+that of the stream headers (`crates/ci/stream-vectors.py`, test W6), the independent checker of the contact vectors (`crates/ci/contact-vectors.py`,
 test N3; its own CBOR, BIP-340 and Destination code, and the published
 BIP-340 vectors of `crates/inim-node/tests/data`). `inim-wire`'s tests use
 `inim-i2cp` (dev-dependency) to build the Destinations the vectors name.

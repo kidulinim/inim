@@ -15,7 +15,7 @@
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22,
-#       MC1 … MC15),
+#       MC1 … MC15), and of docs/plans/e13-test-matrix.md (M1 … M12, W6),
 #       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -56,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=671
+MIN_TESTS=746
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -727,6 +727,77 @@ mc14_what_hides
 mc14_counted
 mc14_shown
 mc15_noise
+connects_with_one_packet_each_way_before_the_first_byte
+the_first_flight_is_one_datagram
+post_quantum_in_one_packet
+another_key_is_refused_on_either_side
+only_the_key_from_mls_passes
+no_other_key_exchange
+no_other_protocol
+each_direction_has_its_own_end
+a_cut_stream_says_so
+who_reads_no_more_stops_the_writer
+an_unread_stream_holds_up_itself_alone
+sixty_four_streams_and_no_more
+the_preferred_stream_goes_first
+what_is_new_is_said_once
+two_connections_at_once_do_no_harm
+a_new_connection_replaces_the_one_before
+a_profile_has_so_many_connections
+a_call_without_an_answer_ends_after_a_minute
+without_a_stream_it_ends_unsaid_after_three_minutes
+the_last_moment_for_a_new_stream
+an_open_stream_may_be_silent_for_hours
+any_word_of_the_contact_counts_for_the_day
+three_minutes_without_an_answer
+a_question_without_an_answer_ends_it
+whoever_started_anew_says_that_it_knows_nothing
+a_hello_is_a_reason_to_ask_about_an_unused_connection
+only_who_waits_for_announced_bytes_asks
+two_who_know_nothing_do_not_talk_about_it
+a_download_goes_on_after_an_outage_that_was_told
+and_after_one_that_was_not
+a_word_after_a_silence_is_a_reason_to_ask
+another_network_is_no_news_for_an_unused_connection
+a_silent_session_outlasts_a_contact_asleep
+whoever_waits_for_a_file_learns_that_the_host_gave_up
+a_guest_who_does_not_ask_is_told_and_then_left_alone
+a_late_packet_does_not_stop_the_telling
+the_last_word_becomes_rare_and_ends
+a_locked_profile_keeps_nothing
+a_full_window_does_not_hold_back_the_end
+closing_says_why_and_nothing_else
+no_text_leaves
+its_text_goes_nowhere
+nothing_secret_is_printed
+nothing_is_kept_for_the_next_call
+as_fast_as_the_path_and_without_filling_it
+two_guests_do_not_fill_a_slow_path_either
+what_the_path_was_is_forgotten
+five_guests_share_the_lane
+the_ceilings_hold
+a_small_request_does_not_wait_for_a_large_one
+those_who_send_much_share
+small_ones_are_subtracted
+one_packet_passes_a_full_window
+a_round_is_a_round_trip
+a_pause_is_no_part_of_a_round
+packets_from_before_do_not_judge_the_path_of_today
+late_word_of_the_old_way_does_not_measure_the_new_one
+the_start_ends_when_packets_begin_to_wait
+spoiled_datagrams_change_nothing
+noise_does_nothing
+repeated_datagrams_do_nothing_again
+nothing_longer_than_a_packet_is_answered
+a_flood_of_calls_costs_one_handshake_a_second
+it_opens_only_what_a_plane_allows
+streams_opened_and_broken_off
+it_never_reads
+it_sets_limits_of_its_own
+w6_vectors
+w6_a_header_in_pieces
+w6_so_many_entries
+w6_noise
 "
 
 overall="$OVERALL"

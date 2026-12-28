@@ -1,0 +1,108 @@
+name: inim-stream
+# The crate of the stream plane (spec §7.11, ADR-026) where the runner of
+# build-core is not, and the lock file against RustSec.
+#
+# Jobs:
+#   rustsec — the locked crates against the RustSec database: red for a
+#             published vulnerability (ADR-026, decision 6); what it says of
+#             unsound, unmaintained and withdrawn crates is only printed.
+#             Every day on main, since a fault becomes known without a push.
+#   platforms — inim-stream and its tests built for Android arm64 (static, as
+#             a program without an Android system can run it, under qemu) and
+#             for Windows (docs/plans/e13-test-matrix.md, S13).
+#   windows — the programs of `platforms` on Windows itself.
+#
+# Not a part of build-core: nobody else's patch waits for it. It starts on a
+# branch l3/<name> that changes the crate, the lock file or this file.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * *'
+  push:
+    branches: ['l3/**']
+    paths:
+      - 'crates/inim-stream/**'
+      - 'crates/Cargo.lock'
+      - '.github/workflows/inim-stream.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rustsec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo-audit 0.23.0
+        run: |
+          set -o pipefail
+          v=0.23.0
+          curl -sSfL --retry 3 -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$v/cargo-audit-x86_64-unknown-linux-musl-v$v.tgz"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  audit.tgz" | sha256sum -c
+          tar xzf audit.tgz --strip-components=1
+          ./cargo-audit --version
+      - name: The lock file against RustSec
+        run: ./cargo-audit audit --file crates/Cargo.lock
+
+  platforms:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilers and qemu
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 qemu-user cmake
+          rustup target add aarch64-linux-android x86_64-pc-windows-gnu
+          rustup show active-toolchain
+      - name: Android arm64, under qemu
+        run: |
+          set -o pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$ndk/aarch64-linux-android24-clang" --version | sed -n 1p
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+crt-static"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER=qemu-aarch64
+          cargo test -p inim-stream --target aarch64-linux-android --locked 2>&1 | tee ../android.log
+      - name: Windows, the programs
+        run: |
+          set -o pipefail
+          cargo test -p inim-stream --target x86_64-pc-windows-gnu --locked --no-run 2>&1 | tee ../windows-build.log
+          mkdir ../windows
+          grep -o 'target/x86_64-pc-windows-gnu/[^)]*\.exe' ../windows-build.log | while read -r f; do cp "$f" ../windows/; done
+          test "$(ls ../windows/*.exe | wc -l)" = 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-programs
+          path: windows/
+          if-no-files-found: error
+
+  windows:
+    needs: platforms
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-programs
+          path: programs
+      - name: Run them
+        shell: bash
+        run: |
+          set -eo pipefail
+          for f in programs/*.exe; do
+            echo "== $f"
+            "$f"
+          done

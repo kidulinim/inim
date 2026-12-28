@@ -109,10 +109,90 @@ the kept `CONNECTION_CLOSE`, what counts for the 180 s and what does not. The ro
 
 | | What | Result |
 |---|---|---|
-| E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, headers with vectors, unit tests on a link in memory, the scenes of the model above among them; the RustSec check in `core`. Not used by `inimd` yet | S2, S3, S8 in part, S13's builds |
+| E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, congestion control; headers with vectors in `inim-wire`; tests on a path in memory, the scenes of the model above among them; workflow `inim-stream`: RustSec, Android arm64, Windows. Not used by `inimd` yet | **written** (§5); S2, S3, S8 in part, S13's builds and unit tests |
 | E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | |
 | E13.3 | Ports 0 and 1, the second queue, A10, A11, E12 in `inim-transport`; a test program with a lane's options | |
 | E13.4 | The rows S1–S12, S15–S17 as a part of `p4` or a job of its own, by its time | the settings of §7.11 decided |
 | E13.5 | S13 on SSU2 and the two platforms, S14 between two runners of `real-net` | ADR-026's open points closed |
 
 Independent of the queue until E13.3, which touches `inim-transport`.
+
+## 5. E13.1 — the crate
+
+A plane (`inim_stream::Plane`) is everything between one contact and one lane: at most one
+connection of each side, their streams, and the rules of §7.11 about silence. Datagrams and
+the time go in, datagrams and events come out. So nine hours of an ssh session without a
+word are a test of some milliseconds, and every rule has one. The tests' path
+(`tests/support`) is that of §2: tunnel messages lost, delayed and queued one by one.
+
+### What the work on it changed
+
+| | Found | Now |
+|---|---|---|
+| 1 | The first acknowledgement after an outage may be for a packet from before it. The library takes the outage for a round trip: nothing is held for lost for one and a half times as long, and what is sent is spread over it | measuring begins anew with the first packet that comes (§7.11 item 7) |
+| 2 | What was lost before `path_changed` still counted against the new congestion control, which began with 8 packets instead of 32 | packets from before are left out |
+| 3 | A packet of the contact that was on its way when the host gave up ended the repeating of the `CONNECTION_CLOSE`. If the reset that answers it is lost, a guest who does not ask waits for a day | told apart by the connection id (item 5) |
+| 4 | With a full window the `CONNECTION_CLOSE` never went out (quinn #2785) | it goes above the window |
+| 5 | The library's BBR forgets nothing (quinn #3017) | congestion control of our own (ADR-026 decision 8) |
+| 6 | A connection without a stream, after the contact's node had started anew: the next stream went out on it and was lost | a `HELLO` is a reason to ask about it, too |
+| 7 | An array of the CBOR profile ends at 1 024 items, a folder has up to 10 000 | its entries come one by one |
+| 8 | A long packet of no connection was answered with a reset nearly as long, so one that no plane may send | what is longer than a packet is dropped unread |
+| 9 | The start, where the window doubles, was looked at once a round, and a round is as long as the queue: on a slow path one download in fifteen had 10 s of queue in its first half minute | it ends as soon as eight packets in a row have waited; in the worst of 200 runs 90 % of the time shows less than 3.7 s, and not 9.3 |
+
+### Silence, restart, outage
+
+As in §2, 300 runs a row, on the crate itself. Seconds, median / 90 % / worst.
+
+| | Usual path | Bad path |
+|---|---|---|
+| One node starts anew, the other one gets its `HELLO`: until it knows | 1.5 / 2.0 / 11 | 3.1 / 5.0 / 34 |
+| Download, the network of both away for 90 s, both told: until new bytes | 2.3 / 2.9 / 5.4 (§2: 3.1 / 3.8) | 4.9 / 7.8 / 27 (§2: 6.4 / 11) |
+| the same, 150 s | 2.3 / 3.0 / 7.4 | 4.8 / 7.2 / 18 |
+| Nobody told, 90 to 99 s | 7.5 / 11 / 14 | 9.7 / 15 / 30 |
+| Nobody told, 150 to 159 s | 7.1 / 11 / 16 | — |
+| The host gave up, the guest waits for a file: from the network's return until it knows | 1.4 / 1.8 / 2.7 | 2.9 / 4.2 / 8.6 |
+| The host gave up, the guest does not ask: after `network.changed`, or the guest's next message | 0.8 / 1.0 / 11 | 1.5 / 2.6 / 12 |
+| the same without either | 41 / 41 / 201 | 42 / 43 / 202 |
+| Packets of both in the hour after that, a message every 10 s | at most 8 | at most 8 |
+
+No connection was lost in any of these runs but the ones that are given up on purpose.
+
+### Speed, and what waits behind it
+
+Guests who all load from one host for two minutes, 16 runs a row: KB/s of all together, and
+how long a datagram waits at the slowest place (median / 90 %). *Good*: 0.6 s round trip, 0.1 %
+loss of a message in a tunnel, 500 KB/s; *slow*: 1.5 s, 0.5 %, 25 KB/s with room for 12 s.
+
+| Path, guests | `Rounds` | BBR of the library | Cubic |
+|---|---|---|---|
+| good, 1 | 358, 0.03 / 0.08 s | 377, 0.04 / 0.08 s | 98, 0.00 / 0.02 s |
+| good, 5 | 419, 0.19 / 0.29 s | 421, 0.21 / 0.30 s | 417, 0.17 / 0.28 s |
+| usual, 1 | 136, 0.10 / 0.26 s | 142, 0.11 / 0.29 s | 49, 0.00 / 0.07 s |
+| usual, 2 | 162, 0.50 / 0.88 s | 165, 0.60 / 0.95 s | 100, 0.03 / 0.18 s |
+| usual, 5 | 164, 0.51 / 0.89 s | 165, 0.56 / 0.93 s | 163, 0.48 / 0.84 s |
+| bad, 1 | 39, 0.94 / 2.0 s | 42, 1.4 / 2.3 s | 27, 0.08 / 0.46 s |
+| bad, 2 | 39, 1.7 / 2.8 s; 6 % find no room | 43, 2.5 / 3.0 s; 14 % | 41, 2.1 / 3.0 s; 7 % |
+| slow, 1 | 20, **1.7** / 2.5 s | 19, **7.3** / 9.6 s | 19, 10 / 11 s |
+| slow, 2 | 21, **2.5** / 3.6 s | 19, **6.9** / 9.6 s | 14, 12 / 12 s; 15 % |
+| slow, 5 | 21, 4.2 / 6.8 s | 20, 8.8 / 10 s | 13, 12 / 12 s; 16 % |
+
+**Open.** On the bad path one run in twenty of `Rounds` reaches half the usual speed (18 KB/s
+of 39; BBR 36 of 41; 200 to 300 runs of 90 s). There the round trip wanders between 1 and 5 s by
+itself, one lucky round makes the shortest of the last 16 too short, and the window stays small.
+Taking the second shortest mends most of it (28 KB/s) and costs a second more of queue on the slow
+path. Decided with the measurements of E13.4.
+
+A page of 37 KB on the usual path, from the request to its last byte: 2.4 s (median of 120),
+beside a download of the same contact 2.5 s. A model says which way is worth trying first,
+not how fast I2P is: that is E13.4 and S14.
+
+The table again: `INIM_STREAM_RUNS=16 cargo test --release -p inim-stream --test s3_speed --
+--ignored --nocapture`; the scenes: `INIM_STREAM_RUNS=300` with `--test s2_silence`.
+
+### For E13.3
+
+- The plane of a contact is a task of its own; a panic in it ends that contact's connections.
+- `connect` only to a warm contact, `heard` for every frame on port 0, `hello` for a `HELLO`,
+  `network_changed` for `network.changed`; to forget a contact the plane is dropped.
+- `expect` is set by whoever waits for an answer or for the bytes of types 1 and 5.
+- One `Budget` a lane, one `Places` a profile.

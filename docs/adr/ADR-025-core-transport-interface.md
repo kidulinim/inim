@@ -422,7 +422,7 @@ For streams, implemented with Phase 9. Two actions and one event, for a lane:
 |---|---|---|
 | A10 | `SetStreamPeer { id, remote, own_seed, peer_key }` | this contact may use streams on this lane; keys in memory only, zeroized. The same values: no-op; new keys: old connections are closed |
 | A11 | `ClearStreamPeer { id, remote_hash }` | forget the keys, close the connections without a packet. A revocation sends it before A4 and A6 |
-| E12 | `StreamPeer { id, remote_hash, state }` | `ready` · `connected` · `idle` · `refused` with a numeric reason, for the status display only |
+| E12 | `StreamPeer { id, remote_hash, state }` | `ready` · `connected` · `idle` · `refused` with a reason: 1 another key, 2 another version, 3 no answer, 4 no place for a connection, 5 a fault. For 1, and for nothing else, the node sends its own stream key with `h` (§7.11, Keys); the rest is for the status display |
 
 The bytes of streams do not cross this boundary: they go from the lane's task to
 `inim-stream`. Units on port 1 from a remote without A10 are dropped before they are

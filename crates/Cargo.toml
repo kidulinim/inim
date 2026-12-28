@@ -21,6 +21,7 @@ members = [
     "inim-els",
     "inim-transport-api",
     "inim-transport",
+    "inim-stream",
 ]
 
 [workspace.package]
@@ -44,6 +45,7 @@ inim-i2cp = { path = "inim-i2cp", default-features = false }
 inim-els = { path = "inim-els" }
 inim-transport-api = { path = "inim-transport-api" }
 inim-transport = { path = "inim-transport" }
+inim-stream = { path = "inim-stream" }
 
 # Marmot engine (spec v0.12 §4, ADR-001): the MDK engine crates pinned by git
 # tag v0.23.0 (commit 64d29df9), built from INIM's fork of that tag (the
@@ -82,6 +84,15 @@ x25519-dalek = { version = "3.0", default-features = false, features = ["static_
 # version chacha20poly1305 0.10 already locks).
 curve25519-dalek = { version = "5.1", default-features = false, features = ["alloc", "zeroize", "precomputed-tables"] }
 chacha20 = { version = "0.9", default-features = false, features = ["zeroize"] }
+
+# Phase 9 (inim-stream, ADR-026): QUIC without a socket. Never below these:
+# RUSTSEC-2026-0523 and -0524 are mended in quinn-proto 0.11.19, -0349 (a peer
+# in the middle takes the post-quantum key exchange away from later
+# connections) in rustls 0.23.46. CI checks the lock file against RustSec.
+quinn-proto = { version = "0.11.19", default-features = false, features = ["rustls-aws-lc-rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+bytes = "1"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

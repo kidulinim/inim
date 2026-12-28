@@ -76,7 +76,7 @@ jobs:
           set -o pipefail
           # inimd links the engine since Phase 4 WP5b (it hosts inim-node):
           # built by job core on the MDK tag's toolchain, like inim-node
-          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inim-els -p inim-transport-api -p inim-cli -p inim-mcp --all-targets --locked 2>&1 | tee ../msrv.log
+          cargo +1.90.0 build -p inim-cbor -p inim-wire -p inim-core -p inim-ipc -p inim-i2cp -p inim-els -p inim-transport-api -p inim-stream -p inim-cli -p inim-mcp --all-targets --locked 2>&1 | tee ../msrv.log
           # inim-i2cp without its clients (no tokio), as inim-node and
           # inim-transport-api use it (ADR-025, Phase 4 WP3)
           cargo +1.90.0 build -p inim-i2cp --no-default-features --all-targets --locked 2>&1 | tee -a ../msrv.log
