@@ -1,4 +1,4 @@
-//! Rows MC2 … of docs/plans/p6-test-matrix.md: `inim-mcp` at an inimd that
+//! Rows RP10 and MC2 … of docs/plans/p6-test-matrix.md: `inim-mcp` at an inimd that
 //! has a profile with a conversation. What needs no inimd is in
 //! crates/inim-mcp/tests/stdio.rs.
 
@@ -730,4 +730,35 @@ fn mc13_as_the_instructions_say() {
     assert_eq!(m.ok("inim_send", answer)["repeated"], true);
     d.shutdown();
     assert!(a.bobs().contains(&"yes".to_owned()));
+}
+
+/// RP10: a model says which message it answers, and is told of the others.
+#[test]
+fn rp10_tools() {
+    let a = Alice::new(960);
+    let d = a.inimd();
+    let token = d.agent(
+        "m",
+        json!([right("read", Some("all")), right("send", Some("all"))]),
+    );
+    let mut m = Mcp::start(mcp(&a, &token));
+    let text = |t: &str, to: Option<&Value>| {
+        let mut p = json!({"to": a.bob, "text": t, "idempotency_key": t});
+        if let Some(id) = to {
+            p["reply_to"] = id.clone();
+        }
+        p
+    };
+    let one = m.ok("inim_send", text("at six?", None))["app_event_id"].clone();
+    let two = m.ok("inim_send", text("yes", Some(&one)))["app_event_id"].clone();
+    let l = m.ok("inim_read", json!({"conv": a.bob, "limit": 2}));
+    assert!(l["messages"][0].get("reply_to").is_none(), "{l:#}");
+    assert_eq!(l["messages"][1]["reply_to"], one);
+    let v = m.ok("inim_message", json!({"conv": a.bob, "app_event_id": two}));
+    assert_eq!(v["message"]["reply_to"], one);
+    let e = m.refused("inim_send", text("x", Some(&json!("ab".repeat(32)))));
+    assert_eq!(e["reason"], "no_such_message");
+    let e = m.refused("inim_send", text("yes", None));
+    assert_eq!(e["code"], "idempotency_conflict");
+    d.shutdown();
 }

@@ -909,7 +909,7 @@ inim invite accept <inim://i/...> [--again]   # --again: of a contact that has m
 inim search start <npub> [--ttl 30d] [--name …] [--note …] | list | now <id> | withdraw <id>   # discovery by npub (ADR-024)
 inim box reading [off|daily|hourly] | watch            # my own request box; off until switched on
 inim contacts list | show <npub> | revoke <npub>
-inim send --to <npub|conv> (--text "…" | --stdin) [--idempotency-key K]
+inim send --to <npub|conv> (--text "…" | --stdin) [--reply-to <message>] [--idempotency-key K]
 inim withdraw <conv> <message>             # goes to nobody any more; says who has it or may have it
 inim resend <conv> <message>               # the same text once more, to whom it failed at
 inim messages <conv> [--ids] [--limit N] [--before PLACE | --after PLACE]
@@ -946,6 +946,7 @@ Goal: an AI agent or script can run the whole messenger lifecycle reliably, unat
 - **Self-describing:** `describe` returns method names, parameter schemas and error codes as JSON Schema; the repository ships the same schema and `docs/agent-guide.md`. It is an OpenRPC document, whole or of the methods named (`docs/api/openrpc.json`). Version 1 of the API is frozen: every promise is a line of `docs/api/v1.txt`, methods, fields and words may be added, none goes or changes; a program can say in `hello` for which version it was written. Lists and the messages of a conversation go out in pages (added 2026-12-28, ADR-015 §12).
 - **Reliable consumption:** every event has a monotonic `event_id`; `wait_events(since, timeout)` supports long-poll without loss across restarts; messages are never consumed destructively. An event is written with what it reports; where that cannot be promised, after the daemon was killed or a step failed, the event `resync` says that the lists have to be read again. Events are kept for 30 days (added 2026-12-25, ADR-015 §10).
 - **Idempotent writes:** `send_message` takes an `idempotency_key`; repeats return the original `message_id`/state. So a program that got no answer calls again with the same key, for seven days, also when the daemon was killed meanwhile; the key of a message that was withdrawn sends nothing any more (added 2026-12-25, ADR-015 §11).
+- **Answers:** `send_message` takes `reply_to`, the message it answers, and every text that answers one shows it (ADR-003; added 2026-12-29).
 - **Typed outcomes:** every mutating call returns what happened (`queued`, `delivered`, `pending_router_confirmation`, `needs_approval`), never a bare "ok".
 - **Text invitations:** `invite.create` returns the `inim://i/…` URI (and optional QR image); `invite.accept` takes the URI. No camera needed.
 - **Profiles:** contact profile fields are returned as `untrusted: true` with the npub fingerprint; the petname, if set, is the label to use.

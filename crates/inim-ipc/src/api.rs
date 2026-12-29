@@ -173,6 +173,11 @@ const MESSAGE: Ty = Shape(&Shape {
             "true for whatever came from somebody else",
         ),
         may(
+            "reply_to",
+            Hex(32),
+            "of a text that answers another: the `app_event_id` of that one. It is of this conversation or of none, and may not be here: one that joined later never had it, and it can have been taken back",
+        ),
+        may(
             "read",
             Or(&Bool),
             "for the owner alone: of a message of somebody else, whether the user has read it",
@@ -569,6 +574,11 @@ const CALL: Ty = Shape(&Shape {
             "true: a long field is cut here; `approvals.state` has the whole",
         ),
         may("text", Str, "of `send_message`"),
+        may(
+            "reply_to",
+            Hex(32),
+            "of `send_message`: the text it answers, for `messages.get`",
+        ),
         may("inviter", Or(&Npub), "of `invite.accept`"),
         may("link", Or(&Bool), "of `invite.accept`"),
         may("name", Or(&Str), ""),
@@ -1057,6 +1067,7 @@ pub const METHODS: &[MethodSpec] = &[
             must("to", Str, CONV),
             must("text", Str, "up to 256 KiB"),
             may("idempotency_key", Str, "your own name for this text, 1 … 128 characters: the same call again within seven days sends nothing and answers with the text there is"),
+            may("reply_to", Hex(32), "the text it answers, by its `app_event_id`: one of this conversation that is here, whoever wrote it, else `no_such_message`. The others are shown their own copy of it"),
         ])
         .gives(SENT)
         .errors(&["no_conversation", "ambiguous_conversation", "access_revoked", "idempotency_conflict"]),

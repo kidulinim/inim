@@ -460,7 +460,7 @@ fn sf6_every_answer() {
 
     // texts
     let sent = w.ok(None, "send_message", json!({"to": bob, "text": "hello"}));
-    let p = json!({"to": bob, "text": "x".repeat(600)});
+    let p = json!({"to": bob, "text": "x".repeat(600), "reply_to": sent["app_event_id"]});
     let v = w.after_a_yes(asks, "send_message", p.clone());
     w.run(MIN);
     w.of("bob", "send_message", json!({"to": alice, "text": "hello"}))

@@ -5,7 +5,7 @@ use inim_ipc::agents::{ApprovalParams, ApprovalsParams, ResolveParams};
 use inim_ipc::{Client, list_of};
 use serde_json::Value;
 
-use crate::{ALL, Fail, clean, s, shown};
+use crate::{ALL, Fail, answers, clean, look_up, s, shown};
 
 #[derive(Debug, Subcommand)]
 pub enum ApprovalsCmd {
@@ -43,6 +43,20 @@ pub fn run(action: &ApprovalsCmd, c: &mut Client) -> Result<Value, Fail> {
     })
 }
 
+/// For the text output: beside each text that waits, the message it answers.
+pub fn look_up_all(c: &mut Client, v: &mut Value) {
+    let rows = match v.get("approvals") {
+        Some(_) => v["approvals"].as_array_mut().map_or(&mut [][..], |l| l),
+        None => std::slice::from_mut(v),
+    };
+    for r in rows {
+        let conv = r["group"].clone();
+        if let Some(call) = r.get_mut("call") {
+            look_up(c, &conv, call);
+        }
+    }
+}
+
 /// What a command says when its call waits.
 pub fn waits(v: &Value) -> Option<String> {
     (v["state"] == "needs_approval").then(|| {
@@ -74,8 +88,11 @@ fn state_line(v: &Value) -> String {
 fn call_lines(id: &str, call: &Value) -> Vec<String> {
     let fields = call.as_object().into_iter().flatten();
     let mut lines: Vec<String> = fields
-        .filter(|(k, v)| !matches!(k.as_str(), "untrusted" | "cut") && !v.is_null())
+        .filter(|(k, v)| !matches!(k.as_str(), "untrusted" | "cut" | "answered") && !v.is_null())
         .map(|(k, v)| {
+            if k == "reply_to" {
+                return answers(call);
+            }
             let v = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
             format!("    {k}: {}", clean(&v))
         })
@@ -197,6 +214,29 @@ mod tests {
         assert!(t.contains("closes the conversation until now"), "{t}");
         assert!(t.contains("compare the safety number again"), "{t}");
         assert!(!t.contains("wants to be"), "{t}");
+    }
+
+    /// RP9: whoever says yes to an answer sees what it answers.
+    #[test]
+    fn rp9_what_a_text_answers() {
+        let id = "ab".repeat(32);
+        let mut v = json!({
+            "id": "call:3", "kind": "call", "state": "open", "agent_name": "h",
+            "method": "send_message", "npub": "npub1x", "expires_at": 9,
+            "call": {"text": "yes", "reply_to": id, "untrusted": true},
+        });
+        let t = row(&v);
+        let lines: Vec<&str> = t.lines().collect();
+        let gone = format!("    answers a message that cannot be shown: {id}");
+        assert_eq!(lines[1..3], [&gone[..], "    text: yes"], "{t}");
+        let long = format!("may\n\u{1b}[2J {}", "x".repeat(80));
+        v["call"]["answered"] = json!({"direction": "in", "author": "npub1x", "text": long});
+        let t = row(&v);
+        let line = t.lines().nth(1).expect("a line");
+        let said = "    answers npub1x: may\\u{a}\\u{1b}[2J xxx";
+        assert!(line.starts_with(said) && line.ends_with("x…"), "{line}");
+        assert!(line.len() < 100, "{line}");
+        assert_eq!(t.lines().count(), 4, "{t}");
     }
 
     /// AP18: nobody is to take a part of a text for all of it.

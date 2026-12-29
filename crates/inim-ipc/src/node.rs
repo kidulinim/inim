@@ -170,6 +170,10 @@ pub struct SendParams {
     /// there is (ADR-015 §11). [`new_idempotency_key`] makes one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// The `app_event_id` of the text it answers, in the same conversation
+    /// (ADR-003).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
 }
 
 /// One message (`messages.get`, `messages.withdraw`, `messages.send_again`):

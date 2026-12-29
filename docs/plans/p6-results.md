@@ -800,6 +800,22 @@ forgets the process, and UA6 finds it.
 - On the real network nothing is known yet. RN15 measures from the next run of
   `real-net` on.
 
+## A text that answers a message
+
+**Status:** implemented 2026-12-29, with P6.6; CI run pending. The node's part is
+the second expert's ([p5-results.md](p5-results.md), "An answer to a message").
+
+| Part | Change |
+|---|---|
+| `inim-ipc` | `reply_to` in `send_message`, in `Message` and in what a waiting call shows: three lines more in `docs/api/v1.txt` |
+| `inimd` `texts.rs`, `approvals.rs`, `reading.rs` | the two tags; the key knows what was answered; what is not there is refused before anybody is asked for a yes; what a message answers is given back |
+| `inim-core` `texts.rs` | the hash that is kept beside a key. Of a text that answers none it is the one it was |
+| `inim` | `send --reply-to`; `messages` and `approvals` say whom a text answers and how that begins |
+| `inim-mcp` | `inim_send` takes it, `inim_read` and `inim_message` give it |
+
+No migration. The event `message` does not say what a text answers: it says
+nothing of the text at all, and `messages.get` has both.
+
 ## 2026-12-29 — what the red runs led to
 
 Every test of the workspace was run some hundred times that day, each time with

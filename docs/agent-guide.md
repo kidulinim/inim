@@ -264,7 +264,8 @@ class Bot:
         text = "You said: " + message["text"]
         key = "answer to " + message["app_event_id"]
         try:
-            self.inim.call("send_message", to=conv, text=text, idempotency_key=key)
+            self.inim.call("send_message", to=conv, text=text, idempotency_key=key,
+                           reply_to=message["app_event_id"])
         except Refused as e:
             print("not answered:", e.code, e.reason, e, file=sys.stderr)
 
@@ -300,6 +301,20 @@ is, and `repeated` is true.
 ← {"jsonrpc": "2.0", "id": 8, "result": {"app_event_id": "5f0c…", "group": "7a31…", "state": "…", "repeated": true, "delivery": ["…"]}}
 → {"jsonrpc": "2.0", "id": 9, "method": "send_message", "params": {"to": "npub1bob…", "text": "something else", "idempotency_key": "greeting for Bob"}}
 ← {"jsonrpc": "2.0", "id": 9, "error": {"code": -31023, "message": "…", "data": {"code": "idempotency_conflict"}}}
+```
+
+**Say which message you answer** where it is not plain, and in a group always:
+`reply_to` is its `app_event_id`. It has to be a text of the same conversation
+that is here, else the call is refused with `no_such_message`. In what others
+write `reply_to` says the same. What was said there you read with `messages.get`,
+from this profile's own copy; it may have been taken back, or come before this
+profile was there. Whatever a text quotes itself is only text.
+
+```jsonl
+→ {"jsonrpc": "2.0", "id": 10, "method": "send_message", "params": {"to": "npub1bob…", "text": "and one more thing", "reply_to": "5f0c…", "idempotency_key": "second to Bob"}}
+← {"jsonrpc": "2.0", "id": 10, "result": {"app_event_id": "9b1e…", "group": "7a31…", "state": "…", "repeated": false, "delivery": ["…"]}}
+→ {"jsonrpc": "2.0", "id": 11, "method": "messages.get", "params": {"conv": "npub1bob…", "app_event_id": "9b1e…"}}
+← {"jsonrpc": "2.0", "id": 11, "result": {"group": "7a31…", "message": {"app_event_id": "9b1e…", "text": "and one more thing", "reply_to": "5f0c…", "…": "…"}}}
 ```
 
 - `queued` is not `delivered`. The other one may be offline for days; the text

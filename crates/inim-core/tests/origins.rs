@@ -550,6 +550,7 @@ fn ow10_deleted_with_it() {
                 by: Some(&a),
                 key: key.as_deref(),
                 text: "hello",
+                reply_to: None,
             };
             texts::begin(&c, T as u64, &text).expect("text");
             c.execute(

@@ -732,6 +732,11 @@
           "reading": {
             "type": "string"
           },
+          "reply_to": {
+            "description": "of `send_message`: the text it answers, for `messages.get`",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "text": {
             "description": "of `send_message`",
             "type": "string"
@@ -1341,6 +1346,11 @@
               }
             ],
             "description": "for the owner alone: of a message of somebody else, whether the user has read it"
+          },
+          "reply_to": {
+            "description": "of a text that answers another: the `app_event_id` of that one. It is of this conversation or of none, and may not be here: one that joined later never had it, and it can have been taken back",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
           },
           "state": {
             "anyOf": [
@@ -6717,6 +6727,15 @@
           "name": "idempotency_key",
           "required": false,
           "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "the text it answers, by its `app_event_id`: one of this conversation that is here, whoever wrote it, else `no_such_message`. The others are shown their own copy of it",
+          "name": "reply_to",
+          "required": false,
+          "schema": {
+            "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           }
         }

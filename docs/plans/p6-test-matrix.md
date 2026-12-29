@@ -758,3 +758,33 @@ row of its own.
 The selftest of the audit makes 13 calls that a program must not make, has `inim`
 start another program, and takes away what must be there; check P20 of
 `p4-evidence.sh` was tried with 14 outputs that are not as they should be.
+
+## A text that answers a message
+
+Written 2026-12-29 with the code, before the first run. ADR-003, "An answer to a
+message"; ADR-015 §11. The node's part has the rows RP1 … RP5 of
+[p5-test-matrix.md](p5-test-matrix.md); these are what a program is given of it.
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| RP6 | `rp6_sent_and_shown` (sim) | in a conversation of two, named by npub and by its id, and in a group the owner and an agent that may only write answer a text of Bob's, one of their own and an answer; he answers theirs. Everybody there is shown the same `reply_to`, by `messages.get` and `messages.list`; a text that answers none has no such field. In the event are the two tags of ADR-003 beside `salt`; an id in capitals goes out in small letters. A message of another conversation, one that was taken back, one the nodes wrote each other, and none: `no_such_message`; 63 or 66 digits, no digits, an npub, a number, a list: `invalid_params`. Nothing is written then, and the key is free |
+| RP7 | `rp7_the_key` (sim), `rp7_what_is_kept` (core) | the same call again is the same text, the id in capitals too; with the same key in answer to another message, to none, or to one where there was none: `idempotency_conflict`. The same after a restart, and when the message it answers was taken back since. A key that was used before there were answers says what it said |
+| RP8 | `rp8_what_waits` (sim) | with a right that asks an answer to what is not there is refused at once, and nothing waits; else who decides sees `reply_to`, and the text goes out with it. The same key in answer to another message: `idempotency_conflict`, before the yes and after it. The message is taken back before the yes: `failed`, `no_such_message` |
+| RP9 | `rp9_cli` (daemon), `rp9_what_a_text_answers` (`inim`) | `inim send --reply-to`; `inim messages` and `inim approvals` say whom a text answers and how that begins, read from the profile's own copy, from another page too, and never let it change the screen; what was taken back, or may not be read: that it cannot be shown. With `--format json` nothing but the API's answer |
+| RP10 | `rp10_tools` (daemon) | `inim_send` takes `reply_to`, `inim_read` and `inim_message` give it, and a refusal says why |
+| RP11 | in UA3 and UA5 (**stand**) | every answer of the program of the guide says which question it answers, at both ends, and no question says so |
+
+SF6, SF19 and SF20 cover the new fields without a change of their criteria.
+
+**To be broken on purpose**, one at a time:
+
+| # | Broken | Row |
+|---|---|---|
+| M281 | the tags are left out | RP6 |
+| M282 | the id goes out as it was written | RP6 |
+| M283 | what a text answers is not given back | RP6 |
+| M284 | the key does not know what was answered | RP7 |
+| M285 | a text that waits does not either | RP8 |
+| M286 | what is not there is found out after the yes | RP8 |
+| M287 | who decides is not told | RP8 |
+| M288 | what was said there is printed as it is | RP9 |

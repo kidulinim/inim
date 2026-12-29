@@ -1,4 +1,4 @@
-//! Rows AP1 … AP13 of docs/plans/p6-test-matrix.md, in the world of
+//! Rows AP1 … AP13 and RP8 of docs/plans/p6-test-matrix.md, in the world of
 //! `world.rs`. What inimd does as a process: `tests/approvals.rs`.
 
 use inim_node::CrashPoint;
@@ -1073,6 +1073,67 @@ fn ap12_asked_again() {
     w.yes(&i);
     let k = w.waits(&a, "invite.create", json!({"name": "x", "ttl_s": 900}));
     assert_ne!(i, k);
+}
+
+/// RP8: who decides about a text sees which message it answers.
+#[test]
+fn rp8_what_waits() {
+    let mut w = World::with_contacts(&["bob"], 83);
+    let (alice, bob) = (w.npub("alice"), w.npub("bob"));
+    let a = w.token("a", ASKS, 600);
+    let [one, other] = ["may I?", "or this?"].map(|t| {
+        let p = json!({"to": alice, "text": t});
+        let sent = w.of("bob", "send_message", p).expect("sent");
+        w.run(2 * MIN);
+        sent["app_event_id"].clone()
+    });
+    let call =
+        |id: &Value| json!({"to": bob, "text": "yes", "reply_to": id, "idempotency_key": "k"});
+    // it is not to wait in vain
+    let r = w.agent(&a, "send_message", call(&json!("ab".repeat(32))));
+    assert_eq!(refusal(&r), ("refused", Some("no_such_message")));
+    let l = w.owner("approvals.list", json!({})).expect("list");
+    assert_eq!(rows(&l).len(), 0);
+
+    let id = w.waits(&a, "send_message", call(&one));
+    let v = w.state(&id);
+    assert_eq!(
+        v["call"],
+        json!({"text": "yes", "reply_to": one, "untrusted": true})
+    );
+    let again = w.agent(&a, "send_message", call(&one)).expect("again");
+    assert_eq!(
+        (&again["approval"], &again["repeated"]),
+        (&json!(id), &json!(true))
+    );
+    let r = w.agent(&a, "send_message", call(&other));
+    assert_eq!(refusal(&r).0, "idempotency_conflict");
+    let v = w.yes(&id);
+    let p = json!({"conv": bob, "app_event_id": v["app_event_id"]});
+    let m = w.owner("messages.get", p).expect("message");
+    assert_eq!(m["message"]["reply_to"], one);
+    let r = w.agent(&a, "send_message", call(&other));
+    assert_eq!(refusal(&r).0, "idempotency_conflict");
+
+    // the message it answers is taken back while it waits
+    let two = w.conversations("alice", "bob").remove(0);
+    w.hold("bob", &two);
+    let p = json!({"to": bob, "text": "never mind"});
+    let mine = w.owner("send_message", p).expect("sent")["app_event_id"].clone();
+    let p = json!({"to": bob, "text": "or do", "reply_to": mine});
+    let id = w.waits(&a, "send_message", p);
+    let p = json!({"conv": bob, "app_event_id": mine});
+    let back = w.owner("messages.withdraw", p).expect("taken back");
+    assert_eq!(back["gone"], true);
+    let v = w.yes(&id);
+    assert_eq!(
+        [&v["state"], &v["error"], &v["reason"]],
+        [
+            &json!("failed"),
+            &json!("refused"),
+            &json!("no_such_message")
+        ]
+    );
 }
 
 /// SF13: what waits for a yes takes up 1 MiB for an agent and 4 MiB in all; a

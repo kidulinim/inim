@@ -1628,6 +1628,7 @@ param search.start ttl_s number
 param search.withdraw id hex16
 param search.withdraw id must
 param send_message idempotency_key string
+param send_message reply_to hex32
 param send_message text must
 param send_message text string
 param send_message to must
@@ -1819,6 +1820,7 @@ shape Call.npub string
 shape Call.petname string
 shape Call.policy string
 shape Call.reading string
+shape Call.reply_to hex32
 shape Call.text string
 shape Call.ttl_s number
 shape Call.untrusted bool
@@ -1986,6 +1988,7 @@ shape Message.place must
 shape Message.place number
 shape Message.read bool
 shape Message.read null
+shape Message.reply_to hex32
 shape Message.state = delivered
 shape Message.state = invalidated
 shape Message.state = sent

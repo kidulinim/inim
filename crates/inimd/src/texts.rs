@@ -14,7 +14,9 @@ use inim_core::texts::{self, MessageId, NewText};
 use inim_ipc::{MessageParams, RpcError, SendParams, parse_params};
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_node::profile::INIM_APP_KIND;
-use inim_node::{Delivery, DeliveryState, MAX_APP_PAYLOAD, Node, NodeError, Npub};
+use inim_node::{
+    Delivery, DeliveryState, MAX_APP_PAYLOAD, Node, NodeError, Npub, reply_tags, reply_to,
+};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
@@ -35,7 +37,7 @@ const SALT_TAG: &str = "salt";
 // ---- parameters ------------------------------------------------------------------
 
 pub fn parse_send(raw: Option<&RawValue>) -> Result<SendParams, RpcError> {
-    let p: SendParams = parse_params(raw)?;
+    let mut p: SendParams = parse_params(raw)?;
     if p.text.is_empty() {
         return Err(RpcError::invalid_params("empty text"));
     }
@@ -47,6 +49,12 @@ pub fn parse_send(raw: Option<&RawValue>) -> Result<SendParams, RpcError> {
             "an idempotency key is 1 … {} characters without control characters",
             texts::KEY_MAX
         )));
+    }
+    if let Some(id) = &p.reply_to {
+        let id = message_id(id.trim()).ok_or_else(|| {
+            RpcError::invalid_params("reply_to is an app_event_id, 64 hex digits")
+        })?;
+        p.reply_to = Some(hex::encode(id));
     }
     Ok(p)
 }
@@ -63,30 +71,42 @@ fn message_id(s: &str) -> Option<MessageId> {
     hex::decode(s).ok()?.try_into().ok()
 }
 
+/// The message that a call of `send_message` answers.
+fn answered(p: &SendParams) -> Option<MessageId> {
+    message_id(p.reply_to.as_deref()?)
+}
+
 // ---- what a message is ---------------------------------------------------------------
 
-fn new_text(me: &Npub, created_at: u64, text: &str) -> Result<MarmotAppEvent, RpcError> {
+fn new_text(me: &Npub, created_at: u64, p: &SendParams) -> Result<MarmotAppEvent, RpcError> {
     let mut salt = [0u8; 8];
     getrandom::fill(&mut salt).map_err(|e| RpcError::app("internal", e.to_string()))?;
+    let mut tags = vec![vec![SALT_TAG.to_owned(), hex::encode(salt)]];
+    tags.extend(p.reply_to.iter().flat_map(|id| reply_tags(id)));
     Ok(MarmotAppEvent::new(
         hex::encode(me),
         created_at,
         MARMOT_APP_EVENT_KIND_CHAT,
-        vec![vec![SALT_TAG.to_owned(), hex::encode(salt)]],
-        text,
+        tags,
+        p.text.as_str(),
     ))
 }
 
-/// Refuses a text that the node would refuse for its length: it is not to
-/// wait for a yes in vain.
-pub fn may_be_sent(n: &Node, now: u64, text: &str) -> Result<(), RpcError> {
-    let event = new_text(&n.npub(), now / 1000, text)?;
+/// Refuses a text that the node would refuse, for its length or since what it
+/// answers is not in `group`: it is not to wait for a yes in vain.
+pub fn may_be_sent(n: &Node, now: u64, group: &[u8], p: &SendParams) -> Result<(), RpcError> {
+    let event = new_text(&n.npub(), now / 1000, p)?;
     let len = event.encode().map(|e| e.len());
-    if len.is_ok_and(|l| l <= MAX_APP_PAYLOAD) {
-        Ok(())
-    } else {
-        Err(node_err(NodeError::Refused("frame_too_large")))
+    if !len.is_ok_and(|l| l <= MAX_APP_PAYLOAD) {
+        return Err(node_err(NodeError::Refused("frame_too_large")));
     }
+    if let Some(id) = reply_to(&event) {
+        let named = n.db().message(group, id).map_err(node_err)?;
+        if named.is_none_or(|(_, m)| m.kind != MARMOT_APP_EVENT_KIND_CHAT) {
+            return Err(node_err(NodeError::Refused("no_such_message")));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the node has this text of mine.
@@ -180,7 +200,7 @@ pub struct Known {
 pub fn key_conflict() -> RpcError {
     RpcError::app(
         "idempotency_conflict",
-        "this idempotency key was used for another text or another conversation",
+        "this idempotency key was used for another text, another conversation or in answer to something else",
     )
 }
 
@@ -212,7 +232,7 @@ impl Gate {
         }
         // Of a text that is forgotten nobody can say any more whether it was
         // this one: its key sends nothing, whatever comes with it.
-        let same = !there || k.is_for(&p.text);
+        let same = !there || k.is_for(&p.text, answered(p).as_ref());
         Ok(if same && names(&p.to, &k.conversation, k.peer.as_ref()) {
             Asked::Before(Known {
                 group: k.conversation,
@@ -247,13 +267,14 @@ impl Gate {
         group: &[u8],
         p: &SendParams,
     ) -> Result<Value, RpcError> {
-        let event = new_text(&n.npub(), now / 1000, &p.text)?;
+        let event = new_text(&n.npub(), now / 1000, p)?;
         let id =
             message_id(&event.id).ok_or_else(|| RpcError::app("internal", "an id that is none"))?;
         let key = p.idempotency_key.as_deref();
         let kept = by.is_some() || key.is_some();
         if kept {
             let peer = contact_of(n, group)?;
+            let reply_to = answered(p);
             let t = NewText {
                 by,
                 key,
@@ -261,6 +282,7 @@ impl Gate {
                 peer: peer.as_ref(),
                 message: &id,
                 text: &p.text,
+                reply_to: reply_to.as_ref(),
             };
             self.core(|c| texts::begin(c.for_agents()?, now / 1000, &t))?;
         }

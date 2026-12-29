@@ -15,7 +15,7 @@
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22,
-#       MC1 … MC15), and of docs/plans/e13-test-matrix.md (M1 … M12, W6),
+#       MC1 … MC15, RP6 … RP10), and of docs/plans/e13-test-matrix.md (M1 … M12, W6),
 #       and ci_the_checks_are_on (docs/plans/ci-seeds.md),
 #       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=774
+MIN_TESTS=781
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -720,6 +720,13 @@ sf20_the_program
 sf20_the_units
 sf21_the_guide
 sf22_cli
+rp6_sent_and_shown
+rp7_the_key
+rp7_what_is_kept
+rp8_what_waits
+rp9_cli
+rp9_what_a_text_answers
+rp10_tools
 mc1_both_ages
 mc2_at_once
 mc2_locked

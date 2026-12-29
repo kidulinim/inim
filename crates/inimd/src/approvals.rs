@@ -231,7 +231,8 @@ impl Gate {
         }
         let text = params_of(&a).ok().and_then(|r| parse_send(Some(&r)).ok());
         // of a call that is settled nobody can say any more what it said
-        let same = a.state.is_settled() || text.is_some_and(|t| t.text == p.text);
+        let same = a.state.is_settled()
+            || text.is_some_and(|t| t.text == p.text && t.reply_to == p.reply_to);
         if !same || !names(&p.to, group, a.peer.as_ref()) {
             return Err(key_conflict());
         }
@@ -263,7 +264,7 @@ impl Gate {
         let (params, key) = match text {
             Some(t) => {
                 let mut p = parse_send(raw)?;
-                may_be_sent(n, now, &p.text)?;
+                may_be_sent(n, now, &t.conversation, &p)?;
                 p.to = hex::encode(&t.conversation);
                 // the key makes sure that it is sent once, whatever happens
                 let key = match p.idempotency_key.take() {
@@ -810,7 +811,7 @@ fn shown_call(n: &Node, a: &Approval, now: u64) -> Result<Value, RpcError> {
     let mut o = match a.method.as_str() {
         "send_message" => {
             let p: SendParams = parse_params(Some(&raw))?;
-            json!({ "text": p.text })
+            json!({ "text": p.text, "reply_to": p.reply_to })
         }
         // whom it is for; the link itself is a secret of the two
         "invite.accept" => {

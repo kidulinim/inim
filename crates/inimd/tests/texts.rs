@@ -1,5 +1,5 @@
 //! Texts at inimd as a process (Phase 6 patch P6.2a, ADR-015 §11): rows ON3,
-//! ON8 and ON12 of docs/plans/p6-test-matrix.md, on the profile of `alice`.
+//! ON8, ON12 and RP9 of docs/plans/p6-test-matrix.md, on the profile of `alice`.
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
@@ -231,6 +231,79 @@ fn on12_cli() {
         let l = ok(&["messages", bob, "--ids", "--limit", "200"]);
         assert!(!l.contains(&late), "{l}");
     }
+}
+
+/// RP9: `inim` says which message a text answers, and reads what was said there
+/// from this profile's own copy.
+#[test]
+fn rp9_cli() {
+    let a = Alice::new(122);
+    let d = a.inimd();
+    let (dir, bob) = (a.paths.dir.as_path(), a.bob.as_str());
+    let ok = |args: &[&str]| said(inim(dir, args), 0);
+    let id = |s: &str| s.split(' ').next().expect("id").to_owned();
+    let one = id(&ok(&["send", "--to", bob, "--text", "at\u{1b}[2J six?"]));
+    let two = ok(&["send", "--to", &a.conv, "--text", "yes", "--reply-to", &one]);
+    let two = id(&two);
+    ok(&["send", "--to", bob, "--text", "good", "--reply-to", &two]);
+
+    let l = ok(&["messages", bob]);
+    let lines: Vec<&str> = l.lines().rev().take(5).collect();
+    assert_eq!(lines[0], "    answers me: yes");
+    assert!(lines[1].ends_with(" me: good"), "{l}");
+    assert_eq!(lines[2], "    answers me: at\\u{1b}[2J six?");
+    assert!(lines[3].ends_with(" me: yes"), "{l}");
+    assert!(!lines[4].contains("answers"), "{l}");
+    // the one before is on another page, and is looked up all the same
+    let l = ok(&["messages", bob, "--limit", "1"]);
+    assert!(l.ends_with("\n    answers me: yes"), "{l}");
+    // a program gets what the API says and nothing else
+    let args = ["messages", bob, "--limit", "1", "--format", "json"];
+    let v: Value = serde_json::from_str(&ok(&args)).expect("json");
+    let m = &v["messages"][0];
+    assert_eq!(
+        (&m["reply_to"], &m["answered"]),
+        (&json!(two), &json!(null))
+    );
+
+    // to what is not there, and to what is taken back
+    let args = ["send", "--to", bob, "--text", "x", "--reply-to"];
+    let e = said(inim(dir, &[&args[..], &["ab"]].concat()), 1);
+    assert!(e.contains("64 hex digits"), "{e}");
+    let none = "ab".repeat(32);
+    let e = said(inim(dir, &[&args[..], &[&none[..]]].concat()), 1);
+    assert!(e.contains("no_such_message"), "{e}");
+    ok(&["withdraw", bob, &two]);
+    let l = ok(&["messages", bob]);
+    let gone = format!("\n    answers a message that cannot be shown: {two}");
+    assert!(l.ends_with(&gone), "{l}");
+
+    // who is asked for a yes sees it too
+    let file = a.tmp.path().join("helper.token");
+    let token = file.to_str().expect("path");
+    ok(&[
+        "--token-file",
+        token,
+        "agents",
+        "create",
+        "helper",
+        "--ask-send",
+        bob,
+    ]);
+    let args = ["--token-file", token, "send", "--to", bob, "--text", "I do"];
+    ok(&[&args[..], &["--reply-to", &one]].concat());
+    let l = ok(&["approvals", "list"]);
+    assert_eq!(
+        l.lines().nth(1),
+        Some("    answers me: at\\u{1b}[2J six?"),
+        "{l}"
+    );
+    assert_eq!(l.lines().nth(2), Some("    text: I do"), "{l}");
+    // the agent may not read there: it knows the id alone
+    let l = ok(&["--token-file", token, "approvals", "show", "call:1"]);
+    let its = format!("    answers a message that cannot be shown: {one}");
+    assert_eq!(l.lines().nth(1), Some(&its[..]), "{l}");
+    d.shutdown();
 }
 
 /// ON12: `inim send` names the key it used when the text may have gone, and

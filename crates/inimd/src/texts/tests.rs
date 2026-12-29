@@ -1,5 +1,5 @@
-//! Rows ON1 … ON11 and ON14 of docs/plans/p6-test-matrix.md, in the world of
-//! `world.rs`. What a killed inimd leaves behind: `tests/texts.rs`.
+//! Rows ON1 … ON11, ON14, RP6 and RP7 of docs/plans/p6-test-matrix.md, in the
+//! world of `world.rs`. What a killed inimd leaves behind: `tests/texts.rs`.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -273,6 +273,7 @@ fn on3_a_crash_at_every_step() {
                 peer: None,
                 message: &dead,
                 text: "whatever it was",
+                reply_to: None,
             };
             texts::begin(c.for_agents().expect("db"), w.net.now / 1000, &t).expect("begin");
         }
@@ -1142,4 +1143,182 @@ fn sf13_bytes_of_texts() {
     assert_eq!(refusal(&r).0, "rate_limited", "it is as long");
     ahead(&w, 384);
     w.agent(&a, "send_message", long(9)).expect("room again");
+}
+
+// ---- a text that answers a message ------------------------------------------------
+
+fn answering(to: &str, text: &str, id: &Value) -> Value {
+    json!({"to": to, "text": text, "reply_to": id})
+}
+
+impl World {
+    /// The message `id` as `who` is shown it, by itself and in the list.
+    #[track_caller]
+    fn shown(&mut self, who: &str, conv: &str, id: &Value) -> Value {
+        let p = json!({"conv": conv, "app_event_id": id});
+        let m = self.of(who, "messages.get", p).expect("message")["message"].clone();
+        let all = self.messages(who, conv);
+        assert!(all.contains(&m), "{who}: another one in the list");
+        m
+    }
+}
+
+/// RP6: whoever is in the conversation sees which message a text answers.
+#[test]
+fn rp6_sent_and_shown() {
+    let mut w = World::with_contacts(&["bob", "carol"], 81);
+    let (alice, bob) = (w.npub("alice"), w.npub("bob"));
+    let two = w.with("bob");
+    let three = w.group(&["bob", "carol"]);
+    // it may read nothing: the id is all that it takes
+    let writes = Some(w.token("writes", &[("send", "all")], 600));
+    for (conv, to_alice, to_bob, there) in [
+        (&two, &alice, &bob, &["alice", "bob"][..]),
+        (&three, &three, &three, &["alice", "bob", "carol"][..]),
+    ] {
+        let asked = w.of("bob", "send_message", text(to_alice, "at six?"));
+        let asked = asked.expect("sent")["app_event_id"].clone();
+        w.run(2 * MIN);
+        let plain = w.send(None, text(to_bob, "hello")).expect("sent");
+        let mut all = vec![(plain["app_event_id"].clone(), Value::Null)];
+        // to Bob's, to one's own, and to an answer; the id in capitals too
+        for (k, by) in [None, writes, None].into_iter().enumerate() {
+            let to = [&asked, &all[0].0, &all[k].0][k].clone();
+            let said = to.as_str().expect("id");
+            let said = if k == 1 {
+                said.to_uppercase()
+            } else {
+                said.to_owned()
+            };
+            let p = answering(to_bob, "yes", &json!(said));
+            let sent = w.send(by, p).expect("sent");
+            assert_eq!(fields(&sent), fields(&plain));
+            all.push((sent["app_event_id"].clone(), to));
+        }
+        w.run(2 * MIN);
+        let last = all[3].0.clone();
+        let his = w.of("bob", "send_message", answering(to_alice, "good", &last));
+        all.push((his.expect("sent")["app_event_id"].clone(), last));
+        w.run(2 * MIN);
+        for who in there {
+            for (id, to) in &all {
+                let m = w.shown(who, conv, id);
+                assert_eq!(m["reply_to"], *to, "{who}: {m:#}");
+                assert_eq!(m.get("reply_to").is_some(), !to.is_null(), "{who}");
+                assert!(["yes", "good", "hello"].contains(&m["text"].as_str().expect("text")));
+            }
+        }
+        // as ADR-003 has it, beside the random tag
+        for (tags, (_, to)) in w
+            .salts(conv)
+            .iter()
+            .rev()
+            .skip(1)
+            .zip(all[..4].iter().rev())
+        {
+            assert_eq!(tags[0][0], SALT_TAG);
+            let rest: Vec<[&str; 2]> = tags[1..].iter().map(|t| [&*t[0], &*t[1]]).collect();
+            match to.as_str() {
+                Some(id) => assert_eq!(rest, [["e", id], ["q", id]]),
+                None => assert!(rest.is_empty(), "{rest:?}"),
+            }
+        }
+    }
+
+    // what it cannot answer
+    let hers = w.of("carol", "send_message", text(&alice, "with Carol"));
+    let hers = hers.expect("sent")["app_event_id"].clone();
+    w.run(2 * MIN);
+    let g = hex::decode(&two).expect("hex");
+    let rows = w.net.n("alice").db().messages(&g).expect("messages");
+    let own = rows.iter().find(|r| r.kind != MARMOT_APP_EVENT_KIND_CHAT);
+    let own = json!(own.expect("what the nodes write each other").app_event_id);
+    w.hold("bob", &two);
+    let gone = w.send(None, text(&bob, "never mind")).expect("sent");
+    let back = w.owner("messages.withdraw", taking_back(&two, &gone));
+    assert_eq!(back.expect("taken back")["gone"], true);
+    w.back("bob");
+    w.run(2 * MIN);
+    let (n, kept) = (w.messages("alice", &two).len(), w.kept());
+    let all = w.messages("alice", &two);
+    let first = all.iter().find(|m| m["text"].is_string()).expect("a text")["app_event_id"].clone();
+    let none = json!("ab".repeat(32));
+    for by in [None, writes] {
+        for id in [&hers, &own, &gone["app_event_id"], &none] {
+            let mut p = answering(&bob, "to what?", id);
+            p["idempotency_key"] = json!("k");
+            let r = w.send(by, p);
+            assert_eq!(refusal(&r), ("refused", Some("no_such_message")), "{id}");
+        }
+        let id = none.as_str().expect("id");
+        for bad in [
+            json!(""),
+            json!(id[1..]),
+            json!(format!("{id}00")),
+            json!(id.replace("ab", "xy")),
+            json!(bob),
+            json!(5),
+            json!([id]),
+        ] {
+            let r = w.send(by, answering(&bob, "to what?", &bad));
+            assert_eq!(refusal(&r).0, "invalid_params", "{bad}");
+        }
+    }
+    assert_eq!(w.messages("alice", &two).len(), n, "nothing is written");
+    assert_eq!(w.kept(), kept, "and the key is free");
+    for by in [None, writes] {
+        let mut p = answering(&bob, "to this", &first);
+        p["idempotency_key"] = json!("k");
+        assert_eq!(w.send(by, p).expect("sent")["repeated"], false);
+    }
+}
+
+/// RP7: what a text answers belongs to what its key stands for.
+#[test]
+fn rp7_the_key() {
+    let mut w = World::with_contacts(&["bob"], 82);
+    let bob = w.npub("bob");
+    let agent = Some(w.token("a", &[("send", "all")], 600));
+    let [one, other] = ["one", "other"].map(|t| {
+        let sent = w.send(None, text(&bob, t)).expect("sent");
+        sent["app_event_id"].as_str().expect("id").to_owned()
+    });
+    let call = |key: &str, to: Option<&str>| {
+        let mut p = keyed(&bob, "yes", key);
+        if let Some(id) = to {
+            p["reply_to"] = json!(id);
+        }
+        p
+    };
+    for by in [None, agent] {
+        let answer = w.send(by, call("a", Some(&one))).expect("sent");
+        let plain = w.send(by, call("p", None)).expect("sent");
+        for round in 0..2 {
+            for id in [&one, &one.to_uppercase()] {
+                let again = w.send(by, call("a", Some(id))).expect("again");
+                assert_eq!(again["app_event_id"], answer["app_event_id"], "{round}");
+                assert_eq!(again["repeated"], true);
+            }
+            let mut p = call("p", None);
+            p["reply_to"] = Value::Null;
+            let again = w.send(by, p).expect("again");
+            assert_eq!(again["app_event_id"], plain["app_event_id"]);
+            for (key, to) in [
+                ("a", Some(&other[..])),
+                ("a", None),
+                ("p", Some(&one)),
+                ("p", Some(&other)),
+            ] {
+                let r = w.send(by, call(key, to));
+                assert_eq!(refusal(&r).0, CONFLICT, "{key} {to:?}");
+            }
+            w.dies();
+        }
+    }
+    w.run(2 * MIN);
+    // the message it answers is taken back: what was sent is there all the same
+    let p = json!({"conv": bob, "app_event_id": one});
+    w.owner("messages.withdraw", p).expect("taken back");
+    let again = w.send(None, call("a", Some(&one))).expect("again");
+    assert_eq!(again["repeated"], true);
 }

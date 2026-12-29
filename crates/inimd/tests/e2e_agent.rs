@@ -220,6 +220,7 @@ impl Eyes {
 
     fn talk(&self, conv: &str) -> Talk {
         let mut t = Talk::default();
+        let mut said = BTreeMap::new();
         for m in self.rows(
             "messages.list",
             json!({"conv": conv, "after": 0, "limit": 200}),
@@ -227,6 +228,13 @@ impl Eyes {
             let text = m["text"].as_str().unwrap_or("?").to_owned();
             let mine = m["direction"] == "out";
             t.marked &= m["untrusted"] != mine;
+            let to = m["reply_to"].as_str().and_then(|id| said.get(id));
+            t.named &= match text.strip_prefix(SAID) {
+                Some(asked) => to.is_some_and(|t| t == asked),
+                None => m["reply_to"].is_null(),
+            };
+            let id = m["app_event_id"].as_str().unwrap_or("?").to_owned();
+            said.insert(id, text.clone());
             if mine {
                 let to = m["delivery"].as_array().map_or(&[][..], Vec::as_slice);
                 let there = |d: &Value| d["state"] == "delivered" || d["state"] == "read";
@@ -252,6 +260,8 @@ struct Talk {
     waits: usize,
     /// What the other wrote is `untrusted`, and nothing else is.
     marked: bool,
+    /// Every answer says which text it answers, and no other text does (RP11).
+    named: bool,
 }
 
 impl Default for Talk {
@@ -262,14 +272,17 @@ impl Default for Talk {
             ids: BTreeSet::new(),
             waits: 0,
             marked: true,
+            named: true,
         }
     }
 }
 
 /// What the program of the guide says to a text.
 fn answer(text: &str) -> String {
-    format!("You said: {text}")
+    format!("{SAID}{text}")
 }
+
+const SAID: &str = "You said: ";
 
 /// Each of `want` once and nothing else: no text, or what is wrong.
 fn once(what: &str, have: &[String], want: &[String]) -> String {
@@ -304,6 +317,9 @@ fn settled(a: &Eyes, b: &Eyes, conv: &str, asked: &[String], end: Instant) -> Re
         }
         if !(ta.marked && tb.marked) {
             wrong += "untrusted is wrong; ";
+        }
+        if !(ta.named && tb.named) {
+            wrong += "an answer to something else; ";
         }
         if wrong.is_empty() {
             return Ok(());

@@ -639,7 +639,7 @@ the text may have been stored.
 
 **Before the node gets a message, `inimd` writes down** the key, whose it is
 (each token's and the owner's are apart), the conversation, a hash of the text
-and the message's id. The node for its part stores a message of its own before
+(of an answer, with the message it answers) and the message's id. The node for its part stores a message of its own before
 anything else happens to it (Phase 5). Both rows lie in the same database, each
 written through before the next step. So whenever `inimd` dies, one of three
 things is found by the next call:
@@ -657,8 +657,8 @@ things is found by the next call:
   by npub the first time and by its id the second. The npub stands for the
   conversation it named the first time: a contact that was added again since
   has another one, and the repetition sends nothing into it.
-- The same key with another text or for another conversation:
-  `idempotency_conflict`. An agent whose right does not reach the conversation
+- The same key with another text, for another conversation or in answer to
+  another message: `idempotency_conflict`. An agent whose right does not reach the conversation
   is refused as without a key.
 - A send the node refused leaves nothing, and its key is free.
 - When something fails after the node has stored the text, the call still says
@@ -672,6 +672,18 @@ an id no longer lets somebody who sees only ids try out what the text was. A
 reader that does not know the tag ignores it (Marmot: decoders do not police
 tag names,
 [application-messages.md](https://github.com/marmot-protocol/marmot/blob/487afcd1a8e32a7a256a3f701fba23275f381f5f/foundation/application-messages.md)).
+
+**A text that answers a message** (2026-12-29, with P6.6;
+[ADR-003](ADR-003-serialization-kinds.md), "An answer to a message").
+`send_message` takes `reply_to`, the `app_event_id` of a text of the same
+conversation that is here, whoever wrote it. Of anything else the call is
+refused, `no_such_message`, also when it would have to wait for a yes. No right
+but the one to write is asked for: an id cannot be guessed, so whoever has it
+was told it. `messages.list` and `messages.get` give it back as `reply_to`, and
+nothing of what was said there: whoever wants that asks for the message, with a
+right to read it, and gets this profile's own copy or hears that there is none.
+Who decides about a text that waits sees `reply_to` too, and `inim approvals`
+what it stands for.
 
 **Taking a text back.** `messages.withdraw` (`inim withdraw`) is the node's
 `cancel_message` (Phase 5): the message goes to nobody any more. The answer

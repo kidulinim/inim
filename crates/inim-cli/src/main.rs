@@ -188,6 +188,10 @@ enum Cmd {
         /// stands. Without it, every command is a new message.
         #[arg(long, value_name = "KEY")]
         idempotency_key: Option<String>,
+        /// The text it answers, by its id: one of the same conversation
+        /// (`inim messages --ids`).
+        #[arg(long, value_name = "MESSAGE")]
+        reply_to: Option<String>,
     },
     /// Take back a message of mine: it goes to nobody any more. Whoever has
     /// it keeps it.
@@ -1079,6 +1083,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             text,
             stdin,
             idempotency_key,
+            reply_to,
         } => {
             let text = match (text, stdin) {
                 (Some(t), false) => t.clone(),
@@ -1104,6 +1109,7 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                 to: to.clone(),
                 text,
                 idempotency_key: Some(key.clone()),
+                reply_to: reply_to.clone(),
             };
             access.connect()?.call("send_message", &p).map_err(|e| {
                 if may_have_gone(&e) {
@@ -1150,7 +1156,8 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             after,
             ..
         } => {
-            let v = access.connect()?.call(
+            let mut c = access.connect()?;
+            let mut v = c.call(
                 "messages.list",
                 &MessagesParams {
                     conv: conv.clone(),
@@ -1160,9 +1167,15 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
                     service: None,
                 },
             )?;
-            if cli.format == Format::Text && !v["next"].is_null() {
-                let way = if after.is_some() { "after" } else { "before" };
-                eprintln!("inim: there are more: --{way} {}", v["next"]);
+            if cli.format == Format::Text {
+                if !v["next"].is_null() {
+                    let way = if after.is_some() { "after" } else { "before" };
+                    eprintln!("inim: there are more: --{way} {}", v["next"]);
+                }
+                let conv = v["group"].clone();
+                for m in v["messages"].as_array_mut().into_iter().flatten() {
+                    look_up(&mut c, &conv, m);
+                }
             }
             Ok(v)
         }
@@ -1220,7 +1233,14 @@ fn run(cli: &Cli) -> Result<Value, Fail> {
             let mut c = access.connect()?;
             agents::run(action, &mut c, cli.token_file.as_deref())
         }
-        Cmd::Approvals { action } => approvals::run(action, &mut access.connect()?),
+        Cmd::Approvals { action } => {
+            let mut c = access.connect()?;
+            let mut v = approvals::run(action, &mut c)?;
+            if cli.format == Format::Text {
+                approvals::look_up_all(&mut c, &mut v);
+            }
+            Ok(v)
+        }
         Cmd::Transit { action } => transit::run(action, &mut access.connect()?),
         Cmd::Identity { action } => {
             let mut c = access.connect()?;
@@ -1438,11 +1458,6 @@ fn event_line(e: &Value) -> String {
 fn render_messages(v: &Value, ids: bool) -> String {
     let mut out = vec![format!("conversation {}", s(&v["group"]))];
     for m in v["messages"].as_array().into_iter().flatten() {
-        let who = if m["direction"] == "out" {
-            "me".to_owned()
-        } else {
-            s(&m["author"])
-        };
         let text = match m["text"].as_str() {
             Some(t) => clean(t),
             None => format!("(kind {})", s(&m["kind"])),
@@ -1456,11 +1471,55 @@ fn render_messages(v: &Value, ids: bool) -> String {
             if m["read"] == false { "* " } else { "" },
             s(&m["created_at"]),
             s(&m["state"]),
-            who,
+            whose(m),
             text
         ));
+        if m["reply_to"].is_string() {
+            out.push(answers(m));
+        }
     }
     out.join("\n")
+}
+
+fn whose(m: &Value) -> String {
+    if m["direction"] == "out" {
+        "me".to_owned()
+    } else {
+        s(&m["author"])
+    }
+}
+
+/// So many characters say which message it is that is answered.
+const ANSWERED: usize = 60;
+
+/// Which message is answered, of something with `reply_to` ([`look_up`]).
+fn answers(v: &Value) -> String {
+    let m = &v["answered"];
+    let Some(t) = m["text"].as_str() else {
+        return format!(
+            "    answers a message that cannot be shown: {}",
+            s(&v["reply_to"])
+        );
+    };
+    let mut said: String = t.chars().take(ANSWERED).collect();
+    if said.len() < t.len() {
+        said.push('…');
+    }
+    format!("    answers {}: {}", whose(m), clean(&said))
+}
+
+/// For the text output alone: puts the message that `v` answers beside its
+/// `reply_to`, as this profile has it and as far as the caller may read it. An
+/// answer has none of its words (ADR-003).
+fn look_up(c: &mut Client, conv: &Value, v: &mut Value) {
+    if let (Some(conv), Some(id)) = (conv.as_str(), v["reply_to"].as_str()) {
+        let p = MessageParams {
+            conv: conv.to_owned(),
+            app_event_id: id.to_owned(),
+        };
+        let m = c.call("messages.get", &p).ok();
+        v["answered"] = m.map_or(Value::Null, |mut m| m["message"].take());
+    }
 }
 
 /// What `inim withdraw` did.

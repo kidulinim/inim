@@ -21,6 +21,8 @@ pub const KEY_MAX: usize = 128;
 const DROPPED_AT_ONCE: i64 = 100;
 /// Domain of the hash of a text.
 const HASH_DOMAIN: &[u8] = b"INIM/sent-text/v1";
+/// Domain of the hash of a text that answers a message.
+const ANSWER_DOMAIN: &[u8] = b"INIM/sent-answer/v1";
 
 /// A message by its app event id.
 pub type MessageId = [u8; 32];
@@ -32,11 +34,18 @@ pub fn is_key(key: &str) -> bool {
     (1..=KEY_MAX).contains(&n) && !key.chars().any(char::is_control)
 }
 
-fn hash(text: &str) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(HASH_DOMAIN);
-    h.update(text.as_bytes());
-    h.finalize().into()
+/// What is kept of what a call said: of its text, and of the message it answers
+/// if it answers one.
+fn hash(text: &str, reply_to: Option<&MessageId>) -> [u8; 32] {
+    let of = |parts: &[&[u8]]| -> [u8; 32] {
+        let mut h = Sha256::new();
+        for p in parts {
+            h.update(p);
+        }
+        h.finalize().into()
+    };
+    let text = of(&[HASH_DOMAIN, text.as_bytes()]);
+    reply_to.map_or(text, |id| of(&[ANSWER_DOMAIN, id, &text]))
 }
 
 /// Keys are each caller's own: `None` is the owner.
@@ -68,11 +77,11 @@ pub struct KeyUse {
 }
 
 impl KeyUse {
-    /// Whether it was for this text. Of a message that was taken back and
-    /// forgotten nobody knows any more what it said: its key is spent,
-    /// whatever text comes with it.
-    pub fn is_for(&self, text: &str) -> bool {
-        self.text_hash.is_none_or(|h| h == hash(text))
+    /// Whether it was for this text, in answer to this message. Of a message
+    /// that was taken back and forgotten nobody knows any more what it said:
+    /// its key is spent, whatever text comes with it.
+    pub fn is_for(&self, text: &str, reply_to: Option<&MessageId>) -> bool {
+        self.text_hash.is_none_or(|h| h == hash(text, reply_to))
     }
 }
 
@@ -115,6 +124,8 @@ pub struct NewText<'a> {
     pub peer: Option<&'a [u8; 32]>,
     pub message: &'a MessageId,
     pub text: &'a str,
+    /// The message it answers.
+    pub reply_to: Option<&'a MessageId>,
 }
 
 /// Writes down a text before the node gets it. If this fails it must not get
@@ -137,7 +148,7 @@ pub fn begin(conn: &Connection, now: u64, t: &NewText<'_>) -> Result<()> {
                 t.conversation,
                 t.peer.map(|p| &p[..]),
                 &t.message[..],
-                &hash(t.text)[..],
+                &hash(t.text, t.reply_to)[..],
                 now as i64
             ],
         )?;

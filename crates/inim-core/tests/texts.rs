@@ -36,6 +36,7 @@ fn text<'a>(by: Option<&'a AgentId>, key: Option<&'a str>, message: &'a [u8; 32]
         peer: Some(&[2; 32]),
         message,
         text: "zq-text",
+        reply_to: None,
     }
 }
 
@@ -121,4 +122,43 @@ fn on10_what_is_kept_of_a_text() {
     let r = texts::begin(&c, NOW, &text(Some(&[9; 8]), Some("n"), &[6; 32]));
     assert!(r.is_err());
     assert_eq!((count(&c, "text_keys"), count(&c, "agent_texts")), (1, 0));
+}
+
+/// RP7: of an answer the message it answers is kept too, and of a text that
+/// answers none what was kept of it before there were answers.
+#[test]
+fn rp7_what_is_kept() {
+    let (c, _) = db();
+    let to = [7; 32];
+    let plain = text(None, Some("p"), &[3; 32]);
+    texts::begin(&c, NOW, &plain).expect("begin");
+    let answer = NewText {
+        reply_to: Some(&to),
+        ..text(None, Some("a"), &[4; 32])
+    };
+    texts::begin(&c, NOW, &answer).expect("begin");
+    let kept = |key: &str| -> String {
+        let sql = "SELECT lower(hex(text_hash)) FROM text_keys WHERE key = ?1";
+        c.query_row(sql, [key], |r| r.get(0)).expect("hash")
+    };
+    assert_eq!(
+        kept("p"),
+        "76aef278bef3172b7c0645dac897d3e1ffcfe94f75ce4a8bb19c0ae616ef7e7f"
+    );
+    assert_eq!(
+        kept("a"),
+        "82f70b338e744701390ea6f76d440ae096ac9579458805b87ca56d9c9530dee8"
+    );
+    for (key, right) in [("p", None), ("a", Some(&to))] {
+        let k = texts::key_use(&c, NOW, None, key).expect("look");
+        let k = k.expect("the key");
+        for other in [None, Some(&to), Some(&[8; 32])] {
+            assert_eq!(
+                k.is_for("zq-text", other),
+                other == right,
+                "{key} {other:?}"
+            );
+            assert!(!k.is_for("zq-texu", other));
+        }
+    }
 }

@@ -10,7 +10,7 @@ use inim_ipc::{MessageParams, MessagesParams, RpcError, parse_params};
 use inim_mls::cgka_traits::app_event::{MARMOT_APP_EVENT_KIND_CHAT, MarmotAppEvent};
 use inim_node::db::{Direction, MessageRow, MessageState, PageFrom};
 use inim_node::profile::INIM_APP_KIND;
-use inim_node::{MAX_APP_PAYLOAD, Node};
+use inim_node::{MAX_APP_PAYLOAD, Node, reply_to};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
@@ -42,9 +42,9 @@ fn shown(
         Some(d.iter().map(delivery_json).collect::<Vec<Value>>())
     };
     let text = (m.kind == MARMOT_APP_EVENT_KIND_CHAT)
-        .then(|| MarmotAppEvent::decode(&m.payload).ok().map(|e| e.content))
+        .then(|| MarmotAppEvent::decode(&m.payload).ok())
         .flatten();
-    Ok(json!({
+    let mut v = json!({
         "place": place,
         "app_event_id": m.app_event_id,
         "author": npub_str(&m.author),
@@ -56,12 +56,16 @@ fn shown(
             MessageState::Sent => "sent",
             MessageState::Invalidated => "invalidated",
         },
-        "text": text,
+        "text": text.as_ref().map(|e| &e.content),
         "untrusted": incoming,
         // of others' messages: whether the user has read it. The owner's alone
         "read": (incoming && m.kind != INIM_APP_KIND).then_some(*place <= read_to),
         "delivery": delivery,
-    }))
+    });
+    if let Some(id) = text.as_ref().and_then(reply_to) {
+        v["reply_to"] = json!(id);
+    }
+    Ok(v)
 }
 
 /// Which page `p` asks for.
