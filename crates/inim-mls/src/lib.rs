@@ -464,6 +464,7 @@ impl AccountIdentityProofSigner for NostrProofSigner {
 /// Opens the engine database: SQLCipher, key derived from the profile root
 /// key with the `INIM/db/engine/v1` label (spec v0.12 §9.3).
 pub fn open_engine_storage(path: &Path, root: &Key32) -> Result<SqliteAccountStorage, String> {
+    inim_core::storage::ready();
     let k = inim_core::keystore::derive_db_key(root, inim_core::keystore::DB_LABEL_ENGINE);
     SqliteAccountStorage::open_encrypted(path, &SqlCipherKey::raw(*k.expose()))
         .map_err(|e| e.to_string())

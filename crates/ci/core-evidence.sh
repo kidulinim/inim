@@ -56,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=754
+MIN_TESTS=755
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -523,6 +523,7 @@ ds4_one_group
 ds5_one_node
 ds6_the_daemon_says_so
 ds6_a_call_that_meets_it
+ds8_free_at_once
 cc1_many_clients
 cc2_locked_in_between
 rt6_restart_and_write_before_e3

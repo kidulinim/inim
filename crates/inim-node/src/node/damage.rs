@@ -49,7 +49,7 @@ pub(super) struct Files {
     core: (PathBuf, Key32),
     engine: (PathBuf, Key32),
     /// Held while the node lives.
-    _lock: File,
+    _lock: Lock,
     /// When they were looked at last.
     looked: Option<u64>,
     /// An error that may come of them was met since.
@@ -101,7 +101,18 @@ impl Files {
     }
 }
 
-fn take_lock(engine_db: &Path) -> Result<File> {
+/// The lock of a profile. Closing the file is not enough to let it go: while
+/// another thread starts a program, that has for a moment (up to 4 ms seen)
+/// whatever is open here, and the next one to open the profile would be refused.
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn take_lock(engine_db: &Path) -> Result<Lock> {
     let mut name: OsString = engine_db.as_os_str().to_owned();
     name.push(".lock");
     let f = OpenOptions::new()
@@ -112,7 +123,7 @@ fn take_lock(engine_db: &Path) -> Result<File> {
         .open(Path::new(&name))
         .map_err(|e| NodeError::Db(format!("lock: {e}")))?;
     match f.try_lock() {
-        Ok(()) => Ok(f),
+        Ok(()) => Ok(Lock(f)),
         Err(TryLockError::WouldBlock) => Err(NodeError::Refused("profile_in_use")),
         Err(TryLockError::Error(e)) => Err(NodeError::Db(format!("lock: {e}"))),
     }
@@ -267,5 +278,28 @@ impl Node {
     /// The state of `group` if it cannot be read.
     pub(super) fn damaged_status(&self, group: &[u8]) -> Option<GroupStatus> {
         self.is_damaged(group).then_some(GroupStatus::Damaged)
+    }
+}
+
+#[cfg(all(test, feature = "sim"))]
+mod tests {
+    use super::*;
+
+    /// DS8: the profile is free as soon as the node is gone, although a program
+    /// that is being started still has the file.
+    #[test]
+    fn ds8_free_at_once() {
+        let d = tempfile::tempdir().expect("tmp");
+        let p = d.path().join("engine.db");
+        let lock = take_lock(&p).expect("free");
+        let in_use = |l: Result<Lock>| matches!(l, Err(NodeError::Refused("profile_in_use")));
+        assert!(in_use(take_lock(&p)));
+        // (what the program has: the same open file)
+        let program = lock.0.try_clone().expect("copy");
+        drop(lock);
+        let again = take_lock(&p).expect("free again");
+        drop(program);
+        assert!(in_use(take_lock(&p)), "it takes nothing with it");
+        drop(again);
     }
 }

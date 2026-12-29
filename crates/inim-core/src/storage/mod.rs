@@ -22,6 +22,7 @@ pub mod migrations;
 use std::fs::OpenOptions;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use rusqlite::{Connection, OpenFlags};
 use zeroize::Zeroizing;
@@ -62,6 +63,16 @@ fn cipher_version(conn: &Connection) -> Result<String> {
     }
 }
 
+/// Makes SQLCipher ready for all threads. By itself SQLite says it is ready
+/// before SQLCipher in it is: a thread that opens its first database while
+/// another one is still at that is refused its key. So one thread makes the
+/// first connection of the process, and the others wait for it. Whoever opens
+/// an encrypted database without this module calls it before.
+pub fn ready() {
+    static READY: Once = Once::new();
+    READY.call_once(|| drop(Connection::open_in_memory()));
+}
+
 fn check_key(conn: &Connection) -> Result<()> {
     match conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
         r.get::<_, i64>(0)
@@ -99,6 +110,7 @@ fn integrity(conn: &Connection) -> Result<()> {
 /// the right one, so a first page that it does not open is damage too. Any
 /// other error says only that it could not be read now.
 pub fn verify(path: &Path, key: &Key32) -> Result<()> {
+    ready();
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -196,6 +208,7 @@ impl Storage {
                 .mode(0o600)
                 .open(path)?;
         }
+        ready();
         let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
