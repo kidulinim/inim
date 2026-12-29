@@ -137,8 +137,10 @@ fn the_ceilings_hold() {
         w.run(t + s(20));
         (sent(w) - a) / 20
     };
+    // a round trip is a little longer than a second, for the acknowledgement
+    // waits: 237 426 bytes on average, standard deviation 1 130 (300 numbers)
     let one = flow(&mut w);
-    assert!((230 << 10..=262 << 10).contains(&one), "one: {one}");
+    assert!((225 << 10..=262 << 10).contains(&one), "one: {one}");
     for (p, id) in ids.iter().enumerate().skip(1) {
         w.serve(p, *id, 1 << 30);
     }
