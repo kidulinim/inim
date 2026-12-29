@@ -206,6 +206,7 @@ impl Plane {
             counts: Waiting::default(),
             asks: false,
             pinged: None,
+            flight: None,
             over: None,
             _place: place,
         });
@@ -285,6 +286,7 @@ impl Plane {
             // `CONNECTION_CLOSE` is held back by a full window like data, and
             // nothing would ever empty that one again (quinn issue #2785)
             l.valve.get().open = true;
+            l.flight = None; // or it would go out in its place
             if let Some(datagram) = l.transmit(now, &mut self.buf) {
                 self.out.push_back(datagram.clone());
                 if !l.streams.is_empty() && word != Word::Code(Code::ProfileLocked) {

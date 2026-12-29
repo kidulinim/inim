@@ -6,6 +6,8 @@
 
 mod support;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use inim_stream::{Code, End, Event, NoStream};
@@ -606,4 +608,115 @@ fn a_call_without_an_answer_ends_after_a_minute() {
     assert!(out <= 8, "{out} packets");
     w.run(s(HOUR));
     assert_eq!(packets(&w), out);
+}
+
+/// The first call is lost and so is its first repetition. The guest has a
+/// connection when it has sent its last flight. That one is lost as well, with
+/// everything else for `away`: when the host has the connection too.
+fn lost_flight(seed: u64, away: Duration) -> f64 {
+    let path = Path { loss: 0.0, ..BAD };
+    let made = |w: &mut World, side: usize| {
+        let ok = w.run_until(w.now + s(170), |w| {
+            let now = w.clock();
+            w.plane(side).connected(now)
+        });
+        assert!(ok, "seed {seed}: {:?}", w.pairs[0][side].ends());
+        w.now
+    };
+    let call = || {
+        let mut w = World::new(path, seed);
+        let mut first = 3;
+        w.meddle = Some(Box::new(move |_, _, side, d| {
+            if side == GUEST && first > 0 {
+                first -= 1;
+                return vec![];
+            }
+            vec![d]
+        }));
+        w
+    };
+    let mut w = call();
+    let now = w.clock();
+    w.plane(GUEST).connect(now).expect("begun");
+    let at = made(&mut w, GUEST);
+    // the same once more, with the outage at that moment
+    let mut w = call();
+    w.outage = Some((at.saturating_sub(Duration::from_millis(1)), at + away));
+    let now = w.clock();
+    w.plane(GUEST).connect(now).expect("begun");
+    assert_eq!(made(&mut w, GUEST), at);
+    let there = made(&mut w, HOST);
+    w.request(0);
+    assert!(w.pairs[0].iter().all(|x| x.ends().is_empty()));
+    (there - at).as_secs_f64()
+}
+
+/// Closed in the very moment in which the last flight would go out again: the
+/// host learns of the end and not of the beginning.
+#[test]
+fn a_closed_connection_does_not_repeat_its_last_flight() {
+    let mut w = World::new(CLEAN, 1);
+    let now = w.clock();
+    w.plane(GUEST).connect(now).expect("begun");
+    assert!(w.run_until(s(20), |w| {
+        let now = w.clock();
+        w.plane(GUEST).connected(now)
+    }));
+    w.outage = Some((w.now, w.now + s(9)));
+    let now = w.clock();
+    w.plane(GUEST).open(now).expect("a stream");
+    let now = w.clock() + s(10);
+    w.plane(GUEST).close(now, Code::RuleChanged);
+    let mut sizes = vec![];
+    while let Some(d) = w.plane(GUEST).transmit(now) {
+        sizes.push(d.len());
+    }
+    assert!(sizes.iter().all(|n| *n < 200), "{sizes:?}");
+}
+
+#[test]
+fn the_last_flight_is_not_waited_for_long() {
+    let mut v: Vec<f64> = (0..runs()).map(|n| lost_flight(n, s(1))).collect();
+    let (_, _, worst) = row("last flight lost", &mut v);
+    assert!(worst < 20.0, "{worst} s");
+}
+
+#[test]
+fn and_a_host_that_waits_for_it_does_not_give_up_after_a_minute() {
+    let mut v: Vec<f64> = (0..runs()).map(|n| lost_flight(n, s(70))).collect();
+    let (_, _, worst) = row("last flight lost for 70 s", &mut v);
+    assert!(worst < 90.0, "{worst} s");
+}
+
+/// What goes out again is the last flight, and not a packet from before the
+/// host's answer that is older than ten seconds.
+#[test]
+fn nothing_older_goes_out_in_its_place() {
+    for trip in 10..58 {
+        let path = Path {
+            trip: f64::from(trip),
+            ..CLEAN
+        };
+        let mut w = World::new(path, 1);
+        let all = Rc::new(RefCell::new(vec![]));
+        let sent = all.clone();
+        w.meddle = Some(Box::new(move |_, _, side, d| {
+            if side == GUEST {
+                sent.borrow_mut().push(d.clone());
+            }
+            vec![d]
+        }));
+        let now = w.clock();
+        w.plane(GUEST).connect(now).expect("begun");
+        assert!(w.run_until(s(60), |w| {
+            let now = w.clock();
+            w.plane(GUEST).connected(now)
+        }));
+        w.run(w.now + s(5));
+        let mut v = all.borrow().clone();
+        let n = v.len();
+        v.sort();
+        v.dedup();
+        assert_eq!(v.len(), n, "one of them went out twice, {trip} s");
+    }
 }

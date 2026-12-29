@@ -10,7 +10,12 @@
 //! [`Rounds`] therefore looks at arrivals and not at losses, as BBR does: per
 //! round trip, how many bytes arrived in which time, and how long the way took.
 //! The window is a little more than the product of the best recent speed and
-//! the shortest recent round trip. Both are *recent*. In the library's BBR
+//! the round trip of the path when nothing waits in it. That one is looked at
+//! where it can be seen: every few rounds the window is smaller for a round, and
+//! what is sent then finds the path empty. The shortest of all round trips
+//! would do on a wire; here the trip wanders by itself, one lucky round makes it
+//! too short, the window then too small, the speed smaller still, and so on for
+//! as long as that round is remembered. Both are *recent*. In the library's BBR
 //! (0.11.19 and the main branch of 2026-12) neither is: its bandwidth is a
 //! maximum that is only ever replaced by a larger one, and its round trip is
 //! the smallest of the connection's life (quinn issue #3017). On a slow path it
@@ -69,6 +74,16 @@ const GAIN: f64 = 1.6;
 /// waits in the path runs off and the round trip without it is seen.
 const DRAIN: f64 = 0.75;
 const DRAIN_EVERY: u32 = 8;
+/// The round trip of the path is the mean of the last so many of these rounds
+/// without the longest of them: a path that has become slower has a queue that
+/// one such round does not empty. Nor is it more than so many times the shortest
+/// of [`TRIPS`]: with two downloads on one path the other one's packets wait
+/// there all the time.
+const EMPTIED: usize = 3;
+const APART: f64 = 1.5;
+/// The first of these rounds comes so many rounds after the start, which may
+/// have left a queue and knows only the shortest trip.
+const DRAIN_FIRST: u32 = 2;
 /// Never less than this many packets, and always so many on top.
 const LEAST: u64 = 8;
 const SPARE: u64 = 3;
@@ -97,8 +112,10 @@ impl ControllerFactory for RoundsConfig {
 #[derive(Debug, Clone, Copy)]
 struct Round {
     began: Instant,
-    /// A packet sent since then has arrived, so it was one round trip.
-    whole: bool,
+    /// Sum and number of the round trips of packets sent since then. One that
+    /// has arrived makes it one round trip.
+    fresh: f64,
+    whole: u32,
     arrived: u64,
     lost: u64,
     /// Sum and number of the round trips.
@@ -118,6 +135,9 @@ struct Rounds {
     /// Bytes per second, and seconds, of the last rounds.
     speeds: VecDeque<f64>,
     trips: VecDeque<f64>,
+    /// Seconds, of the last rounds with a small window, and whether this is one.
+    emptied: VecDeque<f64>,
+    empties: bool,
     /// While the window doubles: the best speed so far and how many rounds in
     /// a row have not been clearly better.
     start: Option<(f64, u32)>,
@@ -154,6 +174,8 @@ impl Rounds {
             round: None,
             speeds: VecDeque::with_capacity(SPEEDS),
             trips: VecDeque::with_capacity(TRIPS),
+            emptied: VecDeque::with_capacity(EMPTIED),
+            empties: false,
             start: Some((0.0, 0)),
             late: 0,
             count: 0,
@@ -164,14 +186,27 @@ impl Rounds {
         self.speeds.iter().copied().fold(0.0, f64::max)
     }
 
+    /// Seconds: the round trip of the path when nothing waits in it.
+    #[allow(clippy::cast_precision_loss)] // of a handful
     fn trip(&self) -> f64 {
-        self.trips.iter().copied().fold(f64::INFINITY, f64::min)
+        let least = self.trips.iter().copied().fold(f64::INFINITY, f64::min);
+        let v = &self.emptied;
+        let seen = match (self.start.is_some(), v.len()) {
+            (true, _) | (_, 0) => return least,
+            (_, 1) => v[0],
+            (_, n) => {
+                let longest = v.iter().copied().fold(0.0, f64::max);
+                (v.iter().sum::<f64>() - longest) / (n - 1) as f64
+            }
+        };
+        seen.min(APART * least)
     }
 
     fn begin(&mut self, now: Instant) {
         self.round = Some(Round {
             began: now,
-            whole: false,
+            fresh: 0.0,
+            whole: 0,
             arrived: 0,
             lost: 0,
             trips: 0.0,
@@ -195,7 +230,10 @@ impl Rounds {
             r.arrived += bytes;
             r.trips += trip;
             r.packets += 1;
-            r.whole |= sent >= r.began;
+            if sent >= r.began {
+                r.fresh += trip;
+                r.whole += 1;
+            }
             r.idle |= idle;
         }
         if self.start.is_some() && !idle {
@@ -210,6 +248,9 @@ impl Rounds {
         let trip = r.trips / f64::from(r.packets);
         let lost = r.lost as f64 / (r.lost + r.arrived).max(1) as f64;
         keep(&mut self.trips, trip, TRIPS);
+        if std::mem::take(&mut self.empties) && r.whole > 0 {
+            keep(&mut self.emptied, r.fresh / f64::from(r.whole), EMPTIED);
+        }
         if !r.idle || speed > self.speed() {
             keep(&mut self.speeds, speed, SPEEDS);
         }
@@ -224,16 +265,14 @@ impl Rounds {
             self.start = Some((best.max(speed), flat));
             if flat >= 2 || lost > START_LOST || waits {
                 self.start = None;
-                self.count = 0;
+                self.count = DRAIN_EVERY - DRAIN_FIRST;
+                self.emptied.clear();
             }
         }
         if self.start.is_none() {
             self.count += 1;
-            let gain = if self.count.is_multiple_of(DRAIN_EVERY) {
-                DRAIN
-            } else {
-                GAIN
-            };
+            self.empties = self.count.is_multiple_of(DRAIN_EVERY);
+            let gain = if self.empties { DRAIN } else { GAIN };
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let product = (gain * self.speed() * self.trip()) as u64;
             self.window = (product + SPARE * self.mtu).max(LEAST * self.mtu);
@@ -258,7 +297,7 @@ impl Controller for Rounds {
         let waits = self.start.is_some()
             && self.late >= START_LATE
             && (now - r.began).as_secs_f64() >= self.trip();
-        if r.whole || waits {
+        if r.whole > 0 || waits {
             self.end(now, &r, waits);
             self.round = None;
             if flying > 0 {
@@ -276,6 +315,7 @@ impl Controller for Rounds {
             self.start = Some((0.0, 0));
             self.late = 0;
             self.speeds.clear();
+            self.empties = false;
         }
     }
 
@@ -357,5 +397,27 @@ mod tests {
             assert_eq!(c.start.is_none(), over, "packet {k}: {c:?}");
         }
         assert!(c.window < 50_000, "{c:?}");
+    }
+
+    /// One round in which every packet took 1.4 seconds and not three. The
+    /// window has to stay what a path of three seconds needs: with less in
+    /// flight less arrives, and the speed would sink as well.
+    #[test]
+    fn one_lucky_round_does_not_make_the_window_small() {
+        let (t, mut c) = (Instant::now(), Rounds::new(50_000, 1773));
+        let mut now = t;
+        for round in 0..40 {
+            let trip = if round == 30 { 1400 } else { 3000 };
+            c.on_sent(now, 17_730, 9);
+            // as much as the window lets out, up to 40 packets a round trip
+            let n = (c.window() / 1773).min(40);
+            for _ in 0..n {
+                c.arrived(now + trip * MS, now, 1773, false);
+            }
+            now += trip * MS;
+            c.on_end_acks(now, 0, false, None);
+        }
+        assert!(c.trip() > 1.9, "{c:?}");
+        assert!(c.window() >= 40 * 1773, "{c:?}");
     }
 }

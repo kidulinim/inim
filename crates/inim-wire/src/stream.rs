@@ -90,7 +90,8 @@ fn only(m: &Map, keys: &[&str]) -> Result<()> {
 }
 
 /// Whether this can be the name of a file or folder in a path: 1 to 255 bytes,
-/// no separator of any system, nothing that is not shown, not `.` or `..`.
+/// no separator of any system, no control character, not `.` or `..`. It may
+/// still hold what does not show, such as U+202E: that is for whoever shows it.
 /// Whoever opens the file has more to look at (spec §6.12).
 #[must_use]
 pub fn is_name(n: &str) -> bool {

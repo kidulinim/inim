@@ -89,9 +89,12 @@ control. What carries streams, on which Destination, and with which keys?
    bandwidth is a maximum that only a larger one replaces, and its round trip the
    shortest of the connection's life (quinn issue #3017): after its start it is a window
    as large as the ceiling. `Rounds` does what BBR means to: the best speed of the last 8
-   round trips times the shortest of the last 16, 1.6 times that much on the way, and
+   round trips times the round trip of the empty way, 1.6 times that much on the way, and
    every eighth round 0.75 times, so that what waits runs off and the way without it is
-   seen. No loss makes it slower. Table in [e13-plan.md](../plans/e13-plan.md) §5. BBR
+   seen. The round trip is taken from these rounds alone: the mean of the last three
+   without the longest, at most 1.5 times the shortest of the last 16. The shortest itself
+   would not do where the way wanders by itself: one lucky round made the window too
+   small for as long as it was remembered. No loss makes it slower. Table in [e13-plan.md](../plans/e13-plan.md) §5. BBR
    and Cubic stay selectable until E-13 has compared the three on the network.
 
 ## Stream header and status

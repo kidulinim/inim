@@ -159,28 +159,39 @@ No connection was lost in any of these runs but the ones that are given up on pu
 
 ### Speed, and what waits behind it
 
-Guests who all load from one host for two minutes, 16 runs a row: KB/s of all together, and
+Guests who all load from one host for two minutes, 16 runs a row (`Rounds` 100): KB/s of all together, and
 how long a datagram waits at the slowest place (median / 90 %). *Good*: 0.6 s round trip, 0.1 %
 loss of a message in a tunnel, 500 KB/s; *slow*: 1.5 s, 0.5 %, 25 KB/s with room for 12 s.
 
 | Path, guests | `Rounds` | BBR of the library | Cubic |
 |---|---|---|---|
-| good, 1 | 358, 0.03 / 0.08 s | 377, 0.04 / 0.08 s | 98, 0.00 / 0.02 s |
-| good, 5 | 419, 0.19 / 0.29 s | 421, 0.21 / 0.30 s | 417, 0.17 / 0.28 s |
-| usual, 1 | 136, 0.10 / 0.26 s | 142, 0.11 / 0.29 s | 49, 0.00 / 0.07 s |
-| usual, 2 | 162, 0.50 / 0.88 s | 165, 0.60 / 0.95 s | 100, 0.03 / 0.18 s |
-| usual, 5 | 164, 0.51 / 0.89 s | 165, 0.56 / 0.93 s | 163, 0.48 / 0.84 s |
-| bad, 1 | 39, 0.94 / 2.0 s | 42, 1.4 / 2.3 s | 27, 0.08 / 0.46 s |
-| bad, 2 | 39, 1.7 / 2.8 s; 6 % find no room | 43, 2.5 / 3.0 s; 14 % | 41, 2.1 / 3.0 s; 7 % |
-| slow, 1 | 20, **1.7** / 2.5 s | 19, **7.3** / 9.6 s | 19, 10 / 11 s |
-| slow, 2 | 21, **2.5** / 3.6 s | 19, **6.9** / 9.6 s | 14, 12 / 12 s; 15 % |
-| slow, 5 | 21, 4.2 / 6.8 s | 20, 8.8 / 10 s | 13, 12 / 12 s; 16 % |
+| good, 1 | 360, 0.04 / 0.08 s | 377, 0.04 / 0.08 s | 98, 0.00 / 0.02 s |
+| good, 5 | 420, 0.19 / 0.29 s | 421, 0.21 / 0.30 s | 417, 0.17 / 0.28 s |
+| usual, 1 | 137, 0.10 / 0.27 s | 142, 0.11 / 0.29 s | 49, 0.00 / 0.07 s |
+| usual, 2 | 162, 0.53 / 0.92 s | 165, 0.60 / 0.95 s | 100, 0.03 / 0.18 s |
+| usual, 5 | 164, 0.53 / 0.89 s | 165, 0.56 / 0.93 s | 163, 0.48 / 0.84 s |
+| bad, 1 | 39, 0.93 / 2.1 s | 42, 1.4 / 2.3 s | 27, 0.08 / 0.46 s |
+| bad, 2 | 42, 1.7 / 2.8 s; 6 % find no room | 43, 2.5 / 3.0 s; 14 % | 41, 2.1 / 3.0 s; 7 % |
+| slow, 1 | 20, **1.5** / 2.2 s | 19, **7.3** / 9.6 s | 19, 10 / 11 s |
+| slow, 2 | 21, **2.6** / 3.7 s | 19, **6.9** / 9.6 s | 14, 12 / 12 s; 15 % |
+| slow, 5 | 21, 5.1 / 6.8 s | 20, 8.8 / 10 s | 13, 12 / 12 s; 16 % |
 
-**Open.** On the bad path one run in twenty of `Rounds` reaches half the usual speed (18 KB/s
-of 39; BBR 36 of 41; 200 to 300 runs of 90 s). There the round trip wanders between 1 and 5 s by
-itself, one lucky round makes the shortest of the last 16 too short, and the window stays small.
-Taking the second shortest mends most of it (28 KB/s) and costs a second more of queue on the slow
-path. Decided with the measurements of E13.4.
+**The round trip of a way that wanders.** On the bad path the round trip is between 1 and 5 s
+by itself. With the shortest of the last 16 for the window, one lucky round made it too small,
+and one run in twenty reached half the usual speed. So the round trip is taken from the rounds
+with a small window alone (ADR-026 decision 8). 600 runs of 90 s a row (slow, 5: 200): KB/s, the
+speed of the slowest 5 % of the runs, and the wait (median / 90 %).
+
+| Path, guests | shortest of 16 | second shortest | from the rounds with a small window |
+|---|---|---|---|
+| bad, 1 | 37, **18**; 0.8 / 1.9 s | 39, 29; 1.1 / 2.2 s | 38, **27**; 0.9 / 2.1 s |
+| slow, 1 | 21; 1.6 / 2.4 s | 21; **2.7** / 3.5 s | 20; **1.6** / 2.2 s |
+| slow, 2 | 21; 2.1 / 3.4 s | 21; 3.7 / 4.8 s | 21; 2.5 / 3.2 s |
+| slow, 5 | 21; 3.8 / 5.3 s | 20; 6.9 / 7.7 s | 21; 5.0 / 6.1 s |
+
+BBR of the library on the bad path: 41, 36; 1.4 / 2.3 s. The price: guests who load together
+on a slow path have more waiting there than with the shortest, less than with the second
+shortest. E13.4 decides on the network.
 
 A page of 37 KB on the usual path, from the request to its last byte: 2.4 s (median of 120),
 beside a download of the same contact 2.5 s. A model says which way is worth trying first,

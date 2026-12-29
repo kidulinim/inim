@@ -15,7 +15,10 @@ use crate::event::{ConnId, End, Event, Stream};
 /// A connection ends when something that counts has not been acknowledged for
 /// this long, and when it has had no open stream for this long.
 const LAPSE: Duration = Duration::from_secs(180);
-/// A connection that was not made in this time will not be.
+/// Whoever begins a connection gives it up when it is not made in this time.
+/// Whoever is asked waits for [`LAPSE`]: the other side may have it already and
+/// only the last flight be missing, and then every packet of it would be
+/// answered with a reset.
 const HANDSHAKE: Duration = Duration::from_secs(60);
 /// Who waits for announced bytes asks after so much silence.
 const ASK: Duration = Duration::from_secs(60);
@@ -58,6 +61,11 @@ pub(crate) struct Link {
     pub asks: bool,
     /// The last `PING` of this plane.
     pub pinged: Option<Instant>,
+    /// Of a connection of this side: the last flight of the handshake and when
+    /// it goes out again, until the contact says that it has it. Before that
+    /// the contact can read nothing else and says nothing, and the library
+    /// repeats it by its count of losses, on a bad path after 40 s and more.
+    pub flight: Option<(Vec<u8>, Instant)>,
     /// It is to end for this.
     pub over: Option<End>,
     pub _place: Place,
@@ -145,10 +153,23 @@ impl Link {
     }
 
     pub fn transmit(&mut self, now: Instant, buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+        if self.conn.stats().frame_rx.handshake_done > 0 {
+            self.flight = None;
+        }
+        if let Some((d, due)) = &mut self.flight
+            && now >= *due
+        {
+            *due = now + AGAIN;
+            return Some(d.clone());
+        }
         buf.clear();
         let before = Frames::of(&self.conn);
+        let crypto = self.conn.stats().frame_tx.crypto;
         let size = self.conn.poll_transmit(now, 1, buf)?.size;
         let after = Frames::of(&self.conn);
+        if self.ours && self.made && self.conn.stats().frame_tx.crypto > crypto {
+            self.flight = Some((buf[..size].to_vec(), now + AGAIN));
+        }
         if after.all > before.all {
             self.flies.sent(now);
         }
@@ -256,16 +277,22 @@ impl Link {
         }
     }
 
+    /// How long a handshake may take.
+    fn patience(&self) -> Duration {
+        if self.ours { HANDSHAKE } else { LAPSE }
+    }
+
     /// The first of this plane's own limits, which stand in place of the
     /// library's idle limit and its keepalive.
     pub fn due(&self) -> Option<Instant> {
         let ends = if self.made {
             self.empty.map(|t| t + LAPSE)
         } else {
-            self.empty.map(|t| t + HANDSHAKE)
+            self.empty.map(|t| t + self.patience())
         };
         let ping = self.next_ping().map(|(t, _)| t);
-        [ends, self.counts.since.map(|t| t + LAPSE), ping]
+        let flight = self.flight.as_ref().map(|f| f.1);
+        [ends, self.counts.since.map(|t| t + LAPSE), ping, flight]
             .into_iter()
             .flatten()
             .min()
@@ -279,7 +306,7 @@ impl Link {
         if !self.made {
             return self
                 .empty
-                .is_some_and(|t| now >= t + HANDSHAKE)
+                .is_some_and(|t| now >= t + self.patience())
                 .then_some(End::NoAnswer);
         }
         if self.counts.since.is_some_and(|t| now >= t + LAPSE) {
