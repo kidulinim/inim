@@ -66,6 +66,12 @@ pub(crate) struct Link {
     /// the contact can read nothing else and says nothing, and the library
     /// repeats it by its count of losses, on a bad path after 40 s and more.
     pub flight: Option<(Vec<u8>, Instant)>,
+    /// Of a connection of this side: when it says something once the handshake
+    /// is over, so that what came meanwhile is acknowledged with it. The library
+    /// may have forgotten that: an acknowledgement of the handshake stops the
+    /// timer of those of the data, and then nothing starts it before ten packets
+    /// more have come (quinn-proto 0.11.19).
+    pub settles: Option<Instant>,
     /// It is to end for this.
     pub over: Option<End>,
     pub _place: Place,
@@ -153,8 +159,10 @@ impl Link {
     }
 
     pub fn transmit(&mut self, now: Instant, buf: &mut Vec<u8>) -> Option<Vec<u8>> {
-        if self.conn.stats().frame_rx.handshake_done > 0 {
-            self.flight = None;
+        if self.conn.stats().frame_rx.handshake_done > 0 && self.flight.take().is_some() {
+            // (sooner it would go without: the library adds an acknowledgement
+            // once in a round trip and a bit)
+            self.settles = Some(now + self.conn.rtt() + Duration::from_secs(1));
         }
         if let Some((d, due)) = &mut self.flight
             && now >= *due
@@ -292,7 +300,8 @@ impl Link {
         };
         let ping = self.next_ping().map(|(t, _)| t);
         let flight = self.flight.as_ref().map(|f| f.1);
-        [ends, self.counts.since.map(|t| t + LAPSE), ping, flight]
+        let counts = self.counts.since.map(|t| t + LAPSE);
+        [ends, counts, ping, flight, self.settles]
             .into_iter()
             .flatten()
             .min()
@@ -314,6 +323,10 @@ impl Link {
         }
         if self.empty.is_some_and(|t| now >= t + LAPSE) {
             return Some(End::Unused);
+        }
+        if self.settles.is_some_and(|t| now >= t) {
+            self.settles = None;
+            self.ping(now);
         }
         if let Some((t, counts)) = self.next_ping()
             && now >= t

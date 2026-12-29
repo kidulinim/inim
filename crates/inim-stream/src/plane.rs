@@ -207,6 +207,7 @@ impl Plane {
             asks: false,
             pinged: None,
             flight: None,
+            settles: None,
             over: None,
             _place: place,
         });

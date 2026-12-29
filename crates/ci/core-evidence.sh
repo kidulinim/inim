@@ -56,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=751
+MIN_TESTS=752
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -792,6 +792,7 @@ nothing_longer_than_a_packet_is_answered
 the_last_flight_is_not_waited_for_long
 and_a_host_that_waits_for_it_does_not_give_up_after_a_minute
 nothing_older_goes_out_in_its_place
+what_came_during_the_handshake_is_acknowledged
 a_closed_connection_does_not_repeat_its_last_flight
 one_lucky_round_does_not_make_the_window_small
 a_flood_of_calls_costs_one_handshake_a_second

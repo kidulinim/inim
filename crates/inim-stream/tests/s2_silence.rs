@@ -291,6 +291,24 @@ fn a_silent_session_outlasts_a_contact_asleep() {
     }
 }
 
+/// What came to the guest while the handshake was still going on is
+/// acknowledged soon after it, so the host waits for nothing when the network
+/// goes away. The library forgot that in one connection of four on this path,
+/// by chance, hence so many of them.
+#[test]
+fn what_came_during_the_handshake_is_acknowledged() {
+    for n in 0..40 {
+        let mut w = World::new(BAD, 8);
+        w.connect(0);
+        w.request(0);
+        w.run(s(100));
+        w.outage = Some((s(100), s(3700)));
+        w.run(s(600));
+        let ends = w.pairs[0][HOST].ends();
+        assert!(ends.is_empty(), "connection {n}: {ends:?}");
+    }
+}
+
 /// The host's network is away for longer than a connection lives; the guest
 /// waits for the rest of a file and asks.
 #[test]
