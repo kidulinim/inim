@@ -258,9 +258,25 @@ fn child_setup(dir: &Path) {
     write_durable(&dir.join("base"), &(now_ms() / 1000).to_string());
 }
 
-fn has_carol(w: &World, g: &GroupId) -> bool {
-    let ms = w.nodes[0].host().engine.members(g).expect("members");
+fn has_carol(w: &World, i: usize, g: &GroupId) -> bool {
+    let ms = w.nodes[i].host().engine.members(g).expect("members");
     ms.iter().any(|m| m.id.as_slice() == npub("carol"))
+}
+
+/// Both who write know Carol as a member: what one writes who has not got her
+/// invitation yet is not for her. An operation under way (the KeyPackage asked
+/// for, nothing committed) ends with the process: a kill right after step 30
+/// loses the invite, and it is made again, as a user would.
+fn wait_for_carol(w: &mut World, g: &GroupId) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !has_carol(w, 0, g) || !has_carol(w, 1, g) {
+        assert!(Instant::now() < until, "Carol invited, not added");
+        w.run(500);
+        if !has_carol(w, 0, g) {
+            let _ = w.nodes[0].invite(g.as_slice(), &[npub("carol")], now_ms());
+            w.flush();
+        }
+    }
 }
 
 fn child_run(dir: &Path) {
@@ -270,18 +286,11 @@ fn child_run(dir: &Path) {
     let base = read_u64(&dir.join("base")).expect("base");
     let step_file = dir.join("step");
     let mut k = read_u64(&step_file).unwrap_or(0);
-    // An operation under way (the KeyPackage asked for, nothing committed)
-    // ends with the process: a kill right after step 30 loses the invite,
-    // and it is made again, as a user would.
     let gid = GroupId::new(g.clone());
-    let until = Instant::now() + Duration::from_secs(60);
-    while k > 30 && !has_carol(&w, &gid) {
-        assert!(Instant::now() < until, "Carol invited again, not added");
-        let _ = w.nodes[0].invite(&g, &[npub("carol")], now_ms());
-        w.flush();
-        w.run(500);
-    }
     while k < STEPS {
+        if k > 30 {
+            wait_for_carol(&mut w, &gid);
+        }
         let now = now_ms();
         let who = usize::from(!k.is_multiple_of(2));
         if k % 10 == 9 {
