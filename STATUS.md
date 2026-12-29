@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| b32653e7e7cbdc0952533402a6bbf18a5876219f | 2026-12-29T09:40:11Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52480571974 |
 | b32653e7e7cbdc0952533402a6bbf18a5876219f | 2026-12-29T09:22:57Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52480571974 |
 | 5eaa87c8a598020948f2d43b2d20fa835cb0b116 | 2026-12-29T08:38:21Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52471894471 |
 | f99603876cc3f004e2ec752fe8ead7abb7f55c5b | 2026-12-29T08:31:59Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52468033767 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 449807b8a30d9670b7871d23c83c84aa5c3e0102 | 2026-12-28T21:31:37Z | invalid | core:failure | job=core C1:aa5_both_ask C2:failed C5:no-release.log C8:^AA5  C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52379299286 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:12:22Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:11:18Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52363511168 |
-| a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:09:18Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
