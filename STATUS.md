@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| bf03d0f5db1e39e77c8257b6fd53280eb986013c | 2026-12-29T00:08:40Z | invalid | core:failure | job=core C1:hl1_hello_after_a_start C2:failed C5:no-release.log C8:^HL1  C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52395552129 |
 | 4ab4681592bc9893fc316425e3573d997006efaf | 2026-12-28T23:17:54Z | invalid | core:failure | job=core C1:sf19_calls_after_the_schema C2:failed C2:passed=588<638 C5:no-release.log C8:^X2  C8:^SF19  C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52386825417 |
 | bf03d0f5db1e39e77c8257b6fd53280eb986013c | 2026-12-28T23:10:36Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52395552129 |
 | c5e36d2a63e6b4d3c19066fcc58f3cb7e48dd837 | 2026-12-28T22:59:40Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52392382255 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 3aa2543f97200e81663ba729e547db0291cb9d62 | 2026-12-28T15:13:19Z | invalid | core:failure | job=core C1:ob14_an_invitation_of_no_use C2:failed C5:no-release.log C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52305321784 |
 | 3aa2543f97200e81663ba729e547db0291cb9d62 | 2026-12-28T14:37:05Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52305321784 |
 | 3aa2543f97200e81663ba729e547db0291cb9d62 | 2026-12-28T13:49:58Z | invalid | success | job=build V1=ok V2=FAIL V3=ok V4=ok V5=ok V6=FAIL V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52305321973 |
-| 158c86695cca8cc61ee2c5f392d8684e90643bff | 2026-12-28T10:45:34Z | invalid | core:failure | job=core C1:sy3_not_told_too_soon C2:failed C5:no-release.log C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52263392363 |
