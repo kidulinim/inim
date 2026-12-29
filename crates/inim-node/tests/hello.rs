@@ -374,6 +374,9 @@ fn hl1_hello_after_a_start() {
         e3_after(n, "alice", l1, t3 + 1).is_some() && e3_after(n, "alice", l2, t3 + 1).is_some()
     }));
     let e3_d = e3_after(&net, "alice", l1, t3 + 1).expect("E3 of lane 1");
+    // (until the second one has left: a repeat of the first may be on its way,
+    // and once Bob has answered it she needs no other)
+    net.run_for(1_000).expect("run");
     deaf.set(false);
     net.run_for(60_000).expect("run");
     let h: Vec<HelloSent> = hellos(&net, s3).into_iter().filter(|x| x.1 == ai).collect();
