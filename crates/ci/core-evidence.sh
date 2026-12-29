@@ -45,7 +45,7 @@
 #       LN1 … LN4 of WP3 patch 2; the DL, OB, FC and EV lines of
 #       p5-test-matrix.md; the AG, ON, EL, AP, SF and MC lines of
 #       p6-test-matrix.md, among them "AG18 another user: ok", so that this
-#       row is never skipped in silence)
+#       row is never skipped in silence; NK2 … NK15 of e13-node.md)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
 #   C10 seeds.txt: every program that test.log names ran with the number of
@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=782
+MIN_TESTS=799
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -918,6 +918,7 @@ if [ -f p3-report.txt ]; then
            '^PM1 ' '^PM2 ' '^PM3 ' '^PM4 ' '^DS1 ' '^DS2 ' '^DS3 ' '^DS4 ' '^DS5 ' '^DS6 ' '^DS7 ' '^CC1 ' '^CC2 ' \
            '^FC2 ' '^EV2 ' \
            '^AG4 ' '^AG16 ' '^AG17 directories of another user: refused$' '^AG18 another user: ok$' '^AG19 ' \
+           '^NK2 ' '^NK3 ' '^NK4 ' '^NK5 ' '^NK6 ' '^NK7 ' '^NK8 ' '^NK9 ' '^NK10 ' '^NK11 ' '^NK12 ' '^NK13 ' '^NK14 ' '^NK15 ' \
            '^ON3 ' '^ON8 ' '^EL2 ' '^AP5 ' '^SF18 ' '^SF19 ' '^MC6 '; do
     grep -q -E "$m" p3-report.txt || fail "C8:$m"
   done

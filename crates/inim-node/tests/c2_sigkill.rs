@@ -45,6 +45,7 @@ fn opts(dir: &Path, name: &str) -> NodeOptions {
         lane_keys: inim_node::LANE_KEYS,
         lane_idle_s: inim_node::LANE_IDLE_S,
         look_at_files: false,
+        streams: false,
         event_row: Some(inim_node::sim::event_row()),
     }
 }

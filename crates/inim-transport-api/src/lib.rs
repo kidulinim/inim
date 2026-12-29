@@ -252,7 +252,8 @@ pub enum Kind {
     D3,
 }
 
-/// Node → transport (ADR-025 A1 … A7).
+/// Node → transport (ADR-025 A1 … A7, A10, A11; A8 and A9:
+/// [`NetdbAction`]).
 #[derive(Clone)]
 pub enum Action {
     /// A1: create the session of `id` with the options of `role`. The same
@@ -292,6 +293,19 @@ pub enum Action {
         kind: Kind,
         bytes: Vec<u8>,
     },
+    /// A10: `remote` may use streams on this lane (spec §7.11). `own_seed`
+    /// (secret) and `peer_key` are the Ed25519 keys of the two for each other,
+    /// held in memory only. The same values: no-op; others: the connections
+    /// with the old ones are closed.
+    SetStreamPeer {
+        id: LocalId,
+        remote: RemoteRef,
+        own_seed: Zeroizing<[u8; 32]>,
+        peer_key: [u8; 32],
+    },
+    /// A11: forget the keys of A10 for `remote_hash` and close its connections
+    /// without a packet. Unknown: no-op.
+    ClearStreamPeer { id: LocalId, remote_hash: DestHash },
 }
 
 impl Action {
@@ -303,7 +317,9 @@ impl Action {
             | Action::SetAllowlist { id, .. }
             | Action::SetCredential { id, .. }
             | Action::ClearCredential { id, .. }
-            | Action::Send { id, .. } => *id,
+            | Action::Send { id, .. }
+            | Action::SetStreamPeer { id, .. }
+            | Action::ClearStreamPeer { id, .. } => *id,
         }
     }
 
@@ -316,6 +332,8 @@ impl Action {
             Action::SetCredential { .. } => ActionKind::A5,
             Action::ClearCredential { .. } => ActionKind::A6,
             Action::Send { .. } => ActionKind::A7,
+            Action::SetStreamPeer { .. } => ActionKind::A10,
+            Action::ClearStreamPeer { .. } => ActionKind::A11,
         }
     }
 
@@ -329,12 +347,16 @@ impl Action {
         }
     }
 
-    /// The remote an action concerns: A5 the remote's hash, A6 its
-    /// `remote_hash`, A7 the target; `None` for the others. E8 carries it.
+    /// The remote an action concerns: A5 and A10 the remote's hash, A6 and A11
+    /// their `remote_hash`, A7 the target; `None` for the others. E8 carries
+    /// it.
     pub fn remote(&self) -> Option<DestHash> {
         match self {
-            Action::SetCredential { remote, .. } => Some(remote.hash()),
-            Action::ClearCredential { remote_hash, .. } => Some(*remote_hash),
+            Action::SetCredential { remote, .. } | Action::SetStreamPeer { remote, .. } => {
+                Some(remote.hash())
+            }
+            Action::ClearCredential { remote_hash, .. }
+            | Action::ClearStreamPeer { remote_hash, .. } => Some(*remote_hash),
             Action::Send { to, .. } => Some(*to),
             _ => None,
         }
@@ -369,11 +391,14 @@ impl std::fmt::Debug for Action {
             Action::Send {
                 id, kind, bytes, ..
             } => write!(f, "A7 Send {{ id: {id}, {kind:?}, {} bytes }}", bytes.len()),
+            Action::SetStreamPeer { id, .. } => write!(f, "A10 SetStreamPeer {{ id: {id} }}"),
+            Action::ClearStreamPeer { id, .. } => write!(f, "A11 ClearStreamPeer {{ id: {id} }}"),
         }
     }
 }
 
-/// A1 … A7, for [`Event::Refused`] and for the order of ADR-025 decision 4.
+/// A1 … A7, A10 and A11, for [`Event::Refused`] and for the order of ADR-025
+/// decision 4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionKind {
     A1,
@@ -383,15 +408,18 @@ pub enum ActionKind {
     A5,
     A6,
     A7,
+    A10,
+    A11,
 }
 
 impl ActionKind {
     /// A1 … A6 change the state of the Destination; per `id` each goes to
     /// the router only after the previous one was answered (A3 counts as
     /// answered once its LeaseSet is handed to the router, or kept for the
-    /// router's first request when the session has no lease yet).
+    /// router's first request when the session has no lease yet). A10 and A11
+    /// concern the transport alone.
     pub fn is_state(self) -> bool {
-        !matches!(self, ActionKind::A7)
+        !matches!(self, ActionKind::A7 | ActionKind::A10 | ActionKind::A11)
     }
 
     /// The state actions a send (A7) of the same `id` waits for: those with
@@ -460,7 +488,33 @@ impl DownReason {
     }
 }
 
-/// Transport → node (ADR-025 E1 … E9).
+/// How streams stand with a contact (E12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StreamState {
+    /// The keys of A10 are there, and nothing is open.
+    Ready,
+    Connected,
+    /// The last connection ended because nothing was open in it.
+    Idle,
+    Refused(StreamRefusal),
+}
+
+/// Why there is no connection with a contact. The node acts on
+/// [`StreamRefusal::Key`] alone (spec §7.11 "Keys"); the rest is to be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum StreamRefusal {
+    /// One of the two holds another key than the other uses.
+    Key = 1,
+    /// Another version of the stream plane.
+    Version = 2,
+    NoAnswer = 3,
+    /// No place for one more connection.
+    Full = 4,
+    Fault = 5,
+}
+
+/// Transport → node (ADR-025 E1 … E9, E12; E10 and E11: [`NetdbEvent`]).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Event {
     /// E1: a datagram whose sender the router proved (F-9); a Datagram2's
@@ -510,6 +564,12 @@ pub enum Event {
         existed: bool,
         sessions_closed: u64,
     },
+    /// E12.
+    StreamPeer {
+        id: LocalId,
+        remote_hash: DestHash,
+        state: StreamState,
+    },
 }
 
 impl Event {
@@ -523,7 +583,8 @@ impl Event {
             | Event::PeerKeyMismatch { id, .. }
             | Event::SessionDown { id, .. }
             | Event::Refused { id, .. }
-            | Event::CredentialCleared { id, .. } => *id,
+            | Event::CredentialCleared { id, .. }
+            | Event::StreamPeer { id, .. } => *id,
         }
     }
 }
@@ -581,6 +642,9 @@ impl std::fmt::Debug for Event {
                     f,
                     "E9 CredentialCleared {{ id: {id}, existed: {existed}, sessions_closed: {sessions_closed} }}"
                 )
+            }
+            Event::StreamPeer { id, state, .. } => {
+                write!(f, "E12 StreamPeer {{ id: {id}, {state:?} }}")
             }
         }
     }

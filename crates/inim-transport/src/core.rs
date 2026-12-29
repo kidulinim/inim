@@ -471,6 +471,10 @@ impl Core {
     pub fn handle(&mut self, now: u64, input: Input) -> Vec<Output> {
         let mut out = Vec::new();
         match input {
+            // E13.3 carries them
+            Input::Action(Action::SetStreamPeer { .. } | Action::ClearStreamPeer { .. }) => {
+                self.bump("stream_peer_ignored");
+            }
             Input::Action(a) => {
                 self.ending |= a.kind() == ActionKind::A2;
                 self.queue.push_back(a);
@@ -1172,6 +1176,9 @@ impl Core {
                     }
                     let a = self.queue.pop_front().expect("head");
                     self.state_action(a, out);
+                }
+                ActionKind::A10 | ActionKind::A11 => {
+                    self.queue.pop_front();
                 }
             }
         }

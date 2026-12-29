@@ -30,6 +30,8 @@ rusqlite.workspace = true
 nostr.workspace = true
 getrandom.workspace = true
 k256 = { version = "0.14", default-features = false, features = ["schnorr"] }
+# The stream keys (ADR-026); the version the engine's OpenMLS already locks.
+ed25519-dalek = "3.0"
 sha2.workspace = true
 hex.workspace = true
 serde_json.workspace = true
@@ -39,9 +41,8 @@ tempfile = { workspace = true, optional = true }
 [dev-dependencies]
 inim-node = { path = ".", features = ["sim", "test-conformance-snapshot"] }
 inim-cbor.workspace = true
-# X7 (AC-T-22) checks MLS signatures of INIM's objects itself; the version
-# the engine's OpenMLS already locks.
-ed25519-dalek = "3.0"
+# NK12: the keys the node hands out, on the stream plane itself.
+inim-stream.workspace = true
 
 [lints]
 workspace = true

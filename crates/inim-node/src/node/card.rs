@@ -353,7 +353,8 @@ impl Node {
 
     /// A contact's newer card takes effect: its Destination (peer_auth,
     /// the A5 remote; A6 for the old one) and, when the statics changed,
-    /// the allowlist of the lane it is placed in. Returns whether it did.
+    /// the allowlist of the lane it is placed in. Its stream keys go with it to
+    /// the new address. Returns whether it did.
     pub(super) fn apply_card(
         &mut self,
         p: &PeerLaneRow,
@@ -398,6 +399,10 @@ impl Node {
             self.by_dest.remove(&d);
         }
         self.by_dest.insert(hash, p.npub);
+        if old_hash != hash {
+            let had = self.has_stream_keys(&p.npub)?;
+            self.emit_stream_clear(had, lane, old_hash);
+        }
         if statics_changed {
             self.emit_allowlist(lane)?;
         }
@@ -405,6 +410,7 @@ impl Node {
             self.emit_clear(lane, old_hash);
         }
         self.emit_credential(lane, remote, *p.credential);
+        self.stream_peer_moved(&p.npub)?;
         self.bump("card_updated");
         self.tell(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = Collect::default();

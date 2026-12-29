@@ -418,7 +418,7 @@ impl Node {
         for (remote, key) in self.credentials_of(id)? {
             self.emit_credential(id, remote, *key);
         }
-        Ok(())
+        self.emit_stream_peers(id)
     }
 
     // --------------------------------------------------------- placement
@@ -606,7 +606,7 @@ impl Node {
 
     // ------------------------------------------------------------- events
 
-    /// One event of the transport (ADR-025 E1 … E9).
+    /// One event of the transport (ADR-025 E1 … E9, E12).
     pub fn on_transport_event(&mut self, ev: Event, now: u64) -> Result<()> {
         // the answers that settle a revocation or a placement may empty or
         // fill an extra lane (ADR-023 item 6)
@@ -664,6 +664,11 @@ impl Node {
                 sessions_closed,
                 ..
             } => self.on_credential_cleared(id, remote_hash, sessions_closed, now),
+            Event::StreamPeer {
+                id,
+                remote_hash,
+                state,
+            } => self.on_stream_peer(id, remote_hash, state, now),
         }
     }
 
@@ -824,6 +829,8 @@ impl Node {
             K::A5 => "refused_a5",
             K::A6 => "refused_a6",
             K::A7 => "refused_a7",
+            K::A10 => "refused_a10",
+            K::A11 => "refused_a11",
         });
         self.rotation_refused(id, action, version, remote, now)?;
         if action == K::A6

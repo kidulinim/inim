@@ -39,11 +39,12 @@ use inim_mls::cgka_engine::{ConvergenceClock, ManualConvergenceClock};
 use inim_mls::host::Host;
 use inim_transport_api::{
     Action, ActionKind, ClientKey, DestHash, DestKeys, Event, Kind, LocalId, MAX_CLIENT_KEYS,
-    MAX_DATAGRAM, NetdbAction, Refusal, RemoteRef, Role, Version,
+    MAX_DATAGRAM, NetdbAction, Refusal, RemoteRef, Role, StreamRefusal, StreamState, Version,
 };
 use inim_wire::contact::is_usable_x25519;
 use inim_wire::{GARLIC_SILENT_DROP_FROM, I2CP_MAX_PAYLOAD};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::db::Db;
 use crate::sim_netdb::SimNetdb;
@@ -423,6 +424,8 @@ pub struct SimSession {
     heard: BTreeSet<[u8; 32]>,
     /// When this session last took a New Session.
     last_ns_at: Option<u64>,
+    /// remote hash → my seed for it and its public key (A10, E-13).
+    pub streams: BTreeMap<DestHash, (Zeroizing<[u8; 32]>, [u8; 32])>,
 }
 
 /// i2pd takes a New Session at a Destination only when more than this
@@ -693,6 +696,8 @@ fn record(at: u64, node: usize, a: &Action) -> ActionRecord {
         Action::SetCredential { remote, .. } => (None, Some(remote.hash()), 0, None),
         Action::ClearCredential { remote_hash, .. } => (None, Some(*remote_hash), 0, None),
         Action::Send { to, bytes, .. } => (None, Some(*to), bytes.len(), None),
+        Action::SetStreamPeer { remote, .. } => (None, Some(remote.hash()), 0, None),
+        Action::ClearStreamPeer { remote_hash, .. } => (None, Some(*remote_hash), 0, None),
     };
     let cred = match a {
         Action::SetCredential { key, .. } => Some(x25519_public(key)),
@@ -850,6 +855,7 @@ impl SimNet {
             lane_keys: LANE_KEYS,
             lane_idle_s: crate::LANE_IDLE_S,
             look_at_files: false,
+            streams: false,
             event_row: Some(event_row()),
         };
         self.nodes.push(SimNode {
@@ -1276,6 +1282,7 @@ impl SimNet {
                     ecies_epoch: BTreeMap::new(),
                     heard: BTreeSet::new(),
                     last_ns_at: None,
+                    streams: BTreeMap::new(),
                     keys,
                 };
                 self.epochs += 1;
@@ -1419,6 +1426,30 @@ impl SimNet {
                     existed,
                     sessions_closed: closed,
                 });
+            }
+            Action::SetStreamPeer {
+                id,
+                remote,
+                own_seed,
+                peer_key,
+            } => {
+                let Some(s) = self.nodes[i].sessions.get_mut(&id) else {
+                    return;
+                };
+                let keys = (own_seed, peer_key);
+                if s.streams.get(&remote.hash()) != Some(&keys) {
+                    s.streams.insert(remote.hash(), keys);
+                    answers.push(Event::StreamPeer {
+                        id,
+                        remote_hash: remote.hash(),
+                        state: StreamState::Ready,
+                    });
+                }
+            }
+            Action::ClearStreamPeer { id, remote_hash } => {
+                if let Some(s) = self.nodes[i].sessions.get_mut(&id) {
+                    s.streams.remove(&remote_hash);
+                }
             }
             Action::Send { .. } => {}
         }
@@ -1733,6 +1764,62 @@ impl SimNet {
             let r = self.node(i).on_transport_event(ev, now);
             let _ = self.after_call(i, r);
         }
+    }
+
+    /// `from` opens a stream to `to`, as the stream plane will (E13.3): there is
+    /// a connection if each holds the key the other one uses, else both are
+    /// told that it is the key; one that has nothing for the other does not
+    /// answer. `None`: `from` was given no keys for `to`.
+    pub fn try_stream(&mut self, from: &str, to: &str) -> Option<StreamState> {
+        let (a, b) = (self.idx(from), self.idx(to));
+        let side = |net: &SimNet, i: usize, j: usize| {
+            net.nodes[i].sessions.iter().find_map(|(id, s)| {
+                let (h, k) = (s.streams.iter())
+                    .find(|(h, _)| net.nodes[j].sessions.values().any(|o| o.hash == **h))?;
+                Some((*id, *h, k.clone()))
+            })
+        };
+        let (id, hash, (seed, of_b)) = side(self, a, b)?;
+        let other = side(self, b, a);
+        let (one, two) = match &other {
+            None => (StreamState::Refused(StreamRefusal::NoAnswer), None),
+            Some((_, _, (their_seed, of_a))) => {
+                let fits = crate::db::public_of(&seed) == *of_a
+                    && crate::db::public_of(their_seed) == of_b;
+                let s = if fits {
+                    StreamState::Connected
+                } else {
+                    StreamState::Refused(StreamRefusal::Key)
+                };
+                (s, Some(s))
+            }
+        };
+        self.tell_stream(a, id, hash, one);
+        if let (Some((id, hash, _)), Some(s)) = (other, two) {
+            self.tell_stream(b, id, hash, s);
+        }
+        Some(one)
+    }
+
+    /// E12 for node `i`.
+    pub fn tell_stream(
+        &mut self,
+        i: usize,
+        id: LocalId,
+        remote_hash: DestHash,
+        state: StreamState,
+    ) {
+        if self.nodes[i].node.is_none() {
+            return;
+        }
+        let now = self.now;
+        let ev = Event::StreamPeer {
+            id,
+            remote_hash,
+            state,
+        };
+        let r = self.node(i).on_transport_event(ev, now);
+        let _ = self.after_call(i, r);
     }
 
     /// `owner`'s router stops accepting `contact` (allowlist entry removed,
@@ -2070,6 +2157,13 @@ impl SimNet {
             }
             n.events.push(t.event);
         }
+    }
+
+    /// The databases of node `name`, which is down, are those of an older copy:
+    /// what it tells begins again where that was made.
+    pub fn is_an_old_copy(&mut self, name: &str) {
+        let i = self.idx(name);
+        self.nodes[i].last_seq = 0;
     }
 
     /// Compares the kept events of every node that is up with the state of

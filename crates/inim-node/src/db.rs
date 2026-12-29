@@ -38,6 +38,7 @@ mod read;
 mod request_box;
 mod rotate;
 mod standing;
+mod streams;
 mod sync;
 
 pub use changes::{ChangeKind, ChangeMember, ChangeRow, Stage};
@@ -49,6 +50,7 @@ pub use offer::{OfferInRow, OfferOutRow, OfferPolicy};
 pub use request_box::{BoxReading, BoxRequestRow, SearchRow};
 pub use rotate::{InboxRow, RotationRow};
 pub use standing::{AskedAgain, AskedAgainRow};
+pub(crate) use streams::{Arrival, StreamKeyRow, public_of};
 pub(crate) use sync::{Keep, Logged};
 pub use sync::{LogEntry, RiftRow};
 

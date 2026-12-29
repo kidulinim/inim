@@ -65,6 +65,7 @@ mod revoke;
 mod rotation;
 mod search;
 mod standing;
+mod streams;
 mod sync;
 
 pub use changes::{Change, ChangeState};
@@ -192,6 +193,11 @@ pub enum CrashPoint {
     /// A read receipt is stored, the engine has not got it (Phase 5 patch
     /// P5.5).
     ReceiptAfterStored,
+    /// A message with my stream key is stored, and with it the key; neither the
+    /// transport nor the engine has it (E-13).
+    StreamKeyAfterStored,
+    /// A contact's stream key is stored, and it is not said that it was handled.
+    StreamKeyAfterTaken,
     /// A change of a group is stored, the engine has not got it (Phase 5
     /// patch 2).
     ChangeAfterStored,
@@ -600,6 +606,10 @@ pub struct NodeOptions {
     /// Whether the node looks at its databases every so often without a reason
     /// (module `damage`); not in a simulation, where a year takes minutes.
     pub look_at_files: bool,
+    /// Whether this node has the stream plane (ADR-026): stream keys are said
+    /// and handed to the transport (A10), and `HELLO` names it. Off as long as
+    /// the transport does nothing with them (E13.3).
+    pub streams: bool,
     /// How an event becomes a row of the table `events`, written with the
     /// state it reports ([`Node::take_numbered_events`]); `None`: events are
     /// told and not kept.
@@ -794,6 +804,8 @@ pub struct Node {
     /// Contacts to look at: whether they are to be told what was read (Phase
     /// 5 patch P5.5).
     reading: read::Reading,
+    /// The keys of the stream plane (E-13).
+    streams: streams::Streams,
     /// Contacts that speak another version (Phase 5 patch P5.5).
     protocols: protocol::Protocols,
     /// Comparing groups with other members (Phase 5 patch P5.4).
@@ -913,6 +925,7 @@ impl Node {
             deliveries: delivery::Deliveries::default(),
             changes: changes::Changes::default(),
             reading: read::Reading::default(),
+            streams: streams::Streams::new(opts.streams),
             protocols: protocol::Protocols::default(),
             syncs: sync::Syncs::default(),
             untaken: BTreeMap::new(),
@@ -956,6 +969,7 @@ impl Node {
         node.changes_resume(now)?;
         node.conversations_resume(now)?;
         node.read_resume()?;
+        node.streams_resume()?;
         let mut w = Collect::default();
         node.host.resume(now, &mut w)?;
         node.dispatch(w, now)?;
@@ -1122,6 +1136,9 @@ impl Node {
             arm(t);
         }
         if let Some(t) = self.syncs.wake() {
+            arm(t);
+        }
+        if let Some(t) = self.streams.wake() {
             arm(t);
         }
         if self.link.has_frames()
@@ -1436,6 +1453,7 @@ impl Node {
         }
         self.changes_pump(now)?;
         self.read_pump(now)?;
+        self.streams_pump(now)?;
         self.delivery_pump(now)?;
         self.supply_wanted()?;
         self.record_sent_welcomes(now)?;
@@ -2355,6 +2373,7 @@ impl Node {
         }
         self.link.heard(&peer, now);
         self.sync_heard(&peer, now);
+        self.stream_heard(&peer, self.hello.quiet.contains(&peer), now);
         // its router reaches our lane: no `HELLO` needed (patch D3)
         self.hello_peer_heard(&peer);
         let frame = match Frame::decode(bytes) {
@@ -3572,6 +3591,9 @@ impl Node {
                         && (d_tag == inim_wire::read::D_TAG_READ
                             || d_tag == inim_wire::contact::D_TAG_ROTATE
                             || d_tag == inim_wire::contact::D_TAG_CARD_UPDATE
+                            || (d_tag == inim_wire::stream::D_TAG_STREAM_KEY
+                                && inim_wire::stream::StreamKeyMsg::from_content(&app.content)
+                                    .map_or(true, |k| k.to.is_none_or(|to| to == me)))
                             || (d_tag == inim_wire::contact::D_TAG_OFFER
                                 && inim_wire::contact::Offer::from_content(&app.content)
                                     .map_or(true, |o| o.to == me)))
@@ -3673,6 +3695,7 @@ impl Node {
     /// expiry, and once a minute the fanout and KeyPackage maintenance.
     pub fn on_tick(&mut self, now: u64) -> Result<()> {
         self.begin(now)?;
+        self.streams_tick(now);
         if now >= self.lanes_check_at || self.lanes_wake().is_some_and(|t| t <= now) {
             self.sync_lanes(now)?;
         }

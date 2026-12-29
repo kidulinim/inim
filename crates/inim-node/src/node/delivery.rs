@@ -32,6 +32,7 @@ use inim_mls::cgka_traits::{FanoutTargetStatus, app_event::MarmotAppEvent};
 use inim_mls::host::{HostError, Received};
 use inim_wire::contact::{D_TAG_CARD_UPDATE, D_TAG_ROTATE};
 use inim_wire::read::D_TAG_READ;
+use inim_wire::stream::D_TAG_STREAM_KEY;
 use inim_wire::{AckEntry, AckLevel, frame_id_of};
 
 use super::*;
@@ -915,10 +916,12 @@ impl Node {
             let since = (now / 1000).saturating_sub(SYNC_WINDOW_MS / 1000);
             for m in self.db.lost_own(&group, since)? {
                 let again = if m.kind == INIM_APP_KIND {
-                    // of INIM's own payloads only a profile and a receipt have
-                    // nobody else who sends them again
+                    // of INIM's own payloads only a profile, a receipt and a
+                    // stream key have nobody else who sends them again
                     let alone = MarmotAppEvent::decode(&m.payload).is_ok_and(|e| {
-                        [Some(PROFILE_D_TAG), Some(D_TAG_READ)].contains(&e.first_tag_value("d"))
+                        (e.first_tag_value("d")).is_some_and(|d| {
+                            [PROFILE_D_TAG, D_TAG_READ, D_TAG_STREAM_KEY].contains(&d)
+                        })
                     });
                     if alone {
                         self.db.set_pending(&group, &m.app_event_id, true)?;
@@ -1195,8 +1198,9 @@ impl Node {
         };
         let mut events = Vec::new();
         if self.db.own_kind(group, app)? == Some(INIM_APP_KIND) {
-            // it may be the receipt others wait for
+            // it may be the receipt others wait for, or my stream key
             self.reading.due.insert(*npub);
+            self.streams.due.insert(*npub);
         } else {
             events.extend(state.map(|state| NodeEvent::Delivery {
                 group: group.to_vec(),

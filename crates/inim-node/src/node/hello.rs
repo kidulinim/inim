@@ -108,7 +108,7 @@ pub(super) struct Hello {
     /// after it, send `HELLO`s.
     due: BTreeSet<LocalId>,
     /// Contacts of a lane that opened not heard on it since.
-    quiet: BTreeSet<Npub>,
+    pub(super) quiet: BTreeSet<Npub>,
     /// Other ends of an enrollment heard since a Destination of `due` opened.
     heard: BTreeSet<(LocalId, Dest)>,
     /// Those who ask and were not heard since the Destination opened: the
@@ -363,7 +363,7 @@ impl Node {
             if !wanted || !self.open_dests.contains(&id) {
                 continue;
             }
-            let body = super::protocol::my_hello();
+            let body = super::protocol::my_hello(self.streams.on);
             let (peer, link) = match to {
                 Owed::Contact(peer) => (peer, &mut self.link),
                 Owed::Enrolling(dest) => (self.pair(id, dest), &mut self.elink),
@@ -451,7 +451,7 @@ impl Node {
         now: u64,
     ) -> Result<()> {
         match HelloBody::decode(body) {
-            Ok(h) => self.hello_says(peer, &h),
+            Ok(h) => self.hello_says(peer, &h)?,
             Err(e) => {
                 self.bump_wire(&e);
                 return Ok(());

@@ -333,10 +333,10 @@ impl Db {
         Ok(open == Some(true))
     }
 
-    /// Forgets receipts, mine and those of others, stored before `before`
-    /// (seconds) and on their way to nobody.
-    pub(crate) fn prune_receipts(&self, before: u64) -> Result<usize> {
-        let tag = format!("\"{}\"", inim_wire::read::D_TAG_READ);
+    /// Forgets INIM's own payloads with the tag `d`, mine and those of others,
+    /// stored before `before` (seconds) and on their way to nobody.
+    pub(crate) fn prune_payloads(&self, d: &str, before: u64) -> Result<usize> {
+        let tag = format!("\"{d}\"");
         let old = "SELECT m.seq FROM messages m
                    WHERE m.kind = 30078 AND m.stored_at < ?1 AND m.pending = 0
                      AND m.queued_intent IS NULL

@@ -196,6 +196,7 @@ impl Db {
     /// (access revoked) and loses its lane and keys.
     pub(crate) fn mark_revoked(c: &Connection, npub: &Npub) -> Result<()> {
         c.execute("DELETE FROM peer_lane WHERE npub = ?1", params![&npub[..]])?;
+        Db::forget_stream_key(c, npub)?;
         c.execute(
             "UPDATE peer_auth SET state = 'blocked' WHERE npub = ?1",
             params![&npub[..]],

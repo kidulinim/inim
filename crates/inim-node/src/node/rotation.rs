@@ -360,6 +360,8 @@ impl Node {
                 self.on_offer(&group_id, author, &content, now)?;
             } else if d_tag == inim_wire::read::D_TAG_READ {
                 self.on_read(&group_id, author, &content, now)?;
+            } else if d_tag == inim_wire::stream::D_TAG_STREAM_KEY {
+                self.on_stream_key(&group_id, author, &content, now)?;
             }
             self.db.inbox_done(&group_id, &app_event_id)?;
         }

@@ -270,6 +270,7 @@ impl Profile {
             lane_keys: LANE_KEYS,
             lane_idle_s: inim_node::LANE_IDLE_S,
             look_at_files: true,
+            streams: false,
             event_row: None,
         };
         Profile {
@@ -1033,6 +1034,7 @@ pub fn kind_name(e: &Event) -> String {
         Event::SessionDown { .. } => "E7",
         Event::Refused { .. } => "E8",
         Event::CredentialCleared { .. } => "E9",
+        Event::StreamPeer { .. } => "E12",
     }
     .to_owned()
 }

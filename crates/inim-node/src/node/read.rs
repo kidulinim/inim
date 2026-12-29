@@ -24,6 +24,7 @@ use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 use inim_mls::cgka_traits::types::MessageId;
 use inim_wire::frame_id_of;
 use inim_wire::read::{D_TAG_READ, MAX_READ, READ_ID, Read};
+use inim_wire::stream::D_TAG_STREAM_KEY;
 
 use super::{CrashPoint, Node, member};
 use crate::db::{Direction, Fate, MessageRow, MessageState};
@@ -176,13 +177,16 @@ impl Node {
         Ok(())
     }
 
-    /// Old receipts go, mine and those of others (once in a while).
+    /// Old receipts go, and messages with a stream key, mine and those of others
+    /// (once in a while).
     pub(super) fn prune_receipts(&mut self, now: u64) -> Result<()> {
-        let n = self
-            .db
-            .prune_receipts((now / 1000).saturating_sub(KEPT_S))?;
-        if n > 0 {
+        let before = (now / 1000).saturating_sub(KEPT_S);
+        if self.db.prune_payloads(D_TAG_READ, before)? > 0 {
             self.bump("receipts_forgotten");
+        }
+        // what they said is in a table of its own
+        if self.db.prune_payloads(D_TAG_STREAM_KEY, before)? > 0 {
+            self.bump("stream_keys_forgotten");
         }
         Ok(())
     }

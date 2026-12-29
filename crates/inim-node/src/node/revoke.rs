@@ -2,7 +2,7 @@
 //! result (B.7, ADR-025 "The typed revocation result"), and the blocklist
 //! (ADR-005 "Protocol — public contact link": block, unblock).
 //!
-//! A revocation runs steps 3 and 4 first (A4 without the contact's statics,
+//! A revocation ends the contact's streams (A11), runs steps 3 and 4 then (A4 without the contact's statics,
 //! A6 of its credential), then step 2 (A3 without its client key), and is
 //! persisted before any of them is handed out (B.5): after a restart the
 //! lane's full desired state no longer holds the contact, and A6 is handed
@@ -177,7 +177,13 @@ impl Node {
         // no offer to it, none of its offers kept (patch C2)
         self.db.tx(|c| {
             Db::delete_offer_out(c, npub)?;
-            Db::delete_offer_in(c, npub)
+            Db::delete_offer_in(c, npub)?;
+            // the one it said in a group (that of a contact goes with its
+            // access)
+            if self.dest_of.contains_key(npub) {
+                return Ok(());
+            }
+            Db::forget_stream_key(c, npub)
         })?;
         self.revoke_inner(npub, now)?;
         Ok(())
@@ -258,6 +264,7 @@ impl Node {
         } else {
             None
         };
+        let had_streams = self.has_stream_keys(npub)?;
         let row = self.db.tx(|c| {
             Db::mark_revoked(c, npub)?;
             if let Some((group, shared)) = &ends {
@@ -290,7 +297,10 @@ impl Node {
         self.reload_dests()?;
         self.bump("contact_revoked");
         self.hit(CrashPoint::RevokeAfterPersisted)?;
-        // Steps 3 and 4, then step 2 (E-5).
+        // Its streams end first (A11), without a packet. Then steps 3 and 4,
+        // then step 2 (E-5).
+        self.emit_stream_clear(had_streams, lane, remote_hash);
+        self.stream_over(npub);
         self.emit_allowlist(lane)?;
         self.emit_clear(lane, remote_hash);
         self.emit_clients(lane)?;

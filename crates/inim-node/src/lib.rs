@@ -24,6 +24,7 @@ mod reply;
 pub mod sim;
 #[cfg(feature = "sim")]
 pub mod sim_netdb;
+mod stream_keys;
 mod ways;
 
 pub use db::{ChangeKind, EventRow, MakeRow, Told};

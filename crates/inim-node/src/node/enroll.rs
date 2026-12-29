@@ -700,6 +700,7 @@ impl Node {
                 &rhash,
                 now_s,
             )?;
+            Db::forget_stream_key(c, claimant)?;
             Db::put_groups_before(c, claimant, &before)?;
             Db::close_conversation(c, claimant, ends.as_deref(), now_s)?;
             if !claim.link {
@@ -1937,6 +1938,7 @@ impl Node {
                 let ends = self.conversation_to_close(&r.inviter)?;
                 self.db.tx(|c| {
                     Db::insert_contact(c, &contact, &rhash, now_s)?;
+                    Db::forget_stream_key(c, &r.inviter)?;
                     Db::put_groups_before(c, &r.inviter, &before)?;
                     Db::close_conversation(c, &r.inviter, ends.as_deref(), now_s)?;
                     Db::issue_enroll_kp(c, &r.inviter, &r.id, &r.kp_ref, &r.kp, not_after, now_s)?;

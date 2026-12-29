@@ -404,7 +404,7 @@ impl Db {
         c.execute("DELETE FROM peer_lane WHERE npub = ?1", params![&npub[..]])?;
         c.execute("DELETE FROM kp_issued WHERE peer = ?1", params![&npub[..]])?;
         c.execute("DELETE FROM peer_auth WHERE npub = ?1", params![&npub[..]])?;
-        Ok(())
+        Db::forget_stream_key(c, npub)
     }
 
     pub fn is_active_peer(&self, npub: &Npub) -> Result<bool> {

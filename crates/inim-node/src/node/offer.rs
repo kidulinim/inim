@@ -520,7 +520,7 @@ impl Node {
     /// checks of a new offer, its key and card replace the ones I hold: one
     /// client-list version (A3), the allowlist when the statics changed (A4),
     /// A6 for the old remote and A5 for the new one when the Destination
-    /// changed.
+    /// changed, and with stream keys A11 and A10 around them.
     fn replace_offer_key(&mut self, p: &PeerLaneRow, o: &Offer, now: u64) -> Result<()> {
         let Ok(old) = ContactCard::decode(&p.card) else {
             return Ok(());
@@ -569,6 +569,10 @@ impl Node {
             self.by_dest.remove(&d);
         }
         self.by_dest.insert(hash, p.npub);
+        if old_hash != hash {
+            let had = self.has_stream_keys(&p.npub)?;
+            self.emit_stream_clear(had, lane, old_hash);
+        }
         self.emit_clients(lane)?;
         if statics_changed {
             self.emit_allowlist(lane)?;
@@ -577,6 +581,7 @@ impl Node {
             self.emit_clear(lane, old_hash);
         }
         self.emit_credential(lane, remote, *p.credential);
+        self.stream_peer_moved(&p.npub)?;
         self.bump("offer_key_replaced");
         self.tell(NodeEvent::CardUpdated { npub: p.npub });
         let mut w = super::Collect::default();

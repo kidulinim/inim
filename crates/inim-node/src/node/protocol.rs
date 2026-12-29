@@ -30,7 +30,8 @@ use super::{IN_ACK, IN_REQUESTED, Node, NodeEvent};
 use crate::{Dest, HELLO_VERSION, Npub, Result};
 use inim_transport_api::LocalId;
 
-/// The features this node knows by name.
+/// The features this node knows by name, of those that whoever names them needs
+/// the other one to know.
 const FEATURES: &[&str] = &[];
 
 /// Why a request of mine ended whose answer is of another version.
@@ -65,11 +66,17 @@ pub(super) struct Protocols {
     said: BTreeMap<Npub, u64>,
 }
 
-/// The `HELLO` of this node.
-pub(super) fn my_hello() -> HelloBody {
+/// The `HELLO` of this node; `streams`: it has the stream plane.
+pub(super) fn my_hello(streams: bool) -> HelloBody {
+    let streams = streams.then_some(super::streams::FEATURE);
     HelloBody {
         versions: vec![HELLO_VERSION],
-        features: FEATURES.iter().map(|f| (*f).to_owned()).collect(),
+        features: FEATURES
+            .iter()
+            .copied()
+            .chain(streams)
+            .map(str::to_owned)
+            .collect(),
         max_frame: FRAME_SIZE as u64,
     }
 }
@@ -158,7 +165,7 @@ impl Node {
             return;
         }
         self.protocols.said.insert(peer, now);
-        match my_hello().encode() {
+        match my_hello(self.streams.on).encode() {
             Ok(body) => {
                 self.bump("hello_of_version");
                 self.send_control(&peer, FrameType::Hello, body);
@@ -167,12 +174,16 @@ impl Node {
         }
     }
 
-    /// What the `HELLO` of `peer` says of its versions.
-    pub(super) fn hello_says(&mut self, peer: Npub, h: &HelloBody) {
+    /// What the `HELLO` of `peer` says of its versions and features.
+    pub(super) fn hello_says(&mut self, peer: Npub, h: &HelloBody) -> Result<()> {
         match lacks(h) {
             Some(what) => self.not_understood(peer, Of::Frames, what),
             None => self.understood(&peer, Of::Frames),
         }
+        self.stream_hello(
+            &peer,
+            h.features.iter().any(|f| f == super::streams::FEATURE),
+        )
     }
 
     /// A payload of `peer` in our conversation could not be read: `error` of

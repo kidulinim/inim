@@ -25,7 +25,10 @@ control. What carries streams, on which Destination, and with which keys?
    added; F-4, F-9, revocation and re-resolution apply unchanged.
 3. **Raw Ed25519 keys per contact** (RFC 7250), sent inside MLS as
    `inim.stream.key.v1`, which also says which of the other's keys the sender holds, so
-   that copies restored from an old state find together; `X25519MLKEM768` only; no tickets, 0-RTT, server name,
+   that copies restored from an old state find together. When which key is said was worked
+   out on a model that visits every state ([e13-node.md](../plans/e13-node.md), amended
+   2026-12-29: each side says its key by itself to a contact that is there; the same number with
+   another key counts; a limit of an hour for a key said again and one for a new one); `X25519MLKEM768` only; no tickets, 0-RTT, server name,
    migration, keepalive.
 4. **Two ceilings on the bytes in flight**, per contact (256 KiB) and per lane
    (384 KiB), inside the congestion controller. Frames leave first.
