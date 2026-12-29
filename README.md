@@ -128,7 +128,7 @@ The descriptions below follow §13. Phase 13+ is open-ended, not a finite number
 | 6 | Agent API and MCP: JSON-RPC, schemas, events/cursors, idempotency, capabilities, approvals, audit, agent guide | DONE — 12/12, verified by CI run [52565877496](https://github.com/kidulinim/inim/actions/runs/52565877496) ([results](docs/plans/p6-results.md)) |
 | 7 | Android MVP: onboarding, Invitation QR, contacts with petnames and profiles, chat, status, notifications, lifecycle, transit option, recovery | NOT STARTED — 1/11 criteria (AC-T-21, with Phase 4); what it needs from the router is there (F-14; another network: `0034` … `0037`) |
 | 8 | Private-group hardening: mesh enrollment, gossip, member sync, admin commits, removal/isolation tests, divergence recovery | NOT STARTED — 1/9 criteria (AC-T-19, with Phase 3); groups themselves are built |
-| 9 | Streams, files and voice messages (ADR-026, ADR-010); profile avatars; own devices | NOT STARTED as a phase; the streams are begun (E-13, [plan](docs/plans/e13-plan.md)) |
+| 9 | Streams, files and voice messages (ADR-026, ADR-010); profile avatars; own devices | NOT STARTED as a phase; the streams are begun: two of the five steps of E-13 are complete ([plan](docs/plans/e13-plan.md)) |
 | 9b | Contact services (ADR-027, ADR-028): a contact's port, folder, terminal or web page, with rights for each | NOT STARTED; new in v0.13, not in the register yet |
 | 10 | Real-time calls; feasibility experiment first, then ADR-011 | NOT STARTED |
 | 11 | Security hardening: threat-model review, fuzzing, crash recovery, backup/restore, revocation audits, external review | NOT STARTED |

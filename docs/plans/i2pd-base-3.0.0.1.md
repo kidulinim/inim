@@ -188,3 +188,13 @@ CI runs, did not mind.
 | BU6 | `build-i2pd-fork`, job `build`: the 27 patches apply with `git am` on the pinned commit, both images build, every unit test passes in both, with the base's `test-leaseset-request` and `test-router-info-age` added (V1 … V6) |
 | BU7 | jobs `e1` (36 modes, criteria unchanged) and `f10` (V9, V10) |
 | BU8 | `build-core`: every row of `p4-stand` with its criterion unchanged |
+
+### Results
+
+CI runs of record on `e1e9c32`, 2026-12-29:
+
+| # | Result |
+|---|---|
+| BU6 | **OK** — [52582744354](https://github.com/kidulinim/inim/actions/runs/52582744354), job `build`: V1 … V6 ok, every unit test in both images |
+| BU7 | **OK** — the same run: `e1`, 36 modes of 36, and `f10`, V9 and V10 ok |
+| BU8 | **OK** — [52582744403](https://github.com/kidulinim/inim/actions/runs/52582744403): `p4-stand`, 124 rows, none failed, P1 … P20 ok; `core`, 834 tests |

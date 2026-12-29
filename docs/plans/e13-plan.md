@@ -110,7 +110,7 @@ the kept `CONNECTION_CLOSE`, what counts for the 180 s and what does not. The ro
 | | What | Result |
 |---|---|---|
 | E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, congestion control; headers with vectors in `inim-wire`; tests on a path in memory, the scenes of the model above among them; workflow `inim-stream`: RustSec, Android arm64, Windows. Not used by `inimd` yet | **written** (§5); S2, S3, S8 in part, S13's builds and unit tests |
-| E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | **written** (§6): fork patch `0042`, rows TP1–TP10 |
+| E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | **complete** (§6): fork patch `0042`, rows TP1–TP10; CI run of record [52582744354](https://github.com/kidulinim/inim/actions/runs/52582744354) |
 | E13.3 | Ports 0 and 1, the second queue, A10, A11, E12 in `inim-transport`; a test program with a lane's options | |
 | E13.4 | The rows S1–S12, S15–S17 as a part of `p4` or a job of its own, by its time | the settings of §7.11 decided |
 | E13.5 | S13 on SSU2 and the two platforms, S14 between two runners of `real-net` | ADR-026's open points closed |
