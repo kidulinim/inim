@@ -950,6 +950,23 @@ No migration.
    item 14); a split that nobody mends costs what it did (`sy3_who_meets_again`).
    Row `sy3_back_without_a_word`: without that the list stands as long as one
    looks.
+12. **How soon damage is noticed depended on how fast the machine is** (GF2 red in
+   CI run 52527936931, the first run of the part `gate` there). The look before
+   the damage took some 125 ms there and not 30, so the next one came 125 s after
+   it, and the node stopped 122 s after both files had been spoiled; the row
+   allows 120. The size of the files says now when the next look is due (30 s
+   here), and the machine only where it is ten times as slow as assumed.
+13. **The stand's floodfill had not let go of him** (the same row, the same run):
+   with the copy in place up to four texts, none of them acknowledged, were not
+   there after 300 s. The row starts Bob's router twice within 7 s. The first
+   one's handshake with `ff1` was cut off by its end; `ff1` keeps such an address
+   on a list for up to 33 s and turned the next connection from it away ("already
+   pending"), and his new router took `ff1` for unreachable for 4 min 45 s. The
+   stand has two floodfills and his tunnels need both, so he had no tunnel and no
+   LeaseSet, and nobody could reach him; when he had, texts went both ways again.
+   With more routers than two another one is taken. In GF1 … GF3 he starts 35 s
+   after his last router ended, when he is to be reached. The row now says which
+   texts are missing and what their state is.
 
 ### Before and after
 
@@ -972,6 +989,7 @@ rows as they are had been green.)
 | Run | Result |
 |---|---|
 | part `gate`, router with fork patches 0001 to 0041 | three times, the last one of the final state, on the crate `inim-stream`. The first time GF2 failed (finding 1), and GT2 and GT6 for faults of the rows; after that all twelve PASS both times, no router left; 18 minutes |
+| the same, after findings 12 and 13 | all twelve PASS; GF2: stopped 18 s after the damage, all texts there 4 s after he was back; 18 minutes, as before |
 | parts `wp5`, `wp5b`, `wp6`, `hidden`, for what changed in `router.rs` | exit 0: RD1 … RD9, NE1 … NE9, WE1 … WE13, WA1 … WA5, HD1 … HD5 PASS |
 | the test programs of `inim-node`, 824 runs of them (21 programs 37 times or more, the 6 long ones 7 times) | red: SY2 once, DS7 twice (findings 9 and 10); nothing else |
 | the tests of `inimd`, `inim`, `inim-core`, `inim-ipc`, `inim-mcp` | all pass; clippy and formatting clean |

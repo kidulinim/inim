@@ -16,9 +16,9 @@
 //! **No error need ever come**: what a running node uses lies in SQLite's
 //! memory. A file that somebody has written over would be found with the next
 //! start, months later on a server, and nothing of the time since could be
-//! read. So both are looked at without a reason too, as often as costs a
-//! thousandth of the time ([`next_look`], Phase 5 patch P5.6). The node is never
-//! woken for it.
+//! read. So both are looked at without a reason too, as often as their size
+//! allows for about a thousandth of the time ([`next_look`], Phase 5 patch
+//! P5.6). The node is never woken for it.
 //!
 //! **One group** whose state cannot be read is put aside by the engine as it
 //! opens. It is [`GroupStatus::Damaged`]: told once a run, nothing is sent
@@ -48,18 +48,26 @@ use crate::{NodeError, Npub, Result};
 /// The databases are looked at because of an error at most this often.
 pub const FILES_EVERY_MS: u64 = 600_000;
 
-/// Without a reason they are looked at again after a thousand times as long as
-/// it took, and at least and at most this long after it. The quickest of the
-/// last three counts: one that had to wait for the disk says nothing about the
-/// size of the files.
-const LOOK_SHARE: u32 = 1_000;
+/// Without a reason they are looked at again so long after for each megabyte of
+/// them. A look takes some 10 ms a megabyte, so that is a thousandth of the
+/// time. The size counts and not how long it took: for how long damage goes
+/// unnoticed must not depend on what else the machine did at that moment.
+const LOOK_MS_A_MB: u64 = 10_000;
+/// A device may be much slower: never more than a hundredth of its time. The
+/// quickest of the last three looks counts for that, for one that had to wait
+/// for the disk says nothing about the device.
+const LOOK_SHARE: u32 = 100;
+/// At least and at most.
 const LOOK_LEAST_MS: u64 = 30_000;
 const LOOK_MOST_MS: u64 = 86_400_000;
 
-fn next_look(took: &[Duration]) -> u64 {
+/// `bytes`: the size of both; `took`: how long the last looks took.
+fn next_look(bytes: u64, took: &[Duration]) -> u64 {
+    let by_size = bytes.saturating_mul(LOOK_MS_A_MB) / 1_000_000;
     let took = took.iter().min().copied().unwrap_or_default();
-    u64::try_from(took.saturating_mul(LOOK_SHARE).as_millis())
-        .unwrap_or(LOOK_MOST_MS)
+    let by_time = u64::try_from(took.saturating_mul(LOOK_SHARE).as_millis());
+    by_size
+        .max(by_time.unwrap_or(LOOK_MOST_MS))
         .clamp(LOOK_LEAST_MS, LOOK_MOST_MS)
 }
 
@@ -238,7 +246,11 @@ impl Node {
         if f.by_itself {
             f.took.push_front(began.elapsed());
             f.took.truncate(3);
-            f.next = Some(now + next_look(f.took.make_contiguous()));
+            let bytes = [&f.core.0, &f.engine.0]
+                .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+                .iter()
+                .sum();
+            f.next = Some(now + next_look(bytes, f.took.make_contiguous()));
         }
         match seen {
             Ok(()) => self.bump("files_whole"),
@@ -333,19 +345,28 @@ impl Node {
 mod tests {
     use super::*;
 
-    /// DS7: what it costs is a thousandth of the time.
+    /// DS7: what it costs is a thousandth of the time where a look takes 10 ms a
+    /// megabyte, and a hundredth at most where it takes longer.
     #[test]
     fn ds7_how_often() {
-        let of = |ms| next_look(&[Duration::from_millis(ms)]);
-        assert_eq!(of(0), 30_000);
-        assert_eq!(of(12), 30_000);
-        assert_eq!(of(1_000), 1_000_000);
-        assert_eq!(of(10_000), 10_000_000);
-        assert_eq!(of(100_000), 86_400_000);
-        assert_eq!(next_look(&[Duration::from_secs(1 << 40)]), 86_400_000);
+        const MB: u64 = 1_000_000;
+        let ms = |ms: &[u64]| -> Vec<Duration> {
+            ms.iter().map(|ms| Duration::from_millis(*ms)).collect()
+        };
+        assert_eq!(next_look(0, &[]), 30_000);
+        assert_eq!(next_look(3 * MB, &ms(&[30])), 30_000);
+        assert_eq!(next_look(7 * MB, &ms(&[70])), 70_000);
+        assert_eq!(next_look(1_000 * MB, &ms(&[10_000])), 10_000_000);
+        assert_eq!(next_look(100_000 * MB, &ms(&[1_000_000])), 86_400_000);
+        assert_eq!(next_look(u64::MAX, &[Duration::MAX]), 86_400_000);
+        // a machine four times as slow, or a small database and a busy one:
+        // no later
+        assert_eq!(next_look(3 * MB, &ms(&[130])), 30_000);
+        assert_eq!(next_look(7 * MB, &ms(&[280])), 70_000);
+        // a hundred times as slow: later
+        assert_eq!(next_look(3 * MB, &ms(&[3_000])), 300_000);
         // one that had to wait for the disk
-        let ms = [900, 40, 50].map(Duration::from_millis);
-        assert_eq!(next_look(&ms), 40_000);
+        assert_eq!(next_look(3 * MB, &ms(&[3_000, 40, 50])), 30_000);
     }
 
     /// DS8: the profile is free as soon as the node is gone, although a program

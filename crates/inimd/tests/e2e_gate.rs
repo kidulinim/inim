@@ -50,6 +50,13 @@ const TEXT_S: u64 = 30;
 /// A tunnel lives ten minutes and goes within the one after them.
 const TUNNELS_S: u64 = 12 * 60;
 const FAILED_S: u64 = 120;
+/// A router of the stand whose handshake with another one was cut off takes
+/// nobody else from that address (all are at 127.0.0.1) until it clears its
+/// list, every 28 to 33 s (`NTCP2_TERMINATION_CHECK_TIMEOUT`). Whoever it
+/// turned away takes it for unreachable for minutes, and with two floodfills
+/// there is no other way: CI run 52527936931, where his router was started
+/// twice within 7 s. So he starts this long after his last router ended.
+const LET_GO_S: u64 = 35;
 
 struct Rows(Vec<&'static str>);
 
@@ -82,6 +89,13 @@ fn stand_options() -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// He starts again to be reached by others ([`LET_GO_S`]).
+fn back(d: &mut Daemon) -> bool {
+    std::thread::sleep(Duration::from_secs(LET_GO_S));
+    d.start_again();
+    d.wait_running(READY_S)
 }
 
 struct People {
@@ -522,8 +536,7 @@ fn gf1(alice: &Daemon, bob: &mut Daemon, log: &Path, rows: &mut Rows) {
         // the file as it was
         let stopped = stopped && bob.stop() == Some(0);
         std::fs::write(&path, &good).expect("write");
-        bob.start_again();
-        let runs = bob.wait_running(READY_S);
+        let runs = back(bob);
         let there = wait(MESSAGE_S, || each_once(&here(bob, &na, &texts), &texts));
         let got = here(bob, &na, &texts);
         let after = both_ways(alice, bob, &format!("gf1 after {file}"), MESSAGE_S);
@@ -633,20 +646,18 @@ fn gf2(alice: &Daemon, bob: &mut Daemon, log: &Path, rows: &mut Rows) {
     if let Some(b) = &copy.1 {
         std::fs::write(&wal, b).expect("write");
     }
-    bob.start_again();
-    let runs = bob.wait_running(READY_S);
+    let runs = back(bob);
     let kept = {
         let has = from(bob, &na);
         acknowledged.iter().all(|t| has.contains(t))
     };
-    let arrived = wait(MESSAGE_S, || {
-        let mut got = from(bob, &na);
-        got.retain(|t| texts.contains(t));
-        got.len() >= texts.len()
-    });
-    let mut got = from(bob, &na);
-    got.retain(|t| texts.contains(t));
-    let once = got.len() == texts.len() && texts.iter().all(|t| got.contains(t));
+    let t0 = Instant::now();
+    let arrived = wait(MESSAGE_S, || here(bob, &na, &texts).len() >= texts.len());
+    let arrived_s = t0.elapsed().as_secs();
+    let got = here(bob, &na, &texts);
+    let once = each_once(&got, &texts);
+    let missing: Vec<String> = (texts.iter().filter(|t| !got.contains(t)).cloned()).collect();
+    let of_them = states(alice, &nb, &missing);
     let after = both_ways(alice, bob, "gf2 after", MESSAGE_S);
     rows.row(
         "GF2",
@@ -659,7 +670,7 @@ fn gf2(alice: &Daemon, bob: &mut Daemon, log: &Path, rows: &mut Rows) {
             && after.is_ok(),
         &format!(
             "{facts}; with the copy: runs={runs}, the acknowledged there={kept}, all of them \
-             once={once}, each way {after:?} s"
+             once={once} after {arrived_s} s, missing {missing:?} {of_them:?}, each way {after:?} s"
         ),
     );
 }
@@ -682,8 +693,7 @@ fn gf3(alice: &Daemon, bob: &mut Daemon, carol: &Daemon, rows: &mut Rows) {
     let stopped = bob.stop() == Some(0);
     let g = hex::decode(&old).expect("hex");
     inim_node::sim::spoil_group(&bob.dir().join("engine.db"), &root_of(bob), &g, false);
-    bob.start_again();
-    let runs = bob.wait_running(READY_S);
+    let runs = back(bob);
     let state = |npub: &str| bob.contact(npub)["conversation_state"].clone();
     let seen = state(&na) == "damaged" && state(&nc) == "ok";
     let told = {

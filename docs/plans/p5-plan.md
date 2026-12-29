@@ -662,11 +662,14 @@ What the MVP gate still lacked on `449807b8`:
   sentence that names the file), and whatever is refused with `locked` says it
   too. There is no event: the log is in the database that does not open.
 
-- **A running node looks at its files by itself**, without a reason: a thousand
-  times as long after the last look as it takes (the quickest of three, for one
-  that had to wait for the disk says nothing), at least 30 s and at most a day.
-  So it costs a thousandth of the time, whatever the size (10 ms a megabyte). The
-  node is never woken for it: one that sleeps writes nothing either. Damaged, it
+- **A running node looks at its files by itself**, without a reason: 10 s after
+  the last look for each megabyte of both files, at least 30 s and at most a day.
+  A look takes about 10 ms a megabyte, so it costs a thousandth of the time. The
+  size counts and not how long the last look took: else a slow machine, or a busy
+  one, notices later (p5-results, "P5.6", finding 12). Only where a look takes ten
+  times as long as that is it put off, so that it costs a hundredth of the time at
+  most (the quickest of three, for one that had to wait for the disk says
+  nothing). The node is never woken for it: one that sleeps writes nothing either. Damaged, it
   stops as before. The node waits while it looks, so with a database of a gigabyte
   10 s in three hours: before anybody has one, this look goes to a thread of its
   own (the first expert's decision). A look after an error stays where it is.
