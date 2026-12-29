@@ -926,3 +926,90 @@ fn of7_unanswered_offer_expires() {
         "OF7 Bob's and Carol's offers held unanswered (ask); Bob's in lane 2 (lane size one key, idle 60 s): open and sent again {resent} times until {OFFER_LIFETIME_S} s after it was made; then both expired (OfferExpired once each), lane 2 closed (A2), no new offer for a day nor after Bob's restart, the held offers still held; Carol accepted Bob's expired offer: her side complete with the stale key, she offered afresh, Bob offered afresh in a new lane 2, Carol replaced his key and card (offer_key_replaced 1), Bob accepted, they met in the new lane 2; messages delivered once; E8 0"
     ));
 }
+
+// ------------------------------------------------------------------ OF8
+
+/// OF8: an answer to a repeated offer is no reason for another answer. Bob
+/// and Carol, both `ask`; their offers expire, Carol says yes, and Bob right
+/// after his fresh offer has gone out again: Carol's answer to that one finds
+/// him with her offer already, and each took the other's for a repeat, with
+/// no end. Once as it is, once with nothing getting through between the two
+/// for half an hour (their offers go through Alice), when neither hears the
+/// other on its lane.
+#[test]
+fn of8_no_answer_to_an_answer() {
+    const APART_MS: u64 = 1_800_000;
+    let answers =
+        |net: &mut SimNet| ["bob", "carol"].map(|w| net.n(w).stat("offer_repeat_answered"));
+    let mut line = Vec::new();
+    for (seed, apart) in [(308, false), (309, true)] {
+        let mut net = SimNet::unpaired(&["alice", "bob", "carol"], seed).expect("net");
+        let g = group_with(
+            &mut net,
+            &[("bob", OfferPolicy::Ask), ("carol", OfferPolicy::Ask)],
+        );
+        let (bn, cn) = (net.npub("bob"), net.npub("carol"));
+        let (bi, ci) = (net.idx("bob"), net.idx("carol"));
+        assert!(
+            run_until(&mut net, 600_000, |n| pending(n, "bob") == vec![cn]
+                && pending(n, "carol") == vec![bn]),
+            "both offers held"
+        );
+        net.run_for(OFFER_LIFETIME_S * 1000 + 600_000).expect("run");
+        for (w, other) in [("bob", cn), ("carol", bn)] {
+            assert!(net.n(w).db().offer_expired(&other).expect("row"), "{w}");
+        }
+        if apart {
+            net.drop_filter = Some(Box::new(move |s: &Sent| {
+                [(bi, Some(ci)), (ci, Some(bi))].contains(&(s.from, s.to))
+            }));
+        }
+        let sent = net.n("bob").stat("offer_resent");
+        net.call("carol", |n, now| n.accept_offer(&bn, now))
+            .expect("accept");
+        assert!(
+            run_until(&mut net, 900_000, |n| n.n("bob").stat("offer_resent")
+                > sent),
+            "Bob's fresh offer goes out again"
+        );
+        net.call("bob", |n, now| n.accept_offer(&cn, now))
+            .expect("accept");
+        assert!(met(&mut net, "bob", "carol"), "each has the other");
+        assert_eq!(answers(&mut net), [0, 0]);
+        net.run_for(APART_MS).expect("run");
+        let made = answers(&mut net);
+        assert!(made.iter().all(|n| *n <= 1), "apart {apart}: {made:?}");
+        if apart {
+            assert_eq!(made[1], 1, "Carol answers Bob's repeat");
+        }
+        net.drop_filter = None;
+        let seen = offers(&mut net, "alice", &g).len();
+        net.run_for(86_400_000).expect("run");
+        assert_eq!(answers(&mut net), made, "apart {apart}: a day later");
+        assert_eq!(offers(&mut net, "alice", &g).len(), seen);
+        talk(&mut net, &g, &["alice", "bob", "carol"], "OF8");
+        // Bob's offer once more, right after a message of his: Carol hears
+        // him on her lane, so he has her offer
+        let again = offers(&mut net, "alice", &g)
+            .into_iter()
+            .rfind(|(n, _)| *n == bn)
+            .expect("Bob's offer")
+            .1;
+        let known = net.n("carol").stat("offer_repeat_known");
+        let content = again.to_content().expect("content");
+        send_offer(&mut net, "bob", &g, content, 1);
+        assert!(
+            run_until(&mut net, 60_000, |n| {
+                n.n("carol").stat("offer_repeat_known") > known
+            }),
+            "apart {apart}: known"
+        );
+        assert_eq!(answers(&mut net), made, "apart {apart}: no answer to it");
+        quiet(&net, "OF8");
+        line.push(format!("{} and {}", made[0], made[1]));
+    }
+    report(&format!(
+        "OF8 both say yes after their offers expired, Bob right after his fresh offer went out again: answers to a repeated offer, Bob's and Carol's, in the 30 min after that: {}; with nothing getting through between the two in that time: {}; none in the day after, and none to an offer of one just heard; messages delivered once; E8 0",
+        line[0], line[1]
+    ));
+}

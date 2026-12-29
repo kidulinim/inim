@@ -1038,6 +1038,19 @@ it); C8 requires the line `OF7 ` in `p3-report.txt`.
 (C1–C9 ok, 246 tests), the stand PASS (P1–P9 ok, WP3 TS1 … TS22). No
 criterion changed after its first run.
 
+### An answer to a repeated offer has an end (job `core`)
+
+Criteria fixed on 2026-12-30, before the first run. Found by the first expert:
+240 answers each and 3 024 datagrams in two minutes between two members who had
+both said yes. ADR-005 "Implementation notes (patch C2)" note 5. Test in
+`crates/inim-node/tests/offers.rs`.
+
+| Row | Register | Test | Pass criterion |
+|---|---|---|---|
+| OF8 | D06 (groundwork) | `of8_no_answer_to_an_answer` | Bob and Carol, both `ask`, in a group of Alice's; both offers expire; Carol accepts Bob's; Bob accepts hers right after his fresh offer went out again (`offer_resent`). In the 30 min after that each has answered a repeated offer at most once (`offer_repeat_answered`), in the day after none, and Alice has seen no further offer of either; the same with every datagram between Bob and Carol dropped for these 30 min, and there Carol has answered exactly once; a message from each of the three delivered once to the two others; Bob's offer sent once more right after them: `offer_repeat_known` at Carol, no answer; E8 none |
+
+Evidence: `crates/ci/core-evidence.sh` C1 and C8 (`OF8 `).
+
 ### Patch D1 — a request after E3, refusals matched by their remote (job `core`)
 
 Criteria fixed on 2026-12-21, before the first run. The two owner decisions

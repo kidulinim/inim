@@ -716,6 +716,8 @@ pub struct Node {
     roster_due: BTreeSet<Vec<u8>>,
     /// `(author, target)` of other members' offers just projected.
     relay_candidates: Vec<(Npub, Npub)>,
+    /// When a peer's repeated offer was answered last (ms; `answer_repeat`).
+    offers_answered: BTreeMap<Npub, u64>,
     /// Offers relayed already.
     relayed: BTreeSet<([u8; 32], Npub)>,
     /// Group `EVENT`s received lately, by transport id, for a relay of an
@@ -876,6 +878,7 @@ impl Node {
             in_app_inbox: false,
             roster_due: BTreeSet::new(),
             relay_candidates: Vec::new(),
+            offers_answered: BTreeMap::new(),
             relayed: BTreeSet::new(),
             recent_events: BTreeMap::new(),
             unknown_events: BTreeMap::new(),

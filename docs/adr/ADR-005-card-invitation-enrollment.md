@@ -651,7 +651,12 @@ Phase 4 WP4 patch C2, 2026-12-20: the migration path of `card.update`
    attempts); a lost one is covered by the sender: an unanswered offer goes
    out again after 10 min, doubling, at most once a day, while we share a
    group, and a peer that offers again has not got my offer and gets it
-   again (`offer_repeat_answered`).
+   again (`offer_repeat_answered`). Two limits since 2026-12-30 (found by
+   the first expert): none to a peer heard on its lane in the last minute,
+   which has my offer (`offer_repeat_known`), and one in five minutes at
+   most, kept in memory (`offer_repeat_too_soon`). An answer is an offer
+   like any other: to a peer that has mine already it looked like a repeat,
+   and two such peers answered each other's answers with no end (row OF8).
 6. **Offer rules.** Dropped and counted: not a payload, a bad signature or
    time (`offer_invalid`), another npub's card (`offer_wrong_npub`), from a
    blocked member (`offer_blocked`), a revoked contact (`offer_revoked`),

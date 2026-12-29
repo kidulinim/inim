@@ -9,7 +9,7 @@
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
 #       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU17, EN1 … EN9, LK1 … LK6,
-#       RT1 … RT6, CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       RT1 … RT6, CU1 … CU6, OF1 … OF8, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
@@ -35,7 +35,7 @@
 #   C8  p3-report.txt: the Phase 3 measurements were written (one line per
 #       row of p3-test-matrix.md that reports, C2 PASS, G0 lines, W3 python
 #       ALL OK; and the "N6 sizes", EN1 … EN9, LK1 … LK6, RT1 … RT6,
-#       CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
+#       CU1 … CU6, OF1 … OF8, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       PC4 … PC13, SY1 … SY13, RC1 … RC9, MP1, AA1 … AA6, OB28 … OB30, HL5, HL6,
 #       PM1 … PM4, DS1 … DS7, CC1, CC2 (all these and RT6, CU6:
 #       p5-test-matrix.md),
@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=781
+MIN_TESTS=782
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -263,6 +263,7 @@ of4_crash_points
 of5_offer_rules
 of6_offer_lanes
 of7_unanswered_offer_expires
+of8_no_answer_to_an_answer
 rq1_request_after_e3
 rf1_refusals_matched_by_remote
 hl1_hello_after_a_start
@@ -897,7 +898,7 @@ if [ -f p3-report.txt ]; then
            '^LK1 ' '^LK2 ' '^LK3 ' '^LK4 ' '^LK5 ' '^LK6 ' \
            '^RT1 ' '^RT2 ' '^RT3 ' '^RT4 ' '^RT5 ' '^RT6 ' \
            '^CU1 ' '^CU2 ' '^CU3 ' '^CU4 ' '^CU5 ' '^CU6 ' \
-           '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' '^OF7 ' \
+           '^OF1 ' '^OF2 ' '^OF3 ' '^OF4 ' '^OF5 ' '^OF6 ' '^OF7 ' '^OF8 ' \
            '^RQ1 ' '^RF1 ' \
            '^HL1 ' '^HL2 ' '^HL3 ' '^HL4 ' '^IR1 ' '^MG1 ' '^MG2 ' \
            '^CR1 ' '^CR2 ' '^CR3 ' '^CR4 ' '^CR5 ' '^CR6 ' '^CR7 ' \

@@ -52,6 +52,11 @@ use crate::{NodeError, Npub, Result};
 /// doubles up to [`OFFER_RETRY_CAP_S`].
 pub const OFFER_RETRY_S: u64 = 600;
 pub const OFFER_RETRY_CAP_S: u64 = 86_400;
+/// The least time between two answers to a peer's repeated offers (seconds):
+/// below [`OFFER_RETRY_S`], so that each of its own repeats gets one.
+const OFFER_ANSWER_S: u64 = 300;
+/// A peer heard on its lane this lately has my offer (`answer_repeat`).
+const HEARD_LATELY_MS: u64 = 60_000;
 /// An offer unanswered this long after the first one expires (seconds; a
 /// link request's lifetime, spec §6.5): its lane slot and key are freed and
 /// the member gets no new offer until a fresh offer is due (patch C2b).
@@ -468,9 +473,26 @@ impl Node {
         self.try_complete(&author, now)
     }
 
-    /// A peer that offers again has not got my offer: it gets it again
-    /// (once per offer it sends).
+    /// A peer that offers again has not got my offer: it gets it again. Not
+    /// one heard on its lane in the last minute, which reaches a lane of mine
+    /// and so has it; and one answer in [`OFFER_ANSWER_S`] at most, for the
+    /// time before the first datagram between us. An answer looks like a
+    /// repeat to a peer that has my offer already: without these two limits
+    /// two peers answered each other's answers with no end.
     fn answer_repeat(&mut self, p: &PeerLaneRow, group: &[u8], now: u64) -> Result<()> {
+        if self
+            .link
+            .heard_after(&p.npub, now.saturating_sub(HEARD_LATELY_MS))
+        {
+            self.bump("offer_repeat_known");
+            return Ok(());
+        }
+        self.offers_answered
+            .retain(|_, at| now.saturating_sub(*at) < OFFER_ANSWER_S * 1000 && *at <= now);
+        if self.offers_answered.contains_key(&p.npub) {
+            self.bump("offer_repeat_too_soon");
+            return Ok(());
+        }
         let keys = self.dest(p.local_id)?.keys.clone();
         let card = self.card_for(&keys, now)?;
         let offer = Offer {
@@ -487,6 +509,7 @@ impl Node {
             content,
         );
         self.send_app_event(group, &ev, now)?;
+        self.offers_answered.insert(p.npub, now);
         self.bump("offer_repeat_answered");
         Ok(())
     }
