@@ -110,7 +110,7 @@ the kept `CONNECTION_CLOSE`, what counts for the 180 s and what does not. The ro
 | | What | Result |
 |---|---|---|
 | E13.1 | Crate `inim-stream`: the plane without I/O, keys, ceilings, congestion control; headers with vectors in `inim-wire`; tests on a path in memory, the scenes of the model above among them; workflow `inim-stream`: RustSec, Android arm64, Windows. Not used by `inimd` yet | **written** (§5); S2, S3, S8 in part, S13's builds and unit tests |
-| E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | |
+| E13.2 | Delay, loss, bottleneck and "lose N in a row" as a hook of the fork's test image (`INIM_TEST_HOOKS` only) | **written** (§6): fork patch `0042`, rows TP1–TP10 |
 | E13.3 | Ports 0 and 1, the second queue, A10, A11, E12 in `inim-transport`; a test program with a lane's options | |
 | E13.4 | The rows S1–S12, S15–S17 as a part of `p4` or a job of its own, by its time | the settings of §7.11 decided |
 | E13.5 | S13 on SSU2 and the two platforms, S14 between two runners of `real-net` | ADR-026's open points closed |
@@ -207,3 +207,61 @@ The table again: `INIM_STREAM_RUNS=16 cargo test --release -p inim-stream --test
   `network_changed` for `network.changed`; to forget a contact the plane is dropped.
 - `expect` is set by whoever waits for an answer or for the bytes of types 1 and 5.
 - One `Budget` a lane, one `Places` a profile.
+
+## 6. E13.2 — a stand that delays and loses
+
+The routers of the stand run on one machine: a message comes at once and is never lost. Fork
+patch `0042` gives every tunnel a way of its own, in the test-hook image only. The option
+`inim.test.path=<file>` names a file that is read again when it changes, so a row can take the
+network away or lose the next 450 messages while a transfer runs. Its words are at the top of
+`libi2pd/TestPath.h`.
+
+**Where it acts.** In `TunnelGateway::SendBuffer`. Every tunnel message passes it once at the
+first router of an outbound and once at the first router of an inbound tunnel, so twice
+on its way to the contact and four times there and back. The research hook of §2 sat in the
+Destination and gave all its messages one queue. Here each tunnel has its own, as in I2P, and
+what the router sends for itself (tunnel tests, LeaseSets, lookups) waits and is lost with the
+rest: a tunnel that is bad enough is replaced, as it would be.
+
+**What a tunnel can have**, one by one or together:
+
+| | Why |
+|---|---|
+| delay, jitter, a speed and a queue as long as a given time | the paths of §2 |
+| tunnels that differ, by up to a given factor | a transfer changes its tunnels every ten minutes and more often after `0037` |
+| others' traffic: the speed changes, by up to a factor both ways, every so many seconds | `Rounds` has to give way and to come back |
+| losses in bursts, the share as before | one lost message is one lost packet, half of half a second is something else to a congestion control |
+| standing still for some seconds | a router with much to do; `0037` and the 180 s look at silence |
+| "lose the next N", "away" | rows S7, S16 |
+| a Java router's rule | below |
+
+**A Java router has no queue for a tunnel.** `SyntheticREDQueue` drops by what would wait if
+the tunnel had only its share: 24 to 37 KB/s in a router that gives others 48 to 128 KB/s, a
+quarter of what a faster one gives (32 KB/s and more), 85 KB/s and more from 2 MB/s on
+(`TunnelDispatcher.getMaxPerTunnelBandwidth`). `TestRed` is that rule: given the same 160 000
+messages in 16 kinds of load it and the class of the Java router took the same decision each
+time. The rule is milder than the share says:
+
+| Load, in shares | 1 | 1.2 | 2 | 4 |
+|---|---|---|---|---|
+| passes | all | 99.8 % | 92 % | 73 % |
+
+So there a way shows no delay before it loses, and a download that takes more than its share
+gets it, with losses. `Rounds` looks at both. How much of the network is Java's is counted in
+`real-net` before E13.4 decides on it.
+
+**The line out of the router.** On loopback a socket takes everything at once, the queue of
+an NTCP2 session never grows, and "no session was closed for its queue" (S10, S17) would
+always hold. `line` gives all NTCP2 sessions of a router one speed. Five downloads without
+the common ceiling over 60 KB/s: an NTCP2 session was closed for more than 500 waiting
+messages, five times in 75 s.
+
+**First look**, four routers, the path *usual*, the research prototype of §1: connected after
+1.53 s as in §2; 2 MiB with 0 / 5 / 10 % more loss in 28 / 30 / 36 s (§2: 30 / 30 / 32); 4 MiB
+from a web server 48 s (43).
+
+**Ready paths** in `i2pd-fork/scripts/paths`: `usual`, `bad`, `slow` as in the matrix;
+`usual-others` and `slow-others` with tunnels that differ and others' traffic; `usual-bursts`
+and `bad-bursts`; `java-35` and `java-85`; `line`. The rows of the matrix are judged on the
+paths they name. The others tell whether the settings of §7.11 hold where the
+model has not been.

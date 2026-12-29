@@ -134,6 +134,10 @@ A patch keeps its number for good; a missing number is in the base (below).
 - `0041` — the I2CP server's thread stops before its sessions are closed; unit test. The
   fault is in upstream's 3.0.0.1; belongs in i2pd-hardened, where `SAMBridge::Stop` and
   `BOBCommandChannel::Stop` have the same order (INIM builds neither).
+- `0042` — what tunnels of a real network do to a message, test-only (`INIM_TEST_HOOKS`);
+  unit test. Not for upstream. On a rebase: every tunnel message has to pass
+  `TunnelGateway::SendBuffer`, and an NTCP2 frame counts as sent in
+  `NTCP2Session::HandleNextFrameSent` alone.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.

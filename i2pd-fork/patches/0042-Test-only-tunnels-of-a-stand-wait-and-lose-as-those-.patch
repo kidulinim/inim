@@ -1,0 +1,1125 @@
+From 52df0e981da807b80b66f63acc6bbd309c20aa26 Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 12:35:25 +0000
+Subject: [PATCH] Test only: tunnels of a stand wait and lose as those of the
+ network do
+
+INIM fork patch 0042 (experiment E-13, step E13.2). INIM_TEST_HOOKS builds only.
+
+A stand's routers are all on one machine: a message comes at once and is never
+lost, so nothing measured there says how a transfer does in I2P. With the option
+inim.test.path=<file> every tunnel gets a way of its own: a delay, the speed of
+its narrowest place and a queue before it, others' traffic that changes the
+speed, loss one by one or in bursts, times when everything stands still, "lose
+the next N", and the rule by which a Java router drops the messages of one
+tunnel without a queue. The file is read again when it changes.
+
+It acts in TunnelGateway::SendBuffer, which every tunnel message passes once, at
+the first router of an outbound and of an inbound tunnel; so the router's own
+messages wait and are lost, too, and tunnels are tested and replaced as in the
+network. The model is in TestPath.h without a clock or a thread.
+
+`line`: the way out of the router, for all NTCP2 sessions together. A frame counts
+as sent when the line has sent it. On loopback a socket takes everything at once,
+and "no session was closed for its queue" (NTCP2_MAX_OUTGOING_QUEUE_SIZE) proved
+nothing there. Now five downloads without a ceiling over 60 KB/s close it.
+
+The Java rule is net.i2p.util.SyntheticREDQueue with factor 1. Both were given
+the same 160 000 messages, 16 loads at 35 and 85 KB/s: not one decision differs.
+
+In a regular build nothing of it is there: no option, no TestPaths, the three
+places that call it are the code they were.
+
+tests/test-path: TP1-TP7 in both builds, TP8-TP10 with INIM_TEST_HOOKS over a
+running router's tunnels.
+---
+ libi2pd/Config.cpp        |   1 +
+ libi2pd/NTCP2.cpp         |  23 +++
+ libi2pd/NTCP2.h           |   3 +
+ libi2pd/TestPath.cpp      | 164 +++++++++++++++++
+ libi2pd/TestPath.h        | 350 ++++++++++++++++++++++++++++++++++++
+ libi2pd/Tunnel.cpp        |   7 +
+ libi2pd/TunnelGateway.cpp |  15 ++
+ libi2pd/TunnelGateway.h   |   6 +
+ tests/Makefile            |   5 +
+ tests/test-path.cpp       | 368 ++++++++++++++++++++++++++++++++++++++
+ 10 files changed, 942 insertions(+)
+ create mode 100644 libi2pd/TestPath.cpp
+ create mode 100644 libi2pd/TestPath.h
+ create mode 100644 tests/test-path.cpp
+
+diff --git a/libi2pd/Config.cpp b/libi2pd/Config.cpp
+index eaf97652..0f3b6e08 100644
+--- a/libi2pd/Config.cpp
++++ b/libi2pd/Config.cpp
+@@ -245,6 +245,7 @@ namespace config {
+ 			("inim.test.keyring", value<std::string>()->default_value(""),     "TEST ONLY: path to a key-ring preload file applied at destination start (E-1)")
+ 			("inim.test.keyremove", value<std::string>()->default_value(""),  "TEST ONLY: trigger-file path polled by the test-only key-removal watcher (E-1 cases 4/5)")
+ 			("inim.test.allowlistctl", value<std::string>()->default_value(""), "TEST ONLY: trigger-file path for live F-4 allowlist add/remove (F-4 stand cases)")
++			("inim.test.path", value<std::string>()->default_value(""),        "TEST ONLY: file with what this router's tunnels do to a message: delay, loss, speed (E-13), see TestPath.h")
+ 		;
+ #endif
+ 
+diff --git a/libi2pd/NTCP2.cpp b/libi2pd/NTCP2.cpp
+index 02af8ab5..fd78741d 100644
+--- a/libi2pd/NTCP2.cpp
++++ b/libi2pd/NTCP2.cpp
+@@ -25,6 +25,9 @@
+ #include "util.h"
+ #include "Socks5.h"
+ #include "NTCP2.h"
++#ifdef INIM_TEST_HOOKS
++#include "TestPath.h"
++#endif
+ 
+ #if defined(__linux__) && !defined(_NETINET_IN_H)
+ 	#include <linux/in6.h>
+@@ -1519,6 +1522,26 @@ namespace transport
+ 
+ 	void NTCP2Session::HandleNextFrameSent (const boost::system::error_code& ecode, std::size_t bytes_transferred)
+ 	{
++#ifdef INIM_TEST_HOOKS
++		// INIM test-only: a slow line out of this router. The frame counts as sent when
++		// the line has sent it, and meanwhile the queue grows as it does behind a full socket
++		if (!ecode && !m_IsLineHeld)
++		{
++			auto wait = i2p::tunnel::TestPaths::Get ().HoldLine (bytes_transferred);
++			if (wait > 0)
++			{
++				m_IsLineHeld = true;
++				auto timer = std::make_shared<boost::asio::steady_timer> (m_Server.GetService (),
++					std::chrono::microseconds ((int64_t)(wait*1000)));
++				timer->async_wait ([s = shared_from_this (), timer, bytes_transferred](const boost::system::error_code& ec)
++					{
++						s->HandleNextFrameSent (ec, bytes_transferred);
++						s->m_IsLineHeld = false;
++					});
++				return;
++			}
++		}
++#endif
+ 		m_IsSending = false;
+ 		delete[] m_NextSendBuffer; m_NextSendBuffer = nullptr;
+ 
+diff --git a/libi2pd/NTCP2.h b/libi2pd/NTCP2.h
+index 49da4d5f..6c6e5dee 100644
+--- a/libi2pd/NTCP2.h
++++ b/libi2pd/NTCP2.h
+@@ -248,6 +248,9 @@ namespace transport
+ 			i2p::I2NPMessagesHandler m_Handler;
+ 
+ 			bool m_IsSending, m_IsReceiving;
++#ifdef INIM_TEST_HOOKS
++			bool m_IsLineHeld = false; // INIM test-only, see TestPath.h
++#endif
+ 			std::list<std::shared_ptr<I2NPMessage> > m_SendQueue;
+ 			uint64_t m_NextRouterInfoResendTime; // seconds since epoch
+ 
+diff --git a/libi2pd/TestPath.cpp b/libi2pd/TestPath.cpp
+new file mode 100644
+index 00000000..89b604f9
+--- /dev/null
++++ b/libi2pd/TestPath.cpp
+@@ -0,0 +1,164 @@
++#include "TestPath.h"
++
++#ifdef INIM_TEST_HOOKS
++
++#include <chrono>
++#include <fstream>
++#include <iterator>
++#include <vector>
++#include "Log.h"
++#include "Transports.h"
++
++namespace i2p
++{
++namespace tunnel
++{
++	const auto TEST_PATH_FILE_INTERVAL = std::chrono::milliseconds (200);
++	const double TEST_PATH_LOG_INTERVAL = 10000; // ms, a tunnel's counters
++
++	static double Now ()
++	{
++		return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
++	}
++
++	TestPaths& TestPaths::Get ()
++	{
++		static TestPaths paths;
++		return paths;
++	}
++
++	void TestPaths::Start (const std::string& file)
++	{
++		if (file.empty () || m_IsRunning) return;
++		m_File = file; m_Text.clear ();
++		m_IsRunning = true;
++		ReadFile (); // the first tunnel already has it
++		m_Thread = std::thread (&TestPaths::Run, this);
++	}
++
++	void TestPaths::Stop ()
++	{
++		{
++			std::lock_guard<std::mutex> l(m_Mutex);
++			if (!m_IsRunning) return;
++			m_IsRunning = false;
++			m_Config = TestPathConfig ();
++			m_OnTheirWay.clear ();
++		}
++		m_Changed.notify_one ();
++		m_Thread.join ();
++	}
++
++	bool TestPaths::IsOn (bool out)
++	{
++		std::lock_guard<std::mutex> l(m_Mutex);
++		return m_IsRunning && (out ? m_Config.out : m_Config.in).On ();
++	}
++
++	void TestPaths::Send (std::unique_ptr<TestPath>& path, bool out, uint32_t tunnelID,
++		const i2p::data::IdentHash& to, std::list<std::shared_ptr<I2NPMessage> >&& msgs)
++	{
++		auto now = Now ();
++		bool sooner = false;
++		std::string counters;
++		{
++			std::lock_guard<std::mutex> l(m_Mutex);
++			if (!m_IsRunning) return;
++			auto& o = out ? m_Config.out : m_Config.in;
++			if (!path) path = std::make_unique<TestPath> (m_Config.seed*1000003 + m_NumPaths++);
++			for (auto& it: msgs)
++			{
++				if (o.lose && !o.away)
++				{
++					o.lose--;
++					path->Lost (TestPath::eLose);
++					continue;
++				}
++				auto at = path->Pass (o, now, it->GetLength ());
++				if (at < 0) continue;
++				sooner |= m_OnTheirWay.empty () || at < m_OnTheirWay.begin ()->first;
++				m_OnTheirWay.insert ({ at, { to, std::move (it) } });
++			}
++			if (path->m_Logged < 0) path->m_Logged = now;
++			else if (now - path->m_Logged > TEST_PATH_LOG_INTERVAL)
++			{
++				path->m_Logged = now;
++				counters = path->ToString ();
++			}
++		}
++		if (sooner) m_Changed.notify_one ();
++		if (!counters.empty ())
++			LogPrint (eLogInfo, "TestPath: ", out ? "out " : "in ", tunnelID, " ", counters);
++	}
++
++	double TestPaths::HoldLine (size_t size)
++	{
++		std::lock_guard<std::mutex> l(m_Mutex);
++		if (!m_IsRunning || m_Config.line <= 0) return 0;
++		auto now = Now ();
++		m_LineFree = std::max (m_LineFree, now) + size/m_Config.line;
++		return m_LineFree - now;
++	}
++
++	void TestPaths::ReadFile ()
++	{
++		std::ifstream f(m_File);
++		if (!f) return; // not there yet, or being replaced: what was read stays
++		std::string text ((std::istreambuf_iterator<char> (f)), std::istreambuf_iterator<char> ());
++		if (text == m_Text) return;
++		m_Text = text;
++		TestPathConfig config;
++		std::istringstream s(text);
++		std::string error;
++		if (!ParseTestPath (s, config, error))
++		{
++			LogPrint (eLogError, "TestPath: ", m_File, " refused, ", error);
++			return;
++		}
++		{
++			std::lock_guard<std::mutex> l(m_Mutex);
++			m_Config = config;
++		}
++		LogPrint (eLogInfo, "TestPath: ", m_File, " read, out ", config.out.On () ? "on" : "off",
++			", in ", config.in.On () ? "on" : "off", ", line ", config.line);
++	}
++
++	void TestPaths::Run ()
++	{
++		auto next = std::chrono::steady_clock::now () + TEST_PATH_FILE_INTERVAL;
++		std::unique_lock<std::mutex> l(m_Mutex);
++		while (m_IsRunning)
++		{
++			std::vector<std::pair<i2p::data::IdentHash, std::list<std::shared_ptr<I2NPMessage> > > > due;
++			for (auto now = Now (); !m_OnTheirWay.empty () && m_OnTheirWay.begin ()->first <= now;)
++			{
++				auto it = m_OnTheirWay.begin ();
++				if (due.empty () || !(due.back ().first == it->second.to))
++					due.push_back ({ it->second.to, {} });
++				due.back ().second.push_back (std::move (it->second.msg));
++				m_OnTheirWay.erase (it);
++			}
++			if (!due.empty () || std::chrono::steady_clock::now () >= next)
++			{
++				l.unlock ();
++				for (auto& it: due)
++					i2p::transport::transports.SendMessages (it.first, std::move (it.second));
++				if (std::chrono::steady_clock::now () >= next)
++				{
++					ReadFile ();
++					next = std::chrono::steady_clock::now () + TEST_PATH_FILE_INTERVAL;
++				}
++				l.lock ();
++				continue; // others may be due by now
++			}
++			auto until = next;
++			if (!m_OnTheirWay.empty ())
++				until = std::min (until, std::chrono::steady_clock::now () +
++					std::chrono::microseconds ((int64_t)((m_OnTheirWay.begin ()->first - Now ())*1000) + 1));
++			m_Changed.wait_until (l, until);
++		}
++	}
++}
++}
++
++#endif
+diff --git a/libi2pd/TestPath.h b/libi2pd/TestPath.h
+new file mode 100644
+index 00000000..c323b6fe
+--- /dev/null
++++ b/libi2pd/TestPath.h
+@@ -0,0 +1,350 @@
++#ifndef TEST_PATH_H_
++#define TEST_PATH_H_
++
++// INIM fork, test-only (INIM_TEST_HOOKS builds only): what tunnels of a real
++// network do to a message, for a stand whose routers are all on one machine
++// (experiment E-13). A tunnel message passes the gateway of its tunnel once, at
++// the first router of an outbound and of an inbound tunnel, so that is where it
++// waits or is lost. Each tunnel has a queue, a delay and a speed of its own, and
++// everything of the router goes through them, its own messages too.
++//
++// This header is the model and the parser: no thread, no clock, no socket.
++// TestPath.cpp has those, and is empty in a regular build.
++//
++// The file (`inim.test.path=<file>`), read again whenever it changes:
++//
++//   seed 7                      # of all random numbers
++//   line 100                    # KB/s of the way out of this router over
++//                               # NTCP2, all sessions together
++//   out delay 350 jitter 20 spread 2 rate 200 queue 3000 loss 0.5 burst 500
++//   in  delay 350 vary 4 15000 red 35 stall 5000 20000
++//   out lose 40                 # the next 40 messages, once
++//   in  away                    # nothing passes
++//
++// `out`: tunnels this router begins for itself; `in`: inbound tunnels of others
++// that begin here. A direction without a line is left alone. A way from one node
++// to the other passes one of each, a way there and back two of each.
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <istream>
++#include <random>
++#include <sstream>
++#include <string>
++#ifdef INIM_TEST_HOOKS
++#include <condition_variable>
++#include <list>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <thread>
++#include "I2NPProtocol.h"
++#include "Identity.h"
++#endif
++
++namespace i2p
++{
++namespace tunnel
++{
++	struct TestPathOptions
++	{
++		double delay = 0; // ms, of the shortest tunnel
++		double jitter = 0; // ms on top, mean; a message never overtakes another of its tunnel
++		double spread = 1; // tunnels differ in delay, and in speed, by up to this factor
++		double rate = 0; // KB/s of the narrowest place, 0: none
++		double queue = 12000; // ms a message may wait there, else it is lost
++		double vary = 1, varyEvery = 0; // others' traffic: that speed changes by up to this factor both ways, every so many ms on average
++		double loss = 0; // percent
++		double burst = 0, dense = 50; // the losses come together: for so many ms on average this percentage is lost
++		double red = 0; // KB/s a Java router lets a tunnel have: over it it drops, and nothing waits
++		double stall = 0, stallEvery = 0; // everything stands still for up to so many ms, every so many ms on average
++		uint32_t lose = 0; // so many are lost now
++		bool away = false;
++
++		bool On () const
++		{
++			return away || lose || delay > 0 || jitter > 0 || rate > 0 || loss > 0 || red > 0 || stall > 0;
++		}
++	};
++
++	struct TestPathConfig
++	{
++		uint64_t seed = 1;
++		double line = 0; // KB/s
++		TestPathOptions out, in;
++	};
++
++	// All or nothing: false, with the reason in `error`, for anything not known.
++	inline bool ParseTestPath (std::istream& s, TestPathConfig& config, std::string& error)
++	{
++		TestPathConfig c;
++		std::string line;
++		int n = 0;
++		while (std::getline (s, line))
++		{
++			n++;
++			line = line.substr (0, line.find ('#'));
++			std::istringstream words (line);
++			std::string word;
++			if (!(words >> word)) continue;
++			auto bad = [&](const std::string& what) { error = "line " + std::to_string (n) + ": " + what; return false; };
++			auto number = [&](double& v, double least, double most)
++			{
++				return (words >> v) && v >= least && v <= most; // not a number is neither
++			};
++			double v = 0;
++			if (word == "seed")
++			{
++				if (!(words >> c.seed)) return bad ("seed");
++			}
++			else if (word == "line")
++			{
++				if (!number (c.line, 0, 1e6)) return bad ("line");
++			}
++			else if (word == "out" || word == "in")
++			{
++				auto& o = word == "out" ? c.out : c.in;
++				while (words >> word)
++				{
++					bool ok = false;
++					if (word == "delay") ok = number (o.delay, 0, 60000);
++					else if (word == "jitter") ok = number (o.jitter, 0, 60000);
++					else if (word == "spread") ok = number (o.spread, 1, 100);
++					else if (word == "rate") ok = number (o.rate, 0, 1e6);
++					else if (word == "queue") ok = number (o.queue, 0, 600000);
++					else if (word == "vary") ok = number (o.vary, 1, 100) && number (o.varyEvery, 1, 1e7);
++					else if (word == "loss") ok = number (o.loss, 0, 100);
++					else if (word == "burst") ok = number (o.burst, 0, 1e6);
++					else if (word == "dense") ok = number (o.dense, 1, 100);
++					else if (word == "red") ok = number (o.red, 0, 1e6);
++					else if (word == "stall") ok = number (o.stall, 0, 600000) && number (o.stallEvery, 1, 1e7);
++					else if (word == "lose")
++					{
++						ok = number (v, 0, 1e6);
++						if (ok) o.lose = (uint32_t)v;
++					}
++					else if (word == "away") ok = o.away = true;
++					if (!ok) return bad (word);
++				}
++				if (o.burst > 0 && o.loss >= o.dense) return bad ("loss has to be less than dense");
++			}
++			else
++				return bad (word);
++			if (words >> word) return bad (word);
++		}
++		config = c;
++		return true;
++	}
++
++	// The rule by which a Java router drops the messages of one tunnel (I2P
++	// 2.10, net.i2p.util.SyntheticREDQueue, asked by TunnelDispatcher with factor
++	// 1), decision for decision: it keeps no queue. Every half second it reckons
++	// what would wait if the tunnel had only its share, smoothed twice. If that is
++	// more than the share of a thirteenth of a second it drops up to one in fifty,
++	// if it is more than that of a third, everything until it is less. So a tunnel
++	// gets well over its share: of four times the share that comes, three pass.
++	class TestRed
++	{
++		public:
++
++			// `chance`: a random number of [0, 1)
++			bool Pass (double rate, double now, double size, double chance)
++			{
++				double share = rate*1000; // bytes a second
++				if (m_Time < 0) { m_Time = now; m_New = size; return true; }
++				if (now - m_Time > STEP) Reckon (now, rate);
++				if (m_Smooth > share/3) { m_Count = 0; return false; }
++				if (m_Smooth > share/13)
++				{
++					m_Count++;
++					double p = size/1024*0.02*(m_Smooth - share/13)/(share/3 - share/13);
++					if (chance < p/(1 - m_Count*p)) { m_Count = 0; return false; }
++					m_Count = -1;
++				}
++				m_New += size;
++				return true;
++			}
++
++		private:
++
++			static constexpr double STEP = 500;
++
++			static double Smooth (double a, double b) { return (7*a + b)/8; }
++
++			void Decay (double ms, double rate)
++			{
++				m_Queue = std::max (0.0, m_Queue - ms*rate);
++				m_Smooth = Smooth (m_Smooth, m_Queue);
++			}
++
++			void Reckon (double now, double rate)
++			{
++				double dt = now - m_Time;
++				if (dt > 2*STEP)
++				{
++					int n = std::min (int (dt/STEP) - 1, 16);
++					for (int i = 0; i < n && m_Smooth > 0; i++) Decay (STEP, rate);
++					dt -= n*STEP;
++				}
++				if (m_New > 0)
++				{
++					m_Queue = Smooth (m_Queue, std::max (0.0, m_New - dt*rate));
++					m_Smooth = Smooth (m_Smooth, m_Queue);
++					m_New = 0;
++				}
++				else
++					Decay (dt, rate);
++				m_Time = now;
++			}
++
++			double m_Time = -1, m_New = 0, m_Queue = 0, m_Smooth = 0;
++			int m_Count = -1;
++	};
++
++	// One tunnel. The time is in ms from any beginning.
++	class TestPath
++	{
++		public:
++
++			enum Fate { ePassed, eAway, eLose, eRed, eLoss, eQueue, eNumFates };
++
++			explicit TestPath (uint64_t seed): m_Rng (seed)
++			{
++				m_Far = Chance (); m_Slow = Chance ();
++			}
++
++			// When a message that comes now leaves the tunnel, or a negative number:
++			// it is lost.
++			double Pass (const TestPathOptions& o, double now, size_t size)
++			{
++				if (o.away) return Lost (eAway);
++				if (o.red > 0 && !m_Red.Pass (o.red, now, size, Chance ())) return Lost (eRed);
++				if (o.loss > 0 && Chance ()*100 < LossNow (o, now)) return Lost (eLoss);
++				double start = std::max (now, m_Free);
++				if (o.stall > 0 && o.stallEvery > 0)
++				{
++					if (m_StallAt < 0) m_StallAt = now + Exp (o.stallEvery);
++					while (start >= m_StallAt)
++					{
++						start = std::max (start, m_StallAt + Chance ()*o.stall);
++						m_StallAt = start + Exp (o.stallEvery);
++					}
++				}
++				if (start - now > o.queue) return Lost (eQueue);
++				double left = start;
++				if (o.rate > 0) left += size/(o.rate*Speed (o, start));
++				m_Free = left;
++				m_Fates[ePassed]++;
++				m_Waited += start - now;
++				m_MostWaited = std::max (m_MostWaited, start - now);
++				left += o.delay*std::pow (o.spread, m_Far);
++				if (o.jitter > 0) left += Exp (o.jitter);
++				m_Last = std::max (m_Last, left);
++				return m_Last;
++			}
++
++			double Lost (Fate fate) { m_Fates[fate]++; return -1; }
++
++			uint64_t GetNum (Fate fate) const { return m_Fates[fate]; }
++			double GetMeanWaited () const { return m_Fates[ePassed] ? m_Waited/m_Fates[ePassed] : 0; }
++			double GetMostWaited () const { return m_MostWaited; }
++
++			double m_Logged = -1; // of TestPaths
++
++			std::string ToString () const
++			{
++				static const char * const names[] = { "passed=", " away=", " lose=", " red=", " loss=", " queue=" };
++				std::string s;
++				for (int i = 0; i < eNumFates; i++)
++					s += names[i] + std::to_string (m_Fates[i]);
++				return s + " waited_ms=" + std::to_string ((int)GetMeanWaited ()) + "/" + std::to_string ((int)m_MostWaited);
++			}
++
++		private:
++
++			double Chance () { return std::generate_canonical<double, 53> (m_Rng); }
++			double Exp (double mean) { return -std::log (1 - Chance ())*mean; }
++
++			// percent that is lost now
++			double LossNow (const TestPathOptions& o, double now)
++			{
++				if (o.burst <= 0) return o.loss;
++				double quiet = o.burst*(o.dense/o.loss - 1); // so that `loss` is lost of all
++				if (m_TurnAt < 0) m_TurnAt = now + Exp (quiet);
++				while (now >= m_TurnAt)
++				{
++					m_InBurst = !m_InBurst;
++					m_TurnAt += Exp (m_InBurst ? o.burst : quiet);
++				}
++				return m_InBurst ? o.dense : 0;
++			}
++
++			// of this tunnel, of 1
++			double Speed (const TestPathOptions& o, double now)
++			{
++				if (o.vary > 1 && o.varyEvery > 0)
++				{
++					if (m_VaryAt < 0) m_VaryAt = now;
++					while (now >= m_VaryAt)
++					{
++						m_Others = std::pow (o.vary, 2*Chance () - 1);
++						m_VaryAt += Exp (o.varyEvery);
++					}
++				}
++				else
++					m_Others = 1;
++				return m_Others/std::pow (o.spread, m_Slow);
++			}
++
++			std::mt19937_64 m_Rng;
++			double m_Far, m_Slow; // of [0, 1): where between the best and the worst
++			TestRed m_Red;
++			double m_Free = 0, m_Last = 0, m_StallAt = -1, m_TurnAt = -1, m_VaryAt = -1, m_Others = 1;
++			bool m_InBurst = false;
++			std::array<uint64_t, eNumFates> m_Fates {};
++			double m_Waited = 0, m_MostWaited = 0;
++	};
++
++#ifdef INIM_TEST_HOOKS
++	// The paths of this router's tunnels: the file, the clock and the thread that
++	// sends each message on when it leaves its tunnel. Without the option
++	// `inim.test.path` there is none of it and nothing changes.
++	class TestPaths
++	{
++		public:
++
++			static TestPaths& Get ();
++
++			void Start (const std::string& file);
++			void Stop (); // what is still on its way is gone
++			bool IsOn (bool out);
++			// `path` is the tunnel's own, made at its first message
++			void Send (std::unique_ptr<TestPath>& path, bool out, uint32_t tunnelID,
++				const i2p::data::IdentHash& to, std::list<std::shared_ptr<I2NPMessage> >&& msgs);
++			// ms until the way out of the router has sent these too
++			double HoldLine (size_t size);
++
++		private:
++
++			TestPaths () = default;
++			void Run ();
++			void ReadFile ();
++
++			struct Message { i2p::data::IdentHash to; std::shared_ptr<I2NPMessage> msg; };
++
++			std::string m_File, m_Text;
++			std::thread m_Thread;
++			std::mutex m_Mutex;
++			std::condition_variable m_Changed;
++			bool m_IsRunning = false;
++			TestPathConfig m_Config;
++			uint64_t m_NumPaths = 0;
++			std::multimap<double, Message> m_OnTheirWay; // of one time in the order they came
++			double m_LineFree = 0;
++	};
++#endif
++}
++}
++
++#endif
+diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
+index 2bfd7352..2c067272 100644
+--- a/libi2pd/Tunnel.cpp
++++ b/libi2pd/Tunnel.cpp
+@@ -606,6 +606,10 @@ namespace tunnel
+ 
+ 	void Tunnels::Start ()
+ 	{
++#ifdef INIM_TEST_HOOKS
++		std::string testPath; i2p::config::GetOption ("inim.test.path", testPath);
++		TestPaths::Get ().Start (testPath);
++#endif
+ 		m_IsRunning = true;
+ 		m_Thread = new std::thread (std::bind (&Tunnels::Run, this));
+ 		m_TransitTunnels.Start ();
+@@ -613,6 +617,9 @@ namespace tunnel
+ 
+ 	void Tunnels::Stop ()
+ 	{
++#ifdef INIM_TEST_HOOKS
++		TestPaths::Get ().Stop ();
++#endif
+ 		m_TransitTunnels.Stop ();
+ 		m_IsRunning = false;
+ 		m_Queue.WakeUp ();
+diff --git a/libi2pd/TunnelGateway.cpp b/libi2pd/TunnelGateway.cpp
+index a20f42ef..af81eea8 100644
+--- a/libi2pd/TunnelGateway.cpp
++++ b/libi2pd/TunnelGateway.cpp
+@@ -14,6 +14,9 @@
+ #include "Transports.h"
+ #include "util.h"
+ #include "TunnelGateway.h"
++#ifdef INIM_TEST_HOOKS
++#include "TransitTunnel.h"
++#endif
+ 
+ namespace i2p
+ {
+@@ -239,6 +242,18 @@ namespace tunnel
+ 			m_NumSentBytes += TUNNEL_DATA_MSG_SIZE;
+ 		}
+ 		m_Buffer.ClearTunnelDataMsgs ();
++#ifdef INIM_TEST_HOOKS
++		// INIM test-only: a tunnel of a stand waits and loses like one of the network
++		{
++			bool out = !dynamic_cast<const TransitTunnel *> (&m_Tunnel);
++			if (TestPaths::Get ().IsOn (out))
++			{
++				TestPaths::Get ().Send (m_TestPath, out, m_Tunnel.GetNextTunnelID (),
++					m_Tunnel.GetNextIdentHash (), std::move (newTunnelMsgs));
++				return;
++			}
++		}
++#endif
+ 		// send
+ 		if (!m_Sender) m_Sender = std::make_unique<TunnelTransportSender>();
+ 		m_Sender->SendMessagesTo (m_Tunnel.GetNextIdentHash (), std::move (newTunnelMsgs));
+diff --git a/libi2pd/TunnelGateway.h b/libi2pd/TunnelGateway.h
+index 6fea4e86..50a9d7d1 100644
+--- a/libi2pd/TunnelGateway.h
++++ b/libi2pd/TunnelGateway.h
+@@ -16,6 +16,9 @@
+ #include <random>
+ #include "I2NPProtocol.h"
+ #include "TunnelBase.h"
++#ifdef INIM_TEST_HOOKS
++#include "TestPath.h"
++#endif
+ 
+ namespace i2p
+ {
+@@ -62,6 +65,9 @@ namespace tunnel
+ 			TunnelGatewayBuffer m_Buffer;
+ 			size_t m_NumSentBytes;
+ 			std::unique_ptr<TunnelTransportSender> m_Sender;
++#ifdef INIM_TEST_HOOKS
++			std::unique_ptr<TestPath> m_TestPath; // of this tunnel, see TestPath.h
++#endif
+ 	};
+ }
+ }
+diff --git a/tests/Makefile b/tests/Makefile
+index d063fcae..27d6506e 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -32,6 +32,7 @@ TESTS = \
+ 	test-open-hash \
+ 	test-tunnel-build-path \
+ 	test-queue-wait \
++	test-path \
+ 	test-netdb \
+ 	test-hidden-router \
+ 	test-first-routers \
+@@ -205,6 +206,10 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
+ test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0042: what tunnels of a stand do to a message (E-13)
++test-path: test-path.cpp ../libi2pd/TestPath.h $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $< $(LIBI2PD) $(LDLIBS)
++
+ # INIM fork F-13: netdb.put and netdb.get, the search for the nearest floodfills and the
+ # control channel's operations against simulated floodfills (libi2pdclient)
+ test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+diff --git a/tests/test-path.cpp b/tests/test-path.cpp
+new file mode 100644
+index 00000000..d8228729
+--- /dev/null
++++ b/tests/test-path.cpp
+@@ -0,0 +1,368 @@
++// INIM fork patch 0042: what tunnels of a stand do to a message (TestPath.h, experiment E-13;
++// INIM docs/plans/e13-test-matrix.md, rows TP1-TP10)
++//  TP1) the file: every word, comments; anything not known refuses the whole of it;
++//  TP2) delay and speed: when a message leaves, never before one that came earlier;
++//  TP3) the queue is as long as its time, what comes then is lost;
++//  TP4) loss, one by one and in bursts: the same share, half of a burst;
++//  TP5) tunnels differ, others' traffic comes and goes, the same seed gives the same again;
++//  TP6) the rule of a Java router: nothing below its share, a quarter of four times it;
++//  TP7) standing still, "the next N", away;
++// with INIM_TEST_HOOKS, a tunnel of a running router:
++//  TP8) without the option, or without a line for its direction, a message is sent at once;
++//  TP9) with one it comes after the delay, in order, and the file is read again when it changes;
++//  TP10) the line out of the router: what is sent waits for what was sent before it.
++#include <cassert>
++#include <iostream>
++#include <map>
++#include <set>
++#include "TestPath.h"
++#ifdef INIM_TEST_HOOKS
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <stdlib.h>
++#include "Config.h"
++#include "Crypto.h"
++#include "FS.h"
++#include "Log.h"
++#include "RouterContext.h"
++#include "Transports.h"
++#include "Tunnel.h"
++#include "TunnelGateway.h"
++#include "TunnelPool.h"
++#include "TransitTunnel.h"
++#endif
++
++using namespace i2p::tunnel;
++
++static TestPathOptions Out (const std::string& words)
++{
++	std::istringstream s("out " + words);
++	TestPathConfig c;
++	std::string error;
++	bool ok = ParseTestPath (s, c, error);
++	if (!ok) std::cerr << words << ": " << error << std::endl;
++	assert (ok);
++	return c.out;
++}
++
++static bool Refused (const std::string& text, const std::string& reason)
++{
++	std::istringstream s(text);
++	TestPathConfig c;
++	c.seed = 77;
++	std::string error;
++	bool ok = ParseTestPath (s, c, error);
++	return !ok && error == reason && c.seed == 77 && !c.out.On () && !c.in.On ();
++}
++
++#ifdef INIM_TEST_HOOKS
++typedef std::chrono::steady_clock Clock;
++static double Ms (Clock::duration d) { return std::chrono::duration<double, std::milli> (d).count (); }
++
++class Config: public ZeroHopsTunnelConfig
++{
++	public:
++		const i2p::data::IdentHash& GetNextIdentHash () const override { return i2p::context.GetIdentHash (); }
++		const i2p::data::IdentHash& GetLastIdentHash () const override { return i2p::context.GetIdentHash (); }
++};
++
++class End: public InboundTunnel // where the messages come out
++{
++	public:
++		End (): InboundTunnel (std::make_shared<Config> ()) {}
++		void HandleTunnelDataMsg (std::shared_ptr<i2p::I2NPMessage>&& msg) override
++		{
++			std::lock_guard<std::mutex> l(mutex);
++			came.push_back ({ msg->GetPayload ()[1023], Clock::now () });
++		}
++		std::vector<std::pair<int, Clock::time_point> > Take () { std::lock_guard<std::mutex> l(mutex); return std::move (came); }
++		std::mutex mutex;
++		std::vector<std::pair<int, Clock::time_point> > came;
++};
++
++template<typename Base>
++class Begin: public Base // a tunnel of this router, or a transit one, that ends at `End`; numbers its messages
++{
++	public:
++		using Base::Base;
++		void EncryptTunnelMsg (std::shared_ptr<const i2p::I2NPMessage>, std::shared_ptr<i2p::I2NPMessage> out) override
++		{
++			memset (out->GetPayload (), 0, TUNNEL_DATA_MSG_SIZE);
++			out->GetPayload ()[1023] = number++;
++			out->len = out->offset + TUNNEL_DATA_MSG_SIZE + 16;
++		}
++		int number = 0;
++};
++
++static void Write (const std::string& name, const std::string& text)
++{
++	std::ofstream (name + ".new") << text;
++	rename ((name + ".new").c_str (), name.c_str ());
++}
++#endif
++
++int main ()
++{
++	// TP1
++	{
++		std::istringstream s("# a stand\nseed 7\n\nline 100 # KB/s\n"
++			"out delay 350 jitter 20 spread 2 rate 200 queue 3000 vary 4 15000 loss 0.5 burst 500 dense 60\n"
++			"in red 35 stall 5000 20000 lose 40 away\n");
++		TestPathConfig c;
++		std::string error;
++		assert (ParseTestPath (s, c, error));
++		assert (c.seed == 7 && c.line == 100 && c.out.On () && c.in.On ());
++		assert (c.out.delay == 350 && c.out.jitter == 20 && c.out.spread == 2 && c.out.rate == 200 && c.out.queue == 3000 &&
++			c.out.vary == 4 && c.out.varyEvery == 15000 && c.out.loss == 0.5 && c.out.burst == 500 && c.out.dense == 60);
++		assert (c.in.red == 35 && c.in.stall == 5000 && c.in.stallEvery == 20000 && c.in.lose == 40 && c.in.away);
++		std::istringstream nothing("");
++		assert (ParseTestPath (nothing, c, error) && !c.out.On () && !c.in.On () && !c.line);
++		assert (Refused ("seed 1\nover delay 5\n", "line 2: over"));
++		assert (Refused ("out delay\n", "line 1: delay"));
++		assert (Refused ("out delay five\n", "line 1: delay"));
++		assert (Refused ("out delay -5\n", "line 1: delay"));
++		assert (Refused ("out loss 101\n", "line 1: loss"));
++		assert (Refused ("in delay 5\nout vary 4\n", "line 2: vary"));
++		assert (Refused ("out speed 5\n", "line 1: speed"));
++		assert (Refused ("line 5 6\n", "line 1: 6"));
++		assert (Refused ("out loss 50 burst 100\n", "line 1: loss has to be less than dense"));
++		std::cout << "TP1) the file is read whole or not at all" << std::endl;
++	}
++
++	// TP2
++	{
++		auto o = Out ("delay 350 rate 100");
++		TestPath p(1);
++		for (int i = 1; i <= 100; i++) // at once, 1 KB each
++			assert (std::abs (p.Pass (o, 1000, 1000) - (1350 + 10*i)) < 0.01);
++		assert (std::abs (p.Pass (o, 5000, 1000) - 5360) < 0.01); // it has been empty for long
++		assert (p.GetNum (TestPath::ePassed) == 101 && std::abs (p.GetMostWaited () - 990) < 0.01);
++		o = Out ("delay 100 jitter 50");
++		TestPath q(2);
++		double last = 0, sum = 0;
++		int same = 0;
++		for (int i = 0; i < 20000; i++)
++		{
++			auto at = q.Pass (o, i*1000.0, 1000); // far apart: each has its own
++			assert (at >= last && at >= i*1000.0 + 100);
++			sum += at - i*1000.0; last = at;
++		}
++		assert (std::abs (sum/20000 - 150) < 3);
++		for (int i = 0; i < 1000; i++) // close together: held by those before them
++		{
++			auto at = q.Pass (o, 3e7 + i, 1000);
++			assert (at >= last);
++			same += at == last; last = at;
++		}
++		assert (same > 500);
++		std::cout << "TP2) a message comes after the delay and after those before it" << std::endl;
++	}
++
++	// TP3
++	{
++		auto o = Out ("rate 60 queue 3000");
++		TestPath p(3);
++		int passed = 0;
++		for (int i = 0; i < 1000; i++) passed += p.Pass (o, 0, 1000) >= 0;
++		assert (passed == 181 && p.GetNum (TestPath::eQueue) == 1000 - 181); // 3 s of 60 KB, and the one on its way
++		assert (p.Pass (o, 1000, 1000) >= 0); // there is room again
++		std::cout << "TP3) no more waits than the queue has time for" << std::endl;
++	}
++
++	// TP4
++	{
++		auto one = Out ("loss 2"), many = Out ("loss 2 burst 500");
++		TestPath p(4), q(5);
++		int n = 2000000, lost = 0, groups = 0, last = -1000;
++		for (int i = 0; i < n; i++)
++		{
++			p.Pass (one, i*10.0, 1000);
++			if (q.Pass (many, i*10.0, 1000) < 0)
++			{
++				lost++;
++				if (i - last > 50) groups++; // half a second of nothing between
++				last = i;
++			}
++		}
++		auto share = 100.0*p.GetNum (TestPath::eLoss)/n;
++		std::cout << "TP4) one by one " << share << " %, in bursts " << 100.0*lost/n << " %, " <<
++			(double)lost/groups << " together" << std::endl;
++		assert (share > 1.9 && share < 2.1);
++		assert (100.0*lost/n > 1.75 && 100.0*lost/n < 2.25 && (double)lost/groups > 18 && (double)lost/groups < 35);
++	}
++
++	// TP5
++	{
++		auto o = Out ("delay 300 spread 2 rate 100");
++		double least = 1e9, most = 0, slow = 0;
++		for (int i = 0; i < 1000; i++)
++		{
++			TestPath p(100 + i), again(100 + i);
++			auto a = p.Pass (o, 0, 1000), b = p.Pass (o, 0, 1000);
++			assert (a == again.Pass (o, 0, 1000) && b == again.Pass (o, 0, 1000));
++			least = std::min (least, a - (b - a)); most = std::max (most, a - (b - a)); slow = std::max (slow, b - a);
++			assert (b - a >= 10 - 0.01 && b - a < 20.01);
++		}
++		assert (least >= 299.99 && least < 305 && most > 590 && most < 600.01 && slow > 19.7);
++		o = Out ("rate 100 vary 4 15000");
++		TestPath p(6);
++		std::set<int> speeds;
++		double slowest = 0, fastest = 1e9;
++		for (int i = 0; i < 100000; i++)
++		{
++			auto took = p.Pass (o, i*100.0, 1000) - i*100.0;
++			speeds.insert ((int)(took*1e6)); slowest = std::max (slowest, took); fastest = std::min (fastest, took);
++		}
++		assert (slowest > 38 && slowest < 40.01 && fastest < 2.6 && fastest > 2.49); // 10 ms, four times both ways
++		assert (speeds.size () > 550 && speeds.size () < 800); // 10000 s: some 667 of them
++		std::cout << "TP5) tunnels differ and change, and a seed gives the same again" << std::endl;
++	}
++
++	// TP6
++	{
++		auto o = Out ("red 35");
++		auto pass = [&](double times)
++		{
++			TestPath p(7);
++			int n = 0, passed = 0;
++			for (double t = 0; t < 120000; t += 1000/(35*times), n++)
++			{
++				auto at = p.Pass (o, t, 1000);
++				assert (at < 0 || at == t); // nothing waits
++				passed += at >= 0;
++			}
++			return (double)passed/n;
++		};
++		std::cout << "TP6) of the share " << pass (1)*100 << " % pass, of twice " << pass (2)*100 << " %, of four times " << pass (4)*100 << " %" << std::endl;
++		assert (pass (1) == 1 && pass (2) > 0.85 && pass (2) < 0.97 && pass (4) > 0.65 && pass (4) < 0.8);
++	}
++
++	// TP7
++	{
++		auto o = Out ("stall 5000 20000");
++		TestPath p(8);
++		double longest = 0, still = 0;
++		for (int i = 0; i < 100000; i++)
++		{
++			auto waited = p.Pass (o, i*10.0, 1000) - i*10.0;
++			assert (waited >= 0 && waited < 5010);
++			longest = std::max (longest, waited); still += waited > 0;
++		}
++		assert (longest > 4000 && still/100000 > 0.05 && still/100000 < 0.2); // 2.5 s of 22.5
++		assert (p.Pass (Out ("away"), 2e6, 1000) < 0 && p.GetNum (TestPath::eAway) == 1);
++		assert (p.Pass (Out ("delay 1"), 2e6, 1000) == 2e6 + 1);
++		std::cout << "TP7) it stands still, or is away" << std::endl;
++	}
++
++#ifdef INIM_TEST_HOOKS
++	{
++		i2p::log::Logger ().SetLogLevel ("none");
++		char tmp[] = "/tmp/i2pd-test-path-XXXXXX";
++		std::string dir = mkdtemp (tmp), name = dir + "/path";
++		i2p::config::Init ();
++		i2p::config::Finalize ();
++		i2p::fs::DetectDataDir (dir, false);
++		i2p::fs::Init ();
++		i2p::crypto::InitCrypto (false);
++		i2p::context.Init ();
++		i2p::transport::transports.Start (false, false);
++		i2p::transport::transports.SetOnline (false); // nothing is built or managed
++		tunnels.Start ();
++		std::this_thread::sleep_for (std::chrono::milliseconds (1200)); // it begins after a second
++		auto end = std::make_shared<End> ();
++		end->SetTunnelPool (tunnels.CreateTunnelPool (1, 1, 1, 1, 0, 0, false));
++		end->SetState (eTunnelStateEstablished);
++		tunnels.AddInboundTunnel (end);
++		auto config = std::make_shared<Config> ();
++		uint8_t key[32] = {};
++		Begin<TransitTunnelGateway> in(1, i2p::context.GetIdentHash (), end->GetTunnelID (), key, key);
++		class Own: public TunnelBase // as an outbound tunnel
++		{
++			public:
++				Own (uint32_t to): TunnelBase (2, to, i2p::context.GetIdentHash ()) {}
++				void HandleTunnelDataMsg (std::shared_ptr<i2p::I2NPMessage>&&) override {}
++				void SendTunnelDataMsg (std::shared_ptr<i2p::I2NPMessage>) override {}
++				void EncryptTunnelMsg (std::shared_ptr<const i2p::I2NPMessage>, std::shared_ptr<i2p::I2NPMessage>) override {}
++		};
++		Begin<Own> own(end->GetTunnelID ());
++		TunnelGateway inGateway(in), outGateway(own);
++		auto send = [&](TunnelGateway& gateway, int num)
++		{
++			for (int i = 0; i < num; i++)
++			{
++				TunnelMessageBlock block;
++				block.deliveryType = eDeliveryTypeLocal;
++				block.data = i2p::CreateI2NPMessage (i2p::eI2NPData, key, 16);
++				gateway.SendTunnelDataMsg (block);
++			}
++			return Clock::now ();
++		};
++		auto after = [&](TunnelGateway& gateway, int num, int wait)
++		{
++			end->Take ();
++			auto t = send (gateway, num);
++			std::this_thread::sleep_for (std::chrono::milliseconds (wait));
++			std::vector<double> ms;
++			int last = -1;
++			for (auto& it: end->Take ())
++			{
++				assert (it.first > last); // in order
++				last = it.first;
++				ms.push_back (Ms (it.second - t));
++			}
++			return ms;
++		};
++
++		// TP8
++		auto ms = after (outGateway, 3, 1000);
++		assert (ms.size () == 3);
++		Write (name, "in delay 60000\n");
++		TestPaths::Get ().Start (name);
++		assert (!TestPaths::Get ().IsOn (true) && TestPaths::Get ().IsOn (false));
++		ms = after (outGateway, 3, 1000);
++		assert (ms.size () == 3);
++		assert (after (inGateway, 3, 1000).empty ());
++		std::cout << "TP8) a tunnel nothing is said about is as it was" << std::endl;
++
++		// TP9
++		Write (name, "out delay 400 rate 10\n");
++		std::this_thread::sleep_for (std::chrono::milliseconds (1000));
++		ms = after (outGateway, 5, 3000); // 1044 bytes each, 104.4 ms
++		assert (ms.size () == 5 && ms.front () > 500 && ms.back () > 915 && ms.back () < 2500);
++		ms = after (inGateway, 3, 1000);
++		assert (ms.size () == 3);
++		Write (name, "out delay 1 lose 4\n");
++		std::this_thread::sleep_for (std::chrono::milliseconds (1000));
++		assert (after (outGateway, 6, 1000).size () == 2 && after (outGateway, 6, 1000).size () == 6);
++		Write (name, "out delay ten\n"); // not a number: what was there stays
++		std::this_thread::sleep_for (std::chrono::milliseconds (1000));
++		assert (TestPaths::Get ().IsOn (true));
++		std::filesystem::remove (name);
++		std::this_thread::sleep_for (std::chrono::milliseconds (1000));
++		assert (TestPaths::Get ().IsOn (true));
++		std::cout << "TP9) one something is said about delays, loses and keeps the order" << std::endl;
++
++		// TP10
++		assert (TestPaths::Get ().HoldLine (10000) == 0);
++		Write (name, "line 100\n");
++		std::this_thread::sleep_for (std::chrono::milliseconds (1000));
++		assert (!TestPaths::Get ().IsOn (true) && !TestPaths::Get ().IsOn (false));
++		assert (std::abs (TestPaths::Get ().HoldLine (10000) - 100) < 5);
++		assert (std::abs (TestPaths::Get ().HoldLine (10000) - 200) < 50);
++		std::this_thread::sleep_for (std::chrono::milliseconds (300));
++		assert (std::abs (TestPaths::Get ().HoldLine (5000) - 50) < 5);
++		std::filesystem::remove (name);
++		tunnels.Stop (); // and the paths with them
++		assert (TestPaths::Get ().HoldLine (10000) == 0 && !TestPaths::Get ().IsOn (true));
++		i2p::transport::transports.Stop ();
++		std::filesystem::remove_all (dir);
++		std::cout << "TP10) the line sends one after the other" << std::endl;
++	}
++#endif
++
++	std::cout << "test-path: all checks passed" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

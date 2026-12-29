@@ -57,3 +57,22 @@ of `core-evidence.sh` wants every test named here.
 | M12 | `it_opens_only_what_a_plane_allows`, `streams_opened_and_broken_off`, `it_never_reads`, `it_sets_limits_of_its_own` | a contact with the right key and another program: 64 streams, no unidirectional ones, no QUIC datagrams; opened and broken off over and over: never more than 64 at once |
 | M13 (S13 in part) | the workflow `inim-stream` | all of these built for Android arm64 (run under qemu) and for Windows (run on Windows); no published vulnerability in `crates/Cargo.lock` |
 | W6 | `w6_vectors`, `w6_a_header_in_pieces`, `w6_so_many_entries`, `w6_noise` | the committed vectors are what the code builds, and the Python decoder agrees on each |
+
+## E13.2 — rows of the stand's paths
+
+Added on 2026-12-29 with fork patch `0042`, before its first run in CI. `tests/test-path` in the
+fork; TP1–TP7 in both images, TP8–TP10 in the test-hook image over a running router.
+
+| # | What | Pass criterion |
+|---|---|---|
+| TP1 | The file | every word is read; a word not known, a missing or impossible number: the whole file is refused and what was there stays |
+| TP2 | Delay, speed, jitter | 100 messages at once leave one after the other at the speed given; none before one that came earlier, in 21 000 with jitter |
+| TP3 | The queue | 3 s at 60 KB/s hold 180 messages of 1 KB and the one on its way, the others are lost |
+| TP4 | Loss | 2 %: 1.9 to 2.1 % one by one; 1.75 to 2.25 % in bursts, 18 to 35 at a time |
+| TP5 | Tunnels differ, others' traffic, the seed | 1000 tunnels within the factor given, from one end to the other; the speed changes as often and as far as given; the same seed, the same times |
+| TP6 | A Java router's rule | nothing waits; of its share everything passes, of twice that 85 to 97 %, of four times 65 to 80 % |
+| TP7 | Standing still, away | no longer than given, 5 to 20 % of the messages wait; nothing passes while away |
+| TP8 | Without a line for its direction | a tunnel's messages are sent at once |
+| TP9 | With one | they come after the delay, in order, at the speed given; the file is read again when it changes; one that is refused or missing changes nothing; the next 4 are lost and no more |
+| TP10 | The line out of the router | what is sent waits for what was sent before it |
+| V6 | The regular image | no symbol of the hook in it |
