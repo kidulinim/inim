@@ -1,0 +1,40 @@
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.20s
+     Running tests/e2e_gate.rs (target/debug/deps/e2e_gate-4a987bbbf2aaf8fc)
+
+running 1 test
+test stand_gate ... FAILED
+
+failures:
+
+---- stand_gate stdout ----
+GATE GT8 PASS on: a session through her router ready=true in 23 s, accepted 0->2; off: confirmed=true G=true, a second one ready=false after 60 s, accepted 2->2 declined 0->8; on, 20 %: ready=true in 9 s, accepted 2->4 no_G=true; her router and 2 Destinations stay=true; texts each way with Carol and the slowest: Ok((19, 0)) s
+GATE GF1 PASS engine.db: said=true in 0 s (open: the engine database is damaged: the first page cannot be read) event=true router_ready=true calls=true inim ends with Some(1); his 1 Destinations known before=true none since his start=true; three texts meanwhile ["sent", "sent", "sent"]; as it was: runs=true the three once=true ["gf1 engine.db 1", "gf1 engine.db 2", "gf1 engine.db 3"] each way Ok(0) s; inim.db: said=true in 0 s (database integrity: inim.db: the first page cannot be read, or it is of another profile) event=true router_ready=true calls=true inim ends with Some(1); his 1 Destinations known before=true none since his start=true; three texts meanwhile ["sent", "sent", "sent"]; as it was: runs=true the three once=true ["gf1 inim.db 1", "gf1 inim.db 2", "gf1 inim.db 3"] each way Ok(0) s
+GATE GF2 FAIL failed=false 120 s after both files were spoiled () told=false; his 1 Destinations gone=true, the next router knows none=true; 73 texts, 69 acknowledged by then, none failed=true; with the copy: runs=true, the acknowledged there=true, all of them once=false, each way Ok(8) s
+GATE GF3 PASS runs=true damaged and only that=true told 1 time(s), a text there: Err("refused: group_damaged"), nothing left=true, with Carol Ok(7) s; again: asked=true yes=true one new conversation=true/true in 60 s, the former one only read=true/true, each way Ok(0) s
+GATE GT9 PASS transit off: 4 tunnels of others then, 0 after 584 s (looked at when the rows of the damage were done)
+
+thread 'stand_gate' (30996) panicked at inimd/tests/e2e_gate.rs:802:5:
+failed rows: ["GF2"]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: e2e_gate::stand_gate
+             at ./tests/e2e_gate.rs:802:5
+   3: e2e_gate::stand_gate::{closure#0}
+             at ./tests/e2e_gate.rs:756:16
+   4: <e2e_gate::stand_gate::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    stand_gate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 786.36s
+
+error: test failed, to rerun pass `-p inimd --test e2e_gate`
