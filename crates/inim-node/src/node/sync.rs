@@ -41,8 +41,8 @@ use crate::db::{Keep, LogEntry, Logged, RiftRow};
 use crate::{
     PAST_EPOCHS, SWEEP_MS, SYNC_AHEAD, SYNC_ANSWER_MS, SYNC_ASTRAY_MS, SYNC_BACK_MS, SYNC_BYTES,
     SYNC_CHANGES, SYNC_CHANGES_MS, SYNC_DOOR_MS, SYNC_GAP_MS, SYNC_HELD_MS, SYNC_IDLE_MS,
-    SYNC_MESSAGES, SYNC_NEXT_MS, SYNC_PER_MIN, SYNC_QUIET_MS, SYNC_REACT_MS, SYNC_SEND_MS,
-    SYNC_SPLIT, SYNC_UNEVEN_MS, SYNC_WINDOW_MS,
+    SYNC_LISTED_MS, SYNC_MESSAGES, SYNC_NEXT_MS, SYNC_PER_MIN, SYNC_QUIET_MS, SYNC_REACT_MS,
+    SYNC_SEND_MS, SYNC_SPLIT, SYNC_UNEVEN_MS, SYNC_WINDOW_MS,
 };
 
 /// A state of a group: its epoch, and the name of the branch there.
@@ -135,6 +135,9 @@ struct Round {
     with: Option<Npub>,
     /// Who is asked once more later, and when.
     again: BTreeMap<Npub, u64>,
+    /// When those who were brought back and are still listed as apart are
+    /// asked again.
+    look: Option<u64>,
     /// How many are still to be asked in this round.
     left: u32,
     /// Asked in this round.
@@ -223,6 +226,7 @@ impl Syncs {
                         .start
                         .into_iter()
                         .chain(r.due)
+                        .chain(r.look)
                         .chain(r.again.values().copied())
                         .min(),
                 };
@@ -717,10 +721,14 @@ impl Node {
         let spread = SYNC_QUIET_MS * (1 + groups.len() as u64 / 8);
         for g in groups {
             let group = g.as_slice().to_vec();
-            if !self.db.rifts(&group)?.is_empty() {
+            let rift = !self.db.rifts(&group)?.is_empty();
+            if rift {
                 self.syncs.rifts.insert(group.clone());
             }
             if self.keeps_log(&group) {
+                if rift {
+                    self.sync_look_later(&group, now)?;
+                }
                 // whoever is heard first has what others left with it; the
                 // authors who are there send what is theirs meanwhile
                 let who: BTreeSet<Npub> = self
@@ -908,6 +916,7 @@ impl Node {
                     .start
                     .into_iter()
                     .chain(r.due)
+                    .chain(r.look)
                     .chain(r.again.values().copied())
                     .any(|t| t <= now),
             })
@@ -969,6 +978,10 @@ impl Node {
             r.start = Some(later);
             r.idle = true;
         }
+        if r.look.is_some_and(|t| t <= now) {
+            self.sync_look(group, now)?;
+        }
+        let r = self.syncs.round(group);
         let again = r.again.iter().find(|(_, t)| **t <= now).map(|(p, _)| *p);
         if let Some(peer) = again {
             r.again.remove(&peer);
@@ -985,6 +998,55 @@ impl Node {
             Some(peer) => self.compare(group, peer, now),
             None => self.sync_over(group, now),
         }
+    }
+
+    /// Those with whom there is a rift, and who were taken into the group again
+    /// since: it is over as soon as they agree. Of one that nobody brought back
+    /// there is nothing new to hear.
+    fn brought_back(&self, group: &[u8]) -> Result<Vec<Npub>> {
+        let rifts = self.db.rifts(group)?;
+        if rifts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let there = self.host.recipients(&GroupId::new(group.to_vec()))?;
+        let mut who = Vec::new();
+        for r in rifts {
+            if there.contains(&member(&r.npub)) && self.db.left_at(group, &r.npub)?.is_some() {
+                who.push(r.npub);
+            }
+        }
+        Ok(who)
+    }
+
+    /// Some of them are asked, the ones first that were not for longest.
+    /// Whoever comes back compares with others itself, but not with each.
+    fn sync_look(&mut self, group: &[u8], now: u64) -> Result<()> {
+        let mut who = self.brought_back(group)?;
+        let r = self.syncs.round(group);
+        who.sort_by_key(|p| r.vain.get(p).map_or(0, |v| v.at));
+        who.truncate(turns(who.len()) as usize);
+        for p in who {
+            if self.link.is_away(&p) {
+                self.syncs.missed.insert(p);
+                self.syncs.round(group).missed.insert(p);
+            } else if !self.has_no_copy(group, &p) {
+                let r = self.syncs.round(group);
+                r.again.entry(p).and_modify(|t| *t = now).or_insert(now);
+            }
+        }
+        self.sync_look_later(group, now)
+    }
+
+    fn sync_look_later(&mut self, group: &[u8], now: u64) -> Result<()> {
+        if self.brought_back(group)?.is_empty() {
+            self.syncs.round(group).look = None;
+            return Ok(());
+        }
+        let since = self.db.rift_since(group)?.map_or(now, |s| s * 1000);
+        let after = (now.saturating_sub(since) / 8).clamp(SYNC_LISTED_MS, SYNC_IDLE_MS);
+        let at = now + after + self.jitter(group, now, after);
+        self.syncs.round(group).look = Some(at);
+        Ok(())
     }
 
     /// The round is over: who has a change that I lack, has it no more, and
@@ -1823,6 +1885,7 @@ impl Node {
         };
         if self.db.put_rift(group, &row, now / 1000)? {
             self.syncs.rifts.insert(group.to_vec());
+            self.sync_look_later(group, now)?;
             self.bump("rift");
             self.tell(NodeEvent::GroupRift {
                 group: group.to_vec(),

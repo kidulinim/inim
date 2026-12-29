@@ -232,6 +232,11 @@ pub const SYNC_SEND_MS: u64 = 90_000;
 /// A message held unopened: its sender is asked for what is missing after
 /// this long.
 pub const SYNC_HELD_MS: u64 = 30_000;
+/// A member that was brought back and is still listed as one whose copy went
+/// another way ([`Node::rifts`]) is asked again between this long and twice as
+/// long after: its user may have agreed, and nobody has to say so. Listed for
+/// long, it is asked less often: after an eighth of that time, up to a day.
+pub const SYNC_LISTED_MS: u64 = 20 * 60_000;
 /// A member is in a later or another state of the group: it is asked after
 /// this long.
 pub const SYNC_ASTRAY_MS: u64 = 60_000;

@@ -941,6 +941,15 @@ No migration.
    (DS7 red in 2 of 30 rounds beside other tests). One slow look put the next one
    off by a thousand times as much. The quickest of the last three counts now, and
    the row asks the node when it looks next.
+11. **A split that was over stayed on the list** (`sy3_a_split_and_the_way_back`
+   red once at the third expert's; 1 of 243 numbers, 1146 among them). Bob was
+   told of a split with two who had been brought back and had not agreed yet,
+   which was so. When they had, they compared with others, and he with others.
+   In a quiet group nothing more happened: five hours later he still listed one.
+   One who was brought back and is still listed is asked again now (ADR-021
+   item 14); a split that nobody mends costs what it did (`sy3_who_meets_again`).
+   Row `sy3_back_without_a_word`: without that the list stands as long as one
+   looks.
 
 ### Before and after
 

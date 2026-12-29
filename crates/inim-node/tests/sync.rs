@@ -469,6 +469,60 @@ fn sy3_a_split_and_the_way_back() {
     }
 }
 
+/// SY3: whoever came back says nothing, and asks nobody: the others see for
+/// themselves that it is over.
+#[test]
+fn sy3_back_without_a_word() {
+    let names = ["alice", "bob", "carol", "dave"];
+    let (mut net, g) = group_of(&names, &["alice", "carol"], 54_037);
+    apart(&mut net, &["alice", "bob"], 2 * HOUR);
+    for k in 0..8 {
+        rename(&mut net, "alice", &g, &format!("a{k}"));
+        if k < 7 {
+            rename(&mut net, "carol", &g, &format!("c{k}"));
+        }
+        net.run_for(MIN).expect("run");
+    }
+    net.run_for(4 * HOUR).expect("run");
+    let back = [net.npub("carol"), net.npub("dave")];
+    for who in back {
+        net.call("alice", |n, now| n.bring_back(&g, who, now))
+            .expect("bring back");
+    }
+    // (something new, so that bob compares with all of them)
+    net.run_for(10 * MIN).expect("run");
+    say_now(&mut net, "alice", &g, "they may come back");
+    net.run_for(20 * MIN).expect("run");
+    let listed = |net: &mut SimNet| ["alice", "bob"].map(|w| net.n(w).rifts(&g).expect("r").len());
+    // (their copies are what they were until they agree)
+    let before = listed(&mut net);
+    assert!(before[1] > 0, "{before:?}");
+    for w in ["carol", "dave"] {
+        let id = net.n(w).rejoin_offers(&g).expect("offers")[0]
+            .welcome_id
+            .clone();
+        net.call(w, |n, now| {
+            n.no_sync_for_test();
+            n.confirm_rejoin(&g, &id, now)
+        })
+        .expect("rejoin");
+    }
+    net.events("bob");
+    let t = net.now;
+    let over = run_until(&mut net, 2 * HOUR, |net| listed(net) == [0, 0]);
+    let took = (net.now - t) / MIN;
+    let told = net
+        .events("bob")
+        .iter()
+        .filter(|e| matches!(e, NodeEvent::GroupMended { .. }))
+        .count();
+    report(&format!(
+        "SY3 back without a word: bob lists nobody after {took} min, and was told so {told} times"
+    ));
+    assert!(over && told == before[1], "{:?} {told}", listed(&mut net));
+    assert!(took <= 45, "{took} min");
+}
+
 /// SY1: she was there all the time, and nothing tells her that she missed
 /// something: Bob, who got it, compares with her, and she sees in his question
 /// that he has more.

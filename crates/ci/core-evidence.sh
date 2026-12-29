@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=772
+MIN_TESTS=773
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -469,6 +469,7 @@ sy3_not_told_too_soon
 sy3_a_copy_that_began_there
 sy3_none_of_the_other_side
 sy3_back_and_behind
+sy3_back_without_a_word
 sy3_the_invitation_first
 sy3_taken_back_meanwhile
 sy4_only_ones_own

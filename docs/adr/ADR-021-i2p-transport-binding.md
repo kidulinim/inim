@@ -420,7 +420,11 @@ never used by INIM (spec §1, ADR-020). INIM defines an I2P binding.
      a usable copy without its user's consent; so an admin on the side that
      leads (the higher epoch, then the lower name) removes the other and
      invites it anew (`Node::bring_back`), its user takes the rejoin offer,
-     and what it wrote since the two parted goes again (item 12).
+     and what it wrote since the two parted goes again (item 12). Until its
+     user agrees the others list it as apart. They ask it again after 20 to 40
+     minutes, and if that lasts, after an eighth to a quarter of that time, two
+     days at most (2026-12-29): one that comes back compares with some of them
+     and not with each, and in a quiet group the rest would not find out.
    - **Access is between two** (item 8). A member whom one other refuses still
      has the group's messages from the rest.
    - Rows SY1 … SY13.

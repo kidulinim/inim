@@ -406,6 +406,15 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Since when, in seconds, the last one of them is listed.
+    pub(crate) fn rift_since(&self, group: &[u8]) -> Result<Option<u64>> {
+        Ok(self.c().query_row(
+            "SELECT max(at) FROM group_rift WHERE group_id = ?1",
+            params![group],
+            |r| Ok(r.get::<_, Option<i64>>(0)?.map(|t| t as u64)),
+        )?)
+    }
+
     /// The rift of `group` with `npub` (all of them: `None`) is no more.
     pub(crate) fn drop_rift(&self, group: &[u8], npub: Option<&Npub>) -> Result<usize> {
         Ok(self.c().execute(
