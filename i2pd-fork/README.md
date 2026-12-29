@@ -120,7 +120,7 @@ the build stays in the archive (`f7-build-check.sh` N1 would show it).
 
 ## CI and evidence
 
-Workflow `build-i2pd-fork` (manual `workflow_dispatch`): job `build` applies the
+Workflow `build-i2pd-fork` (starts by itself on a branch `l3/…` that changes `i2pd-fork/`): job `build` applies the
 series, builds regular and test-hook images and runs the unit tests; job `e1`
 runs in five parallel parts ([`ci-e1-parts.md`](../docs/plans/ci-e1-parts.md)); each part
 builds the test-hook image and runs its stand modes from `scripts/e1-parts.txt` (36 modes

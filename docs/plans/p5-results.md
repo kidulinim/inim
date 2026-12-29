@@ -770,8 +770,9 @@ Writing them found findings 10, 11 and 12, which no row had asked about.
 
 ## P5.5 — receipts, faults
 
-**Status:** implemented 2026-12-28 (second expert), on P6.3 and fork patches
-0038 to 0041; CI run pending. It is to close AC-P5-D04 (`READ`), AC-T-24 and AC-T-28; AC-T-12 and
+**Status:** **complete** 2026-12-29 (second expert), on P6.3 and fork patches
+0038 to 0041; CI run of record [52448860439](https://github.com/kidulinim/inim/actions/runs/52448860439). It closes
+AC-P5-D04 (`READ`), AC-T-24 and AC-T-28; AC-T-12 and
 AC-MVP-08 have their rows here and are closed with P5.6 on the stand.
 
 ### What changed

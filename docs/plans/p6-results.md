@@ -502,8 +502,9 @@ the tests as delivered the row named failed every time.**
 
 ## P6.4 — the API described and frozen, pages, `inim agent`, the guide
 
-**Status:** implemented 2026-12-28 on P5.5 (`449807b8`); CI run pending. It is to
-close AC-P6-D01, AC-P6-D02 and AC-P6-D08.
+**Status:** **complete** 2026-12-29, on P5.5 (`449807b8`); CI run of record
+[52448860439](https://github.com/kidulinim/inim/actions/runs/52448860439). It closes
+AC-P6-D01, AC-P6-D02 and AC-P6-D08.
 
 ### What a program can do now
 
@@ -613,7 +614,8 @@ methods where it looks at each now (SF4); one fault was a matter of another row
 
 ## P6.5 — MCP: INIM as tools of an AI program
 
-**Status:** implemented 2026-12-28 on P6.4; CI run pending. It is to close
+**Status:** **complete** 2026-12-29, on P6.4; CI run of record
+[52448860439](https://github.com/kidulinim/inim/actions/runs/52448860439). It closes
 AC-P6-D09 and AC-T-26.
 
 ### What a program can do now
