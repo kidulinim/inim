@@ -52,7 +52,7 @@ fn err(a: &RouterArgs) -> ArgError {
 fn text(o: &RouterOptions, p: &RouterPaths) -> String {
     let mut t = Policy::default_for(PlatformKind::Headless);
     t.enabled &= !o.hidden;
-    config_text(o, p, &t)
+    config_text(o, p, &t, None)
 }
 
 fn lines(o: &RouterOptions, p: &RouterPaths) -> Vec<String> {
@@ -173,12 +173,12 @@ fn ru1_main_network_config() {
             share,
             max_tunnels,
         };
-        let t = config_text(&o, &p, &transit);
+        let t = config_text(&o, &p, &transit, None);
         assert!(t.contains(want), "{t}");
     }
 
     // desktop: the same transit defaults; nothing of a test network
-    let t = config_text(&o, &p, &Policy::default_for(PlatformKind::Desktop));
+    let t = config_text(&o, &p, &Policy::default_for(PlatformKind::Desktop), None);
     assert!(t.contains("notransit = false\nshare = 50\n"));
     for k in [
         "netid",
@@ -194,6 +194,35 @@ fn ru1_main_network_config() {
     ] {
         assert!(!t.contains(k), "{k} not in the I2P network's configuration");
     }
+}
+
+/// RU2 (P6.7): each router of a test network has a port of its own, the same
+/// one at every start, and never one that somebody else listens at.
+#[test]
+fn ru2_a_port_of_its_own() {
+    let none = BTreeSet::new();
+    let of = |n: u32| test_port(Path::new(&format!("/tmp/x{n}/p/router")), &none);
+    let all: BTreeSet<u16> = (0..300).map(of).collect();
+    assert!(all.len() > 290, "{} of 300", all.len());
+    assert!(all.iter().all(|p| PORTS.contains(p)), "{all:?}");
+    assert_eq!(of(1), of(1));
+    let next = test_port(Path::new("/tmp/x1/p/router"), &BTreeSet::from([of(1)]));
+    assert!(next != of(1) && PORTS.contains(&next));
+
+    // who listens is seen, and who only talks is not in the way
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let at = l.local_addr().expect("address");
+    assert!(listened_at().contains(&at.port()));
+    let _one = std::net::TcpStream::connect(at).expect("connect");
+    let _other = l.accept().expect("accept");
+    drop(l);
+    assert!(!listened_at().contains(&at.port()));
+
+    let f = fixture();
+    let (o, p) = (opts(&args(&f)), RouterPaths::new(Path::new("/tmp/x/p")));
+    let t = Policy::default_for(PlatformKind::Headless);
+    assert!(config_text(&o, &p, &t, Some(9_999)).contains("\nport = 9999\n"));
+    assert!(!config_text(&o, &p, &t, None).contains("\nport"));
 }
 
 /// RU2: a test network: loopback lines, no reseed server, never netid 2,

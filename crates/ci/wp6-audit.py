@@ -334,7 +334,7 @@ def audit_programs(traces, program, inim, mcp):
 def tcp_listeners(calls):
     out = set()
     for c in calls:
-        if c.call == "listen" and c.ev.fd_kind == "TCP":
+        if c.call == "listen" and c.ev.fd_kind == "TCP" and not c.ev.failed:
             m = re.search(r":(\d+)$", c.ev.fd_info)
             if m:
                 out.add(int(m.group(1)))
@@ -615,6 +615,9 @@ def selftest():
                            ("a write that never returned", [lookup, (12, send[1].split(") =")[0] + " <unfinished ...>")], True)):
         res, r = run_self(fresh + more)
         check(what, r["WA5"][0] == ok and all(r[k][0] for k in r if k != "WA5"), str(r["WA5"]))
+    # two routers that take one port at the same moment: both may bind, one listens
+    res, r = run_self([(21, "listen(13<TCP:[0.0.0.0:14995]>, 4096) = -1 EADDRINUSE (Address already in use)")], at=15, drop=15)
+    check("a listener that is none", not r["WA3"][0], r["WA3"][1])
     # a trace without the router's traffic, an empty one: nothing shown is no pass
     res, r = run_self(drop=18)
     check("no link: WA3 fails", not r["WA3"][0], r["WA3"][1])

@@ -61,7 +61,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=821
+MIN_TESTS=822
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -330,6 +330,7 @@ up_without_e3_rule
 sends_refused_rule
 ru1_main_network_config
 ru2_test_network_config
+ru2_a_port_of_its_own
 ru3_refused_options
 ru4_backoff_and_leftover
 ru5_output_ring

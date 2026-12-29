@@ -495,6 +495,10 @@ fn rd3_listeners() {
         s.tcp_listen.iter().all(|p| !STOCK_PORTS.contains(p)),
         "no stock surface port: {s:?}"
     );
+    // the one that inimd has given it
+    let conf = std::fs::read_to_string(dir.join("router/i2pd.conf")).expect("conf");
+    let port = format!("\nport = {}\n", s.tcp_listen.first().expect("one"));
+    assert!(conf.contains(&port), "{port:?} in:\n{conf}");
     assert!(s.udp.is_empty(), "no UDP socket (SSU2 off): {s:?}");
     check_unix_listeners(&s, &dir);
     assert!(d.stop().success());
@@ -799,10 +803,10 @@ fn rd9_main_network_config() {
     ] {
         assert!(conf.lines().any(|x| x == l), "{l:?} in:\n{conf}");
     }
-    assert!(
-        !conf.contains("netid") && !conf.contains("reseed.urls"),
-        "{conf}"
-    );
+    // (its port is its own affair)
+    for k in ["netid", "reseed.urls", "\nport"] {
+        assert!(!conf.contains(k), "{k:?} in:\n{conf}");
+    }
     assert_eq!(seen.tcp_listen.len(), 1, "{seen:?}");
     assert!(seen.tcp_listen.iter().all(|p| !STOCK_PORTS.contains(p)));
     assert_eq!(seen.udp.len(), 1, "one UDP socket (SSU2): {seen:?}");

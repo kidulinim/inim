@@ -56,6 +56,15 @@ use it (`netid`, `host = 127.0.0.1`, `reservedrange = false`, `nat = false`,
 `reseed.urls` empty) and refuses `--reseed-proxy`: it is for WP6's stand runs
 and these tests.
 
+There `inimd` also writes the `port` (since 2026-12-30). i2pd alone takes one of
+985: `RouterContext::Init` seeds `rand()` with a number below 1000, and the port is
+the first number that comes. On a stand several routers run on one machine, so two
+of them have the same port once in a thousand pairs, and the second listens
+nowhere ([p6-results.md](p6-results.md), "what the red runs led to"). `inimd` makes
+it of the profile's directory, the same one at every start, and passes over those
+where `/proc/net/tcp` shows a listener; it opens no port itself. On the I2P network
+the router chooses as before.
+
 ## 3. Finding: reseed is not authenticated by default
 
 i2pd 2.61.0 registers `reseed.verify` with default **false** and downloads
