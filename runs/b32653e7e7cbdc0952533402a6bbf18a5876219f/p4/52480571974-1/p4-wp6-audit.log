@@ -1,0 +1,6 @@
+wp6-audit selftest: all checks passed (76 checks)
+WP6 WA1 PASS programs alice: inimd 4 router 5; bob: inimd 1 router 1; other programs 0, calls of no known program 0; alice.1.strace: lines=2592 calls=2252 joined=288 unresumed=0 threads=52 other=0; alice.2.strace: lines=441 calls=292 joined=122 unresumed=0 threads=27 other=0; alice.3.strace: lines=1241 calls=1087 joined=126 unresumed=0 threads=28 other=0; alice.4.strace: lines=873 calls=682 joined=159 unresumed=0 threads=32 other=0; bob.1.strace: lines=1603 calls=1428 joined=149 unresumed=0 threads=26 other=0;
+WP6 WA2 PASS inimd: violations=0 api_client=1680 api_listener=10 exec_router=6 router_connect=55 socket_unix=60 spawn=34 unix_data=2185
+WP6 WA3 PASS routers: violations=0 one_listener_each=True accept_none=57 link_in=2 link_out=12 listener=12 send_link=542 socket_inet_stream=18 socket_unix=20 spawn=126 unix_own=917
+WP6 WA4 PASS floodfills: LeaseSet2_of_type_5=35 RouterInfo=7; LeaseSet2_of_type_5=35 RouterInfo=5; LeaseSets not encrypted 0
+WP6 WA5 PASS I2CP connections 26, with datagrams 15 (alice 14 bob 1); lookups 112, datagrams 117; first datagram before a lookup on 0; writes not read 0
