@@ -1,0 +1,71 @@
+== part 1
+p4_start_utc 2026-12-29T16:41:19Z
+p4_parts wp1 els wp4
+keyhelper_build ok
+els_check_build ok
+test_build ok
+stand_start attempt=1 utc=16:48:56
+stand_started attempts=1
+tests rc=0 seconds=76
+els_live rc=0 seconds=1
+els_mode els1 rc=0 seconds=177
+els_mode els2 rc=0 seconds=172
+els_mode elsdeny rc=0 seconds=194
+els_mode elsrevoke rc=0 seconds=186
+wp4_stand_start attempt=1 utc=17:04:47
+wp4_stand_started attempts=1
+wp4 rc=0 seconds=819
+p4_end_utc 2026-12-29T17:20:50Z
+== part 2
+p4_start_utc 2026-12-29T16:42:09Z
+p4_parts wp3 wp5 wp5b hidden
+keyhelper_build ok
+els_check_build ok
+test_build ok
+wp3_stand_start attempt=1 utc=16:52:02
+wp3_stand_started attempts=1
+wp3 rc=0 seconds=843
+wp3n rc=0 seconds=80
+wp5 rc=0 seconds=400
+wp5_leftover_routers 0
+wp5b_stand_start attempt=1 utc=17:16:30
+wp5b_stand_started attempts=1
+wp5b rc=0 seconds=84
+wp5c rc=0 seconds=114
+wp5d rc=0 seconds=201
+hidden_net_start attempt=1 utc=17:25:35
+hidden_net_started attempts=1
+hidden rc=0 seconds=1111
+p4_end_utc 2026-12-29T17:45:00Z
+== part 3
+p4_start_utc 2026-12-29T16:42:14Z
+p4_parts box wp6
+keyhelper_build ok
+els_check_build ok
+test_build ok
+box_stand_start attempt=1 utc=16:52:04
+box_stand_started attempts=1
+box rc=0 seconds=1678
+wp6_stand_start attempt=1 utc=17:22:27
+wp6_stand_started attempts=1
+wp6 rc=0 seconds=451
+wp6_leftover_routers 0
+wp6_audit rc=0
+p4_end_utc 2026-12-29T17:32:23Z
+== part 4
+p4_start_utc 2026-12-29T16:41:37Z
+p4_parts gate agent
+keyhelper_build ok
+els_check_build ok
+test_build ok
+gate_transit rc=0 seconds=145
+gate_stand_start attempt=1 utc=16:53:36
+gate_stand_started attempts=1
+gate rc=0 seconds=808
+gate_leftover_routers 0
+agent_stand_start attempt=1 utc=17:09:28
+agent_stand_started attempts=1
+agent rc=0 seconds=588
+agent_leftover_routers 0
+agent_audit rc=0
+p4_end_utc 2026-12-29T17:21:41Z
