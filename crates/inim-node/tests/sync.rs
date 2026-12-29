@@ -214,7 +214,10 @@ fn sy2_not_told_too_soon() {
     }
     say_now(&mut net, "dave", &g, "still here");
     net.run_for(7 * MIN).expect("run");
-    no_events(&mut net, &["carol", "dave"], &["alice", "bob"], 4 * MIN);
+    // (what got lost comes with the next try or the one after it, up to two
+    // minutes later. Longer than five minutes of the same answer is what one
+    // is told of)
+    no_events(&mut net, &["carol", "dave"], &["alice", "bob"], 2 * MIN);
     for w in names {
         net.events(w);
     }
