@@ -56,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=755
+MIN_TESTS=757
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -600,6 +600,7 @@ el10_read_the_lists_again
 el10_once_a_minute
 el11_a_long_way_back
 el12_cli
+el12_no_answer_from_one_that_ends
 el13_existing_profile
 el14_a_node_that_cannot_run
 ap1_what_waits
@@ -669,6 +670,7 @@ sf5_numbers
 sf6_the_check_finds_it
 sf6_every_answer
 sf6_every_event
+sf6_what_waits_is_described
 sf6_sf8_the_life_of_a_profile
 sf7_what_frozen_means
 sf8_for_people

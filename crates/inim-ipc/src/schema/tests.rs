@@ -355,6 +355,27 @@ fn sf6_the_check_finds_it() {
     assert!(e.message.contains("not as described"), "{e}");
 }
 
+/// SF6: `approvals.list` shows of a call that waits what it was made with, so
+/// every parameter of every such call has a place there. `inimd` leaves one out:
+/// an agent can only say that it does not want `again`. Of two methods it shows
+/// something else: a text, and who made an invitation.
+#[test]
+fn sf6_what_waits_is_described() {
+    let mut n = 0;
+    for m in METHODS.iter().filter(|m| waits(m.name)) {
+        if ["send_message", "invite.accept"].contains(&m.name) {
+            continue;
+        }
+        let mut call = example(&Ty::Obj(m.takes));
+        call.as_object_mut().expect("an object").remove("again");
+        call["untrusted"] = json!(true);
+        let row = json!({ "id": "call:1", "kind": "call", "state": "open", "call": call });
+        assert_eq!(check("approvals.state", &Ok(row)), Ok(()), "{}", m.name);
+        n += 1;
+    }
+    assert!(n >= 10, "{n}");
+}
+
 /// SF7: what may change in version 1 and what not.
 #[test]
 fn sf7_what_frozen_means() {

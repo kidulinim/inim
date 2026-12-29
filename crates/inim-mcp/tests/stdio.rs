@@ -448,6 +448,7 @@ fn mc9_once_more() {
             true,
         ),
         ("inim_invite_create", json!({}), "invite.create", false),
+        ("inim_wait_events", json!({"last": 0}), "wait_events", false),
     ] {
         let f = Fake::new(|m, _, before| match m {
             "hello" => hello(&["admin"]),

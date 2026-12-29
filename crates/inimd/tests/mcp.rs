@@ -622,10 +622,10 @@ fn mc9_once() {
     d.child.wait().expect("wait");
     let (failed, v) = Mcp::read(&m.answer(wait));
     assert!(failed);
-    assert_eq!(
-        (&v["error"]["code"], &v["error"]["reason"]),
-        (&json!("unavailable"), &json!("connection_lost"))
-    );
+    assert_eq!(v["error"]["code"], "unavailable");
+    // the connection was there; the call may have been about to be written
+    let why = v["error"]["reason"].as_str();
+    assert!(matches!(why, Some("connection_lost" | "not_sent")), "{v}");
     let e = m.refused("inim_send", send.clone());
     assert_eq!(
         (&e["reason"], &e["retry_after_s"]),

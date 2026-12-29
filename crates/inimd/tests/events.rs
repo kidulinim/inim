@@ -2,12 +2,12 @@
 //! EL2, EL8, EL10, EL12 and EL14 of docs/plans/p6-test-matrix.md, on the
 //! profile of `alice`.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Child, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
@@ -515,6 +515,8 @@ fn el14_a_node_that_cannot_run() {
 struct Follows {
     child: Child,
     lines: Receiver<String>,
+    said: Arc<Mutex<String>>,
+    hears: JoinHandle<()>,
 }
 
 impl Follows {
@@ -531,7 +533,19 @@ impl Follows {
                 let _ = tx.send(l);
             }
         });
-        Follows { child, lines }
+        let said = Arc::new(Mutex::new(String::new()));
+        let (err, keep) = (child.stderr.take().expect("stderr"), said.clone());
+        let hears = std::thread::spawn(move || {
+            for l in BufReader::new(err).lines().map_while(Result::ok) {
+                *keep.lock().expect("said") += &(l + "\n");
+            }
+        });
+        Follows {
+            child,
+            lines,
+            said,
+            hears,
+        }
     }
 
     /// Lines until one has `what` in it.
@@ -539,7 +553,10 @@ impl Follows {
         let mut l = Vec::new();
         while !l.last().is_some_and(|l: &String| l.contains(what)) {
             let next = self.lines.recv_timeout(60 * S);
-            l.push(next.unwrap_or_else(|_| panic!("no {what} after {l:?}")));
+            l.push(next.unwrap_or_else(|e| {
+                let said = self.said.lock().expect("said");
+                panic!("no {what} after {l:?}: {e}; it said: {said}")
+            }));
         }
         l
     }
@@ -547,11 +564,9 @@ impl Follows {
     /// What it said beside that; it is interrupted.
     fn ends(mut self) -> String {
         self.child.kill().expect("kill");
-        let mut said = String::new();
-        let mut err = self.child.stderr.take().expect("stderr");
-        err.read_to_string(&mut said).expect("read");
         self.child.wait().expect("wait");
-        said
+        self.hears.join().expect("stderr");
+        self.said.lock().expect("said").clone()
     }
 }
 

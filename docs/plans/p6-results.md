@@ -712,3 +712,17 @@ harm to a program that is told of one text and stops (M265); the row that reads
   (Events, ADR-015 fact 18), in beta and behind a switch in Claude Code.
 - No tool looks after contacts, searches for people or says yes to anything.
 - Files and services have no tools (ADR-015 §14).
+
+## 2026-12-29 — what the red runs led to
+
+Every test of the workspace was run some hundred times that day, each time with
+another number for what is random in it ([ci-seeds.md](ci-seeds.md), with all
+that was found). What it changed in the rows of this phase:
+
+| Row | What was wrong | Now |
+|---|---|---|
+| EL12 | in `inimd`: it answered `internal` to calls that it had not begun with when it ended, and `inim events --follow` took that for the end. In `inim`: it gave up at the fourth try with a token that was read a moment too early, and with four starts of `inimd` one after another that could happen | such a call gets no answer; the token counts as wrong when it is refused while the file still has the same one |
+| MC9 | in the test: the kill could come before the wait had left `inim-mcp`, which then says `not_sent`, and rightly | `mc9_once` takes that too; that a wait which had left says `connection_lost`, and is not made again, is a case of `mc9_once_more` now, where the test is the other end |
+| SF1, SF2 | in the test: it wrote a line that is too long to its end; `inimd` does not take the end of such a line, so its answer was there and the write failed | the answer is read all the same |
+| EL2, EL10 | in the test: `info` says `running` a moment before the log has `node.started`, so a list of events that began there had one more now and then | the tests wait for both |
+| all of `inimd`'s | the transport took 400 MB a second while the profile was locked and no router was there, and what ran beside it ran out of time (TU16, TU17) | an `inimd` that had more than 400 MB fails its test |

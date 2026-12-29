@@ -94,10 +94,12 @@ impl Conn {
         s.ends_with('\n').then_some(s)
     }
 
-    /// The answer to a line that is sent as it is.
+    /// The answer to a line that is sent as it is. Of one that is too long the
+    /// daemon does not take the end, so it may be gone before all is written;
+    /// what it said is there all the same.
     pub fn said(&mut self, line: &[u8]) -> Option<String> {
         let w = self.0.get_mut();
-        w.write_all(line).and_then(|()| w.write_all(b"\n")).ok()?;
+        let _ = w.write_all(line).and_then(|()| w.write_all(b"\n"));
         self.line()
     }
 
@@ -204,12 +206,19 @@ impl Alice {
         id
     }
 
-    /// inimd on her profile; its node runs.
+    /// inimd on her profile; its node runs, and the log of events says so: that
+    /// comes a moment after `info` does.
     pub fn inimd(&self) -> Daemon {
+        let before = now_ms();
         let d = self.starts();
         let mut o = d.owner();
         let deadline = Instant::now() + Duration::from_secs(60);
-        while o.ok("info", json!({}))["node"]["state"] != "running" {
+        let told = |o: &mut Conn| {
+            let v = o.ok("wait_events", json!({"last": 20}));
+            let mut all = v["events"].as_array().expect("events").iter();
+            all.any(|e| e["type"] == "node.started" && e["at"].as_u64() >= Some(before))
+        };
+        while o.ok("info", json!({}))["node"]["state"] != "running" || !told(&mut o) {
             assert!(Instant::now() < deadline, "no node:\n{}", d.log());
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -408,15 +417,36 @@ impl Daemon {
 
     /// Ends it as its owner does.
     pub fn shutdown(mut self) {
+        assert!(self.most_mb() < MOST_MB, "{} MB of memory", self.most_mb());
         self.owner().ok("shutdown", json!({}));
         assert!(self.child.wait().expect("wait").success(), "{}", self.log());
     }
 }
 
+/// The most memory an inimd of these tests may have had. It takes 30 MB, and 64
+/// more when it makes a key of a passphrase.
+const MOST_MB: u64 = 400;
+
+impl Daemon {
+    /// The most memory it has had; 0 when it has ended.
+    fn most_mb(&self) -> u64 {
+        let s = std::fs::read_to_string(format!("/proc/{}/status", self.child.id()));
+        let kb = s.unwrap_or_default().lines().find_map(|l| {
+            let l = l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?;
+            l.parse::<u64>().ok()
+        });
+        kb.unwrap_or(0) / 1024
+    }
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
+        let most = self.most_mb();
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if !std::thread::panicking() {
+            assert!(most < MOST_MB, "{most} MB of memory");
+        }
     }
 }
 

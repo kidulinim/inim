@@ -181,6 +181,9 @@ where
             d.request_shutdown();
             poisoned
         }
+        // inimd is ending and has not begun with this. The connection ends with
+        // it; an answer would say that something had failed.
+        Err(join) if join.is_cancelled() => std::future::pending().await,
         Err(join) => {
             tracing::error!(error = %join, "core task failed; stopping");
             d.request_shutdown();
@@ -542,8 +545,13 @@ async fn hello(
         return Err(RpcError::unauthorized());
     }
     let (core, dd) = (d.core.clone(), d.clone());
-    tokio::task::spawn_blocking(move || core.lock().map(|g| hello_result(&dd, &g)).ok())
-        .await
+    let joined =
+        tokio::task::spawn_blocking(move || core.lock().map(|g| hello_result(&dd, &g)).ok()).await;
+    if joined.as_ref().is_err_and(|e| e.is_cancelled()) {
+        // as in `with_core_t`
+        std::future::pending::<()>().await;
+    }
+    joined
         .ok()
         .flatten()
         .map(|v| (v, Who::Owner))
@@ -934,6 +942,33 @@ mod tests {
 
     fn state(d: &Daemon) -> StateName {
         d.core.lock().expect("core").state()
+    }
+
+    /// EL12: what inimd has not begun with when it ends has no answer: the
+    /// connection ends with it. It said `internal` once, and `inim events
+    /// --follow` took that for the end.
+    #[test]
+    fn el12_no_answer_from_one_that_ends() {
+        let t = tempfile::tempdir().expect("tmp");
+        let d = Daemon::for_tests(t.path(), None, false);
+        let (tx, wrong) = std::sync::mpsc::channel();
+        for _ in 0..300 {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .build()
+                .expect("runtime");
+            for _ in 0..4 {
+                let (d, tx) = (d.clone(), tx.clone());
+                rt.spawn(async move {
+                    while with_core_t(&d, |_| Ok(())).await.is_ok() {}
+                    let _ = tx.send(());
+                });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            drop(rt);
+        }
+        assert_eq!(wrong.try_iter().count(), 0);
+        assert!(!*d.shutdown_tx.subscribe().borrow());
     }
 
     /// NU9: a node request being served holds the idle lock off however long

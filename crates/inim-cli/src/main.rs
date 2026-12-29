@@ -1309,6 +1309,8 @@ fn follow_events(
 ) -> Result<Value, Fail> {
     let mut client = Some(c);
     let (mut said, mut tries) = ("", 0);
+    // the owner's token as the file had it after one was refused
+    let mut refused = None;
     loop {
         let r = match &mut client {
             Some(c) => c.call("wait_events", &from).map_err(Fail::from),
@@ -1325,8 +1327,17 @@ fn follow_events(
                     Fail::Rpc(r) => r.app_code(),
                     _ => None,
                 };
-                // the owner's token was read just before a new inimd wrote its own
-                let old = matches!(access, Access::Owner(_)) && tries < 3;
+                // It may have been read just before a new inimd wrote its own.
+                // Only one that is refused while the file has it is wrong.
+                let old = match access {
+                    Access::Owner(dir) if code == Some("unauthorized") => {
+                        let file = inim_core::ProfilePaths::new(dir).token();
+                        let now = inim_ipc::read_token(&file).ok();
+                        let before = std::mem::replace(&mut refused, now);
+                        before.is_none() || before != refused
+                    }
+                    _ => false,
+                };
                 let what = match (&e, code) {
                     (_, Some("locked")) => "the profile is locked",
                     (_, Some("rate_limited")) => "too many calls",
@@ -1346,7 +1357,7 @@ fn follow_events(
                 continue;
             }
         };
-        (said, tries) = ("", 0);
+        (said, tries, refused) = ("", 0, None);
         say_missed(&v);
         for e in v["events"].as_array().into_iter().flatten() {
             match format {
