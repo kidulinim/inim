@@ -1,0 +1,70 @@
+[e1-stand] WDIR=/tmp/p4-stand NETID=77 I2PD=/home/runner/work/inim/inim/i2pd-src/i2pd FF_COUNT=2
+[e1-stand] phase 1: generate identities (config is never rewritten after this)
+[e1-stand]   launched ff1 (pid 26776)
+[e1-stand]   launched ff2 (pid 26779)
+[e1-stand]   launched srv (pid 26782)
+[e1-stand]   launched cli (pid 26785)
+[e1-stand] identity gen: 4/4 router.info present (10s)
+[e1-stand] identity gen: 4/4 router.info present (20s)
+[e1-stand] identity gen: 4/4 router.info present (30s)
+[e1-stand] phase 2: build reseed.zip from floodfills' router.info (ff1 ff2)
+  added /tmp/p4-stand/ff1/data/router.info
+  added /tmp/p4-stand/ff2/data/router.info
+reseed.zip size: 1022
+reseed-ff1.zip size: 522 (ff1 only)
+[e1-stand] phase 3a: launch floodfills one after another (ff1 ff2)
+[e1-stand]   launched ff1 (pid 26885)
+[e1-stand] ff1 listening after 1s
+[e1-stand]   launched ff2 (pid 26907)
+[e1-stand] ff pair visibility: ff1->ff2=0 ff2->ff1=0 (5s)
+[e1-stand] ff pair visibility: ff1->ff2=1 ff2->ff1=1 (10s)
+[e1-stand] phase 3b: launch srv
+[e1-stand]   launched srv (pid 26946)
+[e1-stand] phase 3c: launch cli
+[e1-stand]   launched cli (pid 26969)
+[e1-stand] mesh wait: session lines=12 (10/90s)
+[e1-stand] mesh wait: session lines=12 (20/90s)
+[e1-stand] mesh wait: session lines=12 (30/90s)
+[e1-stand] mesh wait: session lines=12 (40/90s)
+[e1-stand] mesh wait: session lines=15 (50/90s)
+[e1-stand] mesh wait: session lines=18 (60/90s)
+[e1-stand] mesh wait: session lines=18 (70/90s)
+[e1-stand] mesh wait: session lines=18 (80/90s)
+[e1-stand] mesh wait: session lines=18 (90/90s)
+[e1-stand] mesh readiness check (fail if not met):
+--- ff1 ---
+04:42:49@35/[1;34mdebug[0m - NTCP2: Next frame sent 458
+04:42:49@35/[1;34mdebug[0m - NTCP2: Sent length 169
+04:42:49@35/[1;34mdebug[0m - NTCP2: Next frame sent 171
+--- ff2 ---
+04:42:49@759/[1;34mdebug[0m - NTCP2: Next frame sent 165
+04:42:49@759/[1;34mdebug[0m - NTCP2: Sent length 310
+04:42:49@759/[1;34mdebug[0m - NTCP2: Next frame sent 312
+--- srv ---
+04:42:49@87/[1;34mdebug[0m - NTCP2: I2NP
+04:42:49@87/[1;34mdebug[0m - NTCP2: Block type 254 of size 9
+04:42:49@87/[1;34mdebug[0m - NTCP2: Padding
+--- cli ---
+04:42:44@784/[1;34mdebug[0m - NTCP2: I2NP
+04:42:44@784/[1;34mdebug[0m - NTCP2: Block type 254 of size 3
+04:42:44@784/[1;34mdebug[0m - NTCP2: Padding
+[e1-stand] mapping (router -> ident):
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  ff1: identity full length: 391 ident_b32=vny3uqmfb4nnsnduqtvjhp7avv3h76tpifmy6mjsr4cx5j4pugfa ident_b64_4=q3G6 ident_b64_full=q3G6QYUPGtk0dITqk7~grXZ~-m9BWY8xMo8FfqePoYo= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+  ff2: identity full length: 391 ident_b32=fk2sbotbmwe65emcetu7dnkzok4h6ich4tpxug3evajtsrmajixq ident_b64_4=KrUg ident_b64_full=KrUgumFlie6RgiTp8bVZcrh~IEfk33obZKgTOUWASi8= 
+  srv: identity full length: 391 ident_b32=nxssfdbrd5xm6ipjmhmz5hts4dvy6e7igmkjhly3sltdfiqpfwsa ident_b64_4=beUi ident_b64_full=beUijDEfbs8h6WHZnp5y4OuPE-gzFJOvG5LmMqIPLaQ= 
+  cli: identity full length: 391 ident_b32=bqt5tkzaaupc6mhijuaxzxeqcxbws7xrjd5i4p6rdjvyp46rajpq ident_b64_4=DCfZ ident_b64_full=DCfZqyAFHi8w6E0BfNyQFcNpfvFI-o4~0Rprh~PRAl8= 
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+/home/runner/work/inim/inim/i2pd-fork/scripts/e1-stand.sh: line 251: warning: command substitution: ignored null byte in input
+[e1-stand] per-router floodfill visibility (RouterInfo-added identities):
+  ff1 floodfills_seen=1 need=1
+  ff2 floodfills_seen=1 need=1
+  srv floodfills_seen=2 need=2
+  cli floodfills_seen=2 need=2
+[e1-stand] metrics: nodes_ok=4/4 tunnels_built=27 sessions=18
+[e1-stand] waiting for type-5 LeaseSet on all floodfills (ff1 ff2)...
+[e1-stand] type-5 gate deferred to the I2CP owner (ADR-018 mode)
+[e1-stand] 'Can't find floodfill' after 04:42:04: 0
+[e1-stand] mesh READY: nodes_ok=4/4 tunnels=27 sessions=18 type-5=2/2
+E1_STAND_READY

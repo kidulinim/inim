@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| eda07bf5e801ff290cbda1734e94cf4f8a1276ad | 2026-12-29T05:33:16Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52448860439 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-29T04:29:13Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52437288431 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-29T04:11:34Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52437288431 |
 | bf03d0f5db1e39e77c8257b6fd53280eb986013c | 2026-12-29T00:08:40Z | invalid | core:failure | job=core C1:hl1_hello_after_a_start C2:failed C5:no-release.log C8:^HL1  C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52395552129 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T20:01:29Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T19:33:44Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/52363511214 |
 | a71a6d711ae640a5462402b4cc81bdfd7542ff7a | 2026-12-28T19:20:57Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52363511214 |
-| 3aa2543f97200e81663ba729e547db0291cb9d62 | 2026-12-28T15:13:19Z | invalid | core:failure | job=core C1:ob14_an_invitation_of_no_use C2:failed C5:no-release.log C9:no-mls-vectors.log C6:skip-not-reported | https://github.com/kidulinim/inim/actions/runs/52305321784 |
