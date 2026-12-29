@@ -16,6 +16,7 @@
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22,
 #       MC1 … MC15), and of docs/plans/e13-test-matrix.md (M1 … M12, W6),
+#       and ci_the_checks_are_on (docs/plans/ci-seeds.md),
 #       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
 #       not listed)
@@ -47,19 +48,23 @@
 #       row is never skipped in silence)
 #   C9  mls-vectors.log: the RFC 9420 interop vectors of the locked OpenMLS
 #       revision passed (row X6: "X6 ALL OK n=15", crates/ci/mls-vectors.sh)
+#   C10 seeds.txt: every program that test.log names ran with the number of
+#       build-core.yml (INIM_SEED, docs/plans/ci-seeds.md), which is `seed` in
+#       result.txt
 #
 # Env: SHA RUN_URL OVERALL S_MSRV S_FMT S_CLIPPY S_TESTS S_MLSV S_RELEASE
-#      [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
+#      INIM_SEED [CLONE_URL] [PUSH=0] [GITHUB_RUN_ID] [GITHUB_RUN_ATTEMPT]
 set -eu
 
 SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=757
+MIN_TESTS=758
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
+ci_the_checks_are_on
 c1_c3_passphrase_profile_survives_restart
 c4_wrong_passphrase_throttled_and_audited
 c5_wrong_method_refused
@@ -901,6 +906,15 @@ if [ -f mls-vectors.log ]; then
 else
   fail "C9:no-mls-vectors.log"
 fi
+# C10
+if [ -n "${INIM_SEED:-}" ] && [ -f seeds.txt ]; then
+  without=$(sed -n 's/^ *Running .*(.*\/\([^/]*\))$/\1/p' test.log 2>/dev/null | while read -r p; do
+    grep -q "/$p seed=$INIM_SEED " seeds.txt || echo "$p"
+  done)
+  [ -z "$without" ] || fail "C10:$(echo "$without" | head -n 1)"
+else
+  fail "C10:no-number"
+fi
 # C6
 uid=$(tail -n 1 toolchain.txt 2>/dev/null || echo unknown)
 if [ "$uid" = 0 ]; then
@@ -923,7 +937,8 @@ fi
   echo "overall: $overall"
   echo "steps: msrv=${S_MSRV:-not_run} fmt=${S_FMT:-not_run} clippy=${S_CLIPPY:-not_run} tests=${S_TESTS:-not_run} mls_vectors=${S_MLSV:-not_run} release=${S_RELEASE:-not_run}"
   echo "tests_passed: $passed"
-  echo "validation:${notes:- C1-C9 ok}"
+  echo "seed: ${INIM_SEED:-none}"
+  echo "validation:${notes:- C1-C10 ok}"
 } > result.txt
 cat result.txt
 
@@ -954,7 +969,7 @@ publish_once() {
     git checkout -q --orphan ci-evidence
   fi
   mkdir -p "$DEST"
-  for f in result.txt toolchain.txt test.log clippy.log fmt.log release.log e0-report.txt p3-report.txt mls-vectors.log; do
+  for f in result.txt toolchain.txt test.log seeds.txt clippy.log fmt.log release.log e0-report.txt p3-report.txt mls-vectors.log; do
     [ -f "../$f" ] && cp "../$f" "$DEST/"
   done
   # the msrv job's log (artifact msrv-log, fetched by the workflow)

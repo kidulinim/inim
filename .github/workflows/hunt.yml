@@ -1,0 +1,100 @@
+name: hunt
+# Looks for tests that fail now and then (docs/plans/ci-seeds.md): every test of
+# the workspace again and again, each time with a number nobody has used yet,
+# for two hours on four runners. build-core always uses the same number, so
+# what fails once in a hundred runs is found here and not in the way of a patch.
+#
+# A red night holds nobody up: this workflow is no part of a patch's record. What
+# it found is mended before the next new patch.
+#
+# Records: ci-evidence, runs/<sha>/hunt/<run id>-<attempt>/: summary.txt says what
+# ran and what failed with which number, failed/ holds the output.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes for single tests, and as many for whole programs
+        type: number
+        default: 60
+  schedule:
+    - cron: '13 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hunt-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  hunt:
+    name: hunt (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      HUNT: ${{ github.workspace }}/hunt-${{ matrix.part }}
+      MINUTES: ${{ inputs.minutes || 60 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config
+      - name: Build every test program
+        run: python3 crates/ci/hunt.py build
+      # the numbers of a run are its own: run_number grows by one each time
+      - name: One test at a time
+        id: single
+        run: python3 crates/ci/hunt.py run "$MINUTES" 4 --first $((${{ github.run_number }} * 1000000 + ${{ matrix.part }} * 100000))
+      - name: Whole programs, as build-core runs them
+        id: whole
+        if: always() && steps.single.outcome != 'skipped'
+        run: python3 crates/ci/hunt.py run "$MINUTES" 2 --whole --first $((${{ github.run_number }} * 1000000 + ${{ matrix.part }} * 100000 + 50000))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hunt-${{ matrix.part }}
+          path: |
+            hunt-${{ matrix.part }}/runs.jsonl
+            hunt-${{ matrix.part }}/failed/
+          if-no-files-found: warn
+
+  evidence:
+    needs: hunt
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # the evidence step (ci-evidence branch, never main)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hunt-*
+          path: parts
+      - name: Put the four together
+        id: sum
+        run: |
+          set -o pipefail
+          mkdir -p record/failed parts
+          find parts -path '*/failed/*' -name '*.log' -exec cp {} record/failed/ \;
+          test "$(ls -d parts/hunt-*/ | wc -l)" = 4 || echo "INCOMPLETE: not every runner has left its record" | tee record/summary.txt
+          python3 crates/ci/hunt.py sum parts/hunt-*/ 2>&1 | tee -a record/summary.txt
+          ! grep -q '^INCOMPLETE' record/summary.txt
+      - name: Record evidence to ci-evidence branch
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CLONE_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          mkdir -p record
+          note=$(sed -n 's/^FAILED \([^ ]*\): .*/\1/p; s/^MEMORY \([0-9]*\) MB.*/memory/p; s/^\(INCOMPLETE\).*/\1/p' record/summary.txt | sort -u | tr '\n' ' ' | cut -c1-300)
+          sh crates/ci/publish-evidence.sh hunt record "${{ steps.sum.outcome }}" "job=hunt (${{ github.event_name }}) $note"

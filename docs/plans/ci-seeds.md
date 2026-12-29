@@ -1,0 +1,86 @@
+# CI: tests with a number
+
+Decision of 2026-12-29 (the experts; the owner had asked for green runs). Five
+of the eight runs of job `core` before it were red, each at another test. Every
+test makes keys of its own, and with other keys other things happen: a few tests
+that fail once in twenty or once in a hundred runs are enough for that, and
+nobody could have such a run again.
+
+## What a number does
+
+`crates/ci/seeded.c` is a small library that is preloaded into a test program.
+The program is not changed.
+
+| | |
+|---|---|
+| random bytes | each test has a stream of its own, made of the number and the test's full name; a thread it starts has one made of the test's and of the how-manieth thread it is |
+| wall clock | begins at a second of 2026-12-29 that the number chooses, and goes on by 1 ms each time it is read; in threads that a test starts it is the real one |
+| monotonic clock | the real one: waiting takes as long as it takes |
+| `mlock`, `munlock` | do nothing. SQLCipher calls them for every piece of memory, more than half of the time of a test |
+| programs that a test starts | get nothing of this: `inimd` runs as it does for its owner |
+
+Tests of `inimd`, `inim`, `inim-mcp` and `inim-transport` as processes keep the
+real clock, since they compare it with that of the process. What those processes
+do is as random as before.
+
+A test that runs alone does the same each time with the same number. In a whole
+program it nearly does: something that all its tests share asks for random bytes
+once, in whichever test comes first, and that test goes on with others than it
+would have had. So it can go another way there than alone, and now and then
+another way than the last time: `v11_forked_member_halts_and_recovers` halts after
+9 steps in one run of its program and after 10 in the next.
+
+What stays random besides: the engine's budgets of time (it puts work off after
+half a second), when a machine is so busy that they run out on the simulated
+network.
+
+## Job `core`: always the same number
+
+`INIM_SEED` in `build-core.yml`, written into `result.txt` as `seed`; check C10
+sees that every program had it (`seeds.txt`). The same commit does the same each
+time, but for what stays random (above). What is red there can be had again on
+any machine, the whole program first, since that is how it was run, or one test:
+
+    python3 crates/ci/hunt.py build
+    python3 crates/ci/hunt.py again inim-node/hello 1
+    python3 crates/ci/hunt.py again inim-node/hello::hl1_hello_after_a_start 1
+
+The number is changed on purpose only, in a change of its own, and never to make
+a run green.
+
+INIM's own crates are built with `opt-level = 1` for these tests, with
+`debug-assertions` and `overflow-checks` as before; `ci_the_checks_are_on` fails
+without them. What is shipped is built in the step `release`, as before, and the
+parts of the stand are not touched by any of this.
+
+The step `Tests` took 33 minutes so on a machine with two processors. Before, it
+had taken 104 on CI's four (run 52448860439).
+
+## `hunt.yml`: other numbers, every night
+
+At 02:13 UTC four runners take every test again and again, each time with a
+number that has not been used yet: an hour one test at a time, and an hour whole
+programs with four tests at once, as `core` runs them. `ci-evidence` has the
+record, `runs/<sha>/hunt/…/summary.txt`: what ran how often, and what failed with
+which number. A program that takes more than 700 MB is a failure too.
+
+A red night holds nobody up, but what it found is mended before the next new
+patch. By hand: `workflow_dispatch`, or `hunt.py run` on any machine.
+
+**Before a patch is handed over** its author runs `hunt.py` on the tree as it
+will be: an hour by single tests and an hour with `--whole`. Every test of the
+tree is run, not only those that the patch seems to touch.
+
+## What the first day found
+
+| What | How often | Now |
+|---|---|---|
+| `inimd` without a router took a whole processor and 400 MB a second from the moment its profile was locked, and kept the keys of the contacts (`inim-transport`, since WP3). Tests beside it ran out of time | whenever something waited for the router | TU16, TU17; tests of `inimd` look at its memory |
+| the lock of a profile that was let go is still held while another thread starts a program: `profile_in_use` | 33 of 20 000 tries beside three threads that start programs, for 4 ms at most | the node that goes lets it go itself, and does not leave that to the end of the file (DS8) |
+| SQLCipher says that it is ready before it is: of several threads that open their first database at once some are refused the key | 2 of 400 starts | one thread makes it ready (`storage::ready`); 0 of 400 |
+| `inimd` answered `internal` to what it had not begun with when it ended, and `inim events --follow` took that for the end | 1 of 18 under load | no answer, the connection ends (`el12_no_answer_from_one_that_ends`) |
+| `hl1_hello_after_a_start` | 5 of 90 numbers, and with each of them every time | mended by its author the same night |
+| `sy2_not_told_too_soon` | 1 of about 80 runs | mended by its author, with P5.6 |
+| `sf1_sf2_lines`, `el10_read_the_lists_again`, `mc9_once`: races in the tests themselves ([p6-results.md](p6-results.md), 2026-12-29) | now and then, under load | mended |
+| `a_silent_session_outlasts_a_contact_asleep` (`inim-stream`): `quinn-proto` 0.11.19 stops its timer for acknowledgements when it sends one of the handshake, so the guest said nothing until its eleventh packet, and the session ended if the network went before that (found by moq-dev too: https://github.com/moq-dev/moq/pull/9709) | 49 of 200 numbers since `b32653e7`, and with each of them every time; not with number 1 | the guest says something once when the handshake is over, and what came is acknowledged with it (`what_came_during_the_handshake_is_acknowledged`); 0 of 1500 |
+| `sy3_a_split_and_the_way_back` | once, in a whole program under load; not again with the same number alone | open |

@@ -11,11 +11,13 @@ name: build-core
 #           fmt, clippy -D warnings, all tests (unit, lifecycle, daemon
 #           process, CLI end to end, E-0 rows of e0-test-matrix.md with their
 #           measurements in e0-report.txt, Phase 3 rows of p3-test-matrix.md
-#           with theirs in p3-report.txt), the RFC 9420 interop vectors of
+#           with theirs in p3-report.txt), each program with one constant
+#           number for what is random in it (docs/plans/ci-seeds.md; other
+#           numbers: hunt.yml), the RFC 9420 interop vectors of
 #           the locked OpenMLS revision (X6, crates/ci/mls-vectors.sh,
 #           mls-vectors.log), release build of inimd + inim without
 #           test-only code; then the record goes to the ci-evidence branch
-#           under runs/<sha>/core/<run id>-<attempt>/ with validation C1–C9
+#           under runs/<sha>/core/<run id>-<attempt>/ with validation C1–C10
 #           (crates/ci/core-evidence.sh), also on red runs.
 #   p4-stand — Phase 4 stand tests (docs/plans/p4-test-matrix.md): the fork's
 #           test-hook router built from the pinned i2pd with the patch series
@@ -98,6 +100,11 @@ jobs:
     # contents: write only for the final evidence step (ci-evidence branch, never main).
     permissions:
       contents: write
+    env:
+      # What is random in the tests comes from this number: the same commit does
+      # the same each time, and a red run can be had again (docs/plans/
+      # ci-seeds.md). It is changed on purpose only, never to make a run green.
+      INIM_SEED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -129,14 +136,21 @@ jobs:
           set -o pipefail
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee ../clippy.log
 
+      # INIM's own crates are optimized a little for the tests and keep all the
+      # checks of a debug build (ci_the_checks_are_on). What is shipped is built
+      # further down.
       - name: Tests
         id: tests
         working-directory: crates
         env:
           INIM_E0_REPORT: ${{ github.workspace }}/e0-report.txt
           INIM_P3_REPORT: ${{ github.workspace }}/p3-report.txt
+          INIM_SEEDS: ${{ github.workspace }}/seeds.txt
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sh ${{ github.workspace }}/crates/ci/test-runner.sh
         run: |
           set -o pipefail
+          cc -O2 -Wall -Wextra -Werror -shared -fPIC -o ci/seeded.so ci/seeded.c
           cargo test --workspace --locked --no-fail-fast 2>&1 | tee ../test.log
           # K8 prints its skip line only without capture; C6 checks it.
           cargo test -p inim-core --lib --locked keystore::tests::kek_file_permissions -- --nocapture 2>&1 | tee -a ../test.log

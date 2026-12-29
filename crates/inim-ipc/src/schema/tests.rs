@@ -376,6 +376,17 @@ fn sf6_what_waits_is_described() {
     assert!(n >= 10, "{n}");
 }
 
+/// The tests are built with the checks of a debug build, however much CI
+/// optimizes them (docs/plans/ci-seeds.md). SF6 and SF19 rest on it: only then
+/// is every answer of `inimd` compared with the tables.
+#[test]
+fn ci_the_checks_are_on() {
+    use std::hint::black_box;
+    let noticed = |f: fn()| std::panic::catch_unwind(f).is_err();
+    assert!(noticed(|| debug_assert!(black_box(false))));
+    assert!(noticed(|| assert_ne!(black_box(u8::MAX) + 1, 1)));
+}
+
 /// SF7: what may change in version 1 and what not.
 #[test]
 fn sf7_what_frozen_means() {
