@@ -168,8 +168,23 @@ pub fn method_spec(name: &str) -> Option<&'static MethodSpec> {
     METHODS.iter().find(|m| m.name == name)
 }
 
-fn event_spec(name: &str) -> Option<&'static EventSpec> {
+pub fn event_spec(name: &str) -> Option<&'static EventSpec> {
     EVENTS.iter().find(|e| e.name == name)
+}
+
+/// Whether what others wrote may be in it: something is marked so, by a field
+/// `untrusted`, or the tables leave open what there is.
+pub fn may_hold_others_words(ty: &Ty) -> bool {
+    match ty {
+        Ty::List(t) | Ty::Or(t) => may_hold_others_words(t),
+        Ty::Obj(fields) => fields
+            .iter()
+            .any(|f| f.name == "untrusted" || may_hold_others_words(&f.ty)),
+        Ty::Any(all) => all.iter().any(may_hold_others_words),
+        Ty::Shape(s) => may_hold_others_words(&s.ty),
+        Ty::Open(_) | Ty::Free => true,
+        Ty::Str | Ty::Hex(_) | Ty::Npub | Ty::Bool | Ty::Num | Ty::Word(_) => false,
+    }
 }
 
 // ---- does it fit ---------------------------------------------------------------
@@ -263,6 +278,28 @@ fn fits_any(all: &[Ty], v: &Value, at: &str) -> Result<(), String> {
         }
     }
     Err(why.join("; "))
+}
+
+/// Whether what is given are parameters of these, each what it has to be. An
+/// error says what is wrong.
+pub fn given(fields: &'static [Field], o: &Map<String, Value>) -> Result<(), String> {
+    let known = |k: &String| fields.iter().any(|f| f.name == k);
+    if let Some(k) = o.keys().find(|k| !known(k)) {
+        let all: Vec<&str> = fields.iter().map(|f| f.name).collect();
+        let k: String = k.chars().take(64).collect();
+        return Err(format!("no `{k}` here; there is: {}", all.join(", ")));
+    }
+    for f in fields {
+        match o.get(f.name) {
+            // (not what it is: it may be long)
+            Some(v) if fits(&f.ty, v, f.name).is_err() => {
+                return Err(format!("`{}` is not what it has to be: {}", f.name, f.says));
+            }
+            None if f.must => return Err(format!("`{}` is missing: {}", f.name, f.says)),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Whether `event` is what the tables say of its type.
@@ -416,6 +453,8 @@ impl Shapes {
         let fields: Vec<Field> = EVENT_FIELDS.iter().chain(e.fields).copied().collect();
         let mut v = self.object(&fields, Side::Answered);
         v["properties"]["type"] = json!({ "const": e.name });
+        // as `x-capabilities` of a method; `["owner"]`: agents are not told
+        v["x-capabilities"] = json!(agents::told(e.name).names());
         if let Some(r) = v["required"].as_array_mut() {
             r.insert(0, json!("type"));
         }
@@ -440,6 +479,12 @@ fn said(v: Value, says: &str) -> Value {
 /// JSON Schema of an object with these fields, as parameters are given.
 pub fn parameters(fields: &[Field]) -> Value {
     Shapes(BTreeMap::new()).object(fields, Side::Given)
+}
+
+/// JSON Schema of an object with these fields, as answers have it: there may be
+/// others one day.
+pub fn fields(fields: &[Field]) -> Value {
+    Shapes(BTreeMap::new()).object(fields, Side::Answered)
 }
 
 fn error_json(e: &ErrorSpec) -> Value {
@@ -634,6 +679,17 @@ fn field(
 }
 
 const MUST: &str = "must";
+const OWNER: &str = " for owner";
+
+/// Whom a method or an event is for.
+fn whom(who: agents::Need, at: &str, out: &mut BTreeSet<String>) {
+    match who.names()[..] {
+        [] => {
+            out.insert(format!("{at} for every agent"));
+        }
+        ref who => out.extend(who.iter().map(|w| format!("{at} for {w}"))),
+    }
+}
 
 /// One line for each thing the API promises, in order.
 pub fn facts() -> Vec<String> {
@@ -644,12 +700,7 @@ pub fn facts() -> Vec<String> {
         if m.mutating {
             out.insert(format!("{at} changes"));
         }
-        match agents::need(m.name).names()[..] {
-            [] => {
-                out.insert(format!("{at} for every agent"));
-            }
-            ref who => out.extend(who.iter().map(|w| format!("{at} for {w}"))),
-        }
+        whom(agents::need(m.name), &at, &mut out);
         for f in m.takes {
             field(
                 f,
@@ -675,7 +726,9 @@ pub fn facts() -> Vec<String> {
         );
     }
     for e in EVENTS {
-        out.insert(format!("event {}", e.name));
+        let at = format!("event {}", e.name);
+        whom(agents::told(e.name), &at, &mut out);
+        out.insert(at);
         for f in EVENT_FIELDS.iter().chain(e.fields) {
             let at = format!("event {} ", e.name);
             field(f, &at, Side::Answered, &mut shapes, &mut out);
@@ -696,16 +749,18 @@ pub fn facts() -> Vec<String> {
 }
 
 /// What `now` breaks of what `kept` promised, both as [`facts`] writes them:
-/// - a line that is gone, but that a parameter need not be given any more;
+/// - a line that is gone, but that a parameter need not be given any more, and
+///   that something is no longer the owner's alone: the owner has it still;
 /// - a parameter that has to be given now, to a method there was.
 pub fn broken(kept: &[String], now: &[String]) -> Vec<String> {
     let was: BTreeSet<&str> = kept.iter().map(String::as_str).collect();
     let is: BTreeSet<&str> = now.iter().map(String::as_str).collect();
     let given = |l: &str| l.starts_with("param ") || l.starts_with("given ");
     let has_to = |l: &str| given(l) && l.ends_with(&format!(" {MUST}"));
+    let opened = |l: &str| l.strip_suffix(OWNER).is_some_and(|what| is.contains(what));
     let gone = was
         .difference(&is)
-        .filter(|l| !has_to(l))
+        .filter(|l| !has_to(l) && !opened(l))
         .map(|l| format!("gone: {l}"));
     let known = |l: &str| {
         let whose = l.split(' ').nth(1).unwrap_or_default();

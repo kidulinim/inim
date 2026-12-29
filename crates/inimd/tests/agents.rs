@@ -246,14 +246,15 @@ impl Drop for Daemon {
 }
 
 /// The right as `agents.create` takes it, for all conversations if it is for
-/// any. `?` before the name: one that asks, as the export always is.
+/// any. `?` before the name: one that asks, as the export always is, and as
+/// transit is beside `read`.
 fn give(capability: &str) -> Value {
     let name = capability.trim_start_matches('?');
     let mut c = json!({"capability": name});
     if ["read", "send"].contains(&name) {
         c["conv"] = json!("all");
     }
-    if name != capability || name == "identity.export" {
+    if name != capability || ["identity.export", "transit.configure"].contains(&name) {
         c["ask"] = json!(true);
     }
     c
@@ -419,7 +420,10 @@ fn ag1_tokens() {
         ),
         (json!({"capability": "admin", "ttl_s": 0}), "invalid_params"),
         (json!({"capability": "group.manage"}), "invalid_params"),
-        (json!({"capability": "transit.configure"}), "invalid_params"),
+        (
+            json!({"capability": "transit.configure", "ask": false}),
+            "refused",
+        ),
         (json!({"capability": "identity.export"}), "invalid_params"),
     ] {
         let p = json!({"name": "half", "capabilities": [read, bad]});

@@ -15,7 +15,8 @@
 #       the rules of TS10, TS17, TS22, SD11: up_without_e3_rule,
 #       sends_refused_rule), and of docs/plans/p6-test-matrix.md (AG1 …
 #       AG23, ON1 … ON14, EL1 … EL14, AP1 … AP18, OW1 … OW16, SF1 … SF22,
-#       MC1 … MC15, RP6 … RP10), and of docs/plans/e13-test-matrix.md (M1 … M12, W6),
+#       MC1 … MC15, RP6 … RP10, ME1 … ME15, TC1 … TC5), and of
+#       docs/plans/e13-test-matrix.md (M1 … M12, W6),
 #       and ci_the_checks_are_on (docs/plans/ci-seeds.md),
 #       is listed as "... ok" (CRITERIA below is generated from those tables;
 #       keep them in step; rows blocked upstream are ignored tests and are
@@ -60,7 +61,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=799
+MIN_TESTS=821
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -761,6 +762,28 @@ mc14_what_hides
 mc14_counted
 mc14_shown
 mc15_noise
+me1_who_is_told_of_it
+me2_the_types
+me3_a_stream
+me4_nothing_is_lost
+me5_poll
+me6_where_it_begins
+me7_trouble
+me8_it_is_over
+me9_many_streams
+me10_wrong_requests
+me11_heartbeats
+me14_a_burst
+me15_what_others_here_write
+tc1_the_right
+tc1_whose_words
+tc2_a_change_waits
+tc2_who_hears
+tc3_what_is_told
+tc4_four_a_day
+tc5_cli
+tc5_words
+tc5_what_a_yes_gives_away
 connects_with_one_packet_each_way_before_the_first_byte
 the_first_flight_is_one_datagram
 post_quantum_in_one_packet

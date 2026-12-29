@@ -121,6 +121,17 @@ D), and from another machine the command is `ssh host inim-mcp --token-file …`
   person sees, because models read them.
 - `inim_wait_events` waits 25 seconds if nothing else is said and 50 at most:
   such programs give a call up after a minute.
+- **A program can be told without asking**, if it knows the extension
+  [Events](https://modelcontextprotocol.io/extensions/events/overview) of MCP: it
+  subscribes, and its model is started when something comes. To answer people one
+  subscription is enough, `message`. The others are for who asks for them:
+  `message.queued` when the owner or another program here has written,
+  `approval.resolved` for a call that waited, `message.delivery` for a text that
+  failed. An event says who and where and never what somebody wrote; that is read
+  with `inim_message`. What comes while the program or `inimd` is away is told
+  afterwards. Claude Code has it in a beta: started with
+  `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` it subscribes when it is asked to,
+  "Subscribe to message of inim".
 - **A model reads what others write, and one of them may talk it into
   something.** On a person's profile let the owner say yes to each text:
   `inim agents create helper --read all --ask-send all`. `inim approvals show`
@@ -146,6 +157,10 @@ nothing away. A program keeps its place in it: `next` and `run`.
 → {"jsonrpc": "2.0", "id": 5, "method": "wait_events", "params": {"since": 0, "run": "c41d…", "limit": 1}}
 ← {"jsonrpc": "2.0", "id": 5, "result": {"run": "c41d…", "reset": false, "gap": false, "events": [{"id": 1, "at": 1767000000000, "type": "…", "…": "…"}], "next": 1}}
 ```
+
+`message` says that somebody wrote; `message.queued`, that somebody here did, the
+owner or another program, and so has perhaps answered already. A program does not
+hear of its own texts.
 
 An event says what it is about, not the text: `messages.get` has the message,
 and `messages.list` a page of the conversation. Every message has a `place`;
@@ -360,6 +375,15 @@ program makes the call again.
 Do not ask twice for the same: a call with the same key, or the same
 parameters, that waits already gets the answer it had.
 
+`transit.set`, with the right `transit.configure`, says whether the owner's router
+relays the traffic of others. The whole network sees that, so whoever talks a
+program into switching it can see which router is the owner's. Each change waits
+for a yes, unless the owner made the token with `--transit-without-asking`; then
+four go without one in 24 hours, and the program may have no right that shows it
+words of others: not `read`, `contacts.manage`, `invite.accept` or
+`approvals.resolve`. `transit.get` tells a program what was set, and nothing else
+of the router.
+
 ## Errors
 
 `error.data.code` says what is the matter, `reason` more of a refusal, and the
@@ -416,7 +440,8 @@ more of them.
 | bytes of texts | four of the longest at once, then 2 KiB a minute for each text a minute: 40 KiB with 20 of them |
 | people it approaches (`search.start`, `invite.accept`) | 10 an hour |
 | calls that wait for a yes | 16, with 1 MiB of texts |
-| connections | 8 for a token (`inim agent` has two), 32 for all agents |
+| connections | 8 for a token (`inim agent` has two, `inim-mcp` seven at most), 32 for all agents |
+| subscriptions to events over MCP | 16 for one `inim-mcp` |
 | a call, an answer | a line of at most 1 MiB |
 
 Beyond them: `rate_limited`, with the seconds to wait. Ask with `wait_events`

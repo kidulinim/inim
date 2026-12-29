@@ -640,9 +640,10 @@ What the MVP gate still lacked on `449807b8`:
   program has changed it, it is told again.
 - Running tunnels of others are not cut (F-6): they end within 11 minutes, and
   the answer says how many there are.
-- The owner's alone (`transit.get`, `transit.set`); an agent's right to it is
-  spec §10.3's `transit.configure`, later. A hidden router refuses `enabled`
-  (`router_hidden`); the rest is kept for when it is none.
+- The owner's alone (`transit.get`, `transit.set`) until P6.7, which has spec
+  §10.3's right for agents, `transit.configure` ([ADR-015](../adr/ADR-015-agent-api.md)
+  §4). A hidden router refuses `enabled` (`router_hidden`); the rest is kept for
+  when it is none.
 - **What the user is told at the switch** (closes the [TV] of spec §7.7): with
   transit off, or a share of 0, the router's public record carries the mark `G`.
   The routers it connects to see it at once; in the network database it is there

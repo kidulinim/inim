@@ -279,7 +279,7 @@ reads `node.stopped` while the profile is locked, as before (EL8).
 | M105 | a place beyond the end of the log waits while the profile is locked | EL8 |
 | M106 | where the log ended is told though its last event is not written | EL10 |
 
-## P6.3 … P6.6
+## P6.3 … P6.7
 
 Written before the first CI run of each patch. What P6.6 has to show is in
 [p6-plan.md](p6-plan.md) §3.
@@ -788,3 +788,100 @@ SF6, SF19 and SF20 cover the new fields without a change of their criteria.
 | M286 | what is not there is found out after the yes | RP8 |
 | M287 | who decides is not told | RP8 |
 | M288 | what was said there is printed as it is | RP9 |
+
+## P6.7 — told without asking, the texts of others here, transit
+
+Written 2026-12-29 with the patch, before the first CI run. Decisions:
+[ADR-015](../adr/ADR-015-agent-api.md) §16, §10 and §4; design:
+[p6-plan.md](p6-plan.md) §15. The rule for transit is the first expert's; the owner
+agreed to it and to the change of row GT6 on 2026-12-29. That a name is as good as
+a text for asking a program (TC1) is the second expert's, of the same day.
+
+| Tests | What they run |
+|---|---|
+| `crates/inim-mcp/tests/events.rs` (**pipe**) | `inim-mcp` as a process, with the client of the rows MC1 …; behind the socket is a log that answers `wait_events` as `inimd` does, and goes away, forgets or begins anew when the test says so |
+| `crates/inimd/tests/mcp.rs` (**daemon**) | the same client and `inim-mcp` at an `inimd` on a profile that has a conversation |
+| `crates/inimd/src/approvals/tests/transit.rs` (**sim**) | the gate, as in P6.3a, with a setting of transit and no router |
+| `crates/inimd/tests/approvals.rs` (**daemon**) | `inimd` as a process, without a router and with one that never gets ready |
+| `crates/inimd/tests/transit.rs` (**stand**) | GT6, with a router |
+
+### Events over MCP
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| ME1 | `me1_who_is_told_of_it` (pipe) | a client of 2026-07-28 is told of the extension, without `listChanged`; clients of two versions before it are told nothing, and to them its methods are not there (`-32601`), as an unknown one is to the first; the tools are the same for all. A webhook is `Unsupported` |
+| ME2 | `me2_the_types` (pipe) | eleven types, each with the API's name and words, at most 400 bytes of them, by push and by poll; what is in an event is what the API's table says, and whatever one can narrow it by is a field of it. No field can hold a text of somebody else's, by its type. With each single right exactly the types that ADR-015 §4 gives it, with none only `approval.resolved`. Without `inimd`, and with one that does not answer: all of them, within 15 s |
+| ME3 | `me3_a_stream` (pipe) | first `active` with the place and the interval, then each event that was asked for, once and in order, with its number, its time and nothing but the fields of the API; every message names its stream, whose id may be a word. A stream for one conversation, one person or one state hears nothing of the others. Of deliveries without a `state` only the one that failed |
+| ME4 | `me4_nothing_is_lost` (daemon) | 66 texts of the owner's while `inim-mcp` is killed twelve times, six of them after the first of several events that came together, `inimd` six times and the profile locked six times: a program that keeps the last cursor it was told, from an event, a heartbeat or an `active`, hears of each once and in order. Then the same by poll, seven at a time |
+| ME5 | `me5_poll` (pipe) | without a cursor no event and the place where the log ends; from there two at a time what a stream is told, word for word but for the cursor. 5 000 events of another type: three polls, none with more than five calls, and the one behind them is there. At most 500 at once, 100 if nothing is said |
+| ME6 | `me6_where_it_begins` (pipe) | by push and by poll the same: from now on nothing of before, also with a `maxAgeMs`; from a cursor all after it; not what is older than was asked for, and then `truncated`. The same when what came after the cursor was dropped and when the log is another one; `resync` in the middle of a stream is one more `active` with `truncated`, and the event after it is there |
+| ME7 | `me7_trouble` (pipe) | `inimd` goes, or says `locked`: one `error` within the time it takes to notice, not another one in 7 s, and within 20 s of its being back both texts of meanwhile. A request that has not begun: `locked` at once, no `inimd` after 5 … 20 s, `-32603` with INIM's word for it and no number of INIM's; one that comes after a second is waited for |
+| ME8 | `me8_it_is_over` (daemon) | a right is taken away, then the token: `terminated`, `Forbidden`, with the reason, then the answer to the request; the second within 20 s. Asking anew is refused with the same number |
+| ME9 | `me9_many_streams` (daemon) | 16 streams have one connection beside that of the calls; the 17th is `ResourceExhausted`, the tools go on; when one is given up another begins. All hear a text. When the last is given up, at once after something came and two seconds after that, and when the program goes, no connection for them is left within 30 s |
+| ME10 | `me10_wrong_requests` (pipe) | 16 requests that are wrong in one thing each, by push and by poll: the number the extension has for it and what is wrong, and `inimd` hears nothing of them. What no right of the token reaches: `Forbidden`, with the right it takes |
+| ME11 | `me11_heartbeats` (pipe) | the interval is what was asked for, between 5 s and 5 min. None while there is something to tell; then, asked for every 5 s, two of them 4.5 … 15 s after what was said before, with the place that was read to, beyond events that were not asked for |
+| ME12 | in `me9_many_streams` | with three streams it ends with its input, within 20 s, status 0 |
+| ME13 | `mc4_the_tools` (mcp) | the instructions of the server name the one event to subscribe to and stay below 1000 bytes; `transit.*` has no tool |
+| ME14 | `me14_a_burst` (pipe) | an event after some quiet is told within 5 s (in some milliseconds when the machine has nothing else to do). A hundred events a second for 8 s: with one stream and with 16 no more than five calls a second and 20 more, half of what a token has, and 20 s after the last each stream has had all of them, in order |
+| ME15 | `me15_what_others_here_write` (daemon), `ag9_every_type_of_event` (sim) | of two agents with `read` and `send` each is told of the owner's text and the other's, and not of its own, by a stream and by `wait_events`; of what is taken back both are told. One that may only write hears of none. For every type of event and every right the gate shows it exactly to whom the table (`told`) names |
+
+### Transit
+
+| Row | Test | Pass criterion |
+|---|---|---|
+| TC1 | `tc1_the_right` (daemon), `tc1_whose_words` (`inim-ipc`) | given without a word the right asks; every other right does not, as before. `ask: false` beside a right that shows words of others, `read` (all, *own*, one contact, for a while), `approvals.resolve`, `contacts.manage`, `invite.accept`: `refused`, `transit_has_to_ask`, in either order, in one call and one after the other; with a question it goes, and without one beside `send`, `invite.create`, `search` and `admin`. Once the other right is gone it can be given. Which rights these are follows from the marks in the API's tables, wherever they are, and from what the tables leave open. Where `inimd` runs no router: `transit.get` answers, `transit.set` says `no_router` |
+| TC2 | `tc2_a_change_waits`, `tc2_who_hears` (sim) | five wrong calls and two that change nothing: nobody is asked and nothing is told. A change waits, the same again is the same question; the setting is what it was, also after a no; after a yes it is there and in the file. An agent with `approvals.resolve` does not see it, cannot decide it and hears nothing of it; the one who asked hears what came of it. The owner was quicker: `done`. The audit log has each of them, with the number of the question |
+| TC3 | `tc3_what_is_told` (sim) | an agent gets four fields and `state`, and the same of a hidden router as of one that is switched off. Asked to relay, a hidden one refuses (`router_hidden`) before anybody is asked for a yes |
+| TC4 | `tc4_four_a_day` (sim) | two agents without a question make four changes, with calls that change nothing between them and eight changes after a yes: the fifth waits, from both, each its own question. 24 hours after the first one more goes at once, and one more after that hour; put back, the clock gives nothing |
+| TC5 | `tc5_cli` (daemon); `tc5_words`, `tc5_what_a_yes_gives_away` (`inim`) | `--allow` and `--ask` give the right so that it asks, `--transit-without-asking` without, `create` and `grant` alike, and each says what a switch gives away. Four changes; `inimd` ends and starts again; the fifth waits. `inim approvals` says that the whole network sees it and who can tell the router by it; after the yes it is off. `inim transit` tells a program no number |
+
+**Rows of earlier patches that see the patch.** GT6
+([p5-test-matrix.md](p5-test-matrix.md)): what an agent is told and may set, with a
+router. AG1: the entry `transit.configure` among the bad ones is one without a
+question beside `read`; the right can be had now. AG4, AP1, AP2, AP16, SF6: one
+capability, two methods and one kind of question more. SF7: a method that was the
+owner's alone may be opened to agents in the same version.
+
+**By hand, not in CI** (2026-12-29): the client of the TypeScript SDK of MCP
+subscribes, and what `inim-mcp` writes is held against the JSON Schema of the
+extension; see [p6-results.md](p6-results.md).
+
+**To be broken on purpose** before the delivery:
+
+| # | Broken | Row |
+|---|---|---|
+| M289 | programs of before are told of the extension too | ME1 |
+| M290 | every token is shown every type | ME2 |
+| M291 | a name that somebody gave himself stands in an event | ME2 |
+| M292 | a stream tells of what nobody asked it for | ME3 |
+| M293 | every state of a text is told unless one is named | ME3 |
+| M294 | an event has the place of the whole page | ME4 |
+| M295 | a poll goes on after its page, not after its last event | ME5 |
+| M296 | that events were dropped is not said | ME6 |
+| M297 | `resync` is passed over | ME6 |
+| M298 | nothing is too old | ME6 |
+| M299 | trouble is told at every try | ME7 |
+| M300 | the first trouble ends a stream | ME7 |
+| M301 | an `inimd` that is about to come is not waited for | ME7 |
+| M302 | nobody looks whether the right still stands | ME8 |
+| M303 | as many streams as one likes | ME9 |
+| M304 | what waits for the streams outlasts them | ME9 |
+| M305 | a cursor of another form is taken for none | ME10 |
+| M306 | a heartbeat has the place of the last event that was told | ME11 |
+| M307 | it rings for every event | ME14 |
+| M308 | an agent is told of its own texts | ME15 |
+| M309 | an agent is not told of the owner's | ME15 |
+| M310 | the table gives an event to a right that the gate does not | ME15 |
+| M311 | the right does not ask unless that is said | TC1 |
+| M312 | without a question beside `read` | TC1 |
+| M313 | the same, when `read` comes later | TC1 |
+| M314 | an agent that decides for others decides this too | TC2 |
+| M315 | whoever decides for others hears of it | TC2 |
+| M316 | what changes nothing asks | TC2 |
+| M317 | an agent is told what kind of a router it is | TC3 |
+| M318 | five times a day | TC4 |
+| M319 | what the owner said yes to is counted | TC4 |
+| M320 | the count is of the process | TC5 |
+| M321 | nobody says what a yes gives away | TC5 |
+| M322 | the option asks | TC5 |
+| M323 | only texts count as words of others, not names | TC1 |

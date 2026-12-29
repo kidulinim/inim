@@ -27,12 +27,12 @@ use inim_ipc::agents::{
     AgentCreateParams, AgentGrantParams, AgentPolicyParams, AgentRenewParams, AgentRevokeParams,
     CAPABILITIES_LATER, Capability, Form, GiveCapability, Need, need,
 };
-use inim_ipc::{NoParams, RpcError, WaitEventsParams, parse_params};
+use inim_ipc::{NoParams, RpcError, TransitSetParams, WaitEventsParams, parse_params};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
-use crate::agent_gate::{self, Gate};
+use crate::agent_gate::{self, Gate, TRANSIT};
 use crate::events;
 use crate::lists;
 use crate::node_host::now_ms;
@@ -946,6 +946,24 @@ async fn call_inner(
             events::wait(d, Some(&id), p).await
         }
         "list_audit_log" => crate::server::audit_log(d, params).await,
+        "transit.get" => {
+            let _: NoParams = parse_params(params.as_deref())?;
+            Ok(d.transit.for_an_agent(d.router.as_deref()))
+        }
+        TRANSIT => {
+            let _: TransitSetParams = parse_params(params.as_deref())?;
+            let router = d.router.clone().ok_or_else(crate::transit::no_router)?;
+            let v = node_method(d, id, method.to_owned(), params).await?;
+            if !v.is_null() {
+                // it waits for a yes
+                return Ok(v);
+            }
+            // the router is not for the node's thread to wait for
+            let reach = d.transit.reaches(&router).await;
+            let mut v = d.transit.for_an_agent(Some(&router));
+            v["state"] = json!(reach.as_str());
+            Ok(v)
+        }
         "lock" => {
             let _: NoParams = parse_params(params.as_deref())?;
             // The row goes before the lock closes the database.
@@ -1029,8 +1047,8 @@ fn parse_capability(g: &GiveCapability) -> Result<(Capability, Option<&str>), Rp
             },
         ));
     };
-    if !fits(c, g.ask) {
-        return Err(RpcError::invalid_params(if g.ask {
+    if !fits(c, asks(g, c)) {
+        return Err(RpcError::invalid_params(if asks(g, c) {
             format!("{} cannot ask: it changes nothing itself", c.as_str())
         } else {
             format!("{} is given in the form ask only", c.as_str())
@@ -1048,6 +1066,27 @@ fn parse_capability(g: &GiveCapability) -> Result<(Capability, Option<&str>), Rp
             c.as_str()
         ))),
     }
+}
+
+/// Whether the right is to ask: as is said, or as it is with this one.
+fn asks(g: &GiveCapability, c: Capability) -> bool {
+    g.ask.unwrap_or(c.asks_unless_said())
+}
+
+/// Refuses what may not come together in one token: to switch transit without
+/// a question, and to be shown words that others chose, for these could be what
+/// has it switched. `rights`: each with whether it asks.
+fn may_be_together<'a>(
+    rights: impl Iterator<Item = (&'a str, bool)> + Clone,
+) -> Result<(), CoreError> {
+    let transit = Capability::TransitConfigure.as_str();
+    // (one that this version does not know: nobody can say)
+    let shows = |c: &str| Capability::parse(c).is_none_or(Capability::shows_others_words);
+    if rights.clone().any(|(c, ask)| c == transit && !ask) && rights.clone().any(|(c, _)| shows(c))
+    {
+        return Err(CoreError::Refused("transit_has_to_ask"));
+    }
+    Ok(())
 }
 
 /// A conversation the owner named, as the node knows it: the group and, for
@@ -1091,7 +1130,7 @@ pub fn make_rights(
             Ok(NewRight {
                 capability: c.as_str().to_owned(),
                 scope,
-                ask: g.ask,
+                ask: asks(g, c),
                 npub,
                 expires_at: g
                     .ttl_s
@@ -1166,6 +1205,7 @@ async fn create(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErr
         expires_at: agents::end_after(now, p.ttl_s).map_err(core_err)?,
         rights: rights(d, &p.capabilities, now).await?,
     };
+    may_be_together(new.rights.iter().map(|r| (&*r.capability, r.ask))).map_err(core_err)?;
     let reg = d.agents.clone();
     let (a, token) = with_core_t(d, move |c| {
         let made = agents::create(c.for_owner()?, now, &new)?;
@@ -1261,6 +1301,12 @@ async fn grant(d: &Arc<Daemon>, raw: Option<&RawValue>) -> Result<Value, RpcErro
     };
     let reg = d.agents.clone();
     let r = with_core_t(d, move |c| {
+        let all = agents::load(c.for_owner()?, false)?;
+        let has = all.iter().filter(|a| a.id == id).flat_map(|a| &a.rights);
+        let has = has
+            .filter(|r| r.holds(now))
+            .map(|r| (&*r.capability, r.ask));
+        may_be_together(has.chain([(&*new.capability, new.ask)]))?;
         let r = agents::grant(c.for_owner()?, now, &id, &new)?;
         audit::record(
             c.for_owner()?,

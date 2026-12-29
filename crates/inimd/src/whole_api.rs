@@ -337,6 +337,7 @@ fn sf6_every_answer() {
         ("?search", ""),
         ("?admin", ""),
         ("?identity.export", ""),
+        ("?transit.configure", ""),
     ];
     let asks = w.token("asks", &asks, 600);
     w.auto_accept(true);
@@ -350,6 +351,9 @@ fn sf6_every_answer() {
     w.ok(None, "box.npub_copied", json!({}));
     w.after_a_yes(asks, "box.reading", json!({"reading": "daily"}));
     w.after_a_yes(asks, "offers.policy", json!({"policy": "ask"}));
+    let p = json!({"enabled": false, "share_percent": 7, "max_tunnels": 300});
+    w.after_a_yes(asks, "transit.set", p.clone());
+    w.ok(Some(asks), "transit.set", p);
 
     // Bob uses an invitation, and is let in
     let p = json!({"name": "Alice", "ttl_s": 3_600});

@@ -466,7 +466,8 @@ fn run(args: Args) -> Result<(), (u8, String)> {
         let core = Arc::new(Mutex::new(core));
         let events = Arc::new(events::EventLog::new(core.clone()));
         let agents = Arc::new(agents::Agents::new(agent_socket.clone()));
-        let gate = agent_gate::Gate::of(agents.clone(), core.clone(), events.clone());
+        let of_transit = router.is_some().then(|| transit.clone());
+        let gate = agent_gate::Gate::of(agents.clone(), core.clone(), events.clone(), of_transit);
         let node = net.map(|n| Arc::new(node_host::NodeHost::new(n, paths.clone(), gate)));
         let daemon = Arc::new(server::Daemon {
             core,

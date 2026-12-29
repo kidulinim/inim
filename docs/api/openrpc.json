@@ -674,6 +674,10 @@
             "description": "true: a long field is cut here; `approvals.state` has the whole",
             "type": "boolean"
           },
+          "enabled": {
+            "description": "of `transit.set`. The whole network sees it, and whoever had the program ask can see by it which router is this one's",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -699,6 +703,11 @@
               }
             ],
             "description": "of `invite.accept`"
+          },
+          "max_tunnels": {
+            "description": "of `transit.set`",
+            "minimum": 0,
+            "type": "integer"
           },
           "name": {
             "anyOf": [
@@ -736,6 +745,11 @@
             "description": "of `send_message`: the text it answers, for `messages.get`",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
+          },
+          "share_percent": {
+            "description": "of `transit.set`",
+            "minimum": 0,
+            "type": "integer"
           },
           "text": {
             "description": "of `send_message`",
@@ -1091,11 +1105,11 @@
         "description": "One right to give.",
         "properties": {
           "ask": {
-            "description": "whatever changes something waits for a yes",
+            "description": "whatever changes something waits for a yes; left out: only with `transit.configure`, which without a question goes together with no right that shows what others write",
             "type": "boolean"
           },
           "capability": {
-            "description": "`read`, `send`, `contacts.manage`, `invite.create`, `invite.accept`, `search`, `approvals.resolve`, `admin` or `identity.export`",
+            "description": "`read`, `send`, `contacts.manage`, `invite.create`, `invite.accept`, `search`, `approvals.resolve`, `admin`, `identity.export` or `transit.configure`",
             "type": "string"
           },
           "conv": {
@@ -1857,7 +1871,10 @@
           "agent",
           "method"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "approval.resolved": {
         "description": "A call that waited is decided or over.",
@@ -1983,7 +2000,8 @@
           "method",
           "state"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": []
       },
       "bootstrap.expired": {
         "description": "A contact did not do so in time: it cannot reach me until it does.",
@@ -2012,7 +2030,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "box.requests": {
         "description": "The number of requests that wait in my box has changed.",
@@ -2041,7 +2062,10 @@
           "at",
           "waiting"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "card.updated": {
         "description": "A contact has a new address.",
@@ -2070,7 +2094,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "change.superseded": {
         "description": "A change I made to a group lost to another one.",
@@ -2108,7 +2135,10 @@
           "kind",
           "outcome"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "contact.added": {
         "description": "A contact has got an address of mine.",
@@ -2142,7 +2172,10 @@
           "npub",
           "local"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "contacts.manage"
+        ]
       },
       "contact.protocol": {
         "description": "A contact speaks another version than this one, or no more.",
@@ -2183,7 +2216,10 @@
           "npub",
           "mismatch"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "credential.rotated": {
         "description": "A contact and I use keys of our own now, not that of the invitation.",
@@ -2212,7 +2248,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "engine.trouble": {
         "description": "The engine fails at the same thing again and again.",
@@ -2250,7 +2289,10 @@
           "what",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "enrollment.established": {
         "description": "Somebody is a contact now: one can write.",
@@ -2289,7 +2331,14 @@
           "invitation_id",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "invite.create",
+          "invite.accept",
+          "search",
+          "contacts.manage",
+          "admin"
+        ]
       },
       "enrollment.failed": {
         "description": "Somebody has not become a contact.",
@@ -2342,7 +2391,14 @@
           "npub",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "invite.create",
+          "invite.accept",
+          "search",
+          "contacts.manage",
+          "admin"
+        ]
       },
       "enrollment.met": {
         "description": "Whom the agent had asked for is a contact now, but by another way: the conversation is the owner's, and this asking is over.",
@@ -2383,7 +2439,12 @@
           "invitation_id",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "invite.create",
+          "invite.accept",
+          "search"
+        ]
       },
       "enrollment.request": {
         "description": "Somebody who used an invitation of mine waits for a yes.",
@@ -2423,7 +2484,11 @@
           "npub",
           "approval"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "invite.create",
+          "approvals.resolve"
+        ]
       },
       "group.change": {
         "description": "A change I made to a group got further.",
@@ -2512,7 +2577,10 @@
           "state",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.created": {
         "description": "I founded a group.",
@@ -2547,7 +2615,10 @@
           "op",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.damaged": {
         "description": "The engine cannot use what it has of the group: nothing can be sent there until it is given a new copy.",
@@ -2597,7 +2668,10 @@
           "group",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "group.ended": {
         "description": "I am not in the group any more. What was said stays.",
@@ -2627,7 +2701,10 @@
           "at",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.forked": {
         "description": "My copy of the group cannot be used: nothing can be sent there until it is replaced.",
@@ -2657,7 +2734,10 @@
           "at",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.invited": {
         "description": "I invited somebody to a group.",
@@ -2692,7 +2772,10 @@
           "op",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.joined": {
         "description": "I am in a group now.",
@@ -2735,7 +2818,10 @@
           "group",
           "welcomer"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.member_recovered": {
         "description": "I replaced the copy of a member.",
@@ -2770,7 +2856,10 @@
           "group",
           "member"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.mended": {
         "description": "They have.",
@@ -2813,7 +2902,10 @@
           "group",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.recovered": {
         "description": "It has been replaced.",
@@ -2856,7 +2948,10 @@
           "group",
           "coordinator"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.recovery_parked": {
         "description": "Nobody has replaced it, and nothing more is tried by itself.",
@@ -2886,7 +2981,10 @@
           "at",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.returned": {
         "description": "I am in the group after all.",
@@ -2916,7 +3014,10 @@
           "at",
           "group"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "group.rift": {
         "description": "My copy of the group and that of a member do not come together by themselves.",
@@ -2971,7 +3072,10 @@
           "kind",
           "leads"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "invitation.expired": {
         "description": "An invitation of mine has ended unused.",
@@ -3000,7 +3104,10 @@
           "at",
           "invitation_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "invite.create"
+        ]
       },
       "key_package": {
         "description": "What is needed to invite somebody has come.",
@@ -3039,7 +3146,10 @@
           "peer",
           "bytes"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "lane.migrated": {
         "description": "An address of mine was changed for a new one.",
@@ -3078,7 +3188,10 @@
           "old",
           "new"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "link.expired": {
         "description": "A public link of mine has ended.",
@@ -3107,7 +3220,10 @@
           "at",
           "link_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "link.requests": {
         "description": "The number of requests that wait at a public link has changed.",
@@ -3141,7 +3257,10 @@
           "link_id",
           "waiting"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "message": {
         "description": "A message came. `messages.get` has it.",
@@ -3188,7 +3307,10 @@
           "app_event_id",
           "kind"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "message.delivery": {
         "description": "A message of mine got further at one recipient.",
@@ -3280,7 +3402,10 @@
           "state",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "send"
+        ]
       },
       "message.invalidated": {
         "description": "A message does not count: it was written on a branch of the group that lost. One of mine is sent again by itself where that can be done.",
@@ -3322,7 +3447,10 @@
           "app_event_id",
           "message_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "message.not_delivered": {
         "description": "A message of mine reached nobody, and there is nobody left to send it to.",
@@ -3388,10 +3516,13 @@
           "message_id",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "send"
+        ]
       },
       "message.queued": {
-        "description": "A text of this profile is there and waits to be sent, whoever wrote it. Agents are not told.",
+        "description": "A text of this profile is there and waits to be sent. An agent is told of those that it did not write itself.",
         "properties": {
           "app_event_id": {
             "description": "the message",
@@ -3424,7 +3555,10 @@
           "group",
           "app_event_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "message.restored": {
         "description": "A message that did not count does again.",
@@ -3466,10 +3600,13 @@
           "app_event_id",
           "message_id"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "message.withdrawn": {
-        "description": "A text of this profile was taken back. Agents are not told.",
+        "description": "A text of this profile was taken back, whoever wrote it.",
         "properties": {
           "app_event_id": {
             "description": "the message",
@@ -3507,7 +3644,10 @@
           "app_event_id",
           "gone"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "read"
+        ]
       },
       "node.failed": {
         "description": "The node cannot run.",
@@ -3535,7 +3675,8 @@
           "id",
           "at"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": []
       },
       "node.started": {
         "description": "Messages go and come.",
@@ -3564,7 +3705,8 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": []
       },
       "node.stopped": {
         "description": "They do not any more: the profile was locked, or inimd ends.",
@@ -3605,7 +3747,8 @@
           "at",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": []
       },
       "offer.completed": {
         "description": "A member of a group writes directly now.",
@@ -3639,7 +3782,10 @@
           "npub",
           "local"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "offer.expired": {
         "description": "An offer of mine to a member of a group got no answer.",
@@ -3668,7 +3814,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "offer.request": {
         "description": "A member of a group offers to write directly.",
@@ -3708,7 +3857,10 @@
           "npub",
           "approval"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "approvals.resolve"
+        ]
       },
       "op.failed": {
         "description": "Something I began has come to nothing.",
@@ -3741,7 +3893,10 @@
           "op",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "peer.key_mismatch": {
         "description": "At an address of a contact there is somebody else: nothing was sent.",
@@ -3775,7 +3930,10 @@
           "local",
           "remote"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "profile.updated": {
         "description": "A contact calls itself something else.",
@@ -3804,7 +3962,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "contacts.manage"
+        ]
       },
       "rejoin.offer_changed": {
         "description": "Such an offer was taken back, or holds again.",
@@ -3843,7 +4004,10 @@
           "welcome_id",
           "current"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "rejoin.offer_checked": {
         "description": "What the author of such an offer says of it.",
@@ -3897,7 +4061,10 @@
           "state",
           "copy_ahead"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "rejoin.offered": {
         "description": "Somebody offers to replace my copy of a group.",
@@ -3949,7 +4116,10 @@
           "welcomer",
           "epoch"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "resync": {
         "description": "Something may have changed that no event tells of: read the lists again.",
@@ -3977,7 +4147,8 @@
           "at",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": []
       },
       "revocation.changed": {
         "description": "The end of a contact's access got further.",
@@ -4010,7 +4181,10 @@
           "npub",
           "status"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "contacts.manage"
+        ]
       },
       "rotation.overdue": {
         "description": "I did not do so in time with a contact, and go on trying.",
@@ -4039,7 +4213,10 @@
           "at",
           "npub"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "admin"
+        ]
       },
       "search.changed": {
         "description": "A search stands elsewhere.",
@@ -4092,7 +4269,11 @@
           "npub",
           "state"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "search",
+          "contacts.manage"
+        ]
       },
       "welcome.delivered": {
         "description": "Somebody I invited has joined.",
@@ -4127,7 +4308,10 @@
           "group",
           "to"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "owner"
+        ]
       },
       "welcome.failed": {
         "description": "Somebody I invited could not join; they are invited anew, once.",
@@ -4162,7 +4346,10 @@
           "group",
           "to"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "contacts.manage"
+        ]
       },
       "welcome.unusable": {
         "description": "Somebody invited me, and I cannot join from it.",
@@ -4195,7 +4382,10 @@
           "from",
           "reason"
         ],
-        "type": "object"
+        "type": "object",
+        "x-capabilities": [
+          "contacts.manage"
+        ]
       }
     }
   },
@@ -7577,99 +7767,139 @@
       "result": {
         "name": "answer",
         "schema": {
-          "properties": {
-            "applied": {
-              "description": "whether the running router has it so",
-              "type": "boolean"
-            },
-            "enabled": {
-              "description": "whether the router is to relay other people's traffic",
-              "type": "boolean"
-            },
-            "max_tunnels": {
-              "anyOf": [
-                {
+          "anyOf": [
+            {
+              "properties": {
+                "applied": {
+                  "description": "whether the running router has it so",
+                  "type": "boolean"
+                },
+                "enabled": {
+                  "description": "whether the router is to relay other people's traffic",
+                  "type": "boolean"
+                },
+                "max_tunnels": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "so many tunnels of others at most; null: as the router has it by itself"
+                },
+                "router": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "max_tunnels": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "share_percent": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "transit_tunnels": {
+                          "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "share_percent",
+                        "max_tunnels",
+                        "transit_tunnels"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+                },
+                "share_percent": {
+                  "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
                   "minimum": 0,
                   "type": "integer"
                 },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "so many tunnels of others at most; null: as the router has it by itself"
-            },
-            "router": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "default",
+                        "user",
+                        "router-hidden",
+                        "unreadable"
+                      ]
                     },
-                    "max_tunnels": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "share_percent": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "transit_tunnels": {
-                      "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
-                      "minimum": 0,
-                      "type": "integer"
+                    {
+                      "type": "string"
                     }
-                  },
-                  "required": [
-                    "enabled",
-                    "share_percent",
-                    "max_tunnels",
-                    "transit_tunnels"
                   ],
-                  "type": "object"
-                },
-                {
-                  "type": "null"
+                  "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
                 }
+              },
+              "required": [
+                "enabled",
+                "share_percent",
+                "max_tunnels",
+                "source",
+                "applied",
+                "router"
               ],
-              "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+              "type": "object"
             },
-            "share_percent": {
-              "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "source": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "default",
-                    "user",
-                    "router-hidden",
-                    "unreadable"
-                  ]
+            {
+              "properties": {
+                "applied": {
+                  "description": "whether the running router has it so",
+                  "type": "boolean"
                 },
-                {
-                  "type": "string"
+                "enabled": {
+                  "description": "whether the router is to relay other people's traffic",
+                  "type": "boolean"
+                },
+                "max_tunnels": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "so many tunnels of others at most; null: as the router has it by itself"
+                },
+                "share_percent": {
+                  "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
+                  "minimum": 0,
+                  "type": "integer"
                 }
+              },
+              "required": [
+                "enabled",
+                "share_percent",
+                "max_tunnels",
+                "applied"
               ],
-              "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
+              "type": "object"
             }
-          },
-          "required": [
-            "enabled",
-            "share_percent",
-            "max_tunnels",
-            "source",
-            "applied",
-            "router"
-          ],
-          "type": "object"
+          ]
         }
       },
-      "summary": "whether the router relays other people's traffic: what was set, and what the router has",
+      "summary": "whether the router relays other people's traffic: what was set, and what the router has; an agent is told only what was set and whether the router has it so",
       "x-asks": false,
       "x-capabilities": [
-        "owner"
+        "transit.configure"
       ],
       "x-changes": false,
       "x-secret-params": false
@@ -7710,114 +7940,172 @@
       "result": {
         "name": "answer",
         "schema": {
-          "properties": {
-            "applied": {
-              "description": "whether the running router has it so",
-              "type": "boolean"
-            },
-            "enabled": {
-              "description": "whether the router is to relay other people's traffic",
-              "type": "boolean"
-            },
-            "max_tunnels": {
-              "anyOf": [
-                {
+          "anyOf": [
+            {
+              "properties": {
+                "applied": {
+                  "description": "whether the running router has it so",
+                  "type": "boolean"
+                },
+                "enabled": {
+                  "description": "whether the router is to relay other people's traffic",
+                  "type": "boolean"
+                },
+                "max_tunnels": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "so many tunnels of others at most; null: as the router has it by itself"
+                },
+                "router": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "max_tunnels": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "share_percent": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "transit_tunnels": {
+                          "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "share_percent",
+                        "max_tunnels",
+                        "transit_tunnels"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+                },
+                "share_percent": {
+                  "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
                   "minimum": 0,
                   "type": "integer"
                 },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "so many tunnels of others at most; null: as the router has it by itself"
-            },
-            "router": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
+                "source": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "default",
+                        "user",
+                        "router-hidden",
+                        "unreadable"
+                      ]
                     },
-                    "max_tunnels": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "share_percent": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "transit_tunnels": {
-                      "description": "tunnels of others that run now; when transit is switched off they end within 11 minutes",
-                      "minimum": 0,
-                      "type": "integer"
+                    {
+                      "type": "string"
                     }
-                  },
-                  "required": [
-                    "enabled",
-                    "share_percent",
-                    "max_tunnels",
-                    "transit_tunnels"
                   ],
-                  "type": "object"
+                  "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
                 },
-                {
-                  "type": "null"
+                "state": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "router_confirmed",
+                        "saved"
+                      ]
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "description": "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it"
                 }
+              },
+              "required": [
+                "state",
+                "enabled",
+                "share_percent",
+                "max_tunnels",
+                "source",
+                "applied",
+                "router"
               ],
-              "description": "what the router has, as it was last asked (every 30 seconds); null while none is ready"
+              "type": "object"
             },
-            "share_percent": {
-              "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "source": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "default",
-                    "user",
-                    "router-hidden",
-                    "unreadable"
-                  ]
+            {
+              "properties": {
+                "applied": {
+                  "description": "whether the running router has it so",
+                  "type": "boolean"
                 },
-                {
-                  "type": "string"
-                }
-              ],
-              "description": "`default`: nobody has said anything; `user`: it was set; `router-hidden`: a hidden router relays nothing; `unreadable`: what was set cannot be read, so nothing is relayed until it is set anew"
-            },
-            "state": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "router_confirmed",
-                    "saved"
-                  ]
+                "enabled": {
+                  "description": "whether the router is to relay other people's traffic",
+                  "type": "boolean"
                 },
-                {
-                  "type": "string"
+                "max_tunnels": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "so many tunnels of others at most; null: as the router has it by itself"
+                },
+                "share_percent": {
+                  "description": "up to this share of its bandwidth, 0 … 100; with 0 it relays nothing",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "state": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "router_confirmed",
+                        "saved"
+                      ]
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "description": "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it"
                 }
+              },
+              "required": [
+                "state",
+                "enabled",
+                "share_percent",
+                "max_tunnels",
+                "applied"
               ],
-              "description": "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it"
+              "type": "object"
+            },
+            {
+              "$ref": "#/components/schemas/Waits"
             }
-          },
-          "required": [
-            "state",
-            "enabled",
-            "share_percent",
-            "max_tunnels",
-            "source",
-            "applied",
-            "router"
-          ],
-          "type": "object"
+          ]
         }
       },
-      "summary": "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is",
-      "x-asks": false,
+      "summary": "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is. Of an agent's calls only the owner decides, and without a question it changes something four times a day at most",
+      "x-asks": true,
       "x-capabilities": [
-        "owner"
+        "transit.configure"
       ],
       "x-changes": true,
       "x-secret-params": false
@@ -8026,7 +8314,7 @@
           }
         },
         {
-          "description": "whatever changes something waits for a yes",
+          "description": "whatever changes something waits for a yes; left out: only with `transit.configure`, which without a question goes together with no right that shows what others write",
           "name": "ask",
           "required": false,
           "schema": {
@@ -8282,7 +8570,7 @@
           "type": "object"
         }
       },
-      "summary": "what waits for a yes or no; an agent that does not decide sees its own calls",
+      "summary": "what waits for a yes or no; an agent that does not decide sees its own calls, and none sees another's `export_identity` or `transit.set`",
       "x-asks": false,
       "x-capabilities": [],
       "x-changes": false,
@@ -8660,6 +8948,7 @@
     "search_open": "somebody else here looks for that person already",
     "searches_full": "too many searches are open: withdraw one",
     "text_too_long": "a text, name or note is longer than it may be",
+    "transit_has_to_ask": "`transit.configure` without a question, together with a right that shows what others write, be it only a name (`read`, `contacts.manage`, `invite.accept`, `approvals.resolve`): one of them could have transit switched and see by that which router is this one's",
     "unknown_invitation": "there is no such invitation"
   },
   "x-rules": [

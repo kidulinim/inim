@@ -67,7 +67,7 @@ pub fn parse_message(raw: Option<&RawValue>) -> Result<(String, MessageId), RpcE
     Ok((p.conv, id))
 }
 
-fn message_id(s: &str) -> Option<MessageId> {
+pub fn message_id(s: &str) -> Option<MessageId> {
     hex::decode(s).ok()?.try_into().ok()
 }
 

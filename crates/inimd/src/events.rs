@@ -5,13 +5,13 @@
 //! While the profile is locked the database is closed, and all that is known
 //! of the log is where it ends ([`End`]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use inim_core::agents::AgentId;
 use inim_core::events::{self as kept, Connection, Event, Log};
-use inim_core::{Core, CoreError};
+use inim_core::{Core, CoreError, texts};
 use inim_ipc::{MAX_EVENTS, MAX_WAIT_MS, RpcError, WaitEventsParams};
 use inim_node::{EventRow, MakeRow};
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::agents::{View, for_an_agent, view_now};
 use crate::node_api::event_json;
 use crate::node_host::now_ms;
 use crate::server::{Daemon, with_core_t};
+use crate::texts::message_id;
 
 #[cfg(test)]
 mod tests;
@@ -370,6 +371,28 @@ enum Rows {
     UpTo(u64),
 }
 
+/// The log and a piece of it. Both with one hold of the core's lock, so that
+/// nothing is dropped between the two.
+struct Piece {
+    log: Log,
+    rows: Vec<Event>,
+    /// The numbers of those that tell the agent what it did itself.
+    own: BTreeSet<u64>,
+}
+
+/// Whether the event tells the agent of a text that it wrote itself: one that
+/// answers whatever is written here would else answer itself. Of a text that
+/// was taken back before it left nobody can say any more who wrote it.
+fn is_its_own(conn: &Connection, id: &AgentId, e: &Event) -> Result<bool, CoreError> {
+    if e.kind != "message.queued" {
+        return Ok(false);
+    }
+    let body: Value = serde_json::from_str(&e.body).unwrap_or_default();
+    let text = body["app_event_id"].as_str().and_then(message_id);
+    let by = text.map(|t| texts::written_by(conn, &t)).transpose()?;
+    Ok(by.flatten().as_ref() == Some(id))
+}
+
 /// Who reads: the owner sees everything, an agent what its rights reach.
 struct Reader<'a> {
     d: &'a Arc<Daemon>,
@@ -392,33 +415,42 @@ impl Reader<'_> {
         }
     }
 
-    /// The log and a piece of it. Both with one hold of the core's lock, so
-    /// that nothing is dropped between the two.
-    async fn piece(&self, which: Rows) -> Result<(Log, Vec<Event>), RpcError> {
-        let agents = self.agent.map(|_| self.d.agents.clone());
-        let (log, rows, told, took) = with_core_t(self.d, move |c| {
+    async fn piece(&self, which: Rows) -> Result<Piece, RpcError> {
+        let agent = self.agent.map(|id| (*id, self.d.agents.clone()));
+        let (piece, told, took) = with_core_t(self.d, move |c| {
             let t = Instant::now();
             let conn = c.for_agents()?;
             // of whom the conversations came that these events are about
-            let told = agents.map(|a| a.settle(c)).transpose()?;
+            let told = agent.as_ref().map(|(_, a)| a.settle(c)).transpose()?;
             let told = told.is_some_and(|new| new.told);
             let log = kept::log(conn)?;
             let rows = match which {
                 Rows::After(n) => kept::after(conn, n, PIECE)?,
                 Rows::UpTo(n) => kept::up_to(conn, n, PIECE)?,
             };
-            Ok((log, rows, told, t.elapsed()))
+            let mut own = BTreeSet::new();
+            if let Some((id, _)) = &agent {
+                for e in &rows {
+                    if is_its_own(conn, id, e)? {
+                        own.insert(e.seq);
+                    }
+                }
+            }
+            Ok((Piece { log, rows, own }, told, t.elapsed()))
         })
         .await?;
         self.used(took);
         if told {
             self.d.events.notify.notify_waiters();
         }
-        Ok((log, rows))
+        Ok(piece)
     }
 
     /// The event, if the caller may see it.
-    fn seen(&self, e: &Event, v: Option<&View>) -> Option<Value> {
+    fn seen(&self, e: &Event, v: Option<&View>, own: &BTreeSet<u64>) -> Option<Value> {
+        if own.contains(&e.seq) {
+            return None;
+        }
         let all = whole(e)?;
         match (self.agent, v) {
             (Some(id), Some(v)) => shown(&all, v, |kind, o| self.d.agents.made_by(id, kind, o)),
@@ -430,7 +462,7 @@ impl Reader<'_> {
     /// more. When the agent's token ends (Unix seconds).
     async fn go_on(&self, a: &mut Page, limit: usize) -> Result<Option<u64>, RpcError> {
         loop {
-            let (log, rows) = match self.piece(Rows::After(a.next)).await {
+            let Piece { log, rows, own } = match self.piece(Rows::After(a.next)).await {
                 Ok(p) => p,
                 Err(e) if self.agent.is_some() => return Err(for_an_agent(e)),
                 Err(e) => {
@@ -453,7 +485,7 @@ impl Reader<'_> {
             let t = Instant::now();
             for e in &rows {
                 a.next = e.seq;
-                a.events.extend(self.seen(e, v.as_ref()));
+                a.events.extend(self.seen(e, v.as_ref(), &own));
                 if a.events.len() == limit {
                     break;
                 }
@@ -471,7 +503,7 @@ impl Reader<'_> {
         let mut out = VecDeque::new();
         let mut up_to = if n == 0 { 0 } else { u64::MAX };
         loop {
-            let (log, rows) = match self.piece(Rows::UpTo(up_to)).await {
+            let Piece { log, rows, own } = match self.piece(Rows::UpTo(up_to)).await {
                 Ok(p) => p,
                 Err(e) if self.agent.is_some() => return Err(for_an_agent(e)),
                 Err(e) => {
@@ -495,7 +527,7 @@ impl Reader<'_> {
                     break;
                 }
                 up_to = e.seq - 1;
-                if let Some(e) = self.seen(e, v.as_ref()) {
+                if let Some(e) = self.seen(e, v.as_ref(), &own) {
                     out.push_front(e);
                 }
             }

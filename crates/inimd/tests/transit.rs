@@ -570,7 +570,7 @@ fn gt5_unreadable() {
     );
 }
 
-/// GT6: what is refused, and by whom it cannot be set.
+/// GT6: what is refused, and who may set it with whose yes.
 #[test]
 #[ignore = "needs the fork router (job p4-stand, part gate)"]
 fn gt6_refused() {
@@ -596,22 +596,26 @@ fn gt6_refused() {
         let (r, _) = o.set(p.clone());
         assert_eq!(r, Err("invalid_params".into()), "{p}");
     }
-    // an agent that has every right there is to give
+    // an agent that has every right but this one
+    const RIGHT: &str = "transit.configure";
     let rights: Vec<Value> = inim_ipc::agents::CAPABILITIES
         .iter()
+        .filter(|c| c.as_str() != RIGHT)
         .map(|c| match c.as_str() {
             c @ ("read" | "send") => json!({"capability": c, "conv": "all"}),
             // the key itself only ever with a yes
             c => json!({"capability": c, "ask": c == "identity.export"}),
         })
         .collect();
-    let a = o.ok(
-        "agents.create",
-        json!({"name": "all", "capabilities": rights}),
-    );
-    let mut c = Client::connect(&o.dir.join("inimd.sock"), READY).expect("connect");
-    c.hello(a["token"].as_str().expect("token"), "gt6")
-        .expect("hello");
+    let agent = |name: &str, rights: Value| {
+        let p = json!({"name": name, "capabilities": rights});
+        let a = o.ok("agents.create", p);
+        let mut c = Client::connect(&o.dir.join("inimd.sock"), READY).expect("connect");
+        c.hello(a["token"].as_str().expect("token"), "gt6")
+            .expect("hello");
+        c
+    };
+    let mut c = agent("all", json!(rights));
     for (m, p) in [
         ("transit.get", json!({})),
         ("transit.set", json!({"enabled": false})),
@@ -620,13 +624,53 @@ fn gt6_refused() {
             Err(ClientError::Rpc(r)) => {
                 assert_eq!(r.app_code(), Some("permission_denied"), "{m}");
                 let needs = r.data.map(|d| json!(d)["needs"].clone());
-                assert_eq!(needs, Some(json!("owner")), "{m}");
+                assert_eq!(needs, Some(json!(RIGHT)), "{m}");
             }
             other => panic!("{m}: {other:?}"),
         }
     }
     o.all_say(true, 20, Some(300));
+
+    // with it: what was set, and nothing of the router. A change waits for the
+    // owner; what changes nothing is answered, and the router not told
+    let mut c = agent("asks", json!([{"capability": RIGHT}]));
+    let call = |c: &mut Client, m: &str, p: Value| {
+        let t0 = Instant::now();
+        let v = c.call(m, &p).unwrap_or_else(|e| panic!("{m} {p}: {e}"));
+        assert!(t0.elapsed() < CONFIRMED, "{m} {p}: {:?}", t0.elapsed());
+        v
+    };
+    let said = |share: u64| json!({"enabled": true, "share_percent": share, "max_tunnels": 300, "applied": true});
+    let mut same = said(20);
+    assert_eq!(call(&mut c, "transit.get", json!({})), same);
+    let told = o.told();
+    same["state"] = json!("router_confirmed");
+    assert_eq!(call(&mut c, "transit.set", json!({"enabled": true})), same);
+    let v = call(&mut c, "transit.set", json!({"share_percent": 21}));
+    assert_eq!(v["state"], "needs_approval", "{v:#}");
+    std::thread::sleep(CONFIRMED);
+    o.all_say(true, 20, Some(300));
+    assert_eq!(o.told(), told);
+    let yes = json!({"id": v["approval"], "approve": true});
+    assert_eq!(o.ok("approvals.resolve", yes)["state"], "done");
+    until("the router has it", CONFIRMED, || {
+        (call(&mut c, "transit.get", json!({})) == said(21)).then_some(())
+    });
+    o.all_say(true, 21, Some(300));
+    // without a question: at once, four times
+    let mut c = agent("alone", json!([{"capability": RIGHT, "ask": false}]));
+    for share in 22..=25 {
+        let v = call(&mut c, "transit.set", json!({"share_percent": share}));
+        let mut is = said(share);
+        is["state"] = json!("router_confirmed");
+        assert_eq!(v, is);
+    }
+    let v = call(&mut c, "transit.set", json!({"share_percent": 26}));
+    assert_eq!(v["state"], "needs_approval", "{v:#}");
+    o.all_say(true, 25, Some(300));
+    assert_eq!(o.told(), told + 5);
     assert_eq!(o.ready(), pid);
+    drop(c);
     drop(o);
 
     // a hidden router: not to be asked to relay; the rest is kept for later
@@ -650,8 +694,9 @@ fn gt6_refused() {
     );
     report(
         "GT6",
-        "13 wrong calls: invalid_params; an agent with every right: permission_denied, owner; a \
-         hidden router asked to relay: router_hidden; nothing changed",
+        "13 wrong calls: invalid_params; an agent with every other right: permission_denied, \
+         transit.configure; with it: no number of the router's, a change after the owner's yes, \
+         without a question four times; a hidden router asked to relay: router_hidden",
     );
 }
 

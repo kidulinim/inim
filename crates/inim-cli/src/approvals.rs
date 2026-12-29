@@ -84,6 +84,11 @@ fn state_line(v: &Value) -> String {
     line
 }
 
+/// What a yes to a switch of transit gives away. Without it the owner might
+/// say yes because the very person who had the program ask wants it.
+const SEEN_BY_ALL: &str = "    the whole network sees this change: whoever had the program ask for it \
+     can see by it which router is yours, and its address";
+
 /// The fields of a call as its agent gave them, one a line.
 fn call_lines(id: &str, call: &Value) -> Vec<String> {
     let fields = call.as_object().into_iter().flatten();
@@ -114,6 +119,9 @@ fn row(v: &Value) -> String {
             }
             let mut lines = vec![head];
             lines.extend(call_lines(&id, &v["call"]));
+            if v["method"] == "transit.set" && v["state"] == "open" {
+                lines.push(SEEN_BY_ALL.into());
+            }
             lines.push(if v["state"] == "open" {
                 format!("    waits until {}", s(&v["expires_at"]))
             } else {
@@ -237,6 +245,29 @@ mod tests {
         assert!(line.starts_with(said) && line.ends_with("x…"), "{line}");
         assert!(line.len() < 100, "{line}");
         assert_eq!(t.lines().count(), 4, "{t}");
+    }
+
+    /// TC5: whoever says yes to a switch of transit knows what it gives away.
+    #[test]
+    fn tc5_what_a_yes_gives_away() {
+        let mut v = json!({
+            "id": "call:3", "kind": "call", "state": "open", "agent_name": "h",
+            "method": "transit.set", "expires_at": 9,
+            "call": {"enabled": false, "untrusted": true},
+        });
+        let t = row(&v);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines[..2], ["call:3  h  transit.set", "    enabled: false"]);
+        assert!(
+            lines[2].contains("the whole network sees this change"),
+            "{t}"
+        );
+        assert!(lines[2].contains("which router is yours"), "{t}");
+        assert_eq!(lines.len(), 4, "{t}");
+        // it is over
+        v["state"] = json!("done");
+        v["call"] = Value::Null;
+        assert_eq!(row(&v), "call:3  h  transit.set\n    done");
     }
 
     /// AP18: nobody is to take a part of a text for all of it.

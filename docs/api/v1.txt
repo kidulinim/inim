@@ -468,6 +468,16 @@ answer shutdown.state = stopping
 answer shutdown.state must
 answer shutdown.state word
 answer transit.get object
+answer transit.get#1 object
+answer transit.get#1.applied bool
+answer transit.get#1.applied must
+answer transit.get#1.enabled bool
+answer transit.get#1.enabled must
+answer transit.get#1.max_tunnels must
+answer transit.get#1.max_tunnels null
+answer transit.get#1.max_tunnels number
+answer transit.get#1.share_percent must
+answer transit.get#1.share_percent number
 answer transit.get.applied bool
 answer transit.get.applied must
 answer transit.get.enabled bool
@@ -494,7 +504,22 @@ answer transit.get.source = unreadable
 answer transit.get.source = user
 answer transit.get.source must
 answer transit.get.source word
+answer transit.set Waits
 answer transit.set object
+answer transit.set#1 object
+answer transit.set#1.applied bool
+answer transit.set#1.applied must
+answer transit.set#1.enabled bool
+answer transit.set#1.enabled must
+answer transit.set#1.max_tunnels must
+answer transit.set#1.max_tunnels null
+answer transit.set#1.max_tunnels number
+answer transit.set#1.share_percent must
+answer transit.set#1.share_percent number
+answer transit.set#1.state = router_confirmed
+answer transit.set#1.state = saved
+answer transit.set#1.state must
+answer transit.set#1.state word
 answer transit.set.applied bool
 answer transit.set.applied must
 answer transit.set.enabled bool
@@ -566,6 +591,7 @@ capability invite.create
 capability read
 capability search
 capability send
+capability transit.configure
 error access_revoked -31020
 error already_initialized -31004
 error ambiguous_conversation -31018
@@ -608,6 +634,7 @@ event approval.required approval must
 event approval.required approval string
 event approval.required at must
 event approval.required at number
+event approval.required for approvals.resolve
 event approval.required group hex
 event approval.required id must
 event approval.required id number
@@ -623,6 +650,7 @@ event approval.resolved at must
 event approval.resolved at number
 event approval.resolved error null
 event approval.resolved error string
+event approval.resolved for every agent
 event approval.resolved group hex
 event approval.resolved id must
 event approval.resolved id number
@@ -650,6 +678,7 @@ event approval.resolved state word
 event bootstrap.expired
 event bootstrap.expired at must
 event bootstrap.expired at number
+event bootstrap.expired for admin
 event bootstrap.expired id must
 event bootstrap.expired id number
 event bootstrap.expired npub must
@@ -657,6 +686,7 @@ event bootstrap.expired npub npub
 event box.requests
 event box.requests at must
 event box.requests at number
+event box.requests for approvals.resolve
 event box.requests id must
 event box.requests id number
 event box.requests waiting must
@@ -664,6 +694,7 @@ event box.requests waiting number
 event card.updated
 event card.updated at must
 event card.updated at number
+event card.updated for admin
 event card.updated id must
 event card.updated id number
 event card.updated npub must
@@ -671,6 +702,7 @@ event card.updated npub npub
 event change.superseded
 event change.superseded at must
 event change.superseded at number
+event change.superseded for owner
 event change.superseded group hex
 event change.superseded group must
 event change.superseded id must
@@ -682,6 +714,7 @@ event change.superseded outcome string
 event contact.added
 event contact.added at must
 event contact.added at number
+event contact.added for contacts.manage
 event contact.added id must
 event contact.added id number
 event contact.added local must
@@ -691,6 +724,7 @@ event contact.added npub npub
 event contact.protocol
 event contact.protocol at must
 event contact.protocol at number
+event contact.protocol for owner
 event contact.protocol id must
 event contact.protocol id number
 event contact.protocol mismatch Protocol
@@ -701,6 +735,7 @@ event contact.protocol npub npub
 event credential.rotated
 event credential.rotated at must
 event credential.rotated at number
+event credential.rotated for admin
 event credential.rotated id must
 event credential.rotated id number
 event credential.rotated npub must
@@ -708,6 +743,7 @@ event credential.rotated npub npub
 event engine.trouble
 event engine.trouble at must
 event engine.trouble at number
+event engine.trouble for owner
 event engine.trouble group hex
 event engine.trouble group must
 event engine.trouble id must
@@ -719,6 +755,11 @@ event engine.trouble what string
 event enrollment.established
 event enrollment.established at must
 event enrollment.established at number
+event enrollment.established for admin
+event enrollment.established for contacts.manage
+event enrollment.established for invite.accept
+event enrollment.established for invite.create
+event enrollment.established for search
 event enrollment.established id must
 event enrollment.established id number
 event enrollment.established invitation_id hex16
@@ -729,6 +770,11 @@ event enrollment.established own bool
 event enrollment.failed
 event enrollment.failed at must
 event enrollment.failed at number
+event enrollment.failed for admin
+event enrollment.failed for contacts.manage
+event enrollment.failed for invite.accept
+event enrollment.failed for invite.create
+event enrollment.failed for search
 event enrollment.failed id must
 event enrollment.failed id number
 event enrollment.failed invitation_id hex16
@@ -748,6 +794,9 @@ event enrollment.met agent hex8
 event enrollment.met agent must
 event enrollment.met at must
 event enrollment.met at number
+event enrollment.met for invite.accept
+event enrollment.met for invite.create
+event enrollment.met for search
 event enrollment.met id must
 event enrollment.met id number
 event enrollment.met invitation_id hex16
@@ -759,6 +808,8 @@ event enrollment.request approval must
 event enrollment.request approval string
 event enrollment.request at must
 event enrollment.request at number
+event enrollment.request for approvals.resolve
+event enrollment.request for invite.create
 event enrollment.request id must
 event enrollment.request id number
 event enrollment.request invitation_id hex16
@@ -770,6 +821,7 @@ event group.change at must
 event group.change at number
 event group.change change must
 event group.change change number
+event group.change for read
 event group.change group hex
 event group.change group must
 event group.change group null
@@ -796,6 +848,7 @@ event group.change state word
 event group.created
 event group.created at must
 event group.created at number
+event group.created for read
 event group.created group hex
 event group.created group must
 event group.created id must
@@ -805,6 +858,7 @@ event group.created op number
 event group.damaged
 event group.damaged at must
 event group.damaged at number
+event group.damaged for owner
 event group.damaged group hex
 event group.damaged group must
 event group.damaged id must
@@ -821,6 +875,7 @@ event group.damaged reason word
 event group.ended
 event group.ended at must
 event group.ended at number
+event group.ended for read
 event group.ended group hex
 event group.ended group must
 event group.ended id must
@@ -828,6 +883,7 @@ event group.ended id number
 event group.forked
 event group.forked at must
 event group.forked at number
+event group.forked for read
 event group.forked group hex
 event group.forked group must
 event group.forked id must
@@ -835,6 +891,7 @@ event group.forked id number
 event group.invited
 event group.invited at must
 event group.invited at number
+event group.invited for read
 event group.invited group hex
 event group.invited group must
 event group.invited id must
@@ -844,6 +901,7 @@ event group.invited op number
 event group.joined
 event group.joined at must
 event group.joined at number
+event group.joined for read
 event group.joined group hex
 event group.joined group must
 event group.joined id must
@@ -854,6 +912,7 @@ event group.joined welcomer null
 event group.member_recovered
 event group.member_recovered at must
 event group.member_recovered at number
+event group.member_recovered for read
 event group.member_recovered group hex
 event group.member_recovered group must
 event group.member_recovered id must
@@ -863,6 +922,7 @@ event group.member_recovered member npub
 event group.mended
 event group.mended at must
 event group.mended at number
+event group.mended for read
 event group.mended group hex
 event group.mended group must
 event group.mended id must
@@ -876,6 +936,7 @@ event group.recovered at number
 event group.recovered coordinator must
 event group.recovered coordinator npub
 event group.recovered coordinator null
+event group.recovered for read
 event group.recovered group hex
 event group.recovered group must
 event group.recovered id must
@@ -883,6 +944,7 @@ event group.recovered id number
 event group.recovery_parked
 event group.recovery_parked at must
 event group.recovery_parked at number
+event group.recovery_parked for read
 event group.recovery_parked group hex
 event group.recovery_parked group must
 event group.recovery_parked id must
@@ -890,6 +952,7 @@ event group.recovery_parked id number
 event group.returned
 event group.returned at must
 event group.returned at number
+event group.returned for read
 event group.returned group hex
 event group.returned group must
 event group.returned id must
@@ -897,6 +960,7 @@ event group.returned id number
 event group.rift
 event group.rift at must
 event group.rift at number
+event group.rift for read
 event group.rift group hex
 event group.rift group must
 event group.rift id must
@@ -913,6 +977,7 @@ event group.rift npub npub
 event invitation.expired
 event invitation.expired at must
 event invitation.expired at number
+event invitation.expired for invite.create
 event invitation.expired id must
 event invitation.expired id number
 event invitation.expired invitation_id hex16
@@ -922,6 +987,7 @@ event key_package at must
 event key_package at number
 event key_package bytes must
 event key_package bytes number
+event key_package for owner
 event key_package id must
 event key_package id number
 event key_package op must
@@ -931,6 +997,7 @@ event key_package peer npub
 event lane.migrated
 event lane.migrated at must
 event lane.migrated at number
+event lane.migrated for admin
 event lane.migrated id must
 event lane.migrated id number
 event lane.migrated lane must
@@ -942,6 +1009,7 @@ event lane.migrated old number
 event link.expired
 event link.expired at must
 event link.expired at number
+event link.expired for admin
 event link.expired id must
 event link.expired id number
 event link.expired link_id hex16
@@ -949,6 +1017,7 @@ event link.expired link_id must
 event link.requests
 event link.requests at must
 event link.requests at number
+event link.requests for approvals.resolve
 event link.requests id must
 event link.requests id number
 event link.requests link_id hex16
@@ -962,6 +1031,7 @@ event message at must
 event message at number
 event message author must
 event message author npub
+event message for read
 event message group hex
 event message group must
 event message id must
@@ -973,6 +1043,7 @@ event message.delivery app_event_id hex32
 event message.delivery app_event_id must
 event message.delivery at must
 event message.delivery at number
+event message.delivery for send
 event message.delivery group hex
 event message.delivery group must
 event message.delivery id must
@@ -1007,6 +1078,7 @@ event message.invalidated app_event_id hex32
 event message.invalidated app_event_id must
 event message.invalidated at must
 event message.invalidated at number
+event message.invalidated for read
 event message.invalidated group hex
 event message.invalidated group must
 event message.invalidated id must
@@ -1018,6 +1090,7 @@ event message.not_delivered app_event_id hex32
 event message.not_delivered app_event_id must
 event message.not_delivered at must
 event message.not_delivered at number
+event message.not_delivered for send
 event message.not_delivered group hex
 event message.not_delivered group must
 event message.not_delivered id must
@@ -1043,6 +1116,7 @@ event message.queued app_event_id hex32
 event message.queued app_event_id must
 event message.queued at must
 event message.queued at number
+event message.queued for read
 event message.queued group hex
 event message.queued group must
 event message.queued id must
@@ -1052,6 +1126,7 @@ event message.restored app_event_id hex32
 event message.restored app_event_id must
 event message.restored at must
 event message.restored at number
+event message.restored for read
 event message.restored group hex
 event message.restored group must
 event message.restored id must
@@ -1063,6 +1138,7 @@ event message.withdrawn app_event_id hex32
 event message.withdrawn app_event_id must
 event message.withdrawn at must
 event message.withdrawn at number
+event message.withdrawn for read
 event message.withdrawn gone bool
 event message.withdrawn gone must
 event message.withdrawn group hex
@@ -1073,11 +1149,13 @@ event node.failed
 event node.failed at must
 event node.failed at number
 event node.failed detail string
+event node.failed for every agent
 event node.failed id must
 event node.failed id number
 event node.started
 event node.started at must
 event node.started at number
+event node.started for every agent
 event node.started id must
 event node.started id number
 event node.started npub must
@@ -1085,6 +1163,7 @@ event node.started npub npub
 event node.stopped
 event node.stopped at must
 event node.stopped at number
+event node.stopped for every agent
 event node.stopped id must
 event node.stopped id number
 event node.stopped reason = failed
@@ -1097,6 +1176,7 @@ event node.stopped reason word
 event offer.completed
 event offer.completed at must
 event offer.completed at number
+event offer.completed for approvals.resolve
 event offer.completed id must
 event offer.completed id number
 event offer.completed local must
@@ -1106,6 +1186,7 @@ event offer.completed npub npub
 event offer.expired
 event offer.expired at must
 event offer.expired at number
+event offer.expired for approvals.resolve
 event offer.expired id must
 event offer.expired id number
 event offer.expired npub must
@@ -1115,6 +1196,7 @@ event offer.request approval must
 event offer.request approval string
 event offer.request at must
 event offer.request at number
+event offer.request for approvals.resolve
 event offer.request group hex
 event offer.request group must
 event offer.request id must
@@ -1124,6 +1206,7 @@ event offer.request npub npub
 event op.failed
 event op.failed at must
 event op.failed at number
+event op.failed for admin
 event op.failed id must
 event op.failed id number
 event op.failed op must
@@ -1133,6 +1216,7 @@ event op.failed reason string
 event peer.key_mismatch
 event peer.key_mismatch at must
 event peer.key_mismatch at number
+event peer.key_mismatch for admin
 event peer.key_mismatch id must
 event peer.key_mismatch id number
 event peer.key_mismatch local must
@@ -1142,6 +1226,7 @@ event peer.key_mismatch remote must
 event profile.updated
 event profile.updated at must
 event profile.updated at number
+event profile.updated for contacts.manage
 event profile.updated id must
 event profile.updated id number
 event profile.updated npub must
@@ -1151,6 +1236,7 @@ event rejoin.offer_changed at must
 event rejoin.offer_changed at number
 event rejoin.offer_changed current bool
 event rejoin.offer_changed current must
+event rejoin.offer_changed for owner
 event rejoin.offer_changed group hex
 event rejoin.offer_changed group must
 event rejoin.offer_changed id must
@@ -1162,6 +1248,7 @@ event rejoin.offer_checked at must
 event rejoin.offer_checked at number
 event rejoin.offer_checked copy_ahead bool
 event rejoin.offer_checked copy_ahead must
+event rejoin.offer_checked for owner
 event rejoin.offer_checked group hex
 event rejoin.offer_checked group must
 event rejoin.offer_checked id must
@@ -1178,6 +1265,7 @@ event rejoin.offered at must
 event rejoin.offered at number
 event rejoin.offered epoch must
 event rejoin.offered epoch number
+event rejoin.offered for owner
 event rejoin.offered group hex
 event rejoin.offered group must
 event rejoin.offered id must
@@ -1190,6 +1278,7 @@ event rejoin.offered welcomer null
 event resync
 event resync at must
 event resync at number
+event resync for every agent
 event resync id must
 event resync id number
 event resync reason must
@@ -1197,6 +1286,7 @@ event resync reason string
 event revocation.changed
 event revocation.changed at must
 event revocation.changed at number
+event revocation.changed for contacts.manage
 event revocation.changed id must
 event revocation.changed id number
 event revocation.changed npub must
@@ -1206,6 +1296,7 @@ event revocation.changed status must
 event rotation.overdue
 event rotation.overdue at must
 event rotation.overdue at number
+event rotation.overdue for admin
 event rotation.overdue id must
 event rotation.overdue id number
 event rotation.overdue npub must
@@ -1213,6 +1304,8 @@ event rotation.overdue npub npub
 event search.changed
 event search.changed at must
 event search.changed at number
+event search.changed for contacts.manage
+event search.changed for search
 event search.changed id must
 event search.changed id number
 event search.changed npub must
@@ -1231,6 +1324,7 @@ event search.changed state word
 event welcome.delivered
 event welcome.delivered at must
 event welcome.delivered at number
+event welcome.delivered for owner
 event welcome.delivered group hex
 event welcome.delivered group must
 event welcome.delivered id must
@@ -1240,6 +1334,7 @@ event welcome.delivered to npub
 event welcome.failed
 event welcome.failed at must
 event welcome.failed at number
+event welcome.failed for contacts.manage
 event welcome.failed group hex
 event welcome.failed group must
 event welcome.failed id must
@@ -1249,6 +1344,7 @@ event welcome.failed to npub
 event welcome.unusable
 event welcome.unusable at must
 event welcome.unusable at number
+event welcome.unusable for contacts.manage
 event welcome.unusable from must
 event welcome.unusable from npub
 event welcome.unusable id must
@@ -1451,10 +1547,10 @@ method shutdown
 method shutdown changes
 method shutdown for owner
 method transit.get
-method transit.get for owner
+method transit.get for transit.configure
 method transit.set
 method transit.set changes
-method transit.set for owner
+method transit.set for transit.configure
 method unlock
 method unlock changes
 method unlock error bad_secret
@@ -1692,6 +1788,7 @@ reason search_lifetime
 reason search_open
 reason searches_full
 reason text_too_long
+reason transit_has_to_ask
 reason unknown_invitation
 shape Agent object
 shape Agent.expires_at must
@@ -1807,11 +1904,13 @@ shape Call object
 shape Call.auto_accept bool
 shape Call.confirm bool
 shape Call.cut bool
+shape Call.enabled bool
 shape Call.id string
 shape Call.inviter npub
 shape Call.inviter null
 shape Call.link bool
 shape Call.link null
+shape Call.max_tunnels number
 shape Call.name null
 shape Call.name string
 shape Call.note null
@@ -1821,6 +1920,7 @@ shape Call.petname string
 shape Call.policy string
 shape Call.reading string
 shape Call.reply_to hex32
+shape Call.share_percent number
 shape Call.text string
 shape Call.ttl_s number
 shape Call.untrusted bool

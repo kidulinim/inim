@@ -12,6 +12,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::api::{EVENTS, METHODS};
+use crate::schema::{Ty, may_hold_others_words};
+
 /// What an agent may be given (spec §10.3 and `search`, ADR-024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Capability {
@@ -27,6 +30,10 @@ pub enum Capability {
     Admin,
     /// The `nsec` itself: only in the form *ask*, and the owner alone decides.
     IdentityExport,
+    /// Whether the router relays. It asks unless the owner says otherwise, and
+    /// the owner alone decides: everybody can see of a router whether it relays,
+    /// so whoever has a program switch it can see which router is this one's.
+    TransitConfigure,
 }
 
 /// Every capability that can be given.
@@ -40,11 +47,11 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability::ApprovalsResolve,
     Capability::Admin,
     Capability::IdentityExport,
+    Capability::TransitConfigure,
 ];
 
-/// Named in spec §10.3, not to be had yet: groups come with Phase 8, transit
-/// is the owner's alone so far.
-pub const CAPABILITIES_LATER: &[&str] = &["group.manage", "transit.configure"];
+/// Named in spec §10.3, not to be had yet: groups come with Phase 8.
+pub const CAPABILITIES_LATER: &[&str] = &["group.manage"];
 
 impl Capability {
     pub fn as_str(self) -> &'static str {
@@ -58,6 +65,7 @@ impl Capability {
             Capability::ApprovalsResolve => "approvals.resolve",
             Capability::Admin => "admin",
             Capability::IdentityExport => "identity.export",
+            Capability::TransitConfigure => "transit.configure",
         }
     }
 
@@ -79,6 +87,24 @@ impl Capability {
             Capability::IdentityExport => Form::Ask,
             _ => Form::Either,
         }
+    }
+
+    /// Whether it asks if whoever gives it does not say.
+    pub fn asks_unless_said(self) -> bool {
+        self == Capability::TransitConfigure
+    }
+
+    /// Whether whoever has it is shown words that others chose: a text, the
+    /// name somebody gives himself. The tables of the API say so of an answer
+    /// that the right opens, or of an event that comes with it; thus a right
+    /// that is made one day is judged like the others. (What every agent may
+    /// call shows it its own calls and nobody else's.)
+    pub fn shows_others_words(self) -> bool {
+        let with_it = |who: Need| matches!(who, Need::Of(c) if c.contains(&self));
+        let mut answers = METHODS.iter().filter(|m| with_it(need(m.name)));
+        let mut events = EVENTS.iter().filter(|e| with_it(told(e.name)));
+        answers.any(|m| may_hold_others_words(&m.gives))
+            || events.any(|e| may_hold_others_words(&Ty::Obj(e.fields)))
     }
 }
 
@@ -164,8 +190,46 @@ pub fn need(method: &str) -> Need {
         // its own calls without `approvals.resolve`
         "approvals.list" | "approvals.state" | "approvals.withdraw" => Need::Any,
         "export_identity" => Need::Of(&[IdentityExport]),
+        "transit.get" | "transit.set" => Need::Of(&[TransitConfigure]),
         "lock" | "link.create" | "link.list" | "link.revoke" | "box.reading" | "offers.policy"
         | "list_audit_log" => Need::Of(&[Admin]),
+        _ => Need::Owner,
+    }
+}
+
+/// Which agents may be told of the event `kind` (the table of ADR-015 §4). Most
+/// of them hear of what is theirs alone: of a conversation their right is for,
+/// of an invitation they made. inimd's gate decides that for each event.
+///
+/// **An event that is not here is the owner's.** Whoever adds one adds it here
+/// and in the gate if agents are to hear of it.
+pub fn told(kind: &str) -> Need {
+    use Capability::*;
+    match kind {
+        "node.started" | "node.stopped" | "node.failed" | "resync"
+        // of its own calls without `approvals.resolve`
+        | "approval.resolved" => Need::Any,
+        "message" | "message.queued" | "message.withdrawn" | "message.invalidated"
+        | "message.restored" | "group.created" | "group.invited" | "group.joined"
+        | "group.change" | "group.forked" | "group.recovered" | "group.recovery_parked"
+        | "group.member_recovered" | "group.ended" | "group.returned" | "group.rift"
+        | "group.mended" => Need::Of(&[Read]),
+        "message.delivery" | "message.not_delivered" => Need::Of(&[Send]),
+        "contact.added" | "revocation.changed" | "profile.updated" | "welcome.failed"
+        | "welcome.unusable" => Need::Of(&[ContactsManage]),
+        "enrollment.established" | "enrollment.failed" => {
+            Need::Of(&[InviteCreate, InviteAccept, Search, ContactsManage, Admin])
+        }
+        "enrollment.met" => Need::Of(&[InviteCreate, InviteAccept, Search]),
+        "enrollment.request" => Need::Of(&[InviteCreate, ApprovalsResolve]),
+        "invitation.expired" => Need::Of(&[InviteCreate]),
+        "search.changed" => Need::Of(&[Search, ContactsManage]),
+        "link.requests" | "box.requests" | "offer.request" | "offer.completed"
+        | "offer.expired" | "approval.required" => Need::Of(&[ApprovalsResolve]),
+        "link.expired" | "lane.migrated" | "peer.key_mismatch" | "credential.rotated"
+        | "bootstrap.expired" | "rotation.overdue" | "card.updated" | "op.failed" => {
+            Need::Of(&[Admin])
+        }
         _ => Need::Owner,
     }
 }
@@ -189,6 +253,13 @@ pub fn waits(method: &str) -> bool {
         && (method == "export_identity" || crate::method_spec(method).is_some_and(|m| m.mutating))
 }
 
+/// Whether a call of `method` that waits is the owner's alone to decide, and
+/// nobody else is told of it: what it does cannot be undone by taking a right
+/// back.
+pub fn is_the_owners(method: &str) -> bool {
+    matches!(method, "export_identity" | "transit.set")
+}
+
 // ---- parameters ------------------------------------------------------------------
 
 /// One capability to give: for `read` and `send` with `conv`, an `npub1…`
@@ -200,9 +271,10 @@ pub struct GiveCapability {
     pub capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conv: Option<String>,
-    /// Whatever changes something waits for a yes.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ask: bool,
+    /// Whatever changes something waits for a yes; absent: only with
+    /// [`Capability::asks_unless_said`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<bool>,
     /// Seconds; absent: as long as the token.
     #[serde(
         default,
@@ -243,8 +315,8 @@ pub struct AgentGrantParams {
     pub capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conv: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ask: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<bool>,
     #[serde(
         default,
         deserialize_with = "crate::number::maybe",
@@ -333,7 +405,6 @@ pub fn write_agent_token(mut f: File, token: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::METHODS;
 
     #[test]
     fn capabilities_have_one_name() {
@@ -407,8 +478,8 @@ mod tests {
             ("box.npub_copied", &["owner"]),
             ("messages.read", &["owner"]),
             ("receipts.policy", &["owner"]),
-            ("transit.get", &["owner"]),
-            ("transit.set", &["owner"]),
+            ("transit.get", &["transit.configure"]),
+            ("transit.set", &["transit.configure"]),
             ("agents.create", &["owner"]),
             ("agents.list", &["owner"]),
             ("agents.grant", &["owner"]),
@@ -426,6 +497,32 @@ mod tests {
             );
         }
         assert_eq!(need("a.method.of.tomorrow"), Need::Owner);
+    }
+
+    /// TC1: the rights that show what others write, as the tables have it. One
+    /// more here is one more that does not go together with
+    /// `transit.configure` without a question: say it in ADR-015 §4 and in the
+    /// guide.
+    #[test]
+    fn tc1_whose_words() {
+        const SHOW: &[&str] = &[
+            "read",
+            "contacts.manage",
+            "invite.accept",
+            "approvals.resolve",
+        ];
+        for c in CAPABILITIES {
+            let shows = c.shows_others_words();
+            assert_eq!(shows, SHOW.contains(&c.as_str()), "{}", c.as_str());
+        }
+        // wherever the mark is
+        const MARK: Ty = Ty::Obj(&[crate::schema::must("untrusted", Ty::Bool, "")]);
+        const DEEP: Ty = Ty::Obj(&[crate::schema::may("x", Ty::Or(&Ty::List(&MARK)), "")]);
+        assert!(may_hold_others_words(&Ty::Any(&[Ty::Str, DEEP])));
+        // what nobody has written down may be anything
+        assert!(may_hold_others_words(&Ty::List(&Ty::Free)));
+        assert!(may_hold_others_words(&Ty::Open(&[])));
+        assert!(!may_hold_others_words(&Ty::Or(&Ty::Obj(&[]))));
     }
 
     /// AP1: what waits when the right asks, written once more. Every other
@@ -446,9 +543,12 @@ mod tests {
             "box.reading",
             "offers.policy",
             "export_identity",
+            "transit.set",
         ];
         for m in METHODS {
             assert_eq!(waits(m.name), WAITS.contains(&m.name), "{}", m.name);
+            let owners = ["export_identity", "transit.set"].contains(&m.name);
+            assert_eq!(is_the_owners(m.name), owners, "{}", m.name);
         }
         assert!(!waits("a.method.of.tomorrow"));
         for c in CAPABILITIES {
@@ -458,6 +558,8 @@ mod tests {
                 _ => Form::Either,
             };
             assert_eq!(c.form(), want, "{}", c.as_str());
+            let asks = c.as_str() == "transit.configure";
+            assert_eq!(c.asks_unless_said(), asks, "{}", c.as_str());
         }
     }
 

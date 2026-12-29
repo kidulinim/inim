@@ -7,6 +7,8 @@ use super::*;
 use crate::events;
 use crate::world::*;
 
+mod transit;
+
 const DAY: u64 = 86_400;
 
 /// Every capability that can ask, asking.
@@ -20,10 +22,6 @@ const ASKS: &[(&str, &str)] = &[
 ];
 
 impl World {
-    fn gate(&self) -> Gate {
-        Gate::new(&self.d)
-    }
-
     /// Unix seconds.
     fn now_s(&self) -> u64 {
         self.net.now / 1000

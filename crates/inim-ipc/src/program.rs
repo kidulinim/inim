@@ -98,6 +98,11 @@ impl Program {
         }
     }
 
+    /// One more connection of the same program.
+    pub fn another(&self) -> Program {
+        Program::new(&self.token, &self.socket, &self.name)
+    }
+
     /// Connects anew. An error is the answer to the call that needed it: the
     /// one inimd gave (`unauthorized`, `locked`), or that there is none.
     pub fn connect(&mut self, version: u32) -> Result<Value, RpcError> {

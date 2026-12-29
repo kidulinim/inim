@@ -26,6 +26,30 @@ const EXPORT: &str = "identity.export";
 const NOTE_EXPORT: &str = "note: whoever has the exported key is you, for good. Each export waits \
      for your yes (inim approvals); no agent can give it";
 
+const TRANSIT: &str = "transit.configure";
+/// Everybody can see of a router whether it relays (ADR-015 §4).
+const NOTE_TRANSIT: &str = "note: the whole network sees whether your router relays, so whoever has \
+     this program switch it can see which router is yours. Each change waits for your yes (inim \
+     approvals); no agent can give it";
+const NOTE_TRANSIT_ALONE: &str = "note: the whole network sees whether your router relays, so \
+     whoever has this program switch it can see which router is yours. It changes that without \
+     asking you four times a day at most; more waits for your yes (inim approvals)";
+
+/// What the owner is told of the right that was given.
+fn note_transit(capability: &str, ask: Option<bool>) {
+    if capability == TRANSIT {
+        let alone = ask == Some(false);
+        eprintln!(
+            "{}",
+            if alone {
+                NOTE_TRANSIT_ALONE
+            } else {
+                NOTE_TRANSIT
+            }
+        );
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum AgentsCmd {
     /// A token for a program: a script, a bot, an AI agent. Without options it
@@ -45,7 +69,8 @@ pub enum AgentsCmd {
         #[arg(long, value_name = "CONV|own|all")]
         send: Vec<String>,
         /// contacts.manage, invite.create, invite.accept, search,
-        /// approvals.resolve or admin. Repeatable.
+        /// approvals.resolve, admin, or transit.configure, which waits for a
+        /// yes all the same. Repeatable.
         #[arg(long, value_name = "CAPABILITY")]
         allow: Vec<String>,
         /// It may ask to write to this conversation, to its `own`, or to
@@ -57,6 +82,11 @@ pub enum AgentsCmd {
         /// Repeatable.
         #[arg(long, value_name = "CAPABILITY")]
         ask: Vec<String>,
+        /// transit.configure without a question, four changes a day at most.
+        /// Not together with what shows the program words of others: --read,
+        /// contacts.manage, invite.accept, approvals.resolve.
+        #[arg(long)]
+        transit_without_asking: bool,
         /// How long the token lives: 24h, 30d (default 90d; at most 366d).
         #[arg(long, value_parser = parse_ttl)]
         ttl: Option<u64>,
@@ -76,7 +106,7 @@ pub enum AgentsCmd {
     },
     /// Give an agent one more right.
     #[command(group(ArgGroup::new("right").required(true)
-        .args(["read", "send", "allow", "ask_send", "ask"])))]
+        .args(["read", "send", "allow", "ask_send", "ask", "transit_without_asking"])))]
     Grant {
         /// The agent's id.
         id: String,
@@ -90,6 +120,8 @@ pub enum AgentsCmd {
         ask_send: Option<String>,
         #[arg(long, value_name = "CAPABILITY")]
         ask: Option<String>,
+        #[arg(long)]
+        transit_without_asking: bool,
         /// How long it holds (default: as long as the token).
         #[arg(long, value_parser = parse_ttl)]
         ttl: Option<u64>,
@@ -118,7 +150,8 @@ fn parse_on(s: &str) -> Result<bool, String> {
     }
 }
 
-fn right(capability: &str, conv: Option<&str>, ask: bool) -> GiveCapability {
+/// `ask`: what is not said is as it is with that capability.
+fn right(capability: &str, conv: Option<&str>, ask: Option<bool>) -> GiveCapability {
     GiveCapability {
         capability: capability.to_owned(),
         conv: conv.map(str::to_owned),
@@ -136,17 +169,21 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             allow,
             ask_send,
             ask,
+            transit_without_asking,
             ttl,
             sends_per_minute,
         } => {
-            let capabilities = read
+            let alone = transit_without_asking.then(|| right(TRANSIT, None, Some(false)));
+            let capabilities: Vec<_> = read
                 .iter()
-                .map(|v| right("read", Some(v), false))
-                .chain(send.iter().map(|v| right("send", Some(v), false)))
-                .chain(allow.iter().map(|v| right(v, None, false)))
-                .chain(ask_send.iter().map(|v| right("send", Some(v), true)))
-                .chain(ask.iter().map(|v| right(v, None, true)))
+                .map(|v| right("read", Some(v), None))
+                .chain(send.iter().map(|v| right("send", Some(v), None)))
+                .chain(allow.iter().map(|v| right(v, None, None)))
+                .chain(ask_send.iter().map(|v| right("send", Some(v), Some(true))))
+                .chain(ask.iter().map(|v| right(v, None, Some(true))))
+                .chain(alone)
                 .collect();
+            let given = capabilities.clone();
             let p = AgentCreateParams {
                 name: name.clone(),
                 capabilities,
@@ -160,6 +197,9 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             }
             if ask.iter().any(|a| a == EXPORT) {
                 eprintln!("{NOTE_EXPORT}");
+            }
+            for g in &given {
+                note_transit(&g.capability, g.ask);
             }
             v
         }
@@ -177,21 +217,25 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             allow,
             ask_send,
             ask,
+            transit_without_asking,
             ttl,
         } => {
+            let transit = transit_without_asking.then(|| TRANSIT.to_owned());
             let given = [
-                ("read", read, true, false),
-                ("send", send, true, false),
-                ("", allow, false, false),
-                ("send", ask_send, true, true),
-                ("", ask, false, true),
+                ("read", read, true, None),
+                ("send", send, true, None),
+                ("", allow, false, None),
+                ("send", ask_send, true, Some(true)),
+                ("", ask, false, Some(true)),
+                ("", &transit, false, Some(false)),
             ];
             let Some((name, value, for_conv, ask)) = given
                 .into_iter()
                 .find_map(|(n, v, c, a)| v.as_deref().map(|v| (n, v, c, a)))
             else {
                 return Err(Fail::Usage(
-                    "give --read, --send, --allow, --ask-send or --ask".into(),
+                    "give --read, --send, --allow, --ask-send, --ask or --transit-without-asking"
+                        .into(),
                 ));
             };
             let capability = if for_conv { name } else { value };
@@ -208,6 +252,7 @@ pub fn run(action: &AgentsCmd, c: &mut Client, token_file: Option<&Path>) -> Res
             if capability == EXPORT {
                 eprintln!("{NOTE_EXPORT}");
             }
+            note_transit(capability, ask);
             v
         }
         AgentsCmd::Revoke { id, right } => c.call(

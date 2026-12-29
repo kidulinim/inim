@@ -3,7 +3,8 @@
 //! answer may be.
 //!
 //! Every kind of call has its connection: one for all that are answered at
-//! once, one for each that waits, so that a wait can be ended by itself, and
+//! once, one for each that waits, so that a wait can be ended by itself, one
+//! that waits for all that is told without being asked ([`crate::events`]), and
 //! one for a moment when the tools are listed, which may not wait for anything.
 
 use std::path::PathBuf;
@@ -11,11 +12,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use inim_ipc::api::ERRORS;
-use inim_ipc::program::{Again, Program};
+use inim_ipc::program::{Again, End, Program};
 use inim_ipc::{API_VERSION, RpcError};
 use rmcp::model::{
-    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, Implementation,
-    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CustomRequest,
+    CustomResult, DiscoverResult, ErrorCode, ExtensionCapabilities, Implementation, JsonObject,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -23,13 +25,14 @@ use serde_json::{Value, json};
 use tokio::sync::{Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::events::{EXTENSION, Events};
 use crate::shape;
 use crate::tools::{self, FROM, Much, ToolSpec};
 
 const NAME: &str = "inim-mcp";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// So many waits at a time. A token has eight connections in all.
+/// So many waits of the tool at a time. A token has eight connections in all.
 const MAX_WAITS: usize = 4;
 /// How long one more waits for a place among them.
 const MAKES_ROOM: Duration = Duration::from_secs(1);
@@ -39,19 +42,19 @@ const WAIT_MS: u64 = 25_000;
 const MAX_WAIT_MS: u64 = 50_000;
 /// How long the list of tools waits for inimd: a program may show its user a
 /// list within a second, and starts without the server after ten.
-const LIST_WAIT: Duration = Duration::from_millis(500);
+pub const LIST_WAIT: Duration = Duration::from_millis(500);
 /// How long a program may keep that list.
 const LIST_TTL_MS: u64 = 60_000;
 /// When to try again, if there are too many waits or it was not the call's turn.
 const RETRY_S: u64 = 5;
 
 pub struct Inim {
-    token: PathBuf,
-    socket: PathBuf,
-    name: Arc<Mutex<String>>,
+    /// Never connected: the others are made of it.
+    program: Program,
     /// All calls but those that wait, one after the other.
     calls: Arc<Mutex<Program>>,
     waits: Arc<Semaphore>,
+    events: Events,
     /// The program at the other end has gone.
     gone: CancellationToken,
 }
@@ -59,23 +62,20 @@ pub struct Inim {
 impl Inim {
     pub fn new(token: PathBuf, socket: PathBuf, gone: CancellationToken) -> Inim {
         let name = Arc::new(Mutex::new(format!("{NAME}/{VERSION}")));
+        let program = Program::new(&token, &socket, &name);
+        let calls = Arc::new(Mutex::new(program.another()));
         Inim {
-            calls: Arc::new(Mutex::new(Program::new(&token, &socket, &name))),
-            token,
-            socket,
-            name,
+            events: Events::new(calls.clone(), program.another(), gone.clone()),
+            program,
+            calls,
             waits: Arc::new(Semaphore::new(MAX_WAITS)),
             gone,
         }
     }
 
-    fn connection(&self) -> Program {
-        Program::new(&self.token, &self.socket, &self.name)
-    }
-
     /// What the token is for, if inimd says so soon.
     async fn rights(&self) -> Option<Vec<String>> {
-        let mut p = self.connection();
+        let mut p = self.program.another();
         let hello = tokio::task::spawn_blocking(move || p.connect(API_VERSION));
         let answer = tokio::time::timeout(LIST_WAIT, hello)
             .await
@@ -131,27 +131,40 @@ impl Inim {
                 args.insert("timeout_ms".into(), json!(ms.min(MAX_WAIT_MS)));
             }
         }
-        let mut p = self.connection();
-        let (say, said) = oneshot::channel();
-        let job = blocking(move || {
-            // nobody may be left to hear it
-            let _ = say.send(p.end()?);
-            answer(&mut p, tool, args, Again::Never)
-        });
-        tokio::pin!(job);
-        tokio::select! {
-            a = &mut job => a,
-            () = either(&ended, &self.gone) => {
-                if let Ok(end) = said.await {
-                    end.now();
-                }
-                job.await
+        let mut p = self.program.another();
+        until_ended(
+            move |say| {
+                // nobody may be left to hear it
+                let _ = say.send(p.end()?);
+                answer(&mut p, tool, args, Again::Never)
+            },
+            either(&ended, &self.gone),
+        )
+        .await
+    }
+}
+
+/// Runs what waits at inimd until it has an answer, or until `ended`: then the
+/// connection ends whose end it has said, and with it the wait at inimd.
+pub async fn until_ended(
+    wait: impl FnOnce(oneshot::Sender<End>) -> Result<Value, RpcError> + Send + 'static,
+    ended: impl Future<Output = ()>,
+) -> Result<Value, RpcError> {
+    let (say, said) = oneshot::channel();
+    let job = blocking(move || wait(say));
+    tokio::pin!(job);
+    tokio::select! {
+        a = &mut job => a,
+        () = ended => {
+            if let Ok(end) = said.await {
+                end.now();
             }
+            job.await
         }
     }
 }
 
-async fn either(a: &CancellationToken, b: &CancellationToken) {
+pub async fn either(a: &CancellationToken, b: &CancellationToken) {
     tokio::select! {
         () = a.cancelled() => {}
         () = b.cancelled() => {}
@@ -159,7 +172,7 @@ async fn either(a: &CancellationToken, b: &CancellationToken) {
 }
 
 /// Runs what waits for a socket beside everything else.
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
     let done = tokio::task::spawn_blocking(f).await;
@@ -199,7 +212,7 @@ fn answer(
 
 /// An error as a model reads it: INIM's words and what to do. Its numbers stay
 /// here, since MCP gives some of them another meaning.
-fn error_json(e: &RpcError) -> Value {
+pub fn error_json(e: &RpcError) -> Value {
     let data = e.data.as_deref();
     let code = data.map_or("internal", |d| d.code.as_str());
     let mut o = json!({ "code": code, "message": e.message });
@@ -233,6 +246,30 @@ impl ServerHandler for Inim {
         ServerConfig::new(tools)
             .with_server_info(Implementation::new(NAME, VERSION).with_title("INIM"))
             .with_instructions(tools::INSTRUCTIONS)
+    }
+
+    /// For whoever asks as since 2026-07-28, which is when there came to be
+    /// extensions as this one needs them.
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        let mut info = self.get_info();
+        let events = ExtensionCapabilities::from([(EXTENSION.to_owned(), JsonObject::new())]);
+        info.capabilities.extensions = Some(events);
+        let versions = self.supported_protocol_versions().into_owned();
+        Ok(DiscoverResult::from_server_info(versions, info))
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        let method = request.method.clone();
+        let none = || ErrorData::new(ErrorCode::METHOD_NOT_FOUND, method, None);
+        let answer = self.events.answer(request, &context).await;
+        answer.unwrap_or_else(|| Err(none()))
     }
 
     async fn list_tools(

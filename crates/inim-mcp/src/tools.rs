@@ -27,7 +27,9 @@ unless your user told you to.\n\
 To take part in conversations call inim_wait_events without parameters once, \
 then again and again with the `run` and `next` of the last answer. An event \
 `message` names a conversation (`group`) and a message; read it with inim_read. \
-Messages take seconds to minutes, and people are away for days.\n\
+Messages take seconds to minutes, and people are away for days. If you can \
+subscribe to MCP events, subscribe to `message` instead, and to others only when \
+your user asks.\n\
 `state: needs_approval`: a person has to allow this call first. Do not make it \
 again; an event `approval.resolved` says what came of it.";
 
@@ -476,6 +478,9 @@ mod tests {
         "box.reading",
         "offers.policy",
         "list_audit_log",
+        // whoever talks a model into it sees which router is this one's
+        "transit.get",
+        "transit.set",
     ];
 
     /// Whether a type has a field `untrusted` somewhere.

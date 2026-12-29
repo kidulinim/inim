@@ -73,6 +73,7 @@ found by the expert named, and measured again here.
 | **P6.4 schema and freeze** — **complete** (CI run 52448860439) | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2). It stands on P5.5, whose methods, fields and events are in version 1 from the start | P6.3b | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** — **complete** (CI run 52448860439) | crate `inim-mcp`: eleven tools over standard input and output; `inim` shows what nobody sees in a text; the part on MCP in the guide | P6.4 | AC-P6-D09, AC-T-26 |
 | **P6.6 unattended** — **complete** (CI run 52565877496) | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
+| **P6.7 told without asking** | events over MCP by push and by poll; an agent hears of the texts others here write; the right `transit.configure` | P6.5, P5.6 | none: it is what ADR-015 had left for later |
 
 The order is the first expert's, with P6.2 and P6.3 in two parts each: sending
 once and only once does not wait for the event rows, nor what waits for a yes
@@ -838,3 +839,68 @@ use. `systemd-analyze verify` reads both.
   both do; the limit of the row allows for it.
 - The `state` of a text says whether it left. Whether it is there says the
   `delivery` of its recipient.
+
+## 15. P6.7 — design
+
+Three things that ADR-015 had put off, in one patch, since each patch takes the
+queue for more than an hour: events over MCP (§16 there), the texts that others of
+this profile write (§10), a right to transit (§4). No migration, no new method,
+nothing in the node.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `inim-mcp/src/events.rs` | new | the extension: what there is to subscribe to, places, poll, streams, the bell |
+| `inim-mcp/src/server.rs` | changed | `server/discover` names the extension; methods the library does not know go to `events.rs`; how a wait is ended is one function for both |
+| `inim-ipc/src/agents.rs` | changed | `told`: who may be told of which event, a table as `need` is one for methods; `TransitConfigure`, `asks_unless_said`, `is_the_owners`; `ask` may be left out |
+| `inim-ipc/src/schema.rs`, `api.rs` | changed | the same in `describe` and `docs/api`; `given`, `fields` for `events.rs`; what an agent is told of transit |
+| `inim-ipc/src/program.rs` | changed | one more connection of the same program |
+| `inim-core/src/agents.rs` | changed | how often transit was changed without a question, in `settings` |
+| `inimd/src/events.rs` | changed | which events tell an agent of a text of its own |
+| `inimd/src/agent_gate.rs`, `approvals.rs`, `agents.rs` | changed | transit in the gate: checked, counted, asked about; which rights do not come together |
+| `inimd/src/transit.rs` | changed | keeping a setting and waiting for the router are two functions: the node's thread does the first and must not do the second |
+| `inim-cli/src/agents.rs`, `approvals.rs`, `transit.rs` | changed | `--transit-without-asking`, what a yes gives away |
+| `inim-mcp/tests/events.rs`, `tests/fake/mod.rs` | new | rows ME1 … ME14 that need no `inimd` |
+| `inimd/src/approvals/tests/transit.rs` | new | rows TC2 … TC4 |
+
+### The steps of a stream
+
+1. The request is checked for form, and takes one of 16 places.
+2. The bell is there before anything is read: it rings for whatever comes after
+   that. It is made with the first stream and ends with the last, and its
+   connection with it.
+3. The rights are looked at (`info`), then the log is read from the cursor, or its
+   end asked for. While there is no `inimd` that is tried for five seconds.
+4. `active`, with the place and whether something is missing before it.
+5. Then: read a page, tell of what was asked for, wait for the bell. Nothing to say
+   for the time agreed: `heartbeat`, with the place that has been read to; every
+   30 s the rights are looked at once more.
+
+### Limits
+
+| | |
+|---|---|
+| streams of one `inim-mcp` | 16 |
+| connections | one for all streams, beside that of the calls and up to four of waits: seven of the token's eight at most |
+| the bell | rings again after 250 ms for each stream and 250 ms more: four calls a second, whatever happens |
+| heartbeat | 30 s unless asked otherwise, 5 s … 5 min |
+| events in the answer to a poll | 100 unless asked otherwise, at most 500; four pages of the log are read for one answer |
+| when to poll again | 10 s: a poll is two calls |
+
+### Traps
+
+- **The library knows the extension only as "another method".** What it does with a
+  request that was given up (no answer goes out) holds for those too.
+- **A connection that is only kept is not at rest for `inimd`.** The first version
+  left the one of the bell open after the last stream; row ME9 found it.
+- **A ring can be missed only if the stream looks away before it reads.** So the
+  mark is taken before the reading, never after it.
+- **A page that is too old, dropped or from another log is the beginning too**: a
+  stream says `active` once for that, and once more for each `resync` in what it
+  reads on from there.
+- **On the node's thread nothing waits for a router.** The setting is kept there, in
+  the turn of the calls, and the answer is made outside when the router has said it
+  has it, or has not in 4 s. After a yes nobody waits for that: `transit.get` says it.
+- **`transit.set` is no method of the node** and goes through the gate all the same,
+  because what waits, is audited and runs after a yes is there.

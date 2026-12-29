@@ -196,7 +196,7 @@ fn ap16_form() {
         .filter(|m| m["x-asks"] == true)
         .map(|m| m["name"].as_str().expect("name"))
         .collect();
-    assert_eq!(waits.len(), 13, "{waits:?}");
+    assert_eq!(waits.len(), 14, "{waits:?}");
     assert!(waits.contains(&"send_message") && !waits.contains(&"messages.withdraw"));
     // the audit log is only read, and the lock keeps nobody out: at once
     c.ok("list_audit_log", json!({}));
@@ -371,5 +371,192 @@ fn ap14_cli() {
         serde_json::from_str(&said(owner(&["--format", "json", "approvals", "list"]), 0))
             .expect("json");
     assert_eq!(v["approvals"][0]["method"], "export_identity");
+    d.shutdown();
+}
+
+/// TC1: the right to switch transit asks unless the owner says otherwise, and
+/// goes without a question into no token that is shown words of others, be it
+/// only a name.
+#[test]
+fn tc1_the_right() {
+    let a = Alice::new(834);
+    let d = a.inimd();
+    let mut o = d.owner();
+    let transit = |ask: Value| json!({"capability": "transit.configure", "ask": ask});
+    let mut n = 0;
+    let mut create = |o: &mut Conn, rights: Value| {
+        n += 1;
+        o.call(
+            "agents.create",
+            json!({"name": format!("a{n}"), "capabilities": rights}),
+        )
+    };
+    let refused = |v: &Value| {
+        let e = &v["error"]["data"];
+        assert_eq!(
+            (&e["code"], &e["reason"]),
+            (&json!("refused"), &json!("transit_has_to_ask")),
+            "{v}"
+        );
+    };
+    for (given, asks) in [
+        (json!(null), true),
+        (json!(true), true),
+        (json!(false), false),
+    ] {
+        let v = create(&mut o, json!([transit(given)]));
+        assert_eq!(v["result"]["rights"][0]["ask"], asks, "{v}");
+    }
+    let v = create(
+        &mut o,
+        json!([{"capability": "transit.configure", "conv": "all"}]),
+    );
+    assert_eq!(code(&v), "invalid_params");
+    // every other right as before
+    let v = create(&mut o, json!([{"capability": "search"}]));
+    assert_eq!(v["result"]["rights"][0]["ask"], false, "{v}");
+
+    for other in [
+        json!({"capability": "read", "conv": "all"}),
+        json!({"capability": "read", "conv": "own"}),
+        json!({"capability": "read", "conv": a.bob, "ttl_s": 600}),
+        json!({"capability": "approvals.resolve"}),
+        json!({"capability": "contacts.manage"}),
+        json!({"capability": "invite.accept", "ask": true}),
+    ] {
+        let alone = transit(json!(false));
+        refused(&create(&mut o, json!([other, alone])));
+        refused(&create(&mut o, json!([alone, other])));
+        let v = create(&mut o, json!([other, transit(json!(null))]));
+        assert_eq!(v["result"]["rights"][1]["ask"], true, "{v}");
+        // and one after the other
+        let with = |id: &Value, right: &Value| {
+            let mut p = right.clone();
+            p["id"] = id.clone();
+            p
+        };
+        let one = create(&mut o, json!([alone]))["result"].clone();
+        refused(&o.call("agents.grant", with(&one["id"], &other)));
+        let one = create(&mut o, json!([other]))["result"].clone();
+        refused(&o.call("agents.grant", with(&one["id"], &alone)));
+        let v = o.ok("agents.grant", with(&one["id"], &transit(json!(null))));
+        assert_eq!(v["ask"], true);
+        // once it has that right no more
+        let gone = json!({"id": one["id"], "right": one["rights"][0]["id"]});
+        o.ok("agents.revoke", gone);
+        let v = o.ok("agents.grant", with(&one["id"], &alone));
+        assert_eq!(v["ask"], false);
+    }
+    // what shows the program nothing of others goes with it
+    let v = create(
+        &mut o,
+        json!([
+            {"capability": "send", "conv": "all"},
+            {"capability": "invite.create"},
+            {"capability": "search"},
+            {"capability": "admin"},
+            transit(json!(false)),
+        ]),
+    );
+    assert_eq!(v["result"]["rights"][4]["ask"], false, "{v}");
+
+    // this inimd runs no router
+    let v = create(&mut o, json!([transit(json!(false))]));
+    let token = v["result"]["token"].as_str().expect("token");
+    let mut c = Conn::open(&d.socket, token);
+    let said = c.ok("transit.get", json!({}));
+    let keys: Vec<&String> = said.as_object().expect("object").keys().collect();
+    assert_eq!(keys, ["applied", "enabled", "max_tunnels", "share_percent"]);
+    let v = c.call("transit.set", json!({"enabled": false}));
+    assert_eq!(code(&v), "no_router");
+    d.shutdown();
+}
+
+/// TC5: `inim`, for the owner and for the programs; and what was done without
+/// a question is not forgotten when inimd ends.
+#[test]
+fn tc5_cli() {
+    // a router that never gets ready
+    let router = std::path::Path::new("/bin/true");
+    let a = Alice::new(835);
+    let d = a.inimd_with(router);
+    let dir = &a.paths.dir;
+    let file = |name: &str| {
+        let f = a.tmp.path().join(name);
+        f.to_str().expect("path").to_owned()
+    };
+    let owner = |args: &[&str]| inim(dir, args);
+    let agent =
+        |name: &str, args: &[&str]| inim(dir, &[&["--token-file", &file(name)], args].concat());
+    let create = |name: &str, args: &[&str]| {
+        let o = agent(name, &[&["agents", "create", name], args].concat());
+        let notes = String::from_utf8_lossy(&o.stderr).into_owned();
+        (said(o, 0), notes)
+    };
+    for way in ["--allow", "--ask"] {
+        let (out, notes) = create(way.trim_matches('-'), &[way, "transit.configure"]);
+        assert!(out.contains("transit.configure  asks"), "{out}");
+        assert!(notes.contains("can see which router is yours"), "{notes}");
+        assert!(notes.contains("Each change waits for your yes"), "{notes}");
+    }
+    let (out, notes) = create("alone", &["--transit-without-asking"]);
+    assert!(
+        out.contains("transit.configure") && !out.contains("asks"),
+        "{out}"
+    );
+    assert!(notes.contains("four times a day at most"), "{notes}");
+    let wrong = [
+        "agents",
+        "create",
+        "x",
+        "--read",
+        "all",
+        "--transit-without-asking",
+    ];
+    let out = said(owner(&wrong), 1);
+    assert!(out.contains("transit_has_to_ask"), "{out}");
+    let (out, _) = create("reads", &["--read", "all"]);
+    let id = out.split("  ").next().expect("id");
+    let out = said(
+        owner(&["agents", "grant", id, "--transit-without-asking"]),
+        1,
+    );
+    assert!(out.contains("transit_has_to_ask"), "{out}");
+    let o = owner(&["agents", "grant", id, "--allow", "transit.configure"]);
+    let notes = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(notes.contains("Each change waits for your yes"), "{notes}");
+    said(o, 0);
+
+    let off = ["transit", "set", "--enabled=false"];
+    let on = ["transit", "set", "--enabled"];
+    for (k, to) in [off, on, off, on].iter().enumerate() {
+        let out = said(agent("alone", to), 0);
+        let is = if k % 2 == 0 { "off" } else { "on" };
+        assert!(out.starts_with(&format!("transit    {is}")), "{out}");
+        assert!(
+            out.contains("\nrouter     does not have it so yet"),
+            "{out}"
+        );
+    }
+    d.shutdown();
+    let d = a.inimd_with(router);
+    let out = said(agent("alone", &off), 0);
+    assert_eq!(out, "waits for a yes: call:1 (inim approvals show call:1)");
+    let row = said(owner(&["approvals", "list"]), 0);
+    let lines: Vec<&str> = row.lines().collect();
+    assert_eq!(
+        lines[..2],
+        ["call:1  alone  transit.set", "    enabled: false"]
+    );
+    assert!(
+        lines[2].contains("the whole network sees this change"),
+        "{row}"
+    );
+    let show = || said(owner(&["transit", "show"]), 0);
+    assert!(show().starts_with("transit    on"), "{}", show());
+    let out = said(owner(&["approvals", "accept", "call:1"]), 0);
+    assert_eq!(out, "call:1  done");
+    assert!(show().starts_with("transit    off"), "{}", show());
+    assert!(show().contains("not ready"), "{}", show());
     d.shutdown();
 }

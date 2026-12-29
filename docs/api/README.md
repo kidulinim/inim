@@ -22,7 +22,9 @@ version:
 - methods, and events;
 - parameters that need not be given;
 - fields of answers and events;
-- words where a field holds one of several words, error codes, and reasons.
+- words where a field holds one of several words, error codes, and reasons;
+- agents to what was the owner's alone: another method that a right opens, another
+  event that comes with it.
 
 So a program passes over what it does not know. `inimd` does the opposite: a
 parameter that it does not know is refused, and with it the whole call, so that
@@ -37,8 +39,9 @@ Another version is another number in `hello`: a program that says
 ## Adding something
 
 1. Add it to the tables in `crates/inim-ipc/src/api.rs`: a method to `METHODS`,
-   an event to `EVENTS`, a reason to `REASONS`, a word to its list. A method
-   also says in `crates/inim-ipc/src/agents.rs` who may call it.
+   an event to `EVENTS`, a reason to `REASONS`, a word to its list. In
+   `crates/inim-ipc/src/agents.rs` stands who may call a method (`need`) and who
+   is told of an event (`told`).
 2. Write the files:
 
    ```sh
@@ -46,9 +49,10 @@ Another version is another number in `hello`: a program that says
    ```
 
    It also writes the tables of errors and of tools in the guide.
-3. Look at the difference of `v1.txt`: it may only have grown. The test refuses
-   to write a file that lacks a line it had. Until the first release a line can
-   be taken out by hand; after it, never.
+3. Look at the difference of `v1.txt`: it may only have grown, but for a line
+   that ends in `for owner` and made room for one that names a right. The test
+   refuses to write a file that lacks any other line it had. Until the first
+   release a line can be taken out by hand; after it, never.
 4. Let a test see it: `sf6_every_answer` fails as long as a field in the table
    is in no answer, `sf6_every_event` as long as an event is in no node.
 5. A method that agents may call, or a parameter of one that is a tool, is also

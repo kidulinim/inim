@@ -12,7 +12,7 @@ Transit tunnels are a user option (spec 7.7). Share percentage user-controllable
 - UI MUST explain trade-off: transit adds cover traffic and helps the network but costs battery and data; a router without transit can be told from others: its RouterInfo has the cap `G`.
 - **Kept outside the encrypted database** (P5.6): the router starts before the profile is unlocked, and would relay by the default until then. What cannot be read means off.
 - **Kept first, then the router is told**, by one task; `router_confirmed` or `saved`. A router counts as ready once it has it so.
-- The owner's alone; an agent's right `transit.configure` (spec §10.3) comes later.
+- The owner's. A program may have the right `transit.configure` (spec §10.3) since P6.7; each change it wants waits for the owner's yes unless the owner has said otherwise, and it is told no number of the router's: whoever has a router switched sees by it whose it is ([ADR-015](ADR-015-agent-api.md) §4).
 
 - **On a phone (owner, 2026-12-25; F-14):** a router is hidden or relays, never
   both ([f14-hidden-router.md](../plans/f14-hidden-router.md) §6). Transit is

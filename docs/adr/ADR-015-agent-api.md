@@ -7,7 +7,8 @@ patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
 (2026-12-25), and an agent's own conversations (§4) by P6.3b, by the rule of
 both experts (2026-12-27). §12 is implemented by patch P6.4 (2026-12-28), which
 also brought the limits by size (§7). §13 is implemented by patch P6.5
-(2026-12-28), §15 came with P6.6 (2026-12-29).
+(2026-12-28), §15 came with P6.6 (2026-12-29), §16 and the right
+`transit.configure` (§4) with P6.7 (2026-12-29).
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -236,17 +237,18 @@ is revoked by itself. No capability includes another.
 | Capability | For | Methods | Events |
 |---|---|---|---|
 | (none) | — | `hello`, `describe`, `info` (short), `wait_events` (filtered); `approvals.list`, `approvals.state`, `approvals.withdraw` for its own calls (§9) | `node.started`, `node.stopped`, `node.failed` (no detail), `resync`; `approval.resolved` for its own calls; `enrollment.met` for what it began itself (*own*, below) |
-| `read` | a conversation; its *own* (below); or all, those to come as well | `messages.list`, `messages.get`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*` |
+| `read` | a conversation; its *own* (below); or all, those to come as well | `messages.list`, `messages.get`; `contacts.list` cut to it | `message`, `message.invalidated`, `message.restored`, `group.*`; since P6.7 `message.queued` of texts it did not write itself, `message.withdrawn` |
 | `send` | a conversation; its *own*; or all, those to come as well | `send_message`; `messages.withdraw`, `messages.send_again` for its own | `message.delivery`, `message.not_delivered` |
 | `contacts.manage` | — | `contacts.*`, `blocklist.*`, `enrollment.sas`; `invite.list`, `search.list` in full | `contact.added`, `enrollment.established`, `enrollment.failed`, `revocation.changed`, `search.changed`, `profile.updated`, `welcome.failed`, `welcome.unusable` |
 | `invite.create` | — | `invite.create`, and `invite.list`, `invite.state`, `invite.revoke` for its own | `invitation.expired`, `enrollment.*` for its own |
 | `invite.accept` | — | `invite.preview`, `invite.accept`, `enrollment.state` for its own | `enrollment.*` for its own |
 | `search` (new, ADR-024) | — | `search.start`, and `search.list`, `search.now`, `search.withdraw` for its own | `search.changed` for its own; `enrollment.established`, `enrollment.failed` of whom it found |
-| `approvals.resolve` | — | `approvals.resolve`, and `approvals.list`, `approvals.state` for all but exports; `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `approval.required`, `approval.resolved`, but not of exports; `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
+| `approvals.resolve` | — | `approvals.resolve`, and `approvals.list`, `approvals.state` for all but exports and transit; `requests.*`, `offers.list`, `offers.accept`, `offers.refuse` | `approval.required`, `approval.resolved`, but not of exports and transit; `enrollment.request`, `link.requests`, `box.requests`, `offer.*` |
 | `admin` | — | `lock`, `link.*`, `box.reading`, `offers.policy`, `list_audit_log` | `link.expired`, `lane.migrated`, `peer.key_mismatch`, `credential.rotated`, `bootstrap.expired`, `rotation.overdue`, `card.updated`, `op.failed`; `enrollment.established`, `enrollment.failed` of who came by a link of its own |
 | `identity.export` | — | `export_identity`, each time after the owner's yes (§9) | — |
+| `transit.configure` (P6.7) | — | `transit.get`, cut; `transit.set`, after the owner's yes unless the owner has said otherwise (below) | — |
 | owner only | — | `initialize`, `unlock`, `generate_identity`, `import_identity`, `get_own_profile`, `shutdown`, `agents.*`, `box.screen`, `box.npub_copied`; since P5.5 `messages.read`, `receipts.policy`, the fields `read` and `unread` (what the user has read is no business of a program), and `again` of `invite.accept` and `search.start` | everything else |
-| not yet | — | `group.manage` (Phase 8), `transit.configure` (no method yet): refused when a token is made | — |
+| not yet | — | `group.manage` (Phase 8): refused when a token is made | — |
 
 - **A right names a conversation, not a person.** Given an npub, the owner's
   command takes the contact's present 1:1 conversation; the npub is kept for
@@ -368,6 +370,40 @@ is revoked by itself. No capability includes another.
   `approvals.resolve`; so it is for the owner. `agents create` says it. The
   conversation is the owner's then (*own*, above).
 
+- **A switch of transit shows whose router it is** *(P6.7; the rule is the first
+  expert's and stricter than the one proposed, the owner agreed, 2026-12-29)*.
+  Every router says in its public record whether it relays. Whoever talks a
+  program into switching it, and looks at the records of all routers meanwhile,
+  knows after a few times which one is this person's, and its address. A sentence
+  in a text can do that (T2), and what a program reads besides INIM nobody here
+  knows. So
+  - a right that is given without a word on it **asks**, whatever else the token
+    may do. Without a question it is given only by an option of its own
+    (`--transit-without-asking`, in the API `ask: false`);
+  - and never to a token that is shown words others chose, whichever right comes
+    first (`transit_has_to_ask`). That is not only texts: with `contacts.manage`
+    come the names contacts give themselves, with `invite.accept` the one in an
+    invitation, and a request fits into a name (the second expert). No list says
+    which rights these are but the tables of §12, by the mark `untrusted` in an
+    answer or an event. Today they are `read`, `contacts.manage`, `invite.accept`
+    and `approvals.resolve`; one that is made some day is judged in the same way;
+  - **the owner alone decides** about such a call and knows of it, as of an
+    export: an agent with `approvals.resolve` reads what strangers write too.
+    `inim approvals` says what a yes gives away, because the one who had the
+    program ask may be the one who asks the owner to say it;
+  - without a question all agents together change it **four times within a day**;
+    more waits for a yes. A script that stops relaying for the night needs two.
+    The count lies in the profile, so no restart and no flood of other calls
+    makes it forget;
+  - an agent is told what was set and whether the router has it so (`enabled`,
+    `share_percent`, `max_tunnels`, `applied`), and **no number of the router's**:
+    somebody who builds fifty tunnels through a router could ask the program how
+    many there are now. That a router is a hidden one it learns only when it asks
+    it to relay, for that is refused;
+  - a call that changes nothing is answered at once. Nobody is asked, nothing is
+    counted, and the router is not told;
+  - `inim-mcp` has no tool for it.
+
 ### 5. What is checked, and where
 
 1. Every method has its capability in the method table; without an entry it is
@@ -418,6 +454,7 @@ which does not lock by itself.
 | people a token approaches: `invite.accept` and `search.start` together | 10 an hour |
 | open invitations of all agents together | 6 of the node's 8 |
 | open searches of all agents together | 24 of the node's 32 |
+| transit changed by all agents together without a question (P6.7) | 4 times in 24 hours; more waits for a yes (§4) |
 
 Over a limit: `rate_limited` with `retry_after_s`; over a share: `refused`,
 `invitations_full` or `searches_full`, as from the node. The counts live in
@@ -519,7 +556,9 @@ about its own calls, also not with that right.
 **An export** (`identity.export`) is given only so that it asks, and the owner
 alone decides about it and knows of it. Its result is a secret and is stored
 nowhere: the call answers the error `approval_required`, and after the yes the
-agent's next export within ten minutes goes through, once.
+agent's next export within ten minutes goes through, once. A switch of transit
+(§4) is the owner's to decide and to know of in the same way; its call runs after
+the yes like any other.
 
 **Everything has an end.** What nobody decides ends after 7 days, and what
 waits in vain at once, when the token or the right it needs has ended
@@ -598,10 +637,15 @@ be written. It names nothing, so every agent gets it. `reset`, `gap` and
 `resync` ask for the same: read the lists again. The first two are told at
 once, also when there is no event to go with them.
 
-**A text of one's own** that another program sent, or took back before it had
-gone to anybody, has events since P5.5: `message.queued` and
-`message.withdrawn`, which the node writes with the text itself. The owner is
-told; an agent finds such a text in `messages.list` and is not told of it yet.
+**A text of this profile's own** that somebody here sent or took back has events
+since P5.5: `message.queued` and `message.withdrawn`, which the node writes with
+the text itself. The owner is told of all of them, and since P6.7 so is an agent
+that may read the conversation, **but for the `message.queued` of its own texts**:
+one that answers whatever is written there would answer itself for ever. Before
+that no agent heard that the owner had answered already, and it answered as well.
+Who wrote a text is looked up when the events are handed out. Of one that was
+taken back before it left nobody knows that any more; then its writer is told
+too, and finds no such text.
 
 **Where a program begins.** `last: 0` answers at once with the end of the log:
 first this, then the lists, then `wait_events` from there, and nothing falls
@@ -902,6 +946,52 @@ Each part of it has somebody who sees to that already:
 - The rows (UA1 … UA8) run the command lines of these units and the program of
   the guide as they stand there.
 
+### 16. Events without being asked (P6.7)
+
+Until now a model that wants to hear of a message sits in a call of
+`inim_wait_events`, again and again. MCP has a way without the model (fact 18):
+the extension [Events](https://github.com/modelcontextprotocol/ext-events),
+`io.modelcontextprotocol/events`. A program subscribes, and starts its model when
+something comes. `inim-mcp` offers it beside the tools to programs that speak
+2026-07-28; to all others it says nothing of it, and those methods are not there.
+
+- **What there is to subscribe to** (`events/list`): eleven of the 58 types of
+  events, those a model can do something about with the tools. Name, words and
+  fields are those of the tables of §12, and a token is shown the ones it can be
+  told of (§4); which these are is a table now (`agents::told`), stands in
+  `describe` and `docs/api`, and is held against the gate by a test. A program can
+  narrow each: to a conversation, a person, an invitation, a state.
+- **By push and by poll** (`events/stream`, `events/poll`), and not by webhook:
+  that is a call into the network, and INIM's programs make none.
+- **The cursor is the place in the log** (§10), `run` and number. Nothing is kept
+  in `inim-mcp`, so whatever dies, a program that comes again with its cursor goes
+  on where it was. What holds for `wait_events` holds here: every event it may
+  see, in order, none twice.
+- **`truncated` says that something may be missing**: when the cursor is one of
+  another log, when what came after it has been dropped, when `inimd` itself says
+  so (`resync`), and when the program did not want events so old (`maxAgeMs`). A
+  stream says it again in the middle, and goes on.
+- **Nothing that others wrote is in an event**, because it wakes a model by itself:
+  no text, and not even the name somebody has given himself, only ids, npubs and
+  INIM's own words. A test looks at the type of every field. The text is read with
+  the tools, where it is quoted.
+- **Nobody is woken by what they did themselves.** Of deliveries only those that
+  failed are told unless another `state` is named: each answer of a model goes
+  through three or four states. `message.queued` does not come for one's own texts
+  (§10). And the instructions of the server name one event to subscribe to,
+  `message`; every other is there for who asks for it.
+- **One connection waits for all streams.** When something is new it rings, and
+  each stream reads on over the connection of the calls. It rings no more often
+  than leaves the streams four calls a second together, however many there are (16
+  at most): a token has ten.
+- **Trouble is told once and the stream stays**: `locked` and `unavailable` pass.
+  When the token ends, or its right to that, `terminated` says so and the stream
+  is over.
+- **Written by ourselves.** No release of `rmcp` has the extension yet (3.17.1; an
+  open request of its authors has); what goes over the pipe was held against the
+  JSON Schema of the extension, and against the client of the TypeScript SDK. When
+  `rmcp` has it, it can take over the forms.
+
 ## What it guarantees and what not
 
 - With a token one can do what its rights say and nothing else, in the
@@ -938,9 +1028,6 @@ Each part of it has somebody who sees to that already:
     as well.
 - **Android (Phase 7):** no agent socket; agents there are apps, and need a
   way of their own.
-- **MCP Events** (fact 18): `inim-mcp` could offer the event `message` to
-  programs that subscribe, from INIM's own log with its places. Then no model
-  has to sit in a call to hear of a message. A patch of its own.
 
 ## Rejected
 
@@ -1002,6 +1089,12 @@ Each part of it has somebody who sees to that already:
   what a later version adds.
 - **Taking out what nobody sees:** a text is what was written, and a program
   that hands it on would hand on another. It is counted.
+- **Putting the text into the event** that tells of a message (§16): it would come
+  to the model as news from the program and not as somebody's words.
+- **An own queue of events in `inim-mcp`:** a second place for what the log has,
+  and gone with the process.
+- **Transit without a question for whoever is only trusted** (§4): the program
+  need not mean any harm, it only has to read.
 - **Claude Code's channels** for incoming messages: one program's own way, in
   preview, and open only to servers on its list
   ([reference](https://code.claude.com/docs/en/channels-reference)). MCP has a
@@ -1017,7 +1110,9 @@ orders of the npubs where that decides. P6.4: rows SF1 … SF22, thousands of
 lines and calls made at random among them. P6.5: rows MC1 … MC15, with a client
 written for the test, which sees what goes over the pipe. P6.6: rows UA1 … UA8 on
 the stand, the programs of the guide over two routers of their own while everything
-is killed. Register rows: AC-P6-D05 and D07 close
-with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25
-with P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
-AC-MVP-09 on the stand with P6.6.
+is killed. P6.7: rows ME1 … ME15 and TC1 … TC5, and GT6 of
+[p5-test-matrix.md](../plans/p5-test-matrix.md) with a router.
+
+Register rows: AC-P6-D05 and D07 close with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03
+with P6.2b, AC-P6-D06 and AC-T-25 with P6.3a, AC-P6-D01, D02 and D08 with P6.4,
+AC-P6-D09 and AC-T-26 with P6.5, AC-MVP-09 on the stand with P6.6.

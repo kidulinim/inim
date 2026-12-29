@@ -77,9 +77,12 @@ pub fn render(v: &Value) -> String {
     let r = &v["router"];
     let running = r["transit_tunnels"].as_u64().unwrap_or(0);
     out.push(match (r.is_object(), v["applied"] == true) {
-        (false, _) => "router     not ready: it will have it so when it is".into(),
         (true, false) => format!("router     has something else: {}", line(r)),
         (true, true) => format!("router     has it so, {running} tunnels of others run"),
+        // an agent is told no more
+        (false, true) => "router     has it so".into(),
+        (false, false) if v.get("router").is_none() => "router     does not have it so yet".into(),
+        (false, false) => "router     not ready: it will have it so when it is".into(),
     });
     if !relays(v) {
         if running > 0 {
@@ -139,5 +142,14 @@ mod tests {
             "{t}"
         );
         assert!(line(&v(false, 50, "router-hidden", true, Value::Null)).contains("hidden"));
+    }
+
+    /// TC5: what an agent is shown of it.
+    #[test]
+    fn tc5_words() {
+        let v = |applied: bool| json!({"enabled": true, "share_percent": 20, "max_tunnels": null, "applied": applied});
+        let on = "transit    on, up to 20 % of the bandwidth\nrouter     ";
+        assert_eq!(render(&v(true)), format!("{on}has it so"));
+        assert_eq!(render(&v(false)), format!("{on}does not have it so yet"));
     }
 }

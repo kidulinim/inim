@@ -24,7 +24,7 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::agent_gate::{Gate, for_owner};
+use crate::agent_gate::{Gate, TRANSIT, for_owner};
 use crate::agents::{Found, make_rights, named};
 use crate::events::{self, whole};
 use crate::node_api::npub_str;
@@ -217,10 +217,16 @@ impl World {
         self.net.run_until(until).expect("run");
     }
 
+    /// Alice's gate, as if her inimd had a router that is not ready yet.
+    pub fn gate(&self) -> Gate {
+        let (d, transit) = (&self.d, Some(self.d.transit.clone()));
+        Gate::of(d.agents.clone(), d.core.clone(), d.events.clone(), transit)
+    }
+
     /// What the thread of Alice's node does after a step that told something,
     /// and before a call.
     pub fn between_steps(&self) {
-        Gate::new(&self.d).settle();
+        self.gate().settle();
     }
 
     fn inimd(&mut self, who: &str) -> Arc<Daemon> {
@@ -272,7 +278,11 @@ impl World {
 
     /// Somebody at their own inimd, with the owner token.
     pub fn of(&mut self, who: &str, method: &str, p: Value) -> Answer {
-        let job = Gate::new(&self.inimd(who))
+        let gate = match who {
+            "alice" => self.gate(),
+            _ => Gate::new(&self.inimd(who)),
+        };
+        let job = gate
             .owner_job(method, Some(&raw(&p)))
             .expect("a node method")?;
         self.between_steps();
@@ -293,7 +303,7 @@ impl World {
 
     /// The agent `id` of Alice.
     pub fn agent(&mut self, id: &AgentId, method: &str, p: Value) -> Answer {
-        let gate = Gate::new(&self.d);
+        let gate = self.gate();
         self.between_steps();
         let r = self
             .net
@@ -301,6 +311,15 @@ impl World {
                 Ok(gate.run(n, now, id, method, Some(&raw(&p))))
             })
             .expect("node");
+        // what `agents::call` makes of it
+        let r = r.map(|v| match method {
+            TRANSIT if v.is_null() => {
+                let mut v = self.d.transit.for_an_agent(None);
+                v["state"] = json!("saved");
+                v
+            }
+            _ => v,
+        });
         self.described(method, r)
     }
 
@@ -312,7 +331,7 @@ impl World {
             .map(|(c, conv)| GiveCapability {
                 capability: c.trim_start_matches('?').to_owned(),
                 conv: (!conv.is_empty()).then(|| (*conv).to_owned()),
-                ask: c.starts_with('?'),
+                ask: Some(c.starts_with('?')),
                 ttl_s: None,
             })
             .collect();
@@ -349,14 +368,15 @@ impl World {
         self.d.agents.load(&c).expect("load");
     }
 
-    /// A token with every right an agent can have, the export of the key with
-    /// a yes each time.
+    /// A token with every right an agent can have, the export of the key and
+    /// transit with a yes each time.
     pub fn token_for_all(&mut self, name: &str, sends_per_min: u32) -> AgentId {
         let rights: Vec<(&str, &str)> = CAPABILITIES
             .iter()
             .map(|c| {
                 let name = match c.form() {
                     Form::Ask => "?identity.export",
+                    _ if c.asks_unless_said() => "?transit.configure",
                     _ => c.as_str(),
                 };
                 (name, if c.is_scoped() { "all" } else { "" })

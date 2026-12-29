@@ -899,7 +899,7 @@ impl Daemon {
                 lane_keys: inim_node::LANE_KEYS,
                 mode: "attached",
             };
-            let gate = Gate::of(agents.clone(), core.clone(), events.clone());
+            let gate = Gate::of(agents.clone(), core.clone(), events.clone(), None);
             Arc::new(NodeHost::new(net, paths, gate))
         });
         Arc::new(Daemon {

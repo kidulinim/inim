@@ -509,22 +509,24 @@ const TRANSIT: [Field; 6] = [
     ),
 ];
 
+const TRANSIT_STATE: Field = must(
+    "state",
+    Word(&["router_confirmed", "saved"]),
+    "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it",
+);
 const TRANSIT_SET: [Field; 7] = {
     let [a, b, c, d, e, f] = TRANSIT;
-    let state = Word(&["router_confirmed", "saved"]);
-    [
-        must(
-            "state",
-            state,
-            "`router_confirmed`: the router has it so; `saved`: none is ready or it does not answer, and it is told when it does, or the next one starts with it",
-        ),
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
-    ]
+    [TRANSIT_STATE, a, b, c, d, e, f]
+};
+/// An agent is told what was set, and nothing of the router: somebody who
+/// builds tunnels through a router could ask it how many there are now.
+const TRANSIT_SAID: [Field; 4] = {
+    let [a, b, c, _, e, _] = TRANSIT;
+    [a, b, c, e]
+};
+const TRANSIT_SET_SAID: [Field; 5] = {
+    let [a, b, c, d] = TRANSIT_SAID;
+    [TRANSIT_STATE, a, b, c, d]
 };
 
 const OFFER: Ty = Shape(&Shape {
@@ -591,6 +593,13 @@ const CALL: Ty = Shape(&Shape {
         may("reading", Str, ""),
         may("policy", Str, ""),
         may("confirm", Bool, ""),
+        may(
+            "enabled",
+            Bool,
+            "of `transit.set`. The whole network sees it, and whoever had the program ask can see by it which router is this one's",
+        ),
+        may("share_percent", Num, "of `transit.set`"),
+        may("max_tunnels", Num, "of `transit.set`"),
     ]),
 });
 
@@ -709,6 +718,8 @@ const ENTRY: Ty = Shape(&Shape {
     ]),
 });
 
+const ASK: &str = "whatever changes something waits for a yes; left out: only with `transit.configure`, which without a question goes together with no right that shows what others write";
+
 const GIVE: Ty = Shape(&Shape {
     name: "Give",
     says: "One right to give.",
@@ -716,14 +727,14 @@ const GIVE: Ty = Shape(&Shape {
         must(
             "capability",
             Str,
-            "`read`, `send`, `contacts.manage`, `invite.create`, `invite.accept`, `search`, `approvals.resolve`, `admin` or `identity.export`",
+            "`read`, `send`, `contacts.manage`, `invite.create`, `invite.accept`, `search`, `approvals.resolve`, `admin`, `identity.export` or `transit.configure`",
         ),
         may(
             "conv",
             Str,
             "for `read` and `send`, and there it has to be: an npub1… (that contact's present conversation), a group id, `own` (those that come of the agent) or `all`",
         ),
-        may("ask", Bool, "whatever changes something waits for a yes"),
+        may("ask", Bool, ASK),
         may(
             "ttl_s",
             Num,
@@ -1164,16 +1175,16 @@ pub const METHODS: &[MethodSpec] = &[
         .takes(NPUB)
         .gives(Obj(&[must("npub", Npub, ""), must("state", Word(&["refused"]), "")])),
     // ---- the router ----
-    MethodSpec::new("transit.get", "whether the router relays other people's traffic: what was set, and what the router has")
-        .gives(Obj(&TRANSIT)),
-    MethodSpec::new("transit.set", "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is")
+    MethodSpec::new("transit.get", "whether the router relays other people's traffic: what was set, and what the router has; an agent is told only what was set and whether the router has it so")
+        .gives(Any(&[Obj(&TRANSIT), Obj(&TRANSIT_SAID)])),
+    MethodSpec::new("transit.set", "set that: it is kept, and the running router is told. One of the three has to be given; what is left out stays as it is. Of an agent's calls only the owner decides, and without a question it changes something four times a day at most")
         .changes()
         .takes(&[
             may("enabled", Bool, "a router that relays nothing can be told from others: its public record says so"),
             may("share_percent", Num, "0 … 100"),
             may("max_tunnels", Num, "2 … 100000"),
         ])
-        .gives(Obj(&TRANSIT_SET)),
+        .gives(Any(&[Obj(&TRANSIT_SET), Obj(&TRANSIT_SET_SAID)])),
     // ---- agents ----
     MethodSpec::new("agents.create", "a token for a program, with its rights; it is shown once")
         .changes()
@@ -1202,7 +1213,7 @@ pub const METHODS: &[MethodSpec] = &[
             must("id", Hex(8), "the agent"),
             must("capability", Str, "as in `agents.create`"),
             may("conv", Str, "as in `agents.create`"),
-            may("ask", Bool, "whatever changes something waits for a yes"),
+            may("ask", Bool, ASK),
             may("ttl_s", Num, "seconds it lasts; as long as the token if left out"),
         ])
         .gives(RIGHT)
@@ -1231,7 +1242,7 @@ pub const METHODS: &[MethodSpec] = &[
         .takes(&[may("auto_accept", Bool, "whether an agent may make invitations that let in whoever uses them; left out: only read")])
         .gives(Obj(&[must("auto_accept", Bool, "")])),
     // ---- approvals ----
-    MethodSpec::new("approvals.list", "what waits for a yes or no; an agent that does not decide sees its own calls")
+    MethodSpec::new("approvals.list", "what waits for a yes or no; an agent that does not decide sees its own calls, and none sees another's `export_identity` or `transit.set`")
         .takes(&[
             may("settled", Bool, "with those that are decided or over"),
             AFTER,
@@ -1284,12 +1295,12 @@ pub const EVENTS: &[EventSpec] = &[
     ),
     ev(
         "message.queued",
-        "A text of this profile is there and waits to be sent, whoever wrote it. Agents are not told.",
+        "A text of this profile is there and waits to be sent. An agent is told of those that it did not write itself.",
         &[GROUP, APP_ID],
     ),
     ev(
         "message.withdrawn",
-        "A text of this profile was taken back. Agents are not told.",
+        "A text of this profile was taken back, whoever wrote it.",
         &[
             GROUP,
             APP_ID,
@@ -1956,6 +1967,10 @@ pub const REASONS: &[(&str, &str)] = &[
     ("agent_revoked", "that agent's token was revoked"),
     ("no_such_agent", "there is no such agent"),
     ("no_such_right", "that agent has no such right"),
+    (
+        "transit_has_to_ask",
+        "`transit.configure` without a question, together with a right that shows what others write, be it only a name (`read`, `contacts.manage`, `invite.accept`, `approvals.resolve`): one of them could have transit switched and see by that which router is this one's",
+    ),
     // approvals
     (
         "approvals_full",

@@ -501,21 +501,63 @@ pub fn forget_made(conn: &Connection, kind: Made, object: &[u8]) -> Result<()> {
 const AUTO_ACCEPT: &str = "agents.auto_accept";
 
 pub fn auto_accept(conn: &Connection) -> Result<bool> {
-    let v: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [AUTO_ACCEPT],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(v.as_deref() == Some("true"))
+    Ok(setting(conn, AUTO_ACCEPT)?.as_deref() == Some("true"))
 }
 
 pub fn set_auto_accept(conn: &Connection, now: u64, on: bool) -> Result<()> {
+    set(conn, now, AUTO_ACCEPT, if on { "true" } else { "false" })
+}
+
+/// When agents changed transit without a question, the last times, in Unix
+/// seconds.
+const TRANSIT_TIMES: &str = "agents.transit_times";
+/// So often all of them together may within a day. Whoever sees a router switch
+/// at his bidding a few times knows it among all others.
+pub const TRANSIT_A_DAY: usize = 4;
+const DAY_S: u64 = 86_400;
+
+/// The times of the last day; one that lies ahead, since the clock was put
+/// back, counts too.
+fn transit_times(conn: &Connection, now: u64) -> Result<Vec<u64>> {
+    let kept = setting(conn, TRANSIT_TIMES)?;
+    let times: Vec<u64> = kept
+        .map_or(Ok(Vec::new()), |t| serde_json::from_str(&t))
+        .map_err(|e| CoreError::Integrity(format!("{TRANSIT_TIMES}: {e}")))?;
+    Ok(times
+        .into_iter()
+        .filter(|t| t.saturating_add(DAY_S) > now)
+        .collect())
+}
+
+/// Whether agents have changed transit as often as they may without a question.
+pub fn transit_is_used_up(conn: &Connection, now: u64) -> Result<bool> {
+    Ok(transit_times(conn, now)?.len() >= TRANSIT_A_DAY)
+}
+
+/// They are about to change it once more.
+pub fn note_transit(conn: &Connection, now: u64) -> Result<()> {
+    let mut times = transit_times(conn, now)?;
+    times.push(now);
+    set(
+        conn,
+        now,
+        TRANSIT_TIMES,
+        &serde_json::json!(times).to_string(),
+    )
+}
+
+fn setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    let v = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+        r.get(0)
+    });
+    Ok(v.optional()?)
+}
+
+fn set(conn: &Connection, now: u64, key: &str, value: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        params![AUTO_ACCEPT, if on { "true" } else { "false" }, now as i64],
+        params![key, value, now as i64],
     )?;
     Ok(())
 }

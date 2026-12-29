@@ -10,15 +10,15 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use inim_core::agents::{AgentId, Made};
+use inim_core::agents::{self, AgentId, Made};
 use inim_core::audit::{self, Outcome};
 use inim_core::origins::{self, Asked as Asks, UnderWay};
 use inim_core::{Core, CoreError};
-use inim_ipc::agents::{Capability, ResolveParams, need};
+use inim_ipc::agents::{Capability, ResolveParams, is_the_owners, need};
 use inim_ipc::{
     EnrollmentParams, IdParams, InviteAcceptParams, InviteCreateParams, MessageParams,
     MessagesParams, NpubParams, RejectParams, RequestParams, RpcError, SearchStartParams,
-    parse_params,
+    TransitSetParams, parse_params,
 };
 use inim_mls::cgka_traits::CgkaEngine;
 use inim_mls::cgka_traits::types::GroupId;
@@ -37,6 +37,7 @@ use crate::node_host::Job;
 use crate::reading::{length, reading_job};
 use crate::server::{Daemon, core_err};
 use crate::texts::{Asked, contact_of, key_conflict, parse_message, parse_send};
+use crate::transit::{Keeper, no_router};
 
 #[cfg(test)]
 mod own;
@@ -49,7 +50,14 @@ pub struct Gate {
     pub agents: Arc<Agents>,
     core: Arc<Mutex<Core>>,
     pub events: Arc<EventLog>,
+    /// `None`: inimd runs no router.
+    transit: Option<Arc<Keeper>>,
 }
+
+/// The one method that is not the node's and may wait for a yes: so it goes
+/// this way too. What became of it at the router is not known here, and its
+/// answer is null.
+pub const TRANSIT: &str = "transit.set";
 
 // ---- conversations -------------------------------------------------------------
 
@@ -195,14 +203,21 @@ pub fn changes(method: &str, raw: Option<&RawValue>) -> bool {
 
 impl Gate {
     pub fn new(d: &Daemon) -> Gate {
-        Gate::of(d.agents.clone(), d.core.clone(), d.events.clone())
+        let transit = d.router.is_some().then(|| d.transit.clone());
+        Gate::of(d.agents.clone(), d.core.clone(), d.events.clone(), transit)
     }
 
-    pub fn of(agents: Arc<Agents>, core: Arc<Mutex<Core>>, events: Arc<EventLog>) -> Gate {
+    pub fn of(
+        agents: Arc<Agents>,
+        core: Arc<Mutex<Core>>,
+        events: Arc<EventLog>,
+        transit: Option<Arc<Keeper>>,
+    ) -> Gate {
         Gate {
             agents,
             core,
             events,
+            transit,
         }
     }
 
@@ -292,7 +307,7 @@ impl Gate {
     ) -> Result<Value, RpcError> {
         // Its form first: a call that is not well-formed asked for nothing.
         let unknown = || RpcError::method_not_found(method);
-        if method != EXPORT {
+        if !matches!(method, EXPORT | TRANSIT) {
             drop(self.owner_job(method, raw).ok_or_else(unknown)??);
         }
         let view = self.view(id, now)?;
@@ -309,7 +324,7 @@ impl Gate {
         let passed = looked.map_err(|e| self.refused(id, method, e))?;
         let waits = match &passed.text {
             Some(t) => view.text_waits(&t.conversation),
-            None => !passed.known && self.must_wait(&view, method, raw),
+            None => !passed.known && self.must_wait(now, &view, method, raw)?,
         };
         if waits {
             let ask = || self.ask(n, now, &view, method, raw, passed.text.as_ref());
@@ -700,6 +715,28 @@ impl Gate {
                     });
                 }
             }
+            TRANSIT => {
+                let p: TransitSetParams = parse_params(raw)?;
+                let keeper = self.transit.clone().ok_or_else(no_router)?;
+                let new = keeper.is_new(&p)?;
+                let gate = self.clone();
+                return Ok(Passed {
+                    job: Some(Box::new(move |_, now| {
+                        if new {
+                            if count == Count::Yes {
+                                // before it is done, as with the audit log
+                                let at = now / 1000;
+                                gate.core(|c| agents::note_transit(c.for_agents()?, at))?;
+                            }
+                            keeper.keep(&p)?;
+                        }
+                        Ok(Value::Null)
+                    })),
+                    quiet: !new,
+                    known: !new,
+                    ..Passed::default()
+                });
+            }
             _ => {
                 if let Some(job) = self.approval_job(Some(v), method, raw) {
                     return Ok(Passed {
@@ -1000,6 +1037,11 @@ pub fn record_of(
         "link.create" => put("id", id(a)),
         "invite.revoke" | "link.revoke" | "search.now" | "search.withdraw" => put("id", id(&p)),
         "box.reading" => put("reading", Some(p["reading"].clone())),
+        TRANSIT => {
+            for k in ["enabled", "share_percent", "max_tunnels"] {
+                put(k, Some(p[k].clone()));
+            }
+        }
         "offers.policy" => put("policy", Some(p["policy"].clone())),
         "approvals.resolve" | "approvals.withdraw" => {
             let yes = p["approve"].as_bool();
@@ -1098,6 +1140,8 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
         let npub = e["npub"].as_str().and_then(|s| parse_npub(s).ok());
         id.zip(npub).is_some_and(|(id, k)| v.brought(id, k))
     };
+    // only the owner knows of the call, and who made it
+    let owners = || e["method"].as_str().is_none_or(is_the_owners);
     let see = match e["type"].as_str()? {
         "node.started" | "node.stopped" | "resync" => true,
         "node.failed" => {
@@ -1107,7 +1151,10 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
             return Some(e);
         }
         "message" => e["kind"] != INIM_APP_KIND && covered(&v.read),
-        "message.invalidated"
+        // (events.rs leaves out what tells the agent of a text of its own)
+        "message.queued"
+        | "message.withdrawn"
+        | "message.invalidated"
         | "message.restored"
         | "group.created"
         | "group.invited"
@@ -1140,9 +1187,8 @@ pub fn shown(e: &Value, v: &View, made: impl Fn(Made, &[u8]) -> bool) -> Option<
         "search.changed" => v.has(ContactsManage) || own(Search, Made::Search, "search_id"),
         "link.requests" | "box.requests" | "offer.request" | "offer.completed"
         | "offer.expired" => v.has(ApprovalsResolve),
-        // of an export only the owner knows, and who asked for it
-        REQUIRED => v.has(ApprovalsResolve) && e["method"] != EXPORT && !asked_it(e, v),
-        RESOLVED => asked_it(e, v) || (v.has(ApprovalsResolve) && e["method"] != EXPORT),
+        REQUIRED => v.has(ApprovalsResolve) && !owners() && !asked_it(e, v),
+        RESOLVED => asked_it(e, v) || (v.has(ApprovalsResolve) && !owners()),
         "link.expired" | "lane.migrated" | "peer.key_mismatch" | "credential.rotated"
         | "bootstrap.expired" | "rotation.overdue" | "card.updated" | "op.failed" => v.has(Admin),
         _ => false,

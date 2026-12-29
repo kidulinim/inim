@@ -209,8 +209,17 @@ impl Alice {
     /// inimd on her profile; its node runs, and the log of events says so: that
     /// comes a moment after `info` does.
     pub fn inimd(&self) -> Daemon {
+        self.runs(None)
+    }
+
+    /// The same with a router of its own, which is this program.
+    pub fn inimd_with(&self, router: &Path) -> Daemon {
+        self.runs(Some(router))
+    }
+
+    fn runs(&self, router: Option<&Path>) -> Daemon {
         let before = now_ms();
-        let d = self.starts();
+        let d = Daemon::start_with(self.tmp.path(), &self.paths, router);
         let mut o = d.owner();
         let deadline = Instant::now() + Duration::from_secs(60);
         let told = |o: &mut Conn| {
@@ -346,15 +355,24 @@ pub struct Daemon {
 impl Daemon {
     /// inimd on a profile, once it answers.
     pub fn start(tmp: &Path, paths: &ProfilePaths) -> Daemon {
+        Daemon::start_with(tmp, paths, None)
+    }
+
+    /// `router`: the program it runs as its router; else there is none.
+    fn start_with(tmp: &Path, paths: &ProfilePaths, router: Option<&Path>) -> Daemon {
         let log = tmp.join("log");
         let f = std::fs::File::create(&log).expect("log");
-        let child = Command::new(env!("CARGO_BIN_EXE_inimd"))
-            .arg("--profile")
-            .arg(&paths.dir)
-            .arg("--router-i2cp")
-            .arg(tmp.join("none-i2cp.sock"))
-            .arg("--router-control")
-            .arg(tmp.join("none-ctl.sock"))
+        let mut inimd = Command::new(env!("CARGO_BIN_EXE_inimd"));
+        inimd.arg("--profile").arg(&paths.dir);
+        match router {
+            Some(r) => inimd.arg("--router").arg(r).args(["--test-net", "77"]),
+            None => inimd
+                .arg("--router-i2cp")
+                .arg(tmp.join("none-i2cp.sock"))
+                .arg("--router-control")
+                .arg(tmp.join("none-ctl.sock")),
+        };
+        let child = inimd
             .stdin(Stdio::null())
             .stdout(f.try_clone().expect("dup"))
             .stderr(f)

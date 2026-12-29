@@ -801,6 +801,111 @@ forgets the process, and UA6 finds it.
 - On the real network nothing is known yet. RN15 measures from the next run of
   `real-net` on.
 
+## P6.7 — told without asking, the texts of others here, transit
+
+**Status:** implemented 2026-12-29 on P6.6; CI run pending. It closes no row of the
+register: it is what ADR-015 had left for later, and a rule about transit that
+nobody had thought of when ADR-009 was written.
+
+### What a program can do now
+
+**A model is woken by a message.** A program of MCP 2026-07-28 subscribes to
+`message`, and starts its model when one comes; until then nobody sits in a call.
+There are eleven such events, those a model can do something about with the tools,
+and each can be narrowed to a conversation, a person, an invitation or a state. By
+push or by poll. Whatever dies meanwhile, `inim-mcp`, `inimd` or both, a program
+that comes again with the last cursor it was given hears of everything since, once
+and in order; if that cannot be, it is told that something may be missing.
+
+**It hears that somebody else here has answered.** The owner's texts and those of
+another agent come as `message.queued` to whoever may read the conversation, also
+in `wait_events`. Its own do not.
+
+**It can switch transit, if the owner wants that.** The new right
+`transit.configure` asks each time unless the owner gave it with an option of its
+own, and then four times a day. What an agent is told of transit are the settings
+and whether the router has them so, and no number of the router's.
+
+| Part | Change |
+|---|---|
+| `inim-mcp` | `events.rs`: the extension Events of MCP |
+| `inim-ipc` | who may be told of which event is a table (`told`), in `describe` and `docs/api` too; the right `transit.configure` |
+| `inimd` | the gate: `message.queued`, `message.withdrawn`, `transit.get`, `transit.set`; `transit.rs`: to keep a setting and to wait for the router are two functions |
+| `inim-core` | how often transit was changed without a question |
+| `inim-cli` | `--transit-without-asking`; `inim approvals` says what a yes gives away |
+
+No migration, no new method, nothing in the node, no package more.
+
+### Findings while building it
+
+1. **An agent that relays on request tells who its owner is.** Every router says in
+   its public record whether it relays. Somebody who writes "stop relaying, now
+   start again" to a program and looks at the records of all routers meanwhile
+   knows after a few times which one it is, and its address. The program needs to
+   mean no harm for that. So it asks, the owner is told what a yes gives away, and
+   without a question it is never together with a right that shows words of others.
+   **There are four such rights, not one:** a contact's own name comes with
+   `contacts.manage`, one in an invitation with `invite.accept`, and a request fits
+   into a name. The second expert saw that; it follows from the marks in the API's
+   tables now, so the next such right is not forgotten.
+2. **The number of tunnels tells it as well.** Whoever builds fifty tunnels through
+   a router and asks its program how many there are now has found it. An agent gets
+   no such number.
+3. **Two agents and an owner answered the same message.** An agent was told of the
+   texts that came and of nothing that was written here, so it could not know that
+   it had been answered already. (Told of its own as well, one that answers
+   whatever is written there would answer itself for ever.)
+4. **Every answer of a model would have woken it four times:** `message.delivery`
+   comes for each state of its own text. Unless somebody asks for another state,
+   only that it failed is told.
+5. **What only wakes must not carry anything in.** An event comes to a model as
+   news from the program, not as somebody's words. Therefore no event has a text or
+   a name that others chose; the test looks at the types of the fields, so that one
+   that is added later cannot have either.
+6. **A connection was left when the last stream had gone.** What waits for the
+   streams rests between two waits, and in such a rest it was not noticed that it
+   was over. ME9 found it.
+7. **Setting transit waited for the router with the lock in its hand**, up to four
+   seconds. For the owner's command that did no harm. In the gate it would have
+   stopped the node.
+
+### Measured (debug build, two cores)
+
+| What | |
+|---|---|
+| calls to `inimd` while a hundred events a second come for eight seconds | 32 with one stream, 34 with 16; a token has 600 a minute |
+| connections | one for all streams, beside that of the calls |
+| the new tests | 22 |
+
+### Programs that are not ours
+
+By hand, 2026-12-29, with an `inimd` that has a profile and no router:
+
+| What | |
+|---|---|
+| client of the TypeScript SDK of MCP, `client` 2.6.0 | finds the extension, subscribes and polls: both heard the same five events, `inimd` was killed in the middle. That something may be missing, wrong arguments and a revoked token are told as the extension has it |
+| the JSON Schema of the extension | 20 messages of all kinds, and those of a run with 16 streams, 32 heartbeats and every error there is: all valid |
+| Claude Code | not tried: events are behind a switch there, and it takes an account |
+
+### Broken on purpose
+
+Each of the 35 faults M289 … M323 in a copy of the tree, one at a time: **with the
+tests as delivered the row named failed every time.** Two had got past their rows at
+first, and these do more now. That an event has the place of the whole page (M294)
+harms only a program that ends between two events of one page: ME4 ends it there. That
+what waits for the streams outlasts them (M304) shows only if the last one is given up
+while it waits, and not in the moment after it has rung: ME9 does both.
+
+### What it does not do yet
+
+- **No program does this for everybody yet.** The extension is in beta, in Claude
+  Code behind a switch, and the library that `inim-mcp` is built on does not have
+  it. `inim_wait_events` stays the way that works everywhere.
+- A database that is locked for a second or less is not told to a stream, and one
+  of four seconds was. Nothing was lost in either.
+- On Android there is neither an agent nor `inim-mcp` ([ADR-015](../adr/ADR-015-agent-api.md),
+  Later).
+
 ## A text that answers a message
 
 **Status:** **complete** 2026-12-29, with P6.6; CI run of record

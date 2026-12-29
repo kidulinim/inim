@@ -9,12 +9,15 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 /// Longer than anything takes that comes at all.
 const LONG: Duration = Duration::from_secs(90);
+
+/// Which stream of events a message belongs to.
+pub const SUBSCRIPTION: &str = "io.modelcontextprotocol/subscriptionId";
 
 pub const NEW: &str = "2026-07-28";
 pub const OLD: &str = "2025-06-18";
@@ -109,6 +112,16 @@ impl Mcp {
         self.request("server/discover", json!({}))
     }
 
+    /// What a request says of this client, since 2026-07-28.
+    pub fn meta(&self) -> Value {
+        self.meta.clone().unwrap_or_default()
+    }
+
+    /// What came while something else was waited for.
+    pub fn early(&mut self) -> &mut Vec<Value> {
+        &mut self.early
+    }
+
     pub fn write(&mut self, v: &Value) {
         self.write_line(v.to_string().as_bytes());
     }
@@ -175,6 +188,41 @@ impl Mcp {
         let v = self.answer(id);
         assert!(v["error"].is_null(), "{method}: {v}");
         v["result"].clone()
+    }
+
+    /// The next thing it says of the stream that request `id` opened: what
+    /// (`active`, `event`, …) and all that comes with it. The end of the stream
+    /// is `answer`, or `refused` with the error. `None`: nothing for so long.
+    pub fn hears(&mut self, id: u64, within: Duration) -> Option<(String, Value)> {
+        let of = |v: &Value| v["id"] == id || v["params"]["_meta"][SUBSCRIPTION] == id;
+        let end = Instant::now() + within;
+        let mut v = match self.early.iter().position(of) {
+            Some(i) => self.early.remove(i),
+            None => loop {
+                let v = self.next(end.saturating_duration_since(Instant::now()))?;
+                if of(&v) {
+                    break v;
+                }
+                self.early.push(v);
+            },
+        };
+        let of_events = |m: &str| m.strip_prefix("notifications/events/").map(str::to_owned);
+        if let Some(what) = v["method"].as_str().and_then(of_events) {
+            return Some((what, v["params"].take()));
+        }
+        let (what, of) = match v["error"].is_null() {
+            true => ("answer", "result"),
+            false => ("refused", "error"),
+        };
+        Some((what.into(), v[of].take()))
+    }
+
+    /// The same, and it has to be `what`: what comes with it.
+    #[track_caller]
+    pub fn hears_of(&mut self, id: u64, what: &str) -> Value {
+        let (is, v) = self.hears(id, LONG).expect("something");
+        assert_eq!(is, what, "{v}");
+        v
     }
 
     pub fn tools(&mut self) -> Vec<Value> {
@@ -253,6 +301,12 @@ impl Mcp {
 
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Kills it (SIGKILL).
+    pub fn kill(&mut self) {
+        self.child.kill().expect("kill");
+        self.child.wait().expect("wait");
     }
 
     /// Ends its input.

@@ -430,6 +430,17 @@ fn sf7_what_frozen_means() {
     }
     // it need not be given any more: that hurts nobody
     assert!(broken(&was, &without("param send_message to must")).is_empty());
+    // what was the owner's alone is opened to agents: the owner has it still
+    let mut opened = without("method shutdown for owner");
+    opened.push("method shutdown for admin".to_owned());
+    assert!(broken(&was, &opened).is_empty());
+    opened.retain(|l| !l.starts_with("method shutdown"));
+    let gone = [
+        "method shutdown",
+        "method shutdown changes",
+        "method shutdown for owner",
+    ];
+    assert_eq!(broken(&was, &opened), gone.map(|l| format!("gone: {l}")));
     // what Phase 9 brings, and P5.5
     let more = with(&[
         "method files.offer",

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use inim_ipc::WaitEventsParams;
-
+use inim_ipc::agents::{Need, told};
 use inim_mls::cgka_traits::app_event::MarmotAppEvent;
 
 use super::*;
@@ -408,6 +408,8 @@ fn ag7_two_present_conversations() {
 const ANYONE: &[&str] = &["node.started", "node.stopped", "node.failed", "resync"];
 const READ: &[&str] = &[
     "message",
+    "message.queued",
+    "message.withdrawn",
     "message.invalidated",
     "message.restored",
     "group.created",
@@ -473,8 +475,6 @@ const OWNER_ONLY: &[&str] = &[
     "rejoin.offer_changed",
     "rejoin.offered",
     "engine.trouble",
-    "message.queued",
-    "message.withdrawn",
     "group.damaged",
     "contact.protocol",
     "something.new",
@@ -583,6 +583,16 @@ fn ag9_every_type_of_event() {
                     may_see(who, &e, &group, ours),
                     "{t} to {who}, of its own: {ours}"
                 );
+                // and the table that programs are shown says the same (one of
+                // them has asked for whom it has met)
+                if ours && t != MET {
+                    let says = match told(t) {
+                        Need::Any => true,
+                        Need::Owner => false,
+                        Need::Of(any) => any.iter().any(|c| v.has(*c)),
+                    };
+                    assert_eq!(got.is_some(), says, "{t} to {who}, by the table");
+                }
                 if let Some(got) = got
                     && t == "node.failed"
                 {

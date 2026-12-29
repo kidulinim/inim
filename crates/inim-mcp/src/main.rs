@@ -3,6 +3,7 @@
 //! inimd's socket like any other, so it can do what its token may do and
 //! nothing else, and it opens nothing to the network.
 
+mod events;
 mod server;
 mod shape;
 mod tools;

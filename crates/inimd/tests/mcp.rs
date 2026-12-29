@@ -1,6 +1,6 @@
-//! Rows RP10 and MC2 … of docs/plans/p6-test-matrix.md: `inim-mcp` at an inimd that
-//! has a profile with a conversation. What needs no inimd is in
-//! crates/inim-mcp/tests/stdio.rs.
+//! Rows RP10, MC2 … and ME4 … of docs/plans/p6-test-matrix.md: `inim-mcp` at an
+//! inimd that has a profile with a conversation. What needs no inimd is in
+//! crates/inim-mcp/tests.
 
 mod alice;
 #[path = "../../inim-mcp/tests/client/mod.rs"]
@@ -760,5 +760,321 @@ fn rp10_tools() {
     assert_eq!(e["reason"], "no_such_message");
     let e = m.refused("inim_send", text("yes", None));
     assert_eq!(e["code"], "idempotency_conflict");
+    d.shutdown();
+}
+
+// ---- events without being asked --------------------------------------------------
+
+/// A program that follows events of one kind: all it keeps is the last cursor
+/// it was told.
+struct Follows {
+    name: &'static str,
+    id: u64,
+    cursor: Value,
+    /// The texts they were about.
+    heard: Vec<Value>,
+}
+
+impl Follows {
+    fn begins(m: &mut Mcp, name: &'static str) -> Follows {
+        let mut f = Follows {
+            name,
+            id: 0,
+            cursor: Value::Null,
+            heard: Vec::new(),
+        };
+        f.goes_on(m);
+        f
+    }
+
+    /// Asks where it was.
+    #[track_caller]
+    fn goes_on(&mut self, m: &mut Mcp) {
+        let from = json!({"name": self.name, "cursor": self.cursor, "heartbeatMs": 5_000});
+        self.id = m.ask("events/stream", from);
+        let v = m.hears_of(self.id, "active");
+        assert!(self.cursor.is_null() || self.cursor == v["cursor"], "{v}");
+        assert_eq!(v["truncated"], false);
+        self.cursor = v["cursor"].clone();
+    }
+
+    /// Hears what comes within that time; whether it was anything.
+    fn hears(&mut self, m: &mut Mcp, within: Duration) -> bool {
+        let Some((what, v)) = m.hears(self.id, within) else {
+            return false;
+        };
+        match what.as_str() {
+            "event" => {
+                self.heard.push(v["data"]["app_event_id"].clone());
+                assert_eq!(v["cursor"], v["eventId"]);
+            }
+            "heartbeat" | "error" => {}
+            // an inimd that was killed asks everybody to read the lists again
+            "active" => assert_eq!(v["truncated"], true),
+            what => panic!("{what}: {v}"),
+        }
+        if !v["cursor"].is_null() {
+            self.cursor = v["cursor"].clone();
+        }
+        true
+    }
+
+    #[track_caller]
+    fn until(&mut self, m: &mut Mcp, n: usize) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while self.heard.len() < n {
+            assert!(Instant::now() < end, "{} of {n}", self.heard.len());
+            self.hears(m, Duration::from_secs(10));
+        }
+    }
+}
+
+/// ME4: over the deaths of `inim-mcp` and of inimd and over locks a program
+/// that goes on from the last cursor it was told hears of every text once and
+/// in order.
+#[test]
+fn me4_nothing_is_lost() {
+    let a = Alice::new(961);
+    let mut d = a.inimd();
+    let token = d.agent("m", json!([right("read", Some(&a.bob))]));
+    let mut m = Mcp::start(mcp(&a, &token));
+    let mut f = Follows::begins(&mut m, "message.queued");
+    let start = f.cursor.clone();
+    let says = |d: &Daemon, text: String| {
+        let text = json!({"to": a.bob, "text": text});
+        d.owner().ok("send_message", text)["app_event_id"].clone()
+    };
+    let mut sent = Vec::new();
+    for k in 0..24u64 {
+        for n in 0..=k % 3 {
+            sent.push(says(&d, format!("{k} {n}")));
+        }
+        // it is somewhere on the way
+        let end = Instant::now() + Duration::from_millis(k * 97 % 400);
+        while f.hears(&mut m, end.saturating_duration_since(Instant::now())) {}
+        match k % 4 {
+            0 => {
+                m.kill();
+                // what comes meanwhile is told in one go, and the program ends
+                // again after the first of it
+                for n in 0..3 {
+                    sent.push(says(&d, format!("{k} away {n}")));
+                }
+                m = Mcp::start(mcp(&a, &token));
+                f.goes_on(&mut m);
+                let one = f.heard.len() + 1;
+                f.until(&mut m, one);
+                m.kill();
+                m = Mcp::start(mcp(&a, &token));
+                f.goes_on(&mut m);
+            }
+            1 => {
+                d.child.kill().expect("kill");
+                d.child.wait().expect("wait");
+                d = a.inimd();
+            }
+            2 => {
+                d.owner().ok("lock", json!({}));
+                d.owner().ok("unlock", json!({}));
+            }
+            _ => {}
+        }
+        if k % 4 != 3 {
+            let end = Instant::now() + Duration::from_secs(60);
+            while d.owner().ok("info", json!({}))["node"]["state"] != "running" {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    f.until(&mut m, sent.len());
+    assert!(!f.hears(&mut m, Duration::from_millis(700)));
+    assert_eq!(f.heard, sent);
+    // the same asked for
+    let (mut at, mut got) = (start, Vec::new());
+    loop {
+        let from = json!({"name": "message.queued", "cursor": at, "maxEvents": 7});
+        let v = m.request("events/poll", from);
+        let events = v["events"].as_array().expect("events");
+        got.extend(events.iter().map(|e| e["data"]["app_event_id"].clone()));
+        at = v["cursor"].clone();
+        if v["hasMore"] == false {
+            break;
+        }
+    }
+    assert_eq!(got, sent);
+    d.shutdown();
+}
+
+/// ME8: when the token ends, or the right to it, the program is told that and
+/// that it is over.
+#[test]
+fn me8_it_is_over() {
+    let a = Alice::new(962);
+    let d = a.inimd();
+    let token = d.agent("m", json!([right("read", Some(&a.bob))]));
+    let mut m = Mcp::start(mcp(&a, &token));
+    let of = |v: &Value, k: &str| v[k].clone();
+    let me = || d.owner().ok("agents.list", json!({}))["agents"][0].clone();
+    let over = |m: &mut Mcp, id: u64, why: &str| {
+        let whose = json!({ client::SUBSCRIPTION: id });
+        let end = Instant::now() + Duration::from_secs(60);
+        let v = loop {
+            assert!(Instant::now() < end);
+            match m.hears(id, Duration::from_secs(60)).expect("something") {
+                (what, _) if what == "heartbeat" => {}
+                (what, v) => break (what, v),
+            }
+        };
+        assert_eq!(v.0, "terminated", "{}", v.1);
+        let e = json!({"code": -32024, "message": "Forbidden"});
+        let is = &v.1["error"];
+        assert_eq!((&is["code"], &is["message"]), (&e["code"], &e["message"]));
+        let reason = is["data"]["reason"].as_str().expect("reason");
+        assert!(reason.contains(why), "{reason}");
+        assert_eq!(v.1["_meta"], whose);
+        let end = json!({"resultType": "complete", "_meta": whose});
+        assert_eq!(m.hears_of(id, "answer"), end);
+    };
+    let begin = json!({"name": "message", "heartbeatMs": 5_000});
+    let id = m.ask("events/stream", begin.clone());
+    m.hears_of(id, "active");
+    let right_no = me()["rights"][0]["id"].clone();
+    let gone = json!({"id": of(&me(), "id"), "right": right_no});
+    d.owner().ok("agents.revoke", gone);
+    over(&mut m, id, "no right");
+    let give = json!({"id": of(&me(), "id"), "capability": "read", "conv": "all"});
+    d.owner().ok("agents.grant", give);
+    let id = m.ask("events/stream", begin.clone());
+    m.hears_of(id, "active");
+    let t = Instant::now();
+    d.owner()
+        .ok("agents.revoke", json!({"id": of(&me(), "id")}));
+    over(&mut m, id, "revoked");
+    // long before anybody would have looked
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+    for method in ["events/poll", "events/stream"] {
+        let id = m.ask(method, begin.clone());
+        let e = m.answer(id)["error"].take();
+        assert_eq!(e["code"], -32024, "{method}: {e}");
+    }
+    d.shutdown();
+}
+
+/// ME9, ME12: one connection waits for all streams, there are no more than 16,
+/// and nothing of them is left when they are given up or their program goes.
+#[test]
+fn me9_many_streams() {
+    let a = Alice::new(963);
+    let d = a.inimd();
+    let rights = json!([right("read", Some("all")), right("send", Some("all"))]);
+    let mut m = Mcp::start(mcp(&a, &d.agent("m", rights)));
+    let until = |n: u64| {
+        // long before a wait is over by itself
+        let end = Instant::now() + Duration::from_secs(30);
+        while connections(&d, "m") != n {
+            assert!(Instant::now() < end, "{} connections", connections(&d, "m"));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let begin = json!({"name": "message.queued"});
+    let mut all: Vec<u64> = Vec::new();
+    for _ in 0..16 {
+        let id = m.ask("events/stream", begin.clone());
+        m.hears_of(id, "active");
+        all.push(id);
+    }
+    until(2);
+    let id = m.ask("events/stream", begin.clone());
+    let e = m.hears_of(id, "refused");
+    assert_eq!(e["code"], -32025);
+    assert_eq!(e["data"], json!({"limit": "subscriptions", "max": 16}));
+    // the tools go on beside them
+    m.ok("inim_info", json!({}));
+    m.cancel(all.remove(3));
+    let end = Instant::now() + Duration::from_secs(60);
+    let id = loop {
+        assert!(Instant::now() < end);
+        let id = m.ask("events/stream", begin.clone());
+        if m.hears(id, Duration::from_secs(60)).expect("something").0 == "active" {
+            break id;
+        }
+    };
+    all.push(id);
+    let text = json!({"to": a.bob, "text": "now"});
+    let id = d.owner().ok("send_message", text)["app_event_id"].clone();
+    for s in &all {
+        assert_eq!(m.hears_of(*s, "event")["data"]["app_event_id"], id);
+    }
+    // it rests after it has rung …
+    all.iter().for_each(|s| m.cancel(*s));
+    until(1);
+    // … and then it waits
+    let id = m.ask("events/stream", begin.clone());
+    m.hears_of(id, "active");
+    std::thread::sleep(Duration::from_secs(2));
+    m.cancel(id);
+    until(1);
+    // and with its program
+    for _ in 0..3 {
+        let id = m.ask("events/stream", begin.clone());
+        m.hears_of(id, "active");
+    }
+    until(2);
+    let t = Instant::now();
+    let end = m.end();
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+    assert_eq!(end.status, Some(0));
+    until(0);
+    d.shutdown();
+}
+
+/// ME15: an agent that may read a conversation is told of what others here
+/// write into it, the owner or another agent, and not of its own; and of
+/// every text there that is taken back.
+#[test]
+fn me15_what_others_here_write() {
+    let a = Alice::new(964);
+    let d = a.inimd();
+    let both = json!([right("read", Some(&a.bob)), right("send", Some(&a.bob))]);
+    let tokens = ["a", "b"].map(|name| d.agent(name, both.clone()));
+    let stranger = d.agent("c", json!([right("send", Some(&a.bob))]));
+    let mut m = Mcp::start(mcp(&a, &tokens[0]));
+    let mut written = Follows::begins(&mut m, "message.queued");
+    let mut back = Follows::begins(&mut m, "message.withdrawn");
+    let send = |c: &mut Conn, text: &str| {
+        c.ok("send_message", json!({"to": a.bob, "text": text}))["app_event_id"].clone()
+    };
+    let mut c = tokens.clone().map(|t| Conn::open(&d.socket, &t));
+    let owners = send(&mut d.owner(), "the owner's");
+    let own = send(&mut c[0], "its own");
+    let others = send(&mut c[1], "another's");
+    written.until(&mut m, 2);
+    assert_eq!(written.heard, [owners.clone(), others.clone()]);
+    let take = |c: &mut Conn, id: &Value| {
+        let one = json!({"conv": a.bob, "app_event_id": id});
+        c.ok("messages.withdraw", one);
+    };
+    take(&mut c[1], &others);
+    take(&mut d.owner(), &own);
+    back.until(&mut m, 2);
+    assert_eq!(back.heard, [others.clone(), own.clone()]);
+    // without MCP, and what is asked for from the end
+    let of = |c: &mut Conn, kind: &str| -> Vec<Value> {
+        let v = c.ok("wait_events", json!({"last": 100}));
+        let events = v["events"].as_array().expect("events").iter();
+        let of = events.filter(|e| e["type"] == kind);
+        of.map(|e| e["app_event_id"].clone()).collect()
+    };
+    let queued = "message.queued";
+    assert_eq!(
+        of(&mut d.owner(), queued),
+        [owners.clone(), own.clone(), others.clone()]
+    );
+    // of a text that was gone before it left nobody knows any more whose it was
+    assert_eq!(of(&mut c[1], queued), [owners, own, others]);
+    let mut c = Conn::open(&d.socket, &stranger);
+    assert_eq!(of(&mut c, queued), [Value::Null; 0]);
+    assert_eq!(of(&mut c, "message.withdrawn"), [Value::Null; 0]);
     d.shutdown();
 }

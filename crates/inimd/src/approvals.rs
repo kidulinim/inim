@@ -12,14 +12,16 @@
 
 use inim_core::agents::AgentId;
 use inim_core::approvals::{self, Approval, Ask, State, Tells};
-use inim_core::{Core, CoreError, texts};
-use inim_ipc::agents::{ApprovalParams, ApprovalsParams, Capability, ResolveParams, need, waits};
+use inim_core::{Core, CoreError, agents, texts};
+use inim_ipc::agents::{
+    ApprovalParams, ApprovalsParams, Capability, ResolveParams, is_the_owners, need, waits,
+};
 use inim_ipc::{ExportIdentityParams, InviteAcceptParams, RpcError, SendParams, parse_params};
 use inim_node::{Node, Npub};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-use crate::agent_gate::{Gate, changes};
+use crate::agent_gate::{Gate, TRANSIT, changes};
 use crate::agents::{Gone, View};
 use crate::node_api::{
     node_err, node_job, not_found, npub_str, parse_id16, parse_npub, request_name, untrusted,
@@ -185,9 +187,22 @@ pub struct Subject {
 
 impl Gate {
     /// Whether the call waits for a yes. Of texts the gate finds out itself:
-    /// it depends on the conversation.
-    pub fn must_wait(&self, v: &View, method: &str, raw: Option<&RawValue>) -> bool {
-        waits(method) && (method == EXPORT || changes(method, raw)) && v.waits(need(method))
+    /// it depends on the conversation. Transit is not switched often without
+    /// one, whatever the right is.
+    pub fn must_wait(
+        &self,
+        now: u64,
+        v: &View,
+        method: &str,
+        raw: Option<&RawValue>,
+    ) -> Result<bool, RpcError> {
+        if !waits(method) || (method != EXPORT && !changes(method, raw)) {
+            return Ok(false);
+        }
+        if method == TRANSIT && !v.waits(need(method)) {
+            return self.core(|c| agents::transit_is_used_up(c.for_agents()?, now / 1000));
+        }
+        Ok(v.waits(need(method)))
     }
 
     /// The answer to a call that waits already, or that somebody has said no
@@ -200,7 +215,7 @@ impl Gate {
         raw: Option<&RawValue>,
     ) -> Result<Option<Value>, RpcError> {
         if method != "send_message" {
-            if !self.must_wait(v, method, raw) {
+            if !self.must_wait(now, v, method, raw)? {
                 return Ok(None);
             }
             let call = canonical(raw);
@@ -745,11 +760,11 @@ impl Who {
         }
     }
 
-    /// Its own, and those it decides about: of an export only the owner knows.
+    /// Its own, and those it decides about.
     fn sees(&self, a: &Approval) -> bool {
         match &self.agent {
             None => true,
-            Some(id) => *id == a.agent || (self.decides && a.method != EXPORT),
+            Some(id) => *id == a.agent || (self.decides && !is_the_owners(&a.method)),
         }
     }
 }
