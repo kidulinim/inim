@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running tests/real_net.rs (target/debug/deps/real_net-b819a1472fbe2624)
+
+running 1 test
+test real_net ... RN0 ok at=5 alice transit off
+RN0 ok at=5 bob transit off
+RN1 ok at=18 start router_ready_s=5,5 leaseset_verified_s=19,16
+RN2 ok at=130 invitation established_s=104 conversation_s=105 rotated_s=112
+RN6 ok at=430 texts each_way lost=0 twice=0 s=[n=20 min=0.2 median=0.5 p90=0.6 max=2.7]
+RN7 ok at=587 link request_s=47 after_yes: established_s=107 conversation_s=107
+RN8 ok at=1052 npub placed_s=423 found_s=425 after_yes: established_s=39 conversation_s=40 search="found"
+RN9 no at=1052 midnight not_in_reach
+RN10 ok at=1086 revocation router_confirmed_s=34
+RN11 ok at=3821 texts at_the_end lost=0 twice=0 s=[n=6 min=0.2 median=0.5 p90=0.7 max=2.2]
+RN13 ok at=3825 alice hidden=true knows_after_5_30_60_min=[492, 1162, 1597] neighbours_in_an_hour=8 first_routers: taken=9 given_up=3 declined=4 tunnels_built=156 routers_seen=1762 not_reachable=592 relay_nothing_too=64 no_introducer_too=1
+RN13 ok at=3835 bob hidden=true knows_after_5_30_60_min=[343, 892, 1512] neighbours_in_an_hour=9 first_routers: taken=12 given_up=6 declined=18 tunnels_built=772 routers_seen=1748 not_reachable=573 relay_nothing_too=57 no_introducer_too=0
+RN14 ok at=3835 alice to bob: answers=12 half_ms=901 most_ms=2009 longest_ms=2009 sent=18 again=3 lost=1 asked=0
+RN14 ok at=3835 bob to alice: answers=11 half_ms=844 most_ms=980 longest_ms=980 sent=17 again=3 lost=1 asked=0
+RN14 ok at=3835 bob to carol: answers=1 half_ms=964 most_ms=964 longest_ms=964 sent=3 again=1 lost=0 asked=0
+RN14 ok at=3835 carol to alice: answers=1 half_ms=1220 most_ms=1220 longest_ms=1220 sent=1 again=0 lost=0 asked=0
+RN14 ok at=3835 carol to bob: answers=1 half_ms=1146 most_ms=1146 longest_ms=1146 sent=1 again=0 lost=0 asked=0
+RN12 ok at=3837 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3837.16s
+
