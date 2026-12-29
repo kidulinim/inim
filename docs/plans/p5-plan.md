@@ -1,6 +1,6 @@
 # Phase 5 plan — messaging reliability, MVP gate (non-Android)
 
-**Status:** plan (L2, 2026-12-24). Spec v0.12 §13 Phase 5, §6.3, §6.7, §6.8,
+**Status:** done 2026-12-29, all patches complete (plan: L2, 2026-12-24). Spec v0.12 §13 Phase 5, §6.3, §6.7, §6.8,
 §8, §15.1, §15.3; [ADR-021](../adr/ADR-021-i2p-transport-binding.md).
 Criteria go into [`p5-test-matrix.md`](p5-test-matrix.md) before each
 patch's first CI run; results into [`p5-results.md`](p5-results.md).
@@ -66,7 +66,7 @@ timeout of 9 s and adapts it (RFC 6298).
 | **P5.3 pace** — **complete** (CI run 51812659886) | the wait for an answer from the measured round trip, a window that grows, what was overtaken goes again at once (R-5); one `ACK` for many frames; a limit for resets by `HELLO` that grows; an enrollment goes on at once after a restart; what says how to reach a device goes ahead of all texts | AC-P5-D06, AC-MVP-05 |
 | **P5.4 sync** — **complete** (CI run 52363511168) | `SYNC_REQ`/`SYNC_RESP`, the group log (§6.8), catching up from any member; a member removed on a branch it did not follow learns of it (p5-results finding 10); two sides that both went more than 5 changes further while they were apart (P5.2, finding 1) are found and told, and an admin can bring them together | AC-P5-D07 |
 | **P5.5 receipts, faults** — **complete** (CI run 52448860439) | read receipts inside MLS; protocol mismatch; damaged state; two clients of one daemon; somebody who was removed uses a new invitation without removing the contact first, if the user says so (found by the first expert on the stand); a datagram for a lane that is not open yet is not handed over, and after a start the `HELLO` does not wait for the proof that the list is published (p5-results, "P5.3", finding 17); a node that is told that the network changed asks everybody it owes something at once (agreed with the first expert); events for a message that waits and one that was withdrawn (asked for by the third) | AC-P5-D04, AC-T-24, AC-T-28 |
-| **P5.6 the rest of the MVP gate** | the transit setting (§10); damage and transit on real routers; what is the matter with a conversation is found by who looks later. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, AC-MVP-10, AC-T-27 but for a phone's conditions; AC-P5-D02 closed with F-14's row HD1 |
+| **P5.6 the rest of the MVP gate** — **complete** (CI run 52547555944) | the transit setting (§10); damage and transit on real routers; what is the matter with a conversation is found by who looks later. Phase 4's WP6 showed the rest (audit of 2026-12-25: AC-P5-D01, D08, AC-T-11, 13 … 15, AC-MVP-01 … 04, 06, 07 are complete) | AC-T-12, AC-MVP-08, AC-MVP-10, AC-T-27 but for a phone's conditions; AC-P5-D02 closed with F-14's row HD1 |
 
 The order follows the damage: first nothing is lost or said wrongly, then
 nothing gets stuck, then it is fast. A patch that changes this list says so

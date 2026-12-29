@@ -303,7 +303,8 @@ What its rows measured:
 
 ## P5.2b — one conversation a contact, kept events
 
-**Status:** implemented 2026-12-25 (second expert), on P6.1; CI run pending.
+**Status:** **complete** 2026-12-25 (second expert), on P6.1; CI run of record
+[51725210865](https://github.com/kidulinim/inim/actions/runs/51725210865).
 It closes no row; P6.2 builds on it.
 
 ### What changed
@@ -880,8 +881,9 @@ pieces of code that did nothing were taken out.
 
 ## P5.6 — the rest of the MVP gate
 
-**Status:** implemented 2026-12-29 (second expert), on P6.5; CI run pending. It is
-to close AC-T-12, AC-MVP-08 and AC-MVP-10, and AC-T-27 but for a phone's
+**Status:** **complete** 2026-12-29 (second expert), on P6.5; CI run of record
+[52547555944](https://github.com/kidulinim/inim/actions/runs/52547555944). It
+closes AC-T-12, AC-MVP-08 and AC-MVP-10, and AC-T-27 but for a phone's
 conditions (Phase 7). AC-MVP-09 is P6.6's.
 
 ### What changed
