@@ -13,9 +13,10 @@ The program is not changed.
 
 | | |
 |---|---|
-| random bytes | each test has a stream of its own, made of the number and the test's full name; a thread it starts has one made of the test's and of the how-manieth thread it is |
-| wall clock | begins at a second of 2026-12-29 that the number chooses, and goes on by 1 ms each time it is read; in threads that a test starts it is the real one |
+| random bytes | made of the number, of the test's full name, of the place in the program that asks for them (the names of twelve functions, from there back) and of the how-manieth time it does. A thread that a test starts goes by the test and by the how-manieth thread it is |
+| wall clock | stands still at a second of 2026-12-29 that the number chooses; in threads that a test starts it is the real one |
 | monotonic clock | the real one: waiting takes as long as it takes |
+| threads of OpenMLS | one. It makes the keys of a commit in several, out of one stream of random bytes, so with three members and more it was chance who got which |
 | `mlock`, `munlock` | do nothing. SQLCipher calls them for every piece of memory, more than half of the time of a test |
 | programs that a test starts | get nothing of this: `inimd` runs as it does for its owner |
 
@@ -23,26 +24,35 @@ Tests of `inimd`, `inim`, `inim-mcp` and `inim-transport` as processes keep the
 real clock, since they compare it with that of the process. What those processes
 do is as random as before.
 
-A test that runs alone does the same each time with the same number. In a whole
-program it nearly does: something that all its tests share asks for random bytes
-once, in whichever test comes first, and that test goes on with others than it
-would have had. So it can go another way there than alone, and now and then
-another way than the last time: `v11_forked_member_halts_and_recovers` halts after
-9 steps in one run of its program and after 10 in the next.
+So a test does the same whichever tests run beside it, and alone, and on another
+machine: names stay as they are where addresses do not. It took two things more
+than bytes from a number. What all tests of a program share is made by
+the test that needs it first: with bytes that go by the place that asks, that test
+goes on as it would have without. And where what is shared is itself random (the
+empty databases of `inim-node`'s simulated network, the profile that `inimd`'s unit
+tests copy) it is made in a thread whose name begins with `once `, and such a thread
+goes by its name. Whoever adds something of that kind does the same.
 
-What stays random besides: the engine's budgets of time (it puts work off after
-half a second), when a machine is so busy that they run out on the simulated
-network.
+Two tests are known that still do not always do the same in their program, though
+they do alone: `v1_fault_campaign` and `v1b_fault_campaign_one_side`, which begin
+at the same moment as two others.
+
+What stays random besides: time. `inimd` counts how long an agent keeps the node
+busy, and on a busy machine that comes out differently now and then. The engine
+puts work off after half a second; on the simulated network that half second never
+ends, and where it is to end a test says so (`slow_engine`: rows in `delivery`,
+`faults` and `outbox`). On a busy machine other rows went that way too, now and
+then. They do not any more; if that is wanted, half of what the night runs can be
+given clocks that step.
 
 ## Job `core`: always the same number
 
 `INIM_SEED` in `build-core.yml`, written into `result.txt` as `seed`; check C10
 sees that every program had it (`seeds.txt`). The same commit does the same each
-time, but for what stays random (above). What is red there can be had again on
-any machine, the whole program first, since that is how it was run, or one test:
+time, but for what stays random (above), and a test that is red there is red
+again on any machine:
 
     python3 crates/ci/hunt.py build
-    python3 crates/ci/hunt.py again inim-node/hello 1
     python3 crates/ci/hunt.py again inim-node/hello::hl1_hello_after_a_start 1
 
 The number is changed on purpose only, in a change of its own, and never to make

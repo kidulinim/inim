@@ -844,7 +844,9 @@ impl SimNet {
             root: key_of(&format!("root/{name}")),
             nostr_secret: nostr,
             clock: Some(clock),
-            monotonic: None,
+            // no budget of the engine runs out because the machine is busy;
+            // where one is to: `slow_engine`
+            monotonic: Some(Arc::new(SteppingClock::new(0))),
             lane_keys: LANE_KEYS,
             lane_idle_s: crate::LANE_IDLE_S,
             look_at_files: false,
@@ -877,10 +879,25 @@ impl SimNet {
     /// made once per name in a test process, then copied. The engine's
     /// migrations over SQLCipher were most of the time of rows that make
     /// many networks (patch D10).
+    ///
+    /// In a thread of their own, that has its random bytes by its name: what is in
+    /// them, and what the test goes on with, is then the same whichever test of
+    /// the process comes first (docs/plans/ci-seeds.md).
     fn empty_databases(&self, i: usize) -> Result<()> {
+        let n = &self.nodes[i];
+        let (name, o, now) = (&n.name, &n.opts, self.now);
+        let named = std::thread::Builder::new().name(format!("once {name}"));
+        std::thread::scope(|s| {
+            let made = named.spawn_scoped(s, || Self::made_once(name, o, now));
+            made.map_err(|e| NodeError::Db(e.to_string()))?
+                .join()
+                .unwrap_or(Err(NodeError::Refused("sim")))
+        })
+    }
+
+    fn made_once(name: &str, o: &NodeOptions, now: u64) -> Result<()> {
         type Files = [Vec<u8>; 2];
         static MADE: Mutex<BTreeMap<String, Files>> = Mutex::new(BTreeMap::new());
-        let (name, o) = (&self.nodes[i].name, &self.nodes[i].opts);
         let paths = [&o.inim_db, &o.engine_db];
         let io = |e: std::io::Error| NodeError::Db(e.to_string());
         let mut made = MADE.lock().map_err(|_| NodeError::Refused("sim"))?;
@@ -890,7 +907,7 @@ impl SimNet {
             }
             return Ok(());
         }
-        drop(Db::open(&o.inim_db, &o.root, self.now / 1000)?);
+        drop(Db::open(&o.inim_db, &o.root, now / 1000)?);
         drop(Host::open_with(
             &o.engine_db,
             &o.root,
@@ -907,7 +924,7 @@ impl SimNet {
             }
         }
         let read = |p| std::fs::read(p).map_err(io);
-        made.insert(name.clone(), [read(paths[0])?, read(paths[1])?]);
+        made.insert(name.to_owned(), [read(paths[0])?, read(paths[1])?]);
         Ok(())
     }
 

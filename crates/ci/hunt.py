@@ -16,7 +16,7 @@ the one with the least runs * sqrt(seconds of a run). A program that takes more
 than 700 MB of memory is a failure too.
 
 What is random in a test comes from its number (seeded.c): with the number of a
-run that failed it fails again, a whole program nearly always. Tests that talk to
+run that failed it fails again, alone or in its program. Tests that talk to
 processes of ours (REAL) are the exception: those processes have no number, and
 only the output is left."""
 

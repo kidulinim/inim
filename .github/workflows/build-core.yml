@@ -148,6 +148,7 @@ jobs:
           INIM_E0_REPORT: ${{ github.workspace }}/e0-report.txt
           INIM_P3_REPORT: ${{ github.workspace }}/p3-report.txt
           INIM_SEEDS: ${{ github.workspace }}/seeds.txt
+          CARGO_INCREMENTAL: "0"  # as hunt.py builds them, so both do the same
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sh ${{ github.workspace }}/crates/ci/test-runner.sh
         run: |

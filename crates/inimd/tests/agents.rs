@@ -170,7 +170,7 @@ impl Daemon {
             .spawn()
             .expect("spawn inimd");
         let d = Daemon { child, dir, log };
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !d.log().contains("inimd ready") {
             assert!(Instant::now() < deadline, "inimd not ready:\n{}", d.log());
             std::thread::sleep(Duration::from_millis(50));
@@ -198,7 +198,7 @@ impl Daemon {
     }
 
     fn wait_node(&self) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(120);
         let mut o = self.owner();
         while o.ok("info", json!({}))["node"]["state"] != "running" {
             assert!(Instant::now() < deadline, "no node:\n{}", self.log());

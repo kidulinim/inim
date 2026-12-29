@@ -110,33 +110,43 @@ impl Rng {
     }
 }
 
+type Files = Vec<(OsString, Vec<u8>)>;
+
+/// The files of such a profile and its key.
+fn made_once() -> (Files, Key32) {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (dir, kek) = (tmp.path().join("p"), tmp.path().join("kek"));
+    ensure_private_dir(&dir).expect("dir");
+    let paths = ProfilePaths::new(&dir);
+    let mut core = Core::open(paths.clone(), CoreConfig::default()).expect("open");
+    core.initialize(InitRequest {
+        unlock: InitUnlock::KeyFile(kek.clone()),
+        lock_timeout_s: None,
+    })
+    .expect("initialize");
+    core.generate_identity().expect("identity");
+    let root = core.node_keys().expect("keys").root;
+    drop(core);
+    let engine = paths.engine_db();
+    drop(Host::open_with(&engine, &root, &key_of("nostr/alice"), None, None).expect("engine"));
+    let files = std::fs::read_dir(&dir).expect("list").map(|f| {
+        let f = f.expect("file");
+        (f.file_name(), std::fs::read(f.path()).expect("read"))
+    });
+    (files.collect(), read_kek_file(&kek).expect("key"))
+}
+
 /// A new profile in `dir`, unlocked, with an identity and the database of an
 /// engine whose key is Alice's. Making one takes longer than most of what is
-/// tested: it is made once in a process, and copied.
+/// tested: it is made once in a process, and copied. In a thread that has its
+/// random bytes by its name (docs/plans/ci-seeds.md), so that it is the same one
+/// whichever test comes first.
 pub fn new_profile(dir: &Path) -> Core {
-    type Files = Vec<(OsString, Vec<u8>)>;
     static MADE: OnceLock<(Files, Key32)> = OnceLock::new();
     let (files, kek) = MADE.get_or_init(|| {
-        let tmp = tempfile::tempdir().expect("tmp");
-        let (dir, kek) = (tmp.path().join("p"), tmp.path().join("kek"));
-        ensure_private_dir(&dir).expect("dir");
-        let paths = ProfilePaths::new(&dir);
-        let mut core = Core::open(paths.clone(), CoreConfig::default()).expect("open");
-        core.initialize(InitRequest {
-            unlock: InitUnlock::KeyFile(kek.clone()),
-            lock_timeout_s: None,
-        })
-        .expect("initialize");
-        core.generate_identity().expect("identity");
-        let root = core.node_keys().expect("keys").root;
-        drop(core);
-        let engine = paths.engine_db();
-        drop(Host::open_with(&engine, &root, &key_of("nostr/alice"), None, None).expect("engine"));
-        let files = std::fs::read_dir(&dir).expect("list").map(|f| {
-            let f = f.expect("file");
-            (f.file_name(), std::fs::read(f.path()).expect("read"))
-        });
-        (files.collect(), read_kek_file(&kek).expect("key"))
+        let named = std::thread::Builder::new().name("once a profile".to_owned());
+        let made = named.spawn(made_once).expect("thread");
+        made.join().expect("made")
     });
     ensure_private_dir(dir).expect("dir");
     for (name, bytes) in files {

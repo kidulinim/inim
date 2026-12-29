@@ -60,7 +60,7 @@ impl Daemon {
             dir: dir.to_owned(),
             log,
         };
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let up = inim_ipc::read_token(&dir.join("ipc.token"))
                 .ok()

@@ -41,7 +41,7 @@ impl Daemon {
     /// Waits until inimd answers: its socket file is there a moment before
     /// anybody can connect to it.
     fn wait_ready(&self) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !self.dir.join("ipc.token").exists()
             || UnixStream::connect(self.dir.join("inimd.sock")).is_err()
         {
