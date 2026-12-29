@@ -1,4 +1,4 @@
-From 911801a10dd21a3c324c7642dae6d5a7c63db4ad Mon Sep 17 00:00:00 2001
+From d0cc761c2eb3e0f8a2a89325c4f8abc45945692e Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 23:07:29 +0000
 Subject: [PATCH] A message nobody answers goes another way, silent tunnels are
@@ -44,10 +44,10 @@ tests/test-silent-path.cpp, SP1-SP12.
  create mode 100644 tests/test-silent-path.cpp
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 541bac75..1c2e99ca 100644
+index 318b2faa..b0c91783 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -306,6 +306,11 @@ namespace client
+@@ -302,6 +302,11 @@ namespace client
  		return true;
  	}
  
@@ -59,7 +59,7 @@ index 541bac75..1c2e99ca 100644
  	// INIM fork patch 0026: any thread; at most one line a minute, without the hash
  	void LeaseSetDestination::CountOpenHashRefusal ()
  	{
-@@ -654,8 +659,9 @@ namespace client
+@@ -650,8 +655,9 @@ namespace client
  							leaseSet = ls2;
  							{
  								std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex);
@@ -68,10 +68,10 @@ index 541bac75..1c2e99ca 100644
 +								leaseSet = GetNewerRemoteLeaseSet (ls2); // INIM fork patch 0037
 +								m_RemoteLeaseSets[ls2->GetIdentHash ()] = leaseSet; // ident is not key
 +								m_RemoteLeaseSets[key] = leaseSet; // also store as key for next lookup
+ 								std::lock_guard<std::mutex> lock1(m_BlindedRemotesMutex);
+ 								m_BlindedRemotes[ls2->GetIdentHash ()].key = request->requestedBlindedKey;
  							}
- 							// INIM F-1 (spec v0.10): track which blindedIdent backs cache keys so that
- 							// RemoveKeyRingKey can evict both (real ident and daily store hash).
-@@ -703,6 +709,15 @@ namespace client
+@@ -700,6 +706,15 @@ namespace client
  		}
  	}
  
@@ -87,7 +87,7 @@ index 541bac75..1c2e99ca 100644
  	void LeaseSetDestination::HandleDatabaseSearchReplyMessage (const uint8_t * buf, size_t len)
  	{
  		if (len < 33)
-@@ -818,9 +833,34 @@ namespace client
+@@ -815,9 +830,34 @@ namespace client
  			if (ts >= next || ts < m_LastInboundCreated) return random (MOVE_QUIET_MIN_DELAY, MOVE_QUIET_MAX_DELAY);
  			return next - ts + random (0, i2p::tunnel::TUNNEL_POOL_RENEWAL_INTERVAL);
  		}
@@ -124,7 +124,7 @@ index 541bac75..1c2e99ca 100644
  	}
  
  	void LeaseSetDestination::PushLeaseSet ()
-@@ -847,7 +887,7 @@ namespace client
+@@ -844,7 +884,7 @@ namespace client
  		}
  	}
  
@@ -133,7 +133,7 @@ index 541bac75..1c2e99ca 100644
  	{
  		if (!m_Pool || !session->IsLeaseSetUpdated ()) return; // sent with a message meanwhile
  		std::shared_ptr<i2p::data::LeaseSet> remote;
-@@ -856,10 +896,24 @@ namespace client
+@@ -853,10 +893,24 @@ namespace client
  			auto it = m_RemoteLeaseSets.find (*session->GetDestinationPtr ());
  			if (it != m_RemoteLeaseSets.end ()) remote = it->second;
  		}
@@ -163,7 +163,7 @@ index 541bac75..1c2e99ca 100644
  		auto gateway = i2p::data::netdb.FindRouter (lease->tunnelGateway);
  		auto outbound = m_Pool->GetNextOutboundTunnel (nullptr, gateway ? gateway->GetCompatibleTransports (false) :
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 4e7e0f42..bf9bb104 100644
+index 058588ee..28bb4ccb 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
 @@ -200,6 +200,12 @@ namespace client
@@ -179,7 +179,7 @@ index 4e7e0f42..bf9bb104 100644
  
  			// INIM fork F-5: state handed to a new event subscriber (destination thread);
  			// also makes the next OnReady a change against this state
-@@ -290,7 +296,7 @@ namespace client
+@@ -301,7 +307,7 @@ namespace client
  			// INIM fork patch 0035: in another network the LeaseSet that others keep for up to ten
  			// minutes leads nowhere. Those we talked with lately get the new ones at once
  			void PushLeaseSet ();
@@ -189,10 +189,10 @@ index 4e7e0f42..bf9bb104 100644
  			bool m_IsPushWanted = false; // from the next LeaseSet on
  			bool m_IsQuietMove = false; // inim.quietMove
 diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-index d57dc8ae..4252e53a 100644
+index 9d2efce6..0d72bcd5 100644
 --- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
 +++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-@@ -262,6 +262,12 @@ namespace garlic
+@@ -270,6 +270,12 @@ namespace garlic
  		return false;
  	}
  
@@ -205,7 +205,7 @@ index d57dc8ae..4252e53a 100644
  	void ECIESX25519AEADRatchetSession::CleanupReceiveNSRKeys ()
  	{
  		m_EphemeralKeys = nullptr;
-@@ -1065,6 +1071,7 @@ namespace garlic
+@@ -1088,6 +1094,7 @@ namespace garlic
  		std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index)
  	{
  		m_LastActivityTimestamp = i2p::util::GetSecondsSinceEpoch ();
@@ -214,10 +214,10 @@ index d57dc8ae..4252e53a 100644
  		{
  			case eSessionStateNewSessionReplySent:
 diff --git a/libi2pd/ECIESX25519AEADRatchetSession.h b/libi2pd/ECIESX25519AEADRatchetSession.h
-index ac24ed51..b99e1660 100644
+index 0a6708f1..764ca408 100644
 --- a/libi2pd/ECIESX25519AEADRatchetSession.h
 +++ b/libi2pd/ECIESX25519AEADRatchetSession.h
-@@ -212,6 +212,8 @@ namespace garlic
+@@ -219,6 +219,8 @@ namespace garlic
  			bool IsDroppedByPolicy () const { return m_IsDroppedByPolicy; } // INIM F-4
  			bool IsNewSessionReceived () const { return m_State == eSessionStateNewSessionReceived; } // INIM F-5: inbound, just added
  			uint64_t GetLastActivityTimestamp () const override { return m_LastActivityTimestamp; };
@@ -226,8 +226,8 @@ index ac24ed51..b99e1660 100644
  			void SetAckRequestInterval (int interval) override { m_AckRequestInterval = interval; };
  			bool CleanupUnconfirmedTags () override; // return true if unanswered Ack requests, called from I2CP
  
-@@ -274,6 +276,7 @@ namespace garlic
- 			std::unique_ptr<DHRatchet> m_NextReceiveRatchet, m_NextSendRatchet;
+@@ -281,6 +283,7 @@ namespace garlic
+ 			uint64_t m_NextTagsetReceiveTime = 0;// monotonic seconds
  
  			uint64_t m_LastAckRequestSendTime = 0; // milliseconds
 +			uint64_t m_LastReceivedTime = 0; // INIM fork patch 0037: monotonic microseconds
@@ -279,7 +279,7 @@ index 4d269d49..0bf0e432 100644
  			else // incoming connection or peer test
  			{
 diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
-index cdfbd03e..2bfd7352 100644
+index f20209c6..45df3592 100644
 --- a/libi2pd/Tunnel.cpp
 +++ b/libi2pd/Tunnel.cpp
 @@ -1168,12 +1168,29 @@ namespace tunnel
@@ -313,7 +313,7 @@ index cdfbd03e..2bfd7352 100644
  
  	void Tunnels::PostTunnelData (std::shared_ptr<I2NPMessage> msg)
 diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
-index 1cb30178..01d38320 100644
+index 94d0bafb..d02759a1 100644
 --- a/libi2pd/Tunnel.h
 +++ b/libi2pd/Tunnel.h
 @@ -189,6 +189,10 @@ namespace tunnel
@@ -353,7 +353,7 @@ index 1cb30178..01d38320 100644
  			std::unique_ptr<std::packaged_task<void ()> > m_DropTask; // INIM fork patch 0035
  			FirstRouters m_FirstRouters; // INIM fork patch 0035
 diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
-index 48cd505d..62140e87 100644
+index be829a83..8f43cc55 100644
 --- a/libi2pd/TunnelPool.cpp
 +++ b/libi2pd/TunnelPool.cpp
 @@ -120,6 +120,7 @@ namespace tunnel
@@ -598,7 +598,7 @@ index 48cd505d..62140e87 100644
  	{
  		return i2p::tunnel::tunnels.GetExploratoryPool () == shared_from_this ();
 diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
-index e5fcc0e2..8723d41f 100644
+index d728a81c..b34b6b0d 100644
 --- a/libi2pd/TunnelPool.h
 +++ b/libi2pd/TunnelPool.h
 @@ -40,6 +40,11 @@ namespace tunnel
@@ -650,7 +650,7 @@ index e5fcc0e2..8723d41f 100644
  			uint64_t m_NextManageTime; // in seconds
  			std::mutex m_CustomPeerSelectorMutex;
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 7a8648c9..89cd0f57 100644
+index e89e4a5c..6a3de4cd 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -444,6 +444,7 @@ namespace client
@@ -793,11 +793,11 @@ index 7a8648c9..89cd0f57 100644
  
  	RunnableI2CPDestination::RunnableI2CPDestination (std::shared_ptr<I2CPSession> owner,
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index e3feac78..795ac7c5 100644
+index 91fa4179..261ac64d 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
 @@ -41,7 +41,12 @@ namespace client
- 	const size_t I2CP_MAX_NUM_SESSIONS = 32768; // INIM fork (patch 0036): half of all ids
+ 	const size_t I2CP_MAX_NUM_SESSIONS = 32768; // i2pd-hardened: half of all ids
  	const int I2CP_LEASESET_CREATION_TIMEOUT = 10; // in seconds
  	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
 -	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
@@ -844,29 +844,29 @@ index e3feac78..795ac7c5 100644
  			bool m_RequireDatagramSender = false;
  			std::array<std::atomic<uint64_t>, (size_t)DatagramSenderCheck::Count> m_DatagramChecks{};
 diff --git a/tests/Makefile b/tests/Makefile
-index a75a37c6..07579eb2 100644
+index 08d4a6a4..3f847981 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -35,7 +35,8 @@ TESTS = \
+@@ -45,7 +45,8 @@ TESTS = \
+ 	test-netdb \
  	test-hidden-router \
  	test-first-routers \
- 	test-network-changed \
--	test-leaseset-publish
-+	test-leaseset-publish \
+-	test-network-changed
++	test-network-changed \
 +	test-silent-path
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -211,6 +212,10 @@ test-first-routers: test-first-routers.cpp $(LIBI2PD)
+@@ -245,6 +246,10 @@ test-first-routers: test-first-routers.cpp $(LIBI2PD)
  test-network-changed: test-network-changed.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork patch 0037: also I2CPDestination (libi2pdclient)
-+test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
- test-leaseset-publish: test-leaseset-publish.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
  
 diff --git a/tests/test-silent-path.cpp b/tests/test-silent-path.cpp
 new file mode 100644

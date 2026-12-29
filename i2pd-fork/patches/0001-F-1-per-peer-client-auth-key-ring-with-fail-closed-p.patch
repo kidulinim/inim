@@ -1,4 +1,4 @@
-From 8889653aa0752e2b58e02a2e873ee94f9a528ccf Mon Sep 17 00:00:00 2001
+From d74ebb01749b24944fbbf73357b69c0dd0b36218 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-1: per-peer client-auth key ring with fail-closed policy
@@ -27,16 +27,17 @@ Boost.System only when the library exists (header-only on newer Boost).
 ---
  libi2pd/Blinding.cpp              |  13 +++
  libi2pd/Blinding.h                |   1 +
- libi2pd/Destination.cpp           | 138 +++++++++++++++++++++++++++---
+ libi2pd/Destination.cpp           | 142 +++++++++++++++++++++++++++---
  libi2pd/Destination.h             |  28 +++++-
  libi2pd/Garlic.cpp                |  33 +++++++
  libi2pd/Garlic.h                  |   1 +
  libi2pd/LeaseSet.cpp              |   1 +
  libi2pd/LeaseSet.h                |   2 +
  tests/.gitignore                  |   1 +
- tests/Makefile                    |   9 +-
- tests/test-keyring-revocation.cpp |  93 ++++++++++++++++++++
- 11 files changed, 304 insertions(+), 16 deletions(-)
+ tests/Makefile                    |  10 ++-
+ tests/test-keyring-revocation.cpp |  93 +++++++++++++++++++
+ tests/test-leaseset-request.cpp   |   8 +-
+ 12 files changed, 314 insertions(+), 19 deletions(-)
  create mode 100644 tests/test-keyring-revocation.cpp
 
 diff --git a/libi2pd/Blinding.cpp b/libi2pd/Blinding.cpp
@@ -76,7 +77,7 @@ index 1fc138f8..4538b849 100644
  		private:
  
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 88746930..b12aa5b6 100644
+index e38bb52e..fe32f1d7 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
 @@ -89,12 +89,9 @@ namespace client
@@ -95,7 +96,7 @@ index 88746930..b12aa5b6 100644
  				}
  				int streamingProfile = 0;
  				if (params->Get (I2CP_PARAM_STREAMING_PROFILE, streamingProfile))
-@@ -525,18 +522,39 @@ namespace client
+@@ -556,20 +553,41 @@ namespace client
  					m_LeaseSetRequests.erase (it2);
  					if (request->requestedBlindedKey)
  					{
@@ -117,10 +118,14 @@ index 88746930..b12aa5b6 100644
 -							std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex);
 -							m_RemoteLeaseSets[ls2->GetIdentHash ()] = ls2; // ident is not key
 -							m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
+-							std::lock_guard<std::mutex> lock1(m_BlindedRemotesMutex);
+-							m_BlindedRemotes[ls2->GetIdentHash ()].key = request->requestedBlindedKey;
 +							{
 +								std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex);
 +								m_RemoteLeaseSets[ls2->GetIdentHash ()] = ls2; // ident is not key
 +								m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
++								std::lock_guard<std::mutex> lock1(m_BlindedRemotesMutex);
++								m_BlindedRemotes[ls2->GetIdentHash ()].key = request->requestedBlindedKey;
 +							}
 +							// INIM F-1 (spec v0.10): track which blindedIdent backs cache keys so that
 +							// RemoveKeyRingKey can evict both (real ident and daily store hash).
@@ -141,7 +146,7 @@ index 88746930..b12aa5b6 100644
  					}
  					else
  					{
-@@ -1702,6 +1720,102 @@ namespace client
+@@ -1758,6 +1776,102 @@ namespace client
  		return nullptr;
  	}
  
@@ -245,10 +250,10 @@ index 88746930..b12aa5b6 100644
  	{
  		for (const auto& it: params->GetOptions ())
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 50712be3..1e0356f3 100644
+index 33957246..1ae3bf90 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -235,9 +235,21 @@ namespace client
+@@ -252,9 +252,21 @@ namespace client
  			std::string m_Nickname;
  			int m_LeaseSetType, m_AuthType;
  			std::unique_ptr<i2p::data::Tag<32> > m_LeaseSetPrivKey; // non-null if presented
@@ -272,7 +277,7 @@ index 50712be3..1e0356f3 100644
  			// for HTTP only
  			int GetNumRemoteLeaseSets () const { std::lock_guard<std::mutex> lock(m_RemoteLeaseSetsMutex); return m_RemoteLeaseSets.size (); };
  			// copy for other threads, unlike GetLeaseSets which hands out the container itself
-@@ -257,6 +269,18 @@ namespace client
+@@ -274,6 +286,18 @@ namespace client
  				return boost::asio::post (GetService (),
  					boost::asio::use_future ([this]() { return GetECIESx25519SessionsListSync (); }));
  			}
@@ -292,10 +297,10 @@ index 50712be3..1e0356f3 100644
  
  	class ClientDestination: public LeaseSetDestination
 diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
-index 8fac0ed3..b294cd06 100644
+index 5c7532c7..f327721e 100644
 --- a/libi2pd/Garlic.cpp
 +++ b/libi2pd/Garlic.cpp
-@@ -1196,6 +1196,39 @@ namespace garlic
+@@ -1200,6 +1200,39 @@ namespace garlic
  		}
  	}
  
@@ -380,29 +385,29 @@ index 88fa091f..77640443 100644
  			CryptoKeyType m_EncryptionType;
  			const CryptoKeyType m_PreferredEncryptionType;
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 732462cd..5d13182e 100644
+index 059d7b72..41f36afc 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -13,3 +13,4 @@
- /test-ratchet-static-key
- /test-leaseset-verify
- /test-log-stop
+@@ -26,3 +26,4 @@
+ /test-i2cp-session-id
+ /test-i2cp-stop
+ /test-bob-stop
 +/test-keyring-revocation
 diff --git a/tests/Makefile b/tests/Makefile
-index db65dc8a..a2913815 100644
+index 9bedd7a3..32ee92b5 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -9,7 +9,8 @@ TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-ratchet-static-key test-leaseset-verify test-log-stop \
--	test-new-session-replay test-ratchet-sync
-+	test-new-session-replay test-ratchet-sync \
+@@ -25,7 +25,8 @@ TESTS = \
+ 	test-router-info-age \
+ 	test-i2cp-session-id \
+ 	test-i2cp-stop \
+-	test-bob-stop
++	test-bob-stop \
 +	test-keyring-revocation
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -18,8 +19,10 @@ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstrin
+@@ -34,8 +35,10 @@ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstrin
  	NEEDED_LDLIBS = -lwsock32 -lws2_32 -lgdi32 -liphlpapi -lole32
  endif
  
@@ -414,15 +419,16 @@ index db65dc8a..a2913815 100644
  	-lboost_program_options$(BOOST_SUFFIX) \
  	-lssl \
  	-lcrypto \
-@@ -59,6 +62,8 @@ test-eddsa: test-eddsa.cpp $(LIBI2PD)
+@@ -138,6 +141,9 @@ test-i2cp-stop: test-i2cp-stop.cpp test-sock.h $(LIBI2PDCLIENT) $(LIBI2PD) $(LIB
+ test-bob-stop: test-bob-stop.cpp test-sock.h $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
- test-aes: test-aes.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
  
- # i2pd-hardened (from INIM patch 0013): a remote LeaseSet's static key is read only
- # for X25519-based types (Datagram, Streaming, Destination)
 diff --git a/tests/test-keyring-revocation.cpp b/tests/test-keyring-revocation.cpp
 new file mode 100644
 index 00000000..23282223
@@ -523,6 +529,39 @@ index 00000000..23282223
 +	return 0;
 +}
 \ No newline at end of file
+diff --git a/tests/test-leaseset-request.cpp b/tests/test-leaseset-request.cpp
+index f735c769..eee77274 100644
+--- a/tests/test-leaseset-request.cpp
++++ b/tests/test-leaseset-request.cpp
+@@ -24,6 +24,7 @@
+ #include <openssl/rand.h>
+ #include "Blinding.h"
+ #include "Config.h"
++#include "Crypto.h"
+ #include "Destination.h"
+ #include "FS.h"
+ #include "Identity.h"
+@@ -173,6 +174,11 @@ int main ()
+ 	auto storeHash = blinded->GetStoreHash ();
+ 	auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+ 	encryptionKey->GenerateKeys ();
++	i2p::crypto::X25519Keys client; client.GenerateKeys (); // INIM fork F-1: no Encrypted LeaseSet2 is taken without per-client auth
++	AuthPublicKey clientPub; memcpy (clientPub, client.GetPublicKey (), 32);
++	auto authKeys = std::make_shared<std::vector<AuthPublicKey> > (1, clientPub);
++	i2p::data::Tag<32> clientPriv; client.GetPrivateKey (clientPriv);
++	dest->SetKeyRingKey (blinded->GetIdentHash (), clientPriv.ToBase64 ());
+ 	auto newLeaseSet = [&](int seconds) // that ends so soon
+ 	{
+ 		auto now = i2p::util::GetSecondsSinceEpoch ();
+@@ -181,7 +187,7 @@ int main ()
+ 		auto inner = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys,
+ 			LocalLeaseSet2::EncryptionKeys { encryptionKey },
+ 			std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> > { tunnel }, true, now, true);
+-		return std::make_shared<LocalEncryptedLeaseSet2> (inner, keys);
++		return std::make_shared<LocalEncryptedLeaseSet2> (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_DH, authKeys);
+ 	};
+ 	auto endOf = [](std::shared_ptr<const LeaseSet> ls) { return (int64_t)ls->GetExpirationTime () - (int64_t)i2p::util::GetMillisecondsSinceEpoch (); };
+ 
 -- 
 2.43.0
 

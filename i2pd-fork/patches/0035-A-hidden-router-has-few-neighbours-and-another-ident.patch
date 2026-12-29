@@ -1,8 +1,8 @@
-From 7e13b0a2e4bad7541f51fe97927612d681157a75 Mon Sep 17 00:00:00 2001
+From afb8b6300d9bb6f4ba51283db6734bde71a4b33d Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 21:47:34 +0000
-Subject: [PATCH 35/36] A hidden router has few neighbours, and another
- identity in another network
+Subject: [PATCH] A hidden router has few neighbours, and another identity in
+ another network
 
 INIM fork patch 0035 (INIM docs/plans/network-changed.md, rows FR1-FR8, NC1-NC9, LP4,
 LP5, SY14, P5, T10, stand mode hr1 rows 8 and 9, HD4). All of it for trust.hidden (F-14)
@@ -35,8 +35,6 @@ hidden router is bound to the address it started with; when that address is anot
 anybody. Where networks have had names it is silent for ten seconds, so that the name can
 come.
 
-NTCP2Server::Stop ends its thread before it ends the sessions the thread uses.
-
 tests/test-first-routers.cpp, tests/test-network-changed.cpp; test-hidden-router HR5, HR6;
 test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transit.
 ---
@@ -47,8 +45,6 @@ test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transi
  libi2pd/FirstRouters.cpp            | 215 ++++++++++++++
  libi2pd/FirstRouters.h              |  99 +++++++
  libi2pd/Garlic.h                    |   3 +
- libi2pd/NTCP2.cpp                   |   6 +-
- libi2pd/NTCP2.h                     |   2 +-
  libi2pd/NetDb.cpp                   |   9 +
  libi2pd/NetDb.hpp                   |   1 +
  libi2pd/RouterContext.cpp           |  99 ++++++-
@@ -69,16 +65,16 @@ test-leaseset-publish, test-ratchet-sync, test-i2cp-session-options, test-transi
  libi2pd_client/InimControl.cpp      |  19 ++
  libi2pd_client/InimControl.h        |   1 +
  tests/.gitignore                    |   2 +
- tests/Makefile                      |   8 +
+ tests/Makefile                      |  10 +-
  tests/test-control.cpp              |   6 +-
  tests/test-first-routers.cpp        | 366 +++++++++++++++++++++++
  tests/test-hidden-router.cpp        |  22 +-
  tests/test-i2cp-session-options.cpp |  42 +++
- tests/test-leaseset-publish.cpp     |  49 +++-
+ tests/test-leaseset-publish.cpp     |  47 ++-
  tests/test-network-changed.cpp      | 435 ++++++++++++++++++++++++++++
  tests/test-ratchet-sync.cpp         |  42 +++
  tests/test-transit.cpp              |  35 ++-
- 38 files changed, 1973 insertions(+), 51 deletions(-)
+ 36 files changed, 1968 insertions(+), 48 deletions(-)
  create mode 100644 libi2pd/FirstRouters.cpp
  create mode 100644 libi2pd/FirstRouters.h
  create mode 100644 tests/test-first-routers.cpp
@@ -110,7 +106,7 @@ index 2ca56635..eaf97652 100644
  
  		// Save deprecated websocket options for compatibility
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 65591a7c..541bac75 100644
+index b63eb78e..318b2faa 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
 @@ -119,6 +119,7 @@ namespace client
@@ -121,7 +117,7 @@ index 65591a7c..541bac75 100644
  			}
  		}
  		catch (std::exception & ex)
-@@ -359,6 +360,7 @@ namespace client
+@@ -355,6 +356,7 @@ namespace client
  			});
  		}
  		boost::asio::post (m_Service, [s = shared_from_this ()]() { s->CheckReady (); }); // INIM fork F-5
@@ -129,7 +125,7 @@ index 65591a7c..541bac75 100644
  	}
  
  	void LeaseSetDestination::OnTunnelPoolChanged ()
-@@ -784,6 +786,91 @@ namespace client
+@@ -781,6 +783,91 @@ namespace client
  			i2p::garlic::GarlicDestination::HandleDeliveryStatusMessage (msgID);
  	}
  
@@ -221,7 +217,7 @@ index 65591a7c..541bac75 100644
  	void LeaseSetDestination::SetLeaseSetUpdated (bool post)
  	{
  		if (post)
-@@ -1557,6 +1644,7 @@ namespace client
+@@ -1553,6 +1640,7 @@ namespace client
  
  	void ClientDestination::CreateStream (StreamRequestComplete streamRequestComplete, const i2p::data::IdentHash& dest, uint16_t port)
  	{
@@ -229,7 +225,7 @@ index 65591a7c..541bac75 100644
  		if (!streamRequestComplete)
  		{
  			LogPrint (eLogError, "Destination: Request callback is not specified in CreateStream");
-@@ -1587,6 +1675,7 @@ namespace client
+@@ -1583,6 +1671,7 @@ namespace client
  
  	void ClientDestination::CreateStream (StreamRequestComplete streamRequestComplete, std::shared_ptr<const i2p::data::BlindedPublicKey> dest, uint16_t port)
  	{
@@ -237,7 +233,7 @@ index 65591a7c..541bac75 100644
  		if (!streamRequestComplete)
  		{
  			LogPrint (eLogError, "Destination: Request callback is not specified in CreateStream");
-@@ -1640,6 +1729,7 @@ namespace client
+@@ -1636,6 +1725,7 @@ namespace client
  
  	std::shared_ptr<i2p::stream::Stream> ClientDestination::CreateStream (std::shared_ptr<const i2p::data::LeaseSet> remote, uint16_t port)
  	{
@@ -246,7 +242,7 @@ index 65591a7c..541bac75 100644
  			return m_StreamingDestination->CreateNewOutgoingStream (remote, port);
  		else
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 277d1491..4e7e0f42 100644
+index 3a597b2a..058588ee 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
 @@ -49,6 +49,12 @@ namespace client
@@ -259,7 +255,7 @@ index 277d1491..4e7e0f42 100644
 +	const int MOVE_MIN_DELAY = 5, MOVE_MAX_DELAY = 60; // the others
 +	const int MOVE_QUIET_MIN_DELAY = 60, MOVE_QUIET_MAX_DELAY = 300; // with inim.quietMove, if its LeaseSet has ended meanwhile
 +	const int PUSH_LEASESET_MAX_DELAY = 2000; // in milliseconds, not to all of them in one moment
- 	const uint64_t BLINDED_REFRESH_MIN_INTERVAL = 2000; // in milliseconds, INIM fork patch 0026
+ 	const uint64_t BLINDED_REFRESH_MIN_INTERVAL = 2000; // in milliseconds, i2pd-hardened
  	const int OPEN_HASH_REFUSAL_REPORT_INTERVAL = 60; // in seconds, INIM fork patch 0026
  	const int PUBLISH_REGULAR_VERIFICATION_INTERNAL = 100; // in seconds periodically
 @@ -96,6 +102,10 @@ namespace client
@@ -285,7 +281,7 @@ index 277d1491..4e7e0f42 100644
  			void OnTunnelPoolChanged () override; // INIM fork F-5: posts the readiness check
  
  			// INIM fork F-5: state handed to a new event subscriber (destination thread);
-@@ -272,6 +287,14 @@ namespace client
+@@ -283,6 +298,14 @@ namespace client
  			bool m_IsPublic;
  			uint32_t m_PublishReplyToken;
  			uint64_t m_LastSubmissionTime; // in seconds
@@ -297,7 +293,7 @@ index 277d1491..4e7e0f42 100644
 +			bool m_IsPushWanted = false; // from the next LeaseSet on
 +			bool m_IsQuietMove = false; // inim.quietMove
 +			uint64_t m_LastInboundCreated = 0; // in seconds, when all tunnels were dropped
- 			int m_PublishRetryInterval = PUBLISH_FIRST_RETRY_INTERVAL, m_NumUnconfirmed = 0; // INIM fork patch 0034
+ 			int m_PublishRetryInterval = PUBLISH_FIRST_RETRY_INTERVAL, m_NumUnconfirmed = 0; // i2pd-hardened
  			std::unordered_set<i2p::data::IdentHash> m_ExcludedFloodfills; // for publishing
  			// INIM fork F-5, destination thread
 diff --git a/libi2pd/FirstRouters.cpp b/libi2pd/FirstRouters.cpp
@@ -640,49 +636,8 @@ index 11976291..0c8ff14a 100644
  			void DeliveryStatusSent (GarlicRoutingSessionPtr session, uint32_t msgID);
  			uint64_t AddECIESx25519SessionNextTag (ReceiveRatchetTagSetPtr tagset);
  			void AddECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session);
-diff --git a/libi2pd/NTCP2.cpp b/libi2pd/NTCP2.cpp
-index f6bbd414..02af8ab5 100644
---- a/libi2pd/NTCP2.cpp
-+++ b/libi2pd/NTCP2.cpp
-@@ -1864,6 +1864,9 @@ namespace transport
- 	{
- 		m_IsReady = false;
- 		m_EstablisherService.Stop ();
-+		// INIM fork patch 0035: its thread first, it uses the sessions too
-+		bool wasRunning = IsRunning ();
-+		StopIOService ();
- 		{
- 			// we have to copy it because Terminate changes m_NTCP2Sessions
- 			auto ntcpSessions = m_NTCP2Sessions;
-@@ -1874,12 +1877,11 @@ namespace transport
- 		}
- 		m_NTCP2Sessions.clear ();
- 
--		if (IsRunning ())
-+		if (wasRunning)
- 		{
- 			m_TerminationTimer.cancel ();
- 			m_ProxyEndpoint = nullptr;
- 		}
--		StopIOService ();
- 	}
- 
- 	bool NTCP2Server::AddNTCP2Session (std::shared_ptr<NTCP2Session> session, bool incoming)
-diff --git a/libi2pd/NTCP2.h b/libi2pd/NTCP2.h
-index 317bce25..49da4d5f 100644
---- a/libi2pd/NTCP2.h
-+++ b/libi2pd/NTCP2.h
-@@ -348,7 +348,7 @@ namespace transport
- 			i2p::crypto::AEADChaCha20Poly1305Decryptor m_Decryptor;
- 
- 			int m_Version;
--			bool m_IsReady;
-+			std::atomic<bool> m_IsReady; // INIM fork patch 0035: written while its threads run
- 
- 		public:
- 
 diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
-index 948c9149..374f3549 100644
+index 6a51e64f..b2a7392b 100644
 --- a/libi2pd/NetDb.cpp
 +++ b/libi2pd/NetDb.cpp
 @@ -99,6 +99,15 @@ namespace data
@@ -702,7 +657,7 @@ index 948c9149..374f3549 100644
  	{
  		if (m_Requests)
 diff --git a/libi2pd/NetDb.hpp b/libi2pd/NetDb.hpp
-index bb736633..5d0617e4 100644
+index 0ee7ba80..25f1448b 100644
 --- a/libi2pd/NetDb.hpp
 +++ b/libi2pd/NetDb.hpp
 @@ -82,6 +82,7 @@ namespace data
@@ -714,7 +669,7 @@ index bb736633..5d0617e4 100644
  			std::shared_ptr<const RouterInfo> AddRouterInfo (const uint8_t * buf, size_t len);
  			bool AddRouterInfo (const IdentHash& ident, const uint8_t * buf, size_t len);
 diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
-index 12c98d70..a4b3f3e6 100644
+index 81c21f07..d284badf 100644
 --- a/libi2pd/RouterContext.cpp
 +++ b/libi2pd/RouterContext.cpp
 @@ -48,6 +48,11 @@ namespace i2p
@@ -1249,7 +1204,7 @@ index b7afd6ff..e659dc5d 100644
  			boost::asio::io_context * m_Service;
  			boost::asio::executor_work_guard<boost::asio::io_context::executor_type> * m_Work;
 diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
-index 47825d61..cdfbd03e 100644
+index a64b84d0..f20209c6 100644
 --- a/libi2pd/Tunnel.cpp
 +++ b/libi2pd/Tunnel.cpp
 @@ -190,6 +190,9 @@ namespace tunnel
@@ -1368,7 +1323,7 @@ index 47825d61..cdfbd03e 100644
  	{
  		i2p::util::SetThreadName("Tunnels");
 @@ -701,10 +772,25 @@ namespace tunnel
- 					if (prevTunnel) prevTunnel->FlushTunnelDataMsgs (); // INIM fork patch 0028: the last messages were skipped
+ 					if (prevTunnel) prevTunnel->FlushTunnelDataMsgs (); // i2pd-hardened: the last messages were skipped
  				}
  
 +				std::unique_ptr<std::packaged_task<void ()> > dropTask; // INIM fork patch 0035
@@ -1486,7 +1441,7 @@ index 47825d61..cdfbd03e 100644
  		{
  			{
 diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
-index 62969628..1cb30178 100644
+index 7a551c59..94d0bafb 100644
 --- a/libi2pd/Tunnel.h
 +++ b/libi2pd/Tunnel.h
 @@ -26,6 +26,7 @@
@@ -1536,7 +1491,7 @@ index 62969628..1cb30178 100644
 +			// INIM fork patch 0035: ends all tunnels of our own, not the transit ones, calls then in
 +			// the tunnels' thread, builds new ones; returns when then has returned
 +			void DropTunnels (std::function<void ()> then);
- 			void SetExploratoryPoolForTest (std::shared_ptr<TunnelPool> pool) { m_ExploratoryPool = pool; }; // INIM fork patch 0027
+ 			void SetExploratoryPoolForTest (std::shared_ptr<TunnelPool> pool) { m_ExploratoryPool = pool; }; // i2pd-hardened
  			std::shared_ptr<TunnelBase> GetTunnel (uint32_t tunnelID);
  			bool AddTunnel (std::shared_ptr<TunnelBase> tunnel);
 @@ -330,6 +343,9 @@ namespace tunnel
@@ -1550,7 +1505,7 @@ index 62969628..1cb30178 100644
  			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_Queue;
  			std::atomic<uint32_t> m_MaxNumTransitTunnels; // i2pd-hardened: changed at run time (web console, I2PControl)
 diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
-index ceb56fad..48cd505d 100644
+index 2cdce092..be829a83 100644
 --- a/libi2pd/TunnelPool.cpp
 +++ b/libi2pd/TunnelPool.cpp
 @@ -7,6 +7,7 @@
@@ -1660,7 +1615,7 @@ index ceb56fad..48cd505d 100644
  	}
  
 diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
-index 49f1aa18..e5fcc0e2 100644
+index f5fd09d6..d728a81c 100644
 --- a/libi2pd/TunnelPool.h
 +++ b/libi2pd/TunnelPool.h
 @@ -105,6 +105,14 @@ namespace tunnel
@@ -1678,14 +1633,14 @@ index 49f1aa18..e5fcc0e2 100644
  
  			int GetNumInboundTunnels () const { return m_NumInboundTunnels; };
  			int GetNumOutboundTunnels () const { return m_NumOutboundTunnels; };
-@@ -172,6 +180,7 @@ namespace tunnel
+@@ -175,6 +183,7 @@ namespace tunnel
  				{ return m_IsQuickBuild ? nullptr : (isInbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering); };
  			std::atomic<bool> m_IsQuickBuild{false}; // INIM fork F-13
  			std::atomic<bool> m_IsRetrySoon{false}; // INIM fork F-14: a hidden router had no session to build with
 +			std::atomic<uint64_t> m_HeldUntil{0}; // monotonic seconds, 0: not held (INIM fork patch 0035)
- 			uint64_t m_NextRenewalTime = 0; // in seconds, INIM fork patch 0033; tunnels' thread
- 			int m_NumRenewalAttempts = 0; // INIM fork patch 0033; tunnels' thread
- 			std::weak_ptr<InboundTunnel> m_RenewedTunnel; // INIM fork patch 0033; tunnels' thread
+ 			uint64_t m_NextQuickBuildTime = 0; // in seconds, INIM fork F-13; tunnels' thread
+ 
+ 			int m_MinLatency = 0; // if > 0 this tunnel pool will try building tunnels with minimum latency by ms
 diff --git a/libi2pd/util.cpp b/libi2pd/util.cpp
 index ad0cd141..32e3e73f 100644
 --- a/libi2pd/util.cpp
@@ -1753,10 +1708,10 @@ index 63f9604e..93e4c841 100644
  		if (allowlist.length () > 0)
  		{
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 85535500..e890d352 100644
+index eb601067..e89e4a5c 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -1125,6 +1125,7 @@ namespace client
+@@ -1139,6 +1139,7 @@ namespace client
  					{
  						offset += 4;
  						uint32_t nonce = bufbe32toh (buf + offset + payloadLen);
@@ -1764,7 +1719,7 @@ index 85535500..e890d352 100644
  						if (m_Destination->IsReady ())
  						{
  							if (m_IsSendAccepted)
-@@ -1183,6 +1184,7 @@ namespace client
+@@ -1197,6 +1198,7 @@ namespace client
  		{
  			uint32_t requestID = bufbe32toh (buf + 2);
  			//uint32_t timeout = bufbe32toh (buf + 6);
@@ -1772,7 +1727,7 @@ index 85535500..e890d352 100644
  			i2p::data::IdentHash ident;
  			switch (buf[10])
  			{
-@@ -1298,6 +1300,7 @@ namespace client
+@@ -1312,6 +1314,7 @@ namespace client
  		}
  		if (m_Destination)
  		{
@@ -1844,30 +1799,31 @@ index 0beeaa0b..5a667e7c 100644
  
  	class InimControlServer;
 diff --git a/tests/.gitignore b/tests/.gitignore
-index d886d3c7..3a46da2b 100644
+index d1c0a4d1..5c9651b6 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -26,4 +26,6 @@
+@@ -38,3 +38,5 @@
  /test-stripped-surfaces
  /test-embed
  /test-hidden-router
 +/test-first-routers
 +/test-network-changed
- /test-leaseset-publish
 diff --git a/tests/Makefile b/tests/Makefile
-index d71692f7..78f1a0f8 100644
+index 03d63029..08d4a6a4 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -32,6 +32,8 @@ TESTS = \
- 	test-queue-wait \
+@@ -43,7 +43,9 @@ TESTS = \
+ 	test-outbound-pinned \
+ 	test-open-hash \
  	test-netdb \
- 	test-hidden-router \
+-	test-hidden-router
++	test-hidden-router \
 +	test-first-routers \
-+	test-network-changed \
- 	test-leaseset-publish
++	test-network-changed
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
-@@ -198,6 +200,12 @@ test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -237,6 +239,12 @@ test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
  test-hidden-router: test-hidden-router.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
@@ -1877,8 +1833,8 @@ index d71692f7..78f1a0f8 100644
 +test-network-changed: test-network-changed.cpp $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- test-leaseset-publish: test-leaseset-publish.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
  
 diff --git a/tests/test-control.cpp b/tests/test-control.cpp
 index d40981ff..065d9070 100644
@@ -2275,7 +2231,7 @@ index 00000000..6206d67f
 +	return 0;
 +}
 diff --git a/tests/test-hidden-router.cpp b/tests/test-hidden-router.cpp
-index 7e48a8ef..594e4956 100644
+index 412127f1..b78e09a1 100644
 --- a/tests/test-hidden-router.cpp
 +++ b/tests/test-hidden-router.cpp
 @@ -8,7 +8,8 @@
@@ -2288,7 +2244,7 @@ index 7e48a8ef..594e4956 100644
  //  HR6) a router chosen from the network database as our neighbour is such a one, the next
  //       ones are any;
  //  HR7) no transit, also when asked for; the router says how many others it knows and how many
-@@ -188,9 +189,21 @@ static void Check (bool isHidden)
+@@ -187,9 +188,21 @@ static void Check (bool isHidden)
  	for (int i = 0; i < 60; i++) ffs.push_back (NewRouter (eFloodfill, n++));
  	for (int i = 0; i < 20; i++) relays.push_back (NewRouter (eRelay, n++));
  	for (int i = 0; i < 20; i++) introduced.push_back (NewRouter (eIntroduced, n++));
@@ -2313,7 +2269,7 @@ index 7e48a8ef..594e4956 100644
  
  	// HR6
  	auto us = i2p::context.GetSharedRouterInfo ();
-@@ -200,6 +213,7 @@ static void Check (bool isHidden)
+@@ -199,6 +212,7 @@ static void Check (bool isHidden)
  	{
  		auto r = (i & 1) ? netdb.GetRandomRouter (us, false, false, false) : netdb.GetHighBandwidthRandomRouter (us, false, false);
  		if (r) { if (relay.count (r->GetIdentHash ())) numRelays++; else numOthers++; }
@@ -2382,16 +2338,10 @@ index 317a29e6..4df7b299 100644
  	return 0;
  }
 diff --git a/tests/test-leaseset-publish.cpp b/tests/test-leaseset-publish.cpp
-index 4857acce..18a4eb1d 100644
+index 48e74579..7d2b9ba2 100644
 --- a/tests/test-leaseset-publish.cpp
 +++ b/tests/test-leaseset-publish.cpp
-@@ -1,12 +1,13 @@
- // INIM fork patch 0034: a LeaseSet is published as soon as it can be (INIM
--// docs/plans/leaseset-renewal.md section 6, rows LP1-LP3). On the loopback interface; the
-+// docs/plans/leaseset-renewal.md section 6, rows LP1-LP4). On the loopback interface; the
- // floodfills are made up and answer nobody.
- //  LP1) while a tunnel is missing it is tried again after 0.7 s, then after twice as long every
- //       time, never more than 11.2 s; the tunnel that comes is used by the next attempt;
+@@ -5,7 +5,8 @@
  //  LP2) a floodfill that does not confirm is followed by another one at once, three times, not
  //       after twenty seconds;
  //  LP3) a second LeaseSet within 20 s waits for the rest of the 20 s, however often it is asked
@@ -2401,7 +2351,7 @@ index 4857acce..18a4eb1d 100644
  #include <chrono>
  #include <cstdlib>
  #include <fstream>
-@@ -78,6 +79,11 @@ static std::vector<int> All (const std::string& what) // the numbers in these li
+@@ -77,6 +78,11 @@ static std::vector<int> All (const std::string& what) // the numbers in these li
  }
  
  static void Sleep (int ms) { std::this_thread::sleep_for (std::chrono::milliseconds (ms)); }
@@ -2413,7 +2363,7 @@ index 4857acce..18a4eb1d 100644
  
  int main ()
  {
-@@ -138,6 +144,45 @@ int main ()
+@@ -137,6 +143,45 @@ int main ()
  	CHECK (waits.back () <= waits[num] - 3);
  	std::cout << "LP3) within 20 s only the rest of them is waited for" << std::endl;
  
@@ -2901,7 +2851,7 @@ index 00000000..6856deff
 +	return 0;
 +}
 diff --git a/tests/test-ratchet-sync.cpp b/tests/test-ratchet-sync.cpp
-index da4260b6..85bd35cf 100644
+index 52fa8d43..284bffcb 100644
 --- a/tests/test-ratchet-sync.cpp
 +++ b/tests/test-ratchet-sync.cpp
 @@ -25,6 +25,11 @@
@@ -2916,7 +2866,7 @@ index da4260b6..85bd35cf 100644
  #include <iostream>
  #include <memory>
  #include <thread>
-@@ -462,6 +467,43 @@ int main ()
+@@ -465,6 +470,43 @@ int main ()
  		std::cout << "SY13) a key off the allowlist: its unanswered session is not put back into use" << std::endl;
  	}
  

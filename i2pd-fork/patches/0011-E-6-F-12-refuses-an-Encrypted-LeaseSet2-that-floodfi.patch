@@ -1,4 +1,4 @@
-From 4bef01f44c408f9640f72ca44812f912f1d24a59 Mon Sep 17 00:00:00 2001
+From 30f9bd312e2ac5904a51906a657e4a28b1aa7930 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:32:58 +0700
 Subject: [PATCH] E-6: F-12 refuses an Encrypted LeaseSet2 that floodfills do
@@ -64,10 +64,10 @@ index d680e990..5aacfb0b 100644
  	const size_t LEASE2_SIZE = 40; // 32 + 4 + 4
  	const uint8_t MAX_NUM_LEASES = 16;
 diff --git a/tests/Makefile b/tests/Makefile
-index 2ca9a7af..627325dc 100644
+index d56300c3..da273925 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -18,7 +18,8 @@ TESTS = \
+@@ -33,7 +33,8 @@ TESTS = \
  	test-cbor \
  	test-control \
  	test-i2cp-unix \
@@ -77,9 +77,9 @@ index 2ca9a7af..627325dc 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -119,6 +120,10 @@ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -175,6 +176,10 @@ test-i2cp-unix: test-i2cp-unix.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork E-6: LeaseSet size limits (F-12 cap, VerifySignature, DatabaseStore sizing)
 +test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)

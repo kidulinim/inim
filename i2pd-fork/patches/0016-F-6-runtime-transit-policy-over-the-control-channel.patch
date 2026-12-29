@@ -1,4 +1,4 @@
-From d180ca9df5e4bc4d01bdfdd1de066fade45b6a7a Mon Sep 17 00:00:00 2001
+From 361682b1de8824a153664a17f8e1f30704981725 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 05:35:27 +0000
 Subject: [PATCH] F-6: runtime transit policy over the control channel
@@ -60,10 +60,10 @@ tests/test-control C1 expects twelve operations.
  create mode 100644 tests/test-transit.cpp
 
 diff --git a/libi2pd/RouterContext.cpp b/libi2pd/RouterContext.cpp
-index 40922092..3b0a95dc 100644
+index 745967fc..36a36551 100644
 --- a/libi2pd/RouterContext.cpp
 +++ b/libi2pd/RouterContext.cpp
-@@ -756,6 +756,49 @@ namespace i2p
+@@ -760,6 +760,49 @@ namespace i2p
  		m_ShareRatio = percents;
  	}
  
@@ -114,7 +114,7 @@ index 40922092..3b0a95dc 100644
  	{
  		return m_RouterInfo.GetCaps () & i2p::data::RouterInfo::eUnreachable;
 diff --git a/libi2pd/RouterContext.h b/libi2pd/RouterContext.h
-index 0bd479fe..bac26c22 100644
+index 6a8ad1ac..4747b9e4 100644
 --- a/libi2pd/RouterContext.h
 +++ b/libi2pd/RouterContext.h
 @@ -15,6 +15,7 @@
@@ -242,7 +242,7 @@ index c424d94d..aa9b947e 100644
  			std::mt19937 m_Rng;
  
 diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
-index 1c3d655d..19b70cbd 100644
+index 6db4532d..0cb4351d 100644
 --- a/libi2pd/Tunnel.h
 +++ b/libi2pd/Tunnel.h
 @@ -18,6 +18,7 @@
@@ -253,7 +253,7 @@ index 1c3d655d..19b70cbd 100644
  #include <random>
  #include <atomic>
  #include "util.h"
-@@ -252,7 +253,10 @@ namespace tunnel
+@@ -253,7 +254,10 @@ namespace tunnel
  
  			void SetMaxNumTransitTunnels (uint32_t maxNumTransitTunnels);
  			uint32_t GetMaxNumTransitTunnels () const { return m_MaxNumTransitTunnels; };
@@ -601,10 +601,10 @@ index eb1c1889..01578da7 100644
  		friend class InimControlSession;
  		friend class InimEventSink;
 diff --git a/tests/Makefile b/tests/Makefile
-index 2feb410d..d828e065 100644
+index 31363584..876eceb6 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -21,7 +21,8 @@ TESTS = \
+@@ -35,7 +35,8 @@ TESTS = \
  	test-events \
  	test-leaseset-limits \
  	test-datagram-sender \
@@ -614,13 +614,13 @@ index 2feb410d..d828e065 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -135,6 +136,10 @@ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -187,6 +188,10 @@ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIB
+ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork F-6: runtime transit policy over the control channel
-+test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done

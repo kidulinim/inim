@@ -1,10 +1,10 @@
-From 112dc56d76b8032f8a6e8c9f842609a7941e48c9 Mon Sep 17 00:00:00 2001
+From d9e79157a1ac5d8a85beae8e27e3415521cc5aaa Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 19:03:41 +0000
 Subject: [PATCH] F-1, F-4: a revocation reaches every session; the allowlist
  on every message; a reset detaches
 
-INIM fork patch 0024, what is left of 0024 and 0025 on the base i2pd-hardened
+INIM fork patch 0024, what is left of 0024 and 0025 since the base i2pd-hardened
 3.0.0.1-hardened2 (docs/plans/p4-test-matrix.md, WP3 patches 3 and 4, rows SY1
 to SY13). The base has the rest: a New Session Reply is answered, an unanswered
 session is sent over for 15 s and received over for 180 s, a session that ends
@@ -31,15 +31,15 @@ tests/test-ratchet-sync.cpp: INIM's version of the base's test.
 ---
  libi2pd/ECIESX25519AEADRatchetSession.cpp |   7 +
  libi2pd/Garlic.cpp                        |  30 ++-
- tests/test-new-session-replay.cpp         |  81 +++----
- tests/test-ratchet-sync.cpp               | 279 ++++++++++++++++------
- 4 files changed, 279 insertions(+), 118 deletions(-)
+ tests/test-new-session-replay.cpp         |  81 ++++---
+ tests/test-ratchet-sync.cpp               | 282 ++++++++++++++++------
+ 4 files changed, 282 insertions(+), 118 deletions(-)
 
 diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-index 8247d704..d57dc8ae 100644
+index f04ca7b6..9d2efce6 100644
 --- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
 +++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-@@ -1024,6 +1024,13 @@ namespace garlic
+@@ -1036,6 +1036,13 @@ namespace garlic
  		receiveTagset->GetSymmKey (index, key);
  		auto owner = GetOwner ();
  		if (!owner) return true; // drop message
@@ -54,10 +54,10 @@ index 8247d704..d57dc8ae 100644
  		if (len < 16 || !owner->AEADChaCha20Poly1305Decrypt (payload, len - 16, buf, 8, key, nonce, payload, len - 16))
  		{
 diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
-index 2e42c7d0..85f50048 100644
+index e9d375c8..c80154c2 100644
 --- a/libi2pd/Garlic.cpp
 +++ b/libi2pd/Garlic.cpp
-@@ -1205,7 +1205,7 @@ namespace garlic
+@@ -1209,7 +1209,7 @@ namespace garlic
  
  	bool GarlicDestination::ConfirmECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session)
  	{
@@ -66,7 +66,7 @@ index 2e42c7d0..85f50048 100644
  		auto [it, inserted] = m_ECIESx25519Sessions.emplace (staticKey, session);
  		if (!inserted && it->second != session)
  		{
-@@ -1234,18 +1234,33 @@ namespace garlic
+@@ -1238,18 +1238,33 @@ namespace garlic
  
  	void GarlicDestination::RevokeECIESx25519Session (const uint8_t * staticKey)
  	{
@@ -103,7 +103,7 @@ index 2e42c7d0..85f50048 100644
  		// INIM F-1 (revocation, spec §7.9/F-4): Terminate () only sets a flag — the session's
  		// tag sets stay usable in m_ECIESx25519Tags until Expire () runs. Drop the tags of the
  		// revoked session here, and use session identity, not shared-pointer equality
-@@ -1256,8 +1271,13 @@ namespace garlic
+@@ -1260,8 +1275,13 @@ namespace garlic
  		for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ();)
  		{
  			auto ts = it->second.tagset ? it->second.tagset->GetSession () : nullptr;
@@ -301,7 +301,7 @@ index fe3759a0..34e4431d 100644
  	return 0;
  }
 diff --git a/tests/test-ratchet-sync.cpp b/tests/test-ratchet-sync.cpp
-index 6273ff4e..da4260b6 100644
+index 6273ff4e..52fa8d43 100644
 --- a/tests/test-ratchet-sync.cpp
 +++ b/tests/test-ratchet-sync.cpp
 @@ -1,18 +1,30 @@
@@ -331,7 +331,7 @@ index 6273ff4e..da4260b6 100644
 +//  SY9) the peer lost its session: once its key ring entry is removed and set again, its
 +//       key staying on the allowlist (the node's reset on HELLO), what we send arrives;
 +//  SY10) the same after the peer's new session is established: it goes on being taken for
-+//       180 s, so nothing he sends is lost; taken off the allowlist it ends at once.
++//       180 s after his last message, so nothing he sends is lost; off the allowlist it ends at once.
 +// INIM fork patch 0025:
 +//  SY11) all first replies are lost, more than a New Session has tags for (12): the peer's
  //       next New Session after 15 s is replied to, not the one it no longer has;
@@ -514,7 +514,7 @@ index 6273ff4e..da4260b6 100644
  		auto d = Open (alice, dave);
  		Pause ();
  		assert (Send (d, dave) && Send (Routing (dave, alice), alice) && dave.GetNumIncomingECIESx25519Tags ());
-@@ -241,52 +270,147 @@ static void Run ()
+@@ -241,52 +270,150 @@ static void Run ()
  	std::cout << "SY2) a reply never answered: not sent over after 15 s, received over for 3 minutes" << std::endl;
  
  	// SY3
@@ -661,7 +661,10 @@ index 6273ff4e..da4260b6 100644
 +			if (t % 45 == 40) { alice.CleanupExpiredTags (); bob.CleanupExpiredTags (); }
 +			assert (Talk (bob, alice) && Talk (alice, bob));
 +		}
-+		assert (Held (alice, bob) != a && !Send (b, alice)); // gone after 180 s
++		assert (Held (alice, bob) != a);
++		g_shift += 200; // 180 s after the last message over it, not after the reset
++		alice.CleanupExpiredTags ();
++		assert (!Send (b, alice)); // gone
 +		g_shift = 0;
 +	}
 +	{
@@ -687,7 +690,7 @@ index 6273ff4e..da4260b6 100644
  		assert (Send (Open (alice, bob), bob));
  		for (int i = 0; i < 20; i++) assert (Routing (bob, alice)->WrapSingleMessage (Msg ())); // lost
  		g_shift = i2p::garlic::ECIESX25519_SESSION_ESTABLISH_TIMEOUT + 2;
-@@ -294,13 +418,15 @@ static void Run ()
+@@ -294,13 +421,15 @@ static void Run ()
  		assert (Send (Routing (alice, bob), bob)); // no cleanup in between
  		for (int i = 0; i < 20; i++) assert (Send (Routing (bob, alice), alice) && Send (Routing (alice, bob), bob));
  		g_shift = 0;
@@ -706,7 +709,7 @@ index 6273ff4e..da4260b6 100644
  		auto a1 = Open (alice, bob), a2 = Open (alice, bob);
  		assert (Send (a1, bob));
  		auto b1 = Routing (bob, alice);
-@@ -309,26 +435,33 @@ static void Run ()
+@@ -309,26 +438,33 @@ static void Run ()
  		Pause ();
  		assert (Send (a2, bob));
  		auto b2 = Routing (bob, alice);

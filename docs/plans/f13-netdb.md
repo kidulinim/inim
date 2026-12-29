@@ -182,7 +182,8 @@ Unit tests, in both images (`ci-evidence.sh` V2):
 | OH5 | its key ring entry removed: the blinded key is forgotten |
 | OH6 | an ordinary destination is not refused |
 
-`tests/test-tunnel-build-path.cpp` (`0027`, TP4 with `0029`):
+`tests/test-tunnel-build-path.cpp` (`0027`, TP4 with `0029`). Since the base hardened3 TP4 is
+called TP7, for the base has a TP4 of its own:
 
 | Row | Pass criterion |
 |---|---|
@@ -222,7 +223,7 @@ tunnels, which read the router's own messages and answer as i2pd does:
 | ND16, ND17 | the control channel: put; get with 8 keys and 8 copies of 4 096 bytes each |
 | ND18 | bad arguments: refused, nothing built |
 | ND19 | the end of the tunnels: the answers to the building of the pair's own tunnels go to the tunnels, once; everything else to the operation, and nothing is answered |
-| LR1 | (`0030`) a LeaseSet request of a destination without tunnels, the router knowing no floodfill, one or two: it fails, the caller is told once (before: a crash with one) |
+| LR1 | (`0030`; since the base hardened3 in its `test-leaseset-request`) a LeaseSet request of a destination without tunnels, the router knowing no floodfill, one or two: it fails, the caller is told once (before: a crash with one) |
 
 Stand mode **`nd1`** (part 5 of the job `e1`): the records are made as a
 request box's, 3 991 bytes, by identities no router has (`e1-keyhelper

@@ -1,4 +1,4 @@
-From c036279e57fbe47da35f458feee2e6fe1dbac33c Mon Sep 17 00:00:00 2001
+From 69f513754bdf09c8edf16c91a30589cd64c6da67 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 08:00:44 +0000
 Subject: [PATCH] F-7: strip unused surfaces (proxies, SAM, BOB, torrents, web
@@ -64,18 +64,20 @@ or data dir, no local destination at shutdown, every refusal, tunnels.conf).
  daemon/Daemon.cpp                |  77 +---
  filelist.mk                      |  20 +-
  libi2pd/Config.cpp               |  20 +-
- libi2pd_client/ClientContext.cpp | 762 ++-----------------------------
+ libi2pd_client/ClientContext.cpp | 766 ++-----------------------------
  libi2pd_client/ClientContext.h   |  94 +---
  libi2pd_client/I2CP.cpp          |   3 +-
  libi2pd_client/InimSurfaces.cpp  |  75 +++
  libi2pd_client/InimSurfaces.h    |  44 ++
- tests/.gitignore                 |   1 +
- tests/Makefile                   |   8 +-
+ tests/.gitignore                 |   2 +-
+ tests/Makefile                   |  12 +-
+ tests/test-bob-stop.cpp          |  65 ---
  tests/test-control.cpp           |   8 +-
  tests/test-stripped-surfaces.cpp | 211 +++++++++
- 14 files changed, 468 insertions(+), 893 deletions(-)
+ 15 files changed, 468 insertions(+), 967 deletions(-)
  create mode 100644 libi2pd_client/InimSurfaces.cpp
  create mode 100644 libi2pd_client/InimSurfaces.h
+ delete mode 100644 tests/test-bob-stop.cpp
  create mode 100644 tests/test-stripped-surfaces.cpp
 
 diff --git a/Makefile b/Makefile
@@ -444,7 +446,7 @@ index 3f52d88e..139453b7 100644
  				"http://shx5vqsw7usdaunyzr2qmes2fq37oumybpudrd4jjj4e4vk4uusa.b32.i2p/hosts.txt"
  			),                                                                     "AddressBook subscription URL for initial setup")
 diff --git a/libi2pd_client/ClientContext.cpp b/libi2pd_client/ClientContext.cpp
-index 4a7d10d8..050a81e4 100644
+index d90c750e..050a81e4 100644
 --- a/libi2pd_client/ClientContext.cpp
 +++ b/libi2pd_client/ClientContext.cpp
 @@ -17,9 +17,6 @@
@@ -689,15 +691,19 @@ index 4a7d10d8..050a81e4 100644
  		// handle tunnels
  		// take the acceptors off first, a tunnel still in the config sets its own back
  		// while it is read, incoming streams wait in the queue meanwhile
-@@ -325,6 +178,7 @@ namespace client
+@@ -325,10 +178,7 @@ namespace client
  		ReadTunnels();
  		// delete not updated tunnels (not in config anymore)
  		VisitTunnels (true);
+-
+-		// drop stopped proxies so their destinations are not held during cleanup
+-		httpProxy = nullptr;
+-		socksProxy = nullptr;
 +#endif
  
  		// delete unused destinations
  		std::unique_lock<std::mutex> l(m_DestinationsMutex);
-@@ -385,29 +239,6 @@ namespace client
+@@ -389,29 +239,6 @@ namespace client
  		return success;
  	}
  
@@ -727,7 +733,7 @@ index 4a7d10d8..050a81e4 100644
  	std::shared_ptr<ClientDestination> ClientContext::CreateNewLocalDestination (bool isPublic,
  		i2p::data::SigningKeyType sigType, i2p::data::CryptoKeyType cryptoType,
  		const i2p::util::Mapping * params)
-@@ -429,14 +260,6 @@ namespace client
+@@ -433,14 +260,6 @@ namespace client
  		return localDestination;
  	}
  
@@ -742,7 +748,7 @@ index 4a7d10d8..050a81e4 100644
  	void ClientContext::AddLocalDestination (std::shared_ptr<ClientDestination> localDestination)
  	{
  		bool added = false;
-@@ -507,17 +330,6 @@ namespace client
+@@ -511,17 +330,6 @@ namespace client
  		return localDestination;
  	}
  
@@ -760,7 +766,7 @@ index 4a7d10d8..050a81e4 100644
  	void ClientContext::FindDestinationForControl (const i2p::data::IdentHash& ident, InimControlServer::DestinationHandler handler)
  	{
  		std::shared_ptr<LeaseSetDestination> dest;
-@@ -526,8 +338,6 @@ namespace client
+@@ -530,8 +338,6 @@ namespace client
  			auto it = m_Destinations.find (ident);
  			if (it != m_Destinations.end ()) dest = it->second;
  		}
@@ -769,7 +775,7 @@ index 4a7d10d8..050a81e4 100644
  		if (dest || !m_I2CPServer)
  			handler (dest);
  		else
-@@ -624,50 +434,10 @@ namespace client
+@@ -628,50 +434,10 @@ namespace client
  		if (outboundRandomKey.length () > 0) options.Insert (I2CP_PARAM_OUTBOUND_RANDOM_KEY, outboundRandomKey);
  	}
  
@@ -822,7 +828,7 @@ index 4a7d10d8..050a81e4 100644
  		std::string tunConf; i2p::config::GetOption("tunconf", tunConf);
  		if (tunConf.empty ())
  			tunConf = i2p::fs::DataDirPath ("tunnels.conf");
-@@ -675,7 +445,7 @@ namespace client
+@@ -679,7 +445,7 @@ namespace client
  		if (i2p::fs::Exists (tunConf))
  		{
              LogPrint(eLogDebug, "Clients: Tunnels config file: ", tunConf);
@@ -831,7 +837,7 @@ index 4a7d10d8..050a81e4 100644
          }
  
  		std::string tunDir; i2p::config::GetOption("tunnelsdir", tunDir);
-@@ -695,12 +465,11 @@ namespace client
+@@ -699,12 +465,11 @@ namespace client
  					if (it.substr(it.size() - 5) != ".conf") continue; // skip files which not ends with ".conf"
  #endif
  					LogPrint(eLogDebug, "Clients: Tunnels extra config file: ", it);
@@ -845,7 +851,7 @@ index 4a7d10d8..050a81e4 100644
  		LogPrint (eLogInfo, "Clients: ", numServerTunnels, " I2P server tunnels created");
  	}
  
-@@ -748,7 +517,7 @@ namespace client
+@@ -752,7 +517,7 @@ namespace client
  		return numSections;
  	}
  
@@ -854,7 +860,7 @@ index 4a7d10d8..050a81e4 100644
  	{
  		boost::property_tree::ptree pt;
  		try {
-@@ -772,188 +541,18 @@ namespace client
+@@ -776,188 +541,18 @@ namespace client
  					|| type == I2P_TUNNELS_SECTION_TYPE_SOCKS
  					|| type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS
  					|| type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
@@ -1051,7 +1057,7 @@ index 4a7d10d8..050a81e4 100644
  				{
  					// mandatory params
  					std::string host = section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST);
-@@ -983,7 +582,12 @@ namespace client
+@@ -987,7 +582,12 @@ namespace client
  
  					std::shared_ptr<ClientDestination> localDestination = nullptr;
  					if (keys == "shareddest")
@@ -1065,7 +1071,7 @@ index 4a7d10d8..050a81e4 100644
  					else
  					{
  						auto it = destinations.find (keys);
-@@ -1007,44 +611,6 @@ namespace client
+@@ -1011,44 +611,6 @@ namespace client
  								localDestination->SetPublic (true);
  						}
  					}
@@ -1110,7 +1116,7 @@ index 4a7d10d8..050a81e4 100644
  					std::shared_ptr<I2PServerTunnel> serverTunnel;
  					if (type == I2P_TUNNELS_SECTION_TYPE_HTTP)
  					{
-@@ -1108,86 +674,6 @@ namespace client
+@@ -1112,86 +674,6 @@ namespace client
  						LogPrint (eLogInfo, "Clients: I2P server tunnel for destination/port ", m_AddressBook.ToAddress(localDestination->GetIdentHash ()), "/", inPort, " already exists");
  					}
  
@@ -1197,7 +1203,7 @@ index 4a7d10d8..050a81e4 100644
  				}
  				else
  					LogPrint (eLogError, "Clients: Unknown section type = ", type, " of ", name, " in ", tunConf);
-@@ -1200,137 +686,8 @@ namespace client
+@@ -1204,137 +686,8 @@ namespace client
  		}
  	}
  
@@ -1335,7 +1341,7 @@ index 4a7d10d8..050a81e4 100644
  		for (auto it = m_ServerTunnels.begin (); it != m_ServerTunnels.end ();)
  		{
  			if(clean && !it->second->isUpdated) {
-@@ -1341,54 +698,7 @@ namespace client
+@@ -1345,54 +698,7 @@ namespace client
  				it++;
  			}
  		}
@@ -1569,10 +1575,10 @@ index 29ddf69a..c0258428 100644
  
  	extern ClientContext context;
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index b126919a..8b899806 100644
+index 1cd4752c..f0ed7b17 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -1228,8 +1228,9 @@ namespace client
+@@ -1242,8 +1242,9 @@ namespace client
  					return;
  			}
  
@@ -1715,19 +1721,35 @@ index 00000000..08ac7874
 +
 +#endif
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 194a87cb..727e8df9 100644
+index ac82cec1..cdbca79e 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -23,3 +23,4 @@
+@@ -25,7 +25,6 @@
+ /test-router-info-age
+ /test-i2cp-session-id
+ /test-i2cp-stop
+-/test-bob-stop
+ /test-keyring-revocation
+ /test-keyring-preload
+ /test-allowlist
+@@ -36,3 +35,4 @@
  /test-events
  /test-datagram-sender
  /test-leaseset-limits
 +/test-stripped-surfaces
 diff --git a/tests/Makefile b/tests/Makefile
-index d01566c4..2feb410d 100644
+index 69a24655..31363584 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -20,7 +20,8 @@ TESTS = \
+@@ -25,7 +25,6 @@ TESTS = \
+ 	test-router-info-age \
+ 	test-i2cp-session-id \
+ 	test-i2cp-stop \
+-	test-bob-stop \
+ 	test-keyring-revocation \
+ 	test-keyring-preload \
+ 	test-allowlist \
+@@ -35,7 +34,8 @@ TESTS = \
  	test-i2cp-unix \
  	test-events \
  	test-leaseset-limits \
@@ -1737,18 +1759,99 @@ index d01566c4..2feb410d 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -129,6 +130,11 @@ test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
- test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -147,9 +147,6 @@ test-i2cp-session-id: test-i2cp-session-id.cpp test-sock.h $(LIBI2PDCLIENT) $(LI
+ test-i2cp-stop: test-i2cp-stop.cpp test-sock.h $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
+ 
+-test-bob-stop: test-bob-stop.cpp test-sock.h $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+-	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
+-
+ test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
+@@ -185,6 +182,11 @@ test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
+ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork F-7: options that ask for surfaces the fork does not build, defaults,
 +# no shared local destination, address book off (libi2pdclient)
-+test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
  
+diff --git a/tests/test-bob-stop.cpp b/tests/test-bob-stop.cpp
+deleted file mode 100644
+index d5e8a1bb..00000000
+--- a/tests/test-bob-stop.cpp
++++ /dev/null
+@@ -1,65 +0,0 @@
+-// i2pd-hardened: the BOB command channel stops while its clients clear their tunnels.
+-//  B1  8 clients with a running tunnel each send "clear" at the moment the channel is stopped,
+-//      60 rounds: no destination is stopped and deleted by two threads
+-// The code before ends with a crash in B1 within a few rounds.
+-#include <atomic>
+-#include <csignal>
+-#include <cstdlib>
+-#include <iostream>
+-#include <string>
+-#include <thread>
+-#include <vector>
+-#include <unistd.h>
+-#include "BOB.h"
+-#include "test-sock.h"
+-
+-#define CHECK(x) do { if (!(x)) { std::cerr << "failed: " #x " at line " << __LINE__ << std::endl; std::exit (1); } } while (0)
+-
+-static const int NUM_ROUNDS = 60, NUM_CLIENTS = 8;
+-
+-static std::string ReadLine (int fd)
+-{
+-	std::string s;
+-	for (uint8_t c; ReadAll (fd, &c, 1, 5000) == 1 && c != '\n';) s.push_back (c);
+-	return s;
+-}
+-
+-static void Say (int fd, const std::string& s) { (void)!send (fd, s.data (), s.size (), MSG_NOSIGNAL); }
+-
+-int main ()
+-{
+-	signal (SIGPIPE, SIG_IGN);
+-	for (int round = 0; round < NUM_ROUNDS; round++)
+-	{
+-		auto port = FreePort ();
+-		i2p::client::BOBCommandChannel srv ("127.0.0.1", port);
+-		srv.Start ();
+-		std::vector<int> fds;
+-		for (int i = 0; i < NUM_CLIENTS; i++)
+-		{
+-			auto fd = Connect (port);
+-			CHECK (fd >= 0);
+-			fds.push_back (fd);
+-			ReadLine (fd); // version
+-			CHECK (ReadLine (fd) == "OK");
+-			for (auto& it: { "setnick b" + std::to_string (i), std::string ("newkeys"), "inport " + std::to_string (FreePort ()), std::string ("start") })
+-			{
+-				Say (fd, it + "\n");
+-				CHECK (ReadLine (fd).substr (0, 2) == "OK");
+-			}
+-		}
+-		std::atomic<bool> isGo (false);
+-		std::thread clients ([&]()
+-			{
+-				while (!isGo);
+-				for (auto fd: fds) { Say (fd, "stop\nclear\n"); close (fd); }
+-			});
+-		isGo = true;
+-		for (int i = 0; i < (round % 20) * 100; i++) (void)getppid (); // at one moment of it or another
+-		srv.Stop ();
+-		clients.join ();
+-	}
+-	std::cout << "B1 " << NUM_ROUNDS << " times stopped while " << NUM_CLIENTS << " clients cleared their tunnels" << std::endl;
+-	std::cout << "test-bob-stop: all checks passed" << std::endl;
+-	return 0;
+-}
 diff --git a/tests/test-control.cpp b/tests/test-control.cpp
 index b6bca1c4..36571ea6 100644
 --- a/tests/test-control.cpp

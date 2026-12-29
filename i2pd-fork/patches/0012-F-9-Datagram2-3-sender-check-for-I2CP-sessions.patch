@@ -1,4 +1,4 @@
-From eed1a167102596b9e055aecd31def1c2b865802a Mon Sep 17 00:00:00 2001
+From b6ab4cdcf026907864f1a9929b984df2ab25d2ab Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 23:35:19 +0000
 Subject: [PATCH] F-9: Datagram2/3 sender check for I2CP sessions
@@ -60,11 +60,11 @@ killed. tests/.gitignore also lists test-leaseset-limits (missing since
  create mode 100644 tests/test-datagram-sender.cpp
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 132dbd8e..dae65b55 100644
+index 09f151a6..06b4ba84 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -262,6 +262,19 @@ namespace client
- 		return nullptr;
+@@ -293,6 +293,19 @@ namespace client
+ 		return true;
  	}
  
 +	std::shared_ptr<const i2p::data::LeaseSet> LeaseSetDestination::FindCachedLeaseSet (const i2p::data::IdentHash& ident) const
@@ -84,10 +84,10 @@ index 132dbd8e..dae65b55 100644
  	{
  		if (!m_Pool) return nullptr;
 diff --git a/libi2pd/Destination.h b/libi2pd/Destination.h
-index 652d8862..444109c7 100644
+index f9d5023a..7712bdd6 100644
 --- a/libi2pd/Destination.h
 +++ b/libi2pd/Destination.h
-@@ -159,6 +159,10 @@ namespace client
+@@ -162,6 +162,10 @@ namespace client
  			std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
  			bool IsReady () const { return m_LeaseSet && !m_LeaseSet->IsExpired () && m_Pool->HasOutboundTunnels (); };
  			std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash& ident);
@@ -99,7 +99,7 @@ index 652d8862..444109c7 100644
  			bool RequestDestinationWithEncryptedLeaseSet (std::shared_ptr<const i2p::data::BlindedPublicKey> dest, RequestComplete requestComplete = nullptr);
  			void CancelDestinationRequest (const i2p::data::IdentHash& dest, bool notify = true);
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index a71032a9..b126919a 100644
+index 24ab59ae..1cd4752c 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -33,6 +33,9 @@ namespace client
@@ -180,7 +180,7 @@ index a71032a9..b126919a 100644
  			if (m_Owner)
  				m_Owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusGuaranteedFailure);
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index c5749f99..4ed452c3 100644
+index 3e2adefd..f99eedde 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
 @@ -20,12 +20,15 @@
@@ -199,7 +199,7 @@ index c5749f99..4ed452c3 100644
  
  namespace i2p
  {
-@@ -119,6 +122,10 @@ namespace client
+@@ -120,6 +123,10 @@ namespace client
  			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
  			uint32_t GetClientLeaseSetPublished () const { return m_LastClientLeaseSetPublished; }; // INIM fork F-12: current Encrypted LS2 (0: none)
  			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
@@ -210,7 +210,7 @@ index c5749f99..4ed452c3 100644
  
  		protected:
  
-@@ -141,6 +148,10 @@ namespace client
+@@ -142,6 +149,10 @@ namespace client
  				std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel, std::shared_ptr<const i2p::data::Lease> remoteLease);
  
  			void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel> > tunnels);
@@ -221,7 +221,7 @@ index c5749f99..4ed452c3 100644
  
  		private:
  
-@@ -156,6 +167,13 @@ namespace client
+@@ -157,6 +168,13 @@ namespace client
  			bool m_RequireClientAuthLeaseSet = false; // INIM fork F-12
  			uint32_t m_LastClientLeaseSetPublished = 0; // INIM fork F-12: outer published of the last accepted Encrypted LS2
  			uint32_t m_NumLeaseSetsInstalled = 0; // INIM fork F-12
@@ -479,20 +479,20 @@ index 00000000..7a889526
 +
 +#endif
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 8841e893..194a87cb 100644
+index 5876e873..ac82cec1 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -21,3 +21,5 @@
+@@ -34,3 +34,5 @@
  /test-control
  /test-i2cp-unix
  /test-events
 +/test-datagram-sender
 +/test-leaseset-limits
 diff --git a/tests/Makefile b/tests/Makefile
-index 627325dc..d01566c4 100644
+index da273925..69a24655 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -19,7 +19,8 @@ TESTS = \
+@@ -34,7 +34,8 @@ TESTS = \
  	test-control \
  	test-i2cp-unix \
  	test-events \
@@ -502,13 +502,13 @@ index 627325dc..d01566c4 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -124,6 +125,10 @@ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -180,6 +181,10 @@ test-events: test-events.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
  test-leaseset-limits: test-leaseset-limits.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork F-9: Datagram2/3 sender check and payload limit on I2CP sessions (libi2pdclient)
-+test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done

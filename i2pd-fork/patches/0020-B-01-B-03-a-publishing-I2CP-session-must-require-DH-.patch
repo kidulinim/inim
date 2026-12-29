@@ -1,4 +1,4 @@
-From df10afb4ee8df12c6691a1a81086896bff01ca62 Mon Sep 17 00:00:00 2001
+From 41aaecd20082eb482a6222dc59c72b3b62558f6a Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 12:00:00 +0000
 Subject: [PATCH] B-01/B-03: a publishing I2CP session must require DH client
@@ -54,10 +54,11 @@ mode apb.
  libi2pd/LeaseSet.h                  |   2 +
  libi2pd_client/I2CP.cpp             |  54 ++++++-
  libi2pd_client/I2CP.h               |  12 ++
- tests/Makefile                      |  13 +-
+ tests/Makefile                      |  12 +-
  tests/test-i2cp-els.cpp             |  11 ++
+ tests/test-i2cp-session-id.cpp      |   7 +-
  tests/test-i2cp-session-options.cpp | 223 ++++++++++++++++++++++++++++
- 7 files changed, 323 insertions(+), 2 deletions(-)
+ 8 files changed, 326 insertions(+), 5 deletions(-)
  create mode 100644 tests/test-i2cp-session-options.cpp
 
 diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
@@ -109,10 +110,10 @@ index 5aacfb0b..714af5e6 100644
  			CryptoKeyType m_EncryptionType;
  			const CryptoKeyType m_PreferredEncryptionType;
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 7e89e015..85535500 100644
+index 92d822ad..eb601067 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -866,6 +866,13 @@ namespace client
+@@ -874,6 +874,13 @@ namespace client
  			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
  			return;
  		}
@@ -126,7 +127,7 @@ index 7e89e015..85535500 100644
  		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
  
  		if (offset + 8 + identity->GetSignatureLen () > len)
-@@ -945,7 +952,13 @@ namespace client
+@@ -954,7 +961,13 @@ namespace client
  								const uint8_t * sig = buf;
  								if(ident.Verify(body, len - sizeof(uint16_t) - ident.GetSignatureLen(), sig))
  								{
@@ -141,7 +142,7 @@ index 7e89e015..85535500 100644
  									{
  										LogPrint(eLogInfo, "I2CP: Reconfigured destination");
  										status = eI2CPSessionStatusUpdated; // updated
-@@ -1383,6 +1396,45 @@ namespace client
+@@ -1397,6 +1410,45 @@ namespace client
  		return "I2CP is enabled without i2cp.unixsocket; TCP needs i2cp.tcp = true (INIM fork F-8: no TCP listener by default)";
  	}
  
@@ -188,10 +189,10 @@ index 7e89e015..85535500 100644
  		RunnableServiceWithWork ("I2CP"), m_IsSingleThread (isSingleThread),
  		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 2b41e6da..c446719d 100644
+index 24043a63..dcb0e535 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -53,6 +53,17 @@ namespace client
+@@ -54,6 +54,17 @@ namespace client
  	// only sockets the embedding app adopts; it excludes a Unix path and TCP.
  	std::string I2CPListenPolicyError (bool enabled, const std::string& unixPath, bool tcp, bool embedded = false);
  
@@ -209,7 +210,7 @@ index 2b41e6da..c446719d 100644
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
  	const size_t I2CP_HEADER_SIZE = I2CP_HEADER_TYPE_OFFSET + 1;
-@@ -126,6 +137,7 @@ namespace client
+@@ -127,6 +138,7 @@ namespace client
  			uint32_t GetNumLeaseSetsInstalled () const { return m_NumLeaseSetsInstalled; }; // INIM fork F-12: LeaseSets from the client taken into use
  			// INIM fork F-9: inim.requireDatagramSender; checks per outcome since the session started
  			bool IsDatagramSenderRequired () const { return m_RequireDatagramSender; };
@@ -218,10 +219,10 @@ index 2b41e6da..c446719d 100644
  			uint64_t GetNumPayloadsToClient () const { return m_NumPayloadsToClient; }; // Data messages passed on (MessagePayload)
  
 diff --git a/tests/Makefile b/tests/Makefile
-index 269f4673..cb6d2dad 100644
+index e5c73720..cfdf7ece 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -23,7 +23,8 @@ TESTS = \
+@@ -37,7 +37,8 @@ TESTS = \
  	test-datagram-sender \
  	test-stripped-surfaces \
  	test-transit \
@@ -231,30 +232,18 @@ index 269f4673..cb6d2dad 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -134,6 +135,9 @@ test-datagram-sender: test-datagram-sender.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+@@ -199,6 +200,15 @@ test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
+ 		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG) -Wl,--end-group $(LDLIBS)
  
- # INIM fork F-7: options that ask for surfaces the fork does not build, defaults,
- # no shared local destination, address book off (libi2pdclient)
-+../libi2pdlang.a:
-+	@echo "Building libi2pdlang.a ..." && cd .. && $(MAKE) libi2pdlang.a
-+
- test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../i18n $(LDFLAGS) -o $@ $^ $(LDLIBS)
- 
-@@ -143,10 +147,17 @@ test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 
- # INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
- # router in the test's process; the libraries in a group (lang and client refer back)
++# INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
++# router in the test's process; the libraries in a group (lang and client refer back)
 +../libi2pdembed.a:
 +	@echo "Building libi2pdembed.a ..." && cd .. && $(MAKE) libi2pdembed.a
 +
- test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
- 		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a -Wl,--end-group $(LDLIBS)
- 
 +# INIM fork (patch 0020, Appendix B B-01/B-03): I2CP session options of a publishing session
-+test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
@@ -288,6 +277,41 @@ index ddc01107..5fbd1fdd 100644
  
  	// I1-I5 the I2CP glue
  	{
+diff --git a/tests/test-i2cp-session-id.cpp b/tests/test-i2cp-session-id.cpp
+index 456fd8fe..901543e1 100644
+--- a/tests/test-i2cp-session-id.cpp
++++ b/tests/test-i2cp-session-id.cpp
+@@ -194,12 +194,13 @@ int main ()
+ 	std::cout << "SI2) 0xFFFF is not given" << std::endl;
+ 
+ 	// SI3: the generator would give the ids of the others
+-	for (int i = 1; i < 4; i++)
++	for (int i = 0; i < 4; i++)
+ 	{
+ 		Next ({ 7, 9, 11, 0 });
+ 		Client c (port);
+ 		switch (i)
+ 		{
++			case 0: CHECK (!c.Create ("")); break; // INIM fork patch 0020: options
+ 			case 1: c.Ask (std::vector<uint8_t> (20, 0xFF)); break; // no identity
+ 			case 2: // another one's Destination
+ 				c.keys = clients[1]->keys;
+@@ -212,13 +213,13 @@ int main ()
+ 				c.Ask (m);
+ 			}
+ 		}
+-		CHECK (c.status == i2p::client::eI2CPSessionStatusInvalid);
++		CHECK (c.status == (i ? i2p::client::eI2CPSessionStatusInvalid : i2p::client::eI2CPSessionStatusRefused));
+ 		CHECK (c.id == 0xFFFF);
+ 		c.Close ();
+ 		usleep (50000);
+ 		CHECK (srv.GetSessionsList ().size () == 4 && AreThere (srv, clients));
+ 	}
+-	std::cout << "SI3) three that are refused: no id, the others are there" << std::endl;
++	std::cout << "SI3) four that are refused: no id, the others are there" << std::endl;
+ 
+ 	// SI4
+ 	Next ({ 9, 500 });
 diff --git a/tests/test-i2cp-session-options.cpp b/tests/test-i2cp-session-options.cpp
 new file mode 100644
 index 00000000..317a29e6

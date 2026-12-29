@@ -60,6 +60,9 @@ rebuilt earlier, and a failed build still not tried again.
 
 Fixed before the first CI run.
 
+Since the base hardened3, which has them, TP5, TP6 and TP7 are called TP4, TP5 and TP6 there,
+and what TP7 says of the tunnels of one operation is TP8.
+
 | Row | |
 |---|---|
 | TP5 (`test-tunnel-build-path`, both images) | two hours of a pool with two inbound tunnels: its newest is never older than 465 s; two tunnels at any time that will get a successor, also when an attempt more gets through |

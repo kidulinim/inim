@@ -159,7 +159,7 @@ Fixed before the first CI run.
 | HR7 | transit asked for: `enabled: false`; of 100 routers it knows the router counts the 20 it can connect to |
 | HR8 | two hops through a tunnel without hops: refused; one hop: allowed. A lane's tunnel through the lane's own or an exploratory one: allowed; through another lane's or one of the router's first: refused |
 | HR9 | not hidden: the opposite in each of HR3 … HR8 and HR11 |
-| HR10 | after 1 and 5 hours in which no timer ran a RouterInfo given away is of now (`0032`) |
+| HR10 | after 1 and 5 hours in which no timer ran a RouterInfo given away is of now (`0032`; since the base hardened3 in its `test-router-info-age`) |
 | HR11 | an inbound tunnel without a session with its last router is not given to anybody |
 
 **Stand mode `hr1`** (3 floodfills, 8 relays, tunnels of 2 hops, NTCP2 and

@@ -1,4 +1,4 @@
-From 7569b16b208d93d9858bdac69b220f9acccfbbd3 Mon Sep 17 00:00:00 2001
+From 9345048c00d269be9ba0495b847a2740c02f7b1b Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-4 both ways: no session with a key off the allowlist (E-5)
@@ -66,10 +66,10 @@ INIM policy, not for i2pd-hardened (as 0020).
  create mode 100644 tests/test-allowlist-outbound.cpp
 
 diff --git a/libi2pd/ECIESX25519AEADRatchetSession.cpp b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-index b130cd0d..8247d704 100644
+index 0a23d480..f04ca7b6 100644
 --- a/libi2pd/ECIESX25519AEADRatchetSession.cpp
 +++ b/libi2pd/ECIESX25519AEADRatchetSession.cpp
-@@ -857,6 +857,16 @@ namespace garlic
+@@ -869,6 +869,16 @@ namespace garlic
  			LogPrint (eLogWarning, "Garlic: Reply message is too short ", len);
  			return false;
  		}
@@ -87,7 +87,7 @@ index b130cd0d..8247d704 100644
  		buf += 8; len -= 8; // tag
  		uint8_t bepk[32]; // Bob's ephemeral key
 diff --git a/libi2pd/Garlic.cpp b/libi2pd/Garlic.cpp
-index 0309b6a3..49a383e7 100644
+index c0cdd7a2..d789b2bf 100644
 --- a/libi2pd/Garlic.cpp
 +++ b/libi2pd/Garlic.cpp
 @@ -779,6 +779,12 @@ namespace garlic
@@ -103,7 +103,7 @@ index 0309b6a3..49a383e7 100644
  		if (destination->GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
  		{
  			if (SupportsEncryptionType (destination->GetEncryptionType ()))
-@@ -1273,6 +1279,35 @@ namespace garlic
+@@ -1277,6 +1283,35 @@ namespace garlic
  		return before - m_ECIESx25519Sessions.size ();
  	}
  
@@ -169,10 +169,10 @@ index e2340fab..7923c974 100644
  
  		public:
 diff --git a/tests/Makefile b/tests/Makefile
-index cb6d2dad..d53ed841 100644
+index cfdf7ece..60ff9269 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -24,7 +24,8 @@ TESTS = \
+@@ -38,7 +38,8 @@ TESTS = \
  	test-stripped-surfaces \
  	test-transit \
  	test-embed \
@@ -182,9 +182,9 @@ index cb6d2dad..d53ed841 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -158,6 +159,10 @@ test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi
- test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -209,6 +210,10 @@ test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2
+ test-i2cp-session-options: test-i2cp-session-options.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork F-4 both directions (patch 0021, E-5): no session with a key off the allowlist
 +test-allowlist-outbound: test-allowlist-outbound.cpp $(LIBI2PD)

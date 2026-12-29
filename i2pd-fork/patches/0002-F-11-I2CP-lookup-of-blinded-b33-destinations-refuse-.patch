@@ -1,4 +1,4 @@
-From 39fc70e3ad34a42295438051b5956eff5a11baba Mon Sep 17 00:00:00 2001
+From c7446c3b19b65a10d9250ad0d63ddbb9af6d49af Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-11: I2CP lookup of blinded (b33) destinations; refuse
@@ -19,10 +19,10 @@ Subject: [PATCH] F-11: I2CP lookup of blinded (b33) destinations; refuse
  1 file changed, 43 insertions(+), 4 deletions(-)
 
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index df498c8c..1e680bed 100644
+index 8789a4cd..faab2e99 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -744,6 +744,15 @@ namespace client
+@@ -752,6 +752,15 @@ namespace client
  		i2p::util::Mapping params;
  		params.FromBuffer (optionsSize, buf + offset, len - offset);
  		offset += optionsSize; // options
@@ -38,7 +38,7 @@ index df498c8c..1e680bed 100644
  		if (params[I2CP_PARAM_MESSAGE_RELIABILITY] == "none") m_IsSendAccepted = false;
  
  		if (offset + 8 + identity->GetSignatureLen () > len)
-@@ -1059,16 +1068,46 @@ namespace client
+@@ -1073,16 +1082,46 @@ namespace client
  				{
  					auto name = i2p::util::Mapping::ExtractString (buf + 11, len - 11);
  					auto addr = i2p::client::context.GetAddressBook ().GetAddress (name);

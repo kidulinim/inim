@@ -1,8 +1,8 @@
-From e37259190c8205879fbc842176bef9a24f8988fd Mon Sep 17 00:00:00 2001
+From d418655d7b0a8437d8d4015ba2ccbb52922fb254 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 15:06:47 +0000
-Subject: [PATCH 43/43] NTCP2: a handshake that is over does not keep others
- from its address out
+Subject: [PATCH] NTCP2: a handshake that is over does not keep others from its
+ address out
 
 INIM fork patch 0043.
 
@@ -23,13 +23,13 @@ upstream's 3.0.0.1 and in its branch openssl.
 ---
  libi2pd/NTCP2.cpp            |  22 ++++++-
  libi2pd/NTCP2.h              |   1 +
- tests/Makefile               |   5 ++
+ tests/Makefile               |   7 ++-
  tests/test-ntcp2-pending.cpp | 107 +++++++++++++++++++++++++++++++++++
- 4 files changed, 133 insertions(+), 2 deletions(-)
+ 4 files changed, 134 insertions(+), 3 deletions(-)
  create mode 100644 tests/test-ntcp2-pending.cpp
 
 diff --git a/libi2pd/NTCP2.cpp b/libi2pd/NTCP2.cpp
-index fd78741d..ef80239e 100644
+index 11c0c481..a5574b93 100644
 --- a/libi2pd/NTCP2.cpp
 +++ b/libi2pd/NTCP2.cpp
 @@ -2030,6 +2030,24 @@ namespace transport
@@ -76,7 +76,7 @@ index fd78741d..ef80239e 100644
  						conn->SetRemoteEndpoint (ep);
  						conn->ServerLogin (i2p::util::net::IsYggdrasilAddress (ep.address ()) ? 2 : m_Version); // yggdrasil is always 2 for now
 diff --git a/libi2pd/NTCP2.h b/libi2pd/NTCP2.h
-index 6c6e5dee..b3df0a5b 100644
+index ede5119b..83e78d3c 100644
 --- a/libi2pd/NTCP2.h
 +++ b/libi2pd/NTCP2.h
 @@ -321,6 +321,7 @@ namespace transport
@@ -88,28 +88,30 @@ index 6c6e5dee..b3df0a5b 100644
  			void HandleAcceptV6 (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code& error);
  
 diff --git a/tests/Makefile b/tests/Makefile
-index 27d6506e..4b9b95ee 100644
+index f3a77c4d..12736bda 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -33,6 +33,7 @@ TESTS = \
- 	test-tunnel-build-path \
- 	test-queue-wait \
- 	test-path \
-+	test-ntcp2-pending \
- 	test-netdb \
- 	test-hidden-router \
+@@ -47,7 +47,8 @@ TESTS = \
  	test-first-routers \
-@@ -206,6 +207,10 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
- test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 	test-network-changed \
+ 	test-silent-path \
+-	test-path
++	test-path \
++	test-ntcp2-pending
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -255,6 +256,10 @@ test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG
+ test-path: test-path.cpp ../libi2pd/TestPath.h $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $< $(LIBI2PD) $(LDLIBS)
  
 +# INIM fork patch 0043: a handshake that is over does not keep others from its address out
 +test-ntcp2-pending: test-ntcp2-pending.cpp $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 +
- # INIM fork patch 0042: what tunnels of a stand do to a message (E-13)
- test-path: test-path.cpp ../libi2pd/TestPath.h $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $< $(LIBI2PD) $(LDLIBS)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-ntcp2-pending.cpp b/tests/test-ntcp2-pending.cpp
 new file mode 100644
 index 00000000..8cdce5b9

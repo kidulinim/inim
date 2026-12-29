@@ -1,4 +1,4 @@
-From cf820e6466026b4ea2edc62ab21e293d31ddcc6a Mon Sep 17 00:00:00 2001
+From 2359b673ceecf22333770e060817a504f78efa81 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 03:00:00 +0000
 Subject: [PATCH] E-1: test-only reply path of DatabaseLookup (INIM_TEST_HOOKS
@@ -25,10 +25,10 @@ upstream line unchanged and log nothing new.
  2 files changed, 19 insertions(+)
 
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index 967f5bb4..132dbd8e 100644
+index 4a070163..09f151a6 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
-@@ -1057,6 +1057,14 @@ namespace client
+@@ -1113,6 +1113,14 @@ namespace client
  							s->SendNextLeaseSetRequest (dest, request);
  						});
  				};
@@ -44,7 +44,7 @@ index 967f5bb4..132dbd8e 100644
  				{
  					i2p::tunnel::TunnelMessageBlock
 diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
-index 998d88a0..aeb4b2f5 100644
+index 7c54e6a3..bc4363a1 100644
 --- a/libi2pd/NetDb.cpp
 +++ b/libi2pd/NetDb.cpp
 @@ -1001,7 +1001,9 @@ namespace data

@@ -67,7 +67,7 @@
 | §6.5 ContactCard | ContactCard and Enrollment carry the contact's **ECIES static public key(s)** (all enc types the profile uses) in addition to `dest_b33`. | Required by F-4. |
 | App. A F-5/F-8 | Events and allowlist/policy commands use a **separate control channel** (Unix socket / in-process pipe), length-prefixed **CBOR** commands and events, versioned, access by filesystem permission or token. I2CP remains data plane only. | Avoid ad-hoc I2CP extension types; one schema for events. |
 | App. A F-9 | Datagram2/3 over **I2CP** remains **[TV]**: handlers exist inside i2pd's `DatagramDestination` but `I2CP.cpp` has no protocol-type handling. | Phase 0 note was ambiguous. |
-| Process | Patch series must be a real incremental series (`git format-patch`), CI applies it sequentially on the clean pinned base (2.61.0 until 2026-12-24, then i2pd-hardened 3.0.0.1-hardened2) and builds; a patch is "done" only when its behaviour is implemented, built and covered by a test. | First commits had identical 0002/0003 files, header-only declarations. |
+| Process | Patch series must be a real incremental series (`git format-patch`), CI applies it sequentially on the clean pinned base (2.61.0 until 2026-12-24, then i2pd-hardened, now 3.0.0.1-hardened3) and builds; a patch is "done" only when its behaviour is implemented, built and covered by a test. | First commits had identical 0002/0003 files, header-only declarations. |
 
 ### 0.7 What changed in v0.10 (after review of F-1, F-11 and ADR-019)
 

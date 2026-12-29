@@ -60,7 +60,7 @@ Phases 7 and 9 … 12, hardly begun, are 44 of the 107 units: until the Android 
 
 ### The router (`i2pd-fork/`, Phase 1)
 
-- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened2 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), thirty-eight patches ([details](i2pd-fork/README.md); `0013`, `0017`, `0018` and `0023`, named below, are in the base now):
+- **i2pd fork** on the pinned base i2pd-hardened 3.0.0.1-hardened3 (upstream 3.0.0.1 and later corrections; before 2026-12-24: 2.61.0), twenty-seven patches ([details](i2pd-fork/README.md)). What any i2pd user needs goes into that base: of those named below `0013`, `0017`, `0018`, `0023`, `0027`, `0028`, `0030`, `0032` … `0034`, `0036` and `0038` … `0041` are there now:
   - `0001` F-1 — per-peer client-auth key ring keyed by the blinded identity; fail-closed (no legacy shared-key mode, ADR-019); removing a key evicts the cached LeaseSet and revokes the peer's ECIES sessions and tag sets;
   - `0002` F-11 — I2CP lookup of blinded (b33) destinations with the session's key ring; `i2cp.leaseSetPrivKey` refused;
   - `0003` test-only hooks for E-1 (key-ring preload, live key removal), compiled only with `-DINIM_TEST_HOOKS`;

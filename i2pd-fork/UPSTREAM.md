@@ -4,16 +4,17 @@
 
 - Repository: `https://github.com/kidulinim/i2pd-hardened`, the project's own
   public build of i2pd
-- Tag: **3.0.0.1-hardened2** (owner decision 2026-12-24; before: upstream
-  2.61.0, `635b013a`, owner decision 2026-11-14)
-- Commit: **a9e389b932193a6b1a562110e3a554b29f0c2719** — the commit the annotated
-  tag points at (tag object `26373c53e9547d0bda2a5d9e03ec824b2d86ba8d`). CI clones
+- Tag: **3.0.0.1-hardened3**, since 2026-12-29 (before: `3.0.0.1-hardened2`,
+  `a9e389b9`, owner decision 2026-12-24; before that upstream 2.61.0, `635b013a`,
+  owner decision 2026-11-14)
+- Commit: **1c416e1e5cb857eedc9f899d42deb95b06148fe9** — the commit the annotated
+  tag points at (tag object `d28659435b240efb9f595edbf0e514a6538e4fbc`). CI clones
   this exact commit; GitHub archive tarballs are not byte-stable, so the pin is
   by commit, not by archive hash.
 - Upstream release under it: `PurpleI2P/i2pd` **3.0.0.1**,
-  `56958857c9f00b1de2cbbe55dd3a853310e608be`; on it 67 commits: 51 of upstream's
-  branch `openssl` picked one by one (up to `164471a6`, 2026-12-23) and 16 of the
-  project. Its `HARDENED.md` lists every one.
+  `56958857c9f00b1de2cbbe55dd3a853310e608be`; on it 88 commits: 57 of upstream's
+  branch `openssl` picked one by one (looked through up to `b8abc5a5`, 2026-12-28) and
+  31 of the project. Its `HARDENED.md` lists every one.
 - Why this base, what became of the patches and what changed in the code they
   touch: [i2pd-base-3.0.0.1.md](../docs/plans/i2pd-base-3.0.0.1.md). I2CP option
   names (Appendix B) and Datagram2/3 (F-9) in its sources:
@@ -81,59 +82,30 @@ A patch keeps its number for good; a missing number is in the base (below).
   session instead of ending it. On a rebase: if upstream changes
   `ECIESX25519_RESTART_TIMEOUT` (120 s), `ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT`
   (180 s) must stay above it.
-- `0026` — no lookup by the identity hash of a destination whose LeaseSet came encrypted;
-  an INIM session looks up by none at all; unit test
-  ([f13-netdb.md](../docs/plans/f13-netdb.md) §4). The first half is for every b33
-  client and belongs in i2pd-hardened.
-- `0027` — a pool without tunnels builds its first through exploratory ones; unit test
-  (§5). Belongs in i2pd-hardened.
-- `0028` — `Queue::Wait` looks into the queue before it waits; a transit tunnel's gathered
-  messages are sent on whatever comes after them; unit test (§6). Both faults are in
-  upstream's `openssl` branch of 2026-12-24; belongs in i2pd-hardened.
+- `0026` — an INIM session looks up by no identity hash at all, and the key a blinded
+  destination is asked for by goes with its entry in the key ring; unit test
+  ([f13-netdb.md](../docs/plans/f13-netdb.md) §4). Its other half is in the base.
 - `0029` — F-13: `netdb.put`, `netdb.get` (`libi2pd_client/InimNetDb.*`), the
   implementation a RouterInfo's address costs tell, tunnel pools for one short use; unit
   test, stand mode `nd1` (§1 … §3). On a rebase: the address costs in `RouterInfo.h`
   (`COST_*`) and Java I2P's (NTCP2 10, SSU2 5) must stay apart; `Tunnel::Build` hands the
   key of a build answer to the local destination of the pool the answer comes through.
-- `0030` — `SendLeaseSetRequest` without a floodfill returns false; unit test (§7).
-  A null pointer in upstream's `openssl` branch of 2026-12-24; belongs in i2pd-hardened.
 - `0031` — F-14: a hidden router; unit test, stand mode `hr1`
   ([f14-hidden-router.md](../docs/plans/f14-hidden-router.md)). `trust.hidden` alone, before
   the router has an identity. On a rebase: every new place that opens a session or
   chooses a neighbour asks `RouterContext::IsDirectPeerAllowed`; every new writer of the
   RouterInfo's addresses or caps returns early when hidden.
-- `0032` — a RouterInfo given to a peer is refreshed when it is older than 30 minutes; unit
-  test (§5). For every router that sleeps; belongs in i2pd-hardened.
-- `0033` — the newest inbound tunnel of a destination gets its successor before floodfills
-  drop its LeaseSet; unit test, row 7 of `hr1`
-  ([leaseset-renewal.md](../docs/plans/leaseset-renewal.md)). The fault is in upstream's
-  3.0.0.1; belongs in i2pd-hardened. On a rebase: the constants in its §2.
-- `0034` — a LeaseSet is published as soon as it can be; unit test
-  ([leaseset-renewal.md](../docs/plans/leaseset-renewal.md) §6). The waits are in upstream's
-  3.0.0.1; belongs in i2pd-hardened.
 - `0035` — six first routers for a hidden router (`libi2pd/FirstRouters.*`), and
   `network.changed`; unit tests, rows 8 and 9 of `hr1`
   ([network-changed.md](../docs/plans/network-changed.md)). `Transports::Pause` ends the
   servers silently and `Start` makes new ones: on a rebase see what else
   `Transports::Stop` or the servers' `Stop` do, and whether a new thread holds sessions.
-  Its reordering in `NTCP2Server::Stop` (the thread ends before the sessions it uses)
-  belongs in i2pd-hardened.
-- `0036` — the ids of I2CP sessions are different ones, and a session that ends removes only
-  itself; unit test. The fault is in upstream's 3.0.0.1; belongs in i2pd-hardened.
 - `0037` — a message nobody answers goes another way (I2CP), silent inbound tunnels of a
   hidden router, the LeaseSet after a move; unit test
   ([silent-path.md](../docs/plans/silent-path.md)). On a rebase: every place in
   `TunnelPool` that counts or gives out inbound tunnels leaves out silent ones. The
   constants fit a client that sends rarely and waits for an answer to everything, so its
   first part is INIM's and not one for i2pd-hardened.
-- `0038`, `0039`, `0040` — a key of its own for every New Session Reply; the key of a
-  tagset's first message; a session received over for as long as the peer uses it; unit
-  tests ([ratchet-replies.md](../docs/plans/ratchet-replies.md)). All three faults are in
-  upstream's 3.0.0.1 or in i2pd-hardened, and the first one is a security fault: they go
-  into i2pd-hardened's next release and leave this list with the base after it.
-- `0041` — the I2CP server's thread stops before its sessions are closed; unit test. The
-  fault is in upstream's 3.0.0.1; belongs in i2pd-hardened, where `SAMBridge::Stop` and
-  `BOBCommandChannel::Stop` have the same order (INIM builds neither).
 - `0042` — what tunnels of a real network do to a message, test-only (`INIM_TEST_HOOKS`);
   unit test. Not for upstream. On a rebase: every tunnel message has to pass
   `TunnelGateway::SendBuffer`, and an NTCP2 frame counts as sent in
@@ -147,9 +119,11 @@ test.
 
 ## In the base
 
-Corrections the fork carried on 2.61.0 and the base has now. Their unit tests still run
-in the fork's CI; INIM's versions of `test-ratchet-sync` and `test-new-session-replay`
-replace the base's.
+Corrections the fork carried and the base has now. Their unit tests still run in the
+fork's CI. Where INIM's rules ask for more, a patch changes the base's test:
+`test-ratchet-sync`, `test-new-session-replay` (`0024`), `test-leaseset-request` (`0001`),
+`test-i2cp-session-id` (`0020`), `test-tunnel-build-path` (`0029`), `test-leaseset-publish`
+(`0035`). `test-bob-stop` goes with BOB (`0014`).
 
 | Was | What | From |
 |---|---|---|
@@ -163,9 +137,21 @@ replace the base's.
 | `0017` | I2CP: a LeaseSet update that comes while the client creates one is queued | i2pd-hardened |
 | `0023` | an ECIES-X25519 New Session is taken once and only if it is recent | i2pd-hardened |
 | `0024`, `0025`, in part | a New Session Reply is answered; an unanswered session is sent over for 15 s and received over for 180 s; the end of a session removes only itself | i2pd-hardened |
+| `0026`, one part | a destination behind an Encrypted LeaseSet2 is never asked for by its identity hash | hardened3 |
+| `0027` | a destination's first tunnels are built through exploratory ones | hardened3 |
+| `0028` | nothing that has arrived waits for the next message | hardened3 |
+| `0030` | a LeaseSet request with no floodfill left fails, the router goes on | hardened3 |
+| `0032` | a RouterInfo given to a peer is of now, also after hours of sleep | hardened3 |
+| `0033` | a destination's next LeaseSet is there before floodfills drop the one before | hardened3 |
+| `0034` | a LeaseSet is published as soon as it can be | hardened3 |
+| `0035`, one part | the NTCP2 server's thread ends before the sessions it uses | hardened3 |
+| `0036` | every I2CP session has an id of its own | hardened3 |
+| `0038`, `0039`, `0040` | every New Session Reply has a key of its own; the key of a tagset's first message is kept; a session is received over for as long as the peer uses it | hardened3 |
+| `0041` | the I2CP server's thread stops before its sessions are closed | hardened3 |
 
-Whether upstream has corrected those marked i2pd-hardened itself is kept up in that
-repository (`HARDENED.md`; none of them up to `164471a6`, 2026-12-23).
+hardened3 is i2pd-hardened 3.0.0.1-hardened3, the rest was in the one before. Whether
+upstream has corrected those marked i2pd-hardened or hardened3 itself is kept up in that
+repository (`HARDENED.md`; none of them up to `b8abc5a5`, 2026-12-28).
 
 Findings that are not corrected in the base, because only the fork needs it:
 

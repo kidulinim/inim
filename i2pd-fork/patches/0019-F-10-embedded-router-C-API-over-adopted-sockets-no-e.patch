@@ -1,4 +1,4 @@
-From 9e2162f934696f10f266b9b0686461061e4529d1 Mon Sep 17 00:00:00 2001
+From 1a3a9166b9e694d9b3fd36d27c7ea0a78c860a7c Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 12:00:00 +0000
 Subject: [PATCH] F-10: embedded router (C API over adopted sockets), no exit
@@ -59,15 +59,15 @@ log names the embedded servers. 73 checks.
  libi2pd/Config.h                   |  15 +
  libi2pd_client/ClientContext.cpp   |  32 +-
  libi2pd_client/ClientContext.h     |   5 +
- libi2pd_client/I2CP.cpp            |  22 +-
+ libi2pd_client/I2CP.cpp            |  20 +-
  libi2pd_client/I2CP.h              |  10 +-
  libi2pd_client/InimControl.h       |   1 +
  libi2pd_client/InimLocalSocket.cpp |  12 +-
  libi2pd_client/InimLocalSocket.h   |   4 +-
  tests/.gitignore                   |   1 +
  tests/Makefile                     |   9 +-
- tests/test-embed.cpp               | 454 +++++++++++++++++++++++++++++
- 17 files changed, 945 insertions(+), 20 deletions(-)
+ tests/test-embed.cpp               | 466 +++++++++++++++++++++++++++++
+ 17 files changed, 956 insertions(+), 19 deletions(-)
  create mode 100644 daemon/InimEmbed.cpp
  create mode 100644 daemon/InimEmbed.h
  create mode 100644 tests/test-embed.cpp
@@ -702,10 +702,10 @@ index 76c68a63..af684b17 100644
  			// in the last Start (); "" when both started or are not configured.
  			// Daemon_Singleton::start stops the router when it is not empty.
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 8b899806..7e89e015 100644
+index f0ed7b17..92d822ad 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
-@@ -1372,16 +1372,19 @@ namespace client
+@@ -1386,16 +1386,19 @@ namespace client
  		}
  	}
  
@@ -727,7 +727,7 @@ index 8b899806..7e89e015 100644
  		m_Acceptor (GetIOService (), boost::asio::generic::stream_protocol::endpoint (
  			boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address(interface), port))),
  		m_AllowedUid (geteuid ())
-@@ -1390,7 +1393,7 @@ namespace client
+@@ -1404,7 +1407,7 @@ namespace client
  	}
  
  	I2CPServer::I2CPServer (const std::string& unixPath, bool isSingleThread):
@@ -736,7 +736,7 @@ index 8b899806..7e89e015 100644
  		m_Acceptor (GetIOService ()), m_UnixPath (unixPath), m_AllowedUid (geteuid ())
  	{
  		ListenUnixSocket (m_Acceptor, m_UnixPath); // throws on a non-socket path or a live socket
-@@ -1398,6 +1401,15 @@ namespace client
+@@ -1412,6 +1415,15 @@ namespace client
  		InitHandlers ();
  	}
  
@@ -752,7 +752,7 @@ index 8b899806..7e89e015 100644
  	void I2CPServer::InitHandlers ()
  	{
  		memset (m_MessagesHandlers, 0, sizeof (m_MessagesHandlers));
-@@ -1422,13 +1434,13 @@ namespace client
+@@ -1436,7 +1448,7 @@ namespace client
  
  	void I2CPServer::Start ()
  	{
@@ -761,18 +761,11 @@ index 8b899806..7e89e015 100644
  		StartIOService ();
  	}
  
- 	void I2CPServer::Stop ()
- 	{
--		m_Acceptor.cancel ();
-+		if (m_Acceptor.is_open ()) m_Acceptor.cancel (); // INIM fork F-10: cancel throws on a closed acceptor
- 		if (!m_UnixPath.empty ())
- 		{
- 			boost::system::error_code ec;
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 4ed452c3..2b41e6da 100644
+index f99eedde..24043a63 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -49,7 +49,9 @@ namespace client
+@@ -50,7 +50,9 @@ namespace client
  	// INIM fork F-8: I2CP is reachable only through a local socket unless TCP
  	// is explicitly enabled. Returns an empty string if the combination is
  	// allowed, otherwise the reason the router refuses to start.
@@ -783,7 +776,7 @@ index 4ed452c3..2b41e6da 100644
  
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
-@@ -261,12 +263,15 @@ namespace client
+@@ -265,12 +267,15 @@ namespace client
  	};
  	typedef void (I2CPSession::*I2CPMessageHandler)(const uint8_t * buf, size_t len);
  
@@ -800,7 +793,7 @@ index 4ed452c3..2b41e6da 100644
  			~I2CPServer ();
  			void AdoptSocket (int fd); // INIM fork F-8: connected AF_UNIX stream fd (socketpair end, embedded router)
  			// INIM fork F-8: find the destination of the I2CP session with this ident
-@@ -275,6 +280,7 @@ namespace client
+@@ -279,6 +284,7 @@ namespace client
  			void FindDestinationAsync (const i2p::data::IdentHash& ident,
  				std::function<void (std::shared_ptr<LeaseSetDestination>)> handler);
  			bool IsUnix () const { return !m_UnixPath.empty (); };
@@ -876,19 +869,19 @@ index 5ed5d008..3d00d5e2 100644
  
  	// Remove the socket file created by ListenUnixSocket (only if it is a socket).
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 727e8df9..5c3ba00b 100644
+index cdbca79e..8ba97b3e 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -24,3 +24,4 @@
+@@ -36,3 +36,4 @@
  /test-datagram-sender
  /test-leaseset-limits
  /test-stripped-surfaces
 +/test-embed
 diff --git a/tests/Makefile b/tests/Makefile
-index d828e065..269f4673 100644
+index 876eceb6..e5c73720 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -22,7 +22,8 @@ TESTS = \
+@@ -36,7 +36,8 @@ TESTS = \
  	test-leaseset-limits \
  	test-datagram-sender \
  	test-stripped-surfaces \
@@ -898,25 +891,25 @@ index d828e065..269f4673 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -140,6 +141,12 @@ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) .
- test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -192,6 +193,12 @@ test-stripped-surfaces: test-stripped-surfaces.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $
+ test-transit: test-transit.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h), a real offline
 +# router in the test's process; the libraries in a group (lang and client refer back)
-+test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a
++test-embed: test-embed.cpp ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client -I../daemon -I../i18n $(LDFLAGS) -o $@ test-embed.cpp \
-+		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) ../libi2pdlang.a -Wl,--end-group $(LDLIBS)
++		-Wl,--start-group ../libi2pdembed.a $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG) -Wl,--end-group $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
  
 diff --git a/tests/test-embed.cpp b/tests/test-embed.cpp
 new file mode 100644
-index 00000000..521d6286
+index 00000000..4012fbfd
 --- /dev/null
 +++ b/tests/test-embed.cpp
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,466 @@
 +// INIM fork F-10: the embedded router's C API (daemon/InimEmbed.h),
 +// docs/plans/f10-test-matrix.md rows N1-N7 and E1-E8.
 +// A real router in this process, offline: netid 77, reseed off, NTCP2 on
@@ -971,6 +964,17 @@ index 00000000..521d6286
 +{
 +	std::ofstream f (path);
 +	f << text;
++}
++
++static int NumThreads ()
++{
++	int num = 0;
++	if (DIR * d = opendir ("/proc/self/task"))
++	{
++		while (auto e = readdir (d)) if (e->d_name[0] != '.') num++;
++		closedir (d);
++	}
++	return num;
 +}
 +
 +static std::string ReadFile (const std::string& path)
@@ -1351,11 +1355,12 @@ index 00000000..521d6286
 +		CHECK (ClosedWithoutData (i2cp1, 5000) && ClosedWithoutData (i2cp2, 5000));
 +		CHECK (ClosedWithoutData (ctl, 5000));
 +		close (i2cp1); close (i2cp2); close (ctl);
++		CHECK (NumThreads () == 1); // the stop went to its end, not a thread of the router is left
 +		CHECK (inim_router_i2cp_connect () == -1 && inim_router_control_connect () == -1);
 +		std::string err;
 +		CHECK (Start (dir, {}, err) == -1 && Has (err, "new process"));
 +		inim_router_stop (); // again: nothing
-+		std::cout << "E7 stop returns (" << ms << " ms); the router closed all three connections; connect -1; no restart" << std::endl;
++		std::cout << "E7 stop returns (" << ms << " ms); the router closed all three connections; no thread left; connect -1; no restart" << std::endl;
 +	}
 +
 +	// E8: the router log names the embedded servers

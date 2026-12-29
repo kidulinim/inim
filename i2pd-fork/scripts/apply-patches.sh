@@ -10,7 +10,7 @@
 set -euo pipefail
 
 PATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)"
-BASE_COMMIT="${BASE_COMMIT:-a9e389b932193a6b1a562110e3a554b29f0c2719}"
+BASE_COMMIT="${BASE_COMMIT:-1c416e1e5cb857eedc9f899d42deb95b06148fe9}"
 shopt -s nullglob
 patches=("$PATCH_DIR"/*.patch)
 if [ ${#patches[@]} -eq 0 ]; then

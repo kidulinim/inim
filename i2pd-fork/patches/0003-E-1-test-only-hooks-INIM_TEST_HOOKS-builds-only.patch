@@ -1,4 +1,4 @@
-From 59fff85f1ce324ed2a45cc76f5b6af288d8f285a Mon Sep 17 00:00:00 2001
+From ac983b93fc60b74601f0367a2b3afceaea6fb7f0 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 12:00:00 +0000
 Subject: [PATCH] E-1 test-only hooks (INIM_TEST_HOOKS builds only)
@@ -123,7 +123,7 @@ index 46f5a60c..a2c58cc1 100644
  			.add(unix_specific)
  #endif
 diff --git a/libi2pd/Destination.cpp b/libi2pd/Destination.cpp
-index b12aa5b6..0d3ca15d 100644
+index fe32f1d7..0b9a9bdf 100644
 --- a/libi2pd/Destination.cpp
 +++ b/libi2pd/Destination.cpp
 @@ -21,6 +21,7 @@
@@ -134,7 +134,7 @@ index b12aa5b6..0d3ca15d 100644
  
  namespace i2p
  {
-@@ -1196,6 +1197,11 @@ namespace client
+@@ -1252,6 +1253,11 @@ namespace client
  		// m_StreamingDestination (orphaning the live one) nor re-arm leaseset/pool.
  		if (m_StreamingDestination) return;
  		LeaseSetDestination::Start ();
@@ -451,7 +451,7 @@ index 00000000..93a38d9c
 +
 +#endif
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 1e680bed..7952cd4d 100644
+index faab2e99..808e62c5 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -17,6 +17,7 @@
@@ -485,10 +485,10 @@ index 1e680bed..7952cd4d 100644
  	{
  		m_LeaseSetCreationTimer.cancel ();
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index fedaf978..68818d4a 100644
+index 496a32bd..e1dec27a 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -93,7 +93,7 @@ namespace client
+@@ -94,7 +94,7 @@ namespace client
  				std::shared_ptr<const i2p::data::IdentityEx> identity, bool isPublic, bool isSameThread,
  			    const i2p::util::Mapping& params);
  			~I2CPDestination () {};
@@ -498,30 +498,30 @@ index fedaf978..68818d4a 100644
  
  			void SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key);
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 5d13182e..7e840575 100644
+index 41f36afc..bd4bc9b6 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -14,3 +14,4 @@
- /test-leaseset-verify
- /test-log-stop
+@@ -27,3 +27,4 @@
+ /test-i2cp-stop
+ /test-bob-stop
  /test-keyring-revocation
 +/test-keyring-preload
 diff --git a/tests/Makefile b/tests/Makefile
-index a2913815..42ec8378 100644
+index 32ee92b5..4afb952a 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -10,7 +10,8 @@ TESTS = \
- 	test-gost test-gost-sig test-base-64 test-aeadchacha20poly1305 test-blinding \
- 	test-elligator test-eddsa test-aes test-ratchet-static-key test-leaseset-verify test-log-stop \
- 	test-new-session-replay test-ratchet-sync \
+@@ -26,7 +26,8 @@ TESTS = \
+ 	test-i2cp-session-id \
+ 	test-i2cp-stop \
+ 	test-bob-stop \
 -	test-keyring-revocation
 +	test-keyring-revocation \
 +	test-keyring-preload
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -87,6 +88,9 @@ test-new-session-replay: test-new-session-replay.cpp $(LIBI2PD)
- test-ratchet-sync: test-ratchet-sync.cpp $(LIBI2PD)
+@@ -144,6 +145,9 @@ test-bob-stop: test-bob-stop.cpp test-sock.h $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2
+ test-keyring-revocation: test-keyring-revocation.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)

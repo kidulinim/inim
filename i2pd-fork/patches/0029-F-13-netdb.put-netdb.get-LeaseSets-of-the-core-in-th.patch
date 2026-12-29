@@ -1,4 +1,4 @@
-From 49a52672ee8154d07dbf32f4a57b486402724b5f Mon Sep 17 00:00:00 2001
+From b04b2ebc2521bb1eb20e3e0951e040c0ac118e5d Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:06:47 +0000
 Subject: [PATCH] F-13: netdb.put, netdb.get: LeaseSets of the core in the
@@ -35,7 +35,7 @@ and what it asked for went into a destination's cache.
   cache; no hash and no record is logged.
 
 tests/test-netdb.cpp: ND1-ND19 against simulated floodfills;
-tests/test-tunnel-build-path.cpp: TP4. Over real tunnels: e1 stand, mode nd1.
+tests/test-tunnel-build-path.cpp: TP7, TP8. Over real tunnels: e1 stand, mode nd1.
 ---
  libi2pd/NetDb.cpp                |    8 +
  libi2pd/NetDb.hpp                |    3 +
@@ -43,7 +43,7 @@ tests/test-tunnel-build-path.cpp: TP4. Over real tunnels: e1 stand, mode nd1.
  libi2pd/RouterInfo.h             |   12 +
  libi2pd/Tunnel.cpp               |   16 +-
  libi2pd/Tunnel.h                 |    2 +
- libi2pd/TunnelPool.cpp           |   25 +-
+ libi2pd/TunnelPool.cpp           |   27 +-
  libi2pd/TunnelPool.h             |    9 +
  libi2pd_client/InimControl.cpp   |  132 +++-
  libi2pd_client/InimControl.h     |    7 +
@@ -53,17 +53,17 @@ tests/test-tunnel-build-path.cpp: TP4. Over real tunnels: e1 stand, mode nd1.
  tests/test-control.cpp           |    7 +-
  tests/test-netdb.cpp             |  973 ++++++++++++++++++++++++++
  tests/test-transit.cpp           |    9 +-
- tests/test-tunnel-build-path.cpp |   19 +-
- 17 files changed, 2563 insertions(+), 37 deletions(-)
+ tests/test-tunnel-build-path.cpp |   23 +-
+ 17 files changed, 2569 insertions(+), 37 deletions(-)
  create mode 100644 libi2pd_client/InimNetDb.cpp
  create mode 100644 libi2pd_client/InimNetDb.h
  create mode 100644 tests/test-netdb.cpp
 
 diff --git a/libi2pd/NetDb.cpp b/libi2pd/NetDb.cpp
-index aeb4b2f5..21fd2370 100644
+index bc4363a1..bab8fd4f 100644
 --- a/libi2pd/NetDb.cpp
 +++ b/libi2pd/NetDb.cpp
-@@ -1399,6 +1399,14 @@ namespace data
+@@ -1401,6 +1401,14 @@ namespace data
  		return res;
  	}
  
@@ -176,7 +176,7 @@ index 2f9c0ae5..980633cd 100644
  			mutable std::atomic<std::shared_ptr<RouterProfile> > m_Profile;
  #else
 diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
-index ea5cb16c..392f02a5 100644
+index e2a3bb5d..b36543e1 100644
 --- a/libi2pd/Tunnel.cpp
 +++ b/libi2pd/Tunnel.cpp
 @@ -497,6 +497,15 @@ namespace tunnel
@@ -224,7 +224,7 @@ index ea5cb16c..392f02a5 100644
  					{
  						ManageTunnelPools (ts);
 diff --git a/libi2pd/Tunnel.h b/libi2pd/Tunnel.h
-index 7be0efd9..a6de3985 100644
+index 0cb4351d..f03b372b 100644
 --- a/libi2pd/Tunnel.h
 +++ b/libi2pd/Tunnel.h
 @@ -249,6 +249,7 @@ namespace tunnel
@@ -244,10 +244,10 @@ index 7be0efd9..a6de3985 100644
  			i2p::util::Queue<std::shared_ptr<I2NPMessage> > m_Queue;
  			std::atomic<uint32_t> m_MaxNumTransitTunnels; // i2pd-hardened: changed at run time (web console, I2PControl)
 diff --git a/libi2pd/TunnelPool.cpp b/libi2pd/TunnelPool.cpp
-index 74d60c51..4165e92e 100644
+index 7e6544c5..dba1d502 100644
 --- a/libi2pd/TunnelPool.cpp
 +++ b/libi2pd/TunnelPool.cpp
-@@ -479,8 +479,25 @@ namespace tunnel
+@@ -490,13 +490,21 @@ namespace tunnel
  		}
  	}
  
@@ -259,8 +259,21 @@ index 74d60c51..4165e92e 100644
 +		tunnels.ManageTunnelPoolsSoon ();
 +	}
 +
+ 	// i2pd-hardened: tunnels of a pool are usually as old as each other, and were replaced
+ 	// 570 seconds after they were created. By then their LeaseSet was gone from the floodfills,
+ 	// for 20 to 50 seconds of every ten minutes; if a build failed, longer. Now one of them gets its
+ 	// successor in time, and with it the destination its next LeaseSet
+ 	void TunnelPool::RenewInboundTunnel (uint64_t ts)
+ 	{
+-		if (IsExploratory ()) return;
++		if (IsExploratory () || m_IsQuickBuild) return;
+ 		if (ts < m_NextRenewalTime && ts + 2*TUNNEL_POOL_RENEWAL_INTERVAL >= m_NextRenewalTime) return; // else the clock was adjusted
+ 		if (m_LocalDestination && m_LocalDestination->IsIdling ()) return;
+ 		std::shared_ptr<InboundTunnel> newest, oldest;
+@@ -533,6 +541,15 @@ namespace tunnel
  	void TunnelPool::ManageTunnels (uint64_t ts)
  	{
+ 		RenewInboundTunnel (ts);
 +		if (m_IsQuickBuild)
 +		{
 +			if (ts >= m_NextQuickBuildTime || ts + 2*TUNNEL_POOLS_MANAGE_INTERVAL < m_NextQuickBuildTime)
@@ -273,7 +286,7 @@ index 74d60c51..4165e92e 100644
  		if (ts > m_NextManageTime || ts + 2*TUNNEL_POOL_MANAGE_INTERVAL < m_NextManageTime) // in case if clock was adjusted
  		{
  			if (!m_LocalDestination || !m_LocalDestination->IsIdling ())
-@@ -582,9 +599,9 @@ namespace tunnel
+@@ -634,9 +651,9 @@ namespace tunnel
  			hop = tryClient ?
  				(m_IsHighBandwidth ?
  				 	i2p::data::netdb.GetHighBandwidthRandomRouter (prevHop, reverse, endpoint,
@@ -285,7 +298,7 @@ index 74d60c51..4165e92e 100644
  				i2p::data::netdb.GetRandomRouter (prevHop, reverse, endpoint, false);
  			if (hop)
  			{
-@@ -619,7 +636,7 @@ namespace tunnel
+@@ -671,7 +688,7 @@ namespace tunnel
              (i2p::context.IsLimitedConnectivity () && i2p::transport::transports.GetNumPeers () > 0))))
  		{
  			auto r = i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
@@ -294,7 +307,7 @@ index 74d60c51..4165e92e 100644
  			if (r && r->IsECIES () && (!r->HasProfile () || !r->GetProfile ()->IsBad ()) &&
  				(numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true))))) // first inbound must be published ipv4
  			{
-@@ -635,7 +652,7 @@ namespace tunnel
+@@ -687,7 +704,7 @@ namespace tunnel
  			if (!hop && !i) // if no suitable peer found for first hop, try already connected
  			{
  				LogPrint (eLogInfo, "Tunnels: Can't select first hop for a tunnel. Trying already connected");
@@ -304,10 +317,10 @@ index 74d60c51..4165e92e 100644
  			}
  			if (!hop)
 diff --git a/libi2pd/TunnelPool.h b/libi2pd/TunnelPool.h
-index c59074da..c662cf49 100644
+index b44ff56f..196bbb37 100644
 --- a/libi2pd/TunnelPool.h
 +++ b/libi2pd/TunnelPool.h
-@@ -95,6 +95,8 @@ namespace tunnel
+@@ -101,6 +101,8 @@ namespace tunnel
  			bool IsExploratory () const;
  			bool IsActive () const { return m_IsActive; };
  			void SetActive (bool isActive) { m_IsActive = isActive; };
@@ -316,10 +329,10 @@ index c59074da..c662cf49 100644
  			void DetachTunnels ();
  
  			int GetNumInboundTunnels () const { return m_NumInboundTunnels; };
-@@ -156,6 +158,13 @@ namespace tunnel
- 			std::mt19937 m_Rng; // for tunnel selection
- 			i2p::data::PeerOrdering m_InboundPeerOrdering, m_OutboundPeerOrdering;
- 
+@@ -165,6 +167,13 @@ namespace tunnel
+ 			uint64_t m_NextRenewalTime = 0; // in seconds, i2pd-hardened; tunnels' thread
+ 			int m_NumRenewalAttempts = 0; // i2pd-hardened; tunnels' thread
+ 			std::weak_ptr<InboundTunnel> m_RenewedTunnel; // i2pd-hardened; tunnels' thread
 +			// INIM fork F-13: the ordering keeps the peers of a pool that lives long at the same
 +			// places of its tunnels; for one pair of tunnels it only halves the choice
 +			i2p::data::PeerOrdering * GetPeerOrdering (bool isInbound)
@@ -1933,27 +1946,27 @@ index 00000000..86c0e2a2
 +
 +#endif
 diff --git a/tests/Makefile b/tests/Makefile
-index cf136f6d..a94c54f9 100644
+index fa81bf4b..f456d1a3 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -29,7 +29,8 @@ TESTS = \
+@@ -41,7 +41,8 @@ TESTS = \
+ 	test-i2cp-session-options \
+ 	test-allowlist-outbound \
  	test-outbound-pinned \
- 	test-open-hash \
- 	test-tunnel-build-path \
--	test-queue-wait
-+	test-queue-wait \
+-	test-open-hash
++	test-open-hash \
 +	test-netdb
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -186,6 +187,11 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
- test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+@@ -226,6 +227,11 @@ test-outbound-pinned: test-outbound-pinned.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIB
+ test-open-hash: test-open-hash.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork F-13: netdb.put and netdb.get, the search for the nearest floodfills and the
 +# control channel's operations against simulated floodfills (libi2pdclient)
-+test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
@@ -2984,27 +2997,26 @@ index 5b6cdaaa..e1becef1 100644
  
  	// T2
 diff --git a/tests/test-tunnel-build-path.cpp b/tests/test-tunnel-build-path.cpp
-index 4d90a379..53b29f75 100644
+index 2fcba278..f22a8588 100644
 --- a/tests/test-tunnel-build-path.cpp
 +++ b/tests/test-tunnel-build-path.cpp
-@@ -1,9 +1,10 @@
- // INIM fork patch 0027: what the first tunnels of a destination are built through
--// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP3). No network.
-+// (INIM docs/plans/p4-test-matrix.md, WP3 patch 6, rows TP1-TP4). No network.
- //  TP1) with exploratory tunnels: always one of these, however many other destinations
- //       have tunnels;
- //  TP2) without them: any there is (as i2pd does);
--//  TP3) exploratory tunnels that failed are not used.
-+//  TP3) exploratory tunnels that failed are not used;
-+//  TP4) the tunnels of one netdb.put or netdb.get (F-13) serve nobody else.
+@@ -9,7 +9,10 @@
+ //       number, also when two attempts get through;
+ //  TP5) a new tunnel that cannot be built is tried again every 15 s, twice with the same
+ //       routers, then with others; not one attempt before 450 s;
+-//  TP6) no such thing for exploratory tunnels.
++//  TP6) no such thing for exploratory tunnels;
++// and for INIM's fork (F-13):
++//  TP7) the tunnels of one netdb.put or netdb.get serve nobody else;
++//  TP8) they get no successors.
  #include <cassert>
- #include <iostream>
- #include <memory>
-@@ -74,6 +75,20 @@ int main ()
+ #include <cstdlib>
+ #include <filesystem>
+@@ -94,6 +97,20 @@ int main ()
  		assert (tunnels.GetNextInboundTunnel ()->IsEstablished () && tunnels.GetNextOutboundTunnel ()->IsEstablished ());
  	std::cout << "TP3) failed ones are not used" << std::endl;
  
-+	// TP4
++	// TP7
 +	auto own = NewPool (5);
 +	own->SetQuickBuild ();
 +	for (int i = 0; i < 300; i++)
@@ -3016,11 +3028,25 @@ index 4d90a379..53b29f75 100644
 +	}
 +	assert (!tunnels.GetNextInboundTunnel () && !tunnels.GetNextOutboundTunnel ());
 +	assert (own->GetNextInboundTunnel () && own->GetNextOutboundTunnel ());
-+	std::cout << "TP4) those of one operation on the network database: nobody else's" << std::endl;
++	std::cout << "TP7) those of one operation on the network database: nobody else's" << std::endl;
 +
- 	std::cout << "test-tunnel-build-path: all checks passed" << std::endl;
- 	return 0;
- }
+ 	// TP4: tunnels without hops are there as soon as they are asked for; they begin at our router,
+ 	// so it needs an identity
+ 	char dir[] = "/tmp/i2pd-tunnels-XXXXXX";
+@@ -179,9 +196,13 @@ int main ()
+ 		pool->RenewInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
+ 		tunnels.SetExploratoryPoolForTest (nullptr);
+ 		assert (nobody.num == 5);
++		pool->SetQuickBuild (); // TP8
++		pool->RenewInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
++		assert (nobody.num == 5);
+ 		pool->UnsetCustomPeerSelector ();
+ 		setTime (0);
+ 		std::cout << "TP6) exploratory tunnels: as before" << std::endl;
++		std::cout << "TP8) those of one operation: no successors" << std::endl;
+ 	}
+ 
+ 	std::filesystem::remove_all (dir);
 -- 
 2.43.0
 

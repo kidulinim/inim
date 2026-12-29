@@ -1,4 +1,4 @@
-From 36958dcba220841de07d90c13853088d50b9cde5 Mon Sep 17 00:00:00 2001
+From ba221c9adc558a84f5b6f91c9e6c5153afdd8691 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 02:37:08 +0700
 Subject: [PATCH] F-12: I2CP Encrypted LeaseSet2 built by the client with
@@ -39,9 +39,9 @@ tests/test-i2cp-els: L1-L10 (ingestion) and I1-I5 (I2CPDestination).
  libi2pd_client/I2CP.cpp |  56 +++++++++-
  libi2pd_client/I2CP.h   |   8 ++
  tests/.gitignore        |   1 +
- tests/Makefile          |   8 +-
+ tests/Makefile          |   7 +-
  tests/test-i2cp-els.cpp | 232 ++++++++++++++++++++++++++++++++++++++++
- 7 files changed, 413 insertions(+), 5 deletions(-)
+ 7 files changed, 412 insertions(+), 5 deletions(-)
  create mode 100644 tests/test-i2cp-els.cpp
 
 diff --git a/libi2pd/LeaseSet.cpp b/libi2pd/LeaseSet.cpp
@@ -190,7 +190,7 @@ index 77640443..d680e990 100644
  }
  }
 diff --git a/libi2pd_client/I2CP.cpp b/libi2pd_client/I2CP.cpp
-index 7952cd4d..17d38b4c 100644
+index 808e62c5..c08af5fa 100644
 --- a/libi2pd_client/I2CP.cpp
 +++ b/libi2pd_client/I2CP.cpp
 @@ -32,6 +32,7 @@ namespace client
@@ -277,10 +277,10 @@ index 7952cd4d..17d38b4c 100644
  		RequestQueuedLeaseSetUpdate ();
  	}
 diff --git a/libi2pd_client/I2CP.h b/libi2pd_client/I2CP.h
-index 68818d4a..dec5815b 100644
+index e1dec27a..1c4b3096 100644
 --- a/libi2pd_client/I2CP.h
 +++ b/libi2pd_client/I2CP.h
-@@ -38,6 +38,9 @@ namespace client
+@@ -39,6 +39,9 @@ namespace client
  	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
  	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
  	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
@@ -290,7 +290,7 @@ index 68818d4a..dec5815b 100644
  
  	const size_t I2CP_HEADER_LENGTH_OFFSET = 0;
  	const size_t I2CP_HEADER_TYPE_OFFSET = I2CP_HEADER_LENGTH_OFFSET + 4;
-@@ -108,6 +111,8 @@ namespace client
+@@ -109,6 +112,8 @@ namespace client
  			bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
  			const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override; // for 4 only
  			std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
@@ -299,7 +299,7 @@ index 68818d4a..dec5815b 100644
  
  		protected:
  
-@@ -142,6 +147,9 @@ namespace client
+@@ -143,6 +148,9 @@ namespace client
  			// requested again once the client has answered
  			std::atomic<bool> m_LeaseSetUpdatePending{false};
  			void RequestQueuedLeaseSetUpdate ();
@@ -310,28 +310,20 @@ index 68818d4a..dec5815b 100644
  			i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE> > m_I2NPMsgsPool;
  	};
 diff --git a/tests/.gitignore b/tests/.gitignore
-index 7e9e3284..ad63338a 100644
+index ca632f39..585a1292 100644
 --- a/tests/.gitignore
 +++ b/tests/.gitignore
-@@ -16,3 +16,4 @@
+@@ -29,3 +29,4 @@
  /test-keyring-revocation
  /test-keyring-preload
  /test-allowlist
 +/test-i2cp-els
 diff --git a/tests/Makefile b/tests/Makefile
-index cd3a68d9..39aaaada 100644
+index c302963d..c296ae96 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -4,6 +4,7 @@ CXXFLAGS += -Wall -Wno-unused-parameter -Wextra -pedantic -O0 -g -std=c++20 -D_G
- INCFLAGS += -I../libi2pd
- 
- LIBI2PD = ../libi2pd.a
-+LIBI2PDCLIENT = ../libi2pdclient.a
- 
- TESTS = \
- 	test-http-merge_chunked test-http-req test-http-res test-http-url test-http-url_decode \
-@@ -12,7 +13,8 @@ TESTS = \
- 	test-new-session-replay test-ratchet-sync \
+@@ -28,7 +28,8 @@ TESTS = \
+ 	test-bob-stop \
  	test-keyring-revocation \
  	test-keyring-preload \
 -	test-allowlist
@@ -340,13 +332,13 @@ index cd3a68d9..39aaaada 100644
  
  ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
  	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
-@@ -95,6 +97,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
+@@ -152,6 +153,10 @@ test-keyring-preload: test-keyring-preload.cpp $(LIBI2PD)
  test-allowlist: test-allowlist.cpp $(LIBI2PD)
  	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
  
 +# INIM fork F-12 (ADR-018): also exercises I2CPDestination (libi2pdclient)
-+test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
-+	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $^ $(LDLIBS)
++test-i2cp-els: test-i2cp-els.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
 +
  run: $(TESTS)
  	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done

@@ -242,10 +242,10 @@ jobs:
             build-essential libboost-dev libboost-program-options-dev \
             libssl-dev zlib1g-dev netcat-openbsd pkg-config strace
 
-      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened2 (pinned commit)
+      - name: Fetch clean i2pd-hardened 3.0.0.1-hardened3 (pinned commit)
         id: fetch
         env:
-          I2PD_COMMIT: a9e389b932193a6b1a562110e3a554b29f0c2719
+          I2PD_COMMIT: 1c416e1e5cb857eedc9f899d42deb95b06148fe9
         run: |
           set -o pipefail
           git clone -q https://github.com/kidulinim/i2pd-hardened.git i2pd-src

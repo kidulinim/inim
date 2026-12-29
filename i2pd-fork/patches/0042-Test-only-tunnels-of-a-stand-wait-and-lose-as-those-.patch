@@ -1,4 +1,4 @@
-From 52df0e981da807b80b66f63acc6bbd309c20aa26 Mon Sep 17 00:00:00 2001
+From 737def04054a534996a01c4aad64580b765bf496 Mon Sep 17 00:00:00 2001
 From: kidulinim <kidulinim@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 12:35:25 +0000
 Subject: [PATCH] Test only: tunnels of a stand wait and lose as those of the
@@ -41,9 +41,9 @@ running router's tunnels.
  libi2pd/Tunnel.cpp        |   7 +
  libi2pd/TunnelGateway.cpp |  15 ++
  libi2pd/TunnelGateway.h   |   6 +
- tests/Makefile            |   5 +
+ tests/Makefile            |   7 +-
  tests/test-path.cpp       | 368 ++++++++++++++++++++++++++++++++++++++
- 10 files changed, 942 insertions(+)
+ 10 files changed, 943 insertions(+), 1 deletion(-)
  create mode 100644 libi2pd/TestPath.cpp
  create mode 100644 libi2pd/TestPath.h
  create mode 100644 tests/test-path.cpp
@@ -61,7 +61,7 @@ index eaf97652..0f3b6e08 100644
  #endif
  
 diff --git a/libi2pd/NTCP2.cpp b/libi2pd/NTCP2.cpp
-index 02af8ab5..fd78741d 100644
+index a17178d5..11c0c481 100644
 --- a/libi2pd/NTCP2.cpp
 +++ b/libi2pd/NTCP2.cpp
 @@ -25,6 +25,9 @@
@@ -102,7 +102,7 @@ index 02af8ab5..fd78741d 100644
  		delete[] m_NextSendBuffer; m_NextSendBuffer = nullptr;
  
 diff --git a/libi2pd/NTCP2.h b/libi2pd/NTCP2.h
-index 49da4d5f..6c6e5dee 100644
+index 97f1b7ba..ede5119b 100644
 --- a/libi2pd/NTCP2.h
 +++ b/libi2pd/NTCP2.h
 @@ -248,6 +248,9 @@ namespace transport
@@ -642,7 +642,7 @@ index 00000000..c323b6fe
 +
 +#endif
 diff --git a/libi2pd/Tunnel.cpp b/libi2pd/Tunnel.cpp
-index 2bfd7352..2c067272 100644
+index 45df3592..6e77635a 100644
 --- a/libi2pd/Tunnel.cpp
 +++ b/libi2pd/Tunnel.cpp
 @@ -606,6 +606,10 @@ namespace tunnel
@@ -724,28 +724,30 @@ index 6fea4e86..50a9d7d1 100644
  }
  }
 diff --git a/tests/Makefile b/tests/Makefile
-index d063fcae..27d6506e 100644
+index 3f847981..f3a77c4d 100644
 --- a/tests/Makefile
 +++ b/tests/Makefile
-@@ -32,6 +32,7 @@ TESTS = \
- 	test-open-hash \
- 	test-tunnel-build-path \
- 	test-queue-wait \
-+	test-path \
- 	test-netdb \
+@@ -46,7 +46,8 @@ TESTS = \
  	test-hidden-router \
  	test-first-routers \
-@@ -205,6 +206,10 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
- test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
- 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 	test-network-changed \
+-	test-silent-path
++	test-silent-path \
++	test-path
+ 
+ ifneq (, $(findstring mingw, $(SYS))$(findstring windows-gnu, $(SYS))$(findstring cygwin, $(SYS)))
+ 	CXXFLAGS += -DWIN32_LEAN_AND_MEAN
+@@ -250,6 +251,10 @@ test-network-changed: test-network-changed.cpp $(LIBI2PD)
+ test-silent-path: test-silent-path.cpp $(LIBI2PDCLIENT) $(LIBI2PD) $(LIBI2PDLANG)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) -I../libi2pd_client $(LDFLAGS) -o $@ $< $(LINKCLIENT) $(LDLIBS)
  
 +# INIM fork patch 0042: what tunnels of a stand do to a message (E-13)
 +test-path: test-path.cpp ../libi2pd/TestPath.h $(LIBI2PD)
 +	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $< $(LIBI2PD) $(LDLIBS)
 +
- # INIM fork F-13: netdb.put and netdb.get, the search for the nearest floodfills and the
- # control channel's operations against simulated floodfills (libi2pdclient)
- test-netdb: test-netdb.cpp $(LIBI2PDCLIENT) $(LIBI2PD)
+ run: $(TESTS)
+ 	@for TEST in $(TESTS); do echo Running $$TEST; ./$$TEST ; done
+ 
 diff --git a/tests/test-path.cpp b/tests/test-path.cpp
 new file mode 100644
 index 00000000..d8228729

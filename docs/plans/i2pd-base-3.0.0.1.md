@@ -143,3 +143,48 @@ Local, Ubuntu 24.04, gcc 13.3, the pinned commit cloned from GitHub and the
   SD11 PASS, as in the run before with the same code.
 - The former series and the new one compared hunk by hunk (`git range-diff`):
   every hunk that is gone is in the base.
+
+## 2026-12-29: hardened3
+
+One dedicated change again, by the same rules. The fork now stands on
+`3.0.0.1-hardened3`, commit `1c416e1e5cb857eedc9f899d42deb95b06148fe9`, the release of
+the project's public build of the same day.
+
+**Why.** Thirteen corrections the fork had made since the last move were in the fork alone:
+every i2pd user needs them, and one of them is a security fault (`0038`). They were released
+in hardened3, each with a test that fails on the code of before; a copy of them here would
+have to be kept equal by hand. And six corrections of upstream's branch `openssl` come along.
+
+**The series: 38 patches become 27.** The numbers stay.
+
+| Patch | Now |
+|---|---|
+| `0027`, `0028`, `0030`, `0032`, `0033`, `0034`, `0036`, `0038`, `0039`, `0040`, `0041` | in the base |
+| `0026` | what is INIM's: a session of the core asks by no identity hash, and a contact's blinded key goes with its entry in the key ring. The map of these keys is the base's now, with a mutex of its own |
+| `0035` | without the order in which `NTCP2Server::Stop` ends things |
+| `0001`, `0014`, `0020`, `0024`, `0029` | the same; each also fits a test of the base to INIM's rules (UPSTREAM, "In the base") |
+| the others | the same, carried over |
+
+**What came from upstream**, and what it means here:
+
+| Commit | What | Here |
+|---|---|---|
+| `640f92a7`, `7ef6f67f` | a peer's next key is taken only when the present tagset has been used far enough, and one new tagset waits at a time; the old one ends when the first message comes over the new | the only change in the ratchet code. A contact's session comes to it after thousands of messages one way |
+| `8c84fee3` | the end of a session whose client makes no LeaseSet in time runs in the I2CP server's thread | the same thread that ends the others (`0041`'s reason) |
+| `a45a0000` | a router that is no floodfill answers a lookup of a RouterInfo with its own or a floodfill's only | `netdb.get` and a hidden router ask floodfills only |
+| `740c15b6`, `a8f38618` | the end of proxies on a reload; a stream that is deleted while it handles a packet | neither is in INIM's router: no proxies are built, and its streams run over datagrams |
+
+**The new tree against the one of before**, without comments: the lines of these six
+commits, the mutex of the blinded keys, and nothing else.
+
+**Tests of the client library** link it with all it refers to, as in the base. Without
+`libi2pdlang.a` the linker of Debian 13 made programs that did not start; Ubuntu's, on which
+CI runs, did not mind.
+
+### Criteria (fixed before the first CI run)
+
+| # | Criterion |
+|---|---|
+| BU6 | `build-i2pd-fork`, job `build`: the 27 patches apply with `git am` on the pinned commit, both images build, every unit test passes in both, with the base's `test-leaseset-request` and `test-router-info-age` added (V1 … V6) |
+| BU7 | jobs `e1` (36 modes, criteria unchanged) and `f10` (V9, V10) |
+| BU8 | `build-core`: every row of `p4-stand` with its criterion unchanged |
