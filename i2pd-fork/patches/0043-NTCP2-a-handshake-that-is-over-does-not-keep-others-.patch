@@ -1,0 +1,228 @@
+From e37259190c8205879fbc842176bef9a24f8988fd Mon Sep 17 00:00:00 2001
+From: kidulinim <kidulinim@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 15:06:47 +0000
+Subject: [PATCH 43/43] NTCP2: a handshake that is over does not keep others
+ from its address out
+
+INIM fork patch 0043.
+
+A router takes one incoming handshake at a time from an address. One that had ended,
+because the peer was gone or had said nothing for 10 s, stayed in that list until the
+next cleanup, every 28 to 33 s, and whoever came from the address meanwhile was refused:
+the same router started again, or another one behind the same NAT. Whoever is refused
+and has no other way to the router (SSU2) takes it for unreachable for up to 8 minutes.
+
+Seen in CI run 52527936931, row GF2: a router was stopped in the middle of a handshake,
+the next one was refused by one of the two floodfills it needed for its tunnels, and its
+destinations had no LeaseSet for five minutes.
+
+Now such a one makes room. One that is going on is not disturbed.
+
+tests/test-ntcp2-pending: PS1-PS3; without the change it fails at PS1. The fault is in
+upstream's 3.0.0.1 and in its branch openssl.
+---
+ libi2pd/NTCP2.cpp            |  22 ++++++-
+ libi2pd/NTCP2.h              |   1 +
+ tests/Makefile               |   5 ++
+ tests/test-ntcp2-pending.cpp | 107 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 133 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test-ntcp2-pending.cpp
+
+diff --git a/libi2pd/NTCP2.cpp b/libi2pd/NTCP2.cpp
+index fd78741d..ef80239e 100644
+--- a/libi2pd/NTCP2.cpp
++++ b/libi2pd/NTCP2.cpp
+@@ -2030,6 +2030,24 @@ namespace transport
+ 		}
+ 	}
+ 
++	// INIM fork patch 0043: one handshake at a time from an address, but one that is over does not
++	// count. It stayed here until the next cleanup, up to 33 seconds, and whoever came from its address
++	// meanwhile was refused: the same router started again, or another one behind the same NAT
++	bool NTCP2Server::AddPendingIncomingSession (const boost::asio::ip::address& address, std::shared_ptr<NTCP2Session> session)
++	{
++		auto it = m_PendingIncomingSessions.find (address);
++		if (it != m_PendingIncomingSessions.end ())
++		{
++			auto pending = it->second;
++			if (!pending->IsTerminated () && !pending->IsEstablished () &&
++				!pending->IsTerminationTimeoutExpired (i2p::util::GetSecondsSinceEpoch ())) return false;
++			m_PendingIncomingSessions.erase (it);
++			if (!pending->IsEstablished ()) pending->Terminate ();
++		}
++		m_PendingIncomingSessions.emplace (address, session);
++		return true;
++	}
++
+ 	void NTCP2Server::HandleAccept (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code& error)
+ 	{
+ 		if (!error && conn && m_IsReady)
+@@ -2041,7 +2059,7 @@ namespace transport
+ 				LogPrint (eLogDebug, "NTCP2: Connected from ", ep);
+ 				if (!i2p::transport::transports.IsInReservedRange(ep.address ()) && !i2p::transport::transports.IsBanned(ep.address ()))
+ 				{
+-					if (m_PendingIncomingSessions.emplace (ep.address (), conn).second)
++					if (AddPendingIncomingSession (ep.address (), conn))
+ 					{
+ 						conn->SetRemoteEndpoint (ep);
+ 						conn->ServerLogin (m_Version);
+@@ -2090,7 +2108,7 @@ namespace transport
+ 				    i2p::util::net::IsYggdrasilAddress (ep.address ())) &&
+ 				    !i2p::transport::transports.IsBanned(ep.address ()))
+ 				{
+-					if (m_PendingIncomingSessions.emplace (ep.address (), conn).second)
++					if (AddPendingIncomingSession (ep.address (), conn))
+ 					{
+ 						conn->SetRemoteEndpoint (ep);
+ 						conn->ServerLogin (i2p::util::net::IsYggdrasilAddress (ep.address ()) ? 2 : m_Version); // yggdrasil is always 2 for now
+diff --git a/libi2pd/NTCP2.h b/libi2pd/NTCP2.h
+index 6c6e5dee..b3df0a5b 100644
+--- a/libi2pd/NTCP2.h
++++ b/libi2pd/NTCP2.h
+@@ -321,6 +321,7 @@ namespace transport
+ 
+ 		private:
+ 
++			bool AddPendingIncomingSession (const boost::asio::ip::address& address, std::shared_ptr<NTCP2Session> session); // INIM fork patch 0043
+ 			void HandleAccept (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code& error);
+ 			void HandleAcceptV6 (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code& error);
+ 
+diff --git a/tests/Makefile b/tests/Makefile
+index 27d6506e..4b9b95ee 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -33,6 +33,7 @@ TESTS = \
+ 	test-tunnel-build-path \
+ 	test-queue-wait \
+ 	test-path \
++	test-ntcp2-pending \
+ 	test-netdb \
+ 	test-hidden-router \
+ 	test-first-routers \
+@@ -206,6 +207,10 @@ test-tunnel-build-path: test-tunnel-build-path.cpp $(LIBI2PD)
+ test-queue-wait: test-queue-wait.cpp $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+ 
++# INIM fork patch 0043: a handshake that is over does not keep others from its address out
++test-ntcp2-pending: test-ntcp2-pending.cpp $(LIBI2PD)
++	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
++
+ # INIM fork patch 0042: what tunnels of a stand do to a message (E-13)
+ test-path: test-path.cpp ../libi2pd/TestPath.h $(LIBI2PD)
+ 	$(CXX) $(CXXFLAGS) $(NEEDED_CXXFLAGS) $(INCFLAGS) $(LDFLAGS) -o $@ $< $(LIBI2PD) $(LDLIBS)
+diff --git a/tests/test-ntcp2-pending.cpp b/tests/test-ntcp2-pending.cpp
+new file mode 100644
+index 00000000..8cdce5b9
+--- /dev/null
++++ b/tests/test-ntcp2-pending.cpp
+@@ -0,0 +1,107 @@
++// INIM fork patch 0043: one NTCP2 handshake at a time from an address, and one that is over does
++// not stand in the way of the next. On the loopback interface.
++//  PS1) the peer closes in the middle of its handshake: the next connection from its address is
++//       taken at once, ten times one after another (before: refused for up to 33 s);
++//  PS2) while a handshake is going on another one from the same address is refused, the first
++//       one is not disturbed;
++//  PS3) a peer that says nothing for the time a handshake may take (10 s) makes room.
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <iostream>
++#include <string>
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#include "Config.h"
++#include "FS.h"
++#include "Log.h"
++#include "NetDb.hpp"
++#include "RouterContext.h"
++#include "Timestamp.h"
++#include "Transports.h"
++
++static int g_Checks = 0;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x << std::endl; _exit (1); } g_Checks++; } while (0)
++
++static uint16_t g_Port;
++
++static int Connect ()
++{
++	int fd = socket (AF_INET, SOCK_STREAM, 0);
++	sockaddr_in addr;
++	memset (&addr, 0, sizeof (addr));
++	addr.sin_family = AF_INET;
++	addr.sin_port = htons (g_Port);
++	addr.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
++	CHECK (!connect (fd, (sockaddr *)&addr, sizeof (addr)));
++	return fd;
++}
++
++static bool IsClosed (int fd, int ms) // by the router, within this time
++{
++	pollfd p = { fd, POLLIN, 0 };
++	uint8_t b;
++	return poll (&p, 1, ms) > 0 && recv (fd, &b, 1, 0) <= 0;
++}
++
++int main ()
++{
++	char dir[] = "/tmp/inim-pending-XXXXXX";
++	std::string d = mkdtemp (dir), datadir = "--datadir=" + d, seed = "--reseed.zipfile=" + d + "/none.zip"; // nothing is asked of the clearnet
++	const char * argv[] = { "test", datadir.c_str (), seed.c_str (), "--reseed.threshold=0", "--address4=127.0.0.1" };
++	i2p::config::Init ();
++	i2p::config::ParseCmdline (sizeof (argv)/sizeof (argv[0]), (char **)argv);
++	i2p::config::Finalize ();
++	i2p::fs::DetectDataDir (d, false);
++	i2p::fs::Init ();
++	i2p::log::Logger ().SetLogLevel ("none");
++	i2p::context.Init ();
++	i2p::transport::InitTransports ();
++	i2p::transport::transports.SetCheckReserved (false);
++	i2p::data::netdb.Start ();
++	i2p::transport::transports.Start (true, false);
++	CHECK (i2p::transport::transports.IsBoundNTCP2 ());
++	for (auto& a: *i2p::context.GetRouterInfo ().GetAddresses ())
++		if (a && a->IsNTCP2 () && a->port) g_Port = a->port;
++	CHECK (g_Port);
++
++	uint8_t part[20] = {}; // of a SessionRequest, 64 bytes at least
++	// PS1
++	for (int i = 0; i < 10; i++)
++	{
++		int fd = Connect ();
++		CHECK (send (fd, part, sizeof (part), MSG_NOSIGNAL) == sizeof (part));
++		CHECK (!IsClosed (fd, 100));
++		close (fd);
++		usleep (50000); // the router has seen it
++	}
++	std::cout << "PS1) ten that break off: the next one is taken at once" << std::endl;
++
++	// PS2
++	int first = Connect ();
++	CHECK (!IsClosed (first, 100));
++	for (int i = 0; i < 3; i++)
++	{
++		int fd = Connect ();
++		CHECK (IsClosed (fd, 2000));
++		close (fd);
++	}
++	CHECK (!IsClosed (first, 100));
++	std::cout << "PS2) no second one beside one that is going on" << std::endl;
++
++	// PS3
++	i2p::util::AdjustTimeOffset (12);
++	int fd = Connect ();
++	CHECK (!IsClosed (fd, 200) && IsClosed (first, 2000));
++	close (fd); close (first);
++	std::cout << "PS3) one that says nothing for too long makes room" << std::endl;
++
++	i2p::transport::transports.Stop ();
++	i2p::data::netdb.Stop ();
++	std::filesystem::remove_all (d);
++	std::cout << "test-ntcp2-pending: all checks passed (" << g_Checks << ")" << std::endl;
++	return 0;
++}
+-- 
+2.43.0
+

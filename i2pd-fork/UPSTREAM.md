@@ -138,6 +138,9 @@ A patch keeps its number for good; a missing number is in the base (below).
   unit test. Not for upstream. On a rebase: every tunnel message has to pass
   `TunnelGateway::SendBuffer`, and an NTCP2 frame counts as sent in
   `NTCP2Session::HandleNextFrameSent` alone.
+- `0043` — an NTCP2 handshake that is over does not keep others from its address out; unit
+  test. The fault is in upstream's 3.0.0.1 and in its branch `openssl` of 2026-12-28; belongs
+  in i2pd-hardened.
 
 Each patch builds on its own on top of the previous ones and is covered by a
 test.
