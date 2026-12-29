@@ -8,7 +8,7 @@
 #   C1  test.log: every criteria test of docs/plans/p2-test-matrix.md,
 #       docs/plans/e0-test-matrix.md, docs/plans/p3-test-matrix.md and the
 #       rows of docs/plans/p4-test-matrix.md that run without the stand (V1,
-#       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU15, EN1 … EN9, LK1 … LK6,
+#       V2, U3, W1 … W5, W9, W10, N1 … N7, T1 … T5, TU1 … TU17, EN1 … EN9, LK1 … LK6,
 #       RT1 … RT6, CU1 … CU6, OF1 … OF7, RQ1, RF1, HL1 … HL4, IR1, MG1, MG2,
 #       CR1 … CR9, RV1, BF1, BF2, BK1 … BK4, BX1 … BX16, CR10,
 #       LN1 … LN4, NB1 … NB10, RU1 … RU6, NU1 … NU13;
@@ -56,7 +56,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=752
+MIN_TESTS=754
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -217,6 +217,8 @@ republished_after_midnight
 close_and_timeouts
 remote_in_refusals
 a_session_the_router_does_not_know
+a2_does_not_wait_for_the_router
+it_ends_with_the_transport
 n1_contact_codec
 n2_contact_signatures
 n3_contact_vectors

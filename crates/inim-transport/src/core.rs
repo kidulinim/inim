@@ -326,6 +326,9 @@ pub struct Core {
     // order
     queue: VecDeque<Action>,
     busy: Option<Busy>,
+    /// A2 is in the queue: what is before it and waits for the router is of no
+    /// use any more, and the router may never come back.
+    ending: bool,
     // sends
     lookups: BTreeMap<u32, DestHash>,
     parked: BTreeMap<DestHash, Vec<(Kind, Vec<u8>)>>,
@@ -386,6 +389,7 @@ impl Core {
             midnight_at: None,
             queue: VecDeque::new(),
             busy: None,
+            ending: false,
             lookups: BTreeMap::new(),
             parked: BTreeMap::new(),
             lookup_failed_at: BTreeMap::new(),
@@ -468,6 +472,7 @@ impl Core {
         let mut out = Vec::new();
         match input {
             Input::Action(a) => {
+                self.ending |= a.kind() == ActionKind::A2;
                 self.queue.push_back(a);
             }
             Input::Connected { router_date_ms } => self.on_connected(now, router_date_ms, &mut out),
@@ -1136,6 +1141,10 @@ impl Core {
                         Conn::Connecting | Conn::CreatingSince { .. } | Conn::Restoring { .. }
                     );
                     if (!self.ever_up || transient) && self.conn != Conn::Closed {
+                        if self.ending {
+                            self.queue.pop_front();
+                            continue;
+                        }
                         // waits for A1, or for the few milliseconds of a
                         // (re)connection; while the router is away (Down)
                         // it is dropped below (the frame layer retries)
@@ -1154,7 +1163,7 @@ impl Core {
                     return;
                 }
                 ActionKind::A4 | ActionKind::A5 | ActionKind::A6 => {
-                    if self.conn == Conn::Closed {
+                    if self.conn == Conn::Closed || (self.ending && !up) {
                         self.queue.pop_front();
                         continue;
                     }

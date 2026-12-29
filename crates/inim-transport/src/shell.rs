@@ -177,6 +177,7 @@ pub async fn run(
     let mut io: Option<Io> = None;
     let mut outs: VecDeque<Output> = core.handle(now_ms(), Input::Tick).into();
     let dest = *core.hash();
+    let mut dropped = false;
     loop {
         while let Some(o) = outs.pop_front() {
             let more = match o {
@@ -241,10 +242,11 @@ pub async fn run(
             None => (None, None),
         };
         let input = tokio::select! {
-            a = actions.recv() => match a {
-                Some(a) => Input::Action(a),
+            // from a closed channel `None` comes at once, again and again
+            a = actions.recv(), if !dropped => {
+                dropped = a.is_none();
                 // the transport was dropped: close this Destination
-                None => Input::Action(Action::CloseDestination { id: core.id() }),
+                Input::Action(a.unwrap_or(Action::CloseDestination { id: core.id() }))
             },
             m = recv_i2cp(i) => match m {
                 Ok(m) => Input::Router(m),
@@ -272,5 +274,49 @@ fn flush(core: &mut Core, stats: &Mutex<BTreeMap<&'static str, u64>>) {
         for (k, v) in s {
             *g.entry(k).or_default() += v;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inim_transport_api::{DestKeys, ENC_TYPE_X25519, Role, SecretEncKey};
+    use zeroize::Zeroizing;
+
+    /// TU17: the transport is dropped while there is no router and something
+    /// waits for one: the task of the Destination ends with it. It went round
+    /// for ever once, and each time it kept one more action.
+    #[tokio::test]
+    async fn it_ends_with_the_transport() {
+        let nobody = std::path::PathBuf::from("/nonexistent/router");
+        let cfg = Arc::new(Config {
+            i2cp: nobody.clone(),
+            control: nobody,
+            session_options: BTreeMap::new(),
+        });
+        let keys = DestKeys {
+            seed: Zeroizing::new([1; 32]),
+            crypto: Zeroizing::new([2; 32]),
+            padding: [3; 32],
+            ls_keys: vec![SecretEncKey {
+                enc_type: ENC_TYPE_X25519,
+                key: Zeroizing::new([4; 32]),
+            }],
+        };
+        let core = Core::new(7, Role::Lane { n: 1 }, keys, BTreeMap::new());
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (events, _heard) = mpsc::unbounded_channel();
+        let wait = Action::SetAllowlist {
+            id: 7,
+            version: 1,
+            statics: vec![[9; 32]],
+        };
+        tx.send(wait).expect("sent");
+        let task = tokio::spawn(run(core, cfg, rx, events, Arc::default()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished());
+        drop(tx);
+        let end = tokio::time::timeout(Duration::from_secs(5), task).await;
+        end.expect("it goes on").expect("no panic");
     }
 }

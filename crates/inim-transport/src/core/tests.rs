@@ -967,6 +967,34 @@ fn close_and_timeouts() {
     );
 }
 
+/// TU16: A2 while the router is away, or has never been there. What waits for it
+/// is given up, and the Destination ends at once: the router may not come back.
+#[test]
+fn a2_does_not_wait_for_the_router() {
+    for lost in [false, true] {
+        let mut h = H::new(Role::Lane { n: 1 });
+        if lost {
+            h.connect();
+            h.feed(Input::Lost);
+        }
+        h.act(Action::SetAllowlist {
+            id: 7,
+            version: 1,
+            statics: vec![[9; 32]],
+        });
+        h.act(Action::SetCredential {
+            id: 7,
+            remote: remote(20),
+            key: Zeroizing::new([5; 32]),
+        });
+        h.send(remote(20).hash(), Kind::D3, b"x");
+        assert!(!h.closed && !h.core.queue.is_empty());
+        h.act(Action::CloseDestination { id: 7 });
+        assert!(h.closed && h.core.queue.is_empty(), "lost {lost}");
+        assert!(h.core.creds.is_empty());
+    }
+}
+
 fn refused_remotes(ev: &[Event]) -> Vec<(ActionKind, Refusal, Option<DestHash>)> {
     ev.iter()
         .filter_map(|e| match e {
