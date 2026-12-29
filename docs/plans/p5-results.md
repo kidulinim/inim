@@ -998,7 +998,8 @@ rows as they are had been green.)
 
 ## An answer to a message
 
-**Status:** implemented 2026-12-29 (second expert), on P5.6; CI run pending. The
+**Status:** **complete** 2026-12-29 (second expert), on P5.6; CI run of record
+[52547555944](https://github.com/kidulinim/inim/actions/runs/52547555944). The
 node's part alone: `reply_tags`, `reply_to`, and the check in
 `Node::send_app_event`. No migration: the tags are in the event that is stored
 anyway. The API's `reply_to` is L3's. Rows RP1 … RP5; seven mutations, all killed.

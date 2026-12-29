@@ -715,7 +715,8 @@ harm to a program that is told of one text and stops (M265); the row that reads
 
 ## P6.6 — an agent alone, over two real routers
 
-**Status:** implemented 2026-12-29 on P6.5; CI run pending. It is to close
+**Status:** **complete** 2026-12-29, on P6.5; CI run of record
+[52565877496](https://github.com/kidulinim/inim/actions/runs/52565877496). It closes
 AC-MVP-09, and Phase 6 with it.
 
 ### What is shown
@@ -802,7 +803,8 @@ forgets the process, and UA6 finds it.
 
 ## A text that answers a message
 
-**Status:** implemented 2026-12-29, with P6.6; CI run pending. The node's part is
+**Status:** **complete** 2026-12-29, with P6.6; CI run of record
+[52565877496](https://github.com/kidulinim/inim/actions/runs/52565877496). The node's part is
 the second expert's ([p5-results.md](p5-results.md), "An answer to a message").
 
 | Part | Change |

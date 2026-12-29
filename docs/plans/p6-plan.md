@@ -1,10 +1,10 @@
 # Phase 6 plan — Agent API, rights, approvals, MCP
 
-**Status:** plan (Phase 6 author, 2026-12-24), agreed with the first and the
+**Status:** done 2026-12-29; plan (Phase 6 author, 2026-12-24), agreed with the first and the
 second expert (2026-12-25, their corrections worked in); **P6.1 complete** (CI
 run 51695187946), **P6.2a** (51812659886), **P6.2b** (51832974688) **and P6.3**
 (52190418114) **complete**, **P6.4 and P6.5**
-(52448860439) **complete**.
+(52448860439) **and P6.6** (52565877496) **complete**.
 Spec v0.12 §13 Phase 6, §10.2 … §10.5, §11, §15.1, §15.3.
 The decisions and their reasons: [ADR-015](../adr/ADR-015-agent-api.md).
 Criteria go into [`p6-test-matrix.md`](p6-test-matrix.md) before each patch's
@@ -72,7 +72,7 @@ found by the expert named, and measured again here.
 | **P6.3b an agent with contacts of its own** (**complete**) | the scope *own*, `auto_accept` for agents when the owner allows it for the profile | P6.3a | its part of AC-MVP-09 |
 | **P6.4 schema and freeze** — **complete** (CI run 52448860439) | JSON Schema in the repository and in `describe`, API version 1 frozen, `inim agent` over stdio, `docs/agent-guide.md`, a page of messages after a cursor, a failed message sent again (`Node::send_again`), limits by size, fuzzing of requests (§15.2). It stands on P5.5, whose methods, fields and events are in version 1 from the start | P6.3b | AC-P6-D01, D02, D08 |
 | **P6.5 MCP** — **complete** (CI run 52448860439) | crate `inim-mcp`: eleven tools over standard input and output; `inim` shows what nobody sees in a text; the part on MCP in the guide | P6.4 | AC-P6-D09, AC-T-26 |
-| **P6.6 unattended** | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
+| **P6.6 unattended** — **complete** (CI run 52565877496) | an agent alone from invitation to conversation, over two real routers | P6.5, the stand (first expert), P5.6 | AC-MVP-09 |
 
 The order is the first expert's, with P6.2 and P6.3 in two parts each: sending
 once and only once does not wait for the event rows, nor what waits for a yes
