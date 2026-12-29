@@ -787,3 +787,54 @@ inim-mcp --token-file FILE [--socket PATH | --profile DIR]
   it has, and the model mends its call.
 - A test that starts `inim-mcp` from another crate finds it beside `inimd`:
   `cargo test --workspace` builds it, since it has tests of its own.
+
+## 14. P6.6 — design
+
+An agent alone: rows UA1 … UA8. No method, no migration, nothing in the node or
+in `inimd`; if a row finds something, it is mended by whose code it is.
+
+**The programs are the ones we give to others**, not ones written for the test:
+the program of the guide word for word, cut out of the file as rows SF20 do it;
+`inim agent`, `inim --token-file` and `inim-mcp`. Only where a model would be
+there is a script, since a model costs an account and is another one every day.
+The script does what the instructions of `inim-mcp` say, and starts the server
+again when that has ended, as programs with a model do.
+
+**What starts them again** (ADR-015 §15): the guide gets two units for systemd, one
+for `inimd`, one for a program. The test takes the command lines from there and
+does what systemd does by them, so that what is shown is what people are told to
+use. `systemd-analyze verify` reads both.
+
+### Files
+
+| File | New or changed | Holds |
+|---|---|---|
+| `docs/agent-guide.md` | changed | "What starts it again": the units, and why they are as they are |
+| `inimd/tests/e2e_agent.rs` | new | rows UA1 … UA7 |
+| `inimd/tests/programs/mod.rs` | new | the programs as others run them: the blocks and the units of the guide, a home directory, a service, a shell, what stands in for a model |
+| `inimd/tests/guide.rs` | changed | row `sf20_the_units` |
+| `inimd/tests/real_net.rs` | changed | step RN15 |
+| `inim-mcp/tests/client/mod.rs` | changed | a call that survives the end of the server |
+| `ci/p4-stand.sh` | changed | part `agent` |
+| `ci/wp6-audit.py` | changed | the rules for the programs, one line for all rules (UA8), more to its selftest |
+| `ci/p4-evidence.sh` | changed | check P20 |
+| `.github/workflows/build-core.yml`, `real-net.yml` | changed | the part's job; the two programs are built for RN15 |
+
+### Traps
+
+- **Nobody can ask `inimd` for its pid:** only the owner is told, and the owner's
+  token is not used. All processes are looked up below the test's own, past their
+  tracers, and that `inimd` is there is read in its log.
+- **A program that is killed leaves `inim agent` behind** for as long as its last
+  call lasts, up to a minute. It does no harm: its connection is one of eight, and
+  what it asked for is asked again under the same key.
+- **systemd stops all processes of a unit at once** if it is not told otherwise:
+  the router would be gone before `inimd` has closed its Destinations. Hence
+  `KillMode=mixed`.
+- **A tracer that runs as root cannot be killed from the test**, only what it
+  follows. So nothing waits for a tracer without end, also when a row has failed.
+- **Two routers that start at the same moment** at the same address: a floodfill
+  takes one new connection from an address at a time. In the last failure of UA5
+  both do; the limit of the row allows for it.
+- The `state` of a text says whether it left. Whether it is there says the
+  `delivery` of its recipient.

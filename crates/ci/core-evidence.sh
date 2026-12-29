@@ -60,7 +60,7 @@ SHA="${SHA:-$(git rev-parse HEAD)}"
 OVERALL="${OVERALL:-unconfirmed}"
 RUN_URL="${RUN_URL:-}"
 PUSH="${PUSH:-1}"
-MIN_TESTS=773
+MIN_TESTS=774
 DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 CRITERIA="
@@ -717,6 +717,7 @@ sf19_calls_after_the_schema
 sf20_the_calls
 sf20_the_commands
 sf20_the_program
+sf20_the_units
 sf21_the_guide
 sf22_cli
 mc1_both_ages

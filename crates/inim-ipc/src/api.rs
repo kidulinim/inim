@@ -160,7 +160,7 @@ const MESSAGE: Ty = Shape(&Shape {
         must(
             "state",
             Word(&["delivered", "sent", "invalidated"]),
-            "`invalidated`: written on a branch of the group that lost; it does not count, unless `message.restored` says so",
+            "`delivered`: it came; `sent`: this profile wrote it, and who has it stands in `delivery`; `invalidated`: written on a branch of the group that lost; it does not count, unless `message.restored` says so",
         ),
         must(
             "text",

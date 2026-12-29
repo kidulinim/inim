@@ -16,7 +16,12 @@ rules for a router on the stand) and adds what that script did not need:
   - the order on each I2CP connection of inimd: a contact's address is looked
     up before the first datagram goes out (WA5). For it strace records the
     first five bytes of what is written (-s 5): of an I2CP frame, which inimd
-    writes one at a time, its length and its type.
+    writes one at a time, its length and its type;
+  - for an agent alone (Phase 6 patch P6.6, row UA8 of
+    docs/plans/p6-test-matrix.md) the rules for its programs: `inim` and
+    `inim-mcp` talk to the inimd.sock of their profile and to nothing else, and
+    start no other program; the program of docs/agent-guide.md starts `inim`
+    and has no socket at all.
 
 strace is run as crates/ci/p4-stand.sh part wp6 does it: the network calls of
 E-9 and io_uring_setup, execve, clone, clone3, fork, vfork, and rseq. rseq is
@@ -28,9 +33,14 @@ network, would stay like that for good (its start took 64 s instead of 2 s).
 usage:
   wp6-audit.py stand --router BIN --inimd BIN --stand-ports P,P,P,P
                --floodfill LOG [--floodfill LOG] --out FILE
-               NAME=PROFILE=TRACE[,TRACE...]:INIMD_RUNS/ROUTER_RUNS ...
+               NAME=PROFILE=TRACE[,TRACE...]:INIMD_RUNS/ROUTER_RUNS[/USED] ...
       appends 'WP6 WAn PASS|FAIL <facts>' to FILE; samples of violations go to
-      stdout. Exit 0 when all five pass
+      stdout. Exit 0 when all five pass. USED: on so many I2CP connections at
+      least a datagram went out; if it is not given, as many as routers ran
+               --programs DIR --program BIN --inim BIN --inim-mcp BIN --row ROW
+      also the programs, whose traces are DIR/NAME.<which>.<run>.strace (those
+      of inimd in there are left out), and one line in place of five:
+      'ROW PASS|FAIL <facts of all>'. NAME=PROFILE alone: only its programs
   wp6-audit.py selftest
 stdlib only.
 """
@@ -249,6 +259,78 @@ def classify_router(ln, own_port, peers, profile):
     return e9.classify_stand(ln.ev, own_port, peers, own)
 
 
+def classify_program(ln, socket):
+    """The class of a call of `inim` or `inim-mcp`: threads, and the socket of
+    its inimd."""
+    c, ev = ln.call, ln.ev
+    if c in SPAWN:
+        return "thread" if "CLONE_THREAD" in ln.args else f"violation:{c} {ln.args[:80]}"
+    if ev is None:
+        return f"violation:{c} {ln.args[:80]}"
+    if c == "socket":
+        m = e9.SOCKET_ARGS.match(ev.args)
+        fam = m.group(1) if m else ev.args[:40]
+        return "socket_unix" if fam == "AF_UNIX" else f"violation:socket {fam}"
+    if c == "connect":
+        there = [(a[0], a[1]) for a in ev.addrs]
+        return "to_inimd" if there == [("AF_UNIX", socket)] else f"violation:connect {there}"
+    if c in ("bind", "listen", "accept", "accept4") or ev.addrs or not ev.fd_kind.startswith("UNIX"):
+        return f"violation:{c} {ev.fd_kind} {ev.addrs}"
+    return "unix_data"
+
+
+def classify_starter(ln, ours):
+    """The class of a call of the program of the guide: it starts `inim`."""
+    if ln.call in SPAWN:
+        return "spawn"
+    m = EXEC_PATH.match(ln.args) if ln.call == "execve" else None
+    return "starts_inim" if m and m.group(1) in ours else f"violation:{ln.call} {ln.args[:80]}"
+
+
+def audit_programs(traces, program, inim, mcp):
+    """traces: [(trace name, lines, the socket of its inimd)]. Whether the
+    rules hold, facts, samples of violations."""
+    count, samples, kinds = {}, [], {program: "program", inim: "inim", mcp: "inim-mcp"}
+    runs = {k: 0 for k in kinds.values()}
+    whole = silent = unknown = 0
+    for tname, lines, socket in traces:
+        st, groups = {}, {}
+        calls = read(lines, st)
+        whole += st["lines"] == st["calls"] + st["joined"] + st["rseq"] + st["other"] and st["calls"] > 0
+        pr = Programs(calls)
+        for c in calls:
+            begun = c.call == "execve" and c.result.startswith("0")
+            # the call that starts a program is its parent's
+            path, run = pr.at(c.tid, c.n - 1 if begun else c.n)
+            if path is None and begun and c.tid == pr.first:
+                continue                    # the tracer starting it
+            groups.setdefault((path, run), []).append(c)
+        # also those that made no other call that is recorded
+        for tid, ex in pr.execs.items():
+            for n, path in ex:
+                groups.setdefault((path, (tid, n)), [])
+        for (path, _), cs in groups.items():
+            kind = kinds.get(path)
+            if kind is None:
+                unknown += 1
+                samples.append(f"{tname}: another program {path} | {cs[0].raw[:200] if cs else ''}")
+                continue
+            runs[kind] += 1
+            of = [classify_starter(c, (inim,)) if kind == "program" else classify_program(c, socket) for c in cs]
+            silent += ("starts_inim" if kind == "program" else "to_inimd") not in of
+            for c, k in zip(cs, of):
+                if k.startswith("violation:"):
+                    samples.append(f"{tname}: {kind}: {k[10:]} | {c.raw[:220]}")
+                    k = "violations"
+                count[k] = count.get(k, 0) + 1
+    bad = count.pop("violations", 0)
+    ok = (not bad and not unknown and not silent and whole == len(traces) and all(runs.values()))
+    facts = (f"{len(traces)} traces, read to the end {whole}: {' '.join(f'{k}={n}' for k, n in runs.items())} "
+             f"other programs {unknown}, violations={bad}, without a word to inimd {silent}; "
+             f"{' '.join(f'{k}={v}' for k, v in sorted(count.items()))}")
+    return ok, facts, samples
+
+
 def tcp_listeners(calls):
     out = set()
     for c in calls:
@@ -336,7 +418,9 @@ def stores(path):
 
 def rows(res, floodfills, want):
     """The five rows from the audit: (row, ok, facts). want: {name: (inimd
-    runs, router runs)} the test made."""
+    runs, router runs[, connections with datagrams at least])} the test made."""
+    used_at_least = {n: w[-1] for n, w in want.items()}
+    want = {n: w[:2] for n, w in want.items()}
     c = res["count"]
     out = []
     acc_ok = all(s["lines"] == s["calls"] + s["joined"] + s["rseq"] + s["other"] and s["calls"] > 0
@@ -366,9 +450,10 @@ def rows(res, floodfills, want):
                 + f"; LeaseSets not encrypted {bad}"))
     used = [x for x in res["i2cp"] if x[2] > 0]
     late = [x for x in used if not x[3]]
-    # every run of a router has at least one connection a datagram went out on
+    # every run of a router has at least one connection a datagram went out on,
+    # if the test does not say that some ran for too short a time
     per = {n: sum(1 for x in used if x[0].startswith(n + ".")) for n in want}
-    out.append(("WA5", not late and res["unread"] == 0 and all(per[n] >= want[n][1] for n in want),
+    out.append(("WA5", not late and res["unread"] == 0 and all(per[n] >= used_at_least[n] for n in want),
                 f"I2CP connections {len(res['i2cp'])}, with datagrams {len(used)} "
                 f"({' '.join(f'{n} {k}' for n, k in sorted(per.items()))}); lookups {sum(x[1] for x in res['i2cp'])}, "
                 f"datagrams {sum(x[2] for x in res['i2cp'])}; first datagram before a lookup on {len(late)}; "
@@ -433,6 +518,34 @@ def run_self(extra=(), at=None, drop=None):
     res = audit([("alice", P, [("alice.1", lines)])], R, D, {20111, 20112})
     ff = [{"RouterInfo": 3, "LeaseSet2 of type 5": 2}]
     return res, {r: (ok, f) for r, ok, f in rows(res, ff, {"alice": (1, 1)})}
+
+
+def programs_self(extra=(), drop=None, only=None):
+    """A program (30) that starts `inim` (31, thread 32), and `inim-mcp` (41,
+    thread 42), each in a trace of its own. extra: more calls at the end; drop:
+    a thread and how its call begins that is left out."""
+    program, inim, mcp, sock = "/usr/bin/python3", "/opt/inim", "/opt/inim-mcp", P + "/inimd.sock"
+
+    def talks(tid, path):
+        return [(tid, f'execve("{path}", [""...], 0x7ff /* 2 vars */) = 0'),
+                (tid, "rseq(0x7f1, 0x20, 0, 0x53053053) = 0"),
+                (tid, "socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0) = 3<UNIX-STREAM:[800]>"),
+                (tid, f'connect(3<UNIX-STREAM:[800]>, {{sa_family=AF_UNIX, sun_path="{sock}"}}, 24) = 0'),
+                (tid, "clone3({flags=CLONE_VM|CLONE_THREAD, exit_signal=0}, 88) = " + str(tid + 1)),
+                (tid + 1, "rseq(0x7f2, 0x20, 0, 0x53053053) = 0"),
+                (tid + 1, 'sendto(3<UNIX-STREAM:[800->801]>, "{\\"jso"..., 90, MSG_NOSIGNAL, NULL, 0) = 90')]
+    first = [(30, f'execve("{program}", [""...], 0x7ff /* 2 vars */) = 0'),
+             (30, "rseq(0x7f1, 0x20, 0, 0x53053053) = 0"),
+             (30, "vfork( <unfinished ...>")] + talks(31, inim) + [(30, "<... vfork resumed>) = 31")]
+    traces = []
+    for name, calls in (("alice.bot.1", first), ("bob.mcp.1", talks(41, mcp))):
+        if only and only not in calls[0][1]:
+            continue
+        tids = {tid for tid, _ in calls}
+        calls = [c for c in calls if drop is None or c[0] != drop[0] or not c[1].startswith(drop[1])]
+        calls += [e for e in extra if e[0] in tids or name == "alice.bot.1" and e[0] >= 70]
+        traces.append((name, [T(i, tid, text) for i, (tid, text) in enumerate(calls)], sock))
+    return audit_programs(traces, program, inim, mcp)
 
 
 def selftest():
@@ -514,6 +627,44 @@ def selftest():
     for ff in ([{"RouterInfo": 1}], [{"LeaseSet2 of type 5": 1, "LeaseSet2 of type 3": 1}],
                [{"LeaseSet2 of type 5": 1, "LeaseSet": 1}], [{"LeaseSet2 of type 5": 1}, {}]):
         check(f"WA4 must fail on {ff}", not {x: ok for x, ok, _ in rows(ok_res, ff, {"alice": (1, 1)})}["WA4"])
+    # WA5 with fewer connections than routers, if the test says so
+    res, _ = run_self()
+    ff = [{"RouterInfo": 3, "LeaseSet2 of type 5": 2}]
+    for w, ok in (((1, 1), True), ((1, 1, 1), True), ((1, 1, 2), False)):
+        check(f"WA5 with {w}", {x: ok for x, ok, _ in rows(res, ff, {"alice": w})}["WA5"] == ok)
+
+    # the programs of an agent
+    ok, facts, samples = programs_self()
+    check("good programs", ok and not samples, f"{facts} {samples}")
+    faults = [
+        ("inim", 31, 'socket(AF_INET, SOCK_STREAM|SOCK_CLOEXEC, IPPROTO_TCP) = 4<TCP:[900]>'),
+        ("inim", 31, 'connect(3<UNIX-STREAM:[800]>, {sa_family=AF_UNIX, sun_path="/p/bob/inimd.sock"}, 24) = 0'),
+        ("inim", 31, 'connect(3<UNIX-STREAM:[800]>, {sa_family=AF_UNIX, sun_path="/p/alice/router/i2cp.sock"}, 24) = 0'),
+        ("inim", 31, 'connect(4<TCP:[900]>, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 0'),
+        ("inim", 31, 'bind(3<UNIX-STREAM:[800]>, {sa_family=AF_UNIX, sun_path="/p/alice/inimd.sock"}, 24) = 0'),
+        ("inim", 31, 'listen(3<UNIX-STREAM:[800]>, 128) = 0'),
+        ("inim", 31, 'sendto(3<UDP:[900]>, "x"..., 40, 0, NULL, 0) = 40'),
+        ("inim", 31, 'io_uring_setup(256, {flags=0}) = 9'),
+        ("inim", 31, 'vfork() = 77'),
+        ("inim", 31, 'execve("/bin/sh", [""...], 0x7ff /* 5 vars */) = -1 ENOENT (No such file or directory)'),
+        ("inim-mcp", 41, 'socket(AF_INET6, SOCK_DGRAM|SOCK_CLOEXEC, IPPROTO_UDP) = 9<UDPv6:[900]>'),
+        ("program", 30, 'socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0) = 5<UNIX-STREAM:[900]>'),
+        ("program", 30, 'execve("/usr/bin/curl", [""...], 0x7ff /* 5 vars */) = -1 ENOENT (No such file or directory)'),
+    ]
+    for kind, tid, call in faults:
+        ok, facts, samples = programs_self([(tid, call)])
+        check(f"{kind} must not {call[:70]}", not ok and len(samples) == 1 and f": {kind}: " in samples[0],
+              f"{facts} {samples}")
+    ok, facts, samples = programs_self([(31, "vfork() = 77"), (77, 'execve("/bin/sh", [""...], 0x7ff /* 5 vars */) = 0')])
+    check("inim starts a program", not ok and any("another program /bin/sh" in x for x in samples), f"{facts} {samples}")
+    for what, drop in (("inim never spoke to inimd", (31, "connect(")), ("inim-mcp never did", (41, "connect(")),
+                       ("the program started nothing", (31, "execve("))):
+        ok, facts, samples = programs_self(drop=drop)
+        check(what, not ok, facts)
+    ok, facts, samples = programs_self(only="inim-mcp")
+    check("no trace of the program of the guide", not ok, facts)
+    ok, facts, samples = audit_programs([], "/usr/bin/python3", "/opt/inim", "/opt/inim-mcp")
+    check("no trace at all", not ok, facts)
     print(f"wp6-audit selftest: {'all checks passed' if not bad else f'{bad} FAILED'} ({n} checks)")
     return 1 if bad else 0
 
@@ -533,20 +684,34 @@ def main(argv):
             opt[a[2:]] = next(it)
         else:
             people.append(a.split("=", 2))
-    profiles, want = [], {}
-    for name, profile, spec in people:
-        spec, _, n = spec.partition(":")
-        i, r = n.split("/")
-        want[name] = (int(i), int(r))
-        profiles.append((name, profile, [(os.path.basename(p), open(p, errors="replace")) for p in spec.split(",")]))
+    profiles, want, sockets = [], {}, {}
+    for name, profile, *spec in people:
+        sockets[name] = profile + "/inimd.sock"
+        if not spec:
+            continue
+        files, _, n = spec[0].partition(":")
+        want[name] = tuple(int(x) for x in n.split("/"))
+        profiles.append((name, profile, [(os.path.basename(p), open(p, errors="replace")) for p in files.split(",")]))
     res = audit(profiles, opt["router"], opt["inimd"], {int(p) for p in opt["stand-ports"].split(",")})
-    out = rows(res, [stores(f) for f in floodfills], want)
+    out = [(f"WP6 {row}", ok, facts) for row, ok, facts in rows(res, [stores(f) for f in floodfills], want)]
+    samples = res["samples"][:40]
+    if "programs" in opt:
+        traces = []
+        for f in sorted(os.listdir(opt["programs"])):
+            name, which = (f.split(".") + [""])[:2]
+            if f.endswith(".strace") and which != "inimd":
+                traces.append((f, open(os.path.join(opt["programs"], f), errors="replace"), sockets.get(name)))
+        ok, facts, more = audit_programs(traces, opt["program"], opt["inim"], opt["inim-mcp"])
+        out.append(("programs", ok, facts))
+        samples += more[:40]
+        said = "; ".join(f"{row.split()[-1]} {'PASS' if ok else 'FAIL'} {facts}" for row, ok, facts in out)
+        out = [(opt["row"], all(ok for _, ok, _ in out), said)]
     with open(opt["out"], "a") as f:
         for row, ok, facts in out:
-            line = f"WP6 {row} {'PASS' if ok else 'FAIL'} {facts}"
+            line = f"{row} {'PASS' if ok else 'FAIL'} {facts}"
             print(line)
             f.write(line + "\n")
-    for s in res["samples"][:40]:
+    for s in samples:
         print(f"wp6_violation {s}")
     return 0 if all(ok for _, ok, _ in out) else 1
 

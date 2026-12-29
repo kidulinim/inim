@@ -7,7 +7,7 @@ patch P6.2a, §10 by P6.2b, §9 by P6.3a, each amended with its patch
 (2026-12-25), and an agent's own conversations (§4) by P6.3b, by the rule of
 both experts (2026-12-27). §12 is implemented by patch P6.4 (2026-12-28), which
 also brought the limits by size (§7). §13 is implemented by patch P6.5
-(2026-12-28).
+(2026-12-28), §15 came with P6.6 (2026-12-29).
 
 - **Spec:** v0.12 §3, §9.1, §9.3, §10.2 … §10.5, §11, §14.2, §14.3, §15.1,
   §15.3.
@@ -867,6 +867,29 @@ what version 1 has now, and these are added to it.*
 
 What a contact's service or file says is that contact's text: `untrusted: true`.
 
+### 15. What starts an agent again (P6.6)
+
+"Unattended" (spec §15.3) means that whatever dies comes back without a person.
+Each part of it has somebody who sees to that already:
+
+| What dies | Who starts it again |
+|---|---|
+| the router | `inimd` |
+| `inimd`, a program | the service manager of the machine; the guide has a unit of systemd for each |
+| `inim-mcp` | the program that has the model |
+| `inim agent` | the program it belongs to |
+
+- **INIM gets no supervisor of its own.** It would be one more thing that has to
+  be started again, and it would run programs beside the keys.
+- **None of them has to wait for another.** `inim agent` and `inim-mcp` are there
+  without `inimd` and say `unavailable` until it comes; what a program was doing is
+  safe by its place in the log and by its keys (§10, §11). So the units name no
+  order.
+- **`inimd` ends its router itself** (`KillMode=mixed`): its Destinations are
+  closed while the router still runs.
+- The rows (UA1 … UA8) run the command lines of these units and the program of
+  the guide as they stand there.
+
 ## What it guarantees and what not
 
 - With a token one can do what its rights say and nothing else, in the
@@ -957,6 +980,8 @@ What a contact's service or file says is that contact's text: `untrusted: true`.
 - **Answering a call without an `id`:** the standard forbids it, and libraries
   take the answer for an error of ours.
 - **Searching foreign texts for instructions:** see "Quoting is no wall".
+- **A command that runs programs of others and starts them again** (`inim agents
+  run`): see §15.
 - **One MCP tool for every method:** programs allow tools by name, so whoever
   allows reading would have allowed everything; and a model would have to know
   the API.
@@ -978,7 +1003,9 @@ ON14, `inimd` killed while it works among them. P6.2b: rows EL1 … EL14, and
 P6.3a: rows AP1 … AP18, killed too. P6.3b: rows OW1 … OW16, each case with both
 orders of the npubs where that decides. P6.4: rows SF1 … SF22, thousands of
 lines and calls made at random among them. P6.5: rows MC1 … MC15, with a client
-written for the test, which sees what goes over the pipe. Register rows: AC-P6-D05 and D07 close
+written for the test, which sees what goes over the pipe. P6.6: rows UA1 … UA8 on
+the stand, the programs of the guide over two routers of their own while everything
+is killed. Register rows: AC-P6-D05 and D07 close
 with P6.1, AC-P6-D04 with P6.2a, AC-P6-D03 with P6.2b, AC-P6-D06 and AC-T-25
 with P6.3a, AC-P6-D01, D02 and D08 with P6.4, AC-P6-D09 and AC-T-26 with P6.5,
 AC-MVP-09 on the stand with P6.6.

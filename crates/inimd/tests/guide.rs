@@ -4,6 +4,7 @@
 mod alice;
 #[path = "../../inim-mcp/tests/client/mod.rs"]
 mod client;
+mod programs;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -15,22 +16,7 @@ use serde_json::{Value, json};
 
 use crate::alice::*;
 use crate::client::Mcp;
-
-const GUIDE: &str = include_str!("../../../docs/agent-guide.md");
-
-/// What stands between "```lang" and "```", block by block.
-fn blocks(lang: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut lines = GUIDE.lines();
-    while let Some(l) = lines.next() {
-        if l == format!("```{lang}") {
-            let block = lines.by_ref().take_while(|l| *l != "```");
-            out.push(block.map(|l| format!("{l}\n")).collect());
-        }
-    }
-    assert!(!out.is_empty(), "no {lang}");
-    out
-}
+use crate::programs::{Unit, blocks, ours, path};
 
 /// What the guide writes as `7a31…`, and what it is here.
 type Names = BTreeMap<String, String>;
@@ -134,13 +120,6 @@ fn sf20_the_calls() {
     d.shutdown();
 }
 
-/// The directory of `inim` and `inimd`, before all others.
-fn path() -> String {
-    let bin = Path::new(env!("CARGO_BIN_EXE_inimd")).parent();
-    let bin = bin.expect("directory").to_str().expect("path");
-    format!("{bin}:{}", std::env::var("PATH").unwrap_or_default())
-}
-
 /// Whatever goes wrong, no inimd is left behind.
 struct Stop<'a>(&'a dyn Fn());
 
@@ -186,6 +165,46 @@ fn sf20_the_commands() {
     for (file, name) in [("me.token", "me"), ("helper.token", "helper")] {
         let v: Value = serde_json::from_str(&run(&format!("{info}{file}"))).expect("json");
         assert_eq!(v["result"]["agent"]["name"], name);
+    }
+}
+
+/// The units: systemd has nothing against them, and they say what the rows of
+/// an agent alone do in its place (`e2e_agent.rs`).
+#[test]
+fn sf20_the_units() {
+    let units = Unit::all();
+    let names: Vec<&str> = units.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["inimd.service", "bot.service"]);
+    let t = tempfile::tempdir().expect("tmp");
+    let mut check = Command::new("systemd-analyze");
+    check.args(["verify", "--man=no", "--recursive-errors=no"]);
+    for u in &units {
+        let again = ["Restart", "RestartSec", "StartLimitIntervalSec"].map(|k| u.says(k));
+        assert_eq!(again, [Some("always"), Some("1"), Some("0")], "{}", u.name);
+        // the program has to be there, or systemd says so
+        let text = u.text.replace("/usr/local/bin/inimd", &ours("inimd"));
+        let file = t.path().join(&u.name);
+        std::fs::write(&file, text).expect("write");
+        check.arg(file);
+    }
+    assert_eq!(units[0].says("KillMode"), Some("mixed"));
+    // inimd knows every option before it, or it would not come so far
+    let line = units[0].line(&[]);
+    let mut help = Command::new(ours("inimd"));
+    said(
+        help.args(&line[1..]).arg("--help").output().expect("inimd"),
+        0,
+    );
+    match check.output() {
+        // not every machine has it; CI does
+        Err(_) if std::env::var_os("CI").is_none() => println!("no systemd-analyze"),
+        o => {
+            let o = o.expect("systemd-analyze");
+            // it may have something to say of other units of this machine
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(!names.iter().any(|n| said.contains(n)), "{said}");
+            assert!(o.status.success(), "{said}");
+        }
     }
 }
 

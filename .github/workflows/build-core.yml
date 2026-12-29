@@ -34,11 +34,13 @@ name: build-core
 #           (WP4 D10.2, stand_box.rs); the whole path through inimd, two of
 #           them with routers of their own under strace, on its own stand
 #           (WP6 6a, e2e_full.rs, wp6-audit.py); a hidden router (F-14,
-#           e2e_hidden.rs, on the network of i2pd-fork/scripts/hr1-stand.py).
-#           Three parts side by side.
+#           e2e_hidden.rs, on the network of i2pd-fork/scripts/hr1-stand.py);
+#           transit and damage (Phase 5 P5.6, transit.rs, e2e_gate.rs); an agent
+#           alone, with the programs of the guide (Phase 6 P6.6, e2e_agent.rs),
+#           each on its own stand. Four parts side by side.
 #   p4-evidence — puts the output of the parts together
 #           (crates/ci/p4-collect.sh); record under
-#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P19
+#           runs/<sha>/p4/<run id>-<attempt>/ with validation P1–P20
 #           (crates/ci/p4-evidence.sh), also on red runs.
 #
 # A patch runs on a branch l3/<name> before it comes to main
@@ -225,7 +227,7 @@ jobs:
           - part: 3
             run: box wp6
           - part: 4
-            run: gate
+            run: gate agent
     timeout-minutes: 180  # the router and the tests ~12 min; the stands ~34, ~32, ~42 min (run 51684346316; wp6: local); a slow runner twice that; the midnight guards at most 70 min once a day
     steps:
       - uses: actions/checkout@v4

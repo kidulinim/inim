@@ -713,6 +713,93 @@ harm to a program that is told of one text and stops (M265); the row that reads
 - No tool looks after contacts, searches for people or says yes to anything.
 - Files and services have no tools (ADR-015 §14).
 
+## P6.6 — an agent alone, over two real routers
+
+**Status:** implemented 2026-12-29 on P6.5; CI run pending. It is to close
+AC-MVP-09, and Phase 6 with it.
+
+### What is shown
+
+Between two `inimd` with routers of their own, programs with a token do what a
+person does in steps 1 to 5 of spec §15.3, and no person helps them: one makes an
+invitation, another uses it, they are contacts and write to each other; whoever
+comes with the same invitation gets nothing; a contact is let in and removed
+again; and while the programs, their `inimd` and the routers are killed one after
+the other and all at once, no question is lost, none is answered twice.
+
+They are the programs that others get from us: the one in the
+[guide](../agent-guide.md) word for word, `inim agent`, `inim --token-file` and
+`inim-mcp`. New in the guide is what starts them again: two units for systemd.
+
+Nothing in `inimd` or in the node had to change for it.
+
+| Part | Change |
+|---|---|
+| `docs/agent-guide.md` | "What starts it again" |
+| `inimd/tests/e2e_agent.rs`, `tests/programs/` | rows UA1 … UA7 |
+| `ci/p4-stand.sh`, `p4-evidence.sh`, `wp6-audit.py` | part `agent`, check P20, the rules for the programs (UA8) |
+| `inimd/tests/real_net.rs` | step RN15: two agents on the real network, measured |
+| `inim-ipc/src/api.rs` | what the `state` of a message says, in the description |
+
+### Findings while building it
+
+1. **A request that nobody answers keeps out every new invitation of the same
+   person.** A node has one open request to an npub at a time (Phase 4 patch D4).
+   One that reaches nobody stays open until its invitation ends and an hour more,
+   and until then a new invitation of the same person is refused,
+   `enrollment_pending`. Nothing takes such a request back. Three ways into it, all
+   seen on the simulated network:
+   - the invitation ended while its owner was away, a phone that slept for ten
+     minutes for example. She is back, makes a new one, and it is refused for an
+     hour;
+   - somebody else has used the invitation: 70 minutes with an ordinary one, a week
+     with one that was made for a week;
+   - the person was asked by a public link, where a request may wait 14 days for a
+     yes, and sends an invitation in the meantime.
+
+   It is the node's, and the second expert has it. In these rows Dave uses the used
+   invitation, not Carol, who comes with one of her own.
+2. **The `state` of a text does not say whether it is there.** In a list a text of
+   one's own is `sent` for good; how far it got stands in its `delivery`. The first
+   version of the test waited for the wrong one, and so would others. The guide and
+   the description say it now.
+
+### Measured (debug build, two cores, the stand on the same machine)
+
+| What | |
+|---|---|
+| part `agent` with everything built, as root and as a user with `sudo`, as on the runner | 11.4 min, of which the test 9 |
+| an invitation made until both are told of the contact | 23 to 42 s in seven runs |
+| 20 questions, the next one when the answer is there | 2 to 4 s; half of the answers after 0.1 to 0.2 s |
+| somebody let in and answered; access taken away until the router confirms it | 13 to 37 s; 18 to 21 s |
+| a process killed until the new one is there | 2 s, one of which is `RestartSec` |
+| 120 questions while everything is killed | none lost, none answered twice; half of the answers after 0.1 s, the longest wait 25 to 26 s |
+| after all was killed at once: until all of it is there and delivered | 40 s; 85 s while the same machine built something |
+| calls Bob's script made again under the same key | 4; none of their texts had gone the first time |
+| looked for in 10 logs and what the programs said of errors | 327 texts, tokens, key files, npubs and invitations: none is there |
+| traces of the programs | 35, no call they must not make |
+| RN15 rehearsed on the stand, a question every ten seconds | the two met in 31 s; 47 asked, 47 answered once, in 0.2 s |
+
+### Broken on purpose
+
+Each of the eleven faults M270 … M280 in a copy of the tree: **the row named
+failed every time.** Four are of the units and were made one at a time. Seven are
+of the stand and went in three runs: M270, M272 and M273; M274 and M275; M276 and
+M271, with the two of the second run still in the programs. What each of them
+broke is told apart by what the rows say.
+
+One had to be made anew. M271 only left out the order to the router to end at
+first, and nothing was left behind: `inimd` kills a router it lets go of. Now it
+forgets the process, and UA6 finds it.
+
+### What it does not do yet
+
+- systemd itself has not run the units here: its checker reads them, and the test
+  does what they say.
+- No model has taken part, as in P6.5.
+- On the real network nothing is known yet. RN15 measures from the next run of
+  `real-net` on.
+
 ## 2026-12-29 — what the red runs led to
 
 Every test of the workspace was run some hundred times that day, each time with

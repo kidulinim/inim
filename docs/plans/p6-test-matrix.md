@@ -681,3 +681,80 @@ last three call them; see [p6-results.md](p6-results.md).
 | M266 | the text of a message stands in its title too | MC5 |
 | M267 | without a place a model gets the log of a month | MC4 |
 | M268 | a call that was given up is made all the same | MC9 |
+
+## P6.6 — an agent alone, over two real routers
+
+Written 2026-12-29, before the code; the first expert went through the rows and
+corrected four of them. Design: [p6-plan.md](p6-plan.md) §14. For AC-MVP-09, spec
+§15.3: "an agent can perform steps 1–5 through the Agent API unattended". The
+column "Step" names these steps.
+
+| Tests | What they run |
+|---|---|
+| `crates/inimd/tests/e2e_agent.rs` (**stand**) | part `agent` of `crates/ci/p4-stand.sh`, on a stand of its own: four routers and four `inimd`, two of which run routers of their own. Every program is under strace |
+| `crates/ci/wp6-audit.py` (**audit**) | the traces of that test |
+| `crates/inimd/tests/guide.rs` (**daemon**) | the units of the guide |
+
+Who does what:
+
+| | Led by | Rights |
+|---|---|---|
+| **Alice**, with a router of her own | the program of the guide ("A whole program"), cut out of the file, over `inim agent`: it says every text back | `read all`, `send all` |
+| | beside it a shell, `inim --token-file …` | `invite.create`, `contacts.manage` |
+| **Bob**, with a router of his own | `inim-mcp`, and where a model would be a script that does what the instructions of the server say | `invite.accept`, `read own`, `send own` |
+| **Carol**, **Dave**, attached to the stand's `cli` | a shell each | the same |
+
+"Unattended": from the end of UA1 to the end of UA5 nobody uses an owner's
+token, nothing waits for a yes, and what dies is started again by the same
+command line a second later, as systemd does by the units of the guide. That is
+all the test does for the programs; it looks on with tokens that can only read.
+
+| Row | Step | Pass criterion | Limit |
+|---|---|---|---|
+| UA1 | — | the four profiles are made by the commands of the guide, `inimd` and the program run by the command lines of its units. Both routers are ready, all four nodes run | ready 60 s |
+| UA2 | 1, 2 | Alice's shell makes an invitation that lets in by itself, and its URI is all that Bob's script gets. Each has the other as a contact, with one conversation, the same at both; Alice's shell and Bob's script hear `enrollment.established` | 600 s |
+| UA3 | 2, 3 | Bob's script asks 20 questions, each under a key of its own, the next one when the answer is there. Each question is once at Alice, each answer once at Bob, and nothing else; every text is `delivered`; to each side the other's are `untrusted` and its own are not | 300 s |
+| UA4 | 4 | (a) Dave has got hold of the invitation that Bob has used, and uses it: two minutes later he is nobody's contact, and Alice's programs have heard nothing of him. (b) Carol, with one of her own, is let in and has her text back. (c) Alice's shell takes her access away: `router_confirmed`. A text Carol writes then is not at Alice a minute later, and the program has not answered it; Bob's go on. (d) With the token of each program one call it has no right for: `permission_denied`, and the audit log names the token and the right | (b) 600 s; (c) 180 s |
+| UA5 | 5 | Bob's script asks 120 questions, one every three seconds. Meanwhile, 45 s apart, are killed: the program of the guide; Alice's `inimd`; both at once; her router; Bob's `inim-mcp`; his `inimd`; all of these at both at once, routers too, and that while there are still questions to come. After each of the seven the old processes are gone and new ones are there. In the end each question is once at Alice and its answer once at Bob, all delivered, and nobody has ended by itself | 600 s after the last start |
+| UA6 | — | in the audit logs every row since UA1 is of a program's token, apart from the profiles that open by their key file, once for each start; every text and every other change of a program is there. Nothing ever waited for a yes. Then everybody stops as the units say: `inimd` and `inim-mcp` with exit code 0, the program by the SIGTERM that systemd counts as a clean end; no router and no process is left, nobody panicked, `step_errors` 0 | 40 s each |
+| UA7 | — | no log, and nothing a program wrote to standard error, holds a text, a token, a key file, an npub or an invitation (as WE13) | — |
+| UA8 | 3 | the traces of both `inimd` and their routers, over all their starts, under the rules of WA1 … WA5; `inim` and `inim-mcp` connect to the `inimd.sock` of their profile and to nothing else, have no socket of any network and start no program; the program of the guide starts `inim` and has no socket at all | — |
+
+**What was changed before the first run.** By the first expert: that the old
+process is gone and a new one is there is looked at after every failure; the last
+failure falls into the questions, not after them; everybody has 40 s to stop, as
+in WE12, not 20; the unit of `inimd` says `KillMode=mixed`. By the code: Dave is
+new. (a) and (b) were both Carol's, and a node takes no second invitation of
+somebody who has not answered the first
+([p6-results.md](p6-results.md), P6.6, finding 1).
+
+**Rows of earlier patches that see the patch.** SF20: `sf20_the_units`, both units
+of the guide pass `systemd-analyze verify` without a word, and say what the rows
+above do in systemd's place.
+
+**On the real network** (`real_net.rs`, step RN15): measured, no criterion. The
+program of the guide and `inim-mcp`, with profiles of their own at the two
+routers of that run, a question every five minutes as long as it lasts: how long
+an answer took, how many were lost, how many came twice.
+
+**To be broken on purpose** before the delivery. Those of the stand go in three
+sets, each in one run, since a run takes ten minutes; in a set every fault has a
+row of its own.
+
+| # | Broken | Row |
+|---|---|---|
+| M270 | a refusal does not say what is lacking | UA4 |
+| M271 | `inimd` leaves its router when it is told to end | UA6 |
+| M272 | a text stands in the log | UA7 |
+| M273 | `inim` has a socket of the network | UA8 |
+| M274 | `inim agent` ends when `inimd` has gone | UA5 |
+| M275 | what an agent did stands in the audit log as the owner's | UA6 |
+| M276 | an invitation that was used lets in once more | UA4 |
+| M277 | the unit has systemd end the router too | SF20 |
+| M278 | a word of a unit is none | SF20 |
+| M279 | a unit names an option that there is not | SF20 |
+| M280 | systemd gives up after five times | SF20 |
+
+The selftest of the audit makes 13 calls that a program must not make, has `inim`
+start another program, and takes away what must be there; check P20 of
+`p4-evidence.sh` was tried with 14 outputs that are not as they should be.

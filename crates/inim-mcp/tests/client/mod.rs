@@ -120,13 +120,19 @@ impl Mcp {
         to.flush().expect("write");
     }
 
-    /// Asks and does not wait: the id of the request.
-    pub fn ask(&mut self, method: &str, mut params: Value) -> u64 {
+    /// The next request.
+    fn request_line(&mut self, method: &str, mut params: Value) -> Value {
         self.n += 1;
         if let Some(meta) = &self.meta {
             params["_meta"] = meta.clone();
         }
-        self.write(&json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}));
+        json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
+    }
+
+    /// Asks and does not wait: the id of the request.
+    pub fn ask(&mut self, method: &str, params: Value) -> u64 {
+        let line = self.request_line(method, params);
+        self.write(&line);
         self.n
     }
 
@@ -137,14 +143,16 @@ impl Mcp {
     /// The next line it says.
     pub fn next(&mut self, within: Duration) -> Option<Value> {
         match self.from.recv_timeout(within) {
-            Ok(l) => {
-                let v: Value = serde_json::from_str(&l).unwrap_or_else(|e| panic!("{e}: {l}"));
-                assert_eq!(v["jsonrpc"], "2.0", "{l}");
-                Some(v)
-            }
+            Ok(l) => Some(Mcp::message(&l)),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => panic!("it has ended"),
         }
+    }
+
+    fn message(line: &str) -> Value {
+        let v: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        assert_eq!(v["jsonrpc"], "2.0", "{line}");
+        v
     }
 
     /// The whole answer to a request.
@@ -193,6 +201,26 @@ impl Mcp {
         let v: Value = serde_json::from_str(text).expect("JSON");
         assert_eq!(v, r["structuredContent"]);
         (r["isError"] == true, v)
+    }
+
+    /// As [`Mcp::ask_tool`] and [`Mcp::read`] for whoever goes on when the
+    /// server ends. `None`: it has, and what became of the call is not known.
+    pub fn try_tool(&mut self, tool: &str, args: &Value) -> Option<(bool, Value)> {
+        let line = self.request_line("tools/call", json!({"name": tool, "arguments": args}));
+        let to = self.to.as_mut()?;
+        writeln!(to, "{line}").and_then(|()| to.flush()).ok()?;
+        loop {
+            let l = match self.from.recv_timeout(LONG) {
+                Err(RecvTimeoutError::Disconnected) => return None,
+                l => l.expect("an answer"),
+            };
+            let v = Mcp::message(&l);
+            if v["id"] == line["id"] {
+                assert!(v["error"].is_null(), "{tool}: {v}");
+                return Some(Mcp::read(&v));
+            }
+            self.early.push(v);
+        }
     }
 
     #[track_caller]
@@ -251,6 +279,8 @@ impl Mcp {
 
 impl Drop for Mcp {
     fn drop(&mut self) {
+        // a tracer that is root's cannot be killed: what it follows ends so
+        self.leave();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

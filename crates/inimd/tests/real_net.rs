@@ -24,11 +24,16 @@
 //!                           steps that only look at records (RN3, RN4, RN5,
 //!                           RN11's), at least an hour long
 //!   INIM_REAL_BEFORE        records.txt of an earlier run: what is left of it
+//!   INIM_REAL_ASK_S         how often the program of an agent asks another
+//!                           (RN15; default 300)
 //!   INIM_STAND_WDIR         a stand instead of the real network (rehearsal):
 //!                           its floodfills, test network 77; with
 //!                           INIM_REAL_HIDDEN the network of hr1-stand.py, 79
 
+#[path = "../../inim-mcp/tests/client/mod.rs"]
+mod client;
 mod e2e_support;
+mod programs;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,6 +45,7 @@ use e2e_support::{Daemon, env, router_hash, wait};
 use inim_els::OsRandom;
 use inim_els::record::{SlotDay, seal};
 use inim_i2cp::control::Control;
+use programs::{Home, Model, Service, Unit, blocks};
 use serde_json::{Value, json};
 
 /// Steps wait this long at most: the network is allowed to be slow, and a
@@ -701,6 +707,116 @@ fn sock(d: &Daemon, which: &str) -> PathBuf {
     PathBuf::from(d.router()[which].as_str().expect("socket"))
 }
 
+/// The arguments of an inimd at the router of another.
+fn at_router_of(d: &Daemon) -> Vec<String> {
+    let mut a = vec![
+        "--router-i2cp".to_owned(),
+        sock(d, "i2cp_socket").display().to_string(),
+        "--router-control".to_owned(),
+        sock(d, "control_socket").display().to_string(),
+    ];
+    a.extend(stand().map(|w| stand_options(&w)).unwrap_or_default());
+    a
+}
+
+/// RN15: agents, as long as the run lasts (Phase 6 patch P6.6). The program of
+/// docs/agent-guide.md answers whatever is said to it; `inim-mcp`, with a script
+/// where a model would be, asks it something every five minutes. They have
+/// profiles of their own at the routers there are, and are in nobody's way.
+struct Agents {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Agents {
+    /// `args`: of their two inimd.
+    fn new(out: Arc<Out>, base: &Path, args: [Vec<String>; 2]) -> Agents {
+        let stop = Arc::new(AtomicBool::new(false));
+        let homes = ["agnes", "bert"].map(|n| Home::new(base, n, None));
+        let s = stop.clone();
+        let thread = std::thread::spawn(move || run_agents(&out, homes, args, &s));
+        Agents { stop, thread }
+    }
+
+    /// Whether they came to their end.
+    fn end(self) -> bool {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.join().is_ok()
+    }
+}
+
+fn run_agents(out: &Out, homes: [Home; 2], args: [Vec<String>; 2], stop: &AtomicBool) {
+    let [agnes, bert] = &homes;
+    let [hers, his] = args;
+    let start = |h: &Home, args: Vec<String>, rights: &str| {
+        let log = out.dir.join(format!("{}.log", h.name));
+        let d = Daemon::start(h.name, &h.profile(), &log, args, None);
+        d.init(&h.dir.join("inim.key"));
+        assert!(d.wait_running(300), "{}: the node did not open", h.name);
+        h.sh(&format!(
+            "inim agents create me {rights} --token-file me.token"
+        ));
+        d
+    };
+    let mut a = start(agnes, hers, "--read all --send all");
+    let mut b = start(bert, his, "--allow invite.accept --read own --send own");
+    std::fs::write(agnes.dir.join("bot.py"), &blocks("python")[0]).expect("bot.py");
+    let log = out.dir.join("agnes.bot.log");
+    let mut bot = Service::start(agnes, &Unit::named("bot.service"), &[], &[], &log);
+    wait(60, || agnes.dir.join("bot.state").exists());
+
+    let begin = Instant::now();
+    let inv = a.ok(
+        "invite.create",
+        json!({ "ttl_s": 86_400, "auto_accept": true }),
+    );
+    let mut m = Model::new(bert, "me.token", begin + Duration::from_secs(MEET_S));
+    let met = m.accepts(inv["uri"].as_str().expect("uri"), "Bert");
+    let met_s = begin.elapsed().as_secs();
+    // later than any run ends
+    m.until = begin + Duration::from_secs(DAY_S);
+    let every = Duration::from_secs(num("INIM_REAL_ASK_S", 300));
+    let mut due = Instant::now();
+    while let Some((npub, _)) = &met
+        && !stop.load(Ordering::Relaxed)
+    {
+        if Instant::now() >= due {
+            due += every;
+            m.sends(npub, &format!("rn15: question {}", m.sent.len() + 1));
+        }
+        m.listens(due.min(Instant::now() + Duration::from_secs(5)));
+    }
+
+    let end = Instant::now() + Duration::from_secs(TEXT_S);
+    let asked: Vec<String> = m.sent.iter().map(|(t, _)| t.clone()).collect();
+    let answer = |q: &str| format!("You said: {q}");
+    let heard = asked.iter().filter(|q| m.hears(&answer(q), end)).count();
+    let took = asked.iter().filter_map(|q| m.took(q, &answer(q)));
+    let took: Vec<u64> = took.map(|t| t.as_millis() as u64).collect();
+    let (lost, twice) = (asked.len() - heard, m.read.len() - heard);
+    out.line(
+        "RN15",
+        !asked.is_empty() && lost == 0 && twice == 0 && m.errors.is_empty(),
+        &format!(
+            "agents met={} in_s={met_s} questions={} lost={lost} twice={twice} answered_s=[{}] \
+             calls_made_again={} errors={}",
+            met.is_some(),
+            asked.len(),
+            spread(&took),
+            m.again,
+            m.errors.len()
+        ),
+    );
+    let server = m.end();
+    let program = programs::how(bot.stop(20));
+    let codes = [a.stop(), b.stop()];
+    out.line(
+        "RN15",
+        server == Some(0) && program == "signal 15" && codes == [Some(0); 2],
+        &format!("agents stop inim-mcp={server:?} program=[{program}] inimd={codes:?}"),
+    );
+}
+
 /// Around 00:00 UTC: a text each way every 20 s from 23:50 to 00:20. A
 /// LeaseSet ends with its day; what does a person notice? `at`: "1", or the
 /// time to take for midnight (seconds since 1970, for a rehearsal).
@@ -798,10 +914,10 @@ fn records(out: &Out, ctl_a: &Path, ctl_b: &Path) -> (Vec<Rec>, Instant) {
 #[test]
 #[ignore = "goes to the real I2P network (crates/ci/real-net.sh)"]
 fn real_net() {
-    let out = Out {
+    let out = Arc::new(Out {
         dir: PathBuf::from(env("INIM_REAL_OUT")),
         t0: Instant::now(),
-    };
+    });
     let logs = PathBuf::from(env("INIM_REAL_LOGS"));
     let t = tempfile::Builder::new()
         .prefix("rn")
@@ -907,6 +1023,13 @@ fn real_net() {
     out.counters("RN2", &[&alice, &bob]);
     marks.cut("rn2");
 
+    // RN15: agents, from here to the end
+    let agents = Agents::new(
+        out.clone(),
+        t.path(),
+        [at_router_of(&alice), at_router_of(&bob)],
+    );
+
     // RN3: what is left of an earlier run's records
     if let Some(f) = var("INIM_REAL_BEFORE").filter(|_| !hidden()) {
         let recs = records_of(Path::new(&f));
@@ -930,14 +1053,7 @@ fn real_net() {
     }
 
     // RN7: a public link: the request, the owner's yes, the conversation
-    let mut attach = vec![
-        "--router-i2cp".to_owned(),
-        sock(&bob, "i2cp_socket").display().to_string(),
-        "--router-control".to_owned(),
-        ctl_b.display().to_string(),
-    ];
-    attach.extend(stand().map(|w| stand_options(&w)).unwrap_or_default());
-    let mut carol = start("carol", attach);
+    let mut carol = start("carol", at_router_of(&bob));
     let nc = carol.npub();
     let link = ask("RN7", &alice, "link.create", json!({ "name": "Alice" }));
     let t7 = now_ms();
@@ -1119,6 +1235,10 @@ fn real_net() {
                 ),
             );
         }
+    }
+
+    if !agents.end() {
+        out.line("RN15", false, "agents have not come to their end");
     }
 
     // RN12: everybody stops

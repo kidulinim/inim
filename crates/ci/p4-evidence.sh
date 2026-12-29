@@ -72,6 +72,12 @@
 #       stand_gate "... ok", "1 passed", neither with FAILED; p4-run.txt:
 #       "gate_transit rc=0", its stand started in 1 or 2 attempts, "gate rc=0" and
 #       "gate_leftover_routers 0"
+#   P20 Phase 6 patch P6.6: p4-out/p4-agent.txt exactly the rows UA1 … UA7 and
+#       the audit's UA8, in this order, each PASS; p4-agent-test.log:
+#       stand_agent "... ok", "1 passed", no FAILED; p4-agent-audit.log: the
+#       audit's selftest passed, no violation shown; p4-run.txt: its stand
+#       started in 1 or 2 attempts, "agent rc=0", "agent_audit rc=0" and
+#       "agent_leftover_routers 0"
 #   P12 WP5 patch 5b: p4-out/p4-wp5b.txt exactly the rows NE1 … NE5 in this
 #       order, each PASS; p4-wp5b-test.log: stand_wp5b "... ok", "1 passed",
 #       no FAILED; p4-run.txt: its stand started in 1 or 2 attempts and
@@ -379,6 +385,30 @@ grep -q -E '^gate_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || f
 grep -q -E '^gate rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P19:rc"
 grep -q -E '^gate_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P19:leftover"
 
+# P20
+if [ -f "$O/p4-agent.txt" ]; then
+  [ "$(sed -n -E 's/^AGENT (UA[0-9]+) (PASS|FAIL) .*/\1 \2/p' "$O/p4-agent.txt" | tr '\n' ' ')" = "UA1 PASS UA2 PASS UA3 PASS UA4 PASS UA5 PASS UA6 PASS UA7 PASS UA8 PASS " ] || fail "P20:rows"
+else
+  fail "P20:no-p4-agent.txt"
+fi
+if [ -f "$O/p4-agent-test.log" ]; then
+  grep -q -E '^test stand_agent \.\.\. ok$' "$O/p4-agent-test.log" || fail "P20:stand_agent"
+  grep -q -E 'FAILED|test result: FAILED' "$O/p4-agent-test.log" && fail "P20:failed"
+  grep -q -E '^test result: ok\. 1 passed' "$O/p4-agent-test.log" || fail "P20:count"
+else
+  fail "P20:no-p4-agent-test.log"
+fi
+if [ -f "$O/p4-agent-audit.log" ]; then
+  grep -q -E '^wp6-audit selftest: all checks passed ' "$O/p4-agent-audit.log" || fail "P20:audit-selftest"
+  grep -q -E '^wp6_violation ' "$O/p4-agent-audit.log" && fail "P20:violation"
+else
+  fail "P20:no-p4-agent-audit.log"
+fi
+grep -q -E '^agent_stand_started attempts=[12]$' "$O/p4-run.txt" 2>/dev/null || fail "P20:stand"
+grep -q -E '^agent rc=0 ' "$O/p4-run.txt" 2>/dev/null || fail "P20:rc"
+grep -q -E '^agent_audit rc=0$' "$O/p4-run.txt" 2>/dev/null || fail "P20:audit-rc"
+grep -q -E '^agent_leftover_routers 0$' "$O/p4-run.txt" 2>/dev/null || fail "P20:leftover"
+
 # P6 (the rest)
 if [ -f "$O/els-builder.log" ]; then
   awk '$1 != "published" || $6 != 3991 || $8 + $10 + $12 + 1 != 82 { bad = 1 } END { exit bad }' "$O/els-builder.log" \
@@ -407,7 +437,7 @@ attempts=$(sed -n -E 's/^stand_started attempts=([0-9]+)$/\1/p' "$O/p4-run.txt" 
   fi
   echo "stand_start_attempts: ${attempts:-none}"
   echo "wp4: ${wp4:-unknown}"
-  echo "validation:${notes:- P1-P19 ok}"
+  echo "validation:${notes:- P1-P20 ok}"
 } > p4-result.txt
 cat p4-result.txt
 
@@ -453,6 +483,7 @@ publish_once() {
            hidden-net.log p4-hidden-test.log p4-hidden.txt hidden-logs.tar.gz hidden-routers.tar.gz \
            gate-stand-start.log p4-transit-test.log p4-gate-test.log p4-gate.txt gate-logs.tar.gz gate-routers.tar.gz \
            wp6-stand-start.log p4-wp6-test.log p4-wp6.txt p4-wp6-audit.log wp6-logs.tar.gz wp6-routers.tar.gz \
+           agent-stand-start.log p4-agent-test.log p4-agent.txt p4-agent-audit.log agent-logs.tar.gz agent-routers.tar.gz \
            box-stand-start.log p4-box-test.log p4-box.txt box-stand-ctl.log box-routers.tar.gz \
            wp4-stand-start.log p4-wp4-test.log p4-wp4.txt wp4-stand-ctl.log wp4-routers.tar.gz \
            p4-wp5-test.log p4-wp5.txt wp5-logs.tar.gz \

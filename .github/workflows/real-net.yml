@@ -82,9 +82,11 @@ jobs:
           make -j"$(nproc)" > ../router-build.log 2>&1 || { tail -40 ../router-build.log; exit 1; }
           ./i2pd --version
 
-      - name: Build inimd and the test
+      - name: Build inimd, the test and the programs of its agents
         working-directory: crates
-        run: cargo test -p inimd --test real_net --no-run --locked
+        run: |
+          cargo test -p inimd --test real_net --no-run --locked
+          cargo build -p inim-cli -p inim-mcp --locked
 
       - name: The records of the last run
         id: before

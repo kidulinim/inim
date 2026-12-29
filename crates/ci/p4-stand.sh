@@ -51,6 +51,11 @@
 #        fresh stand of its own, started as WP3's: three inimd, two of them run
 #        their own routers (what is left of the MVP gate: transit, and damage that
 #        closes and shows)
+#   AGENT  crates/inimd/tests/e2e_agent.rs (rows UA1 … UA7, Phase 6 patch P6.6)
+#        on a fresh stand of its own, started as WP3's: the programs of
+#        docs/agent-guide.md, `inim` and `inim-mcp` by themselves, over two
+#        inimd with routers of their own; all of them under strace as WP6;
+#        then wp6-audit.py reads the traces (row UA8)
 #
 # The parts share nothing: each has its own stand (or none), sockets, keys and
 # profiles. CI runs them in four jobs side by side (P4_PARTS in
@@ -60,8 +65,8 @@
 # Env:  I2PD      the fork's router (test-hook build), required
 #       I2PD_SRC  its source tree with libi2pd.a (for the keyhelper), required
 #       P4_PARTS  the parts to run, of: wp1 els wp3 wp4 box wp5 wp5b (WP5b,
-#                 5c and WP3 patch 7 through inimd) wp6 hidden gate, in this order
-#                 whatever the order given; default all
+#                 5c and WP3 patch 7 through inimd) wp6 hidden gate agent, in this
+#                 order whatever the order given; default all
 #       OUT       output directory (default ./p4-out)
 #       WDIR, E1MAT  stand directories (default /tmp/p4-stand, /tmp/p4-mat)
 # Out:  $OUT/p4-run.txt (start attempts, times, rc of every part), stand-start.log,
@@ -95,7 +100,11 @@
 #       gate-build.log, p4-transit-test.log, p4-gate-test.log, p4-gate.txt (rows
 #       GT1 … GT9, GF1 … GF3), gate-stand-start.log, gate-logs.tar.gz (every
 #       inimd log and the logs of their routers), gate-routers.tar.gz (the stand's
-#       router logs, only when it failed)
+#       router logs, only when it failed),
+#       agent-stand-start.log, p4-agent-test.log,
+#       p4-agent.txt (rows UA1 … UA8), p4-agent-audit.log, agent-logs.tar.gz
+#       (the inimd logs and what the program of the guide said),
+#       agent-routers.tar.gz (router logs and traces, only when it failed)
 # A part whose stand would run over UTC midnight waits until 00:00:30 UTC
 # (midnight_guard; "<part>_midnight_guard wait_s=N" in p4-run.txt).
 # Exit: 0 only when every stand started and every test and mode of the parts
@@ -109,7 +118,7 @@ OUT=${OUT:-$PWD/p4-out}
 WDIR=${WDIR:-/tmp/p4-stand}
 E1MAT=${E1MAT:-/tmp/p4-mat}
 export WDIR E1MAT I2PD
-ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6 hidden gate"
+ALL_PARTS="wp1 els wp3 wp4 box wp5 wp5b wp6 hidden gate agent"
 P4_PARTS=${P4_PARTS:-$ALL_PARTS}
 for p in $P4_PARTS; do
   case " $ALL_PARTS " in *" $p "*) ;; *) echo "p4-stand.sh: no part $p" >&2; exit 2 ;; esac
@@ -151,11 +160,25 @@ log "els_check_build ok"
 ( cd "$ROOT/crates" && cargo test -p inim-i2cp -p inim-els -p inim-transport -p inimd --tests --no-run --locked \
     && cargo build -p inim-els --example stand-build-els --locked ) > "$OUT/p4-test-build.log" 2>&1 \
   || { log "test_build FAIL"; exit 1; }
+# only this part runs them
+case " $P4_PARTS " in *" agent "*)
+  ( cd "$ROOT/crates" && cargo build -p inim-cli -p inim-mcp --locked ) >> "$OUT/p4-test-build.log" 2>&1 \
+    || { log "test_build FAIL"; exit 1; } ;;
+esac
 # a copy: the modes use exactly this binary, whatever cargo does later
 BUILDER="$OUT/stand-build-els"
 cp "$ROOT/crates/target/debug/examples/stand-build-els" "$BUILDER" 2>/dev/null \
   || { log "test_build FAIL: no stand-build-els"; exit 1; }
 log "test_build ok"
+
+# The command line that runs a program under strace for wp6-audit.py: as root,
+# because inimd is not dumpable (ADR-015), its memory and its descriptors are
+# closed to other processes of the user; the program itself runs as the user.
+# rseq and the five bytes of what is written (-s 5): see there.
+tracer() {
+  local t="strace -f -qq -tt -yy -s 5 --seccomp-bpf -e signal=none -e trace=socket,connect,bind,listen,accept,accept4,sendto,sendmsg,sendmmsg,io_uring_setup,execve,clone,clone3,fork,vfork,rseq"
+  if [ "$(id -u)" = 0 ]; then echo "$t"; else echo "sudo -n $t -u $(id -un)"; fi
+}
 
 part_wp1() {
   SOCK=$(mktemp -d /tmp/inim-p4-XXXXXX)
@@ -464,11 +487,7 @@ part_wp6() {
   : > "$OUT/p4-wp6.txt"
   rc_wp6=1
   rc_wp6a=1
-  # strace as root: inimd is not dumpable (ADR-015), its memory and its
-  # descriptors are closed to other processes of the user. rseq and the five
-  # bytes of what is written (-s 5): wp6-audit.py
-  STRACE6="strace -f -qq -tt -yy -s 5 --seccomp-bpf -e signal=none -e trace=socket,connect,bind,listen,accept,accept4,sendto,sendmsg,sendmmsg,io_uring_setup,execve,clone,clone3,fork,vfork,rseq"
-  [ "$(id -u)" = 0 ] || STRACE6="sudo -n $STRACE6 -u $(id -un)"
+  STRACE6=$(tracer)
   python3 -I "$ROOT/crates/ci/wp6-audit.py" selftest | tee "$OUT/p4-wp6-audit.log"
   midnight_guard wp6 2400
   started6=0
@@ -606,8 +625,72 @@ part_gate() {
   tar -czf "$OUT/gate-logs.tar.gz" -C "$OUT" gate && rm -rf "$OUT/gate"
 }
 
+# Phase 6 patch P6.6: an agent alone. inimd, the program of the guide, `inim`
+# and `inim-mcp`, each under strace, on a fresh stand of their own, started as
+# WP3's (two attempts); then the audit of the traces
+part_agent() {
+  WDIR_AG="$WDIR-agent"
+  E1MAT_AG="$E1MAT-agent"
+  SOCK_AG=$(mktemp -d /tmp/inim-p4ag-XXXXXX)
+  T=$(mktemp -d /tmp/inim-p4at-XXXXXX)
+  rm -rf "$WDIR_AG" "$E1MAT_AG" "$OUT/agent"
+  mkdir -p "$E1MAT_AG"
+  echo "$SOCK_AG" > "$E1MAT_AG/ctl.enable"
+  touch "$E1MAT_AG/srv-i2cp.enable"
+  : > "$OUT/p4-agent.txt"
+  rc_agent=1
+  rc_agent_a=1
+  python3 -I "$ROOT/crates/ci/wp6-audit.py" selftest | tee "$OUT/p4-agent-audit.log"
+  midnight_guard agent 2400
+  started_ag=0
+  : > "$OUT/agent-stand-start.log"
+  for attempt in 1 2; do
+    log "agent_stand_start attempt=$attempt utc=$(date -u +%H:%M:%S)"
+    WDIR="$WDIR_AG" E1MAT="$E1MAT_AG" bash "$STAND" start 2>&1 | tee -a "$OUT/agent-stand-start.log"
+    if grep -q '^E1_STAND_READY' "$OUT/agent-stand-start.log" && [ -S "$SOCK_AG/srv-i2cp.sock" ] && [ -S "$SOCK_AG/cli-ctl.sock" ]; then
+      started_ag=$attempt
+      break
+    fi
+    WDIR="$WDIR_AG" E1MAT="$E1MAT_AG" bash "$STAND" stop >> "$OUT/agent-stand-start.log" 2>&1
+    sleep 5
+  done
+  log "agent_stand_started attempts=$started_ag"
+  if [ "$started_ag" != 0 ]; then
+    t0=$(date +%s)
+    ( cd "$ROOT/crates" && INIM_STAND_SOCKDIR="$SOCK_AG" INIM_STAND_WDIR="$WDIR_AG" INIM_STAND_OUT="$OUT" \
+        INIM_TEST_ROUTER="$I2PD" INIM_STAND_STRACE="$(tracer)" INIM_STAND_TRACES="$T" \
+        cargo test -p inimd --test e2e_agent --locked -- --ignored --test-threads=1 ) 2>&1 | tee "$OUT/p4-agent-test.log"
+    rc_agent=${PIPESTATUS[0]}
+    log "agent rc=$rc_agent seconds=$(( $(date +%s) - t0 ))"
+    # routers a failed row left (P20 wants 0); only those of these profiles
+    left=$(pgrep -fc -- '--conf=/tmp/ag[^ ]*/router/i2pd\.conf' || true)
+    log "agent_leftover_routers ${left:-0}"
+    pkill -f -- '--conf=/tmp/ag[^ ]*/router/i2pd\.conf' 2>/dev/null || true
+    WDIR="$WDIR_AG" E1MAT="$E1MAT_AG" bash "$STAND" stop > "$OUT/agent-stand-stop.log" 2>&1
+    # what UA5 kills: Alice's inimd three times and her router once by itself,
+    # Bob's inimd twice; each inimd starts a router
+    who() { sed -n "s/^$1 //p" "$T/profiles" 2>/dev/null; }
+    traces() { local l="" i; for i in $(seq "$2"); do l="$l,$T/$1.inimd.$i.strace"; done; echo "${l#,}"; }
+    python3 -I "$ROOT/crates/ci/wp6-audit.py" stand --router "$I2PD" --inimd "$(who inimd)" \
+      --stand-ports 20111,20112,20113,20114 --floodfill "$WDIR_AG/ff1.stdout" --floodfill "$WDIR_AG/ff2.stdout" \
+      --programs "$T" --program "$(who program)" --inim "$(who inim)" --inim-mcp "$(who inim-mcp)" \
+      --row "AGENT UA8" --out "$OUT/p4-agent.txt" \
+      "alice=$(who alice)=$(traces alice 4):4/5/2" "bob=$(who bob)=$(traces bob 3):3/3/2" "carol=$(who carol)" "dave=$(who dave)" \
+      2>&1 | tee -a "$OUT/p4-agent-audit.log"
+    rc_agent_a=${PIPESTATUS[0]}
+    log "agent_audit rc=$rc_agent_a"
+    if [ "$rc_agent" != 0 ] || [ "$rc_agent_a" != 0 ]; then
+      cp -r "$T" "$WDIR_AG/traces"
+      tar -czf "$OUT/agent-routers.tar.gz" -C "$WDIR_AG" ff1.stdout ff2.stdout srv.stdout cli.stdout traces 2>/dev/null
+    fi
+  fi
+  rm -rf "$SOCK_AG" "$T"
+  [ -d "$OUT/agent" ] && tar -czf "$OUT/agent-logs.tar.gz" -C "$OUT" agent && rm -rf "$OUT/agent"
+}
+
 # a part that is not asked for does not count; one that is sets its own
 rc=0 rc_live=0 rc_els=0 rc_wp3=0 rc_wp3n=0 rc_wp4=0 rc_box=0 rc_wp5=0 rc_wp5b=0 rc_wp5c=0 rc_wp5d=0 rc_wp6=0 rc_wp6a=0 rc_hidden=0 rc_gate=0
+rc_agent=0 rc_agent_a=0
 for p in $ALL_PARTS; do
   case " $P4_PARTS " in *" $p "*) "part_$p" ;; esac
 done
@@ -615,4 +698,5 @@ done
 log "p4_end_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" = 0 ] && [ "$rc_live" = 0 ] && [ "$rc_els" = 0 ] && [ "$rc_wp3" = 0 ] && [ "$rc_wp3n" = 0 ] && [ "$rc_wp4" = 0 ] && [ "$rc_wp5" = 0 ] \
   && [ "$rc_box" = 0 ] && [ "$rc_wp5b" = 0 ] && [ "$rc_wp5c" = 0 ] && [ "$rc_wp5d" = 0 ] \
-  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ] && [ "$rc_hidden" = 0 ] && [ "$rc_gate" = 0 ]
+  && [ "$rc_wp6" = 0 ] && [ "$rc_wp6a" = 0 ] && [ "$rc_hidden" = 0 ] && [ "$rc_gate" = 0 ] \
+  && [ "$rc_agent" = 0 ] && [ "$rc_agent_a" = 0 ]

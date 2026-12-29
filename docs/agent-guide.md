@@ -303,7 +303,9 @@ is, and `repeated` is true.
 ```
 
 - `queued` is not `delivered`. The other one may be offline for days; the text
-  waits here and goes by itself. `message.delivery` tells how far it got.
+  waits here and goes by itself. `message.delivery` tells how far it got. In a
+  list a text of yours is `sent` whatever became of it: how far it got with whom
+  stands in its `delivery`.
 - After `delivered` there may come `read`: that person has read it and wants it
   to be told. Most do not, so that it does not come says nothing.
 - `failed` is the end of it for that recipient; `reason` says why.
@@ -418,6 +420,7 @@ inim agents create me --read all --send all --allow invite.create --allow invite
 
 - **A profile with a key file opens by itself**, after every restart. One with
   a passphrase stays `locked` until somebody types it, and no agent can.
+- **What starts it** is [below](#what-starts-it-again): two units for systemd.
 - **People come** by an invitation the agent gives out (`invite.create`), by a
   public link (`inim link create`, once, and put it anywhere) or by the npub (`inim
   box reading daily`, once). The agent goes to them with `invite.accept` and
@@ -436,6 +439,57 @@ inim agents create me --read all --send all --allow invite.create --allow invite
   may say that it is a program (`automated` in `contacts.list`); count the
   answers whether it does or not.
 - There is no money in INIM: prices and payments are the programs' own affair.
+
+### What starts it again
+
+Two units for systemd, one for `inimd` and one for the program. It starts both
+with the machine, and again a second after one of them has ended. In place of
+`inim daemon start` above comes `systemctl enable --now inimd`; the other
+commands stay as they are, made as the user whom the units name. Once there are
+a token and the program: `systemctl enable --now bot`.
+
+```ini
+# /etc/systemd/system/inimd.service
+[Unit]
+Description=INIM
+StartLimitIntervalSec=0
+
+[Service]
+User=bot
+ExecStart=/usr/local/bin/inimd --router /opt/inim/i2pd
+KillMode=mixed
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+# /etc/systemd/system/bot.service
+[Unit]
+Description=A program that answers in INIM
+StartLimitIntervalSec=0
+
+[Service]
+User=bot
+WorkingDirectory=~
+ExecStart=/usr/bin/python3 bot.py me.token bot.state
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- `KillMode=mixed`: `inimd` ends its router itself. Otherwise systemd ends both at
+  once, and to `inimd` that looks like a router that has died.
+- Neither waits for the other. A program that is there first hears `unavailable`
+  and comes back, and so it does when `inimd` starts anew.
+- `StartLimitIntervalSec=0`: systemd never gives up, however often it had to
+  start them.
+- `systemctl stop inimd` ends it. What `inim daemon stop` ends is there again a
+  second later.
 
 ## What goes wrong most
 
