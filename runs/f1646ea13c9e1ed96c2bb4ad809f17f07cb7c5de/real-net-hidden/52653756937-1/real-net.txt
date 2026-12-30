@@ -1,0 +1,20 @@
+RN0 ok at=5 alice transit off
+RN0 ok at=5 bob transit off
+RN1 ok at=56 start router_ready_s=5,5 leaseset_verified_s=57,37
+RN2 ok at=91 invitation established_s=28 conversation_s=29 rotated_s=35
+RN6 ok at=393 texts each_way lost=0 twice=0 s=[n=20 min=0.3 median=0.4 p90=0.7 max=4.8]
+RN7 ok at=489 link request_s=80 after_yes: established_s=13 conversation_s=14
+RN8 ok at=882 npub placed_s=327 found_s=331 after_yes: established_s=61 conversation_s=62 search="found"
+RN9 no at=882 midnight not_in_reach
+RN10 ok at=890 revocation router_confirmed_s=8
+RN11 ok at=3783 texts at_the_end lost=0 twice=0 s=[n=6 min=0.5 median=0.5 p90=1.0 max=2.3]
+RN13 ok at=3785 alice hidden=true knows_after_5_30_60_min=[531, 1185, 1598] neighbours_in_an_hour=6 first_routers: taken=9 given_up=3 declined=6 tunnels_built=237 routers_seen=1741 not_reachable=590 relay_nothing_too=70 no_introducer_too=2
+RN13 ok at=3795 bob hidden=true knows_after_5_30_60_min=[576, 1355, 1610] neighbours_in_an_hour=8 first_routers: taken=10 given_up=4 declined=12 tunnels_built=846 routers_seen=1817 not_reachable=593 relay_nothing_too=50 no_introducer_too=1
+RN14 ok at=3795 alice to bob: answers=10 half_ms=764 most_ms=1280 longest_ms=1280 sent=23 again=8 lost=6 asked=0
+RN14 ok at=3795 bob to carol: answers=2 half_ms=903 most_ms=2382 longest_ms=2382 sent=2 again=0 lost=0 asked=0
+RN14 ok at=3795 bob to alice: answers=11 half_ms=755 most_ms=1093 longest_ms=1093 sent=23 again=9 lost=7 asked=0
+RN14 ok at=3795 carol to alice: answers=1 half_ms=978 most_ms=978 longest_ms=978 sent=1 again=0 lost=0 asked=0
+RN14 ok at=3795 carol to bob: answers=1 half_ms=1304 most_ms=1304 longest_ms=1304 sent=1 again=0 lost=0 asked=0
+RN15 ok at=3797 agents met=true in_s=153 questions=12 lost=0 twice=0 answered_s=[n=12 min=1.1 median=5.0 p90=13.2 max=307.1] calls_made_again=0 errors=0
+RN15 ok at=3797 agents stop inim-mcp=Some(0) program=[signal 15] inimd=[Some(0), Some(0)]
+RN12 ok at=3798 stop [Some(0), Some(0), Some(0)] step_errors=[Number(0), Number(0), Number(0)] router_restarts=[Number(0), Number(0)]
