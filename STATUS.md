@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| 9106d7df9098eb41eace0e1a4a65e2822da2f247 | 2026-12-30T06:37:18Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52686601819 |
 | 9106d7df9098eb41eace0e1a4a65e2822da2f247 | 2026-12-30T06:31:44Z | invalid | p4:failure | job=p4-stand P19:rows P19:transit-count P19:failed P19:transit-rc P19:leftover | https://github.com/kidulinim/inim/actions/runs/52686601819 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-30T02:52:55Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52653756937 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-30T02:34:48Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52653756937 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | 124f2831ffd3386b1cc52967589bfad8aaac0803 | 2026-12-29T17:45:12Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52565877496 |
 | 124f2831ffd3386b1cc52967589bfad8aaac0803 | 2026-12-29T17:26:23Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52565877496 |
 | 022eed3d5e3cbc734fc1be8be4612d7ab827cb34 | 2026-12-29T16:14:39Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52547555944 |
-| 022eed3d5e3cbc734fc1be8be4612d7ab827cb34 | 2026-12-29T16:06:32Z | success | p4:success | job=p4-stand | https://github.com/kidulinim/inim/actions/runs/52547555944 |
