@@ -1,0 +1,55 @@
+   Compiling tokio v1.52.1
+   Compiling inim-i2cp v0.1.0 (/home/runner/work/inim/inim/crates/inim-i2cp)
+   Compiling inim-transport-api v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport-api)
+   Compiling inim-els v0.1.0 (/home/runner/work/inim/inim/crates/inim-els)
+   Compiling inim-node v0.1.0 (/home/runner/work/inim/inim/crates/inim-node)
+   Compiling inim-transport v0.1.0 (/home/runner/work/inim/inim/crates/inim-transport)
+   Compiling inimd v0.1.0 (/home/runner/work/inim/inim/crates/inimd)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.66s
+     Running tests/transit.rs (target/debug/deps/transit-b3616d296a38bae1)
+
+running 7 tests
+test gt1_set_and_confirmed ... ok
+test gt2_kept ... FAILED
+test gt3_while_no_router_is_there ... ok
+test gt4_set_back ... ok
+test gt5_unreadable ... ok
+test gt6_refused ... ok
+test gt7_cli ... ok
+
+failures:
+
+---- gt2_kept stdout ----
+
+thread 'gt2_kept' (32157) panicked at inimd/tests/e2e_support/mod.rs:254:41:
+GT2: inimd not up
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: <transit::e2e_support::Daemon>::wait_up::{closure#1}
+             at ./tests/e2e_support/mod.rs:254:41
+   3: <core::option::Option<u64>>::unwrap_or_else::<<transit::e2e_support::Daemon>::wait_up::{closure#1}>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/option.rs:1064:21
+   4: <transit::e2e_support::Daemon>::wait_up
+             at ./tests/e2e_support/mod.rs:254:23
+   5: <transit::e2e_support::Daemon>::start_again
+             at ./tests/e2e_support/mod.rs:454:14
+   6: transit::gt2_kept
+             at ./tests/transit.rs:283:9
+   7: transit::gt2_kept::{closure#0}
+             at ./tests/transit.rs:261:14
+   8: <transit::gt2_kept::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   9: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    gt2_kept
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 171.92s
+
+error: test failed, to rerun pass `-p inimd --test transit`
