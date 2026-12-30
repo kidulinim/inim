@@ -1,0 +1,38 @@
+
+running 1 test
+test sy2_removed_while_away ... FAILED
+
+failures:
+
+---- sy2_removed_while_away stdout ----
+SY2 true: removed while he was away, dave knows after 1 s from carol; he reads []
+
+thread 'sy2_removed_while_away' (31208) panicked at inim-node/tests/sync.rs:579:5:
+assertion `left == right` failed
+  left: []
+ right: ["he may read this"]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::vec::Vec<alloc::string::String>, [&str; 1]>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:394:5
+   4: sync::sy2_removed_while_away
+             at ./tests/sync.rs:579:5
+   5: sync::sy2_removed_while_away::{closure#0}
+             at ./tests/sync.rs:552:28
+   6: <sync::sy2_removed_while_away::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    sy2_removed_while_away
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 3.94s
+

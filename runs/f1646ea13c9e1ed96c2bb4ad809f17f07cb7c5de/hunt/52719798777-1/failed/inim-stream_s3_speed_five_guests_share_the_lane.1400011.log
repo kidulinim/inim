@@ -1,0 +1,31 @@
+
+running 1 test
+test five_guests_share_the_lane ... FAILED
+
+failures:
+
+---- five_guests_share_the_lane stdout ----
+
+thread 'five_guests_share_the_lane' (141144) panicked at inim-stream/tests/s3_speed.rs:118:5:
+[164.93435, 0.564647604004783, 1.004647604003999, 0.00603448275862069, 0.9355516760354965]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: s3_speed::five_guests_share_the_lane
+             at ./tests/s3_speed.rs:118:5
+   3: s3_speed::five_guests_share_the_lane::{closure#0}
+             at ./tests/s3_speed.rs:116:32
+   4: <s3_speed::five_guests_share_the_lane::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    five_guests_share_the_lane
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.25s
+
