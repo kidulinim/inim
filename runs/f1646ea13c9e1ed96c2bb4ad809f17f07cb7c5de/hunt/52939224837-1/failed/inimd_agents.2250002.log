@@ -1,0 +1,53 @@
+
+running 13 tests
+test ag17_agent_socket_path ... ok
+test ag10_info ... ok
+test ag16_idle_lock ... FAILED
+test ag18_another_user ... ok
+test ag13_calls ... ok
+test ag23_memory_is_closed ... ok
+test ag1_tokens ... ok
+test ag2_hello ... ok
+test ag3_locked_profile ... ok
+test ag4_closed_by_default ... ok
+test ag19_connections ... ok
+test sf1_no_id_in_the_log ... ok
+test ag8_rights_end_at_once ... ok
+
+failures:
+
+---- ag16_idle_lock stdout ----
+
+thread 'ag16_idle_lock' (255366) panicked at inimd/tests/agents.rs:90:33:
+agents.create: {"code":-31002,"data":{"code":"locked"},"message":"the profile is locked"}
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: <agents::Conn>::ok::{closure#0}
+             at ./tests/agents.rs:90:33
+   3: <core::result::Result<serde_json::value::Value, serde_json::value::Value>>::unwrap_or_else::<<agents::Conn>::ok::{closure#0}>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/result.rs:1622:23
+   4: <agents::Conn>::ok
+             at ./tests/agents.rs:90:14
+   5: <agents::Daemon>::token_for
+             at ./tests/agents.rs:216:30
+   6: <agents::Daemon>::token
+             at ./tests/agents.rs:211:14
+   7: agents::ag16_idle_lock
+             at ./tests/agents.rs:901:24
+   8: agents::ag16_idle_lock::{closure#0}
+             at ./tests/agents.rs:898:20
+   9: <agents::ag16_idle_lock::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+  10: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    ag16_idle_lock
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.79s
+

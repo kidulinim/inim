@@ -1,0 +1,6 @@
+tests: 833, runs 73021, of each at least 5, 16.0 hours; failed 2
+programs: 99, runs 12337, of each at least 9, 8.0 hours; failed 4
+FAILED inim-node/sync::sy2_removed_while_away: 1 of 25, numbers 2100001 | inim-node/tests/sync.rs:579:5: assertion `left == right` failed
+FAILED inim-stream/s3_speed: 1 of 74, numbers 2150004 | inim-stream/tests/s3_speed.rs:99:9: slow: [20.61357111111111, 2.300028614999006, 2.9881522645994765, 0.0, 1.0]
+FAILED inimd/agents: 3 of 15, numbers 2250002 2350004 2450003 | inimd/tests/agents.rs:90:33: agents.create: {"code":-31002,"data":{"code":"locked"},"message":"the profile is locked"}
+FAILED inimd/agents::ag16_idle_lock: 1 of 13, numbers 2200000 | inimd/tests/agents.rs:204:13: no node:

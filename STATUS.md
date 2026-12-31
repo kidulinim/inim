@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-31T11:42:23Z | failure | hunt:failure | job=hunt (schedule) inim-node/sync::sy2_removed_while_away inim-stream/s3_speed inimd/agents inimd/agents::ag16_idle_lock  | https://github.com/kidulinim/inim/actions/runs/52939224837 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-31T02:40:05Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/52875474480 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-31T02:19:31Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/52875474480 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2026-12-30T11:35:23Z | failure | hunt:failure | job=hunt (schedule) inim-node/sync inim-node/sync::sy2_removed_while_away inim-stream/s3_speed::five_guests_share_the_lane inimd/agents  | https://github.com/kidulinim/inim/actions/runs/52719798777 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T19:10:30Z | success | e1:success | job=e1/part4 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52582744354 |
 | e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T19:00:59Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52582744403 |
 | e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T18:44:04Z | success | f10:success | job=f10 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=ok V10=ok | https://github.com/kidulinim/inim/actions/runs/52582744354 |
-| e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T18:34:24Z | success | success | job=build V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=skipped V8=skipped V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52582744354 |
