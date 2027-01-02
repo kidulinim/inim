@@ -1,0 +1,38 @@
+
+running 8 tests
+test table_of_the_ways_to_control_congestion ... ignored, prints a table
+test five_guests_share_the_lane ... FAILED
+test the_preferred_stream_goes_first ... ok
+test two_guests_do_not_fill_a_slow_path_either ... ok
+test what_the_path_was_is_forgotten ... ok
+test the_ceilings_hold ... ok
+test a_small_request_does_not_wait_for_a_large_one ... ok
+test as_fast_as_the_path_and_without_filling_it ... ok
+
+failures:
+
+---- five_guests_share_the_lane stdout ----
+
+thread 'five_guests_share_the_lane' (225238) panicked at inim-stream/tests/s3_speed.rs:118:5:
+[166.47205, 0.5804154089984195, 1.047935408998626, 0.00535405872193437, 0.8673455740101309]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: s3_speed::five_guests_share_the_lane
+             at ./tests/s3_speed.rs:118:5
+   3: s3_speed::five_guests_share_the_lane::{closure#0}
+             at ./tests/s3_speed.rs:116:32
+   4: <s3_speed::five_guests_share_the_lane::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    five_guests_share_the_lane
+
+test result: FAILED. 6 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.44s
+

@@ -1,0 +1,42 @@
+
+running 10 tests
+test mc10_which_token ... ok
+test mc15_noise ... ok
+test mc1_both_ages ... ok
+test mc4_parameters ... ok
+test mc12_no_network ... ok
+test mc2_at_once ... ok
+test mc9_once_more ... FAILED
+test mc8_waits ... ok
+test mc11_the_end ... ok
+test mc9_given_up ... ok
+
+failures:
+
+---- mc9_once_more stdout ----
+
+thread 'mc9_once_more' (411026) panicked at inim-mcp/tests/stdio.rs:482:18:
+inim_invite_create: {"error":{"code":"unavailable","message":"i/o: Connection reset by peer (os error 104)","reason":"connection_lost","retry_after_s":5,"then":"Wait `retry_after_s` and call again; after `connection_lost` it may have been made, so a text goes again with its key."}}
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: <stdio::client::Mcp>::ok
+             at ./tests/client/mod.rs:230:9
+   3: stdio::mc9_once_more
+             at ./tests/stdio.rs:482:18
+   4: stdio::mc9_once_more::{closure#0}
+             at ./tests/stdio.rs:439:19
+   5: <stdio::mc9_once_more::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   6: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    mc9_once_more
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.19s
+

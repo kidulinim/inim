@@ -1,0 +1,31 @@
+
+running 1 test
+test sy13_who_cannot_tell ... FAILED
+
+failures:
+
+---- sy13_who_cannot_tell stdout ----
+
+thread 'sy13_who_cannot_tell' (208598) panicked at inim-node/tests/sync.rs:364:5:
+this tests nothing
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: sync::sy13_who_cannot_tell
+             at ./tests/sync.rs:364:5
+   3: sync::sy13_who_cannot_tell::{closure#0}
+             at ./tests/sync.rs:300:26
+   4: <sync::sy13_who_cannot_tell::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    sy13_who_cannot_tell
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 3.58s
+

@@ -5,6 +5,7 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 
 | commit | date_utc | overall | unit_tests | validation | run |
 |---|---|---|---|---|---|
+| f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2027-01-02T11:27:24Z | failure | hunt:failure | job=hunt (schedule) inim-core/texts::on10_what_is_kept_of_a_text inim-mcp/stdio inim-node/sync inim-node/sync::sy12_a_start_meanwhile inim-node/sync::sy13_who_cannot_tell inim-stream/s2_silence::a_full_window_does_not_hold_back_the_end inim-stream/s3_speed inimd/agents inimd/agents::ag16_idle_lock inimd/inimd::texts::t | https://github.com/kidulinim/inim/actions/runs/53276264594 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2027-01-02T02:51:26Z | success | real-net:success | job=real-net (schedule) | https://github.com/kidulinim/inim/actions/runs/53227958948 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2027-01-02T01:53:02Z | success | real-net-hidden:success | job=real-net-hidden (schedule) | https://github.com/kidulinim/inim/actions/runs/53227958948 |
 | f1646ea13c9e1ed96c2bb4ad809f17f07cb7c5de | 2027-01-01T12:03:12Z | failure | hunt:failure | job=hunt (schedule) inim-node/hello inim-stream/s3_speed inimd/agents  | https://github.com/kidulinim/inim/actions/runs/53121147141 |
@@ -24,4 +25,3 @@ build/test claim for a commit: read `runs/<sha>/` in this branch.
 | bc1c87d4ce1f0dc8000fe03ad405b75723894449 | 2026-12-29T20:55:58Z | success | core:success | job=core | https://github.com/kidulinim/inim/actions/runs/52603113120 |
 | e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T19:23:52Z | success | e1:success | job=e1/part2 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52582744354 |
 | e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T19:18:10Z | success | e1:success | job=e1/part3 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52582744354 |
-| e1e9c32f0db6be5b63573638dbc3bae26e41d2a6 | 2026-12-29T19:17:21Z | success | e1:success | job=e1/part1 V1=ok V2=ok V3=ok V4=ok V5=ok V6=ok V7=ok V8=ok V9=skipped V10=skipped | https://github.com/kidulinim/inim/actions/runs/52582744354 |

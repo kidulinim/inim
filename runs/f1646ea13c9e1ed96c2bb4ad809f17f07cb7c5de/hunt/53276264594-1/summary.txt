@@ -1,0 +1,12 @@
+tests: 833, runs 82477, of each at least 7, 16.0 hours; failed 6
+programs: 99, runs 14304, of each at least 10, 8.0 hours; failed 6
+FAILED inim-core/texts::on10_what_is_kept_of_a_text: 1 of 207, numbers 4300054 | inim-core/tests/texts.rs:113:5: a part of the text: 6167656E743A376137316165353138626164316339326B010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202050505050505050505050505050505050505050505050505050505050505050576AEF278BEF3172B7C0645DAC897D3E1FFCFE94F75
+FAILED inim-mcp/stdio: 1 of 41, numbers 4250010 | inim-mcp/tests/stdio.rs:482:18: inim_invite_create: {"error":{"code":"unavailable","message":"i/o: Connection reset by peer (os error 104)","reason":"connection_lost","retry_after_s":5,"then":"Wait `retry_after_s` and call again; after `connection_lost` it may have been made, so a text goes again wi
+FAILED inim-node/sync: 1 of 10, numbers 4350001 | inim-node/tests/sync.rs:364:5: this tests nothing
+FAILED inim-node/sync::sy12_a_start_meanwhile: 1 of 30, numbers 4400003 | inim-node/tests/sync.rs:1925:5: assertion `left == right` failed: one waits
+FAILED inim-node/sync::sy13_who_cannot_tell: 1 of 24, numbers 4200004 | inim-node/tests/sync.rs:364:5: this tests nothing
+FAILED inim-stream/s2_silence::a_full_window_does_not_hold_back_the_end: 1 of 165, numbers 4100006 | inim-stream/tests/s2_silence.rs:575:5: assertion `left == right` failed
+FAILED inim-stream/s3_speed: 1 of 91, numbers 4150005 | inim-stream/tests/s3_speed.rs:118:5: [166.47205, 0.5804154089984195, 1.047935408998626, 0.00535405872193437, 0.8673455740101309]
+FAILED inimd/agents: 3 of 16, numbers 4150001 4350002 4450003 | inimd/tests/agents.rs:204:13: no node:
+FAILED inimd/agents::ag16_idle_lock: 1 of 16, numbers 4100001 | inimd/tests/agents.rs:204:13: no node:
+FAILED inimd/inimd::texts::tests::rp6_sent_and_shown: 1 of 27, numbers 4400003 | inimd/src/texts/tests.rs:1205:27: message: RpcError { code: -31016, message: "no such message", data: Some(ErrorData { code: "not_found", retry_after_s: None, reason: None, needs: None, approval: None }) }

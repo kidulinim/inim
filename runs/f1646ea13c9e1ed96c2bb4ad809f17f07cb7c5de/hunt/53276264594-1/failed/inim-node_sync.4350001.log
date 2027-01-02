@@ -1,0 +1,74 @@
+
+running 43 tests
+test sy12_nobody_can_tell ... ok
+test sy12_a_start_meanwhile ... ok
+test sy11_refused_by_one ... ok
+test sy12_two_of_them_by_then ... ok
+test sy12_older_than_where_she_was ... ok
+test sy12_who_can_tell ... ok
+test sy1_as_many_but_others ... ok
+test sy13_who_cannot_tell ... FAILED
+test sy1_missed_without_knowing ... ok
+test sy1_the_author_comes_back ... ok
+test sy1_the_author_is_gone ... ok
+test sy2_a_removed_member_learns_of_it ... ok
+test sy2_not_there_yet ... ok
+test sy2_not_told_too_soon ... ok
+test sy2_removed_while_away ... ok
+test sy12_what_is_older_first ... ok
+test sy3_a_copy_that_began_there ... ok
+test sy3_a_split_and_the_way_back ... ok
+test sy3_and_says_nothing ... ok
+test sy3_back_and_behind ... ok
+test sy3_invited_on_the_wrong_side ... ok
+test sy3_back_without_a_word ... ok
+test sy3_taken_back_meanwhile ... ok
+test sy3_the_invitation_first ... ok
+test sy3_none_of_the_other_side ... ok
+test sy4_only_ones_own ... ok
+test sy4_what_never_left ... ok
+test sy4_withdrawn_is_not_passed_on ... ok
+test sy3_not_told_too_soon ... ok
+test sy6_far_behind ... ok
+test sy3_who_meets_again ... ok
+test sy10_random_with_one_gone has been running for over 60 seconds
+test sy6_too_far_behind ... ok
+test sy6_one_who_came_later ... ok
+test sy7_a_held_one ... ok
+test sy7_back_without_a_start ... ok
+test sy7_after_a_start ... ok
+test sy8_what_is_kept ... ok
+test sy9_promises ... ok
+test sy9_promises_of_the_only_one ... ok
+test sy9_who_may_ask ... ok
+test sy5_what_it_costs ... ok
+test sy8_many_of_one_epoch ... ok
+test sy10_random_with_one_gone ... ok
+
+failures:
+
+---- sy13_who_cannot_tell stdout ----
+
+thread 'sy13_who_cannot_tell' (386627) panicked at inim-node/tests/sync.rs:364:5:
+this tests nothing
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: sync::sy13_who_cannot_tell
+             at ./tests/sync.rs:364:5
+   3: sync::sy13_who_cannot_tell::{closure#0}
+             at ./tests/sync.rs:300:26
+   4: <sync::sy13_who_cannot_tell::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    sy13_who_cannot_tell
+
+test result: FAILED. 42 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 97.36s
+

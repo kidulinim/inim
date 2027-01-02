@@ -1,0 +1,37 @@
+
+running 1 test
+test texts::tests::rp6_sent_and_shown ... FAILED
+
+failures:
+
+---- texts::tests::rp6_sent_and_shown stdout ----
+
+thread 'texts::tests::rp6_sent_and_shown' (154022) panicked at inimd/src/texts/tests.rs:1205:27:
+message: RpcError { code: -31016, message: "no such message", data: Some(ErrorData { code: "not_found", retry_after_s: None, reason: None, needs: None, approval: None }) }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: core::result::unwrap_failed
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/result.rs:1867:5
+   3: <core::result::Result<serde_json::value::Value, inim_ipc::RpcError>>::expect
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/result.rs:1185:23
+   4: <inimd::world::World>::shown
+             at ./src/texts/tests.rs:1159:49
+   5: inimd::texts::tests::rp6_sent_and_shown
+             at ./src/texts/tests.rs:1205:27
+   6: inimd::texts::tests::rp6_sent_and_shown::{closure#0}
+             at ./src/texts/tests.rs:1168:24
+   7: <inimd::texts::tests::rp6_sent_and_shown::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   8: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    texts::tests::rp6_sent_and_shown
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 107 filtered out; finished in 4.20s
+

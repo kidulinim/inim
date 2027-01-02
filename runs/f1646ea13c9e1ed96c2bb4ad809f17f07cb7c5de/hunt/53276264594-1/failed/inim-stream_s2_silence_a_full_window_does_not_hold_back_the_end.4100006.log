@@ -1,0 +1,37 @@
+
+running 1 test
+test a_full_window_does_not_hold_back_the_end ... FAILED
+
+failures:
+
+---- a_full_window_does_not_hold_back_the_end stdout ----
+
+thread 'a_full_window_does_not_hold_back_the_end' (66744) panicked at inim-stream/tests/s2_silence.rs:575:5:
+assertion `left == right` failed
+  left: [Unknown]
+ right: [Closed(4)]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::vec::Vec<inim_stream::event::End>, [inim_stream::event::End; 1]>
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:394:5
+   4: s2_silence::a_full_window_does_not_hold_back_the_end
+             at ./tests/s2_silence.rs:575:5
+   5: s2_silence::a_full_window_does_not_hold_back_the_end::{closure#0}
+             at ./tests/s2_silence.rs:560:46
+   6: <s2_silence::a_full_window_does_not_hold_back_the_end::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_full_window_does_not_hold_back_the_end
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.37s
+

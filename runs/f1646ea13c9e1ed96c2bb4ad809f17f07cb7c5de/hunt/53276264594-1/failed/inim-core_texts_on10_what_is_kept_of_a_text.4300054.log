@@ -1,0 +1,31 @@
+
+running 1 test
+test on10_what_is_kept_of_a_text ... FAILED
+
+failures:
+
+---- on10_what_is_kept_of_a_text stdout ----
+
+thread 'on10_what_is_kept_of_a_text' (300269) panicked at inim-core/tests/texts.rs:113:5:
+a part of the text: 6167656E743A376137316165353138626164316339326B010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202050505050505050505050505050505050505050505050505050505050505050576AEF278BEF3172B7C0645DAC897D3E1FFCFE94F75CE4A8BB19C0AE616EF7E7F30313830303030303030307A71AE518BAD1C92
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/panicking.rs:80:14
+   2: texts::on10_what_is_kept_of_a_text
+             at ./tests/texts.rs:113:5
+   3: texts::on10_what_is_kept_of_a_text::{closure#0}
+             at ./tests/texts.rs:90:33
+   4: <texts::on10_what_is_kept_of_a_text::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/8bab26f4f68e0e26f0bb7960be334d5b520ea452/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    on10_what_is_kept_of_a_text
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.14s
+
